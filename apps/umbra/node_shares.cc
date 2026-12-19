@@ -66,7 +66,7 @@ std::optional<Fraction> NodeShare(const LiveWaits& waits, NodeTime time) {
 std::optional<Fraction> NodesShare(const MachineSample& sample, NodeTime time) {
   std::optional<Fraction> largest;
   for (const LiveWaits& waits : sample.node_waits) {
-    if (waits.node != sample.host) {
+    if (waits.host != sample.host) {
       continue;
     }
     const std::optional<Fraction> share = NodeShare(waits, time);
@@ -80,7 +80,7 @@ std::optional<Fraction> NodesShare(const MachineSample& sample, NodeTime time) {
 bool HasNodeWaitedSince(const MachineSample& first, const MachineSample& newer,
                         NodeTime time) {
   return std::ranges::any_of(newer.node_waits, [&](const LiveWaits& waits) {
-    if (waits.node != newer.host) {
+    if (waits.host != newer.host) {
       return false;
     }
     const auto then = std::ranges::find(first.node_waits, waits.render_node,

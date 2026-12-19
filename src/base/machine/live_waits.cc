@@ -34,7 +34,7 @@ Board& TheBoard() {
 }  // namespace
 
 void PostLiveWaits(identity::RenderNodeId render_node,
-                   const identity::HostName& node, const NodeWaits& waits,
+                   const identity::HostName& host, const NodeWaits& waits,
                    std::chrono::steady_clock::time_point heard) {
   Board& board = TheBoard();
   const std::scoped_lock lock(board.mutex);
@@ -43,7 +43,7 @@ void PostLiveWaits(identity::RenderNodeId render_node,
       std::ranges::find(board.nodes, render_node, &LiveWaits::render_node);
   if (earlier == board.nodes.end()) {
     board.nodes.push_back({
-        .node = node,
+        .host = host,
         .render_node = render_node,
         .latest = latest,
         .before = std::nullopt,
@@ -51,7 +51,7 @@ void PostLiveWaits(identity::RenderNodeId render_node,
     });
     return;
   }
-  earlier->node = node;
+  earlier->host = host;
   earlier->before = earlier->latest;
   earlier->latest = latest;
 }

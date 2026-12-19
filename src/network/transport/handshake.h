@@ -71,8 +71,8 @@ struct Greeting {
   // printable ASCII of at most kMaxBuildFieldBytes.
   base::core::Build build;
   // The host name of the render node's machine, in a hello: printable ASCII
-  // of at most kMaxHostBytes. A welcome names no host, and neither does the
-  // hello of a build released before the host
+  // of at most kMaxHostBytes. A welcome names no host, and neither does a
+  // hello that ends at the commit
   // (docs/adr/0077-a-hello-names-the-render-nodes-host.md). An empty name
   // takes no byte on the wire: the greeting ends at the commit.
   base::identity::HostName host;
@@ -171,7 +171,7 @@ AwaitWelcome(Connection& connection, const Greeting& hello,
 // hello. When the builds differ, the coordinator node sends a welcome of its
 // own build and the id of no render node. It then closes the connection and
 // fails with kFailedPrecondition, naming both builds. A hello that ends at
-// the commit is read as one of no host, so a build released before the host
+// the commit is read as one of no host, so a build whose hello holds no host
 // is refused this way too. It fails with kPeerGone
 // when the connection closes or resets first. It fails with kUnavailable when
 // no hello comes in time, or the message is not a hello of kControlRole.

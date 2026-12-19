@@ -138,7 +138,7 @@ std::vector<std::byte> HostField(std::uint32_t length, std::string_view name) {
   return field;
 }
 
-// The host of kHostBytes.
+// The host name that kHostBytes encodes.
 constexpr std::string_view kHost = "render-01";
 
 // The field of kHost, written by hand: 9 bytes, "render-01".
@@ -248,7 +248,7 @@ TEST(GreetingTest, ReadsAHellosHostFromTheBytesAfterTheCommit) {
 }
 
 // A greeting that names no host ends at the commit: a welcome, and the
-// hello of a build released before the host. It reads with an empty host.
+// hello of a build whose hello holds no host. It reads with an empty host.
 TEST(GreetingTest, ReadsAGreetingThatEndsAtTheCommitAsOneOfNoHost) {
   const auto hello = HelloRead(HelloBytes({}));
   ASSERT_TRUE(hello.has_value()) << hello.error().message();
@@ -334,7 +334,7 @@ TEST(GreetingTest, RefusesAByteAfterTheHost) {
   EXPECT_FALSE(HelloRead(bytes).has_value());
 }
 
-// A build released before the host sends a hello that ends at the commit.
+// A build whose hello holds no host sends a hello that ends at the commit.
 // The coordinator node reads it, refuses it by its build, and names both.
 // Its welcome ends at the commit too, which that build reads: the refused
 // render node names both builds as well.

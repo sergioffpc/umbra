@@ -328,12 +328,13 @@ struct NodeHeartbeat {
   // shows its own, and `umbra render` those of the render node it forks.
   std::vector<base::machine::LiveFigures> devices;
   // The time the render node's wait sampler caught its threads waiting on
-  // the disk, and on the network mounts
-  // (include/umbra/base/machine/wait_sampler.h). Each is cumulative, from
-  // the sampler's start in the render node's process. Each is absent when
-  // the sampler has no source. On the wire, each is an optional duration in
-  // nanoseconds.
+  // the disk: on a virtiofs mount (include/umbra/base/machine/wait_sampler.h).
+  // It is cumulative, from the sampler's start in the render node's process,
+  // and absent when the sampler has no source. On the wire, it is an
+  // optional duration in nanoseconds.
   std::optional<std::chrono::nanoseconds> sampled_disk;
+  // The same time, caught waiting on the network mounts: on a FUSE network
+  // mount.
   std::optional<std::chrono::nanoseconds> sampled_network;
 };
 

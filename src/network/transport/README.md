@@ -71,8 +71,8 @@ In `src/network/transport/`:
 
 - `handshake.h`: the greetings, and the token's challenge, answer and
   verdict, which both transports exchange. A hello names the render node's
-  host after its build. A welcome ends at the build, as a build of 0.5.0
-  or earlier reads it. It reads and writes them with no
+  host after its build. A welcome ends at the build, the layout that every
+  build reads. It reads and writes them with no
   cryptography, so the fuzz target needs none.
 - `authentication.h`: each end's steps of the token's exchange. It computes
   and checks the proofs.

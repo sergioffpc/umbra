@@ -50,7 +50,7 @@ TEST(LiveWaitsTest, APostKeepsThePostBeforeAndTheFirst) {
                 {.disk = nanoseconds(10), .network = nanoseconds(1)}, start);
   const std::optional<LiveWaits> once = WaitsOf(RenderNode(911));
   ASSERT_TRUE(once.has_value());
-  EXPECT_EQ(once->node, host);
+  EXPECT_EQ(once->host, host);
   EXPECT_EQ(once->latest.waits.disk, nanoseconds(10));
   EXPECT_EQ(once->latest.heard, start);
   EXPECT_FALSE(once->before.has_value());

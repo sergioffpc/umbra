@@ -343,7 +343,7 @@ LiveWaits NodeWaited(std::string_view host, std::uint32_t id,
                      Clock::time_point heard) {
   const NodeWaits then{.disk = before, .network = microseconds(0)};
   return {
-      .node = base::identity::HostName(std::string(host)),
+      .host = base::identity::HostName(std::string(host)),
       .render_node = base::identity::RenderNodeId{id},
       .latest = {.waits = {.disk = latest, .network = microseconds(0)},
                  .heard = heard},

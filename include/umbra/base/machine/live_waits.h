@@ -53,7 +53,7 @@ struct NodeWaits {
 
 // A render node's waits, as one heartbeat said them.
 struct HeardWaits {
-  // The waits.
+  // The times the heartbeat carried, cumulative from the sampler's start.
   NodeWaits waits;
   // When the heartbeat was heard.
   std::chrono::steady_clock::time_point heard;
@@ -61,9 +61,10 @@ struct HeardWaits {
 
 // One render node on the board.
 struct LiveWaits {
-  // The render node's host name, as its hello named it, and its id in the
-  // run.
-  identity::HostName node;
+  // The host name of the render node's machine, as its hello named it. Only
+  // a render node of the IO line's own host counts on it.
+  identity::HostName host;
+  // The render node's number in the run, which keys the board.
   identity::RenderNodeId render_node = identity::kNoRenderNode;
   // Its waits at its last heartbeat.
   HeardWaits latest;
@@ -76,10 +77,10 @@ struct LiveWaits {
 };
 
 // Puts `waits` on the board as those of render node `render_node`, on host
-// `node`, heard at `heard`. They replace the render node's waits heard
+// `host`, heard at `heard`. They replace the render node's waits heard
 // before, which become its `before`.
 void PostLiveWaits(identity::RenderNodeId render_node,
-                   const identity::HostName& node, const NodeWaits& waits,
+                   const identity::HostName& host, const NodeWaits& waits,
                    std::chrono::steady_clock::time_point heard);
 
 // Takes render node `render_node` off the board.
