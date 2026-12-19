@@ -34,7 +34,9 @@ Public headers (`include/umbra/coordinator/checkpoint/`):
     `checkpoint_file.h` writes the checkpoint.
 - `checkpoint_file.h` owns the file's layout. Each product of the frame in
   progress has one part per render var, and every header holds the run's
-  identity.
+  identity. The identity holds the run's `Build`
+  (`include/umbra/base/core/build.h`). The file records the build's version,
+  and its commit abbreviated.
   - `WriteCheckpoint` writes the file beside the old one, and renames it
     over the old one.
   - `RemoveCheckpoint` removes the file.
@@ -44,7 +46,9 @@ Public headers (`include/umbra/coordinator/checkpoint/`):
 - `resume.h` reads a checkpoint back and checks it.
   - `ReadCheckpoint` reads the file.
   - `CheckSameRun` compares the identity with the run's identity now, part
-    by part. It also compares the textures' sizes and times on the disk.
+    by part. It compares the two builds' commits abbreviated, as the file
+    records them. It also compares the textures' sizes and times on the
+    disk.
   - `FirstFrameToRender` finds where the resumed run starts among the
     frames to render.
 

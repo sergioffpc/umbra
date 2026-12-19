@@ -35,6 +35,7 @@
 #include "stage_render.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -247,7 +248,7 @@ TEST_F(LossesTest, ALostRenderNodesEntryHoldsTheCoordinatorNodesMeasuresOnly) {
   ASSERT_EQ(report.render_nodes.size(), 2U);
 
   const RenderNodeFrame& gone = report.render_nodes.at(0);
-  EXPECT_EQ(gone.host, "render-01");
+  EXPECT_EQ(gone.host, base::quantity::HostName("render-01"));
   EXPECT_EQ(gone.lost, RenderNodeFrame::Lost::kYes);
   EXPECT_FALSE(gone.figures.has_value());
   EXPECT_EQ(gone.measures.passes, 1U);

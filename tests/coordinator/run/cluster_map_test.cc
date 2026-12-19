@@ -40,6 +40,7 @@
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"
 #include "umbra/contract/metric/device_kind.h"
@@ -86,7 +87,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
                        Bytes held = Bytes()) {
   RenderNodeFrame node;
   node.number = number;
-  node.host = std::move(host);
+  node.host = base::quantity::HostName(std::move(host));
   node.fit = static_cast<std::uint32_t>(did.size());
   network::protocol::RenderNodeFigures figures;
   figures.sync.time = PhaseTime(sync);
@@ -189,7 +190,7 @@ TEST(ClusterMapTest, EachRenderNodesDevicesPercentagesAddUpToItsOwn) {
         SumOf(row.devices,
               [](const DeviceRow& device) { return device.share_of_render; }),
         WholeHundredthsOf(row.share))
-        << row.host;
+        << row.host.Text();
   }
 }
 
@@ -372,7 +373,7 @@ TEST_F(ClusterMapRunTest, ARenderNodeLostMidFrameKeepsThePassesOfItsFilms) {
   EXPECT_EQ(map.passes, 3U);
   ASSERT_EQ(map.render_nodes.size(), 2U);
   const RenderNodeRow& gone = map.render_nodes.at(0);
-  EXPECT_EQ(gone.host, "render-01");
+  EXPECT_EQ(gone.host, base::quantity::HostName("render-01"));
   EXPECT_EQ(gone.lost, RenderNodeRow::Lost::kYes);
   EXPECT_EQ(gone.passes, 1U);
   EXPECT_EQ(gone.share, FromHundredths(33));

@@ -39,6 +39,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -213,8 +214,10 @@ class FakeRenderNode {
       ADD_FAILURE() << identity_.error().message();
       return std::nullopt;
     }
-    network::protocol::NodeJoin join{
-        .host = host_, .devices = {}, .identity = *identity_, .load_time = {}};
+    network::protocol::NodeJoin join{.host = base::quantity::HostName(host_),
+                                     .devices = {},
+                                     .identity = *identity_,
+                                     .load_time = {}};
     for (std::uint32_t index = 0; index < devices_; ++index) {
       join.devices.push_back(
           {.name = contract::metric::DeviceName(

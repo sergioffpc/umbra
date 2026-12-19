@@ -257,8 +257,7 @@ CheckpointsOf(const RunRequest& request, const std::string& settings,
   }
   const RunCheckpoints& asked = *request.checkpoints;
   checkpoint::CheckpointIdentity run{
-      .umbra = asked.version,
-      .commit = asked.commit,
+      .build = asked.build,
       .scene = checkpoint::CanonicalScenePath(request.scene),
       .settings = settings,
       .layers = identity.layers,
