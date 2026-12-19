@@ -14,6 +14,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -408,6 +411,134 @@ TEST(ProtocolTest, ACleanLeaveCarriesItsFigures) {
   ExpectSomeFigures(*left->figures);
 }
 
+// A time of a whole count of nanoseconds, as the figures hold a time.
+contract::metric::PhaseTime Nanoseconds(std::int64_t count) {
+  return std::chrono::nanoseconds(count);
+}
+
+// Returns a render node's figures whose every duration has a value of its
+// own. Each is a second and a count of nanoseconds, from 1 on, in the order
+// the figures declare them. No double holds such a time exactly, so only a
+// field that crosses as its nanoseconds reads back with its count.
+RenderNodeFigures FiguresOfDurations() {
+  constexpr std::int64_t kSecond = 1'000'000'000;
+  std::int64_t count = 0;
+  const auto next = [&count] { return Nanoseconds(kSecond + ++count); };
+  RenderNodeFigures figures;
+  contract::metric::LoadStatistics load;
+  load.time = next();
+  load.io.blocked = next();
+  figures.load = load;
+  figures.sync.time = next();
+  for (contract::metric::PrimSyncStatistics& type : figures.sync.prim_types) {
+    type.work = next();
+  }
+  figures.sync.dicing.work = next();
+  figures.sync.dicing.wall = next();
+  figures.sync.dicing.cpu = next();
+  figures.commit = next();
+  DeviceFigures device{.name = "cpu0",
+                       .fit = contract::metric::CommitFit::kFits,
+                       .commit = {},
+                       .products = {{.passes = 1,
+                                     .batches = 1,
+                                     .batch_time = next(),
+                                     .time = next(),
+                                     .waiting = next(),
+                                     .dropped_samples = 0}},
+                       .waiting = next()};
+  device.commit.copy_time = next();
+  device.commit.structures_time = next();
+  device.commit.tlas_time = next();
+  figures.devices = {device};
+  figures.film_wait = next();
+  figures.time = next();
+  figures.system.memory_stalled = next();
+  figures.system.throttled = next();
+  figures.system.cpu_pressure = next();
+  figures.system.cpu_usage = next();
+  return figures;
+}
+
+// The durations of `figures`, in the order FiguresOfDurations sets them.
+std::vector<std::optional<contract::metric::PhaseTime>> DurationsOf(
+    const RenderNodeFigures& figures) {
+  std::vector<std::optional<contract::metric::PhaseTime>> durations;
+  if (figures.load.has_value()) {
+    durations.emplace_back(figures.load->time);
+    durations.push_back(figures.load->io.blocked);
+  }
+  durations.emplace_back(figures.sync.time);
+  for (const contract::metric::PrimSyncStatistics& type :
+       figures.sync.prim_types) {
+    durations.emplace_back(type.work);
+  }
+  durations.emplace_back(figures.sync.dicing.work);
+  durations.emplace_back(figures.sync.dicing.wall);
+  durations.emplace_back(figures.sync.dicing.cpu);
+  durations.emplace_back(figures.commit);
+  for (const DeviceFigures& device : figures.devices) {
+    for (const DeviceProductFigures& product : device.products) {
+      durations.emplace_back(product.batch_time);
+      durations.emplace_back(product.time);
+      durations.emplace_back(product.waiting);
+    }
+    durations.emplace_back(device.waiting);
+    durations.emplace_back(device.commit.copy_time);
+    durations.emplace_back(device.commit.structures_time);
+    durations.emplace_back(device.commit.tlas_time);
+  }
+  durations.emplace_back(figures.film_wait);
+  durations.emplace_back(figures.time);
+  durations.push_back(figures.system.memory_stalled);
+  durations.emplace_back(figures.system.throttled);
+  durations.push_back(figures.system.cpu_pressure);
+  durations.push_back(figures.system.cpu_usage);
+  return durations;
+}
+
+// Every duration of a render node's figures reads back to the nanosecond.
+// Each of them is sent as a second and its own count of nanoseconds, and
+// reads back as that count.
+TEST(ProtocolTest, EveryDurationOfTheFiguresReadsBackToTheNanosecond) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(Send(*pair.render_node, FiguresOfDurations()).has_value());
+  const auto figures =
+      ReadFigures(Next(*pair.coordinator_node, MessageKind::kFigures));
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+
+  const auto durations = DurationsOf(*figures);
+  // The figures hold 20 durations beside one per prim type.
+  ASSERT_EQ(durations.size(), 20U + contract::metric::kPrimTypes);
+  for (std::size_t index = 0; index < durations.size(); ++index) {
+    ASSERT_TRUE(durations.at(index).has_value()) << index;
+    EXPECT_EQ(
+        std::chrono::round<std::chrono::nanoseconds>(*durations.at(index)),
+        std::chrono::nanoseconds(1'000'000'001 +
+                                 static_cast<std::int64_t>(index)))
+        << index;
+  }
+}
+
+// A duration crosses as a whole count of nanoseconds. A time finer than a
+// nanosecond reads back as the nearest one: 0.4 ns over a second is a
+// second, and 0.4 ns under it too.
+TEST(ProtocolTest, ADurationRoundsToTheNearestNanosecond) {
+  RenderNodeFigures sent;
+  sent.time = contract::metric::PhaseTime(1.0000000004);
+  sent.film_wait = contract::metric::PhaseTime(0.9999999996);
+  sent.system.cpu_usage = contract::metric::PhaseTime(1.0000000004);
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
+  const auto figures =
+      ReadFigures(Next(*pair.coordinator_node, MessageKind::kFigures));
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+
+  EXPECT_EQ(figures->time, std::chrono::seconds(1));
+  EXPECT_EQ(figures->film_wait, std::chrono::seconds(1));
+  EXPECT_EQ(figures->system.cpu_usage, std::chrono::seconds(1));
+}
+
 // Figures cut short are refused. A payload of figures one byte short
 // does not read.
 TEST(ProtocolTest, FiguresCutShortAreRefused) {
@@ -521,8 +652,7 @@ TEST(ProtocolTest, APixelLargerThanAChunkGoesAloneInOne) {
 
 // A block carries the film interval T that the coordinator node sized it by.
 // The render node schedules its partial films by that T. A block with
-// T = 12.5 s reads back with its product frame, its passes and its T. A
-// block with a T of zero, below zero, infinite or NaN does not read.
+// T = 12.5 s reads back with its product frame, its passes and its T.
 TEST(ProtocolTest, ABlockReadsBackWithItsFilmInterval) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.coordinator_node,
@@ -536,6 +666,31 @@ TEST(ProtocolTest, ABlockReadsBackWithItsFilmInterval) {
   EXPECT_EQ(block->passes.first, 4U);
   EXPECT_EQ(block->passes.end, 6U);
   EXPECT_EQ(block->film_interval, std::chrono::duration<double>(12.5));
+}
+
+// A block's T crosses as its nanoseconds, in 64 bits, the last field of
+// the block. A T of 1.000000001 s is 1 000 000 001 on the wire, and reads
+// back to the nanosecond. A block with a T of zero, below zero, infinite or
+// NaN does not read.
+TEST(ProtocolTest, ABlocksFilmIntervalCrossesAsItsNanoseconds) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(
+      Send(*pair.coordinator_node,
+           PassBlock{.product = {.frame = 3, .product = 1},
+                     .passes = {.first = 4, .end = 6},
+                     .film_interval = std::chrono::nanoseconds(1'000'000'001)})
+          .has_value());
+  const std::vector<std::byte> payload =
+      Next(*pair.render_node, MessageKind::kBlock);
+  ASSERT_GE(payload.size(), sizeof(std::int64_t));
+  std::array<std::byte, sizeof(std::int64_t)> last{};
+  std::ranges::copy(std::span(payload).last(last.size()), last.begin());
+  const auto on_the_wire = std::bit_cast<std::int64_t>(last);
+  EXPECT_EQ(on_the_wire, 1'000'000'001);
+  const auto block = ReadBlock(payload);
+  ASSERT_TRUE(block.has_value()) << block.error().message();
+  EXPECT_EQ(std::chrono::round<std::chrono::nanoseconds>(block->film_interval),
+            std::chrono::nanoseconds(1'000'000'001));
 
   for (const double interval :
        {0.0, -1.0, std::numeric_limits<double>::infinity(),
