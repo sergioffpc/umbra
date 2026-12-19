@@ -11,7 +11,7 @@
 // time. It counts the time the device waited for passes its feed did not
 // have yet, too, and the samples it dropped as not finite
 // (include/umbra/integrator/pixel_sums.h). A render node reports these counts
-// to its coordinator for each device
+// to its coordinator node for each device
 // (include/umbra/remote/render_node_figures.h). See
 // include/umbra/device/pass_counter.h for sample passes and the batches
 // devices take them in.
@@ -147,7 +147,7 @@ class BatchLog {
   [[nodiscard]] std::uint64_t dropped() const { return dropped_; }
 
   // The time the device waited for passes of the product. On a render node,
-  // the device waits for blocks from the coordinator, or for the product's
+  // the device waits for blocks from the coordinator node, or for the product's
   // end. None on a counter of its own, which never waits.
   [[nodiscard]] std::chrono::steady_clock::duration waited() const {
     return waited_;

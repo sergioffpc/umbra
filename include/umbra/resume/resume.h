@@ -29,8 +29,8 @@
 // progress must be among them, or the resumed run has no frame to take it
 // up in. umbra checks it all the same, since a user may copy or rename a run
 // directory. The frames before it were written, and the resumed run skips
-// them. The coordinator decides what the resumed run does with the frame in
-// progress (include/umbra/coordinator/coordinator.h, RunCheckpoints).
+// them. The coordinator node decides what the resumed run does with the frame
+// in progress (include/umbra/coordinator/coordinator_node.h, RunCheckpoints).
 #pragma once
 
 #include <cstdint>

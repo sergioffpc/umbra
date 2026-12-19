@@ -6,11 +6,11 @@ renderer (`docs/adr/0012-umbra-is-a-hydra-renderer.md`,
 they sync into host copies. The render delegate commits the host copies to
 every device of the render node
 (`docs/adr/0013-devices-render-from-their-own-memory.md`). It renders each
-render product through a render pass of its own. The coordinator hands out
-the passes, and the device films go back to it as partial films.
+render product through a render pass of its own. The coordinator node hands
+out the passes, and the device films go back to it as partial films.
 
 No OpenUSD type leaves the render delegate. The render delegate merges,
-denoises and writes nothing: the coordinator does. It keeps the frame's
+denoises and writes nothing: the coordinator node does. It keeps the frame's
 figures in `render`'s types, and the render node reports them
 (`src/render/README.md`).
 
@@ -66,9 +66,9 @@ Sources (`src/delegate/`):
     memory (`kResourceExhausted`). The device sits out every later frame,
     and gets no change set and no pass.
   - `render_pass.h`: the render pass and the render buffers. The render pass
-    prepares a product's render. The coordinator's blocks feed its counter,
-    and it takes the device films as partial films. Its render buffers hold
-    each partial film as it is merged.
+    prepares a product's render. The coordinator node's blocks feed its
+    counter, and it takes the device films as partial films. Its render
+    buffers hold each partial film as it is merged.
   - `frame_render.h`: the render of a frame's products on every device at
     once. A device moves to the next product as it finds no pass left. It
     goes back to a product it left when that product gets passes later.
@@ -129,9 +129,10 @@ Sources (`src/delegate/`):
     `commit_cameras.h` also warns of a camera whose exposure scale is not
     finite and positive, which renders at a scale of 1.
   - `commit_products.h`: the render products the render settings commit, as
-    the coordinator writes them. It describes the settings prim to `render`,
-    which converts it (`include/umbra/render/settings_products.h`). It
-    indexes each product's camera and places it at the frame.
+    the coordinator node writes them. It describes the settings prim to
+    `render`, which converts it
+    (`include/umbra/render/settings_products.h`). It indexes each product's
+    camera and places it at the frame.
   - `commit_warnings.h`: the warnings of the commits, each logged once.
   - `commit_description.h`: the debug description of a commit.
 - Lights, motion and subdivision:

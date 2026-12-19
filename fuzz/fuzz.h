@@ -9,7 +9,7 @@
 // build. Three parsers read the network:
 //
 // - the mDNS messages of any machine on the link (src/ext/mdns);
-// - the frames and greetings of a connection between a coordinator and a
+// - the frames and greetings of a connection between a coordinator node and a
 //   render node (src/cluster);
 // - the messages of a run that cross that connection once its greetings are
 //   done (src/remote/protocol.cc).

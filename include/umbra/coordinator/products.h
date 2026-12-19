@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render products of a frame, as the coordinator writes them. The
-// coordinator reads the RenderSettings prim without Hydra
+// The render products of a frame, as the coordinator node writes them. The
+// coordinator node reads the RenderSettings prim without Hydra
 // (include/umbra/ext/usd/render_settings.h). It holds no scene and no render
 // index, yet it folds each product film and writes the product's file.
 //
-// The coordinator converts each product by the render module's rules. The
+// The coordinator node converts each product by the render module's rules. The
 // render delegate commits a product by the same rules
 // (include/umbra/render/settings_products.h). A product has a file, a
 // framing, a data window, samples per pixel and render vars.
 //
 // This file reads nothing that only the camera gives, since the coordinator
-// has no camera model. The render nodes evaluate the cameras in their sync.
-// They send a product's worldToCamera, worldToNDC and file pixel aspect
+// node has no camera model. The render nodes evaluate the cameras in their
+// sync. They send a product's worldToCamera, worldToNDC and file pixel aspect
 // ratio when they commit each frame (kCommitted,
 // include/umbra/remote/protocol.h). Before that, the two transforms are the
 // identity, and the pixel aspect ratio is the product's own.

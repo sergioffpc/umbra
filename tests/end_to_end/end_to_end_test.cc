@@ -6,8 +6,9 @@
 // that the test writes. Two setups run:
 //
 // - `umbra render` on one machine, which forks a render node of its own.
-// - A coordinator with two render nodes, `umbra join`. The render nodes find
-//   the coordinator by mDNS and join it over TCP on the machine's loopback.
+// - A coordinator node with two render nodes, `umbra join`. The render nodes
+//   find the coordinator node by mDNS and join it over TCP on the machine's
+//   loopback.
 //
 // Two renders of one stage give the same images, up to the rounding of the
 // films' merges. That holds however the render nodes share the passes. A
@@ -19,9 +20,9 @@
 // A terminal sends its signals to its whole foreground process group. That
 // group holds the render node of the fork too. So each run here has a
 // process group of its own, and the test signals the group, as a terminal
-// does. The render node ignores the signals, so its coordinator alone
+// does. The render node ignores the signals, so its coordinator node alone
 // decides. A render node that did not ignore them would be lost to its
-// coordinator, and the coordinator would say so.
+// coordinator node, and the coordinator node would say so.
 //
 // apps/umbra glues the modules together. tests/umbra/ and tests/cpu_check/
 // test the parts it owns beyond the glue. These tests check the glue
@@ -590,21 +591,21 @@ class EndToEndTest : public testing::Test {
   }
 
   // Renders `scene` under `root` with `options`, on a cluster. The
-  // coordinator has no render node of its own. Two render nodes join its
+  // coordinator node has no render node of its own. Two render nodes join its
   // cluster on `interface`, each on cpu0. The test stops them once the
-  // coordinator ends. Returns how the coordinator ended.
+  // coordinator node ends. Returns how the coordinator node ended.
   Ended RenderOnACluster(std::string_view root,
                          const std::filesystem::path& scene,
                          const std::string& interface,
                          std::vector<std::string> options = {}) {
     const std::string cluster = std::format("e2e-{}", getpid());
-    std::vector<std::string> coordinator{
+    std::vector<std::string> coordinator_node{
         "--devices=none",
         std::format("--cluster={}", cluster),
         std::format("--interface={}", interface),
     };
-    std::ranges::move(options, std::back_inserter(coordinator));
-    auto run = Render(root, scene, coordinator);
+    std::ranges::move(options, std::back_inserter(coordinator_node));
+    auto run = Render(root, scene, coordinator_node);
     const std::vector<std::string> node{
         std::format("--cluster={}", cluster),
         std::format("--interface={}", interface),
@@ -629,8 +630,8 @@ class EndToEndTest : public testing::Test {
 };
 
 // `umbra render` on one machine renders every frame with the render node it
-// forks. That render node joins its coordinator over the loopback. Two such
-// renders give the same images. The test needs no multicast, so it runs on
+// forks. That render node joins its coordinator node over the loopback. Two
+// such renders give the same images. The test needs no multicast, so it runs on
 // any machine. It is the one-machine half of
 // OneMachineAndAClusterRenderTheSameImages, which needs a cluster.
 TEST_F(EndToEndTest, OneMachineRendersWithTheRenderNodeOfItsFork) {
@@ -725,8 +726,8 @@ def Scope "Render"
 
 // A cluster renders the same images as one machine. The test renders the
 // stage once with `umbra render` alone. It renders it again on a coordinator
-// with two render nodes that join by mDNS. Both color and depth match, frame
-// by frame. The test skips on a machine with no multicast interface.
+// node with two render nodes that join by mDNS. Both color and depth match,
+// frame by frame. The test skips on a machine with no multicast interface.
 TEST_F(EndToEndTest, OneMachineAndAClusterRenderTheSameImages) {
   const auto interface = MulticastInterface();
   if (!interface.has_value()) {
@@ -1177,7 +1178,7 @@ TEST_F(EndToEndTest, EncodeHasNoOverwriteOption) {
       << ended.errors;
 }
 
-// --devices=none without --cluster is a usage error. A coordinator without
+// --devices=none without --cluster is a usage error. A coordinator node without
 // devices renders only with render nodes that join it, so it needs a
 // cluster.
 TEST_F(EndToEndTest, DevicesNoneWithoutAClusterIsAUsageError) {
@@ -1186,7 +1187,7 @@ TEST_F(EndToEndTest, DevicesNoneWithoutAClusterIsAUsageError) {
   EXPECT_EQ(ended.status, 2);
   EXPECT_TRUE(ended.errors.contains(
       "--devices=none needs --cluster: without devices of its own, the "
-      "coordinator renders only with render nodes that join it"))
+      "coordinator node renders only with render nodes that join it"))
       << ended.errors;
 }
 
@@ -1244,8 +1245,8 @@ TEST_F(EndToEndTest, ADryRunRefusesAProductWithoutAFrameTokenOverFrames) {
 }
 
 // A device that the machine lacks, such as cpu99, is a usage error. The
-// render node of the fork would refuse it, and never join. The coordinator
-// would wait for it, so the coordinator refuses the device first.
+// render node of the fork would refuse it, and never join. The coordinator node
+// would wait for it, so the coordinator node refuses the device first.
 TEST_F(EndToEndTest, ADeviceThatIsNoneOfTheMachinesIsAUsageError) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   const Ended ended = Render("run", scene, {"--devices=cpu99"})->Wait();
@@ -1253,8 +1254,8 @@ TEST_F(EndToEndTest, ADeviceThatIsNoneOfTheMachinesIsAUsageError) {
   EXPECT_TRUE(ended.errors.contains("cpu99")) << ended.errors;
 }
 
-// The film interval is no option, since the coordinator chooses each render
-// node's film interval. --film-interval is unknown, a usage error.
+// The film interval is no option, since the coordinator node chooses each
+// render node's film interval. --film-interval is unknown, a usage error.
 TEST_F(EndToEndTest, TheFilmIntervalIsNoOption) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   const Ended ended = Render("run", scene, {"--film-interval=1,30"})->Wait();
@@ -1263,7 +1264,7 @@ TEST_F(EndToEndTest, TheFilmIntervalIsNoOption) {
       << ended.errors;
 }
 
-// The render node of the fork holds its coordinator's cluster token. Here
+// The render node of the fork holds its coordinator node's cluster token. Here
 // the token comes from UMBRA_CLUSTER_TOKEN, which the render node inherits.
 // It proves the token, and joins.
 TEST_F(EndToEndTest, TheRenderNodeOfTheForkHoldsTheClusterToken) {

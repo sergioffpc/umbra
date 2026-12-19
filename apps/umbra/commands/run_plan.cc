@@ -22,7 +22,7 @@
 #include "commands/command.h"
 #include "commands/render_request.h"
 #include "frames.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/core/error.h"
 #include "umbra/delegate/session.h"
 #include "umbra/ext/json/json.h"

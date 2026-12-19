@@ -34,7 +34,7 @@
 //
 // A tag is an empty type that declares its number's type, Rep. Rep is
 // unsigned and has one width everywhere. A frame is as wide in a render
-// node as in the coordinator.
+// node as in the coordinator node.
 //
 // A raw number becomes an index or a count only through the explicit
 // constructor, at a boundary. The wire keeps its own widths. Value() reads

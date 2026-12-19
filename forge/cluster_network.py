@@ -2,7 +2,7 @@
 # Copyright The Umbra Authors
 """Runs a command in a network namespace of its own, with a network for mDNS.
 
-The macro benchmark of a cluster (forge.bench_cluster) runs a coordinator
+The macro benchmark of a cluster (forge.bench_cluster) runs a coordinator node
 and render nodes as umbra processes. They find one another by mDNS. mDNS
 needs an interface with multicast other than loopback. The benchmark must
 not touch the host's network. So this module enters a new network

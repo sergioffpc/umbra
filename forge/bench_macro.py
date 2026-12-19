@@ -50,7 +50,7 @@ per run. The phases:
   the devices of every render node hold after the last commit.
 - ``render``: from a frame's first pass handed out to its last pass
   folded;
-- ``denoise``: on the coordinator, only when a product denoises;
+- ``denoise``: on the coordinator node, only when a product denoises;
 - ``write``: with the bytes written, the time blocked on IO and the major
   faults;
 - ``frame``: the frames' whole time, with the frames and the peak RSS;
@@ -62,7 +62,7 @@ that they did render.
 
 The denoise has cases of its own, on the Cornell box and the forest. Their
 ``/Render/denoise`` settings render frames 1 to 5 of a 1920 × 1080 image,
-or 1536 × 1536 for the box. The coordinator denoises the color on its CPU.
+or 1536 × 1536 for the box. The coordinator node denoises the color on its CPU.
 The two cases:
 
 - ``macro/<scene>/<devices>/denoise/cold``: the first frame's denoise,

@@ -42,9 +42,9 @@ namespace {
 
 using core::ErrorCode;
 
-// The coordinator's endpoint, as a render node knows it. The transport in
-// memory has one coordinator, whatever the endpoint says.
-constexpr Endpoint kCoordinator{.address = {10, 0, 0, 1}, .port = 7300};
+// The coordinator node's endpoint, as a render node knows it. The transport in
+// memory has one coordinator node, whatever the endpoint says.
+constexpr Endpoint kCoordinatorNode{.address = {10, 0, 0, 1}, .port = 7300};
 
 // Gives a build other than this umbra's, with the same version and another
 // commit. A machine left on an earlier commit of a branch runs such a build.
@@ -82,55 +82,56 @@ void ExpectCarried(Connection& sender, Connection& receiver, MessageKind kind) {
   EXPECT_TRUE(std::ranges::equal(received->payload, payload));
 }
 
-// A coordinator accepts a render node of its own build. Both ends hold a
+// A coordinator node accepts a render node of its own build. Both ends hold a
 // Link of the same session, the first one. The connection carries messages
 // both ways. The test sends the kinds of message that a render sends.
 TEST(InMemoryTransportTest, AcceptsARenderNodeOfItsBuild) {
   InMemoryNetwork network;
-  auto render_node = network.Connect(kCoordinator);
+  auto render_node = network.Connect(kCoordinatorNode);
   ASSERT_TRUE(render_node.has_value()) << render_node.error().message();
   auto accepted = network.Accept(kNow);
   if (!accepted.has_value() || !accepted->has_value()) {
     FAIL() << "the render node's connections were not accepted";
   }
-  Link& coordinator = **accepted;
+  Link& coordinator_node = **accepted;
 
   EXPECT_EQ(render_node->session, 1U);
-  EXPECT_EQ(coordinator.session, render_node->session);
-  EXPECT_EQ(render_node->peer, kCoordinator);
+  EXPECT_EQ(coordinator_node.session, render_node->session);
+  EXPECT_EQ(render_node->peer, kCoordinatorNode);
 
-  ExpectCarried(*render_node->control, *coordinator.control,
+  ExpectCarried(*render_node->control, *coordinator_node.control,
                 MessageKind::kJoin);
-  ExpectCarried(*coordinator.control, *render_node->control,
+  ExpectCarried(*coordinator_node.control, *render_node->control,
                 MessageKind::kFrame);
-  ExpectCarried(*coordinator.control, *render_node->control, MessageKind::kRun);
-  ExpectCarried(*render_node->control, *coordinator.control,
+  ExpectCarried(*coordinator_node.control, *render_node->control,
+                MessageKind::kRun);
+  ExpectCarried(*render_node->control, *coordinator_node.control,
                 MessageKind::kFilmChunk);
 }
 
-// The coordinator gives each render node its own session id. Two render
+// The coordinator node gives each render node its own session id. Two render
 // nodes connect and get the ids 1 and 2.
 TEST(InMemoryTransportTest, GivesEachRenderNodeItsOwnSession) {
   InMemoryNetwork network;
-  const auto first = network.Connect(kCoordinator);
-  const auto second = network.Connect(kCoordinator);
+  const auto first = network.Connect(kCoordinatorNode);
+  const auto second = network.Connect(kCoordinatorNode);
   ASSERT_TRUE(first.has_value()) << first.error().message();
   ASSERT_TRUE(second.has_value()) << second.error().message();
   EXPECT_EQ(first->session, 1U);
   EXPECT_EQ(second->session, 2U);
 }
 
-// A refusal costs the coordinator one render node, and the coordinator goes
-// on listening. A render node of another commit is refused. The next render
-// node, of the coordinator's build, gets the first session id. The refused
-// render node took none.
+// A refusal costs the coordinator node one render node, and the coordinator
+// node goes on listening. A render node of another commit is refused. The next
+// render node, of the coordinator node's build, gets the first session id. The
+// refused render node took none.
 TEST(InMemoryTransportTest, AcceptsARenderNodeAfterRefusingOne) {
   InMemoryNetwork network;
   const core::testing::LogCapture logged;
-  const auto refused = network.ConnectAs(kCoordinator, OtherCommit());
+  const auto refused = network.ConnectAs(kCoordinatorNode, OtherCommit());
   ASSERT_FALSE(refused.has_value());
 
-  const auto render_node = network.Connect(kCoordinator);
+  const auto render_node = network.Connect(kCoordinatorNode);
   ASSERT_TRUE(render_node.has_value()) << render_node.error().message();
   EXPECT_EQ(render_node->session, 1U);
   const auto accepted = network.Accept(kNow);
@@ -140,12 +141,12 @@ TEST(InMemoryTransportTest, AcceptsARenderNodeAfterRefusingOne) {
   EXPECT_EQ((*accepted)->session, render_node->session);
 }
 
-// A render node pairs with a coordinator of the same build. The other tests
-// of this file connect such a pair too. Here the test names both builds. So
-// the check compares two builds, rather than one end's default.
+// A render node pairs with a coordinator node of the same build. The other
+// tests of this file connect such a pair too. Here the test names both builds.
+// So the check compares two builds, rather than one end's default.
 TEST(InMemoryTransportTest, PairsARenderNodeOfItsBuild) {
   InMemoryNetwork network(ThisBuild());
-  const auto render_node = network.ConnectAs(kCoordinator, ThisBuild());
+  const auto render_node = network.ConnectAs(kCoordinatorNode, ThisBuild());
   ASSERT_TRUE(render_node.has_value()) << render_node.error().message();
   const auto accepted = network.Accept(kNow);
   ASSERT_TRUE(accepted.has_value()) << accepted.error().message();
@@ -153,18 +154,18 @@ TEST(InMemoryTransportTest, PairsARenderNodeOfItsBuild) {
 }
 
 // Both ends refuse a render node of another commit, though its version is
-// the coordinator's. The render node's passes might differ from the
-// coordinator's. The case shows this:
+// the coordinator node's. The render node's passes might differ from the
+// coordinator node's. The case shows this:
 //
 // - Connect fails with kFailedPrecondition, since a retry changes nothing.
-// - The error names both builds. The coordinator's build comes from its
+// - The error names both builds. The coordinator node's build comes from its
 //   welcome.
-// - The coordinator gives no Link for the render node.
-// - The coordinator warns, and names both builds.
+// - The coordinator node gives no Link for the render node.
+// - The coordinator node warns, and names both builds.
 TEST(InMemoryTransportTest, RefusesARenderNodeOfAnotherBuild) {
   InMemoryNetwork network;
   const core::testing::LogCapture logged;
-  const auto render_node = network.ConnectAs(kCoordinator, OtherCommit());
+  const auto render_node = network.ConnectAs(kCoordinatorNode, OtherCommit());
   const std::string warning = logged.Text();
 
   ASSERT_FALSE(render_node.has_value());
@@ -180,14 +181,14 @@ TEST(InMemoryTransportTest, RefusesARenderNodeOfAnotherBuild) {
   EXPECT_FALSE(accepted->has_value());
 }
 
-// A coordinator of another build refuses a render node of this build alike,
-// whichever end is newer. A build is a version and a commit. A difference in
-// either one makes another build. Here the coordinator has another version
-// of the same commit.
-TEST(InMemoryTransportTest, IsRefusedByACoordinatorOfAnotherBuild) {
+// A coordinator node of another build refuses a render node of this build
+// alike, whichever end is newer. A build is a version and a commit. A
+// difference in either one makes another build. Here the coordinator node has
+// another version of the same commit.
+TEST(InMemoryTransportTest, IsRefusedByACoordinatorNodeOfAnotherBuild) {
   InMemoryNetwork network(OtherVersion());
   const core::testing::LogCapture logged;
-  const auto render_node = network.Connect(kCoordinator);
+  const auto render_node = network.Connect(kCoordinatorNode);
   const std::string warning = logged.Text();
 
   ASSERT_FALSE(render_node.has_value());

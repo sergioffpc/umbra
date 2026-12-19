@@ -60,7 +60,7 @@ FirstReadableWithin(std::span<const int> sockets,
 // Sets the options of a render node's connection on `socket`: TCP
 // keepalive, TCP_NODELAY and the buffers. The buffers grow as far as the
 // kernel's limits allow. The render node calls this before it connects.
-// The coordinator calls it once it reads an accepted connection's hello.
+// The coordinator node calls it once it reads an accepted connection's hello.
 [[nodiscard]] std::expected<void, core::Error> SetLinkOptions(int socket);
 
 // The endpoint of the other end of `socket`'s connection.

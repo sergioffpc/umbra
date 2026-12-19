@@ -39,10 +39,10 @@ The OpenUSD bridge, `umbra::ext::usd`, has four parts:
   framing they inherit. It reads their render vars, and their samples per
   pixel from the attribute its caller names. It reads the stage's time codes
   too. `settings_prim.h` holds the values it reads.
-- `scene.h` gives the same reads to the coordinator, which is built without
-  exceptions and RTTI. The stage's handle stays inside the bridge.
+- `scene.h` gives the same reads to the coordinator node, which is built
+  without exceptions and RTTI. The stage's handle stays inside the bridge.
 
-A render node and a coordinator both read render settings this way. The
+A render node and a coordinator node both read render settings this way. The
 render delegate reads the scene through OpenUSD's and Hydra's own API.
 
 The OpenSubdiv bridge, `umbra::ext::opensubdiv`, routes OpenSubdiv's errors

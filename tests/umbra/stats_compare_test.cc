@@ -19,7 +19,7 @@
 // - the JSON holds each run's identity and totals, each frame's pair of
 //   figures, and the frames one run alone holds.
 //
-// The reports are written here as the coordinator writes them, with only
+// The reports are written here as the coordinator node writes them, with only
 // the fields the comparison reads.
 
 #include "stats_compare.h"
@@ -69,7 +69,7 @@ struct Figures {
   double sync = 2.31;
   // See seconds.
   double commit_seconds = 3.12;
-  // The coordinator's peak memory.
+  // The coordinator node's peak memory.
   std::uint64_t peak_rss_bytes = 1073741824;
   // The passes of cpu0, the time it rendered them, and its time waiting.
   std::uint64_t passes = 384;
@@ -144,7 +144,7 @@ TEST(StatsCompareTest, AFrameShowsEachPhaseNewFirstThenTheBaseAndTheChange) {
             "  write: 94 ms (was 96 ms, −2%)\n"
             "  sync: 2.28 s (was 2.31 s, −1%)\n"
             "  commit: 1.40 s (was 3.12 s, −55%) *\n"
-            "  peak RSS: 1.1 GiB (was 1.0 GiB, +10%), coordinator\n"
+            "  peak RSS: 1.1 GiB (was 1.0 GiB, +10%), coordinator node\n"
             "Device cpu0\n"
             "  rate: 14.4 passes/s (was 12.5 passes/s, +15%)\n"
             "  waiting: 300 ms (was 700 ms, −57%)\n");
@@ -187,7 +187,7 @@ TEST(StatsCompareTest, FramesShowTheTotalsOfThoseInBothAndALineEach) {
             "  sync: 4.62 s (was 4.62 s), 2.31 s a frame (was 2.31 s)\n"
             "  commit: 6.24 s (was 6.24 s), 3.12 s a frame (was 3.12 s)\n"
             "  slowest frame: 2, 10.00 s (was 12.00 s, −17%)\n"
-            "  peak RSS: 1.0 GiB (was 1.0 GiB), coordinator\n"
+            "  peak RSS: 1.0 GiB (was 1.0 GiB), coordinator node\n"
             "Frame 1: 9.00 s (was 10.00 s, −10%)\n"
             "Frame 2: 10.00 s (was 12.00 s, −17%)\n"
             "Only in the base: frame 3\n"
@@ -323,7 +323,7 @@ TEST(StatsCompareTest, AFrameComparesItsIo) {
   const auto text = CompareText(base, current);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(
-      text->contains("  peak RSS: 1.0 GiB (was 1.0 GiB), coordinator\n"
+      text->contains("  peak RSS: 1.0 GiB (was 1.0 GiB), coordinator node\n"
                      "  load blocked: 500 ms (was 400 ms, +25%)\n"
                      "  load network read: 1.2 GiB (was 1.0 GiB, +20%)\n"
                      "  write blocked: 1 ms (was 1 ms)\n"
@@ -345,7 +345,7 @@ TEST(StatsCompareTest, TheTotalsCompareTheIoSummed) {
   const auto text = CompareText(base, current);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(
-      text->contains("  peak RSS: 1.0 GiB (was 1.0 GiB), coordinator\n"
+      text->contains("  peak RSS: 1.0 GiB (was 1.0 GiB), coordinator node\n"
                      "  load blocked: 1.00 s (was 800 ms, +25%)\n"
                      "  load network read: 2.4 GiB (was 2.0 GiB, +20%)\n"
                      "  write blocked: 2 ms (was 2 ms)\n"

@@ -27,7 +27,7 @@ Each of them depends on `device`, never the reverse:
 - `integrator`: the light of a path, which draws on all of the others.
 
 Of the film, `device` keeps the layout and the running mean (`film_layout.h`).
-The host's merge, the render node and the coordinator read them too.
+The host's merge, the render node and the coordinator node read them too.
 
 The module's points, vectors, directions, normals, boxes and transforms are
 `umbra::math`'s, typed by their coordinate space
@@ -93,8 +93,8 @@ Public headers (`include/umbra/device/`):
   `gpu<ordinal>`.
 
   The header is apart from `device.h`, so that the protocol and the
-  coordinator include the kinds without the `Device` interface. A
-  coordinator has no devices.
+  coordinator node include the kinds without the `Device` interface. A
+  coordinator node has no devices.
 - `frame_parameters.h`: the frame parameters a device receives for each
   render product, besides render data. They hold:
   - the frame's number in the run, which draws its samples;

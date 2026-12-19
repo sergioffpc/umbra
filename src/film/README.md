@@ -8,7 +8,7 @@ The module is header-only and single-source. clang compiles it into the CPU
 devices, and nvcc into the GPU devices' kernels. The module depends on
 `device`. `device` owns the film layout and the running mean
 (`include/umbra/device/film_layout.h`), because the host's merge, the render
-node and the coordinator read them too. This module holds what only a device
+node and the coordinator node read them too. This module holds what only a device
 renders with
 (`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`).
 

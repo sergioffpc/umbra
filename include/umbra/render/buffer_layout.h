@@ -5,7 +5,7 @@
 // which buffers a product has, in which order, with their channels and size.
 // - The render delegate's render task creates these buffers for the
 //   product, each frame.
-// - The coordinator of a distributed render folds the partial films of the
+// - The coordinator node of a distributed render folds the partial films of the
 //   product into these buffers, and writes them.
 //
 // A product renders one render buffer per render var (see

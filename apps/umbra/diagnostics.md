@@ -23,7 +23,7 @@ errors, warnings, its own lines and the progress of the render. `-q`
 
 `umbra render` shows these lines:
 
-- the coordinator's phases;
+- the coordinator node's phases;
 - each product's render and denoise, each ending with its time and how
   much work it was;
 - a line for each file written;
@@ -32,7 +32,7 @@ errors, warnings, its own lines and the progress of the render. `-q`
 The summary gives the frame's passes, and the render nodes and devices that
 rendered them. It gives the frame's render time. It names the slowest sync,
 the slowest commit and the largest peak memory among the render nodes. Its
-last line gives the coordinator's own peak memory:
+last line gives the coordinator node's own peak memory:
 
 ```text
 Rendering renders/cornell_box/final/default/cornell_box.exr: 100% (256/256 spp), 1.70 s, done.
@@ -42,7 +42,7 @@ Frame default: 256 passes on 1 render node, 2 devices in 1.70 s
   slowest sync: 15 ms, render node 1 (render-01)
   slowest commit: 4 ms, render node 1 (render-01)
   peak RSS: 668.7 MiB, render node 1 (render-01)
-  coordinator's peak RSS: 212.4 MiB
+  coordinator node's peak RSS: 212.4 MiB
 ```
 
 A frame is named by its time code. A stage without time codes renders one
@@ -60,7 +60,7 @@ Rendering renders/cornell_box/final/default/cornell_box.exr: 100% (256/256 spp),
 ```
 
 The render node that `umbra render` starts shows no phases. Its coordinator
-shows the render's progress on the same terminal.
+node shows the render's progress on the same terminal.
 
 A render ends with its cluster map (see [Clusters](README.md#clusters)). A
 render may wait on something outside umbra: the disk, the network, or the
@@ -121,7 +121,7 @@ It gives the acceleration structures the device kept, refitted and rebuilt,
 and its TLAS, each with its time. Each product's render gives each device's
 sample passes, its share of them and its time. These lines and those of
 `usd` come from a render node. The render node that `umbra render` starts
-writes them beside the coordinator's lines:
+writes them beside the coordinator node's lines:
 
 ```text
 debug: device: commit cpu0: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; TLAS 8 instances in 0 ms
@@ -142,12 +142,12 @@ debug: device: change set check: change set 1: 7 prototypes (7 instances, 30 tri
 debug: device: change set check: change set 1 is consistent; it holds 7 prototypes, 1 light, 3 materials, 1 camera, 0 textures (state d33c103d7089f303)
 ```
 
-At `debug`, the coordinator's `cluster` component logs these events:
+At `debug`, the coordinator node's `cluster` component logs these events:
 
 - each render node that joins, with its host, address and devices, and
-  whether the coordinator accepted it or why it refused it;
-- each block of passes the coordinator assigns, with the rate that sized it
-  and the passes left to hand out;
+  whether the coordinator node accepted it or why it refused it;
+- each block of passes the coordinator node assigns, with the rate that
+  sized it and the passes left to hand out;
 - each render node's commit, with the devices the frame fit and those that
   sat it out;
 - each render node that leaves, with the passes it returned.
@@ -273,8 +273,8 @@ the phase began:
     (`/proc/self/mountstats`).
   - SMB counts the bytes of its shares (`/proc/fs/cifs/Stats`).
   - Other network file systems count for nothing.
-  - umbra's connections are those between the coordinator and its render
-    nodes, the one `umbra render` starts included.
+  - umbra's connections are those between the coordinator node and its
+    render nodes, the one `umbra render` starts included.
 
   A phase mostly uses one of the two. Loading the stage and writing the
   files reach the mounts. Rendering reaches the render nodes. The hints at
@@ -302,7 +302,7 @@ cgroup v2 or its pressure stall information, there is no `blocked` for
 The figures are the machine's, not umbra's alone. So a disk that another
 process keeps busy shows too. In a container, the disks and the mounts are
 those the container sees, and the cgroup is the container's. Each terminal
-shows its own machine: `umbra render` shows the coordinator's machine, which
+shows its own machine: `umbra render` shows the coordinator node's machine, which
 runs the render node it starts. `umbra join` shows the render node's
 machine. The line refreshes every 100 ms, and goes when the phase writes
 its last line. Off a terminal, and with `-q`, it never shows.
@@ -327,7 +327,7 @@ two render nodes share a host name, each takes its number after it:
 
 - `N% waiting`: the share of the last second the device waited for passes,
   the wait in progress included.
-  A device that waits lacks work: the coordinator, the network or the
+  A device that waits lacks work: the coordinator node, the network or the
   render node's other devices hold it back. A device heard once has none
   yet.
 - `ram N%` or `vram N%`: the memory in use over the memory there is. For a
@@ -349,7 +349,7 @@ the next. At most 8 lines show. Past 8 devices, the 7 that waited most
 show, in the same order, and a last line counts the rest:
 `… 3 more devices, at most 2% waiting`.
 
-Each render node sends its devices' figures to the coordinator every
+Each render node sends its devices' figures to the coordinator node every
 second, with its heartbeat. `umbra render` shows the devices of every
 render node, the one it forks and remote ones alike. `umbra join` shows its
 own. Off a terminal, and with `-q`, the lines never show.
@@ -405,26 +405,26 @@ jq '.render_seconds' renders/scene/final/1-24/stats.*.json   # each frame's rend
 jq -s 'map(.render_seconds) | add' renders/scene/final/*/stats.*.json   # over every run
 ```
 
-The coordinator writes the report of a frame while the next frame renders.
-It writes the file once both of these hold:
+The coordinator node writes the report of a frame while the next frame
+renders. It writes the file once both of these hold:
 
 - the frame's products are written;
 - every render node that rendered the frame has sent its figures of it, the
   one `umbra render` forks included.
 
-The coordinator writes the file whole to `stats.<frame>.json.tmp`, then
-renames it. A script thus never reads half a frame under the file's name.
-The files of finished frames survive a render that is interrupted. A script
-can read them while the render goes on. A render killed while it writes a
-file leaves at most that `.tmp` file. When a file cannot be written, umbra
-says so on stderr, and the render goes on. A render of several frames has
-no file of totals: its frames' files add up to it.
+The coordinator node writes the file whole to `stats.<frame>.json.tmp`,
+then renames it. A script thus never reads half a frame under the file's
+name. The files of finished frames survive a render that is interrupted. A
+script can read them while the render goes on. A render killed while it
+writes a file leaves at most that `.tmp` file. When a file cannot be
+written, umbra says so on stderr, and the render goes on. A render of
+several frames has no file of totals: its frames' files add up to it.
 
 Each file stands alone: it says which run it measured. Each render node
-sends the coordinator its own figures of each frame once the frame is over.
-The file carries them raw, under `render_nodes`. A render node's figures of
-loading the stage come with the first frame it rendered. Here is one file,
-wrapped for reading:
+sends the coordinator node its own figures of each frame once the frame is
+over. The file carries them raw, under `render_nodes`. A render node's
+figures of loading the stage come with the first frame it rendered. Here is
+one file, wrapped for reading:
 
 ```json
 {"schema": 3,
@@ -488,18 +488,18 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `run.scene` | The scene, as given on the command line. |
 | `run.settings` | The path of the RenderSettings prim the render used. |
 | `frame` | The frame's time code. It is null for the default time of a stage without time codes. |
-| `seconds` | The frame's whole time on the coordinator, from its announcement to the end of its last write. |
+| `seconds` | The frame's whole time on the coordinator node, from its announcement to the end of its last write. |
 | `end_seconds` | When the frame ended, at the end of its last write, in seconds from the start of the run. The difference between two frames' values is the wall time between their ends. |
 | `render_seconds` | The frame's render, from its announcement to its last partial film folded. |
-| `peak_rss_bytes` | The peak memory the coordinator held since it started, at the frame's end. |
-| `system` | The coordinator's machine over the frame, from the frame's announcement to its report. It holds the figures of `render_nodes[].system`, below. |
+| `peak_rss_bytes` | The peak memory the coordinator node held since it started, at the frame's end. |
+| `system` | The coordinator node's machine over the frame, from the frame's announcement to its report. It holds the figures of `render_nodes[].system`, below. |
 | `products` | The frame's render products, in the render settings' order. |
 | `products[].file` | The product's file. |
 | `products[].pixels` | The pixels of the product's data window. The product renders every one of them. Its denoise, when it has one, denoises every one. |
 | `products[].render.samples_per_pixel` | The samples rendered for each pixel. |
 | `products[].render.films` | The partial films folded into the product film. |
 | `products[].denoise.seconds` | The time of denoising the product. `denoise` is absent for a product that does not denoise. |
-| `products[].denoise.device` | The device that denoised the product: `cpu`, on the coordinator. |
+| `products[].denoise.device` | The device that denoised the product: `cpu`, on the coordinator node. |
 | `products[].write.seconds` | The time of writing the product's file. Each product writes one file. |
 | `products[].write.bytes` | The size of the file written, on disk. |
 | `products[].write.vars` | The product's render vars, each a layer of the file. |
@@ -509,17 +509,17 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products[].write.major_faults` | The page faults of the write that read their page from the disk. |
 | `products[].write.read_bytes` | The bytes the write read from a block device, a local disk. A network mount's bytes never count here. |
 | `products[].write.written_bytes` | The bytes the write wrote to a block device, about the file's size on a local disk. They count as they reach the page cache, before the kernel writes them to the disk. A network mount's bytes never count here. |
-| `products[].write.network_read_bytes`, `network_written_bytes` | The bytes the coordinator's machine read from and wrote to its NFS and SMB servers during the write. They are the whole machine's, summed over every such mount. They are null when the machine has no NFS or SMB mount. See below. |
-| `checkpoints` | Each checkpoint the coordinator wrote since the report of the frame before, in the order it wrote them. It is empty when it wrote none. Each gives its `seconds` and the `bytes` of its file on disk. It then gives its `blocked_seconds`, `major_faults`, `read_bytes`, `written_bytes`, `network_read_bytes` and `network_written_bytes`, as `products[].write` gives them. The `checkpoint-io` hint reads them. |
+| `products[].write.network_read_bytes`, `network_written_bytes` | The bytes the coordinator node's machine read from and wrote to its NFS and SMB servers during the write. They are the whole machine's, summed over every such mount. They are null when the machine has no NFS or SMB mount. See below. |
+| `checkpoints` | Each checkpoint the coordinator node wrote since the report of the frame before, in the order it wrote them. It is empty when it wrote none. Each gives its `seconds` and the `bytes` of its file on disk. It then gives its `blocked_seconds`, `major_faults`, `read_bytes`, `written_bytes`, `network_read_bytes` and `network_written_bytes`, as `products[].write` gives them. The `checkpoint-io` hint reads them. |
 | `render_nodes` | Each render node that took part in the frame, in the order they joined. |
 | `render_nodes[].number`, `host` | The render node's number in the run, and its host's name. |
-| `render_nodes[].passes`, `films` | The passes the coordinator folded from the render node's partial films of the frame, and the count of those films. |
-| `render_nodes[].received_bytes` | The bytes the coordinator received from the render node over the frame, mostly its partial films. |
+| `render_nodes[].passes`, `films` | The passes the coordinator node folded from the render node's partial films of the frame, and the count of those films. |
+| `render_nodes[].received_bytes` | The bytes the coordinator node received from the render node over the frame, mostly its partial films. |
 | `render_nodes[].rate` | The render node's passes per second, as its partial films measured it. It is null before one measured it. |
 | `render_nodes[].passes_returned` | The passes the render node held that returned as it went, to be rendered again. |
-| `render_nodes[].film_interval_seconds` | The render node's film interval over the frame: how often it sent the coordinator a partial film. The coordinator chose the interval. The value is the mean over the blocks of passes the render node was handed. It is null when it was handed none. |
-| `render_nodes[].film_seconds` | What each partial film of the render node cost the coordinator over the frame. The cost runs from the coordinator's grant of the film to its fold, receiving included. The value is the mean over the partial films. It is null when none was folded. |
-| `render_nodes[].lost`, `reason` | Present only for a render node lost during the frame, whose connection closed or went silent: `true`, and why. Such an entry holds only the fields above, the coordinator's measures. The render node sent no figures of the frame. |
+| `render_nodes[].film_interval_seconds` | The render node's film interval over the frame: how often it sent the coordinator node a partial film. The coordinator node chose the interval. The value is the mean over the blocks of passes the render node was handed. It is null when it was handed none. |
+| `render_nodes[].film_seconds` | What each partial film of the render node cost the coordinator node over the frame. The cost runs from the coordinator node's grant of the film to its fold, receiving included. The value is the mean over the partial films. It is null when none was folded. |
+| `render_nodes[].lost`, `reason` | Present only for a render node lost during the frame, whose connection closed or went silent: `true`, and why. Such an entry holds only the fields above, the coordinator node's measures. The render node sent no figures of the frame. |
 | `render_nodes[].left` | Why the render node left cleanly during the frame. It is absent when the render node stayed. |
 | `render_nodes[].load.seconds` | The time the render node took to load the stage. `load` comes only with the first frame the render node rendered. |
 | `render_nodes[].load.layers` | The layers composed into the stage. |
@@ -646,11 +646,11 @@ does not know reads every file of the same `schema`.
 
 A render that waited on something outside umbra ends with hints. Each hint
 says what held the render back, the figures that show it, and which setting
-of the system would lift it. The coordinator reads every hint:
+of the system would lift it. The coordinator node reads every hint:
 
-- the hints of a machine, once for the coordinator's own machine, and once
-  for each render node, from the figures it sent;
-- `checkpoint-io`, for the checkpoints the coordinator wrote;
+- the hints of a machine, once for the coordinator node's own machine, and
+  once for each render node, from the figures it sent;
+- `checkpoint-io`, for the checkpoints the coordinator node wrote;
 - `device-throttled`, once for each device of each render node;
 - the hints of the network and `film-interval`, once for each render node's
   connection;
@@ -684,9 +684,9 @@ the names the report gives them:
 | `write-io` | Writing a product was blocked on IO half its time or more, under the same conditions as `load-io`, with umbra writing. | As `load-io`, for the file written. On a network mount: a local disk for the run, or `dd` and `ethtool`. On an other mount: a local disk for the run, or `dd`. On a disk: `w_await`. |
 | `checkpoint-io` | Writing a checkpoint was blocked on IO half its time or more, under the same conditions as `write-io`, its other mount included. A frame fires it once, for the first of its checkpoints that does. | As `write-io`: a run directory on a local disk. On a network mount, `dd` and `ethtool`. On an other mount, `dd`. On a disk, `iostat -x 1`'s `w_await`. |
 | `device-throttled` | A device's clocks were slowed down 10% of its render time or more, as its render node's heartbeats said. The hint names the device, its render node and the reason that slowed it down longest: `thermal`, too hot, or `power`, at its power cap or under a power brake. | `thermal`: the machine's cooling, `sensors` or `nvidia-smi -q -d TEMPERATURE`. `power`: the GPU's power limit, `nvidia-smi -q -d POWER`, raised with `nvidia-smi -pl` up to its maximum. |
-| `network-buffer` | A render node's devices waited for passes 10% of their render time or more, while a partial film of theirs was still being sent. Meanwhile the render node's kernel or the coordinator's caps the connection's buffer below the size umbra wants for it. | The kernel's limits raised to that size, on the coordinator's machine and the render node's: `sysctl -w net.core.rmem_max=6250000 net.core.wmem_max=6250000`. |
+| `network-buffer` | A render node's devices waited for passes 10% of their render time or more, while a partial film of theirs was still being sent. Meanwhile the render node's kernel or the coordinator node's caps the connection's buffer below the size umbra wants for it. | The kernel's limits raised to that size, on the coordinator node's machine and the render node's: `sysctl -w net.core.rmem_max=6250000 net.core.wmem_max=6250000`. |
 | `retransmissions` | 1% or more of the TCP segments sent to a render node in the frame, and 100 or more, were sent again. | The commands that find the link's errors: `ethtool -S`, `ip link show` and `tracepath` to the render node. |
-| `film-interval` | Keeping a render node's partial films within a tenth of the coordinator's time needed a film interval beyond a minute. The coordinator held the interval at a minute, so the partial films took more of its time. The figures are the mean `film_seconds` of a partial film, and `fold_seconds`, its part spent folding. The rest went to receiving. The figures also give `film_interval_wanted_seconds` and the `render_nodes` the interval was chosen among. The hint says whether receiving or folding took most of a partial film's time. | For a render of several frames, a render farm: the frames split across machines or smaller clusters, each rendering its own with `--frames=A..B`. For a render of one frame, fewer render nodes joined to `--cluster`: as many as keep the partial films within a tenth of the coordinator's time. |
+| `film-interval` | Keeping a render node's partial films within a tenth of the coordinator node's time needed a film interval beyond a minute. The coordinator node held the interval at a minute, so the partial films took more of its time. The figures are the mean `film_seconds` of a partial film, and `fold_seconds`, its part spent folding. The rest went to receiving. The figures also give `film_interval_wanted_seconds` and the `render_nodes` the interval was chosen among. The hint says whether receiving or folding took most of a partial film's time. | For a render of several frames, a render farm: the frames split across machines or smaller clusters, each rendering its own with `--frames=A..B`. For a render of one frame, fewer render nodes joined to `--cluster`: as many as keep the partial films within a tenth of the coordinator node's time. |
 | `too-few-passes` | The frame had fewer passes than devices it fit, and its render took a second or more. A frame's passes are its products' samples per pixel, summed. Some devices had nothing to render. The figures are the `passes`, the `devices` and the `idle_devices`. | Fewer render nodes joined to `--cluster`: as many as suffice, those with the most devices first, from the devices they announced. Or the frames spread over machines, with `--frames=A..B` on each. |
 
 A remedy gives a value only when the value follows from what umbra

@@ -2,10 +2,10 @@
 // Copyright The Umbra Authors
 //
 // Reads a stage's render settings through OpenUSD's UsdRender schema,
-// without Hydra, into umbra's plain types. A render node and a coordinator
+// without Hydra, into umbra's plain types. A render node and a coordinator node
 // both read the RenderSettings prim of a render this way. The render node
-// reads it through its render delegate. The coordinator has no render index
-// at all.
+// reads it through its render delegate. The coordinator node has no render
+// index at all.
 //
 // UsdRender describes a render on the stage. A RenderSettings prim names the
 // render's camera and its render products. Each render product is a

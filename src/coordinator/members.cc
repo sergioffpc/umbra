@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator holds the render nodes of a run. See members.h for
+// How the coordinator node holds the render nodes of a run. See members.h for
 // the threads and why each exists.
 //
 // 1. The listener's thread accepts the connections, and hands each one over.
@@ -11,7 +11,7 @@
 //    last that had a message:
 //    a. An accepted render node's message, or its lost connection, is for
 //       the run to deal with.
-//    b. A joining render node's join is checked against the coordinator's
+//    b. A joining render node's join is checked against the coordinator node's
 //       stage identity, and accepted or refused.
 //    c. A joining render node's leave, or any other message of it, turns
 //       it away.
@@ -23,7 +23,7 @@
 //    module. That set would rest on poll(2) over TCP, and on a shared
 //    condition in memory. At kIdle, the rest delays a render node's request
 //    by at most a millisecond. The render node's block lasts T. An idle
-//    coordinator wakes once a millisecond.
+//    coordinator node wakes once a millisecond.
 // 5. In the round, a render node in the run is lost when two things hold.
 //    Its connection has nothing waiting, and it was last heard from more
 //    than kSilence ago.
@@ -32,7 +32,7 @@
 //    to each render node in the run. Those render nodes are the accepted
 //    ones, kept apart in in_run_ under a lock of their own. The heartbeat
 //    thread thus never reads the round's state, which belongs to the
-//    coordinator's thread alone.
+//    coordinator node's thread alone.
 // 7. Every message to a render node goes through Sent, on either thread.
 //    Sent holds wire_mutex_ for the whole send, so the two threads take
 //    turns. Sent also marks the send under way for the watchdog thread.
@@ -176,7 +176,7 @@ void Members::Accept(const std::stop_token& stop) {
 
 std::expected<MemberEvent, core::Error> Members::Next() {
   UMBRA_ASSERT(begun_ == Begun::kYes,
-               "the coordinator begins the run among its render nodes "
+               "the coordinator node begins the run among its render nodes "
                "before its first round, which sends them the run");
   std::deque<cluster::Link> connected;
   {

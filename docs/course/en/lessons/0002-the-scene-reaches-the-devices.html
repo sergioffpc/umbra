@@ -27,7 +27,7 @@ each device renders only from its own memory. It takes about 20 minutes.
 <div class="prompt">Who decides the size of a block of passes?</div>
 <div class="opts">
 <button>The render node's fastest device, by its batch.</button>
-<button>The coordinator, by what the render node renders in T.</button>
+<button>The coordinator node, by what the render node renders in T.</button>
 <button>The render node, by the number of devices it has.</button>
 <button>The user, by the option they pass to <code>umbra render</code>.</button>
 </div>
@@ -37,7 +37,7 @@ each device renders only from its own memory. It takes about 20 minutes.
 <div class="q" data-correct="3">
 <div class="prompt">Why are the host film and the partial film different buffers?</div>
 <div class="opts">
-<button>Because the partial film lives in the coordinator's memory.</button>
+<button>Because the partial film lives in the coordinator node's memory.</button>
 <button>Because the host film holds only the GPU's samples.</button>
 <button>Because the partial film has a format just for the network.</button>
 <button>Because the devices deliver while the partial film goes out.</button>
@@ -75,7 +75,7 @@ frame arrives: the <strong>change set</strong>.
 meters, ACEScg, subdivision surfaces already diced into triangles.</li>
 <li><strong>Delegate:</strong> the committer compares the host copies with the <strong>ledger</strong>,
 the record of what the devices already hold, and builds the change set: added, updated, removed, by dense id.</li>
-<li><strong>Delegate:</strong> the frame in progress keeps the change set until the coordinator announces the frame.</li>
+<li><strong>Delegate:</strong> the frame in progress keeps the change set until the coordinator node announces the frame.</li>
 <li><strong>Device:</strong> in the commit, each device copies the change set into its own memory and updates its
 acceleration structures.</li>
 <li><strong>Device:</strong> the last device to finish frees the host copies.</li>
@@ -155,7 +155,7 @@ No device needs to know how to subdivide.
 <div class="prompt">When is a host copy freed?</div>
 <div class="opts">
 <button>As soon as the committer builds its change set.</button>
-<button>When the coordinator writes the frame's image.</button>
+<button>When the coordinator node writes the frame's image.</button>
 <button>Never: the delegate keeps them until the end of the run.</button>
 <button>When every device has committed the frame.</button>
 </div>
@@ -177,7 +177,7 @@ No device needs to know how to subdivide.
 <div class="prompt">Why does the delegate sync N+1 while the devices render N?</div>
 <div class="opts">
 <button>So that the devices can render two frames together.</button>
-<button>So that the coordinator can merge the two frames.</button>
+<button>So that the coordinator node can merge the two frames.</button>
 <button>So that the commit of N+1 is ready when N finishes.</button>
 <button>So that the host copies of N last until the end of N+1.</button>
 </div>
@@ -189,7 +189,7 @@ No device needs to know how to subdivide.
 <div class="opts">
 <button>That it is possible, if the CPU device does it too.</button>
 <button>That the devices receive only triangles: dicing happens in the sync.</button>
-<button>That the coordinator subdivides them, and sends the triangles.</button>
+<button>That the coordinator node subdivides them, and sends the triangles.</button>
 <button>That subdivision happens in the commit, inside each device.</button>
 </div>
 <div class="why">ADR 0016: subdivision happens in the sync, by the size on screen. Changing that takes a new ADR.</div>

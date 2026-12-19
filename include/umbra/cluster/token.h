@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The cluster token: the secret that every machine of a cluster holds. With
-// it, a coordinator and a render node prove to each other that both belong
+// it, a coordinator node and a render node prove to each other that both belong
 // to the cluster, as their connection opens
 // (docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md).
 // This file owns the token's challenge and response. The greetings before
@@ -23,7 +23,7 @@
 // The exchange, after the welcome (kChallenge, kAnswer and kVerdict in
 // include/umbra/cluster/message.h):
 //
-//   render node                              coordinator
+//   render node                              coordinator node
 //                                    ◄────   challenge: has a token, Nc
 //   answer: has a token, Nr,         ────►   checks the proof, in constant
 //     HMAC(token, "umbra render node             time
@@ -33,13 +33,13 @@
 //   time                                            proof" ‖ Nr ‖ Nc);
 //                                              or refused, and why
 //
-// Nc is the coordinator's nonce, and Nr the render node's. The render
+// Nc is the coordinator node's nonce, and Nr the render node's. The render
 // node's proof covers its hello, the identity it sent. So the render node
-// vouches for the build it claimed. The coordinator proves itself too, over
-// the render node's nonce. So a render node never renders for a coordinator
-// that lacks the token. The two proofs begin with different labels, so
-// neither proof is ever the other. A peer cannot reflect a coordinator's
-// proof back at it as a render node's.
+// vouches for the build it claimed. The coordinator node proves itself too,
+// over the render node's nonce. So a render node never renders for a
+// coordinator node that lacks the token. The two proofs begin with different
+// labels, so neither proof is ever the other. A peer cannot reflect a
+// coordinator node's proof back at it as a render node's.
 //
 // Both ends say whether they hold a token:
 //
@@ -48,9 +48,9 @@
 // - An end with a token refuses an end without one, and the other way
 //   round. Each end names why.
 //
-// A render node may find its coordinator's token missing, or present when
+// A render node may find its coordinator node's token missing, or present when
 // its own is not. The render node still sends its answer, so that the
-// coordinator's warning names why too. Then the render node fails.
+// coordinator node's warning names why too. Then the render node fails.
 //
 // What the token does not do. The token authenticates the two ends when
 // the connection opens. It neither encrypts nor authenticates the messages

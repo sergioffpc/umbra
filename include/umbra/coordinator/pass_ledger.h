@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The pass ledger records where every sample pass of a product frame is,
-// while the coordinator hands the passes out. This file owns the held and
+// while the coordinator node hands the passes out. This file owns the held and
 // returned passes.
 //
 // A pass leaves the product frame's counter in a block of passes, to one
@@ -19,7 +19,7 @@
 // - the passes of a partial film cut short, which the double-buffered fold
 //   discards.
 //
-// The coordinator hands out a returned pass before any new one. The other
+// The coordinator node hands out a returned pass before any new one. The other
 // render nodes then render the lost passes while they render the product
 // frame. A returned pass renders once, because it leaves the ledger again
 // only after it is back.
@@ -57,7 +57,7 @@ namespace umbra::coordinator {
 
 // The passes of one product frame, as the file description says. A render
 // node is named by its number in the run. The class is not thread-safe.
-// Only the coordinator's receiving thread calls it.
+// Only the coordinator node's receiving thread calls it.
 class PassLedger {
  public:
   // The ledger of a product frame of `samples_per_pixel` passes, with none

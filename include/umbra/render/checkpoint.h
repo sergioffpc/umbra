@@ -2,12 +2,12 @@
 // Copyright The Umbra Authors
 //
 // A run's states, and what its checkpoint holds
-// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). The coordinator of a
-// render keeps the checkpoint, from the partial films it folds. This file owns
-// the theory of a run's states and of its checkpoint. The file the checkpoint
-// is written to is in include/umbra/resume/checkpoint_file.h. How the
-// coordinator takes a checkpoint from its product films is in
-// include/umbra/coordinator/coordinator.h.
+// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). The coordinator node
+// of a render keeps the checkpoint, from the partial films it folds. This file
+// owns the theory of a run's states and of its checkpoint. The file the
+// checkpoint is written to is in include/umbra/resume/checkpoint_file.h. How
+// the coordinator node takes a checkpoint from its product films is in
+// include/umbra/coordinator/coordinator_node.h.
 //
 // A run's states. A run is one `umbra render` over its frames:
 //
@@ -33,7 +33,7 @@
 // exactly which samples its means average, and a resumed run renders the
 // others. The resumed run's images are those of a run that never stopped, up
 // to the rounding of the merge. A checkpoint therefore holds the one frame in
-// progress of the coordinator
+// progress of the coordinator node
 // (docs/adr/0036-frames-render-one-after-another.md), each product film with
 // its pass ranges:
 //
@@ -80,7 +80,7 @@ enum class StopSignal : std::uint8_t {
 
 // What RunControl::Signal did with a signal.
 enum class SignalTaken : std::uint8_t {
-  // The signal is an interrupt, and is counted. The coordinator confirms
+  // The signal is an interrupt, and is counted. The coordinator node confirms
   // the cancel or lets it lapse.
   kCounted,
   // The run suspends from this signal on.
@@ -92,8 +92,8 @@ enum class SignalTaken : std::uint8_t {
 // What asks a run to stop. A signal handler sets it, and the render reads
 // it. RunControl keeps its first request. So a run that suspends is not
 // cancelled half way, nor the reverse. An interrupt (SIGINT) requests nothing
-// by itself: RunControl counts it. The coordinator alone knows the time. It
-// requests the cancel once a second interrupt confirms the first
+// by itself: RunControl counts it. The coordinator node alone knows the time.
+// It requests the cancel once a second interrupt confirms the first
 // (include/umbra/coordinator/cancel_confirmation.h).
 class RunControl {
  public:
@@ -205,7 +205,7 @@ struct CheckpointFrame {
   // Each product of the render settings committed last, in their order.
   std::vector<CheckpointProduct> products;
   // The files that the devices hold besides the layers: the textures. There
-  // are none on a coordinator, which holds no device.
+  // are none on a coordinator node, which holds no device.
   std::vector<FileStamp> files;
 };
 

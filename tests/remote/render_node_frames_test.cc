@@ -2,13 +2,13 @@
 // Copyright The Umbra Authors
 //
 // Tests how a render node goes through the frames of a run
-// (include/umbra/remote/render_node.h). The test scripts the coordinator
+// (include/umbra/remote/render_node.h). The test scripts the coordinator node
 // message by message over an InMemoryNetwork. The render node's stage
 // renders nothing, and records what the render node asks of it.
 //
 // A render node syncs frame N+1 on its host while its devices render frame
-// N. It commits frame N+1 on its devices only once the coordinator
-// announces N+1. The coordinator announces N+1 once every pass of N is
+// N. It commits frame N+1 on its devices only once the coordinator node
+// announces N+1. The coordinator node announces N+1 once every pass of N is
 // folded. So the render of one frame hides the sync of the next, and no
 // device ever holds two frames. Before it commits a frame, the render node
 // checks the announced products against its own evaluation of the
@@ -201,7 +201,7 @@ class LoggedStage final : public NodeStage {
 };
 
 // A render node of two devices on a LoggedStage. It serves the
-// coordinator of `network` on its own thread.
+// coordinator node of `network` on its own thread.
 class LoggedRenderNode {
  public:
   LoggedRenderNode(cluster::InMemoryNetwork& network, StageLog& log,
@@ -239,7 +239,7 @@ class LoggedRenderNode {
   }
 
  private:
-  RunEnd end_ = RunEnd::kCoordinatorLost;
+  RunEnd end_ = RunEnd::kCoordinatorNodeLost;
   std::thread thread_;
 };
 
@@ -273,7 +273,7 @@ std::vector<std::byte> Expect(cluster::Connection& connection,
   return {};
 }
 
-// Returns the coordinator's end of the render node's connection. The
+// Returns the coordinator node's end of the render node's connection. The
 // render node joins a run of `frames` frames and is accepted. Each frame's
 // time code is its number.
 cluster::Link Admit(cluster::InMemoryNetwork& network, std::uint32_t frames) {
@@ -356,7 +356,7 @@ TEST(RenderNodeFramesTest,
 // N's sync runs while N−1 renders, yet the sync's figures go with frame N.
 // The figures go this way:
 //
-// 1. When the coordinator announces N+1, the render node sends the figures
+// 1. When the coordinator node announces N+1, the render node sends the figures
 //    of frame N: its sync, its commit and its render.
 // 2. Only the first frame's figures carry the load.
 // 3. The last frame's figures go as the run ends.
@@ -438,7 +438,7 @@ TEST(RenderNodeFramesTest, ReportsEachDeviceThatFitOrSatOutAFrame) {
 
 // A render node leaves, naming both lists, when the announced products
 // differ from its own. The render node evaluates /Render/beauty and
-// /Render/aux. The coordinator announces /Render/beauty alone. The render
+// /Render/aux. The coordinator node announces /Render/beauty alone. The render
 // node leaves without a commit, and its run fails.
 TEST(RenderNodeFramesTest, LeavesNamingBothListsWhenTheProductsDiffer) {
   cluster::InMemoryNetwork network;
@@ -454,7 +454,7 @@ TEST(RenderNodeFramesTest, LeavesNamingBothListsWhenTheProductsDiffer) {
       << left->reason;
   EXPECT_NE(left->reason.find("announced /Render/beauty"), std::string::npos)
       << left->reason;
-  // The coordinator closes the connection of a render node that left.
+  // The coordinator node closes the connection of a render node that left.
   connection.Close();
   EXPECT_EQ(node.Join(), RunEnd::kFailed);
   // The render node commits nothing.

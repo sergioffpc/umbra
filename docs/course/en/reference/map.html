@@ -19,31 +19,31 @@
 
 <h2 id="roles">The two roles <span class="aside">· <a href="../lessons/0001-two-processes.html">lesson 1</a></span></h2>
 <table>
-<tr><th>Coordinator</th><th>Render node</th></tr>
+<tr><th>Coordinator node</th><th>Render node</th></tr>
 <tr><td>No scene, no Hydra, no devices</td><td>Opens the stage; the delegate syncs → host copies</td></tr>
 <tr><td>Reads RenderSettings through UsdRender</td><td>Creates devices: 1 per NUMA node, 1 per GPU</td></tr>
 <tr><td>Hands out blocks of sample passes</td><td>Commits each frame on each device</td></tr>
 <tr><td>Folds, denoises, writes the EXR</td><td>Devices render; a partial film every T</td></tr>
 <tr><td>Suspends, cancels, checkpoints</td><td>From <code>fork</code>: ignores the terminal's signals. <code>umbra join</code>: Ctrl-C exits cleanly, a 2nd Ctrl-C kills it</td></tr>
 </table>
-<p><code>umbra render</code> = coordinator + one render node through <code>fork</code>, connected by TCP on the loopback.
+<p><code>umbra render</code> = coordinator node + one render node through <code>fork</code>, connected by TCP on the loopback.
 <code>umbra join</code> = one render node of a cluster.</p>
 
 <h2>How the work divides</h2>
 <p>run → frames → render products → sample passes (1 sample/pixel) → blocks (≈ T of a render node) → batches (≈ 100 ms of a device).</p>
-<p>The render node asks for blocks. The devices render batches into their device film and hand it to the host film. Every T, the render node merges the host films into a partial film and sends it. The coordinator folds it into the product film, weighted by each pixel's samples. At the end, it denoises and writes.</p>
+<p>The render node asks for blocks. The devices render batches into their device film and hand it to the host film. Every T, the render node merges the host films into a partial film and sends it. The coordinator node folds it into the product film, weighted by each pixel's samples. At the end, it denoises and writes.</p>
 
 <h2>The films</h2>
 <table>
 <tr><th>Name</th><th>Where it lives</th><th>What it holds</th></tr>
 <tr><td>device film</td><td>in a device's memory</td><td>the samples that device rendered since the last send</td></tr>
 <tr><td>host film</td><td>in the render node's host memory</td><td>a copy of the device film, handed over when a partial film is due (in the code, <code>HostFilm</code>)</td></tr>
-<tr><td>partial film</td><td>on the render node, on its way to the coordinator</td><td>the render node's host films, merged, every T</td></tr>
-<tr><td>product film</td><td>on the coordinator</td><td>the fold of every partial film of a product frame</td></tr>
+<tr><td>partial film</td><td>on the render node, on its way to the coordinator node</td><td>the render node's host films, merged, every T</td></tr>
+<tr><td>product film</td><td>on the coordinator node</td><td>the fold of every partial film of a product frame</td></tr>
 </table>
 
 <h2 id="commit">From prim to device <span class="aside">· <a href="../lessons/0002-the-scene-reaches-the-devices.html">lesson 2</a></span></h2>
-<p>dirty prim → sync → host copy (umbra's types) → committer: host copies − ledger = change set (added / updated / removed, by dense id) → the frame in progress keeps it → the coordinator announces the frame → commit on each device: copy into its memory, acceleration structures → the last device frees the host copies.</p>
+<p>dirty prim → sync → host copy (umbra's types) → committer: host copies − ledger = change set (added / updated / removed, by dense id) → the frame in progress keeps it → the coordinator node announces the frame → commit on each device: copy into its memory, acceleration structures → the last device frees the host copies.</p>
 <ul>
 <li>A device renders only from its own memory (NUMA node or GPU).</li>
 <li>Sync of N+1 while the devices render N: at most 2 frames in progress.</li>
@@ -54,7 +54,7 @@
 <table>
 <tr><th>Layer</th><th>Modules</th></tr>
 <tr><td>Application</td><td><code>apps/umbra</code></td></tr>
-<tr><td>Coordinator</td><td><code>coordinator</code>, <code>resume</code>, <code>discovery</code>, <code>movie</code></td></tr>
+<tr><td>Coordinator node</td><td><code>coordinator node</code>, <code>resume</code>, <code>discovery</code>, <code>movie</code></td></tr>
 <tr><td>Render node</td><td><code>delegate</code>, <code>remote</code></td></tr>
 <tr><td>Shared</td><td><code>render</code>, <code>cluster</code></td></tr>
 <tr><td>Backends</td><td><code>device/cpu</code>, <code>device/gpu</code></td></tr>
@@ -63,7 +63,7 @@
 <tr><td>Bridges</td><td><code>ext::*</code></td></tr>
 <tr><td>Foundation</td><td><code>core</code>, <code>math</code></td></tr>
 </table>
-<p>Rules (<code>forge lint --only modules</code>): no cycles; no OpenUSD below the delegate; the coordinator reaches neither Hydra, the delegate, the backends nor rendering; delegate and remote do not know each other (the app connects them); <code>device</code> and rendering do not reach the bridges, and rendering does not reach the backends; <code>math</code> uses only Imath and <code>core</code>.</p>
+<p>Rules (<code>forge lint --only modules</code>): no cycles; no OpenUSD below the delegate; the coordinator node reaches neither Hydra, the delegate, the backends nor rendering; delegate and remote do not know each other (the app connects them); <code>device</code> and rendering do not reach the bridges, and rendering does not reach the backends; <code>math</code> uses only Imath and <code>core</code>.</p>
 
 <h2 id="path-tracer">The path tracer <span class="aside">· <a href="../lessons/0004-the-path-tracer.html">lesson 4</a></span></h2>
 <p>A sample is one random path from the camera. Each sample divides what it finds by the density it was drawn with, <code>f/p</code>; the mean converges to the image.</p>

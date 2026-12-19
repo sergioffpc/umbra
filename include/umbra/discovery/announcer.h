@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The coordinator's announcement of its cluster on the network. It claims
+// The coordinator node's announcement of its cluster on the network. It claims
 // the cluster's name by probing. Then it announces the name, and answers the
-// queries for it from a thread of its own while the coordinator renders. It
-// withdraws the name when the run ends. It drives the state machine of
+// queries for it from a thread of its own while the coordinator node renders.
+// It withdraws the name when the run ends. It drives the state machine of
 // include/umbra/discovery/responder.h over the sockets of
-// include/umbra/ext/mdns/socket.h. responder.h explains probing, announcing
-// and answering. include/umbra/discovery/cluster.h explains what a cluster
-// is, and what its TXT record holds.
+// include/umbra/ext/mdns/socket.h. responder.h explains probing, announcing and
+// answering. include/umbra/discovery/cluster.h explains what a cluster is, and
+// what its TXT record holds.
 //
 // Each socket sends the instance with its own interface's address as the A
-// record. A render node on that link reaches the coordinator at that address
-// (RFC 6762, section 15).
+// record. A render node on that link reaches the coordinator node at that
+// address (RFC 6762, section 15).
 //
 // Sources:
 // - S. Cheshire, M. Krochmal, "Multicast DNS", RFC 6762, IETF, 2013,
@@ -40,18 +40,18 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::discovery {
 
-// What a coordinator announces of its cluster.
+// What a coordinator node announces of its cluster.
 struct Service {
   // The cluster's name, which CheckClusterName accepts.
   std::string_view cluster;
-  // The TCP port where the coordinator listens for its render nodes'
+  // The TCP port where the coordinator node listens for its render nodes'
   // control connections, from 1 to 65535.
   std::uint16_t port = 0;
 };
 
-// A coordinator's claim to its cluster's name. A thread of its own announces
-// the name while the Announcer lives. Destroying the Announcer withdraws the
-// announcement.
+// A coordinator node's claim to its cluster's name. A thread of its own
+// announces the name while the Announcer lives. Destroying the Announcer
+// withdraws the announcement.
 class Announcer {
   // A pass key that only Start can make. So only Start calls the
   // constructor.
@@ -76,7 +76,7 @@ class Announcer {
   // the sockets, and the Announcer takes them. It works in two parts:
   //
   // 1. Start probes for the name on the caller's thread. That takes about a
-  //    second. Once the name is the coordinator's, Start sends the first
+  //    second. Once the name is the coordinator node's, Start sends the first
   //    announcement.
   // 2. A thread of the Announcer's own sends the second announcement, and
   //    then answers queries.
@@ -122,7 +122,7 @@ class Announcer {
   // responder every message heard. Returns the rivals that the responder
   // reported. Fails when the system fails to send, wait or receive.
   [[nodiscard]] std::expected<std::vector<Rival>, core::Error> Exchange();
-  // Probes until the name is the coordinator's or another machine's. Fails
+  // Probes until the name is the coordinator node's or another machine's. Fails
   // when it is another machine's, and names that machine.
   [[nodiscard]] std::expected<void, core::Error> Probe(
       std::string_view cluster);
@@ -140,7 +140,7 @@ class Announcer {
   std::vector<Encoded> messages_;
   // See host().
   std::string host_;
-  // Announces and answers while the coordinator renders. It is declared
+  // Announces and answers while the coordinator node renders. It is declared
   // last, so it ends before the members that it uses are destroyed.
   std::jthread thread_;
 };

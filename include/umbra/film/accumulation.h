@@ -10,8 +10,8 @@
 // The film layout says where the planes lie in the film. The layout's file
 // also owns the running mean that each pixel holds
 // (include/umbra/device/film_layout.h). The host's merge and the
-// coordinator's fold read that file too. This file holds what only a device
-// renders with.
+// coordinator node's fold read that file too. This file holds what only a
+// device renders with.
 //
 // A device accumulates a pixel in three steps:
 //

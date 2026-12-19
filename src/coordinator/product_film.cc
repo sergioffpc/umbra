@@ -9,13 +9,13 @@
 // 1. Reserve allocates the films whole, and zeroes them. So their pages
 //    belong to the process before the run starts. Reserve fails before any
 //    allocation when a size is beyond what a vector can hold, or beyond the
-//    machine's memory. The coordinator is built without exceptions. So it
+//    machine's memory. The coordinator node is built without exceptions. So it
 //    cannot catch an allocation the system refuses, and that refusal would
 //    end it.
 // 2. Start zeroes the current buffer's count plane. A frame starts with no
 //    sample in any pixel, whatever the frame before left there.
 // 3. A chunk's bytes lie in a received message, at whatever alignment the
-//    message header left them. So the coordinator copies the floats out,
+//    message header left them. So the coordinator node copies the floats out,
 //    into a buffer reused from chunk to chunk, before it reads them. A
 //    chunk must end on a pixel of the plane it ends in. The chunk before
 //    ended on a pixel too, so this chunk starts on one.

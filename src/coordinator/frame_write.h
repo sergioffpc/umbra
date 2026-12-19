@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator writes a frame once every product of it holds every
+// How the coordinator node writes a frame once every product of it holds every
 // pass. The write runs on a thread of its own while the next frame renders
 // (docs/adr/0036-frames-render-one-after-another.md). One write runs at a
 // time.
@@ -33,7 +33,7 @@
 #include <vector>
 
 #include "product_frame_state.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"

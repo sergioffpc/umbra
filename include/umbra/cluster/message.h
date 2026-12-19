@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The messages that a coordinator and its render nodes exchange
+// The messages that a coordinator node and its render nodes exchange
 // (docs/adr/0022-remote-devices-are-reached-over-tcp.md). This file owns
 // the kind of every message, and the largest payload each kind may carry.
 //
@@ -66,7 +66,7 @@ inline constexpr std::uint64_t kNonceBytes = 32;
 // The bytes of a proof of the cluster token: an HMAC-SHA-256 tag.
 inline constexpr std::uint64_t kProofBytes = 32;
 
-// The bytes of a challenge's payload: whether the coordinator holds a
+// The bytes of a challenge's payload: whether the coordinator node holds a
 // token, as a little-endian 32-bit 0 or 1, then its nonce
 // (src/cluster/handshake.h).
 inline constexpr std::uint64_t kChallengeBytes = 4 + kNonceBytes;
@@ -75,7 +75,7 @@ inline constexpr std::uint64_t kChallengeBytes = 4 + kNonceBytes;
 // its nonce, and its proof.
 inline constexpr std::uint64_t kAnswerBytes = 4 + kNonceBytes + kProofBytes;
 
-// The bytes of a verdict's payload: the coordinator's verdict on the
+// The bytes of a verdict's payload: the coordinator node's verdict on the
 // answer, as a little-endian 32-bit number, then its own proof.
 inline constexpr std::uint64_t kVerdictBytes = 4 + kProofBytes;
 
@@ -99,15 +99,15 @@ enum class MessageKind : std::uint32_t {
   // it. It says who the render node is, and what the connection is for. A
   // greeting, of at most kMaxGreetingBytes.
   kHello = 1,
-  // The coordinator's answer to a hello: its own build, and the render
+  // The coordinator node's answer to a hello: its own build, and the render
   // node's session id. A greeting, of at most kMaxGreetingBytes. When the
-  // builds differ, the session id is 0, and the coordinator closes the
+  // builds differ, the session id is 0, and the coordinator node closes the
   // connection after the welcome.
   kWelcome = 2,
   // A render node's first message once it has the run. It names the render
   // node's machine, its devices, and the identity of the stage it opened.
   kJoin = 3,
-  // A sign of life that both ends send every second. The coordinator's has
+  // A sign of life that both ends send every second. The coordinator node's has
   // no payload. A render node's carries the passes its devices have
   // finished (include/umbra/remote/protocol.h).
   kHeartbeat = 4,
@@ -120,22 +120,22 @@ enum class MessageKind : std::uint32_t {
   // interval. An empty block says the product frame has no pass left to
   // hand out.
   kBlock = 9,
-  // The coordinator's run is over. The coordinator sends it before it
+  // The coordinator node's run is over. The coordinator node sends it before it
   // closes the connection.
   kEnd = 12,
   // A render node leaves the run, once it has sent the films of the passes
   // it rendered. The message says why, and holds the render node's figures.
   kLeave = 13,
-  // The coordinator's run, sent to a render node it has welcomed: the
+  // The coordinator node's run, sent to a render node it has welcomed: the
   // scene, the settings, the frames and the frame in progress.
   kRun = 16,
-  // The coordinator accepts a render node that joined. The render node
+  // The coordinator node accepts a render node that joined. The render node
   // takes part from the current frame on.
   kAccepted = 17,
-  // The coordinator refuses a render node that joined, and says why. It
+  // The coordinator node refuses a render node that joined, and says why. It
   // closes the connection after this message.
   kRefused = 18,
-  // The coordinator announces a frame: its number, its time code and its
+  // The coordinator node announces a frame: its number, its time code and its
   // products.
   kFrame = 19,
   // The header of a render node's partial film of a product frame. It holds
@@ -146,20 +146,20 @@ enum class MessageKind : std::uint32_t {
   // last for its product frame.
   kFilmChunk = 21,
   // A render node has a partial film of a product frame to send. It waits
-  // for the coordinator to grant the film.
+  // for the coordinator node to grant the film.
   kFilmReady = 22,
-  // The coordinator grants a render node's partial film of a product
+  // The coordinator node grants a render node's partial film of a product
   // frame. The product film is free to fold it, so the render node sends
   // it.
   kFilmSend = 23,
-  // The coordinator asks a render node to leave the run cleanly. The
+  // The coordinator node asks a render node to leave the run cleanly. The
   // render node sends the films of what it rendered, then leaves (kLeave).
   kStop = 24,
   // A render node's figures of a frame, once the frame is over. The render
   // node sends them when the next frame is announced, or the run ends.
   kFigures = 25,
-  // The coordinator's challenge, after its welcome. It says whether the
-  // coordinator holds a cluster token. It carries a nonce, over which the
+  // The coordinator node's challenge, after its welcome. It says whether the
+  // coordinator node holds a cluster token. It carries a nonce, over which the
   // render node proves that it holds the same token. kChallengeBytes
   // exactly.
   kChallenge = 26,
@@ -167,7 +167,7 @@ enum class MessageKind : std::uint32_t {
   // node holds a token. It carries a nonce of its own, and its proof over
   // the challenge's nonce and its hello. kAnswerBytes exactly.
   kAnswer = 27,
-  // The coordinator's verdict on the answer. Either it accepts, with its
+  // The coordinator node's verdict on the answer. Either it accepts, with its
   // own proof over the render node's nonce, or it refuses, and says why.
   // kVerdictBytes exactly.
   kVerdict = 28,

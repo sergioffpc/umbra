@@ -302,7 +302,7 @@ cancelled. It may be the files of a run that crashed before its first
 checkpoint, or files you put there. The usage error names the run directory
 and says to remove it to render again. umbra never deletes a file of yours.
 It never deletes a frame it cannot tell is finished. On a cluster, only the
-coordinator writes files.
+coordinator node writes files.
 
 ## Choosing the devices
 
@@ -323,11 +323,11 @@ run that names a GPU, such as `--devices=gpu0`, with a usage error.
 
 `umbra render` runs as two processes:
 
-- a coordinator, which reads the render settings and hands out each frame's
-  sample passes. It gathers what the render node rendered, then denoises
-  and writes the images.
-- a render node, which the coordinator starts itself. The render node opens
-  the scene and renders on the devices `--devices` names.
+- a coordinator node, which reads the render settings and hands out each
+  frame's sample passes. It gathers what the render node rendered, then
+  denoises and writes the images.
+- a render node, which the coordinator node starts itself. The render node
+  opens the scene and renders on the devices `--devices` names.
 
 The two processes share no memory. They talk over TCP on the machine's
 loopback, as the render nodes of a cluster talk over the network (see
@@ -525,7 +525,7 @@ Frame default: 9.34 s
   render: 8.50 s (91%)
   denoise: 753 ms (8%)
   write: 88 ms (1%)
-  peak RSS: 542.0 MiB, coordinator
+  peak RSS: 542.0 MiB, coordinator node
 Product renders/cornell_box/final/default/cornell_box.exr
   pixels: 262,144
   samples per pixel: 256
@@ -556,7 +556,7 @@ Render node 1 (render-01)
 
 The frame's time comes first, split by phase. Then come each product, each
 render node and each of its devices, and last the frame's hints. A lost
-render node shows only what the coordinator measured of it. A line whose
+render node shows only what the coordinator node measured of it. A line whose
 figures the file lacks is left out. NFS and SMB mounts that moved bytes
 end the `load IO` and `write IO` lines:
 `1.2 GiB read from network mounts, 4.0 MiB written to network mounts`. An IO line
@@ -569,7 +569,7 @@ figures](diagnostics.md#reporting-a-renders-figures) says what each figure
 means.
 
 A run of several frames shows its totals by phase, its slowest frame and
-its coordinator's largest peak memory. Its IO follows, summed over the
+its coordinator node's largest peak memory. Its IO follows, summed over the
 frames: the loads, the writes and the bytes received in films. Then it shows
 one line per frame, and the hints of every frame, each once:
 
@@ -580,7 +580,7 @@ Frames 1 to 3: 3 frames in 2.72 s
   denoise: 651 ms (24%), 217 ms a frame
   write: 101 ms (4%), 34 ms a frame
   slowest frame: 1, 1.10 s
-  peak RSS: 307.0 MiB, coordinator, frame 3
+  peak RSS: 307.0 MiB, coordinator node, frame 3
   load IO: blocked 2 ms, 0 B read, 0 B written
   write IO: blocked 3 ms, 0 B read, 5.4 MiB written, 1.9 GB/s while blocked
   films: 324.0 MiB received, 174.2 MB/s
@@ -629,7 +629,7 @@ Frame 1001: 27.80 s (was 31.20 s, −11%)
   write: 94 ms (was 96 ms, −2%)
   sync: 2.28 s (was 2.31 s, −1%)
   commit: 1.40 s (was 3.12 s, −55%) *
-  peak RSS: 1.1 GiB (was 1.0 GiB, +10%), coordinator
+  peak RSS: 1.1 GiB (was 1.0 GiB, +10%), coordinator node
   load blocked: 412 ms (was 301 ms, +37%)
   load network read: 1.2 GiB (was 1.0 GiB, +20%)
   write written: 31.6 MiB (was 31.6 MiB)
@@ -648,7 +648,7 @@ that one run alone holds is named, with that run.
 
 Several frames show the totals of the frames both runs hold, with their
 mean a frame: render, denoise, write, sync and commit. Then come the
-slowest frame, the coordinator's largest peak memory, the IO, and a line
+slowest frame, the coordinator node's largest peak memory, the IO, and a line
 per frame.
 The frames that one run alone holds are named last. Three or more
 consecutive frames make a range, as in `frames 25 to 30`. A base of another
@@ -689,13 +689,13 @@ Each render product of each frame opens as an image in tev. The image takes
 the name of the product's file and the channels of its OpenEXR file, one
 layer per render var (`color`, `albedo`, `normal`, …).
 
-tev shows the whole image each time the coordinator folds a partial film. A
-partial film holds what one render node rendered since it last sent one (see
-[Clusters](#clusters)). The image is the mean of the samples folded so far,
-until every sample is in. On one machine, the image changes about once a
-second. On a cluster, it changes as often as the render nodes send their
-partial films. A denoised var shows black until the frame is written. The
-OpenEXR files are written as usual.
+tev shows the whole image each time the coordinator node folds a partial
+film. A partial film holds what one render node rendered since it last sent
+one (see [Clusters](#clusters)). The image is the mean of the samples folded
+so far, until every sample is in. On one machine, the image changes about
+once a second. On a cluster, it changes as often as the render nodes send
+their partial films. A denoised var shows black until the frame is written.
+The OpenEXR files are written as usual.
 
 A URL names a tev that listens elsewhere: `--display=tev://<host>` or
 `--display=tev://<host>:<port>`. The port is 14158 when it is left out. An
@@ -717,13 +717,13 @@ cancelled or fails. While it runs, each signal has one meaning:
 
 | Signal | The run is | What happens | Exit status |
 | --- | --- | --- | --- |
-| SIGTERM, SIGTSTP (Ctrl-Z) | suspended | The coordinator hands out no more sample passes. It asks every render node to stop. Each render node's devices finish the batch they render, and the render node sends its partial films. The coordinator writes the frame in progress to the checkpoint. A line then says the run is suspended, and that running the same command again resumes it. umbra has exited, so there is no `fg`. | 75 |
+| SIGTERM, SIGTSTP (Ctrl-Z) | suspended | The coordinator node hands out no more sample passes. It asks every render node to stop. Each render node's devices finish the batch they render, and the render node sends its partial films. The coordinator node writes the frame in progress to the checkpoint. A line then says the run is suspended, and that running the same command again resumes it. umbra has exited, so there is no `fg`. | 75 |
 | A first SIGINT (Ctrl-C) | still running | Nothing is cancelled. For 5 seconds, the progress line ends with a countdown, `\| Ctrl-C again within 3 s to cancel`. When stderr is not a terminal, one log line says the same. After the 5 seconds, the progress line is as before. A later Ctrl-C asks again. | |
 | A second SIGINT (Ctrl-C) within 5 seconds | cancelled | Nothing of the frame in progress is written. umbra deletes the checkpoint. | 130 |
 | SIGINT, SIGTERM or SIGTSTP while it suspends or cancels | unchanged | Nothing happens. Each signal says `already suspending; Ctrl-\ ends at once`, or `already cancelling; Ctrl-\ ends at once`. A Ctrl-C does not turn a suspend into a cancel. | |
 | SIGQUIT (Ctrl-\\) | ended at once | umbra writes its threads' stacks and dies, without waiting for the render nodes (see [Where umbra is working](diagnostics.md#where-umbra-is-working)). The last periodic checkpoint stays. | 131 |
 
-The coordinator alone acts on these signals. A terminal sends Ctrl-C and
+The coordinator node alone acts on these signals. A terminal sends Ctrl-C and
 Ctrl-Z to both processes, but the render node that `umbra render` starts
 ignores them. The frames written before the frame in progress stay either
 way.
@@ -773,7 +773,7 @@ umbra writes a checkpoint next to the last one. It renames the new one over
 the last once it is on the disk. A crash while it writes thus leaves the
 last checkpoint whole.
 
-The coordinator writes the checkpoint from its product films. On one
+The coordinator node writes the checkpoint from its product films. On one
 machine, they lag the render by at most a second. No render node waits for
 the checkpoint. umbra warns of a checkpoint that takes more than 5% of the
 interval. The run directory's disk is then slow for the size of the frame.
@@ -783,9 +783,9 @@ same command, run again, thus resumes the run (see
 [Resuming a render](#resuming-a-render)).
 
 On a cluster, the checkpoint holds what every render node has sent the
-coordinator. It is at most a minute behind the render (see
+coordinator node. It is at most a minute behind the render (see
 [Clusters](#clusters)). When its run suspends, a render node looks for the
-next coordinator, as at the end of any run.
+next coordinator node, as at the end of any run.
 
 ## Resuming a render
 
@@ -856,8 +856,8 @@ SIGTERM.
   [Resuming a render](#resuming-a-render)).
 - **Give it a grace period.** Between SIGTERM and SIGKILL, leave the run
   time to finish its work. Its devices finish the batch they render. The
-  coordinator gathers the partial films of its render nodes and writes the
-  checkpoint. The line that starts with `Suspended:` says this is done. A
+  coordinator node gathers the partial films of its render nodes and writes
+  the checkpoint. The line that starts with `Suspended:` says this is done. A
   run killed before then resumes from its last periodic checkpoint.
 - **The exit status says what to do next** (see
   [Exit status](#exit-status) for every status):
@@ -885,12 +885,12 @@ umbra render scene.usda                                               # the rest
 
 ## Clusters
 
-A cluster is one coordinator and the render nodes that render for it:
+A cluster is one coordinator node and the render nodes that render for it:
 
-- The coordinator is the `umbra render` that reads the scene's render
+- The coordinator node is the `umbra render` that reads the scene's render
   settings and writes its images.
-- The render nodes find the coordinator on the network and render for it.
-  They are `umbra join` on other machines, beside the render node that
+- The render nodes find the coordinator node on the network and render for
+  it. They are `umbra join` on other machines, beside the render node that
   `umbra render` starts on its own.
 
 Both name the cluster with `--cluster=<name>`. Neither has a cluster by
@@ -898,47 +898,47 @@ default, so a machine never joins a cluster nobody chose for it. Several
 clusters can share a network.
 
 ```sh
-umbra render scene.usda --cluster=studio    # the coordinator of 'studio'
+umbra render scene.usda --cluster=studio    # the coordinator node of 'studio'
 umbra join --cluster=studio                 # a render node of 'studio'
 ```
 
-Every render node opens the scene itself, by the path the coordinator gives
-it. So the scene and every file it reads must be at the same paths on every
-machine, on a file system they share. Nothing of the scene crosses the
+Every render node opens the scene itself, by the path the coordinator node
+gives it. So the scene and every file it reads must be at the same paths on
+every machine, on a file system they share. Nothing of the scene crosses the
 network. Only the sample passes to render and the partial films rendered
-cross it. The coordinator refuses a render node whose scene is not the
-coordinator's, and says what differs. A layer may differ, or the `$OCIO`
+cross it. The coordinator node refuses a render node whose scene is not the
+coordinator node's, and says what differs. A layer may differ, or the `$OCIO`
 color configuration. A render node that cannot open the scene leaves, and
 says why.
 
-The coordinator announces its cluster on the local network by multicast
+The coordinator node announces its cluster on the local network by multicast
 DNS. It announces a DNS-SD service, `studio._umbra._tcp.local`, with the
 port it listens on for its render nodes. Before it announces the name, it
 asks the network whether another machine has the name. If one does, the
-coordinator refuses to start, and names that machine:
+coordinator node refuses to start, and names that machine:
 
 ```text
-fatal: the cluster 'studio' has a coordinator already, on render-01 (192.168.1.7); stop it, or give this cluster another name
+fatal: the cluster 'studio' has a coordinator node already, on render-01 (192.168.1.7); stop it, or give this cluster another name
 ```
 
-Stop that coordinator, or choose another name. A name is 1 to 63 bytes,
+Stop that coordinator node, or choose another name. A name is 1 to 63 bytes,
 without a dot. Names compare without regard to case: `Studio` is `studio`.
-When the run ends, the coordinator withdraws its announcement.
+When the run ends, the coordinator node withdraws its announcement.
 
 A render node works in a loop until Ctrl-C or SIGTERM stops it:
 
-1. It searches the network for the coordinator of its cluster.
-2. It joins the coordinator.
-3. It renders the coordinator's scene on its own devices, until the
-   coordinator's run ends.
+1. It searches the network for the coordinator node of its cluster.
+2. It joins the coordinator node.
+3. It renders the coordinator node's scene on its own devices, until the
+   coordinator node's run ends.
 4. It frees what it held of the scene, and goes back to step 1.
 
 ```text
-Looking for the coordinator of cluster 'studio'
-Found the coordinator of cluster 'studio': render-01 (192.168.1.7:41234)
+Looking for the coordinator node of cluster 'studio'
+Found the coordinator node of cluster 'studio': render-01 (192.168.1.7:41234)
 Render node 2 (render-02) joined the run of /mnt/projects/shot010/shot010.usda
 The run of render-01 (192.168.1.7:41234) ended
-The coordinator of cluster 'studio' on render-01 (192.168.1.7:41234) withdrew its announcement
+The coordinator node of cluster 'studio' on render-01 (192.168.1.7:41234) withdrew its announcement
 ```
 
 A render node renders on every CPU device of its machine, or on those
@@ -950,21 +950,21 @@ umbra join --cluster=studio --devices=cpu0,cpu1
 
 A render node may join at any time. It opens the scene, which may take
 minutes while the others render on. It then renders the frame in progress
-and the frames after it. The coordinator says when each render node joins,
-with its devices:
+and the frames after it. The coordinator node says when each render node
+joins, with its devices:
 
 ```text
 Render node 2 (render-02) joined, with 2 devices
 ```
 
-Each render node asks the coordinator for sample passes as its devices need
-them. It sends back what they rendered as a partial film, once every film
-interval. The coordinator chooses each render node's film interval as the
-run goes. It chooses the shortest interval that keeps every render node's
-partial films within a tenth of the coordinator's time. The interval is
-from one second to a minute.
+Each render node asks the coordinator node for sample passes as its devices
+need them. It sends back what they rendered as a partial film, once every
+film interval. The coordinator node chooses each render node's film interval
+as the run goes. It chooses the shortest interval that keeps every render
+node's partial films within a tenth of the coordinator node's time. The
+interval is from one second to a minute.
 
-A render node starts at one second. The coordinator measures what each
+A render node starts at one second. The coordinator node measures what each
 partial film costs it, from granting the film to folding it, the network
 included. Some examples:
 
@@ -979,27 +979,27 @@ whose partial films would need more than a minute ends with the
 `film-interval` hint (see
 [Hints at the end of a run](diagnostics.md#hints-at-the-end-of-a-run)).
 
-The coordinator folds each product's partial films into one image, then
+The coordinator node folds each product's partial films into one image, then
 denoises and writes it. The images are those one machine renders, up to the
 rounding of the last bits of a float. A render node started by hand on the
-coordinator's machine connects over the loopback, as the one `umbra render`
-starts does.
+coordinator node's machine connects over the loopback, as the one `umbra
+render` starts does.
 
-With `--devices=none`, the coordinator starts no render node of its own. It
-renders with the render nodes that join it alone. Without `--cluster`, none
-can join, so `--devices=none` without `--cluster` is an error:
+With `--devices=none`, the coordinator node starts no render node of its own.
+It renders with the render nodes that join it alone. Without `--cluster`,
+none can join, so `--devices=none` without `--cluster` is an error:
 
 ```sh
 umbra render scene.usda --cluster=studio --devices=none
 ```
 
-The coordinator gives up on a render node in these cases:
+The coordinator node gives up on a render node in these cases:
 
 - the render node sends it nothing for 5 s;
 - a send to the render node makes no progress for 5 s;
 - the render node's connection closes.
 
-The coordinator waits for a render node that is slow to render. When it
+The coordinator node waits for a render node that is slow to render. When it
 gives up on one, the run goes on without it. The sample passes that render
 node held go to the others. The image thus still gets every sample, and none
 twice:
@@ -1008,12 +1008,12 @@ twice:
 warning: Lost render node 2 (render-02): its connection closed
 ```
 
-A render node whose coordinator is gone gives up on the run. It frees its
-devices and searches again.
+A render node whose coordinator node is gone gives up on the run. It frees
+its devices and searches again.
 
 A run may lose its last render node. Without `--cluster`, the run writes its
 checkpoint and fails. Run it again to resume it. With `--cluster`, the
-coordinator waits for another render node to join:
+coordinator node waits for another render node to join:
 
 ```text
 Waiting for a render node to join
@@ -1023,8 +1023,8 @@ Ctrl-C or SIGTERM stops a render node that is rendering. The render node
 leaves the run cleanly:
 
 1. Its devices finish the batch each one holds.
-2. It sends the coordinator what it rendered.
-3. The coordinator hands out the rest again, so the image loses nothing.
+2. It sends the coordinator node what it rendered.
+3. The coordinator node hands out the rest again, so the image loses nothing.
 4. The render node exits.
 
 A second Ctrl-C or SIGTERM, while it leaves, ends it at once. A render node
@@ -1034,16 +1034,16 @@ warning names the render node, the device and the error.
 Every machine of a cluster runs the same build of umbra. A build is one
 version, built from one commit, which `umbra version --build-options` shows.
 The machines render the passes of one image, and two builds may compute a
-pass differently. So a coordinator and a render node of two builds refuse
-each other when the render node connects. Each names both builds.
+pass differently. So a coordinator node and a render node of two builds
+refuse each other when the render node connects. Each names both builds.
 
-The render node then ignores that coordinator, with one warning. It ignores
-the coordinator until the coordinator says goodbye, its announcement
-expires, or another coordinator takes its place. The coordinator warns of
-each render node it refuses:
+The render node then ignores that coordinator node, with one warning. It
+ignores the coordinator node until the coordinator node says goodbye, its
+announcement expires, or another coordinator node takes its place. The
+coordinator node warns of each render node it refuses:
 
 ```text
-warning: Ignoring render-01 (192.168.1.7:41234): cannot join the coordinator at 192.168.1.7:41234: the coordinator is umbra 0.4.0 built from 8bf805a4c1e2d3f4a5b6c7d8e9f0a1b2c3d4e5f6 and this one is umbra 0.4.0 built from b3b881c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6; every machine of a cluster runs the same build of umbra
+warning: Ignoring render-01 (192.168.1.7:41234): cannot join the coordinator node at 192.168.1.7:41234: the coordinator node is umbra 0.4.0 built from 8bf805a4c1e2d3f4a5b6c7d8e9f0a1b2c3d4e5f6 and this one is umbra 0.4.0 built from b3b881c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6; every machine of a cluster runs the same build of umbra
 ```
 
 Give a cluster a cluster token, so that only your machines join it. Every
@@ -1056,7 +1056,7 @@ prints. A machine reads it from one of two places:
   read (`chmod 600`).
 
 A file that others can read is a usage error. So is giving both. The
-coordinator's own render node holds its token too.
+coordinator node's own render node holds its token too.
 
 ```sh
 (umask 077 && openssl rand -hex 32 > "$HOME/.umbra-token")
@@ -1064,23 +1064,23 @@ umbra render scene.usda --cluster=studio --cluster-token-file="$HOME/.umbra-toke
 umbra join --cluster=studio --cluster-token-file="$HOME/.umbra-token"
 ```
 
-When a render node connects, it and the coordinator each prove that they
-hold the token, without sending it. The coordinator refuses a render node
-without the token or with another. A render node never renders for a
-coordinator that cannot prove it holds the token. Each side says why. The
-render node then ignores that coordinator, as it ignores one of another
-build:
+When a render node connects, it and the coordinator node each prove that they
+hold the token, without sending it. The coordinator node refuses a render
+node without the token or with another. A render node never renders for a
+coordinator node that cannot prove it holds the token. Each side says why.
+The render node then ignores that coordinator node, as it ignores one of
+another build:
 
 ```text
 warning: refused a connection from 192.168.1.9:51022: the render node's proof of the cluster token is wrong: it holds another token, or replayed an old answer
-warning: Ignoring render-01 (192.168.1.7:41234): cannot join the coordinator at 192.168.1.7:41234: the coordinator refused this render node's cluster token: the two tokens differ
+warning: Ignoring render-01 (192.168.1.7:41234): cannot join the coordinator node at 192.168.1.7:41234: the coordinator node refused this render node's cluster token: the two tokens differ
 ```
 
 A cluster without a token is open to any machine on the network. Both
 `umbra render --cluster` and `umbra join` warn of it when they start:
 
 ```text
-warning: Cluster 'studio' has no cluster token: any machine that reaches this coordinator can join it as a render node; set UMBRA_CLUSTER_TOKEN or --cluster-token-file on every machine of it, and keep it on a private network or VPN
+warning: Cluster 'studio' has no cluster token: any machine that reaches this coordinator node can join it as a render node; set UMBRA_CLUSTER_TOKEN or --cluster-token-file on every machine of it, and keep it on a private network or VPN
 ```
 
 The token proves who joins. It does not encrypt what the machines send each
@@ -1091,17 +1091,17 @@ WireGuard or Tailscale.
 
 `--interface=<name>` limits a machine to one network interface, for a
 machine on several networks. Both commands take it. It limits the
-announcement, the search and the socket the coordinator listens on. By
+announcement, the search and the socket the coordinator node listens on. By
 default, they use every interface with IPv4 multicast. umbra uses only
-IPv4. The coordinator also listens on the loopback, for the render nodes of
-its own machine.
+IPv4. The coordinator node also listens on the loopback, for the render nodes
+of its own machine.
 
 ```sh
 umbra render scene.usda --cluster=studio --interface=eth1
 umbra join --cluster=studio --interface=eth1
 ```
 
-The coordinator listens for its render nodes on a TCP port the system
+The coordinator node listens for its render nodes on a TCP port the system
 chooses, and announces that port. `--port=<port>`, on `umbra render` with
 `--cluster`, names the port instead, for a firewall to open. The port is
 from 1 to 65535. A port already in use fails the run. Render nodes find the
@@ -1121,16 +1121,16 @@ podman run --rm --network host --uts host --userns=keep-id:uid=65532,gid=65532 \
   -v "$PWD:/work:z" ghcr.io/sergioffpc/umbra:latest join --cluster=studio
 ```
 
-Any program that browses DNS-SD sees the coordinators on the network. One
-example is `avahi-browse -r _umbra._tcp`. It shows each coordinator's build
-in its TXT record, as `version=` and `commit=`. umbra needs no daemon of its
-own. It shares the mDNS port with `avahi-daemon` when one runs. The
-announcement is not authenticated. Any machine can see it, or announce the
-cluster's name first.
+Any program that browses DNS-SD sees the coordinator nodes on the network.
+One example is `avahi-browse -r _umbra._tcp`. It shows each coordinator
+node's build in its TXT record, as `version=` and `commit=`. umbra needs no
+daemon of its own. It shares the mDNS port with `avahi-daemon` when one runs.
+The announcement is not authenticated. Any machine can see it, or announce
+the cluster's name first.
 
-At the end of every run, on one machine or a cluster, the coordinator prints
-the cluster map. It follows the last frame's summary. The map says which
-render nodes, and which devices inside each, rendered most of the run's
+At the end of every run, on one machine or a cluster, the coordinator node
+prints the cluster map. It follows the last frame's summary. The map says
+which render nodes, and which devices inside each, rendered most of the run's
 passes. It also says which are fastest.
 
 ```text

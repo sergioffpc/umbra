@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator writes its run's checkpoint. It writes from the
+// How the coordinator node writes its run's checkpoint. It writes from the
 // product films it holds, never from a render node. Three other files own
 // the rest:
 //
 // - what a checkpoint holds: include/umbra/render/checkpoint.h;
 // - the file: include/umbra/resume/checkpoint_file.h;
-// - when the coordinator takes one: include/umbra/coordinator/coordinator.h.
+// - when the coordinator node takes one:
+//   include/umbra/coordinator/coordinator_node.h.
 //
-// The coordinator's thread takes the checkpoint between two folds. It copies
-// each product film's current buffer, with the passes it holds, into the
-// checkpoint's frame. That copy of floats is short next to the fold of a
-// film.
+// The coordinator node's thread takes the checkpoint between two folds. It
+// copies each product film's current buffer, with the passes it holds, into the
+// checkpoint's frame. That copy of floats is short next to the fold of a film.
 //
 // Writing the compressed file may take seconds. So a periodic checkpoint is
-// written on a thread of its own, while the coordinator goes on answering
+// written on a thread of its own, while the coordinator node goes on answering
 // its render nodes. Only one is written at a time, so two never write over
 // each other.
 //
 // A run may stop: it suspends, or no render node is left. Then its
-// checkpoint is written at once, on the coordinator's thread. That write
+// checkpoint is written at once, on the coordinator node's thread. That write
 // first waits for any periodic checkpoint still being written.
 //
 // Each write is a phase (docs/adr/0023-phases-are-timed-and-reported.md). A
@@ -52,11 +52,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::coordinator {
 
 // The share of the interval a periodic checkpoint may take before the
-// coordinator warns about it.
+// coordinator node warns about it.
 inline constexpr double kSlowCheckpointShare = 0.05;
 
-// The checkpoints of a run on the coordinator, as the file description
-// says. Only the coordinator's thread calls it.
+// The checkpoints of a run on the coordinator node, as the file description
+// says. Only the coordinator node's thread calls it.
 class Checkpoints {
  public:
   // Writes the checkpoints of the run `identity` at `path`. A periodic

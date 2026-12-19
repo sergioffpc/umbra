@@ -8,7 +8,7 @@
 // device has rendered of each pixel
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). This
 // file owns the film's layout and the running mean. The devices, the host's
-// merge and the coordinator's fold all read them. Both are single-source,
+// merge and the coordinator node's fold all read them. Both are single-source,
 // and neither allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
 // The film module owns how a device takes a pixel's samples into its film
 // (include/umbra/film/accumulation.h).

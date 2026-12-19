@@ -137,12 +137,12 @@ std::optional<RunEnd> FrameService::Step() {
     if (const auto left = Left()) {
       return left;
     }
-    UMBRA_LOG_WARNING(kCluster, "Lost the coordinator");
-    return RunEnd::kCoordinatorLost;
+    UMBRA_LOG_WARNING(kCluster, "Lost the coordinator node");
+    return RunEnd::kCoordinatorNodeLost;
   }
   const std::optional<RunEnd> left = Left();
   if (!left.has_value() && IsSilent(received->status)) {
-    return RunEnd::kCoordinatorLost;
+    return RunEnd::kCoordinatorNodeLost;
   }
   if (received->status == ReceiveStatus::kMessage && !left.has_value()) {
     if (const auto ended = Handle(received->kind, received->payload)) {
@@ -164,7 +164,8 @@ bool FrameService::IsSilent(ReceiveStatus status) {
   if (!silence_.IsLong()) {
     return false;
   }
-  UMBRA_LOG_WARNING(kCluster, "Lost the coordinator: it was silent for {} s",
+  UMBRA_LOG_WARNING(kCluster,
+                    "Lost the coordinator node: it was silent for {} s",
                     kSilence.count());
   connection_->Close();
   return true;
@@ -181,7 +182,7 @@ std::optional<RunEnd> FrameService::AwaitClose(RunEnd left) {
   return std::nullopt;
 }
 
-void FrameService::AwaitCoordinatorClose() {
+void FrameService::AwaitCoordinatorNodeClose() {
   const auto until = std::chrono::steady_clock::now() + kSilence;
   while (std::chrono::steady_clock::now() < until) {
     const auto received = connection_->Receive(kPoll);
@@ -233,10 +234,10 @@ std::optional<RunEnd> FrameService::Handle(MessageKind kind,
     case MessageKind::kFrame:
       return Announced(payload);
     case MessageKind::kStop:
-      StartLeaving("the coordinator asked it to stop");
+      StartLeaving("the coordinator node asked it to stop");
       return std::nullopt;
     case MessageKind::kHeartbeat:
-      // The heartbeat says only that the coordinator is there.
+      // The heartbeat says only that the coordinator node is there.
       return std::nullopt;
     case MessageKind::kEnd:
       return RunEnd::kRunEnded;
@@ -251,7 +252,7 @@ std::optional<RunEnd> FrameService::Announced(
     std::span<const std::byte> payload) {
   auto frame = ReadFrame(payload);
   if (!frame.has_value() || frame->frame >= run_->time_codes.size()) {
-    UMBRA_LOG_WARNING(kCluster, "A malformed frame from the coordinator");
+    UMBRA_LOG_WARNING(kCluster, "A malformed frame from the coordinator node");
     connection_->Close();
     return RunEnd::kFailed;
   }
@@ -334,7 +335,7 @@ bool FrameService::IsRenderable(
   if (*synced != announced.products) {
     Leave(std::format(
         "frame {}'s products differ: the render node evaluates {}, the "
-        "coordinator announced {}",
+        "coordinator node announced {}",
         announced.frame, ListOf(*synced), ListOf(announced.products)));
     return false;
   }
@@ -524,7 +525,7 @@ RunEnd FrameService::End(RunEnd how) {
   changed_.notify_all();
   rendering_.reset();
   if (how == RunEnd::kRunEnded) {
-    AwaitCoordinatorClose();
+    AwaitCoordinatorNodeClose();
   }
   return how;
 }

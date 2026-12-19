@@ -81,7 +81,7 @@ Error Failed(std::string_view reason) { return HandshakeFailed(reason); }
 
 // The refusal of a peer whose greeting `peer` is of another build than
 // this end's `build`. The error names the peer as `peer_name`, such as "the
-// coordinator". Returns none when the builds match.
+// coordinator node". Returns none when the builds match.
 std::optional<Error> Mismatch(std::string_view peer_name, const Greeting& peer,
                               const Build& build) {
   if (peer.build != build) {
@@ -424,7 +424,7 @@ std::expected<std::uint32_t, Error> AwaitWelcome(
   if (!welcome.has_value()) {
     return std::unexpected(welcome.error());
   }
-  if (auto mismatch = Mismatch("the coordinator", *welcome, hello.build)) {
+  if (auto mismatch = Mismatch("the coordinator node", *welcome, hello.build)) {
     return std::unexpected(std::move(*mismatch));
   }
   const bool is_answer =
@@ -432,7 +432,8 @@ std::expected<std::uint32_t, Error> AwaitWelcome(
       (hello.session == 0 || welcome->session == hello.session);
   if (!is_answer) {
     return std::unexpected(Failed(std::format(
-        "the coordinator welcomed a connection of role {} and session {} to "
+        "the coordinator node welcomed a connection of role {} and session {} "
+        "to "
         "a hello for a connection of role {} and session {}",
         welcome->role, welcome->session, hello.role, hello.session)));
   }

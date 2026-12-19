@@ -19,31 +19,31 @@
 
 <h2 id="roles">Os dois papéis <span class="aside">· <a href="../lessons/0001-dois-processos.html">lição 1</a></span></h2>
 <table>
-<tr><th>Coordinator</th><th>Render node</th></tr>
+<tr><th>Coordinator node</th><th>Render node</th></tr>
 <tr><td>Sem cena, sem Hydra, sem devices</td><td>Abre a stage; delegate faz sync → host copies</td></tr>
 <tr><td>Lê RenderSettings por UsdRender</td><td>Cria devices: 1 por NUMA node, 1 por GPU</td></tr>
 <tr><td>Distribui blocks de sample passes</td><td>Commit de cada frame em cada device</td></tr>
 <tr><td>Fold, denoise, escreve EXR</td><td>Devices renderizam; partial film a cada T</td></tr>
 <tr><td>Suspende, cancela, checkpoint</td><td>Do <code>fork</code>: ignora sinais do terminal. <code>umbra join</code>: Ctrl-C sai limpo, 2.º Ctrl-C mata</td></tr>
 </table>
-<p><code>umbra render</code> = coordinator + um render node por <code>fork</code>, ligados por TCP no loopback.
+<p><code>umbra render</code> = coordinator node + um render node por <code>fork</code>, ligados por TCP no loopback.
 <code>umbra join</code> = um render node de um cluster.</p>
 
 <h2>Como o trabalho se divide</h2>
 <p>run → frames → render products → sample passes (1 sample/pixel) → blocks (≈ T de um render node) → batches (≈ 100 ms de um device).</p>
-<p>O render node pede blocks; os devices renderizam batches para o seu device film e entregam-no ao host film; a cada T, o render node junta os host films num partial film e envia-o; o coordinator faz fold no product film, pesado pelos samples de cada pixel; no fim, denoise e escrita.</p>
+<p>O render node pede blocks; os devices renderizam batches para o seu device film e entregam-no ao host film; a cada T, o render node junta os host films num partial film e envia-o; o coordinator node faz fold no product film, pesado pelos samples de cada pixel; no fim, denoise e escrita.</p>
 
 <h2>Os films</h2>
 <table>
 <tr><th>Nome</th><th>Onde vive</th><th>O que guarda</th></tr>
 <tr><td>device film</td><td>na memória de um device</td><td>os samples que esse device renderizou desde o último envio</td></tr>
 <tr><td>host film</td><td>na memória do host do render node</td><td>uma cópia do device film, entregue quando um partial film é devido (no código, <code>HostFilm</code>)</td></tr>
-<tr><td>partial film</td><td>no render node, a caminho do coordinator</td><td>os host films do render node, juntos, a cada T</td></tr>
-<tr><td>product film</td><td>no coordinator</td><td>o fold de todos os partial films de um product frame</td></tr>
+<tr><td>partial film</td><td>no render node, a caminho do coordinator node</td><td>os host films do render node, juntos, a cada T</td></tr>
+<tr><td>product film</td><td>no coordinator node</td><td>o fold de todos os partial films de um product frame</td></tr>
 </table>
 
 <h2 id="commit">Do prim ao device <span class="aside">· <a href="../lessons/0002-a-cena-chega-aos-devices.html">lição 2</a></span></h2>
-<p>prim dirty → sync → host copy (tipos do umbra) → committer: host copies − ledger = change set (added / updated / removed, por dense id) → frame in progress guarda-a → o coordinator anuncia o frame → commit em cada device: cópia para a sua memória, acceleration structures → o último device liberta as host copies.</p>
+<p>prim dirty → sync → host copy (tipos do umbra) → committer: host copies − ledger = change set (added / updated / removed, por dense id) → frame in progress guarda-a → o coordinator node anuncia o frame → commit em cada device: cópia para a sua memória, acceleration structures → o último device liberta as host copies.</p>
 <ul>
 <li>Um device renderiza só da sua memória (NUMA node ou GPU).</li>
 <li>Sync de N+1 enquanto os devices renderizam N: no máximo 2 frames in progress.</li>
@@ -54,7 +54,7 @@
 <table>
 <tr><th>Camada</th><th>Módulos</th></tr>
 <tr><td>Aplicação</td><td><code>apps/umbra</code></td></tr>
-<tr><td>Coordinator</td><td><code>coordinator</code>, <code>resume</code>, <code>discovery</code>, <code>movie</code></td></tr>
+<tr><td>Coordinator node</td><td><code>coordinator node</code>, <code>resume</code>, <code>discovery</code>, <code>movie</code></td></tr>
 <tr><td>Render node</td><td><code>delegate</code>, <code>remote</code></td></tr>
 <tr><td>Partilhados</td><td><code>render</code>, <code>cluster</code></td></tr>
 <tr><td>Backends</td><td><code>device/cpu</code>, <code>device/gpu</code></td></tr>
@@ -63,7 +63,7 @@
 <tr><td>Bridges</td><td><code>ext::*</code></td></tr>
 <tr><td>Fundação</td><td><code>core</code>, <code>math</code></td></tr>
 </table>
-<p>Regras (<code>forge lint --only modules</code>): sem ciclos; sem OpenUSD abaixo do delegate; o coordinator não alcança Hydra, delegate, backends nem rendering; delegate e remote não se conhecem (a app liga-os); <code>device</code> e rendering não alcançam bridges, e rendering não alcança backends; <code>math</code> só usa Imath e <code>core</code>.</p>
+<p>Regras (<code>forge lint --only modules</code>): sem ciclos; sem OpenUSD abaixo do delegate; o coordinator node não alcança Hydra, delegate, backends nem rendering; delegate e remote não se conhecem (a app liga-os); <code>device</code> e rendering não alcançam bridges, e rendering não alcança backends; <code>math</code> só usa Imath e <code>core</code>.</p>
 
 <h2 id="path-tracer">O path tracer <span class="aside">· <a href="../lessons/0004-o-path-tracer.html">lição 4</a></span></h2>
 <p>Um sample é um path aleatório a partir da câmara. Cada sample divide o que encontra pela densidade com que foi sorteado, <code>f/p</code>; a média converge para a imagem.</p>
@@ -125,7 +125,7 @@
 <tr><td>Só o render node renderiza</td><td>0035</td></tr>
 <tr><td>Uma ligação TCP por render node, local ou remoto; fork antes de threads</td><td>0037</td></tr>
 <tr><td>Frames em sample passes de um counter; batches de ≈ 100 ms</td><td>0021</td></tr>
-<tr><td>O coordinator escolhe o T de cada render node (1–60 s)</td><td>0040</td></tr>
+<tr><td>O coordinator node escolhe o T de cada render node (1–60 s)</td><td>0040</td></tr>
 <tr><td>Um path tracer em stages single-source; unidirecional, com NEE e MIS</td><td>0011, 0068</td></tr>
 <tr><td>CPU e GPU partilham a matemática, e cada um tem o seu fluxo de controlo</td><td>0071</td></tr>
 <tr><td>Quatro comprimentos de onda por path, liderados por um herói</td><td>0050</td></tr>

@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // A stage opened for a module built without exceptions and RTTI. Such a
-// module cannot include OpenUSD's headers. The coordinator is that module.
+// module cannot include OpenUSD's headers. The coordinator node is that module.
 // It reads a stage's render settings and the layers the stage used, and
 // nothing else (docs/adr/0035-only-the-render-node-renders.md). OpenUSD's
 // handle stays inside the bridge. Only umbra's plain types cross it

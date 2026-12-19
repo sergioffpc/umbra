@@ -11,10 +11,10 @@
 //    syncs the stage through Hydra, commits it to the devices and renders
 //    its products.
 //
-// StageRender stands in for the coordinator. It hands out every pass of
+// StageRender stands in for the coordinator node. It hands out every pass of
 // each product at once. It keeps the last partial film of each product,
 // which holds every pass. The test reads that film by var. The result is
-// the image a coordinator folds from the partial films of one render node.
+// the image a coordinator node folds from the partial films of one render node.
 // StageRender writes no product file. It removes the scratch directory
 // that holds the stage when it is destroyed.
 //
@@ -48,7 +48,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate {
 
-// Hands out the passes of a whole render on one machine, as a coordinator
+// Hands out the passes of a whole render on one machine, as a coordinator node
 // with one render node does. Each product gets every pass, and its films
 // stay whole. The source file defines it.
 class WholePasses;
@@ -109,7 +109,7 @@ class StageRender {
   [[nodiscard]] const std::filesystem::path& scene() const UMBRA_LIFETIMEBOUND;
 
   // Returns the identity of the session's stage, as a render node computes
-  // it to join a coordinator's run. render::IdentityOf digests the
+  // it to join a coordinator node's run. render::IdentityOf digests the
   // session's layers (include/umbra/render/stage_identity.h). Fails as
   // Session::Layers and render::IdentityOf fail.
   [[nodiscard]] std::expected<render::StageIdentity, core::Error> Identity()

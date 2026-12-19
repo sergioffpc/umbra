@@ -41,7 +41,7 @@ struct RenderRequest {
   // The root of the run directories, from --root, or kDefaultRoot. It views
   // argv or static storage.
   std::string_view root = resume::kDefaultRoot;
-  // The cluster that the coordinator orchestrates, if any.
+  // The cluster that the coordinator node orchestrates, if any.
   ClusterOptions cluster;
 };
 

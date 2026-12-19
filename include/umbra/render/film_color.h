@@ -13,7 +13,7 @@
 // - the display;
 // - the product's file.
 //
-// Films cross to the coordinator as XYZ, fold as XYZ, and are kept in a
+// Films cross to the coordinator node as XYZ, fold as XYZ, and are kept in a
 // checkpoint as XYZ.
 //
 // The change is linear, so it can wait until the end. The ACEScg of a mean

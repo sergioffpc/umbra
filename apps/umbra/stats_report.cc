@@ -5,7 +5,7 @@
 // for the report.
 //
 // The file holds the schema's version and the run's identity first. Then
-// come the members of the frame's report, as the coordinator builds them
+// come the members of the frame's report, as the coordinator node builds them
 // (include/umbra/coordinator/frame_report.h). umbra::ext::json serializes
 // it into one line of compact JSON, and a newline ends it. Here is the file
 // of one frame, wrapped and cut short for reading:
@@ -39,10 +39,10 @@
 //                      "scene_file_system": null,
 //                      "scene_file_system_kind": null}]}
 //
-// The schema's version is 3. A frame's figures are the coordinator's and
+// The schema's version is 3. A frame's figures are the coordinator node's and
 // its render nodes'. Each render node's figures are under `render_nodes`.
 // A render node lost during the frame holds `lost: true`, and only what
-// the coordinator measured of it.
+// the coordinator node measured of it.
 //
 // The hints that the frame fired come last, under `hints`. Each hint holds:
 // - its rule;

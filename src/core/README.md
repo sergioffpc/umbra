@@ -80,7 +80,7 @@ Public headers (`include/umbra/core/`):
     `system_figures.h`, `io_wait.h` and `machine_sample.h`.
   - `live_devices.h`: the board of the render devices' live figures: the
     time each waited for passes, its memory, its slowdown and a GPU's
-    load. Render nodes and the coordinator post to it, and the app's
+    load. Render nodes and the coordinator node post to it, and the app's
     progress draws it.
   - `node_figures.h`: a NUMA node's live figures for its CPU device: its
     memory, from the node's meminfo, and its cores' thermal throttling.

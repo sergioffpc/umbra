@@ -22,7 +22,7 @@
 // same figures in its stats (docs/adr/0023-phases-are-timed-and-reported.md).
 // Each iteration opens a session on a fresh CPU device. It renders the
 // first frame with the scene's /Render/open settings. It acts as a render
-// node whose coordinator hands out no pass. The commit and the render
+// node whose coordinator node hands out no pass. The commit and the render
 // after the sync thus cost little, and neither is in the time.
 //
 // The scenes are cloud, forest, subdiv and animated. forge/bench_scenes.py
@@ -65,7 +65,7 @@ namespace {
 // The render settings of the case, as forge/bench_scenes.py names them.
 constexpr std::string_view kOpenSettings = "/Render/open";
 
-// The passes of a render node whose coordinator hands out no pass. Every
+// The passes of a render node whose coordinator node hands out no pass. Every
 // product's feed is empty, and no partial film is ever due.
 class NoPasses final : public device::ProductPasses,
                        device::PassFeed,

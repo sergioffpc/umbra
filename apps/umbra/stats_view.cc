@@ -71,7 +71,7 @@ void AddFrameTimes(Lines& lines, const Value& report) {
       1, "peak RSS",
       Joined({
           BytesPart(Count(report, "peak_rss_bytes")),
-          Count(report, "peak_rss_bytes").has_value() ? "coordinator" : "",
+          Count(report, "peak_rss_bytes").has_value() ? "coordinator node" : "",
       }));
 }
 
@@ -130,7 +130,7 @@ std::string RenderNodeHeading(const Value& node) {
   return heading;
 }
 
-// Adds what the coordinator measured of a render node: its passes, and its
+// Adds what the coordinator node measured of a render node: its passes, and its
 // partial films, sent over the render's `render_seconds`. A lost render
 // node has these alone, and no rate of films: it stopped sending before
 // the render ended.
@@ -411,7 +411,7 @@ struct Totals {
   double render = 0.0;
   // See seconds.
   ProductTimes products;
-  // The frame that took longest, and the one at which the coordinator's
+  // The frame that took longest, and the one at which the coordinator node's
   // peak memory was largest.
   const Value* UMBRA_NULLABLE slowest = nullptr;
   // See slowest.
@@ -489,7 +489,7 @@ void AddTotals(Lines& lines, std::span<const FrameFile> frames) {
   }
   if (totals.largest != nullptr) {
     lines.Add(1, "peak RSS",
-              std::format("{}, coordinator, frame {}",
+              std::format("{}, coordinator node, frame {}",
                           BytesPart(Count(*totals.largest, "peak_rss_bytes")),
                           FrameName(*totals.largest)));
   }

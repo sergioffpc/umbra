@@ -321,10 +321,10 @@ void WarnOpenCluster(const ClusterOptions& options, ClusterEnd end) {
     return;
   }
   const std::string_view open =
-      end == ClusterEnd::kCoordinator
-          ? "any machine that reaches this coordinator can join it as a "
+      end == ClusterEnd::kCoordinatorNode
+          ? "any machine that reaches this coordinator node can join it as a "
             "render node"
-          : "any machine on the network can pose as its coordinator";
+          : "any machine on the network can pose as its coordinator node";
   UMBRA_LOG_WARNING(kCluster,
                     "Cluster '{}' has no cluster token: {}; set {} or "
                     "--cluster-token-file on every machine of it, and keep "

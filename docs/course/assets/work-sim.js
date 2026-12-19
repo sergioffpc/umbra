@@ -1,7 +1,7 @@
-// Interactive simulation of one frame between a coordinator and a render node.
+// Interactive simulation of one frame between a coordinator node and a render node.
 //
 // It mounts in each <div class="work-sim"></div>. It shows three columns: the
-// coordinator and its buffers, the messages between the two, and the render
+// coordinator node and its buffers, the messages between the two, and the render
 // node with its queue of blocks, its devices and the partial film. One tick is
 // one batch, about 100 ms.
 //
@@ -64,7 +64,7 @@
       hostFilmOf: (name) => `host film de ${name}`,
       hostMemory: "memória do host",
       partialFilm: "Partial film · memória do host",
-      sendingChunk: (chunk, chunks) => `a enviar ao coordinator: chunk ${chunk} de ${chunks}`,
+      sendingChunk: (chunk, chunks) => `a enviar ao coordinator node: chunk ${chunk} de ${chunks}`,
       nextGathers: (T) => `o próximo junta os host films; um partial film é devido a cada T = ${T} ticks`,
     },
     en: {
@@ -116,7 +116,7 @@
       hostFilmOf: (name) => `host film of ${name}`,
       hostMemory: "host memory",
       partialFilm: "Partial film · host memory",
-      sendingChunk: (chunk, chunks) => `sending to the coordinator: chunk ${chunk} of ${chunks}`,
+      sendingChunk: (chunk, chunks) => `sending to the coordinator node: chunk ${chunk} of ${chunks}`,
       nextGathers: (T) => `the next one gathers the host films; a partial film is due every T = ${T} ticks`,
     },
   });
@@ -317,7 +317,7 @@
       return row;
     }
 
-    function drawCoordinator() {
+    function drawCoordinatorNode() {
       const col = el("div", "ws-domain ws-c");
       col.append(el("div", "ws-colhead", "Coordinator"), el("div", "ws-status", s.cNote));
       const all = Array.from({ length: CONFIG.spp }, (_, i) => i);
@@ -343,7 +343,7 @@
       const list = el("ol", "ws-msglist");
       s.messages.filter((m) => m.fresh).reverse().forEach((m) => {
         const li = el("li", "ws-msg " + m.dir + (m.fresh ? " fresh" : ""));
-        li.append(el("span", "ws-arrow", m.dir === "right" ? "Coordinator ⟶ Render node" : "Coordinator ⟵ Render node"), el("span", "", m.text));
+        li.append(el("span", "ws-arrow", m.dir === "right" ? "Coordinator node ⟶ Render node" : "Coordinator node ⟵ Render node"), el("span", "", m.text));
         list.append(li);
       });
       col.append(list);
@@ -393,7 +393,7 @@
 
     function draw() {
       grid.innerHTML = "";
-      grid.append(drawCoordinator(), drawMessages(), drawNode());
+      grid.append(drawCoordinatorNode(), drawMessages(), drawNode());
     }
 
     reset();

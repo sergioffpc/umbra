@@ -5,8 +5,8 @@
 // holds a digest of each layer of the stage, and of the color configuration
 // that the stage's colors convert through. This file owns the stage
 // identity. A checkpoint records it (include/umbra/resume/checkpoint_file.h).
-// A coordinator compares it with each render node's before it accepts the
-// render node (include/umbra/coordinator/coordinator.h).
+// A coordinator node compares it with each render node's before it accepts the
+// render node (include/umbra/coordinator/coordinator_node.h).
 //
 // Layers. A stage is composed from its layers: the root file and every file
 // it brings in. Its value clips' layers and manifests are among them. Each
@@ -102,9 +102,9 @@ struct StageIdentity {
 [[nodiscard]] std::expected<StageIdentity, core::Error> IdentityOf(
     std::span<const LayerSource> layers);
 
-// What differs between `expected`, the coordinator's identity, and `other`,
-// a render node's. Both ends warn with it. It names the first difference
-// found, in this order:
+// What differs between `expected`, the coordinator node's identity, and
+// `other`, a render node's. Both ends warn with it. It names the first
+// difference found, in this order:
 //
 // 1. a layer of `expected` that `other` lacks or digests differently, the
 //    first by identifier;

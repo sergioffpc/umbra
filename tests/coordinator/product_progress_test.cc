@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests the progress of a product frame on the coordinator
+// Tests the progress of a product frame on the coordinator node
 // (include/umbra/coordinator/product_progress.h). The progress counts the
 // passes folded. It adds, for each render node, the passes that its
 // heartbeats report finished and that no folded partial film holds yet. The

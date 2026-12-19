@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests the TXT record that a coordinator announces. The record is part of
-// what a coordinator and its render nodes share
+// Tests the TXT record that a coordinator node announces. The record is part of
+// what a coordinator node and its render nodes share
 // (include/umbra/discovery/cluster.h).
 //
 // The record's keys are the two that ADR 0070 names, `version` and

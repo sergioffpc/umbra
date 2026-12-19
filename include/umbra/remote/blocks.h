@@ -13,12 +13,12 @@
 // network, that fetch_add becomes a round trip of tens of microseconds or
 // more. A device would wait for it before each batch.
 //
-// So the counter stays on the coordinator, in the product frame's ledger
+// So the counter stays on the coordinator node, in the product frame's ledger
 // (include/umbra/coordinator/pass_ledger.h). A render node takes a block of
 // passes from it at once, over its connection. A block is a range of
 // consecutive passes [first, end). The same PassCounter::Take that cuts a
 // device's batches cuts the block: at least one pass, fewer at the end. The
-// coordinator has no devices
+// coordinator node has no devices
 // (docs/adr/0035-only-the-render-node-renders.md). So each pass goes to the
 // block of one render node.
 //
@@ -28,7 +28,7 @@
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). So a
 // block changes where a pass renders, not what it computes.
 //
-// The size of a block. The coordinator sizes each render node's blocks. It
+// The size of a block. The coordinator node sizes each render node's blocks. It
 // measures the render node's rate on the product from the render node's
 // folded films. A block then keeps the render node busy for about its film
 // interval T (docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md,
@@ -49,24 +49,24 @@
 // A render node that leaves. A render node may leave in the middle of a
 // product. Its devices take no more batches and finish those they hold. So
 // the passes it rendered are the first passes of its blocks, in the order
-// the blocks arrived. The rest of its blocks go back to the coordinator as
+// the blocks arrived. The rest of its blocks go back to the coordinator node as
 // returned ranges (include/umbra/coordinator/pass_ledger.h). The next block
 // takes the returned ranges before new passes.
 //
 // Several products. A frame has several products, and each has its own
-// feed. The coordinator hands out the passes of the oldest product that has
-// passes to hand out. Once a product's passes are all handed out, the next
-// request takes the next product's passes. The first product's last films
-// are still on their way meanwhile.
+// feed. The coordinator node hands out the passes of the oldest product that
+// has passes to hand out. Once a product's passes are all handed out, the next
+// request takes the next product's passes. The first product's last films are
+// still on their way meanwhile.
 //
 // A device whose feed holds nothing does not wait there while another feed
 // of the frame holds passes. The device leaves for that other feed
 // (FeedBoard). Passes of a product may still come back, from a render node
-// lost or leaving, until the coordinator folds the whole product. So the
+// lost or leaving, until the coordinator node folds the whole product. So the
 // feed the device left stays open. A block of that product reopens the
-// feed, and the device goes back to it. Only the coordinator's empty block
-// ends a feed for good (IsOver). The coordinator sends the empty block once
-// every pass of the product is folded.
+// feed, and the device goes back to it. Only the coordinator node's empty block
+// ends a feed for good (IsOver). The coordinator node sends the empty block
+// once every pass of the product is folded.
 
 #pragma once
 
@@ -104,7 +104,7 @@ class FeedBoard {
   std::vector<std::uint32_t> held_ UMBRA_GUARDED_BY(mutex_);
 };
 
-// The blocks that the coordinator hands a render node for one render
+// The blocks that the coordinator node hands a render node for one render
 // product. The render node's devices take their batches from them (see
 // device::PassCounter's constructor from a feed). The feed asks for nothing.
 // The render node asks for the blocks, and gives the feed each block of its
@@ -119,18 +119,18 @@ class BlockFeed final : public device::PassFeed {
       FeedBoard* UMBRA_NULLABLE board UMBRA_LIFETIME_CAPTURE_BY_THIS = nullptr,
       std::size_t index = 0);
 
-  // Takes `block`, the next block of the product from the coordinator. Its
+  // Takes `block`, the next block of the product from the coordinator node. Its
   // passes go after those the feed holds. An empty block ends the feed once
   // the passes held are taken.
   void Give(device::PassBatch block) UMBRA_EXCLUDES(mutex_);
 
-  // Ends the feed at once and drops what it holds, as when the coordinator
+  // Ends the feed at once and drops what it holds, as when the coordinator node
   // is gone. Every Take, waiting ones included, gives nothing more.
   void Stop() UMBRA_EXCLUDES(mutex_);
 
   // Ends the feed for a render node that leaves. Every Take, waiting ones
   // included, gives nothing more. Unlike Stop, Leave keeps the blocks held.
-  // A block that arrives later is dropped. The coordinator returns its
+  // A block that arrives later is dropped. The coordinator node returns its
   // passes itself, as it does those of the blocks held.
   void Leave() UMBRA_EXCLUDES(mutex_);
 
@@ -164,7 +164,7 @@ class BlockFeed final : public device::PassFeed {
   enum class State : std::uint8_t {
     // The feed hands out its blocks, and takes more.
     kOpen,
-    // The coordinator has no pass left for the feed. The feed hands out
+    // The coordinator node has no pass left for the feed. The feed hands out
     // what it holds, then nothing.
     kLast,
     // The render node leaves. The feed hands out nothing more, and keeps

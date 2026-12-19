@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a coordinator and a render node connect. A render node opens one
-// connection to its coordinator. This file owns the handshake that opens
+// How a coordinator node and a render node connect. A render node opens one
+// connection to its coordinator node. This file owns the handshake that opens
 // it, and declares the interfaces of the transports that carry it
 // (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 // Between machines, the transport is TCP
 // (include/umbra/cluster/tcp_transport.h). The tests use a transport in
 // memory (tests/cluster/in_memory_transport.h).
 //
-// One connection. A render node holds one connection to its coordinator.
+// One connection. A render node holds one connection to its coordinator node.
 // The connection carries framed messages (include/umbra/cluster/frame.h).
 // Most messages are small. A film crosses in chunks, and small messages go
 // between the chunks. So a small message never waits behind a whole film
 // (include/umbra/remote/protocol.h).
 //
-// The handshake. The render node opens the connection, and the coordinator
-// only listens. So the coordinator needs to know no render node in advance.
-// The connection opens with two greetings: the render node's hello, then
-// the coordinator's welcome. Each greeting holds four fields:
+// The handshake. The render node opens the connection, and the coordinator node
+// only listens. So the coordinator node needs to know no render node in
+// advance. The connection opens with two greetings: the render node's hello,
+// then the coordinator node's welcome. Each greeting holds four fields:
 //
 // - the magic "UMBR";
 // - the connection's role;
@@ -27,7 +27,7 @@
 //
 // The exchange:
 //
-//   render node                            coordinator
+//   render node                            coordinator node
 //   hello   (control, 0, build)    ───►  checks the build, gives the next
 //                                        session id, counting up from 1
 //           ◄───  welcome (control, id, build)
@@ -41,7 +41,7 @@
 // build is all that the two ends compare
 // (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
 //
-// A coordinator may find that the render node's build differs. It then
+// A coordinator node may find that the render node's build differs. It then
 // answers with its own build and a session id of 0, and closes the
 // connection. Each end fails with an error that names both builds. Every
 // build lays out the frame's header and the greetings alike, so any two
@@ -49,12 +49,11 @@
 // its bytes are read as a greeting.
 //
 // After the welcome, each end proves that it holds the cluster token, or
-// both agree that neither holds one. The coordinator sends a challenge, the
-// render node an answer, and the coordinator a verdict
-// (include/umbra/cluster/token.h). Only then does the transport give the
-// Link.
+// both agree that neither holds one. The coordinator node sends a challenge,
+// the render node an answer, and the coordinator node a verdict
+// (include/umbra/cluster/token.h). Only then does the transport give the Link.
 //
-// A Listener is the coordinator's side. The logic of a cluster runs over a
+// A Listener is the coordinator node's side. The logic of a cluster runs over a
 // Listener, whatever the transport. Between machines the transport is TCP.
 // In the tests it is in memory: one process, deterministic, with no
 // network. The render node's side opens its connection over TCP
@@ -100,7 +99,7 @@ struct Endpoint {
   [[nodiscard]] bool operator==(const Endpoint&) const = default;
 };
 
-// The loopback's address, 127.0.0.1. A coordinator always listens on it,
+// The loopback's address, 127.0.0.1. A coordinator node always listens on it,
 // so a render node on the same machine connects without leaving it.
 inline constexpr std::array<std::uint8_t, 4> kLoopback = {127, 0, 0, 1};
 
@@ -136,20 +135,21 @@ struct Build {
 // `build` as people read it: "umbra 0.4.0 built from 1a2b3c...".
 [[nodiscard]] std::string FormatBuild(const Build& build);
 
-// A render node's connection to its coordinator once the handshake is over.
-// Both ends hold a Link. Destroying the Link closes the connection.
+// A render node's connection to its coordinator node once the handshake is
+// over. Both ends hold a Link. Destroying the Link closes the connection.
 struct Link {
-  // The render node's session id. The coordinator gives the ids from 1 up,
+  // The render node's session id. The coordinator node gives the ids from 1 up,
   // in the order the render nodes' connections opened.
   std::uint32_t session = 0;
-  // The other end. On a render node, the peer is the coordinator's
-  // endpoint. On the coordinator, it is the render node's address and port.
+  // The other end. On a render node, the peer is the coordinator node's
+  // endpoint. On the coordinator node, it is the render node's address and
+  // port.
   Endpoint peer;
   // The one connection. It carries every message, and each film in chunks.
   std::unique_ptr<Connection> control;
 };
 
-// The coordinator's side of a transport. It accepts the render nodes that
+// The coordinator node's side of a transport. It accepts the render nodes that
 // connect, and gives one Link per render node.
 class Listener {
  public:

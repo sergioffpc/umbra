@@ -177,7 +177,7 @@ enum class RunDirectoryState : std::uint8_t {
 // - kEmpty when the directory is missing or empty;
 // - kResumable when the directory holds a checkpoint, whatever else it
 //   holds. A checkpoint is a regular file named kCheckpointFile.
-// Whether the checkpoint can be resumed is for the coordinator to find.
+// Whether the checkpoint can be resumed is for the coordinator node to find.
 //
 // Fails with kInvalidArgument when the directory holds anything and no
 // checkpoint. The error names the directory. It says why there may be no

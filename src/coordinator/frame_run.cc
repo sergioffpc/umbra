@@ -41,7 +41,7 @@
 #include "product_frame_state.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"

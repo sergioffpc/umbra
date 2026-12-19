@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The outbox sends what a render node sends its coordinator, on its one
+// The outbox sends what a render node sends its coordinator node, on its one
 // connection. There are two sizes of message:
 //
 // - small messages: block requests, heartbeats, commits and film requests;
@@ -12,7 +12,7 @@
 // between two of its chunks. So no small message waits behind a whole film.
 // A block request that waited for a film would leave the render node's
 // devices without passes. A heartbeat that waited would make the
-// coordinator take a render node that is sending for one it has lost.
+// coordinator node take a render node that is sending for one it has lost.
 //
 //   film:     header   chunk 1          chunk 2   chunk 3
 //   posted:           ▲ request ▲ beat

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator measures each render node over a frame. See
+// How the coordinator node measures each render node over a frame. See
 // frame_measures.h.
 //
 // 1. Folding a film. A film folded whole gives two measures:
 //    a. the render node's rate on the product, from the time since its
 //       last film, or its first block;
 //    b. the film's cost, from its grant until now.
-// 2. Choosing T. The coordinator chooses T again for every render node as
+// 2. Choosing T. The coordinator node chooses T again for every render node as
 //    a cost changes, and as a render node joins or leaves.
 // 3. Taking the measures. A render node's measures run from the frame's
 //    start, or its join, until it goes or the frame ends. They range from
@@ -35,7 +35,7 @@
 #include "members.h"
 #include "product_frame_state.h"
 #include "umbra/cluster/connection.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/film_interval.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/core/live_devices.h"

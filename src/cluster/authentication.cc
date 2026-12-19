@@ -7,18 +7,18 @@
 // 1. Each proof is an HMAC-SHA-256 tag keyed by the token. The tag covers
 //    a label that names the proving end, then the other end's nonce, then
 //    this end's nonce. The render node also adds the payload of its hello.
-//    With Nc the coordinator's nonce and Nr the render node's, the two
+//    With Nc the coordinator node's nonce and Nr the render node's, the two
 //    proofs cover these bytes:
 //
-//      render node:  "umbra render node proof" ‖ Nc ‖ Nr ‖ hello
-//      coordinator:  "umbra coordinator proof" ‖ Nr ‖ Nc
+//      render node:       "umbra render node proof" ‖ Nc ‖ Nr ‖ hello
+//      coordinator node:  "umbra coordinator proof" ‖ Nr ‖ Nc
 //
 //    Every field after the label has a fixed size, except the hello, which
 //    comes last. So no two messages are the same bytes.
 // 2. An end checks a proof by computing the expected one. It compares the
 //    two in constant time (ext::sodium::EqualsInConstantTime).
 // 3. The ends compare the TokenHeld fields before any proof. Both ends
-//    refuse a token on one end alone. The coordinator's verdict says why.
+//    refuse a token on one end alone. The coordinator node's verdict says why.
 // 4. When neither end holds a token, both still draw and send nonces, and
 //    the proofs are all zeros. The exchange keeps its shape, and proves
 //    nothing.
@@ -51,8 +51,8 @@ using core::ErrorCode;
 
 // The label of the render node's proof.
 constexpr std::string_view kRenderNodeLabel = "umbra render node proof";
-// The label of the coordinator's proof.
-constexpr std::string_view kCoordinatorLabel = "umbra coordinator proof";
+// The label of the coordinator node's proof.
+constexpr std::string_view kCoordinatorNodeLabel = "umbra coordinator proof";
 
 // The advice an error gives a render node that lacks a token.
 constexpr std::string_view kSetToken =
@@ -64,7 +64,7 @@ Error Refusal(std::string reason) {
   return {ErrorCode::kFailedPrecondition, std::move(reason)};
 }
 
-// The render node's proof of `token`. It covers the coordinator's nonce
+// The render node's proof of `token`. It covers the coordinator node's nonce
 // `challenge`, the render node's own `nonce`, and `hello`, the payload of
 // the render node's hello.
 Proof RenderNodeProof(const ClusterToken& token, const Nonce& challenge,
@@ -78,12 +78,12 @@ Proof RenderNodeProof(const ClusterToken& token, const Nonce& challenge,
   return ext::sodium::HmacSha256(token.bytes(), parts);
 }
 
-// The coordinator's proof of `token`. It covers the render node's nonce
-// `answer`, then the coordinator's own nonce `challenge`.
-Proof CoordinatorProof(const ClusterToken& token, const Nonce& answer,
-                       const Nonce& challenge) {
+// The coordinator node's proof of `token`. It covers the render node's nonce
+// `answer`, then the coordinator node's own nonce `challenge`.
+Proof CoordinatorNodeProof(const ClusterToken& token, const Nonce& answer,
+                           const Nonce& challenge) {
   const std::array<std::span<const std::byte>, 3> parts = {
-      std::as_bytes(std::span(kCoordinatorLabel)),
+      std::as_bytes(std::span(kCoordinatorNodeLabel)),
       answer,
       challenge,
   };
@@ -97,27 +97,27 @@ Nonce DrawNonce() {
   return nonce;
 }
 
-// The render node's error for the coordinator's `verdict`, which is not
+// The render node's error for the coordinator node's `verdict`, which is not
 // kAccepted.
 Error Refused(Verdict verdict) {
   switch (verdict) {
     case Verdict::kWrongProof:
       return Refusal(
-          "the coordinator refused this render node's cluster token: the "
+          "the coordinator node refused this render node's cluster token: the "
           "two tokens differ");
     case Verdict::kTokenMissing:
       return Refusal(std::format(
-          "the coordinator requires a cluster token and this render node "
+          "the coordinator node requires a cluster token and this render node "
           "has none; {}",
           kSetToken));
     case Verdict::kTokenUnexpected:
       return Refusal(
-          "the coordinator has no cluster token and this render node has "
+          "the coordinator node has no cluster token and this render node has "
           "one");
     case Verdict::kAccepted:
       break;
   }
-  return Refusal("the coordinator refused this render node");
+  return Refusal("the coordinator node refused this render node");
 }
 
 // Whether an end holds a token, from the end's own `token`.
@@ -125,9 +125,9 @@ TokenHeld HeldOf(const std::optional<ClusterToken>& token) {
   return token.has_value() ? TokenHeld::kYes : TokenHeld::kNo;
 }
 
-// The coordinator's verdict on `answer`, the reply to `challenge`. The
-// coordinator checks it against its own `token` and `hello`, the payload of
-// the render node's hello.
+// The coordinator node's verdict on `answer`, the reply to `challenge`. The
+// coordinator node checks it against its own `token` and `hello`, the payload
+// of the render node's hello.
 Verdict Judge(const Answer& answer, const Challenge& challenge,
               std::span<const std::byte> hello,
               const std::optional<ClusterToken>& token) {
@@ -145,8 +145,8 @@ Verdict Judge(const Answer& answer, const Challenge& challenge,
              : Verdict::kWrongProof;
 }
 
-// The coordinator's error for its own `verdict`, which is not kAccepted.
-// The coordinator's warning gives this reason.
+// The coordinator node's error for its own `verdict`, which is not kAccepted.
+// The coordinator node's warning gives this reason.
 Error RefusedRenderNode(Verdict verdict) {
   switch (verdict) {
     case Verdict::kWrongProof:
@@ -155,11 +155,11 @@ Error RefusedRenderNode(Verdict verdict) {
           "another token, or replayed an old answer");
     case Verdict::kTokenMissing:
       return Refusal(
-          "the render node has no cluster token, and this coordinator "
+          "the render node has no cluster token, and this coordinator node "
           "requires one");
     case Verdict::kTokenUnexpected:
       return Refusal(
-          "the render node has a cluster token, and this coordinator has "
+          "the render node has a cluster token, and this coordinator node has "
           "none");
     case Verdict::kAccepted:
       break;
@@ -208,8 +208,8 @@ std::expected<TokenExchange, Error> AnswerTokenChallenge(
   }
   if (!challenged && token.has_value()) {
     return std::unexpected(Refusal(
-        "the coordinator has no cluster token and this render node has "
-        "one: a render node with a token renders only for a coordinator "
+        "the coordinator node has no cluster token and this render node has "
+        "one: a render node with a token renders only for a coordinator node "
         "that proves it holds the same"));
   }
   return exchange;
@@ -232,7 +232,8 @@ std::expected<void, Error> JudgeTokenAnswer(
   };
   if (verdict.verdict == Verdict::kAccepted) {
     if (token.has_value()) {
-      verdict.proof = CoordinatorProof(*token, answer->nonce, challenge.nonce);
+      verdict.proof =
+          CoordinatorNodeProof(*token, answer->nonce, challenge.nonce);
     }
     return SendVerdict(connection, verdict);
   }
@@ -262,10 +263,10 @@ std::expected<void, Error> AwaitTokenVerdict(
     return {};
   }
   const Proof expected =
-      CoordinatorProof(*token, exchange.nonce, exchange.challenge.nonce);
+      CoordinatorNodeProof(*token, exchange.nonce, exchange.challenge.nonce);
   if (!ext::sodium::EqualsInConstantTime(expected, verdict->proof)) {
     return std::unexpected(Refusal(
-        "the coordinator's proof of the cluster token is wrong: it holds "
+        "the coordinator node's proof of the cluster token is wrong: it holds "
         "another token"));
   }
   return {};

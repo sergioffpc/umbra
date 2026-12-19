@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The coordinator's half of discovery, as a state machine. It claims the
+// The coordinator node's half of discovery, as a state machine. It claims the
 // name of the cluster on the link, announces it, and answers the queries for
-// it. So every render node of the cluster finds the coordinator. The state
+// it. So every render node of the cluster finds the coordinator node. The state
 // machine sends nothing itself. It says which message is due and when, and
-// takes the messages that the coordinator hears. So a test drives it without
-// a network or a clock. Announcer (include/umbra/discovery/announcer.h)
-// drives it over the sockets of include/umbra/ext/mdns/socket.h. What a
-// cluster is, and how a render node finds it, is in
-// include/umbra/discovery/cluster.h.
+// takes the messages that the coordinator node hears. So a test drives it
+// without a network or a clock. Announcer (include/umbra/discovery/announcer.h)
+// drives it over the sockets of include/umbra/ext/mdns/socket.h. What a cluster
+// is, and how a render node finds it, is in include/umbra/discovery/cluster.h.
 //
 // The claim moves through four states:
 //
@@ -27,11 +26,11 @@
 // 3. It waits 250 ms after the last probe.
 //
 // A response that holds a record of the name, from anyone, means the name is
-// taken. A goodbye, at a TTL of 0, does not count. The coordinator then
+// taken. A goodbye, at a TTL of 0, does not count. The coordinator node then
 // refuses to start, and names the machine that answered. It does not take
 // another name (docs/adr/0024-workers-find-their-coordinator-by-mdns.md). A
-// failed coordinator answers no probe. So a new coordinator takes the name at
-// once, whatever the caches still hold.
+// failed coordinator node answers no probe. So a new coordinator node takes the
+// name at once, whatever the caches still hold.
 //
 // Simultaneous probes (section 8.2). Two machines that probe for one name at
 // the same time each hear the other's probe. A probe is a query, not a
@@ -45,30 +44,30 @@
 //    has announced. So the second probe draws an answer, and the loser
 //    refuses to start.
 //
-// A probe whose records equal the coordinator's own is its own probe. The
+// A probe whose records equal the coordinator node's own is its own probe. The
 // system loops it back (IP_MULTICAST_LOOP), and the responder ignores it.
 //
-// Announcing (section 8.3). Once the name is its own, the coordinator sends
-// its records unsolicited twice, one second apart. So every cache on the link
-// learns them, even when one message is lost.
+// Announcing (section 8.3). Once the name is its own, the coordinator node
+// sends its records unsolicited twice, one second apart. So every cache on the
+// link learns them, even when one message is lost.
 //
-// Answering (section 6). The coordinator then answers every query for its
+// Answering (section 6). The coordinator node then answers every query for its
 // records with the announcement:
 //
 // - A question for the instance name gets an answer at once. Only the
-//   coordinator owns the instance's SRV and TXT records.
+//   coordinator node owns the instance's SRV and TXT records.
 // - A question for the PTR records of the service type gets an answer after a
 //   random 20 to 120 ms. Many machines answer it, and the delay keeps their
 //   answers apart.
-// - The coordinator answers at most once a second (section 6.2). It answers a
-//   probe as often as every 250 ms, to defend its name quickly.
-// - The coordinator does not answer a query that lists its PTR record with at
-//   least half its TTL left. The asker knows that record already. This is
+// - The coordinator node answers at most once a second (section 6.2). It
+//   answers a probe as often as every 250 ms, to defend its name quickly.
+// - The coordinator node does not answer a query that lists its PTR record with
+//   at least half its TTL left. The asker knows that record already. This is
 //   known-answer suppression (section 7.1).
 //
 // Conflicts after announcing (section 9). Another machine may respond with
-// records of the name that differ from the coordinator's. The responder
-// reports each such machine once, for a warning. The coordinator then
+// records of the name that differ from the coordinator node's. The responder
+// reports each such machine once, for a warning. The coordinator node then
 // announces again, as soon as the 250 ms rate allows. The cache-flush bit of
 // its SRV and TXT records makes every cache drop the rival's records.
 //
@@ -95,14 +94,14 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::discovery {
 
-// Where the coordinator stands in claiming its name.
+// Where the coordinator node stands in claiming its name.
 enum class ResponderState : std::uint8_t {
-  // The coordinator sends its probes, or waits for answers to them.
+  // The coordinator node sends its probes, or waits for answers to them.
   kProbing,
-  // The name is the coordinator's. It sends its two unsolicited
+  // The name is the coordinator node's. It sends its two unsolicited
   // announcements, and answers queries.
   kAnnouncing,
-  // Both announcements are sent. The coordinator answers queries until it
+  // Both announcements are sent. The coordinator node answers queries until it
   // withdraws the name.
   kAnnounced,
   // Another machine owns the name. The responder sends nothing more.
@@ -118,7 +117,7 @@ enum class Outgoing : std::uint8_t {
   kAnnouncement,
 };
 
-// A machine other than the coordinator that announces the cluster's name.
+// A machine other than the coordinator node that announces the cluster's name.
 struct Rival {
   // The label of the host that the rival's SRV record names, such as
   // "render-02". Empty when the rival's response held no SRV record of the
@@ -137,7 +136,7 @@ struct Rival {
 // unknown.
 [[nodiscard]] std::string Describe(const Rival& rival);
 
-// The coordinator's claim to the name of its cluster, from its first probe
+// The coordinator node's claim to the name of its cluster, from its first probe
 // to its last answer. It is not thread-safe: one thread drives it.
 class Responder {
  public:
@@ -179,7 +178,7 @@ class Responder {
   //
   // Returns a rival, for a warning, in two cases. One is the machine that
   // answered a probe, which conflict() then holds. The other is a machine
-  // that announces the name after the coordinator, the first time the
+  // that announces the name after the coordinator node, the first time the
   // responder hears it.
   [[nodiscard]] std::optional<Rival> Receive(const ext::mdns::Message& message,
                                              ext::mdns::Ipv4Address source,
@@ -206,14 +205,14 @@ class Responder {
   [[nodiscard]] Clock::duration Jitter(Clock::duration low,
                                        Clock::duration high);
 
-  // The instance that the coordinator claims. Its name is the cluster's.
+  // The instance that the coordinator node claims. Its name is the cluster's.
   ext::mdns::Instance instance_;
   // `<cluster>._umbra._tcp.local.`, the name of every record and question
   // of the instance.
   std::string instance_name_;
   // The draws of the random delays.
   std::mt19937_64 random_;
-  // Where the coordinator stands in claiming its name.
+  // Where the coordinator node stands in claiming its name.
   ResponderState state_ = ResponderState::kProbing;
   // The probes sent since probing last started, from 0 to 3.
   int probes_sent_ = 0;
@@ -224,7 +223,7 @@ class Responder {
   Clock::time_point next_;
   // When an answer to a query is due, if one is.
   std::optional<Clock::time_point> answer_;
-  // When the coordinator last sent its announcement, solicited or not. It
+  // When the coordinator node last sent its announcement, solicited or not. It
   // sets the rate of answers.
   std::optional<Clock::time_point> last_sent_;
   // See conflict().

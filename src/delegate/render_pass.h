@@ -14,18 +14,18 @@
 // (include/umbra/render/render_vars.h). Hydra binds it to the pass by its AOV
 // name. On a render node, a product's passes flow like this:
 //
-// 1. The coordinator hands out the product's sample passes in blocks.
+// 1. The coordinator node hands out the product's sample passes in blocks.
 // 2. The blocks feed the counter that the devices take passes from.
 // 3. The devices render the passes into their device films as running means.
 // 4. A partial film merges the device films into the render buffers. Each
 //    pixel is the mean of the devices' means, weighted by their counts.
-// 5. The partial film goes from the render buffers to the coordinator
+// 5. The partial film goes from the render buffers to the coordinator node
 //    (include/umbra/device/product_passes.h,
 //    include/umbra/device/film_layout.h).
 //
-// The coordinator folds the partial films, denoises them and writes them. The
-// buffers of the denoise inputs that the product has no var of are there for
-// the denoise.
+// The coordinator node folds the partial films, denoises them and writes them.
+// The buffers of the denoise inputs that the product has no var of are there
+// for the denoise.
 
 #pragma once
 
@@ -156,8 +156,8 @@ struct ProductSource {
 
 // The AOV name of a render var of `source`, which binds its render buffer.
 // It is "color", "depth", "normal" or "albedo". It is "denoised" for the
-// vars that the coordinator denoises. It is "lpe" or "primvar" for vars that
-// no device renders.
+// vars that the coordinator node denoises. It is "lpe" or "primvar" for vars
+// that no device renders.
 [[nodiscard]] pxr::TfToken AovName(RenderVarSource source);
 
 // The render pass of one render product. Each Execute prepares the product

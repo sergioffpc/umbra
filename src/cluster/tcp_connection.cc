@@ -307,8 +307,8 @@ std::expected<int, Error> OpenSocket() {
 }
 
 std::expected<std::uint16_t, Error> Listen(int socket, const Endpoint& where) {
-  // SO_REUSEADDR lets a coordinator that starts again at once take its
-  // port back. The old coordinator's connections still wait out TIME_WAIT.
+  // SO_REUSEADDR lets a coordinator node that starts again at once take its
+  // port back. The old coordinator node's connections still wait out TIME_WAIT.
   if (setsockopt(socket, SOL_SOCKET, SO_REUSEADDR, &kOn, sizeof(kOn)) != 0) {
     return std::unexpected(SocketError("setsockopt", errno));
   }

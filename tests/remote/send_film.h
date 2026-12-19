@@ -7,7 +7,7 @@
 // node's outbox sends them the same way when nothing else is queued
 // (src/remote/outbox.h).
 //
-// This file is test support. The tests of remote and coordinator link it
+// This file is test support. The tests of remote and coordinator node link it
 // as the library umbra_remote_test_support (tests/remote/CMakeLists.txt).
 
 #pragma once

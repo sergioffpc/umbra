@@ -2,7 +2,8 @@
 // Copyright The Umbra Authors
 //
 // The messages that open each connection between a render node and its
-// coordinator. Every transport sends them the same way. They are two groups:
+// coordinator node. Every transport sends them the same way. They are two
+// groups:
 //
 // - the greetings, hello and welcome, whose handshake
 //   include/umbra/cluster/transport.h owns;
@@ -41,7 +42,7 @@ namespace umbra::cluster {
 
 // The role a greeting gives its connection. It is the render node's one
 // connection, which carries small messages and films in chunks. A render
-// node has one connection to its coordinator
+// node has one connection to its coordinator node
 // (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). So
 // this is the only role. The greetings carry it because their layout stays
 // the same in every build. Two builds can then refuse each other
@@ -84,9 +85,9 @@ enum class TokenHeld : std::uint32_t {
   kYes = 1,
 };
 
-// The coordinator's kChallenge message, which follows its welcome.
+// The coordinator node's kChallenge message, which follows its welcome.
 struct Challenge {
-  // Whether the coordinator holds a cluster token.
+  // Whether the coordinator node holds a cluster token.
   TokenHeld token = TokenHeld::kNo;
   // The nonce the render node's proof covers, drawn for this connection.
   Nonce nonce{};
@@ -96,35 +97,35 @@ struct Challenge {
 struct Answer {
   // Whether the render node holds a cluster token.
   TokenHeld token = TokenHeld::kNo;
-  // The nonce the coordinator's proof covers, drawn for this connection.
+  // The nonce the coordinator node's proof covers, drawn for this connection.
   Nonce nonce{};
   // The render node's proof. It is all zeros when either end holds no
   // token.
   Proof proof{};
 };
 
-// What the coordinator decides on an answer. On the wire it is a
+// What the coordinator node decides on an answer. On the wire it is a
 // little-endian 32-bit number.
 // NOLINTNEXTLINE(performance-enum-size): its width is the field's on the wire.
 enum class Verdict : std::uint32_t {
-  // The render node joins. The verdict carries the coordinator's proof
-  // when the coordinator holds a token.
+  // The render node joins. The verdict carries the coordinator node's proof
+  // when the coordinator node holds a token.
   kAccepted = 0,
-  // The render node's proof does not match the coordinator's token. The
+  // The render node's proof does not match the coordinator node's token. The
   // render node holds another token, or replays an answer to another
   // connection's challenge.
   kWrongProof = 1,
-  // The coordinator holds a token and the render node none.
+  // The coordinator node holds a token and the render node none.
   kTokenMissing = 2,
-  // The render node holds a token and the coordinator none.
+  // The render node holds a token and the coordinator node none.
   kTokenUnexpected = 3,
 };
 
-// The coordinator's kVerdict message, its reply to the answer.
+// The coordinator node's kVerdict message, its reply to the answer.
 struct TokenVerdict {
   // Whether the render node joins, and if not, why.
   Verdict verdict = Verdict::kAccepted;
-  // The coordinator's proof when it accepts and holds a token. It is all
+  // The coordinator node's proof when it accepts and holds a token. It is all
   // zeros otherwise.
   Proof proof{};
 };
@@ -141,7 +142,7 @@ struct TokenVerdict {
     Connection& connection, MessageKind kind, const Greeting& greeting);
 
 // The render node's second step, after it sends `hello`. Waits at most
-// `timeout` for the coordinator's welcome, checks it, and returns the
+// `timeout` for the coordinator node's welcome, checks it, and returns the
 // session id. Fails with:
 //
 // - kFailedPrecondition when the welcome's build differs from the hello's,
@@ -153,13 +154,13 @@ struct TokenVerdict {
     Connection& connection, const Greeting& hello,
     std::chrono::milliseconds timeout);
 
-// The coordinator's step. Waits at most `timeout` for a render node's hello,
-// checks it against `build`, the coordinator's own, and returns the hello.
-// When the builds differ, the coordinator sends a welcome of its own build
-// and session 0. It then closes the connection and fails with
+// The coordinator node's step. Waits at most `timeout` for a render node's
+// hello, checks it against `build`, the coordinator node's own, and returns the
+// hello. When the builds differ, the coordinator node sends a welcome of its
+// own build and session 0. It then closes the connection and fails with
 // kFailedPrecondition, naming both builds. It fails with kPeerGone when the
-// connection closes or resets first. It fails with kUnavailable when no
-// hello comes in time, or the message is not a hello of kControlRole.
+// connection closes or resets first. It fails with kUnavailable when no hello
+// comes in time, or the message is not a hello of kControlRole.
 [[nodiscard]] std::expected<Greeting, core::Error> AwaitHello(
     Connection& connection, const Build& build,
     std::chrono::milliseconds timeout);
@@ -168,7 +169,7 @@ struct TokenVerdict {
 [[nodiscard]] std::expected<void, core::Error> SendChallenge(
     Connection& connection, const Challenge& challenge);
 
-// Waits at most `timeout` for the coordinator's challenge. Fails with
+// Waits at most `timeout` for the coordinator node's challenge. Fails with
 // kPeerGone when the connection closes or resets first. Fails with
 // kUnavailable when no challenge comes in time. It fails the same way when
 // the message is not a challenge of kChallengeBytes whose first field is 0
@@ -191,7 +192,7 @@ struct TokenVerdict {
 [[nodiscard]] std::expected<void, core::Error> SendVerdict(
     Connection& connection, const TokenVerdict& verdict);
 
-// Waits at most `timeout` for the coordinator's verdict. Fails with
+// Waits at most `timeout` for the coordinator node's verdict. Fails with
 // kPeerGone when the connection closes or resets first. Fails with
 // kUnavailable when no verdict comes in time. It fails the same way when the
 // message is not a verdict of kVerdictBytes whose first field is a Verdict.
@@ -205,8 +206,8 @@ struct TokenVerdict {
     std::string_view reason,
     core::ErrorCode code = core::ErrorCode::kUnavailable);
 
-// Warns that the coordinator refuses the connection from `peer`, for
-// `reason`. A refused render node does not stop the coordinator. So this
+// Warns that the coordinator node refuses the connection from `peer`, for
+// `reason`. A refused render node does not stop the coordinator node. So this
 // warning is the only report of the error.
 void WarnRefused(const Endpoint& peer, const core::Error& reason);
 

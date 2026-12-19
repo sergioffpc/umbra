@@ -17,7 +17,7 @@
 //
 // No device touches anything here. A device's figures of a product are
 // read once its render of the product has returned. Meanwhile the device
-// may render the next product. On a distributed render, the coordinator
+// may render the next product. On a distributed render, the coordinator node
 // denoises and writes the products, and writes the checkpoints. It keeps
 // their figures in its own report of the frame
 // (include/umbra/coordinator/frame_report.h), with these structs. The
@@ -41,12 +41,12 @@
 //         DeviceRenderStatistics  passes              once per device
 //       WriteStatistics    files, bytes, vars, channels, compression, IO
 //
-//   DenoiseStatistics    pixels, device               the coordinator's, per
-//                                                     product it denoises
-//   CheckpointStatistics written, bytes               the coordinator's, per
-//                                                     run
-//   CheckpointWriteStatistics  bytes, IO              the coordinator's, per
-//                                                     checkpoint written
+//   DenoiseStatistics    pixels, device               the coordinator node's,
+//                                                     per product it denoises
+//   CheckpointStatistics written, bytes               the coordinator node's,
+//                                                     per run
+//   CheckpointWriteStatistics  bytes, IO              the coordinator node's,
+//                                                     per checkpoint written
 //
 // The load, the writes and the checkpoints read and write files, so they
 // also keep their IO:
@@ -328,7 +328,7 @@ struct DeviceRenderStatistics {
   // slowest device's time is about the render's.
   PhaseTime time{};
   // The part of `time` the device waited for passes it did not have yet. On
-  // a render node, it waits for a block from the coordinator, or for the
+  // a render node, it waits for a block from the coordinator node, or for the
   // product's end (include/umbra/remote/render_node.h).
   PhaseTime waiting{};
   // The samples the device dropped as not finite: one pass of one pixel

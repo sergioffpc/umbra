@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The transport in memory connects a coordinator and its render nodes in one
-// process, with no network. One object holds the coordinator's Listener and
-// the render nodes' end. Its connections pass queues of bytes. They carry the
-// same message frames as TCP (include/umbra/cluster/frame.h). They open with
-// the same handshake (include/umbra/cluster/transport.h).
+// The transport in memory connects a coordinator node and its render nodes in
+// one process, with no network. One object holds the coordinator node's
+// Listener and the render nodes' end. Its connections pass queues of bytes.
+// They carry the same message frames as TCP (include/umbra/cluster/frame.h).
+// They open with the same handshake (include/umbra/cluster/transport.h).
 //
 // The transport in memory is a test double: umbra itself never runs over it.
 // The library umbra_cluster_test_support holds it
@@ -18,7 +18,7 @@
 // clock. A Receive takes what the peer has sent, or times out at once,
 // whatever its timeout. So a test that steps both ends from one thread, with
 // its own clock, runs the same every time. Connect runs the handshake of both
-// ends in one call. Accept then gives the coordinator's end of the Link.
+// ends in one call. Accept then gives the coordinator node's end of the Link.
 //
 // A test makes the failures of a network by hand:
 //
@@ -62,45 +62,46 @@ namespace umbra::cluster {
 struct ConnectionPair {
   // The render node's end, which opened the connection.
   std::unique_ptr<Connection> render_node;
-  // The coordinator's end, which accepted the connection.
-  std::unique_ptr<Connection> coordinator;
+  // The coordinator node's end, which accepted the connection.
+  std::unique_ptr<Connection> coordinator_node;
 };
 
 // Makes two connected ends in memory. What one end sends, the other receives,
 // in order. Any thread may use or destroy each end, apart from the other.
 [[nodiscard]] ConnectionPair MakeConnectionPair();
 
-// An in-memory network holds one coordinator and the render nodes that
+// An in-memory network holds one coordinator node and the render nodes that
 // connect to it. Any thread may call its methods.
 class InMemoryNetwork final : public Listener {
  public:
-  // Makes a network whose coordinator is of `coordinator_build`. The build is
-  // ThisBuild, except in a test that refuses another build.
-  explicit InMemoryNetwork(Build coordinator_build = ThisBuild())
-      : coordinator_build_(std::move(coordinator_build)) {}
+  // Makes a network whose coordinator node is of `coordinator_node_build`. The
+  // build is ThisBuild, except in a test that refuses another build.
+  explicit InMemoryNetwork(Build coordinator_node_build = ThisBuild())
+      : coordinator_node_build_(std::move(coordinator_node_build)) {}
 
-  // Makes a network whose coordinator holds `coordinator_token`
+  // Makes a network whose coordinator node holds `coordinator_node_token`
   // (include/umbra/cluster/token.h). Render nodes that connect with Connect
   // hold the same token.
-  explicit InMemoryNetwork(ClusterToken coordinator_token)
-      : coordinator_token_(std::move(coordinator_token)) {}
+  explicit InMemoryNetwork(ClusterToken coordinator_node_token)
+      : coordinator_node_token_(std::move(coordinator_node_token)) {}
 
-  // Connects a render node of this build that holds the coordinator's token,
-  // if any. ConnectAs gives the details.
+  // Connects a render node of this build that holds the coordinator node's
+  // token, if any. ConnectAs gives the details.
   [[nodiscard]] std::expected<Link, core::Error> Connect(
-      const Endpoint& coordinator);
+      const Endpoint& coordinator_node);
 
   // Connects a render node of this build that holds `token`, or none,
-  // whatever the coordinator holds. ConnectAs gives the details.
+  // whatever the coordinator node holds. ConnectAs gives the details.
   [[nodiscard]] std::expected<Link, core::Error> ConnectHolding(
-      const Endpoint& coordinator, const std::optional<ClusterToken>& token);
+      const Endpoint& coordinator_node,
+      const std::optional<ClusterToken>& token);
   // Connects a render node of `build` that holds `token`, or none. The render
-  // node reaches the network's coordinator, whatever `coordinator` says.
-  // `coordinator` becomes the peer of the render node's Link. The render
-  // node's one connection opens. The coordinator's end of the Link waits for
-  // Accept.
+  // node reaches the network's coordinator node, whatever `coordinator_node`
+  // says. `coordinator_node` becomes the peer of the render node's Link. The
+  // render node's one connection opens. The coordinator node's end of the Link
+  // waits for Accept.
   //
-  // The coordinator's end has the peer 127.0.0.1, or the address that
+  // The coordinator node's end has the peer 127.0.0.1, or the address that
   // SetPeerAddress set. The peer's port counts the render nodes that tried to
   // connect, this one included.
   //
@@ -109,9 +110,9 @@ class InMemoryNetwork final : public Listener {
   // - when the builds differ, the error names both;
   // - when the cluster tokens do not prove each other, the error says why.
   //
-  // On a failure, the coordinator warns as Listener::Accept does.
+  // On a failure, the coordinator node warns as Listener::Accept does.
   [[nodiscard]] std::expected<Link, core::Error> ConnectAs(
-      const Endpoint& coordinator, const Build& build,
+      const Endpoint& coordinator_node, const Build& build,
       const std::optional<ClusterToken>& token = std::nullopt);
 
   // Makes later render nodes seem to connect from `address`. Until the first
@@ -129,21 +130,21 @@ class InMemoryNetwork final : public Listener {
   // Guards the session ids, the peer's address and port, and the Links that
   // wait for Accept.
   std::mutex mutex_;
-  // The build of the coordinator, as the constructor gives it.
-  Build coordinator_build_ = ThisBuild();
-  // The cluster token the coordinator holds, if any.
-  std::optional<ClusterToken> coordinator_token_;
+  // The build of the coordinator node, as the constructor gives it.
+  Build coordinator_node_build_ = ThisBuild();
+  // The cluster token the coordinator node holds, if any.
+  std::optional<ClusterToken> coordinator_node_token_;
   // The session id of the next render node, counting from 1. The id 0 means
   // no session.
   std::uint32_t next_session_ UMBRA_GUARDED_BY(mutex_) = 1;
-  // The address that the coordinator sees for the next render node.
+  // The address that the coordinator node sees for the next render node.
   std::array<std::uint8_t, 4> peer_address_ UMBRA_GUARDED_BY(mutex_) =
       kLoopback;
   // The count of render nodes that tried to connect. It is also the port that
-  // the coordinator sees for the latest one.
+  // the coordinator node sees for the latest one.
   std::uint16_t render_nodes_ UMBRA_GUARDED_BY(mutex_) = 0;
-  // The coordinator's ends of the Links that Accept has yet to give. They are
-  // in the order the render nodes connected.
+  // The coordinator node's ends of the Links that Accept has yet to give. They
+  // are in the order the render nodes connected.
   std::deque<Link> accepted_ UMBRA_GUARDED_BY(mutex_);
 };
 

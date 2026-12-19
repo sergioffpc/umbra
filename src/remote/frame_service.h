@@ -3,7 +3,7 @@
 //
 // The service of a run's frames on a render node, once the render node has
 // joined:
-// - The calling thread receives the coordinator's messages and hands them
+// - The calling thread receives the coordinator node's messages and hands them
 //   on. The blocks go to the frame's feeds (src/remote/frame_feeds.h).
 // - The frames announced go to a thread of its own, the frame's thread. It
 //   syncs, commits and finishes each frame on the stage. It syncs the next
@@ -13,7 +13,7 @@
 // - The heartbeat says the render node is alive.
 // src/remote/render_node.cc holds the run they serve and its steps.
 // include/umbra/remote/render_node.h holds what the render node exchanges
-// with the coordinator.
+// with the coordinator node.
 
 #pragma once
 
@@ -78,14 +78,14 @@ void Beat(const std::stop_token& stop, Outbox& outbox,
           const BeatSources& sources, const Clock& clock);
 
 // The frames of a run on the render node. The calling thread receives the
-// coordinator's messages. It hands the blocks to the feeds, and the frames
+// coordinator node's messages. It hands the blocks to the feeds, and the frames
 // announced to the frame's thread. That thread goes through the frames on
 // the stage, one synced ahead.
 class FrameService {
  public:
   // Renders the frames of `run`, announced on `connection`, on `stage`. The
   // products take their passes from `feeds`. The service judges the
-  // coordinator's silence on `clock`. Every argument outlives the service.
+  // coordinator node's silence on `clock`. Every argument outlives the service.
   // It leaves the run cleanly once `leave` is requested.
   // NOLINTNEXTLINE(readability-function-size): the service's inputs.
   FrameService(cluster::Connection& connection UMBRA_LIFETIME_CAPTURE_BY_THIS,
@@ -105,32 +105,32 @@ class FrameService {
         silence_(clock),
         leave_(std::move(leave)) {}
 
-  // Receives and acts on the coordinator's messages until the run ends.
+  // Receives and acts on the coordinator node's messages until the run ends.
   [[nodiscard]] RunEnd Run();
 
  private:
   // Receives the next message, if one arrives within kPoll, and acts on
-  // it. Gives how the run ends, when it ends. It gives kCoordinatorLost
+  // it. Gives how the run ends, when it ends. It gives kCoordinatorNodeLost
   // when the connection closes or fails before the render node has left,
-  // or once the coordinator has been silent for kSilence.
+  // or once the coordinator node has been silent for kSilence.
   [[nodiscard]] std::optional<RunEnd> Step();
 
-  // Whether the coordinator has been silent for kSilence, as a receive of
-  // `status` heard it. A silent coordinator is lost: the service logs it
+  // Whether the coordinator node has been silent for kSilence, as a receive of
+  // `status` heard it. A silent coordinator node is lost: the service logs it
   // and closes the connection. A message heard restarts the silence.
   [[nodiscard]] bool IsSilent(cluster::ReceiveStatus status);
 
-  // Waits for the coordinator to close the connection, once the render
+  // Waits for the coordinator node to close the connection, once the render
   // node has left and posted its leave. The run then ends as `left`. The
-  // coordinator closes once it has read the leave. A close from this end
+  // coordinator node closes once it has read the leave. A close from this end
   // could drop the leave. After kSilence, this end closes and gives `left`.
   [[nodiscard]] std::optional<RunEnd> AwaitClose(RunEnd left);
 
-  // Waits for the coordinator to close the connection, once the run has
-  // ended and the last frame's figures are posted. The coordinator closes
+  // Waits for the coordinator node to close the connection, once the run has
+  // ended and the last frame's figures are posted. The coordinator node closes
   // once it has read them. A close from this end could drop them. After
   // kSilence, this end closes.
-  void AwaitCoordinatorClose();
+  void AwaitCoordinatorNodeClose();
 
   // How the run ends, once the frame's thread has left it. Gives none
   // while the frames render.
@@ -245,9 +245,9 @@ class FrameService {
 
   // Sends `leave` through the outbox, after what the outbox holds. The
   // state says the render node has left before the leave is posted. The
-  // coordinator closes the connection once it reads the leave. The calling
+  // coordinator node closes the connection once it reads the leave. The calling
   // thread then finds the connection closed. It must take that close for
-  // the end of a leave, not for a lost coordinator. Its kSilence wait for
+  // the end of a leave, not for a lost coordinator node. Its kSilence wait for
   // the close thus starts as the leave is posted, not as it is sent. An
   // outbox that takes longer than kSilence to send it is stalled already.
   void PostLeave(NodeLeave leave);
@@ -262,8 +262,8 @@ class FrameService {
   // 1. The feeds hand out nothing more.
   // 2. The frame's thread waits for no more announcements.
   // 3. Waits for the frame's thread to finish its frame, if any.
-  // 4. For a run the coordinator ended, waits for the coordinator to read
-  //    the last figures and close the connection, for kSilence at most.
+  // 4. For a run the coordinator node ended, waits for the coordinator node to
+  //    read the last figures and close the connection, for kSilence at most.
   RunEnd End(RunEnd how);
 
   // How the frames have gone so far, as the frame's thread last said. The
@@ -296,14 +296,14 @@ class FrameService {
   std::vector<DeviceCommit> committed_;
   enum class Load : std::uint8_t { kToSend, kSent };
   Load load_ = Load::kToSend;
-  // How long the coordinator has been silent; its heartbeats count as
+  // How long the coordinator node has been silent; its heartbeats count as
   // speech. It is judged only when a receive found nothing waiting (see
   // liveness.h).
   SilenceWatch silence_;
   // Requested when the render node is to leave the run.
   std::stop_token leave_;
   // When the calling thread found that the render node had left, its
-  // leave posted. The wait for the coordinator to close runs from then. It
+  // leave posted. The wait for the coordinator node to close runs from then. It
   // runs on the steady clock, since a test's own clock may stand still.
   std::optional<std::chrono::steady_clock::time_point> left_at_;
   // The products of the frame synced ahead, or why its sync failed. The

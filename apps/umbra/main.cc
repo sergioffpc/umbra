@@ -9,9 +9,9 @@
 // its help and its run:
 // - `umbra devices` lists the devices umbra can render on (list_devices.h);
 // - `umbra render` renders a scene on them (render.h). It is the coordinator
-//   of its own render node and of a cluster's render nodes;
+//   node of its own render node and of a cluster's render nodes;
 // - `umbra stats` shows the stats report of a run (stats.h);
-// - `umbra join` joins a cluster and renders for its coordinator (join.h);
+// - `umbra join` joins a cluster and renders for its coordinator node (join.h);
 // - `umbra encode` encodes the frames of a run into movies (encode.h);
 // - `umbra version`, or `umbra --version`, shows the version (version.h);
 // - `umbra help [<command>]`, or -h before or after a command, shows the
@@ -139,8 +139,8 @@ bool HasTraceThreshold(const LogSettings& settings) {
 
 // Reads the machine's counters for the lines under a phase's line. The
 // connections' counters are the sums over this process's connections: to its
-// render nodes, the forked one included, or to its coordinator. The render
-// devices are those on the board: every render node's for the coordinator,
+// render nodes, the forked one included, or to its coordinator node. The render
+// devices are those on the board: every render node's for the coordinator node,
 // and its own for a render node. The host is the name a render node of this
 // machine takes, which picks the machine's GPU devices among them.
 umbra::core::MachineSample ReadMachine() {

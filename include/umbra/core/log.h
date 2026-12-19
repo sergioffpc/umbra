@@ -75,7 +75,7 @@ enum class LogComponent : std::uint8_t {
   kDevice,
   // Open Image Denoise.
   kOidn,
-  // A coordinator and its render nodes: how they find each other by mDNS,
+  // A coordinator node and its render nodes: how they find each other by mDNS,
   // their connections and their handshake.
   kCluster,
   // FFmpeg, and libaom through it: the encoding of movies.

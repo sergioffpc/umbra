@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The progress of a product frame on the coordinator: how many of its
+// The progress of a product frame on the coordinator node: how many of its
 // sample passes are rendered. The product frame's "Rendering <file>" line
-// shows this count. This file owns how the coordinator counts progress.
+// shows this count. This file owns how the coordinator node counts progress.
 //
-// A pass reaches the coordinator in a partial film. Each render node sends
+// A pass reaches the coordinator node in a partial film. Each render node sends
 // at most one partial film every film interval T
 // (include/umbra/remote/render_node.h). T may be as long as 60 s
 // (include/umbra/coordinator/film_interval.h). Progress counted from the
@@ -41,9 +41,9 @@
 // render node renders them. The passes of the lost render node's folded
 // films stay counted.
 //
-// The coordinator sizes blocks by a rate it measures from the films only
-// (include/umbra/coordinator/coordinator.h). A heartbeat says that a pass is
-// finished, not that the pass reached the coordinator.
+// The coordinator node sizes blocks by a rate it measures from the films only
+// (include/umbra/coordinator/coordinator_node.h). A heartbeat says that a pass
+// is finished, not that the pass reached the coordinator node.
 
 #pragma once
 
@@ -60,7 +60,7 @@ namespace umbra::coordinator {
 // The passes of one product frame rendered so far, as the file description
 // counts them. The count goes into the product frame's phase, if there is
 // one. A render node is named by its number in the run. The class is not
-// thread-safe. Only the coordinator's receiving thread calls it.
+// thread-safe. Only the coordinator node's receiving thread calls it.
 class ProductProgress {
  public:
   // A product frame with no pass rendered. The progress counts into

@@ -59,7 +59,7 @@ struct FrameFigures {
   double sync = 0.0;
   // The commit's time of the slowest render node, in seconds.
   double commit = 0.0;
-  // The coordinator's peak memory; over several frames, the largest.
+  // The coordinator node's peak memory; over several frames, the largest.
   std::optional<std::uint64_t> peak_rss_bytes;
   // The IO of the frame's loads, writes and films.
   FrameIo io;
@@ -199,7 +199,8 @@ void AddRuns(Lines& lines, const Value& base, const Value& current) {
   lines.Add(1, "warning", "the base rendered another scene or other settings");
 }
 
-// Adds the peak memory of the coordinator, compared, when both runs have it.
+// Adds the peak memory of the coordinator node, compared, when both runs have
+// it.
 void AddPeakRss(Lines& lines, const FrameFigures& was,
                 const FrameFigures& now) {
   if (!now.peak_rss_bytes.has_value() || !was.peak_rss_bytes.has_value()) {
@@ -210,7 +211,7 @@ void AddPeakRss(Lines& lines, const FrameFigures& was,
                 core::FormatBytes(*was.peak_rss_bytes),
                 Change(static_cast<double>(*now.peak_rss_bytes),
                        static_cast<double>(*was.peak_rss_bytes))) +
-                ", coordinator");
+                ", coordinator node");
 }
 
 // One IO figure, compared, or empty when either run lacks it or both

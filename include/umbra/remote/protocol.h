@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The messages that a coordinator and a render node exchange over the
+// The messages that a coordinator node and a render node exchange over the
 // render node's one connection, and how each is laid out. The messages
 // start once the greetings are done (include/umbra/cluster/transport.h).
 // No scene crosses the connection, since every render node opens the stage
 // itself. Only the run, the frames, the blocks of passes and the partial
 // films cross.
 //
-//   coordinator                                  render node
+//   coordinator node                             render node
 //   kRun: scene, settings, frames,       ──────►  opens the stage
 //         the current frame
 //                                        ◄──────  kJoin: host, devices,
@@ -55,7 +55,7 @@
 // the render node's feed of the product frame.
 //
 // The film interval. Each block carries T, the render node's film interval.
-// The coordinator chooses T, and may change it from one block to the next
+// The coordinator node chooses T, and may change it from one block to the next
 // (include/umbra/coordinator/film_interval.h). The render node schedules its
 // partial films by the T of the last block it received. Before its first
 // block, T is kFirstFilmInterval.
@@ -74,13 +74,13 @@
 // splits a pixel whose floats fold together, as in a plane of ranked
 // entries.
 //
-// The grant. A render node sends a film only once the coordinator grants it:
-// kFilmReady, then kFilmSend. The coordinator grants one film at a time per
-// product frame. So no film waits whole in memory on either side
+// The grant. A render node sends a film only once the coordinator node grants
+// it: kFilmReady, then kFilmSend. The coordinator node grants one film at a
+// time per product frame. So no film waits whole in memory on either side
 // (include/umbra/coordinator/product_film.h).
 //
 // Every number is little-endian, as src/remote/wire.h writes it. So a
-// coordinator and a render node may be of different architectures. A
+// coordinator node and a render node may be of different architectures. A
 // payload that does not read as its kind's fails with kInvalidArgument.
 
 #pragma once
@@ -122,8 +122,8 @@ namespace umbra::remote {
 inline constexpr std::uint64_t kFilmChunkBytes = std::uint64_t{1} << 18U;
 
 // T before a render node's first block. It is the shortest T the
-// coordinator chooses (include/umbra/coordinator/film_interval.h). So the
-// render node's first film comes soon. The coordinator's choice of T waits
+// coordinator node chooses (include/umbra/coordinator/film_interval.h). So the
+// render node's first film comes soon. The coordinator node's choice of T waits
 // on that film.
 inline constexpr std::chrono::duration<double> kFirstFilmInterval{1.0};
 
@@ -197,14 +197,14 @@ struct NodeJoin {
   std::string host;
   // The devices the render node renders on, in its order.
   std::vector<NodeDevice> devices;
-  // The identity of the stage the render node opened. The coordinator
+  // The identity of the stage the render node opened. The coordinator node
   // compares it with its own.
   render::StageIdentity identity;
   // How long the render node took to open the stage.
   std::chrono::nanoseconds load_time{};
 };
 
-// kRefused: why the coordinator refuses a render node.
+// kRefused: why the coordinator node refuses a render node.
 struct Refusal {
   // The reason, for the render node's warning.
   std::string reason;
@@ -240,7 +240,7 @@ struct DeviceCommit {
 // How a product's camera saw the frame, as the render node's sync
 // evaluated it. The product's file records this view. With it, a compositor
 // finds where a world point lands in the image
-// (include/umbra/render/product_file.h). The coordinator has no camera
+// (include/umbra/render/product_file.h). The coordinator node has no camera
 // model and holds no scene. So it writes the view as a render node gives it.
 struct ProductView {
   // What the file records as its worldToCamera.
@@ -277,7 +277,7 @@ struct PassBlock {
   ProductFrame product;
   // The block's passes, [first, end); empty for none left.
   device::PassBatch passes{.first = 0, .end = 0};
-  // T, the render node's film interval, above 0. The coordinator chose it
+  // T, the render node's film interval, above 0. The coordinator node chose it
   // when it sized the block. From now on, the render node sends a partial
   // film of each product frame every T.
   std::chrono::duration<double> film_interval{kFirstFilmInterval};
@@ -290,7 +290,7 @@ struct FilmReady {
   ProductFrame product;
 };
 
-// kFilmSend: the coordinator grants the render node's partial film of a
+// kFilmSend: the coordinator node grants the render node's partial film of a
 // product frame. The render node then sends it.
 struct FilmGrant {
   // The product frame.
@@ -299,9 +299,9 @@ struct FilmGrant {
 
 // kHeartbeat from a render node. It says that the render node is there, how
 // far its devices are with the current frame, and what each device says of
-// itself. The coordinator's
+// itself. The coordinator node's
 // progress counts these passes between two films
-// (include/umbra/coordinator/product_progress.h). The coordinator's own
+// (include/umbra/coordinator/product_progress.h). The coordinator node's own
 // heartbeat carries nothing.
 struct NodeHeartbeat {
   // The frame of the render node's feeds.
@@ -342,7 +342,7 @@ struct FilmChunk {
 
 // kLeave: the render node leaves the run.
 struct NodeLeave {
-  // Why the render node leaves, for the coordinator's warning.
+  // Why the render node leaves, for the coordinator node's warning.
   std::string reason;
   // The error that made the render node leave, as a failed device gave it.
   // Empty for none.

@@ -90,7 +90,7 @@ class CommitTally;
 // The render buffers of a rendered product, which its partial films merge
 // into. The product has one buffer per render var, in the vars' order. Then
 // it has one buffer per denoise input (color, normal, albedo) that it has no
-// var of. The coordinator denoises from those inputs.
+// var of. The coordinator node denoises from those inputs.
 using ProductBuffers = std::vector<std::unique_ptr<RenderBuffer>>;
 
 // One render product of a frame in progress, as the render task prepares it.

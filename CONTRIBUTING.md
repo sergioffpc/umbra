@@ -952,11 +952,11 @@ it is different: `#pragma once` below.
   of `docs/architecture.md` (*Level 1*) keep it apart from:
   - no OpenUSD below the render delegate;
   - no bridge under `device`;
-  - no Hydra in the coordinator, `remote` or `resume`;
+  - no Hydra in `coordinator`, `remote` or `resume`;
   - no edge between `delegate` and `remote`;
   - no single-source rendering module (`sampling`, `spectrum`, `camera`,
     `film`, `light`, `material`, `integrator`) reached by `device`,
-    `render`, the coordinator or `math`, nor reaching a bridge or a
+    `render`, `coordinator` or `math`, nor reaching a bridge or a
     device's backend.
 - `python3 -m forge lint --only modules` checks both, and CI runs it. Its
   table of rules is `APART` in `forge/modules.py`. It also fails when a
@@ -1210,7 +1210,7 @@ modern C++ and nothing of graphics or of umbra's design.
 3. **Answer first.** The first sentence says what the thing is or does.
 4. **Intuition before formula.** Give one plain sentence, then the math,
    then an example with numbers.
-5. **Name the subject, in the active voice.** "The coordinator sends the
+5. **Name the subject, in the active voice.** "The coordinator node sends the
    block." Not "the block is let go". Repeat the noun rather than chain "it"
    and "its".
 6. **Define a term where it is first used.** The owner file defines it in
@@ -1334,16 +1334,16 @@ and the same step, plain:
 
 ```cpp
 // 2. Folding a film. A render node sends its passes back as a partial
-//    film. The coordinator receives one film of a product at a time:
+//    film. The coordinator node receives one film of a product at a time:
 //    a. A film waits until the product film is started and no other film
-//       of the product is granted. Then the coordinator grants it.
+//       of the product is granted. Then the coordinator node grants it.
 //    b. The film's header starts the fold. Each chunk that follows is
 //       added into the product film.
 //    c. After the last chunk, the render node no longer holds those
-//       passes. The coordinator measures the render node's rate from the
+//       passes. The coordinator node measures the render node's rate from the
 //       film, and grants the next film.
 //    d. When every pass of the product is folded, the product frame ends.
-//       The coordinator sends every render node an empty block to say so.
+//       The coordinator node sends every render node an empty block to say so.
 ```
 
 ### Testing policy
@@ -1941,7 +1941,7 @@ Umbra is pre-1.0. **The API may break in any release before 1.0.0.** Until
 then, breaking changes bump the minor version; see
 [Versioning and releases](docs/maintaining.md#versioning-and-releases).
 
-The protocol between a coordinator and its render nodes is internal to a
+The protocol between a coordinator node and its render nodes is internal to a
 build of umbra. Every machine of a cluster runs the same build, since two
 builds may compute a sample pass differently
 ([ADR 0031](docs/adr/0031-a-cluster-runs-one-build-of-umbra.md)). The

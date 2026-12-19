@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The table of render vars, one row a source. The render delegate and the
-// coordinator read it. A row gives the var's AOV name, the source a device
+// coordinator node read it. A row gives the var's AOV name, the source a device
 // renders for it, its channels, what a film holds of it, and whether the
 // denoise reads it. This file also gives the image a render product renders.
 //

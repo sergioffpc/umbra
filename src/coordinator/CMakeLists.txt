@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 
-# The coordinator of a distributed render, which holds no scene and creates
+# The coordinator node of a distributed render, which holds no scene and creates
 # no device: it reads the render settings through ext::usd's Scene, which
 # keeps OpenUSD's headers inside the bridge, so it is built without
 # exceptions and RTTI, and links no Hydra library.
@@ -11,7 +11,7 @@ umbra_add_module(
   cancel_confirmation.cc
   checkpoints.cc
   cluster_map.cc
-  coordinator.cc
+  coordinator_node.cc
   film_display.cc
   film_interval.cc
   frame_measures.cc

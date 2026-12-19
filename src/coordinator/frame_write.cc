@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator denoises and writes a frame. See frame_write.h.
+// How the coordinator node denoises and writes a frame. See frame_write.h.
 //
 // 1. Buffers. A product frame's render buffers are views where they can be:
 //    a. A buffer that a device renders views its plane of the folded film,
@@ -36,7 +36,7 @@
 #include <vector>
 
 #include "product_frame_state.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/core/error.h"
 #include "umbra/core/io_wait.h"

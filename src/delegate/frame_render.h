@@ -14,7 +14,7 @@
 //
 // A product's sample passes come from a counter of its own
 // (include/umbra/device/pass_counter.h). The blocks of passes that the
-// coordinator hands the render node feed the counter
+// coordinator node hands the render node feed the counter
 // (include/umbra/device/product_passes.h). Each device takes batches from it
 // until the feed ends. The batches of the last devices to return are the
 // product's tail. If every device waited for the tail before it started the
@@ -27,11 +27,11 @@
 //                            └─ every device returned:
 //                               product 0 is finished, on the host
 //
-// A render node's feed may have no pass at hand for now. The coordinator may
-// still hold some of the product's passes, out with another render node that
-// may be lost. While another product's feed holds passes, the feed then gives
-// the device nothing, and the device moves on. But the product is not over
-// (device::PassCounter::IsOver). After the device has gone through every
+// A render node's feed may have no pass at hand for now. The coordinator node
+// may still hold some of the product's passes, out with another render node
+// that may be lost. While another product's feed holds passes, the feed then
+// gives the device nothing, and the device moves on. But the product is not
+// over (device::PassCounter::IsOver). After the device has gone through every
 // product, it goes back to those it left that are not over:
 //
 // - it renders the passes that they are given later;
@@ -42,8 +42,8 @@
 //
 // Each device renders into a device film of its own for each product. So a
 // device on product 1 writes nothing that a device still on product 0 reads.
-// The device films go to the coordinator as partial films, while they render
-// and once more as the product is finished (device::PartialFilms).
+// The device films go to the coordinator node as partial films, while they
+// render and once more as the product is finished (device::PartialFilms).
 //
 // A device that fails halts the render:
 //

@@ -4,7 +4,7 @@
 // The JSON of the frame statistics (include/umbra/render/frame_statistics.h)
 // and of the hints (include/umbra/render/hints.h), struct by struct. The
 // report of a render, `stats.<frame>.json`, writes these objects. Each
-// object has one owner function here. So the coordinator's own figures
+// object has one owner function here. So the coordinator node's own figures
 // cannot disagree with its `render_nodes`, which hold each render node's
 // raw figures in the same objects.
 //

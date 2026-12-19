@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The coordinator's claim to the name of its cluster, as a state machine.
+// The coordinator node's claim to the name of its cluster, as a state machine.
 // include/umbra/discovery/responder.h explains probing, announcing and
 // answering.
 //
 // How Poll steps through the claim:
 //
 // 1. Probing. At each deadline, Poll sends a probe, until three are sent. At
-//    the deadline after the third, the name is the coordinator's.
+//    the deadline after the third, the name is the coordinator node's.
 // 2. Announcing. Poll sends the announcement at once, and once more a second
 //    later. Then the name is announced.
 // 3. Answering. Whenever an answer is due, Poll sends the announcement. One
@@ -17,7 +17,7 @@
 // How the responder breaks a tie between two probes (RFC 6762, section 8.2):
 //
 // 1. It rebuilds the data of each record proposed for the name, both the
-//    coordinator's and the rival's. The data is as on the wire,
+//    coordinator node's and the rival's. The data is as on the wire,
 //    uncompressed:
 //    a. An SRV record holds its priority, weight, port and target name.
 //    b. A TXT record holds its strings, each after its length.
@@ -29,7 +29,7 @@
 // 3. It sorts each side's records by type, then data. All records are of
 //    class IN.
 // 4. It compares the two sorted lists lexicographically, record by record.
-//    Equal lists are the coordinator's own probe. The later list wins.
+//    Equal lists are the coordinator node's own probe. The later list wins.
 
 #include "umbra/discovery/responder.h"
 
@@ -301,7 +301,7 @@ std::optional<Outgoing> Responder::Poll(Clock::time_point now) {
         next_ = now + kProbeInterval;
         return Outgoing::kProbe;
       }
-      // The last probe is unanswered, so the name is the coordinator's.
+      // The last probe is unanswered, so the name is the coordinator node's.
       state_ = ResponderState::kAnnouncing;
       next_ = now;
       return PollAnnouncements(now);
@@ -358,7 +358,8 @@ std::optional<Rival> Responder::ReceiveResponse(const Message& message,
   }
   if (state_ == ResponderState::kProbing) {
     // Any answer while probing is another machine's, even one equal to the
-    // coordinator's own records. A probing coordinator sends no response.
+    // coordinator node's own records. A probing coordinator node sends no
+    // response.
     state_ = ResponderState::kConflict;
     conflict_ = claim->rival;
     return claim->rival;
@@ -367,7 +368,7 @@ std::optional<Rival> Responder::ReceiveResponse(const Message& message,
   if (std::ranges::all_of(claim->records, [&](const Proposed& record) {
         return std::ranges::contains(own, record);
       })) {
-    // The coordinator's own announcement, which the system loops back.
+    // The coordinator node's own announcement, which the system loops back.
     return std::nullopt;
   }
   if (std::ranges::contains(rivals_, claim->rival)) {
@@ -375,8 +376,8 @@ std::optional<Rival> Responder::ReceiveResponse(const Message& message,
   }
   // Defends the name once per rival, at once. The cache-flush bit of the
   // announcement makes every cache drop the rival's records. A defense at
-  // every announcement of the rival would have two coordinators announce at
-  // each other without end.
+  // every announcement of the rival would have two coordinator nodes announce
+  // at each other without end.
   ScheduleAnswer(now, kProbeAnswerInterval);
   rivals_.push_back(claim->rival);
   return claim->rival;
@@ -386,7 +387,7 @@ void Responder::ReceiveQuery(const Message& message, Clock::time_point now) {
   const std::vector<Proposed> theirs = ProposedFor(message, instance_name_);
   if (state_ == ResponderState::kProbing) {
     const std::vector<Proposed> own = OwnRecords(instance_);
-    // Equal lists are the coordinator's own probe. A later list wins.
+    // Equal lists are the coordinator node's own probe. A later list wins.
     if (!theirs.empty() &&
         std::lexicographical_compare_three_way(
             own.begin(), own.end(), theirs.begin(), theirs.end()) < 0) {

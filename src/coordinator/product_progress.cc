@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator counts a product frame's progress from heartbeats and
-// films. The reasons are in include/umbra/coordinator/product_progress.h.
+// How the coordinator node counts a product frame's progress from heartbeats
+// and films. The reasons are in include/umbra/coordinator/product_progress.h.
 //
 // 1. A change reaches one render node: a heartbeat, a folded film, or a loss.
-// 2. The coordinator recomputes that render node's unsent passes.
-// 3. The coordinator moves the phase by the difference in progress.
+// 2. The coordinator node recomputes that render node's unsent passes.
+// 3. The coordinator node moves the phase by the difference in progress.
 
 #include "umbra/coordinator/product_progress.h"
 

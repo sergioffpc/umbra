@@ -3,8 +3,8 @@
 //
 // Tests a render node's service (include/umbra/remote/render_node.h): when
 // the render node asks for passes, and when it sends its partial films. The
-// test plays the coordinator by hand, over a connection in memory. The test
-// steps the clock.
+// test plays the coordinator node by hand, over a connection in memory. The
+// test steps the clock.
 //
 // The render node asks for passes while the passes at hand are fewer than
 // its devices that fit the frame. The passes at hand are those received and
@@ -18,8 +18,8 @@
 //   block received;
 // - a pass has finished since.
 //
-// The partial film goes once the coordinator grants it. Here the
-// coordinator grants it at once. The stage's device renders each pass in a
+// The partial film goes once the coordinator node grants it. Here the
+// coordinator node grants it at once. The stage's device renders each pass in a
 // fixed time of the stepped clock. It waits for each partial film to go, as
 // a device slower than the network would. So the test knows the passes of
 // every partial film in advance.
@@ -510,25 +510,25 @@ cluster::ConnectionPair HeldConnectionPair(WriteHold& hold) {
   auto down = std::make_shared<HeldPipe>();
   return {
       .render_node = std::make_unique<HeldConnection>(up, down, &hold),
-      .coordinator = std::make_unique<HeldConnection>(down, up, nullptr),
+      .coordinator_node = std::make_unique<HeldConnection>(down, up, nullptr),
   };
 }
 
-// A partial film as the coordinator receives it: the passes that its
+// A partial film as the coordinator node receives it: the passes that its
 // means average, and the means.
 struct Film {
   device::PassRanges ranges;
   std::vector<float> means;
 };
 
-// A message that the coordinator received: its kind, and a copy of its
+// A message that the coordinator node received: its kind, and a copy of its
 // payload. The kind is kNone when no message came.
 struct Message {
   MessageKind kind = MessageKind::kNone;
   std::vector<std::byte> payload;
 };
 
-// The coordinator that the test plays, and the render node that serves
+// The coordinator node that the test plays, and the render node that serves
 // it. The render node has `devices` devices and runs on its own thread.
 // Its stage renders as `rendering` says. Every block has T =
 // `film_interval`, unless the test says otherwise. The two talk over
@@ -540,7 +540,7 @@ class RenderNodeRun {
                 std::uint32_t frames = 1,
                 cluster::ConnectionPair pair = cluster::MakeConnectionPair())
       : gate_(!gated), film_interval_(film_interval), frames_(frames) {
-    coordinator_ = std::move(pair.coordinator);
+    coordinator_node_ = std::move(pair.coordinator_node);
     link_.session = 1;
     link_.control = std::move(pair.render_node);
     RenderNode node{.host = "render-01", .devices = {}};
@@ -565,9 +565,9 @@ class RenderNodeRun {
   }
 
   // Ends the run at once when the test did not. The render node sees its
-  // coordinator lost, and the gate lets its device through.
+  // coordinator node lost, and the gate lets its device through.
   ~RenderNodeRun() {
-    coordinator_->Close();
+    coordinator_node_->Close();
     gate_.Open();
   }
 
@@ -578,7 +578,7 @@ class RenderNodeRun {
 
   // Announces frame `frame`, with one product.
   void Announce(std::uint32_t frame) {
-    ASSERT_TRUE(Send(*coordinator_,
+    ASSERT_TRUE(Send(*coordinator_node_,
                      FrameAnnouncement{
                          .frame = frame,
                          .time_code = std::nullopt,
@@ -590,7 +590,7 @@ class RenderNodeRun {
   // Sends the run, accepts the render node, and announces frame 0 with one
   // product. Then waits for the frame's commit.
   void Start() {
-    ASSERT_TRUE(Send(*coordinator_,
+    ASSERT_TRUE(Send(*coordinator_node_,
                      RunMessage{
                          .scene = "/scene.usda",
                          .settings = "/Render/final",
@@ -600,8 +600,9 @@ class RenderNodeRun {
                      })
                     .has_value());
     ASSERT_EQ(Next(kPatience).kind, MessageKind::kJoin);
-    ASSERT_TRUE(coordinator_->Send(MessageKind::kAccepted, {}).has_value());
-    ASSERT_TRUE(Send(*coordinator_,
+    ASSERT_TRUE(
+        coordinator_node_->Send(MessageKind::kAccepted, {}).has_value());
+    ASSERT_TRUE(Send(*coordinator_node_,
                      FrameAnnouncement{
                          .frame = 0,
                          .time_code = std::nullopt,
@@ -617,7 +618,7 @@ class RenderNodeRun {
     const auto start = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() - start < timeout) {
       const auto received =
-          coordinator_->Receive(std::chrono::milliseconds(20));
+          coordinator_node_->Receive(std::chrono::milliseconds(20));
       if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
         return {};
       }
@@ -636,7 +637,7 @@ class RenderNodeRun {
   void Hand(std::uint32_t first, std::uint32_t end,
             std::optional<std::chrono::milliseconds> film_interval = {}) {
     ASSERT_TRUE(
-        Send(*coordinator_,
+        Send(*coordinator_node_,
              PassBlock{
                  .product = {.frame = 0, .product = 0},
                  .passes = {.first = first, .end = end},
@@ -656,12 +657,13 @@ class RenderNodeRun {
       if (message.kind == MessageKind::kBlockRequest) {
         ++requests_;
       } else if (message.kind == MessageKind::kFilmReady) {
-        // Grants every partial film at once, as a coordinator does when
+        // Grants every partial film at once, as a coordinator node does when
         // partial films cost it nothing.
         const auto ready = ReadFilmReady(message.payload);
         EXPECT_TRUE(ready.has_value());
-        EXPECT_TRUE(Send(*coordinator_, FilmGrant{.product = ready->product})
-                        .has_value());
+        EXPECT_TRUE(
+            Send(*coordinator_node_, FilmGrant{.product = ready->product})
+                .has_value());
       } else if (message.kind == MessageKind::kFilmHeader) {
         auto head = ReadFilmHead(message.payload);
         EXPECT_TRUE(head.has_value());
@@ -690,29 +692,29 @@ class RenderNodeRun {
     return films;
   }
 
-  // Ends the run as a coordinator does. It reads the render node's figures
+  // Ends the run as a coordinator node does. It reads the render node's figures
   // of its last frame, and closes the connection. Returns how the render
   // node saw the run end.
   RunEnd End() {
-    EXPECT_TRUE(coordinator_->Send(MessageKind::kEnd, {}).has_value());
+    EXPECT_TRUE(coordinator_node_->Send(MessageKind::kEnd, {}).has_value());
     for (Message message = Next(kPatience); message.kind != MessageKind::kNone;
          message = Next(kPatience)) {
       if (message.kind == MessageKind::kFigures) {
         break;
       }
     }
-    coordinator_->Close();
+    coordinator_node_->Close();
     thread_.join();
     return end_;
   }
 
-  // Closes the coordinator's end of the connection, as a coordinator does
-  // once a render node has left.
-  void Close() { coordinator_->Close(); }
+  // Closes the coordinator node's end of the connection, as a coordinator node
+  // does once a render node has left.
+  void Close() { coordinator_node_->Close(); }
 
   // Asks the render node to leave the run (kStop).
   void Stop() {
-    EXPECT_TRUE(coordinator_->Send(MessageKind::kStop, {}).has_value());
+    EXPECT_TRUE(coordinator_node_->Send(MessageKind::kStop, {}).has_value());
   }
 
   // Waits for the render node's run to end by itself, and returns how it
@@ -737,7 +739,7 @@ class RenderNodeRun {
   // before it receives the next. So by then it has acted on all messages
   // but the last.
   void AwaitReceived() {
-    const std::uint64_t sent = coordinator_->figures().sent_messages;
+    const std::uint64_t sent = coordinator_node_->figures().sent_messages;
     const auto start = std::chrono::steady_clock::now();
     while (link_.control->figures().received_messages < sent &&
            std::chrono::steady_clock::now() - start < kPatience) {
@@ -778,9 +780,9 @@ class RenderNodeRun {
   // Grants the partial film of the product frame, and receives it whole.
   // Returns its passes.
   device::PassRanges GrantAndReceive() {
-    EXPECT_TRUE(
-        Send(*coordinator_, FilmGrant{.product = {.frame = 0, .product = 0}})
-            .has_value());
+    EXPECT_TRUE(Send(*coordinator_node_,
+                     FilmGrant{.product = {.frame = 0, .product = 0}})
+                    .has_value());
     const Message head = NextOf(MessageKind::kFilmHeader, kPatience);
     auto read = ReadFilmHead(head.payload);
     if (!read.has_value()) {
@@ -803,9 +805,9 @@ class RenderNodeRun {
   // What the stage's device does and counts.
   [[nodiscard]] DeviceWatch& watch() { return watch_; }
 
-  // The coordinator's end of the connection.
-  [[nodiscard]] cluster::Connection* coordinator() {
-    return coordinator_.get();
+  // The coordinator node's end of the connection.
+  [[nodiscard]] cluster::Connection* coordinator_node() {
+    return coordinator_node_.get();
   }
 
   // The clock that the render node and its stage read.
@@ -817,7 +819,7 @@ class RenderNodeRun {
     const auto start = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() - start < kPatience) {
       const auto received =
-          coordinator_->Receive(std::chrono::milliseconds(20));
+          coordinator_node_->Receive(std::chrono::milliseconds(20));
       if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
         return true;
       }
@@ -836,9 +838,9 @@ class RenderNodeRun {
   DeviceWatch watch_;
   std::chrono::milliseconds film_interval_;
   std::uint32_t frames_;
-  std::unique_ptr<cluster::Connection> coordinator_;
+  std::unique_ptr<cluster::Connection> coordinator_node_;
   cluster::Link link_;
-  RunEnd end_ = RunEnd::kCoordinatorLost;
+  RunEnd end_ = RunEnd::kCoordinatorNodeLost;
   std::uint32_t requests_ = 0;
   // The render node's thread. It is last, so it stops before what it
   // uses.
@@ -958,7 +960,7 @@ TEST(RenderNodeTest, SendsAFilmPerPassWhenAPassTakesLongerThanT) {
 }
 
 // A render node sends its partial films every T of the last block. A pass
-// takes 0.4 s. The coordinator hands a block with T = 1 s, then one with
+// takes 0.4 s. The coordinator node hands a block with T = 1 s, then one with
 // T = 2 s, before the device starts. So each partial film holds the 5
 // passes of 2 s, where T = 1 s would give partial films of 3. The render
 // node receives on its own thread. So the device starts only once the
@@ -1009,7 +1011,7 @@ TEST(RenderNodeTest, SendsTheLastBlocksFilmAtOnce) {
 
 // A render node gives a frame up once the next frame is announced. Here
 // the frame has no pass left for the render node, and its request goes
-// unanswered. The coordinator moves on to frame 1 without it. The case
+// unanswered. The coordinator node moves on to frame 1 without it. The case
 // goes this way:
 //
 // 1. The device waits for passes of frame 0, and leaves frame 0.
@@ -1083,7 +1085,7 @@ class OpenedBy {
   }
 
  private:
-  RunEnd end_ = RunEnd::kCoordinatorLost;
+  RunEnd end_ = RunEnd::kCoordinatorNodeLost;
   std::thread thread_;
 };
 
@@ -1121,7 +1123,7 @@ class IdentifiedStage final : public NodeStage {
 
 // A render node joins with the stage identity of the stage it opened. The
 // stage has one layer and an OpenColorIO config. The join carries that
-// identity. The coordinator then refuses the render node, and its run
+// identity. The coordinator node then refuses the render node, and its run
 // ends as refused.
 TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
   cluster::ConnectionPair pair = cluster::MakeConnectionPair();
@@ -1137,16 +1139,16 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
           -> std::expected<std::unique_ptr<NodeStage>, core::Error> {
         return std::make_unique<IdentifiedStage>(identity);
       });
-  ASSERT_TRUE(Send(*pair.coordinator, OneFrameRun()).has_value());
+  ASSERT_TRUE(Send(*pair.coordinator_node, OneFrameRun()).has_value());
 
-  const Message join = FirstOf(*pair.coordinator);
+  const Message join = FirstOf(*pair.coordinator_node);
   ASSERT_EQ(join.kind, MessageKind::kJoin);
   const auto read = ReadJoin(join.payload);
   ASSERT_TRUE(read.has_value()) << read.error().message();
   EXPECT_EQ(read->identity, identity);
 
-  ASSERT_TRUE(
-      Send(*pair.coordinator, Refusal{.reason = "another $OCIO"}).has_value());
+  ASSERT_TRUE(Send(*pair.coordinator_node, Refusal{.reason = "another $OCIO"})
+                  .has_value());
   EXPECT_EQ(node.End(), RunEnd::kRefused);
 }
 
@@ -1163,9 +1165,9 @@ TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
                   return std::unexpected(
                       core::Error(core::ErrorCode::kNotFound, "no such file"));
                 });
-  ASSERT_TRUE(Send(*pair.coordinator, OneFrameRun()).has_value());
+  ASSERT_TRUE(Send(*pair.coordinator_node, OneFrameRun()).has_value());
 
-  const Message leave = FirstOf(*pair.coordinator);
+  const Message leave = FirstOf(*pair.coordinator_node);
   ASSERT_EQ(leave.kind, MessageKind::kLeave);
   const auto read = ReadLeave(leave.payload);
   ASSERT_TRUE(read.has_value()) << read.error().message();
@@ -1203,7 +1205,7 @@ TEST(RenderNodeTest, SendsTheFilmOfADeviceThatWaitsForPassesAtOnce) {
 // device's film, so the next is due at once. The case goes this way:
 //
 // 1. The device says that it waits, and holds its film.
-// 2. The coordinator grants the partial film before, and receives it.
+// 2. The coordinator node grants the partial film before, and receives it.
 // 3. Only then does the device hand its pass over.
 // 4. The next partial film is due at once.
 TEST(RenderNodeTest, AFilmHandedOverWaitingAfterTheFilmBeforeWentGoesToo) {
@@ -1283,7 +1285,7 @@ TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
   ASSERT_EQ(leave.kind, MessageKind::kLeave);
   const auto left = ReadLeave(leave.payload);
   ASSERT_TRUE(left.has_value());
-  EXPECT_EQ(left->reason, "the coordinator asked it to stop");
+  EXPECT_EQ(left->reason, "the coordinator node asked it to stop");
   EXPECT_TRUE(left->message.empty());
   // A clean leave carries the figures of the frame it leaves.
   ASSERT_TRUE(left->figures.has_value());
@@ -1297,7 +1299,7 @@ TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
 // A run that ends while a partial film goes waits for the send to end.
 // Only then does it free what the partial film is sent from: the product's
 // partial films and render buffers. The thread that sends partial films
-// reads them in place. Here the coordinator closes the connection while
+// reads them in place. Here the coordinator node closes the connection while
 // the partial film's first write is held, as in a send stalled in the
 // kernel. The stage is not done with its product until the test releases
 // that write.
@@ -1317,9 +1319,9 @@ TEST(RenderNodeTest, ARunThatEndsWhileAFilmGoesWaitsForItsSend) {
   ASSERT_EQ(run.NextOf(MessageKind::kFilmReady, kPatience).kind,
             MessageKind::kFilmReady);
   hold.Arm();
-  ASSERT_TRUE(
-      Send(*run.coordinator(), FilmGrant{.product = {.frame = 0, .product = 0}})
-          .has_value());
+  ASSERT_TRUE(Send(*run.coordinator_node(),
+                   FilmGrant{.product = {.frame = 0, .product = 0}})
+                  .has_value());
   ASSERT_TRUE(hold.IsHeldWithin(kPatience)) << "the film was not sent";
 
   run.Close();
@@ -1327,14 +1329,14 @@ TEST(RenderNodeTest, ARunThatEndsWhileAFilmGoesWaitsForItsSend) {
   EXPECT_FALSE(run.watch().finished)
       << "the product's partial films were freed while one was being sent";
   hold.Release();
-  EXPECT_EQ(run.Ended(), RunEnd::kCoordinatorLost);
+  EXPECT_EQ(run.Ended(), RunEnd::kCoordinatorNodeLost);
   EXPECT_TRUE(run.watch().finished);
 }
 
-// A render node loses a coordinator silent for kSilence, 5 s of its
+// A render node loses a coordinator node silent for kSilence, 5 s of its
 // clock. The render node hears nothing, not even a heartbeat, for 6 s. It
-// closes the connection, and its run ends with the coordinator lost.
-TEST(RenderNodeTest, LosesACoordinatorSilentForFiveSeconds) {
+// closes the connection, and its run ends with the coordinator node lost.
+TEST(RenderNodeTest, LosesACoordinatorNodeSilentForFiveSeconds) {
   RenderNodeRun run(1, {.samples = 4, .batch = 1, .pass_time = {}},
                     std::chrono::milliseconds(1000), /*gated=*/true);
   run.Start();
@@ -1343,7 +1345,7 @@ TEST(RenderNodeTest, LosesACoordinatorSilentForFiveSeconds) {
 
   EXPECT_TRUE(run.AwaitClosed());
   run.gate().Open();
-  EXPECT_EQ(run.Ended(), RunEnd::kCoordinatorLost);
+  EXPECT_EQ(run.Ended(), RunEnd::kCoordinatorNodeLost);
 }
 
 }  // namespace

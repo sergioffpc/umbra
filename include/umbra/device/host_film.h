@@ -33,7 +33,7 @@
 // batches.
 //
 // Swap and zero. On a render node of a distributed render, the device films
-// go to the coordinator as partial films, one every T
+// go to the coordinator node as partial films, one every T
 // (include/umbra/remote/render_node.h). Each partial film holds the passes
 // rendered since the one before. A copy of a film that keeps its passes
 // would send them again in the next partial film. Subtracting the passes

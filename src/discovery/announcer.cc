@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The coordinator's announcement of its cluster over the network, declared
+// The coordinator node's announcement of its cluster over the network, declared
 // in include/umbra/discovery/announcer.h.
 //
 // How Start claims the name:
@@ -52,7 +52,7 @@ using ::umbra::core::ErrorCode;
 using ::umbra::ext::mdns::Instance;
 using ::umbra::ext::mdns::Socket;
 
-// The instance that a coordinator on `host` claims for `service`. It holds
+// The instance that a coordinator node on `host` claims for `service`. It holds
 // no address, since each socket gives its own.
 Instance InstanceOf(const Service& service, std::string_view host) {
   return {
@@ -191,9 +191,10 @@ std::expected<void, Error> Announcer::Probe(std::string_view cluster) {
   if (const auto& conflict = responder_.conflict(); conflict.has_value()) {
     return std::unexpected(Error(
         ErrorCode::kUnavailable,
-        std::format("the cluster '{}' has a coordinator already, on {}; stop "
-                    "it, or give this cluster another name",
-                    cluster, Describe(*conflict))));
+        std::format(
+            "the cluster '{}' has a coordinator node already, on {}; stop "
+            "it, or give this cluster another name",
+            cluster, Describe(*conflict))));
   }
   return {};
 }

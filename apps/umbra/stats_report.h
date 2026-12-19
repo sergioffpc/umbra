@@ -5,7 +5,7 @@
 // (docs/adr/0023-phases-are-timed-and-reported.md). It is one file per
 // frame, `stats.<frame>.json`, in the run directory beside the frame's
 // images (include/umbra/resume/run_directory.h). Each file holds the
-// coordinator's report of its frame as one JSON object
+// coordinator node's report of its frame as one JSON object
 // (include/umbra/coordinator/frame_report.h). The file is written when the
 // frame's report is made.
 //
@@ -27,8 +27,8 @@
 // schema's version. Renaming or removing a field, or changing its type or
 // its place, raises the version.
 //
-// The coordinator's thread builds and writes a frame's file once the frame's
-// report is made and its products are written:
+// The coordinator node's thread builds and writes a frame's file once the
+// frame's report is made and its products are written:
 // 1. The file is written whole to a temporary file beside it,
 //    `stats.<frame>.json.tmp`.
 // 2. The temporary file is renamed over the file's name. rename(2) replaces

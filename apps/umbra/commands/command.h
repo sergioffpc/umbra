@@ -94,7 +94,7 @@ int Refused(const core::Error& error);
 [[nodiscard]] std::expected<std::string_view, core::Error> SceneOf(
     const cli::ParsedCommand& command);
 
-// The cluster that a coordinator orchestrates, or that a render node
+// The cluster that a coordinator node orchestrates, or that a render node
 // renders for, and where on the network it is.
 struct ClusterOptions {
   // The cluster's name, from --cluster. CheckClusterName accepts it. It is
@@ -103,7 +103,7 @@ struct ClusterOptions {
   // The network interface, from --interface. It is none for every
   // interface with multicast. It views argv.
   std::optional<std::string_view> interface;
-  // The TCP port that the coordinator listens on, from --port, in
+  // The TCP port that the coordinator node listens on, from --port, in
   // [1, 65535]. It is none when the system chooses the port.
   std::optional<std::uint16_t> port;
   // The cluster token (include/umbra/cluster/token.h), from
@@ -128,14 +128,14 @@ struct ClusterOptions {
 // Which end of a cluster a command is.
 enum class ClusterEnd : std::uint8_t {
   // `umbra render --cluster`.
-  kCoordinator,
+  kCoordinatorNode,
   // `umbra join`.
   kRenderNode,
 };
 
 // Warns that the cluster of `options` has no cluster token. For a
-// coordinator, any machine that reaches it can then join it. For a render
-// node, any machine can pose as its coordinator. Warns nothing without
+// coordinator node, any machine that reaches it can then join it. For a render
+// node, any machine can pose as its coordinator node. Warns nothing without
 // --cluster, or with a cluster token. A command calls it once, at startup.
 void WarnOpenCluster(const ClusterOptions& options, ClusterEnd end);
 

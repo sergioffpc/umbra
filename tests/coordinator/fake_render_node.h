@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The harness of the tests of how a coordinator hands out passes and
+// The harness of the tests of how a coordinator node hands out passes and
 // survives its render nodes. It has two parts:
 //
-// 1. CoordinatorRun runs a coordinator on a stage of one small product
-//    (include/umbra/coordinator/coordinator.h). The run has a thread of its
-//    own, and a clock that the test steps.
+// 1. CoordinatorNodeRun runs a coordinator node on a stage of one small product
+//    (include/umbra/coordinator/coordinator_node.h). The run has a thread of
+//    its own, and a clock that the test steps.
 // 2. FakeRenderNode is a render node that the test plays by hand over the
 //    run's InMemoryNetwork. It renders nothing. It sends the messages the
 //    test tells it to.
@@ -39,7 +39,7 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/core/error.h"
 #include "umbra/core/live_devices.h"
 #include "umbra/core/safety.h"
@@ -175,9 +175,9 @@ struct Message {
   std::vector<std::byte> payload;
 };
 
-class CoordinatorRun;
+class CoordinatorNodeRun;
 
-// The render node the test plays. It joins the coordinator of `run`, and
+// The render node the test plays. It joins the coordinator node of `run`, and
 // renders nothing. It runs on host `host`, with `devices` devices. The last
 // `sitting_out` devices do not fit any frame.
 //
@@ -188,8 +188,8 @@ class CoordinatorRun;
 class FakeRenderNode {
  public:
   // Takes the network and the stage identity of `run`. The constructor is
-  // defined after CoordinatorRun.
-  FakeRenderNode(CoordinatorRun& run, std::uint32_t devices,
+  // defined after CoordinatorNodeRun.
+  FakeRenderNode(CoordinatorNodeRun& run, std::uint32_t devices,
                  std::uint32_t sitting_out = 0, std::string host = "render-01");
 
   // Connects, reads the run, joins, and waits to be accepted. Returns the
@@ -262,7 +262,7 @@ class FakeRenderNode {
   }
 
   // Returns whether the render node receives no message for kQuiet. The
-  // coordinator's heartbeats do not count.
+  // coordinator node's heartbeats do not count.
   bool StaysQuiet() {
     const auto start = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() - start < kQuiet) {
@@ -316,7 +316,7 @@ class FakeRenderNode {
   }
 
   // Announces a partial film of frame `frame` that holds passes
-  // [first, end). Sends the partial film once the coordinator grants it.
+  // [first, end). Sends the partial film once the coordinator node grants it.
   void SendFilm(std::uint32_t frame, std::uint32_t first, std::uint32_t end) {
     SendFilmOf(frame, device::PassRanges{{.first = first, .end = end}});
   }
@@ -330,7 +330,7 @@ class FakeRenderNode {
 
   // Announces a partial film of product number `index` of frame `frame`.
   // The partial film holds the passes of `ranges`. Sends it once the
-  // coordinator grants it.
+  // coordinator node grants it.
   void SendFilmOf(std::uint32_t frame, const device::PassRanges& ranges,
                   std::uint32_t index = 0) {
     const remote::ProductFrame product{.frame = frame, .product = index};
@@ -350,12 +350,12 @@ class FakeRenderNode {
   }
 
   // Announces a partial film of frame `frame` that holds passes
-  // [first, end), and makes it cost the coordinator `cost`. The cost runs
+  // [first, end), and makes it cost the coordinator node `cost`. The cost runs
   // from the grant to the fold. The function works in three steps:
   //
-  // 1. It waits for the coordinator's grant.
-  // 2. It moves `clock`, the coordinator's clock, on by `cost`. It sends a
-  //    heartbeat every 2 s of the clock, so the coordinator does not find
+  // 1. It waits for the coordinator node's grant.
+  // 2. It moves `clock`, the coordinator node's clock, on by `cost`. It sends a
+  //    heartbeat every 2 s of the clock, so the coordinator node does not find
   //    the render node silent.
   // 3. It sends the partial film.
   void SendFilmCosting(std::uint32_t frame, std::uint32_t first,
@@ -385,8 +385,8 @@ class FakeRenderNode {
   }
 
   // Announces a partial film of frame `frame` that holds passes
-  // [first, end). Once the coordinator grants it, sends only its header. The
-  // partial film stays cut short, as when a render node is lost.
+  // [first, end). Once the coordinator node grants it, sends only its header.
+  // The partial film stays cut short, as when a render node is lost.
   void SendFilmHead(std::uint32_t frame, std::uint32_t first,
                     std::uint32_t end) {
     const remote::ProductFrame product{.frame = frame, .product = 0};
@@ -537,23 +537,23 @@ class FakeRenderNode {
   std::uint32_t sitting_out_;
   // The host name the render node joins with.
   std::string host_;
-  // The connection to the coordinator, once the render node joins.
+  // The connection to the coordinator node, once the render node joins.
   cluster::Link link_;
-  // The frame the coordinator announces last.
+  // The frame the coordinator node announces last.
   std::uint32_t frame_ = 0;
 };
 
 // Changes a run's request before the run starts.
 using Configure = std::function<void(RunRequest&)>;
 
-// A coordinator's run on a thread of its own. The run renders `frames`
+// A coordinator node's run on a thread of its own. The run renders `frames`
 // frames of a stage with `samples` samples per pixel. `configure`, if set,
 // changes the run's request. The test's render nodes join the run.
-class CoordinatorRun {
+class CoordinatorNodeRun {
  public:
-  CoordinatorRun(std::uint32_t samples, std::size_t frames,
-                 Cluster cluster = Cluster::kNo,
-                 const Configure& configure = {}) {
+  CoordinatorNodeRun(std::uint32_t samples, std::size_t frames,
+                     Cluster cluster = Cluster::kNo,
+                     const Configure& configure = {}) {
     auto stage = StageRender::Open(StageOf(samples));
     if (!stage.has_value()) {
       ADD_FAILURE() << stage.error().message();
@@ -564,9 +564,9 @@ class CoordinatorRun {
 
   // A run of `stage`, which an earlier run opens. The new run has the same
   // scene, in the same directory.
-  CoordinatorRun(std::shared_ptr<StageRender> stage, std::size_t frames,
-                 Cluster cluster = Cluster::kNo,
-                 const Configure& configure = {}) {
+  CoordinatorNodeRun(std::shared_ptr<StageRender> stage, std::size_t frames,
+                     Cluster cluster = Cluster::kNo,
+                     const Configure& configure = {}) {
     Start(std::move(stage), frames, cluster, configure);
   }
 
@@ -581,7 +581,7 @@ class CoordinatorRun {
   identity() const {
     return identity_;
   }
-  // The coordinator's clock, which the test steps.
+  // The coordinator node's clock, which the test steps.
   [[nodiscard]] ManualClock& clock() { return clock_; }
   // The stage, and the directory the run writes its products in.
   [[nodiscard]] const std::shared_ptr<StageRender>& stage() const {
@@ -629,13 +629,13 @@ class CoordinatorRun {
   cluster::InMemoryNetwork network_;
   // See clock().
   ManualClock clock_;
-  // The run's request, which the coordinator reads while it runs.
+  // The run's request, which the coordinator node reads while it runs.
   RunRequest request_;
-  // How the run ends, once the coordinator's thread returns.
+  // How the run ends, once the coordinator node's thread returns.
   std::future<std::expected<RunFigures, core::Error>> figures_;
 };
 
-inline FakeRenderNode::FakeRenderNode(CoordinatorRun& run,
+inline FakeRenderNode::FakeRenderNode(CoordinatorNodeRun& run,
                                       std::uint32_t devices,
                                       std::uint32_t sitting_out,
                                       std::string host)

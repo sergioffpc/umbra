@@ -42,7 +42,7 @@
 // the running mean of the samples its device rendered. The host merges the
 // device films into the mean of all the samples, each pixel weighted by its
 // counts (see include/umbra/device/host_film.h). On a render node, the merge
-// makes the partial films that the render node sends its coordinator
+// makes the partial films that the render node sends its coordinator node
 // (include/umbra/device/product_passes.h).
 
 #pragma once

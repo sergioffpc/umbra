@@ -7,15 +7,15 @@
 // collide.
 //
 // Over TCP, the two ends run in two threads, as on two machines. The
-// coordinator's Accept runs in the test's thread. The render node's Connect
-// runs in another thread.
+// coordinator node's Accept runs in the test's thread. The render node's
+// Connect runs in another thread.
 //
-// A coordinator listens to whatever connects. So it must also refuse, and
+// A coordinator node listens to whatever connects. So it must also refuse, and
 // promptly, a peer that is not an umbra of its build. Such a peer closes
 // before or within its hello. Or it sends bytes that are no message frame
 // at all, as a port scanner or a misdirected HTTP client does. A render node
-// must refuse a coordinator's address that answers with such bytes too. The
-// test plays those peers with raw sockets of its own.
+// must refuse a coordinator node's address that answers with such bytes too.
+// The test plays those peers with raw sockets of its own.
 //
 // Each step waits at most kStep, which is longer than the handshake's own
 // timeout, kHandshakeTimeout. So a step that hangs fails the test, rather
@@ -149,7 +149,7 @@ RawSocket ConnectRaw(std::uint16_t port) {
 }
 
 // Gives a socket that listens on the loopback, and the port that the system
-// picks for it. The socket plays a coordinator that is not umbra.
+// picks for it. The socket plays a coordinator node that is not umbra.
 std::pair<RawSocket, std::uint16_t> ListenRaw() {
   RawSocket socket(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
   sockaddr_in address = LoopbackAddress(0);
@@ -270,7 +270,7 @@ void ExpectAcceptsARenderNode(TcpListener& listener) {
 }
 
 // A listener accepts a render node of its own build over TCP. Both ends hold
-// a Link of the first session. The render node's peer is the coordinator's
+// a Link of the first session. The render node's peer is the coordinator node's
 // endpoint. The socket carries messages both ways.
 TEST(TcpTransportTest, AcceptsARenderNodeOfItsBuild) {
   const auto listener = OpenListener();
@@ -283,29 +283,31 @@ TEST(TcpTransportTest, AcceptsARenderNodeOfItsBuild) {
   if (!accepted.has_value() || !accepted->has_value()) {
     FAIL() << "the render node's connections were not accepted";
   }
-  Link& coordinator = **accepted;
+  Link& coordinator_node = **accepted;
 
   EXPECT_EQ(link->session, 1U);
-  EXPECT_EQ(coordinator.session, link->session);
+  EXPECT_EQ(coordinator_node.session, link->session);
   EXPECT_EQ(link->peer,
             (Endpoint{.address = kLoopback, .port = listener->port()}));
-  EXPECT_EQ(coordinator.peer.address, kLoopback);
+  EXPECT_EQ(coordinator_node.peer.address, kLoopback);
 
-  ExpectCarried(*link->control, *coordinator.control, MessageKind::kJoin);
-  ExpectCarried(*coordinator.control, *link->control, MessageKind::kFrame);
-  ExpectCarried(*coordinator.control, *link->control, MessageKind::kRun);
-  ExpectCarried(*link->control, *coordinator.control, MessageKind::kFilmChunk);
+  ExpectCarried(*link->control, *coordinator_node.control, MessageKind::kJoin);
+  ExpectCarried(*coordinator_node.control, *link->control, MessageKind::kFrame);
+  ExpectCarried(*coordinator_node.control, *link->control, MessageKind::kRun);
+  ExpectCarried(*link->control, *coordinator_node.control,
+                MessageKind::kFilmChunk);
 }
 
 // A render node with a longer wait than kHandshakeTimeout gets a late
 // welcome. The render node that `umbra render` forks waits that long. The
 // test shows two cases:
 //
-// 1. The coordinator starts to accept only after kHandshakeTimeout, as it
+// 1. The coordinator node starts to accept only after kHandshakeTimeout, as it
 //    does after it reads a large stage's plan. It still accepts the render
 //    node.
-// 2. The coordinator closes its listener first. The render node's connection
-//    is reset, and the render node stops waiting at once, with kPeerGone.
+// 2. The coordinator node closes its listener first. The render node's
+//    connection is reset, and the render node stops waiting at once, with
+//    kPeerGone.
 TEST(TcpTransportTest, ARenderNodeThatWaitsLongerIsWelcomedLate) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
@@ -379,9 +381,9 @@ TEST(TcpTransportTest, TellsTheLoopbackFromOtherAddresses) {
   EXPECT_FALSE(IsLoopback({.address = {0, 0, 0, 0}, .port = 0}));
 }
 
-// A coordinator that listens on an interface's address also listens on the
-// loopback, at the same port. A render node on the coordinator's machine
-// connects over the loopback, and the coordinator sees a loopback peer.
+// A coordinator node that listens on an interface's address also listens on the
+// loopback, at the same port. A render node on the coordinator node's machine
+// connects over the loopback, and the coordinator node sees a loopback peer.
 TEST(TcpTransportTest, ListensOnTheLoopbackTooWhenGivenAnotherAddress) {
   const auto other = OtherAddress();
   if (!other.has_value()) {
@@ -401,10 +403,10 @@ TEST(TcpTransportTest, ListensOnTheLoopbackTooWhenGivenAnotherAddress) {
 // Both ends refuse a render node of another commit over TCP, as in memory:
 //
 // - Connect fails with kFailedPrecondition.
-// - The error names both builds. The coordinator's build comes from its
+// - The error names both builds. The coordinator node's build comes from its
 //   welcome.
-// - The coordinator gives no Link.
-// - The coordinator warns, and names both builds.
+// - The coordinator node gives no Link.
+// - The coordinator node warns, and names both builds.
 TEST(TcpTransportTest, RefusesARenderNodeOfAnotherBuild) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
@@ -425,9 +427,9 @@ TEST(TcpTransportTest, RefusesARenderNodeOfAnotherBuild) {
   EXPECT_TRUE(NamesBuild(warning, ThisBuild())) << warning;
 }
 
-// A coordinator of another build refuses a render node of this build alike,
-// whichever end is newer. Here the coordinator has another commit.
-TEST(TcpTransportTest, IsRefusedByACoordinatorOfAnotherBuild) {
+// A coordinator node of another build refuses a render node of this build
+// alike, whichever end is newer. Here the coordinator node has another commit.
+TEST(TcpTransportTest, IsRefusedByACoordinatorNodeOfAnotherBuild) {
   const auto listener = OpenListener(OtherCommit());
   ASSERT_NE(listener, nullptr);
   const core::testing::LogCapture logged;
@@ -484,17 +486,17 @@ TEST(TcpTransportTest, RefusesPeersThatCloseOrSendGarbage) {
   EXPECT_EQ(refusals, 3U) << warnings;
 }
 
-// A render node fails to connect, with kUnavailable, when its coordinator's
-// address answers the hello with garbage. The render node neither reads the
-// garbage as a welcome nor waits for one.
-TEST(TcpTransportTest, RefusesACoordinatorThatSendsGarbage) {
+// A render node fails to connect, with kUnavailable, when its coordinator
+// node's address answers the hello with garbage. The render node neither reads
+// the garbage as a welcome nor waits for one.
+TEST(TcpTransportTest, RefusesACoordinatorNodeThatSendsGarbage) {
   const auto [listening, port] = ListenRaw();
   ASSERT_GE(listening.get(), 0);
   auto render_node = Dial(port);
-  const RawSocket coordinator = AcceptRaw(listening);
-  ASSERT_GE(coordinator.get(), 0);
-  Drain(coordinator);
-  ASSERT_TRUE(coordinator.HasWritten(kGarbage));
+  const RawSocket coordinator_node = AcceptRaw(listening);
+  ASSERT_GE(coordinator_node.get(), 0);
+  Drain(coordinator_node);
+  ASSERT_TRUE(coordinator_node.HasWritten(kGarbage));
 
   ASSERT_TRUE(IsReadyInTime(render_node));
   const auto link = render_node.get();
@@ -502,17 +504,17 @@ TEST(TcpTransportTest, RefusesACoordinatorThatSendsGarbage) {
   EXPECT_EQ(link.error().code(), ErrorCode::kUnavailable);
 }
 
-// A render node fails to connect, with kPeerGone, when its coordinator's
+// A render node fails to connect, with kPeerGone, when its coordinator node's
 // address closes the connection without a welcome. The render node fails as
 // soon as the connection closes.
-TEST(TcpTransportTest, RefusesACoordinatorThatCloses) {
+TEST(TcpTransportTest, RefusesACoordinatorNodeThatCloses) {
   const auto [listening, port] = ListenRaw();
   ASSERT_GE(listening.get(), 0);
   auto render_node = Dial(port);
-  RawSocket coordinator = AcceptRaw(listening);
-  ASSERT_GE(coordinator.get(), 0);
-  Drain(coordinator);
-  coordinator.Close();
+  RawSocket coordinator_node = AcceptRaw(listening);
+  ASSERT_GE(coordinator_node.get(), 0);
+  Drain(coordinator_node);
+  coordinator_node.Close();
 
   ASSERT_TRUE(IsReadyInTime(render_node));
   const auto link = render_node.get();
@@ -521,22 +523,22 @@ TEST(TcpTransportTest, RefusesACoordinatorThatCloses) {
       << link.error().message();
 }
 
-// A render node fails to connect, with kPeerGone, when its coordinator's
+// A render node fails to connect, with kPeerGone, when its coordinator node's
 // address resets the connection without a welcome. The system resets the
 // connection of a process that ends with the hello unread.
-TEST(TcpTransportTest, RefusesACoordinatorThatResets) {
+TEST(TcpTransportTest, RefusesACoordinatorNodeThatResets) {
   const auto [listening, port] = ListenRaw();
   ASSERT_GE(listening.get(), 0);
   auto render_node = Dial(port);
-  RawSocket coordinator = AcceptRaw(listening);
-  ASSERT_GE(coordinator.get(), 0);
-  Drain(coordinator);
+  RawSocket coordinator_node = AcceptRaw(listening);
+  ASSERT_GE(coordinator_node.get(), 0);
+  Drain(coordinator_node);
   // A close that lingers for no time resets the connection (socket(7)).
   const linger reset{.l_onoff = 1, .l_linger = 0};
-  ASSERT_EQ(setsockopt(coordinator.get(), SOL_SOCKET, SO_LINGER, &reset,
+  ASSERT_EQ(setsockopt(coordinator_node.get(), SOL_SOCKET, SO_LINGER, &reset,
                        sizeof(reset)),
             0);
-  coordinator.Close();
+  coordinator_node.Close();
 
   ASSERT_TRUE(IsReadyInTime(render_node));
   const auto link = render_node.get();
@@ -545,9 +547,9 @@ TEST(TcpTransportTest, RefusesACoordinatorThatResets) {
       << link.error().message();
 }
 
-// A render node fails to connect, with kPeerGone, once its coordinator stops
-// listening. The system refuses the connection.
-TEST(TcpTransportTest, RefusesACoordinatorThatNoLongerListens) {
+// A render node fails to connect, with kPeerGone, once its coordinator node
+// stops listening. The system refuses the connection.
+TEST(TcpTransportTest, RefusesACoordinatorNodeThatNoLongerListens) {
   auto [listening, port] = ListenRaw();
   ASSERT_GE(listening.get(), 0);
   listening.Close();
@@ -559,11 +561,11 @@ TEST(TcpTransportTest, RefusesACoordinatorThatNoLongerListens) {
       << link.error().message();
 }
 
-// A render node fails to connect, with kUnavailable, when its coordinator's
-// address takes the connection and stays silent. The render node fails once
-// its wait for the welcome passes. kUnavailable says that the coordinator may
-// still be there.
-TEST(TcpTransportTest, GivesUpOnACoordinatorThatNeverAnswers) {
+// A render node fails to connect, with kUnavailable, when its coordinator
+// node's address takes the connection and stays silent. The render node fails
+// once its wait for the welcome passes. kUnavailable says that the coordinator
+// node may still be there.
+TEST(TcpTransportTest, GivesUpOnACoordinatorNodeThatNeverAnswers) {
   const auto [listening, port] = ListenRaw();
   ASSERT_GE(listening.get(), 0);
 
@@ -611,7 +613,7 @@ TEST(TcpTransportTest, ProvesTheClusterToken) {
 }
 
 // Gives the Link of a render node joined to a listener on the loopback, and
-// the coordinator's Link of it. The Links are none when the join fails.
+// the coordinator node's Link of it. The Links are none when the join fails.
 std::pair<std::optional<Link>, std::optional<Link>> JoinedPair(
     TcpListener& listener) {
   auto render_node = Dial(listener.port());
@@ -627,18 +629,18 @@ std::pair<std::optional<Link>, std::optional<Link>> JoinedPair(
 }
 
 // The process sums the bytes of its connections both ways. The
-// coordinator's end of a connection counts what the render node sent as
+// coordinator node's end of a connection counts what the render node sent as
 // received, so a forked render node's traffic and a remote one's both
 // count.
 TEST(TcpTransportTest, TheProcessSumsTheBytesOfItsConnections) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
-  auto [render_node, coordinator] = JoinedPair(*listener);
-  ASSERT_TRUE(render_node.has_value() && coordinator.has_value());
+  auto [render_node, coordinator_node] = JoinedPair(*listener);
+  ASSERT_TRUE(render_node.has_value() && coordinator_node.has_value());
   const ProcessLinkFigures before = ReadProcessLinkFigures();
   const std::uint64_t sent_before = render_node->control->figures().sent_bytes;
 
-  ExpectCarried(*render_node->control, *coordinator->control,
+  ExpectCarried(*render_node->control, *coordinator_node->control,
                 MessageKind::kJoin);
 
   // A frame's header and its 5 bytes of payload, sent by one end and
@@ -657,8 +659,8 @@ TEST(TcpTransportTest, TheProcessSumsTheBytesOfItsConnections) {
 TEST(TcpTransportTest, AStalledSendCountsItsStallWhileItLasts) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
-  auto [render_node, coordinator] = JoinedPair(*listener);
-  ASSERT_TRUE(render_node.has_value() && coordinator.has_value());
+  auto [render_node, coordinator_node] = JoinedPair(*listener);
+  ASSERT_TRUE(render_node.has_value() && coordinator_node.has_value());
   const ProcessLinkFigures before = ReadProcessLinkFigures();
   Connection& sender = *render_node->control;
 

@@ -18,16 +18,16 @@
 //
 // A frame then renders each render product. A render product is an image
 // file that holds render vars, each one quantity per pixel (see
-// include/umbra/render/render_vars.h). The coordinator hands out the
+// include/umbra/render/render_vars.h). The coordinator node hands out the
 // products' sample passes. The films go back to it as partial films
-// (include/umbra/device/product_passes.h). The coordinator folds them,
+// (include/umbra/device/product_passes.h). The coordinator node folds them,
 // denoises and writes the files. So the session merges, denoises and writes
 // nothing.
 //
 // The frames render one after another. The session syncs the next frame on
 // the host while the devices render one. It holds the next frame from the
 // devices until the render node commits it. The render node commits it once
-// its coordinator announces it
+// its coordinator node announces it
 // (docs/adr/0036-frames-render-one-after-another.md).
 
 #pragma once
@@ -61,7 +61,7 @@ struct LoadOptions {
   std::string settings;
   // Where the products' sample passes come from, and where their partial
   // films go (include/umbra/device/product_passes.h). The render node owns
-  // the passes, and its coordinator hands them out. The passes outlive the
+  // the passes, and its coordinator node hands them out. The passes outlive the
   // session. The devices of a product hand their films over by swap and
   // zero, and the passes take those films as partial films.
   device::ProductPasses* passes;
@@ -260,7 +260,7 @@ class Session {
   // - A denoised var is a raw var whose sourceName is "denoised". A product
   //   with one renders its color, albedo and normal. Those it has no var of
   //   go into render buffers of their own. Its partial films carry them for
-  //   the coordinator to denoise from.
+  //   the coordinator node to denoise from.
   // - The samples per pixel are umbra:samplesPerPixel, an int from the
   //   product, else from the settings, else 64.
   //

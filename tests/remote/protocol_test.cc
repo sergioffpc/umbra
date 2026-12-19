@@ -68,7 +68,7 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
       .time_codes = {std::nullopt, 1001.0, 1001.5},
       .current_frame = 2,
   };
-  ASSERT_TRUE(Send(*pair.coordinator, sent).has_value());
+  ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
 
   const auto run = ReadRun(Next(*pair.render_node, MessageKind::kRun));
   ASSERT_TRUE(run.has_value()) << run.error().message();
@@ -102,7 +102,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
            })
           .has_value());
 
-  const auto join = ReadJoin(Next(*pair.coordinator, MessageKind::kJoin));
+  const auto join = ReadJoin(Next(*pair.coordinator_node, MessageKind::kJoin));
   ASSERT_TRUE(join.has_value()) << join.error().message();
   EXPECT_EQ(join->host, "render-02");
   ASSERT_EQ(join->devices.size(), 2U);
@@ -118,7 +118,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
 }
 
 // A partial film is granted for its product frame. The render node says
-// that the film of frame 4, product 2, is ready. The coordinator's grant
+// that the film of frame 4, product 2, is ready. The coordinator node's grant
 // names the same product frame.
 TEST(ProtocolTest, AFilmIsGrantedForItsProductFrame) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
@@ -126,12 +126,12 @@ TEST(ProtocolTest, AFilmIsGrantedForItsProductFrame) {
   ASSERT_TRUE(
       Send(*pair.render_node, FilmReady{.product = product}).has_value());
   const auto ready =
-      ReadFilmReady(Next(*pair.coordinator, MessageKind::kFilmReady));
+      ReadFilmReady(Next(*pair.coordinator_node, MessageKind::kFilmReady));
   ASSERT_TRUE(ready.has_value()) << ready.error().message();
   EXPECT_EQ(ready->product, product);
 
   ASSERT_TRUE(
-      Send(*pair.coordinator, FilmGrant{.product = product}).has_value());
+      Send(*pair.coordinator_node, FilmGrant{.product = product}).has_value());
   const auto grant =
       ReadFilmGrant(Next(*pair.render_node, MessageKind::kFilmSend));
   ASSERT_TRUE(grant.has_value()) << grant.error().message();
@@ -164,7 +164,7 @@ TEST(ProtocolTest, ACommitCarriesEachDevicesFitAndEachProductsView) {
   ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
 
   const auto committed =
-      ReadCommitted(Next(*pair.coordinator, MessageKind::kCommitted));
+      ReadCommitted(Next(*pair.coordinator_node, MessageKind::kCommitted));
   ASSERT_TRUE(committed.has_value()) << committed.error().message();
   EXPECT_EQ(committed->frame, 2U);
   ASSERT_EQ(committed->devices.size(), 2U);
@@ -185,7 +185,7 @@ TEST(ProtocolTest, AHeartbeatCarriesThePassesFinishedOfEachProductFrame) {
            NodeHeartbeat{.frame = 3, .finished = {12, 0, 5}, .devices = {}})
           .has_value());
   const auto beat =
-      ReadHeartbeat(Next(*pair.coordinator, MessageKind::kHeartbeat));
+      ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
   ASSERT_TRUE(beat.has_value()) << beat.error().message();
   EXPECT_EQ(beat->frame, 3U);
   EXPECT_EQ(beat->finished, (std::vector<std::uint32_t>{12, 0, 5}));
@@ -210,7 +210,7 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
            NodeHeartbeat{.frame = 1, .finished = {4}, .devices = {every, none}})
           .has_value());
   const auto beat =
-      ReadHeartbeat(Next(*pair.coordinator, MessageKind::kHeartbeat));
+      ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
   ASSERT_TRUE(beat.has_value()) << beat.error().message();
   ASSERT_EQ(beat->devices.size(), 2U);
   EXPECT_EQ(beat->devices.at(0).waited, every.waited);
@@ -241,7 +241,7 @@ TEST(ProtocolTest, AHeartbeatWithAShareOutOfRangeIsMalformed) {
            NodeHeartbeat{.frame = 1, .finished = {}, .devices = {figures}})
           .has_value());
   const auto beat =
-      ReadHeartbeat(Next(*pair.coordinator, MessageKind::kHeartbeat));
+      ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
 
   EXPECT_FALSE(beat.has_value());
 }
@@ -255,7 +255,8 @@ TEST(ProtocolTest, ALeaveCarriesItsReasonAndTheError) {
                              .message = "gpu0: an illegal memory access",
                              .figures = {}})
                   .has_value());
-  const auto left = ReadLeave(Next(*pair.coordinator, MessageKind::kLeave));
+  const auto left =
+      ReadLeave(Next(*pair.coordinator_node, MessageKind::kLeave));
   ASSERT_TRUE(left.has_value()) << left.error().message();
   EXPECT_EQ(left->reason, "it failed to render frame 2");
   EXPECT_EQ(left->message, "gpu0: an illegal memory access");
@@ -377,22 +378,23 @@ TEST(ProtocolTest, FiguresReadBackAsSent) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.render_node, SomeFigures()).has_value());
   const auto figures =
-      ReadFigures(Next(*pair.coordinator, MessageKind::kFigures));
+      ReadFigures(Next(*pair.coordinator_node, MessageKind::kFigures));
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ExpectSomeFigures(*figures);
 }
 
 // A clean leave carries the figures of the frame it leaves. A render node
-// that the coordinator asks to stop leaves with SomeFigures(), and they
+// that the coordinator node asks to stop leaves with SomeFigures(), and they
 // read back.
 TEST(ProtocolTest, ACleanLeaveCarriesItsFigures) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.render_node,
-                   NodeLeave{.reason = "the coordinator asked it to stop",
+                   NodeLeave{.reason = "the coordinator node asked it to stop",
                              .message = {},
                              .figures = SomeFigures()})
                   .has_value());
-  const auto left = ReadLeave(Next(*pair.coordinator, MessageKind::kLeave));
+  const auto left =
+      ReadLeave(Next(*pair.coordinator_node, MessageKind::kLeave));
   ASSERT_TRUE(left.has_value()) << left.error().message();
   ASSERT_TRUE(left->figures.has_value());
   ExpectSomeFigures(*left->figures);
@@ -404,7 +406,7 @@ TEST(ProtocolTest, FiguresCutShortAreRefused) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.render_node, SomeFigures()).has_value());
   const std::vector<std::byte> payload =
-      Next(*pair.coordinator, MessageKind::kFigures);
+      Next(*pair.coordinator_node, MessageKind::kFigures);
   EXPECT_FALSE(
       ReadFigures(std::span(payload).first(payload.size() - 1)).has_value());
 }
@@ -444,7 +446,7 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
                   .has_value());
 
   const auto head =
-      ReadFilmHead(Next(*pair.coordinator, MessageKind::kFilmHeader));
+      ReadFilmHead(Next(*pair.coordinator_node, MessageKind::kFilmHeader));
   ASSERT_TRUE(head.has_value()) << head.error().message();
   EXPECT_EQ(head->product, product);
   EXPECT_EQ(head->ranges, ranges);
@@ -452,7 +454,7 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   std::vector<float> arrived;
   while (arrived.size() < head->floats) {
     const std::vector<std::byte> payload =
-        Next(*pair.coordinator, MessageKind::kFilmChunk);
+        Next(*pair.coordinator_node, MessageKind::kFilmChunk);
     const auto chunk = ReadFilmChunk(payload);
     ASSERT_TRUE(chunk.has_value()) << chunk.error().message();
     EXPECT_EQ(chunk->product, product);
@@ -491,26 +493,27 @@ TEST(ProtocolTest, APixelLargerThanAChunkGoesAloneInOne) {
                        {{.first = 0, .end = 1}},
                        {.counts = counts, .vars = planes})
                   .has_value());
-  ASSERT_TRUE(ReadFilmHead(Next(*pair.coordinator, MessageKind::kFilmHeader))
-                  .has_value());
+  ASSERT_TRUE(
+      ReadFilmHead(Next(*pair.coordinator_node, MessageKind::kFilmHeader))
+          .has_value());
   // The counts go first, then each pixel in a chunk of its own.
   for (const std::size_t floats :
        {std::size_t{2}, std::size_t{kChannels}, std::size_t{kChannels}}) {
     const std::vector<std::byte> payload =
-        Next(*pair.coordinator, MessageKind::kFilmChunk);
+        Next(*pair.coordinator_node, MessageKind::kFilmChunk);
     const auto chunk = ReadFilmChunk(payload);
     ASSERT_TRUE(chunk.has_value());
     EXPECT_EQ(chunk->bytes.size(), floats * sizeof(float));
   }
 }
 
-// A block carries the film interval T that the coordinator sized it by.
+// A block carries the film interval T that the coordinator node sized it by.
 // The render node schedules its partial films by that T. A block with
 // T = 12.5 s reads back with its product frame, its passes and its T. A
 // block with a T of zero, below zero, infinite or NaN does not read.
 TEST(ProtocolTest, ABlockReadsBackWithItsFilmInterval) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
-  ASSERT_TRUE(Send(*pair.coordinator,
+  ASSERT_TRUE(Send(*pair.coordinator_node,
                    PassBlock{.product = {.frame = 3, .product = 1},
                              .passes = {.first = 4, .end = 6},
                              .film_interval = std::chrono::milliseconds(12500)})
@@ -525,7 +528,7 @@ TEST(ProtocolTest, ABlockReadsBackWithItsFilmInterval) {
   for (const double interval :
        {0.0, -1.0, std::numeric_limits<double>::infinity(),
         std::numeric_limits<double>::quiet_NaN()}) {
-    ASSERT_TRUE(Send(*pair.coordinator,
+    ASSERT_TRUE(Send(*pair.coordinator_node,
                      PassBlock{.product = {.frame = 0, .product = 0},
                                .passes = {.first = 0, .end = 1},
                                .film_interval =
@@ -542,11 +545,11 @@ TEST(ProtocolTest, ABlockReadsBackWithItsFilmInterval) {
 // whole. One byte more, or one byte less, does not read.
 TEST(ProtocolTest, RefusesAPayloadOfTheWrongLength) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
-  ASSERT_TRUE(
-      Send(*pair.coordinator, PassBlock{.product = {.frame = 0, .product = 0},
-                                        .passes = {.first = 4, .end = 6},
-                                        .film_interval = kFirstFilmInterval})
-          .has_value());
+  ASSERT_TRUE(Send(*pair.coordinator_node,
+                   PassBlock{.product = {.frame = 0, .product = 0},
+                             .passes = {.first = 4, .end = 6},
+                             .film_interval = kFirstFilmInterval})
+                  .has_value());
   std::vector<std::byte> payload = Next(*pair.render_node, MessageKind::kBlock);
   const auto block = ReadBlock(payload);
   ASSERT_TRUE(block.has_value()) << block.error().message();

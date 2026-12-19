@@ -7,15 +7,15 @@
 // holds no Hydra. It syncs, commits and renders each frame through this
 // stage.
 //
-// The session takes its products' passes from the coordinator, through the
+// The session takes its products' passes from the coordinator node, through the
 // service's ProductPasses. It holds each frame back from the devices until
 // the service commits the frame. So the host syncs a frame while the
 // devices render the one before. The session writes nothing: the
-// coordinator folds the films and writes the files.
+// coordinator node folds the films and writes the files.
 //
 // This file lives in the app, which wires the two modules for `umbra join`.
 // So neither module depends on the other. The render node's service, which
-// the coordinator's tests drive too, holds no Hydra. The render delegate
+// the coordinator node's tests drive too, holds no Hydra. The render delegate
 // knows nothing of the network.
 
 #pragma once

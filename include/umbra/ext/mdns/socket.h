@@ -131,7 +131,7 @@ class UMBRA_OWNER Socket {
     std::optional<std::string_view> interface_name);
 
 // Whether `address` belongs to this machine, on any interface, loopback
-// included. A coordinator found at such an address runs on this machine.
+// included. A coordinator node found at such an address runs on this machine.
 // Fails with kUnavailable when the system cannot list the interfaces.
 [[nodiscard]] std::expected<bool, core::Error> IsOwnAddress(
     Ipv4Address address);

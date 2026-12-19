@@ -32,7 +32,7 @@ target_link_libraries(umbra_delegate_tests PRIVATE OpenSubdiv::osdCPU
                       umbra_core_test_support)
 
 # The render end to end, through the public Session on a CPU device, the
-# products it commits against those the coordinator converts from what
+# products it commits against those the coordinator node converts from what
 # ext::usd reads without Hydra, and the frames in progress, which hold
 # OpenUSD's render passes: they link the delegate whole, with OpenUSD, and so
 # stand apart from the tests above, which build some of the delegate's

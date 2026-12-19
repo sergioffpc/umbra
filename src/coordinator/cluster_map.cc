@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator reads the cluster map from the frames' reports. The
+// How the coordinator node reads the cluster map from the frames' reports. The
 // map is described in include/umbra/coordinator/cluster_map.h.
 //
 // 1. Each render node's row gathers, frame after frame:

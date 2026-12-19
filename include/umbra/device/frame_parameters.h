@@ -80,8 +80,8 @@ struct FilmVar {
 // the render data stays committed. It is valid during Device::Render only.
 struct FrameParameters {
   // The frame's number in the run, from 0, in the order of the run's time
-  // codes. The coordinator numbers the frames. So the number is the same on
-  // every render node, and in a resumed run. The sampler draws the frame's
+  // codes. The coordinator node numbers the frames. So the number is the same
+  // on every render node, and in a resumed run. The sampler draws the frame's
   // samples by it, so two frames' noise differs (see
   // include/umbra/sampling/sampler.h).
   std::uint32_t number = 0;

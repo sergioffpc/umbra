@@ -1,55 +1,55 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The coordinator of a distributed render. The coordinator orchestrates the
-// render: it has no devices, runs no sync and holds no scene. It hands out
-// the sample passes of each product frame to the render nodes. It folds the
-// partial films they send back into one product film per product frame.
-// Then it denoises and writes the render products. The render nodes open the
-// stage themselves and render on their devices
+// The coordinator node of a distributed render. The coordinator node
+// orchestrates the render: it has no devices, runs no sync and holds no scene.
+// It hands out the sample passes of each product frame to the render nodes. It
+// folds the partial films they send back into one product film per product
+// frame. Then it denoises and writes the render products. The render nodes open
+// the stage themselves and render on their devices
 // (include/umbra/remote/render_node.h). The messages between the coordinator
-// and the render nodes are in include/umbra/remote/protocol.h.
+// node and the render nodes are in include/umbra/remote/protocol.h.
 //
-// Reading the stage. The coordinator reads every frame's render settings
+// Reading the stage. The coordinator node reads every frame's render settings
 // without Hydra, and computes the stage identity. It closes the stage before
 // it sends any render node the run. Its scene never sits beside a render
 // node's in memory.
 //
 // Joining. Any number of render nodes take part in a run. Each one may join
-// at any time, since the coordinator listens for render nodes throughout the
-// run. A render node joins in four steps:
+// at any time, since the coordinator node listens for render nodes throughout
+// the run. A render node joins in four steps:
 //
-// 1. The render node connects. The coordinator sends it the run (kRun), with
-//    the frame in progress.
+// 1. The render node connects. The coordinator node sends it the run (kRun),
+//    with the frame in progress.
 // 2. The render node opens the stage itself. This may take minutes, while
 //    the other render nodes render on.
 // 3. The render node joins (kJoin) with the identity of the stage it opened.
 //    The stage identity is the digest of each layer the stage used, and of
 //    its color configuration (include/umbra/render/stage_identity.h).
-// 4. The coordinator compares that identity with its own. It computed its
+// 4. The coordinator node compares that identity with its own. It computed its
 //    own as it read the stage, with payloads loaded, before closing it.
-//    a. When the two are the same, the coordinator accepts the render node
+//    a. When the two are the same, the coordinator node accepts the render node
 //       (kAccepted) and announces the current frame (kFrame). The render
 //       node syncs the frame straight from the load, commits it, and asks
 //       for passes, as every other render node does.
-//    b. Otherwise the coordinator refuses the render node (kRefused), and
+//    b. Otherwise the coordinator node refuses the render node (kRefused), and
 //       says what differs. It warns, naming the render node and the
 //       difference, and closes the connection. That render node would render
 //       another scene. A film of its passes, folded with the others', would
 //       be an image of neither scene.
 //
 // A render node that cannot open the stage leaves (kLeave), and says why.
-// The coordinator warns of it as of a refusal. The greetings refuse a render
-// node of another build before any of this
-// (include/umbra/cluster/transport.h). The coordinator's log lines name a
-// render node by the number its welcome gave it. They add its host once it
-// has joined: "render node 2 (render-02)".
+// The coordinator node warns of it as of a refusal. The greetings refuse a
+// render node of another build before any of this
+// (include/umbra/cluster/transport.h). The coordinator node's log lines name a
+// render node by the number its welcome gave it. They add its host once it has
+// joined: "render node 2 (render-02)".
 //
 // Handing out passes. Each product frame keeps a ledger of where each of
 // its passes is (include/umbra/coordinator/pass_ledger.h). A pass is not yet
 // handed out, held by a render node, returned, or folded. A render node asks
 // for passes while it holds fewer passes, not yet taken by a device, than it
-// has devices that fit the frame (kCommitted). The coordinator answers the
+// has devices that fit the frame (kCommitted). The coordinator node answers the
 // requests in the order they come, whichever render node asks. The answer is a
 // block of passes of the oldest product of the current frame that has passes to
 // hand out:
@@ -59,14 +59,14 @@
 //   product;
 // - at least one pass, and at most the passes left.
 //
-// The coordinator keeps no pass for any render node, slow or fast. A product
-// whose passes are all handed out holds up no request. The devices move on to
-// the next product while the last films of the first arrive.
+// The coordinator node keeps no pass for any render node, slow or fast. A
+// product whose passes are all handed out holds up no request. The devices move
+// on to the next product while the last films of the first arrive.
 //
 // When the frame has no pass left to hand out, the request waits. Two events
 // answer it: a render node holding passes is lost and its passes return, or
 // the next frame is announced. Once every pass of a product is folded, no
-// pass of it can return. The coordinator then sends every render node an
+// pass of it can return. The coordinator node then sends every render node an
 // empty block of that product. The empty block ends that product alone on
 // the render node. A render node that joins later receives the empty block
 // when it first asks. A device that waits for passes sends what it rendered
@@ -74,14 +74,14 @@
 // waits only for its last batches.
 //
 // The size of a block. A block keeps its render node busy for about one
-// film interval T. Each render node has its own T, which the coordinator
+// film interval T. Each render node has its own T, which the coordinator node
 // chooses from what the render node's films cost it. T is the shortest
 // interval that keeps every render node's films within a share of the
-// coordinator's time, from 1 s to 60 s
-// (include/umbra/coordinator/film_interval.h). The coordinator sends T with
-// each block.
+// coordinator node's time, from 1 s to 60 s
+// (include/umbra/coordinator/film_interval.h). The coordinator node sends T
+// with each block.
 //
-// The coordinator measures a rate r per render node and product, in passes
+// The coordinator node measures a rate r per render node and product, in passes
 // per second, from the partial films the render node sends about every T. The
 // rate is the passes of a film over the time since the render node's last
 // film of the product frame, or since its first block of it. A block holds
@@ -103,31 +103,31 @@
 // that one render node rendering every pass would give. A partial film holds
 // each pixel's count of samples. For each render var, it holds the running
 // mean of the passes of its pass ranges. A pass computes the same on any
-// device. So the coordinator folds the films into the product film as they
+// device. So the coordinator node folds the films into the product film as they
 // arrive, each pixel weighted by its counts. The result is the mean of every
 // pass rendered, up to the rounding of the merge.
 //
 // Each product holds one product film for the whole run. The product film
 // holds two buffers, reserved at the start for the product's largest frame.
 // The partial films fold into it chunk by chunk. A render node sends a film
-// only once the coordinator grants it, one film at a time per product
+// only once the coordinator node grants it, one film at a time per product
 // (include/umbra/coordinator/product_film.h). A product frame is done once
 // its product film holds every pass. A film that would fold a pass a second
 // time fails the run.
 //
 // The product's file records how the camera saw the frame, as worldToCamera
 // and worldToNDC. The first render node to commit the frame gives both
-// (kCommitted). The coordinator holds no scene, so it evaluates no camera.
+// (kCommitted). The coordinator node holds no scene, so it evaluates no camera.
 //
 // Frames one after another. Frame N+1 renders while frame N is written
 // (docs/adr/0036-frames-render-one-after-another.md):
 //
-// 1. Once every product of frame N is done, the coordinator announces frame
-//    N+1 (kFrame), with its products' paths.
+// 1. Once every product of frame N is done, the coordinator node announces
+//    frame N+1 (kFrame), with its products' paths.
 // 2. A thread of its own denoises and writes frame N from its films, while
 //    frame N+1 renders.
 // 3. Until that write ends, the current buffer of each product film holds the
-//    final film of frame N. The coordinator grants no film of N+1 of that
+//    final film of frame N. The coordinator node grants no film of N+1 of that
 //    product (kFilmSend), so the folds of N+1 wait.
 // 4. When the write ends, both buffers of the product film belong to N+1.
 //
@@ -137,7 +137,7 @@
 //   folds    N ──────────┐ N+1 ─────────────┐ N+2 …
 //   write                └ denoise, write N ┘ └ denoise, write N+1
 //
-// Display and progress. Both follow the render from the coordinator's side
+// Display and progress. Both follow the render from the coordinator node's side
 // alone, and ask nothing of a render node. The display shows the product
 // film of one product frame at a time. It shows the oldest product frame of
 // the frame that is not yet whole, in the products' order:
@@ -145,7 +145,7 @@
 // - The display of a product frame begins when the product frame's turn
 //   comes.
 // - It updates each time a film of the product frame folds. The coordinator
-//   reads the product film between two folds.
+//   node reads the product film between two folds.
 // - It ends once the product film holds every pass.
 //
 // Each product frame's "Rendering <file>" line counts the passes folded. It
@@ -156,16 +156,16 @@
 //
 // Figures. A render node sends its figures of a frame once the frame is over
 // for it (include/umbra/remote/render_node_figures.h). That happens as the
-// next frame is announced, or as the run ends. The coordinator keeps them.
+// next frame is announced, or as the run ends. The coordinator node keeps them.
 // It reports the frame once the frame's products are written and every
 // render node that rendered it has sent its figures or is gone. The report
 // is the frame's summary line at info, and its hints. The request's
 // `frame_ended` writes it as the frame's `stats.<frame>.json`
-// (include/umbra/coordinator/frame_report.h). After kEnd, the coordinator
+// (include/umbra/coordinator/frame_report.h). After kEnd, the coordinator node
 // waits for the last frame's figures, at most kSilence of its clock. Then it
 // closes the connections.
 //
-// Losses and leaving. The coordinator loses a render node in four cases:
+// Losses and leaving. The coordinator node loses a render node in four cases:
 //
 // - the render node's connection closes or fails;
 // - the render node is silent for kSilence (include/umbra/remote/liveness.h);
@@ -173,41 +173,41 @@
 // - a message of the render node does not decode, or a film of it does not
 //   fit its product.
 //
-// The coordinator warns of the last case. A malformed message thus costs its
-// sender, not the run. A thread of the coordinator's own sends every render
-// node a heartbeat each second, whatever the rest of the coordinator is
-// doing. The coordinator does not watch a render node's films. A render node
-// that is heard is alive. A device that fails makes its render node leave. A
-// render node that is slow to render is waited for, even when its first pass
-// takes longer than any bound.
+// The coordinator node warns of the last case. A malformed message thus costs
+// its sender, not the run. A thread of the coordinator node's own sends every
+// render node a heartbeat each second, whatever the rest of the coordinator
+// node is doing. The coordinator node does not watch a render node's films. A
+// render node that is heard is alive. A device that fails makes its render node
+// leave. A render node that is slow to render is waited for, even when its
+// first pass takes longer than any bound.
 //
-// When the coordinator loses a render node, it closes the connection. Every
-// pass the render node held returns, to be handed out again first. A film of
-// that render node that arrives is discarded, and the product film stays
+// When the coordinator node loses a render node, it closes the connection.
+// Every pass the render node held returns, to be handed out again first. A film
+// of that render node that arrives is discarded, and the product film stays
 // intact. The render node's finished, unsent passes leave the progress.
 //
 // A render node leaves (kLeave) when it is asked to stop, or when its device
 // fails. It sends its films first, so only the passes that no film holds
-// return. The run goes on, and the coordinator warns of a failure. When no
+// return. The run goes on, and the coordinator node warns of a failure. When no
 // render node is left, a run with a cluster waits for another to join. A run
-// without a cluster fails. The coordinator waits for the first render node
+// without a cluster fails. The coordinator node waits for the first render node
 // as long as it takes. A run without a cluster stops waiting once the render
 // node it counts on is gone (RunRequest::awaited).
 //
-// Checkpoints, suspend, cancel and resume. The coordinator writes its run's
-// checkpoint (include/umbra/render/checkpoint.h) from what it holds. That is
-// each product film's current buffer, with the passes folded into it, read
-// between two folds. The coordinator asks no render node for a copy, and
+// Checkpoints, suspend, cancel and resume. The coordinator node writes its
+// run's checkpoint (include/umbra/render/checkpoint.h) from what it holds. That
+// is each product film's current buffer, with the passes folded into it, read
+// between two folds. The coordinator node asks no render node for a copy, and
 // sends none a message for it. Frames render one after another, so the
-// checkpoint holds one frame, the current one. A periodic checkpoint that
-// falls due while the frame before is written waits for that write to end.
-// Every frame is thus either in its files or in the checkpoint.
+// checkpoint holds one frame, the current one. A periodic checkpoint that falls
+// due while the frame before is written waits for that write to end. Every
+// frame is thus either in its files or in the checkpoint.
 //
 // - Suspend. A suspend (RunControl) stops the handing out of blocks, and asks
 //   every render node to stop (kStop). Each render node sends its films and
 //   leaves (kLeave). Once every film is folded, or its render node lost, the
-//   coordinator writes the checkpoint. The run ends suspended, and says that
-//   the same command resumes it.
+//   coordinator node writes the checkpoint. The run ends suspended, and says
+//   that the same command resumes it.
 // - Cancel. A first interrupt only asks for a second, which confirms the
 //   cancel (include/umbra/coordinator/cancel_confirmation.h). The cancel ends
 //   the run (kEnd) at once, and deletes the checkpoint. A run that completes
@@ -257,9 +257,9 @@ namespace umbra::coordinator {
 // the write, and with it the films of the frame's products.
 using FrameWriting = std::function<void(std::uint32_t frame)>;
 
-// The hook called with the report of each frame, on the coordinator's
-// thread. The coordinator calls it once the frame is over and every product
-// of the frame is in its file, in the order of the frames. The frame's
+// The hook called with the report of each frame, on the coordinator node's
+// thread. The coordinator node calls it once the frame is over and every
+// product of the frame is in its file, in the order of the frames. The frame's
 // `stats.<frame>.json` is written from the report. A frame that cannot be
 // written gets no call.
 using FrameEnded = std::function<void(const FrameReport& report)>;
@@ -275,7 +275,7 @@ enum class Awaited : std::uint8_t {
 };
 
 // The question a run without a cluster asks while no render node is in the
-// run or joining it. The coordinator asks it on its own thread, once a
+// run or joining it. The coordinator node asks it on its own thread, once a
 // round. A run whose answer is kGone fails, and says so. It does not wait
 // for a render node that will never come.
 using RenderNodeAwaited = std::function<Awaited()>;
@@ -309,11 +309,11 @@ struct RunCheckpoints {
   // The checkpoint's file: `checkpoint` in the run directory.
   std::string path;
   // How often the run writes a checkpoint while it renders, by the
-  // coordinator's clock. umbra always uses kCheckpointInterval. The tests
+  // coordinator node's clock. umbra always uses kCheckpointInterval. The tests
   // shorten it.
   std::chrono::duration<double> interval = kCheckpointInterval;
   // umbra's version and the commit it was built from, which the checkpoint
-  // records of its run. The coordinator supplies the rest of the run's
+  // records of its run. The coordinator node supplies the rest of the run's
   // identity.
   std::string version;
   std::string commit;
@@ -363,7 +363,7 @@ struct RunRequest {
   RenderNodeAwaited awaited = nullptr;
 };
 
-// What the coordinator folded of one product frame.
+// What the coordinator node folded of one product frame.
 struct ProductFrameFigures {
   // The product's file.
   std::string file;
@@ -380,7 +380,7 @@ struct ProductFrameFigures {
   std::uint64_t films = 0;
 };
 
-// What the coordinator keeps over the run of a render node that took part
+// What the coordinator node keeps over the run of a render node that took part
 // in it. Each frame's report holds the render node's figures of that frame.
 struct RenderNodeRun {
   // The render node's number in the run, from 1. The log names the render
@@ -421,7 +421,7 @@ struct RunFigures {
   // The report of every frame, in frame order.
   std::vector<FrameReport> frames;
   // The render nodes refused or unable to open the stage, in the order the
-  // coordinator turned them away.
+  // coordinator node turned them away.
   std::vector<TurnedAway> turned_away;
   // The bytes reserved for the product film of each product, by product
   // index. Each is twice the film of the product's largest frame.

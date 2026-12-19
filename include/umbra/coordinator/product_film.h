@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The product film: the film the coordinator holds of one render product,
+// The product film: the film the coordinator node holds of one render product,
 // and how the render nodes' partial films fold into it. This file owns the
 // double-buffered fold.
 //
@@ -38,15 +38,16 @@
 // everywhere, and the two buffers swap. Until then the current buffer stays
 // untouched. Say a render node's connection drops halfway through a film:
 //
-// 1. The coordinator discards the film, with the second buffer.
+// 1. The coordinator node discards the film, with the second buffer.
 // 2. The current buffer still holds every folded pass.
 // 3. The interrupted film's passes go back to render again.
 //
 // So no pass is counted twice, and none is lost.
 //
-// The coordinator reserves both buffers once, at the start of the run. Each is
-// sized for the product's largest frame. So the run's memory need is known
-// before any render node renders, and a run that cannot have it is refused.
+// The coordinator node reserves both buffers once, at the start of the run.
+// Each is sized for the product's largest frame. So the run's memory need is
+// known before any render node renders, and a run that cannot have it is
+// refused.
 //
 //   current ──┐
 //             ├─ UpdateMean ──► second      chunk after chunk
@@ -54,7 +55,7 @@
 //   last chunk: current ⇄ second
 //
 // Grants. A render node sends a film of the product only when the
-// coordinator grants it: kFilmReady, then kFilmSend
+// coordinator node grants it: kFilmReady, then kFilmSend
 // (include/umbra/remote/protocol.h). Only one film of a product arrives at
 // a time. The other render nodes wait, in the order they asked. Each keeps
 // its passes in the film it will send. So no film waits whole in
@@ -158,7 +159,7 @@ class ProductFilm {
       std::uint32_t sender, std::span<const std::byte> bytes);
 
   // Records that the connection of `sender` dropped. The render node no
-  // longer waits, and its grant is released. The coordinator discards the
+  // longer waits, and its grant is released. The coordinator node discards the
   // film arriving from it, if any, with the second buffer. Returns the passes
   // of that film, which the current buffer does not hold. Returns none when no
   // film was arriving.

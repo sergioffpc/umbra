@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests how a coordinator (include/umbra/coordinator/coordinator.h) writes
-// checkpoints, and suspends, cancels and resumes its run. The test plays
+// Tests how a coordinator node (include/umbra/coordinator/coordinator_node.h)
+// writes checkpoints, and suspends, cancels and resumes its run. The test plays
 // render nodes by hand over an InMemoryNetwork, with a clock that the test
 // steps (tests/coordinator/fake_render_node.h).
 //
-// The checkpoint holds what the coordinator folded, read from its own
+// The checkpoint holds what the coordinator node folded, read from its own
 // product film. The tests check these properties:
 //
-// 1. The coordinator writes a periodic checkpoint without a message to any
+// 1. The coordinator node writes a periodic checkpoint without a message to any
 //    render node.
-// 2. A suspend asks each render node to stop. The coordinator folds the
+// 2. A suspend asks each render node to stop. The coordinator node folds the
 //    partial films that the render nodes send as they leave. Then it writes
 //    the checkpoint and ends the run.
 // 3. A cancel ends the run at once and deletes the checkpoint.
@@ -20,7 +20,7 @@
 // 5. A run resumed from a checkpoint hands out only the passes the
 //    checkpoint lacks. So every pass folds once, whichever render nodes
 //    join the run.
-// 6. The coordinator refuses, and keeps, a checkpoint it cannot resume.
+// 6. The coordinator node refuses, and keeps, a checkpoint it cannot resume.
 
 #include <gtest/gtest.h>
 
@@ -35,7 +35,7 @@
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/cluster/message.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/core/error.h"
 #include "umbra/device/pass_ranges.h"
@@ -48,7 +48,7 @@ namespace {
 
 using ::umbra::cluster::MessageKind;
 using ::umbra::coordinator::scripted::Configure;
-using ::umbra::coordinator::scripted::CoordinatorRun;
+using ::umbra::coordinator::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::scripted::FakeRenderNode;
 using ::umbra::coordinator::scripted::kPatience;
 using ::umbra::coordinator::scripted::Passes;
@@ -115,14 +115,14 @@ TEST_F(CheckpointsTest,
   ASSERT_TRUE(stage.has_value());
   const std::filesystem::path directory = (*stage)->directory();
   const std::filesystem::path checkpoint = directory / "checkpoint";
-  CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
-                     WithCheckpoints(directory, std::chrono::seconds(2)));
+  CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kNo,
+                         WithCheckpoints(directory, std::chrono::seconds(2)));
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
   EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
   node.SendFilm(0, 0, 1);
-  // The coordinator answers once the partial film before has folded. It
+  // The coordinator node answers once the partial film before has folded. It
   // reads a render node's messages in order.
   const Passes held = node.Ask(0);
 
@@ -132,7 +132,7 @@ TEST_F(CheckpointsTest,
   EXPECT_TRUE(node.StaysQuiet());
   EXPECT_EQ(PassesIn(checkpoint), PassRanges({{.first = 0, .end = 1}}));
 
-  // The run completes, and the coordinator deletes its checkpoint.
+  // The run completes, and the coordinator node deletes its checkpoint.
   node.SendFilm(0, held.first, held.second);
   std::uint32_t folded = held.second;
   while (folded < 8) {
@@ -157,10 +157,10 @@ TEST_F(CheckpointsTest,
 
 // A run writes its checkpoint every kCheckpointInterval, unless its
 // request says otherwise. kCheckpointInterval is 15 minutes of the
-// coordinator's clock.
+// coordinator node's clock.
 //
 // The render node leaves once its partial film folds. So the clock can move
-// on by minutes without the coordinator finding the render node silent.
+// on by minutes without the coordinator node finding the render node silent.
 // The run belongs to a cluster, so it waits for another render node. It
 // keeps writing its checkpoints meanwhile.
 TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
@@ -170,15 +170,15 @@ TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
   const std::filesystem::path directory = (*stage)->directory();
   const std::filesystem::path checkpoint = directory / "checkpoint";
   render::RunControl control;
-  CoordinatorRun run(*std::move(stage), 1, Cluster::kYes,
-                     [&](RunRequest& request) {
-                       request.checkpoints = RunCheckpoints{
-                           .path = checkpoint.string(),
-                           .version = "test",
-                           .commit = "test",
-                       };
-                       request.control = &control;
-                     });
+  CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kYes,
+                         [&](RunRequest& request) {
+                           request.checkpoints = RunCheckpoints{
+                               .path = checkpoint.string(),
+                               .version = "test",
+                               .commit = "test",
+                           };
+                           request.control = &control;
+                         });
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
@@ -187,12 +187,12 @@ TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
   node.Leave("the test is done with it");
   EXPECT_EQ(node.Next().kind, MessageKind::kNone);
 
-  // A second short of the interval, the coordinator writes no checkpoint,
+  // A second short of the interval, the coordinator node writes no checkpoint,
   // however many rounds it makes.
   run.clock().Advance(kCheckpointInterval - std::chrono::seconds(1));
   std::this_thread::sleep_for(std::chrono::milliseconds(200));
   EXPECT_FALSE(std::filesystem::exists(checkpoint));
-  // At the interval, the coordinator writes one.
+  // At the interval, the coordinator node writes one.
   run.clock().Advance(std::chrono::seconds(1));
   ASSERT_TRUE(AwaitFile(checkpoint));
 
@@ -219,9 +219,9 @@ TEST_F(CheckpointsTest,
   ASSERT_TRUE(stage.has_value());
   const std::filesystem::path directory = (*stage)->directory();
   render::RunControl control;
-  CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
-                     WithCheckpoints(directory, std::chrono::hours(1),
-                                     RunStart::kNew, &control));
+  CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kNo,
+                         WithCheckpoints(directory, std::chrono::hours(1),
+                                         RunStart::kNew, &control));
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
@@ -235,7 +235,7 @@ TEST_F(CheckpointsTest,
   node.AskOnly(0);
   EXPECT_TRUE(node.StaysQuiet());
   node.SendFilm(0, 1, 2);
-  node.Leave("the coordinator asked it to stop");
+  node.Leave("the coordinator node asked it to stop");
   EXPECT_EQ(node.Next().kind, MessageKind::kNone);
 
   const auto figures = run.Result();
@@ -255,9 +255,9 @@ TEST_F(CheckpointsTest, ACancelEndsTheRunAndDeletesTheCheckpoint) {
   const std::filesystem::path directory = (*stage)->directory();
   std::ofstream(directory / "checkpoint") << "an earlier checkpoint";
   render::RunControl control;
-  CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
-                     WithCheckpoints(directory, std::chrono::hours(1),
-                                     RunStart::kNew, &control));
+  CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kNo,
+                         WithCheckpoints(directory, std::chrono::hours(1),
+                                         RunStart::kNew, &control));
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
@@ -282,8 +282,8 @@ TEST_F(CheckpointsTest,
   const std::shared_ptr<StageRender> stage = *std::move(opened);
   const std::filesystem::path directory = stage->directory();
   {
-    CoordinatorRun run(stage, 1, Cluster::kNo,
-                       WithCheckpoints(directory, std::chrono::hours(1)));
+    CoordinatorNodeRun run(stage, 1, Cluster::kNo,
+                           WithCheckpoints(directory, std::chrono::hours(1)));
     FakeRenderNode node(run, 1);
     ASSERT_TRUE(node.Join().has_value());
     EXPECT_EQ(node.AwaitFrame(), 0U);
@@ -302,7 +302,7 @@ TEST_F(CheckpointsTest,
 
   // Two render nodes resume the run this time. The run hands out only the
   // passes the checkpoint lacks, and folds every pass once.
-  CoordinatorRun resumed(
+  CoordinatorNodeRun resumed(
       stage, 1, Cluster::kNo,
       WithCheckpoints(directory, std::chrono::hours(1), RunStart::kResume));
   FakeRenderNode first(resumed, 1, 0, "render-01");
@@ -367,7 +367,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
               .files = {},
           })
           .has_value());
-  CoordinatorRun run(
+  CoordinatorNodeRun run(
       *std::move(opened), 1, Cluster::kNo,
       WithCheckpoints(directory, std::chrono::hours(1), RunStart::kResume));
   const auto figures = run.Result();
@@ -392,8 +392,8 @@ TEST_F(CheckpointsTest, RefusesToResumeFilmsOfRgb) {
   const std::filesystem::path directory = stage->directory();
   const std::string checkpoint = (directory / "checkpoint").string();
   {
-    CoordinatorRun run(stage, 1, Cluster::kNo,
-                       WithCheckpoints(directory, std::chrono::hours(1)));
+    CoordinatorNodeRun run(stage, 1, Cluster::kNo,
+                           WithCheckpoints(directory, std::chrono::hours(1)));
     FakeRenderNode node(run, 1);
     ASSERT_TRUE(node.Join().has_value());
     EXPECT_EQ(node.AwaitFrame(), 0U);
@@ -412,7 +412,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFilmsOfRgb) {
       resume::WriteCheckpoint(checkpoint, stored->identity, stored->frame)
           .has_value());
 
-  CoordinatorRun resumed(
+  CoordinatorNodeRun resumed(
       stage, 1, Cluster::kNo,
       WithCheckpoints(directory, std::chrono::hours(1), RunStart::kResume));
   const auto figures = resumed.Result();
@@ -430,7 +430,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromACorruptCheckpoint) {
   ASSERT_TRUE(opened.has_value());
   const std::filesystem::path directory = (*opened)->directory();
   std::ofstream(directory / "checkpoint") << "not an OpenEXR file";
-  CoordinatorRun run(
+  CoordinatorNodeRun run(
       *std::move(opened), 1, Cluster::kNo,
       WithCheckpoints(directory, std::chrono::hours(1), RunStart::kResume));
   const auto figures = run.Result();

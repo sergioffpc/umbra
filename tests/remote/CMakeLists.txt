@@ -2,7 +2,7 @@
 # Copyright The Umbra Authors
 #
 # The tests of the outbox call it through the module's private header,
-# src/remote/outbox.h. The render nodes and coordinators the tests run talk
+# src/remote/outbox.h. The render nodes and coordinator nodes the tests run talk
 # over cluster's transport in memory.
 
 # A film sent whole, send_film.h, which the tests of remote and coordinator

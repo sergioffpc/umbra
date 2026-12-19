@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator chooses each render node's film interval T. This file
-// owns the rule
+// How the coordinator node chooses each render node's film interval T. This
+// file owns the rule
 // (docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md).
 //
 // What T does. A render node sends a partial film of each product frame it
 // renders about once every T (include/umbra/remote/render_node.h). The
-// coordinator sizes the render node's blocks to keep it busy for about T
-// (include/umbra/coordinator/coordinator.h). A short T keeps the display,
+// coordinator node sizes the render node's blocks to keep it busy for about T
+// (include/umbra/coordinator/coordinator_node.h). A short T keeps the display,
 // the checkpoint and the end of a frame close behind the render.
 //
-// But each film costs the coordinator time. One coordinator thread receives
-// every render node's messages, the films' chunks among them. That thread
-// also folds each chunk into the product film, one film at a time per
+// But each film costs the coordinator node time. One coordinator node thread
+// receives every render node's messages, the films' chunks among them. That
+// thread also folds each chunk into the product film, one film at a time per
 // product (include/umbra/coordinator/product_film.h). Meanwhile, the other
 // render nodes' requests and films wait. So T is the shortest interval that
-// keeps the films within a fixed share of the coordinator's time.
+// keeps the films within a fixed share of the coordinator node's time.
 //
-// Film cost. A film's cost c is the film's time on the coordinator, by the
-// coordinator's clock. It runs from the film's grant (kFilmSend) until the
+// Film cost. A film's cost c is the film's time on the coordinator node, by the
+// coordinator node's clock. It runs from the film's grant (kFilmSend) until the
 // film is folded whole. It covers receiving the film,
 // over the network or the loopback, and folding it. It leaves out the time a
 // film waits for its grant behind another film of its product. The
-// coordinator serves other render nodes during that wait.
+// coordinator node serves other render nodes during that wait.
 //
 // An exponential moving average smooths each render node's cost on each
 // product. Then one film slowed by a burst of traffic moves T little:
@@ -37,7 +37,7 @@
 //   C = Σ ĉ
 //
 // The rule. N render nodes, each sending films of cost C every T, take
-// N·C/T of the coordinator's time. That share must stay within the budget
+// N·C/T of the coordinator node's time. That share must stay within the budget
 // f = kFilmBudget. The shortest T within budget is
 //
 //   N·C / T ≤ f   ⇒   T = N·C / f
@@ -64,14 +64,14 @@
 //
 // When T changes. A render node starts at kShortestFilmInterval, the T of
 // its first block (remote::kFirstFilmInterval). It has sent no film to
-// measure yet. Its first folded film sets its T. The coordinator chooses T
+// measure yet. Its first folded film sets its T. The coordinator node chooses T
 // again in two cases:
 //
 // - a later film changes the render node's cost;
 // - a render node joins or leaves the run, which changes N for every render
 //   node.
 //
-// Each block carries the T the coordinator sized it with. The render node
+// Each block carries the T the coordinator node sized it with. The render node
 // schedules its films by the T of the last block it received
 // (include/umbra/remote/protocol.h).
 
@@ -90,8 +90,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator {
 
-// f: the share of the coordinator's time that the films of all render nodes
-// may take, from 0 to 1.
+// f: the share of the coordinator node's time that the films of all render
+// nodes may take, from 0 to 1.
 inline constexpr double kFilmBudget = 0.1;
 
 // The shortest T, 1 s. Every render node starts at this T.
@@ -119,7 +119,7 @@ struct FilmInterval {
   std::size_t render_nodes = 0;
 
   // Whether the longest T prevails over the budget. Then the films take
-  // more than f of the coordinator's time.
+  // more than f of the coordinator node's time.
   [[nodiscard]] bool IsHeld() const { return wanted > kLongestFilmInterval; }
 
   friend bool operator==(const FilmInterval&, const FilmInterval&) = default;

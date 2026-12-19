@@ -66,7 +66,7 @@ enum class Payloads : std::uint8_t {
 // identity digests them (include/umbra/render/stage_identity.h). Each layer
 // gives its file, or its text when no regular file holds it. So the same
 // stage gives the same identity to a render node's render delegate and to
-// its coordinator. The clip layers and manifests of every clip set are
+// its coordinator node. The clip layers and manifests of every clip set are
 // listed, each once, whether or not a clipped value is resolved. A stage
 // without clips lists the layers that OpenUSD reports as used.
 [[nodiscard]] std::vector<UsedLayer> UsedLayersOf(

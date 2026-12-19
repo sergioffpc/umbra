@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a message crosses a connection between a coordinator and a render
+// How a message crosses a connection between a coordinator node and a render
 // node. Each message crosses as a frame: a header, then the payload. The
 // header holds the payload's length and the message's kind
 // (docs/adr/0022-remote-devices-are-reached-over-tcp.md).

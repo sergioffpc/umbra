@@ -6,9 +6,9 @@
 // [--root=<dir>] [--cluster=<name> [--interface=<name>] [--port=<port>]
 // [--cluster-token-file=<path>]] [--dry-run] <scene>` renders each frame of
 // the scene (apps/umbra/frames.h) into its run directory
-// (include/umbra/resume/run_directory.h). It is the coordinator of a
-// distributed render (include/umbra/coordinator/coordinator.h), on one
-// machine and on a cluster alike. The coordinator:
+// (include/umbra/resume/run_directory.h). It is the coordinator node of a
+// distributed render (include/umbra/coordinator/coordinator_node.h), on one
+// machine and on a cluster alike. The coordinator node:
 // - reads the render settings without Hydra;
 // - hands out the sample passes of each product frame to its render nodes;
 // - folds the partial films they send back;
@@ -19,41 +19,41 @@
 // - writes each frame's figures to a JSON file of its own in the run
 //   directory (apps/umbra/stats_report.h).
 //
-// With --display, the coordinator also shows the frames in tev as they
+// With --display, the coordinator node also shows the frames in tev as they
 // render (apps/umbra/tev.h).
 //
 // The render nodes render. `umbra render` forks a render node of its own,
 // on the devices that --devices names (apps/umbra/devices.h), all by
 // default. That render node opens the stage itself. It syncs and commits
 // each frame through Hydra on its devices, and renders the passes it is
-// handed (apps/umbra/commands/join.h). The coordinator and its render node
+// handed (apps/umbra/commands/join.h). The coordinator node and its render node
 // are two processes that share no memory. They talk over TCP on the
 // loopback, as a render node on another machine talks over the network
 // (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
-// --devices=none forks no render node. The coordinator then renders only
+// --devices=none forks no render node. The coordinator node then renders only
 // with the render nodes that join it, which needs --cluster.
 //
-// With --cluster=<name>, umbra render is the coordinator of that cluster.
+// With --cluster=<name>, umbra render is the coordinator node of that cluster.
 // While it renders, it claims and announces the cluster's name by mDNS
 // (include/umbra/discovery/announcer.h). It refuses to start when another
 // machine holds the name, and it withdraws the name when the run ends. The
-// render nodes of the cluster (`umbra join`) find the coordinator, and
-// join at any time. The coordinator accepts a render node only when the
-// stage the render node opened has the coordinator's stage identity.
+// render nodes of the cluster (`umbra join`) find the coordinator node, and
+// join at any time. The coordinator node accepts a render node only when the
+// stage the render node opened has the coordinator node's stage identity.
 //
 // --interface=<name> limits the announcement and the listening socket to
-// one network interface. --port=<port> names the port the coordinator
-// listens on, and the system chooses one otherwise. The coordinator always
-// listens on the loopback too. The coordinator chooses how often each
+// one network interface. --port=<port> names the port the coordinator node
+// listens on, and the system chooses one otherwise. The coordinator node always
+// listens on the loopback too. The coordinator node chooses how often each
 // render node sends a partial film
 // (include/umbra/coordinator/film_interval.h).
 //
 // A cluster token comes from --cluster-token-file or UMBRA_CLUSTER_TOKEN
-// (include/umbra/cluster/token.h). With one, the coordinator accepts only
+// (include/umbra/cluster/token.h). With one, the coordinator node accepts only
 // the render nodes that prove they hold the same cluster token. The
-// coordinator proves it holds the cluster token to each of them. Its own
+// coordinator node proves it holds the cluster token to each of them. Its own
 // render node holds the cluster token too. With --cluster and no cluster
-// token, the coordinator warns that any machine that reaches it can join.
+// token, the coordinator node warns that any machine that reaches it can join.
 //
 // The run directory's contents decide what the run does
 // (include/umbra/resume/run_directory.h):
@@ -62,11 +62,11 @@
 // - any other run directory is refused, with an error that says to remove
 //   it.
 //
-// While it renders, the coordinator writes a checkpoint of the frame in
+// While it renders, the coordinator node writes a checkpoint of the frame in
 // progress in the run directory every 15 minutes. It deletes the
 // checkpoint once every frame is written. The signals act as follows
 // (include/umbra/coordinator/cancel_confirmation.h):
-// - SIGTERM and SIGTSTP (Ctrl-Z) suspend the render. The coordinator hands
+// - SIGTERM and SIGTSTP (Ctrl-Z) suspend the render. The coordinator node hands
 //   out no more passes, and asks every render node to leave with its
 //   partial films sent. Then it writes the checkpoint, and says that the
 //   same command resumes the run. umbra exits with 75.
@@ -82,10 +82,10 @@
 // - SIGQUIT (Ctrl-\) alone ends umbra at once
 //   (apps/umbra/thread_stacks.h).
 //
-// The render node of the fork ignores these signals, and the coordinator
+// The render node of the fork ignores these signals, and the coordinator node
 // alone acts on them (include/umbra/render/checkpoint.h).
 //
-// When the run directory holds a checkpoint, the coordinator first checks
+// When the run directory holds a checkpoint, the coordinator node first checks
 // that the checkpoint is of this same run (include/umbra/resume/resume.h).
 // If it is not, or cannot be read, umbra refuses to render and keeps the
 // checkpoint. It says to remove the run directory. If the checkpoint is of
@@ -120,9 +120,9 @@
 // 1. Check the options before anything slow, so that a usage error costs
 //    nothing. --devices=none without --cluster is one such error
 //    (apps/umbra/commands/render_request.cc).
-// 2. Open the listening sockets. Without --cluster, the coordinator listens
-//    on the loopback alone. With --cluster, it listens on the loopback and
-//    on --interface's address, or on every address. It also opens the mDNS
+// 2. Open the listening sockets. Without --cluster, the coordinator node
+//    listens on the loopback alone. With --cluster, it listens on the loopback
+//    and on --interface's address, or on every address. It also opens the mDNS
 //    sockets of its announcement.
 // 3. Fork, unless --devices=none, before anything starts a thread. The
 //    child closes the sockets, ignores the terminal's signals and runs the
@@ -136,19 +136,19 @@
 //       without a frame token is refused.
 //    b. The plan holds the run directory, classified as empty or
 //       resumable. A run directory with files and no checkpoint is refused.
-//    c. With --cluster, the coordinator claims the cluster's name. So a
+//    c. With --cluster, the coordinator node claims the cluster's name. So a
 //       name that another machine holds stops the render before anything
 //       slow.
 // 5. Create the run directory, if it is missing, and the report in it.
 //    From then on, SIGTERM and SIGTSTP ask the run to suspend. SIGINT asks
 //    it to cancel, and a second SIGINT confirms.
-// 6. Coordinate the run, frame after frame. The coordinator writes each
+// 6. Coordinate the run, frame after frame. The coordinator node writes each
 //    frame's stats file as it makes the frame's report. It logs each
 //    frame's summary line, and the cluster map at the end
 //    (docs/adr/0023-phases-are-timed-and-reported.md). A run that completes
 //    deletes its checkpoint. A run that suspends writes its checkpoint. A
 //    cancelled run deletes its checkpoint. As the render returns, with
-//    success or not, the coordinator withdraws the cluster's announcement
+//    success or not, the coordinator node withdraws the cluster's announcement
 //    and reaps the render node of the fork.
 
 #pragma once
@@ -165,9 +165,9 @@ namespace umbra::commands {
 
 // The --cluster of `render`, which names the cluster to coordinate.
 // `join` has its own --cluster, which names the cluster to join.
-inline constexpr cli::OptionSpec kClusterOption =
-    cli::ValueOption('\0', "cluster", "name", {},
-                     "the cluster to be the coordinator of, announced by mDNS");
+inline constexpr cli::OptionSpec kClusterOption = cli::ValueOption(
+    '\0', "cluster", "name", {},
+    "the cluster to be the coordinator node of, announced by mDNS");
 
 // --port, which `render` alone takes. Render nodes find the port by mDNS.
 inline constexpr cli::OptionSpec kPortOption = cli::ValueOption(
