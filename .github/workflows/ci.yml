@@ -128,27 +128,6 @@ jobs:
       - name: Versions manifest and licenses
         run: python3 -m forge deps --third-party
 
-  # Every C++ file in src/, include/, apps/umbra/, tests/ and benchmarks/ opens
-  # with a description block after its SPDX header (CONTRIBUTING.md,
-  # Documentation). Only the block's presence is checked; review judges what
-  # it says. Runs directly on the runner: it needs only Python 3 and git.
-  # It runs in every profile but idle.
-  descriptions:
-    needs: changes
-    if: needs.changes.outputs.profile != 'idle'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: File descriptions
-        run: python3 -m forge lint --only descriptions
-
   # In the release profile: the version in the branch name must equal the
   # CMake project version and git-cliff's bumped version, and CHANGELOG.md
   # must have a dated section for it; every release tag must be signed. The
@@ -215,15 +194,16 @@ jobs:
       # The run's profile: how much of the workflow the run pays for. This
       # expression alone decides it. Each job that depends on the profile
       # reads needs.changes.outputs.profile, and tests no event for it.
-      # - pull-request: conventions, build-debug and lint run, the last two
-      #   on amd64 only, and penumbra. No sanitizer job runs.
+      # - pull-request: conventions, build-debug, the lint jobs and
+      #   penumbra run, each when the changed components need it, on amd64
+      #   only. No sanitizer job runs.
       # - push: build-debug runs, on both architectures. Neither
-      #   conventions, lint nor penumbra runs.
+      #   conventions, the lint jobs nor penumbra runs.
       # - nightly: every check runs but release. The profile adds
       #   build-release, the sanitizer jobs, coverage, bench, release-image,
-      #   repeatable, fuzz and vulnerabilities. The build, sanitizer, lint
-      #   and release-image jobs run on both architectures, and lint reads
-      #   every file.
+      #   repeatable, fuzz and vulnerabilities. The build, sanitizer,
+      #   lint-cpp and release-image jobs run on both architectures, and the
+      #   lint jobs read every file.
       # - release: every check runs, the nightly profile's and release.
       # - idle: no job runs.
       # The expression is a list of cases, one a line. The first case that
@@ -311,7 +291,7 @@ jobs:
         id: pin
         run: python3 -m forge image --resolve
 
-  # The pull request profile runs build-debug and lint on amd64 only. The
+  # The pull request profile runs build-debug and lint-cpp on amd64 only. The
   # other profiles run build-debug on arm64 too. The changes job decides
   # the profile.
   build-debug:
@@ -1086,8 +1066,8 @@ jobs:
         run: python3 -m forge ci --prune-caches
 
   # The one check the rulesets of develop and main require for the build
-  # jobs, whichever architectures the profile runs. It needs lint's and
-  # penumbra's too, and the jobs that only the nightly and release profiles
+  # jobs, whichever architectures the profile runs. It needs the lint jobs
+  # and penumbra too, and the jobs that only the nightly and release profiles
   # run, the sanitizer jobs among them. A matrix job that its if skips is
   # reported under its unexpanded name, never as build-debug (amd64), so the
   # rulesets cannot name those jobs: a pull request that changes no C++ would
@@ -1105,7 +1085,10 @@ jobs:
       - sanitize-address
       - sanitize-thread
       - sanitize-realtime
-      - lint
+      - lint-cpp
+      - lint-python
+      - lint-workflows
+      - lint-docs
       - penumbra
       - coverage
       - bench
@@ -1143,7 +1126,6 @@ jobs:
       - changes
       - conventions
       - third-party
-      - descriptions
       - caches
       - gate
     if: >-
@@ -1168,24 +1150,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m forge ci --nightly-report
 
-  # The shared validators (SPDX, NOLINT, SAFETY, assume-nonnull, namespaces),
-  # the formatting, then clang-tidy, the clang-query rules, pylint, actionlint
-  # and the checks of the Python embedded in the workflows. On a pull request,
-  # the static analysis covers only the files it changes and what they affect:
-  # the checkout is the merge of the pull request into its base, whose first
-  # parent is the base (see checks/lint.py). The nightly and release
-  # profiles lint every file, and the nightly run keeps the cache of develop
-  # that the pull requests start from. The push profile does not lint.
-  # clang-tidy's cache is restored from the latest one of the image, on the
-  # branch or else its base branch, and saved even when the job fails. Then
-  # the target graph.
-  # In the nightly and release profiles it runs on both architectures, so
-  # that the code only arm64 compiles is linted too, each with its own
-  # clang-tidy cache: the image ref names one manifest list for both.
-  lint:
-    name: lint (${{ matrix.arch }})
+  # The four lint jobs, one per kind of file, each run when the run changes
+  # a component it reads (forge/changes.py). The nightly and release
+  # profiles run all four on every file, and the push profile none. A
+  # failure's records go to the job's summary, and to an artifact.
+  #
+  # lint-cpp: the file validators on the C++ sources and what builds them,
+  # clang-format, clang-tidy, the clang-query rules and the description
+  # blocks, then the target graph. On a pull request whose components allow
+  # it, the static analysis covers only the translation units that its files
+  # affect: the checkout is the merge of the pull request into its base,
+  # whose first parent is the base (see checks/lint.py). Otherwise it
+  # analyzes every file, and the nightly run keeps the cache of develop that
+  # the pull requests start from. clang-tidy's cache is restored from the
+  # latest one of the image, on the branch or else its base branch, and
+  # saved even when the job fails. In the nightly and release profiles it
+  # runs on both architectures, so that the code only arm64 compiles is
+  # linted too, each with its own clang-tidy cache: the image ref names one
+  # manifest list for both. Only C++ differs between the two architectures,
+  # so the other lint jobs run on amd64 alone.
+  lint-cpp:
+    name: lint-cpp (${{ matrix.arch }})
     needs: [changes, image]
-    if: contains(fromJSON('["pull-request", "nightly", "release"]'), needs.changes.outputs.profile)
+    if: >-
+      needs.changes.outputs.lint_cpp == 'true'
+      && contains(fromJSON('["pull-request", "nightly", "release"]'), needs.changes.outputs.profile)
     # amd64 only in the pull request profile, and both architectures in the
     # nightly and release profiles.
     strategy:
@@ -1221,12 +1210,16 @@ jobs:
           key: clang-tidy-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: clang-tidy-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-
 
-      - name: Lint
+      - name: Lint the C++ code
         id: lint
         env:
-          SINCE: ${{ needs.changes.outputs.profile == 'pull-request' && github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+          SINCE: >-
+            ${{ needs.changes.outputs.profile == 'pull-request'
+                && github.event_name == 'pull_request'
+                && needs.changes.outputs.lint_cpp_scope == 'changed'
+                && 'HEAD^1' || '' }}
         run: >-
-          python3 -m forge lint --json build/lint.json
+          python3 -m forge lint --cpp --json build/lint.json
           ${SINCE:+--since "$SINCE"}
 
       # The failures, each with its file and line, in the job's summary, and
@@ -1239,7 +1232,7 @@ jobs:
         if: failure() && steps.lint.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: lint-${{ matrix.arch }}
+          name: lint-cpp-${{ matrix.arch }}
           path: build/lint.json
           if-no-files-found: ignore
           retention-days: 14
@@ -1258,6 +1251,132 @@ jobs:
       - name: Module graph
         if: matrix.arch == 'amd64'
         run: python3 -m forge lint --only modules
+
+  # lint-python: the file validators on every Python file, pyink, isort and
+  # pylint, in the deps image, whose tools are pinned.
+  lint-python:
+    needs: [changes, image]
+    if: >-
+      needs.changes.outputs.lint_python == 'true'
+      && contains(fromJSON('["pull-request", "nightly", "release"]'), needs.changes.outputs.profile)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image.outputs.ref }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The job runs as root on a checkout owned by the runner's user.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Lint the Python
+        id: lint
+        run: python3 -m forge lint --python --json build/lint.json
+
+      - name: Lint failures
+        if: failure() && steps.lint.outcome == 'failure'
+        run: python3 -m forge lint --summary build/lint.json
+
+      - name: Upload the lint failures
+        if: failure() && steps.lint.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-python
+          path: build/lint.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # lint-workflows: the file validators on every workflow, actionlint, with
+  # shellcheck, and the checks of the Python embedded in the workflows, in
+  # the deps image.
+  lint-workflows:
+    needs: [changes, image]
+    if: >-
+      needs.changes.outputs.lint_workflows == 'true'
+      && contains(fromJSON('["pull-request", "nightly", "release"]'), needs.changes.outputs.profile)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image.outputs.ref }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The job runs as root on a checkout owned by the runner's user.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Lint the workflows
+        id: lint
+        run: python3 -m forge lint --workflows --json build/lint.json
+
+      - name: Lint failures
+        if: failure() && steps.lint.outcome == 'failure'
+        run: python3 -m forge lint --summary build/lint.json
+
+      - name: Upload the lint failures
+        if: failure() && steps.lint.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-workflows
+          path: build/lint.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # lint-docs: the file validators on every tracked file, which read the
+  # documents and the comments of the code (SPDX, NOLINT, SAFETY, the tense,
+  # the size of the reference images), and CLAUDE.md against what it copies.
+  # A pull request of documents or comments only runs it alone. Runs directly
+  # on the runner: it needs only Python 3 and git, not the deps image.
+  lint-docs:
+    needs: changes
+    if: >-
+      needs.changes.outputs.lint_docs == 'true'
+      && contains(fromJSON('["pull-request", "nightly", "release"]'), needs.changes.outputs.profile)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint the documents and comments
+        id: lint
+        run: python3 -m forge lint --docs --json build/lint.json
+
+      - name: Lint failures
+        if: failure() && steps.lint.outcome == 'failure'
+        run: python3 -m forge lint --summary build/lint.json
+
+      - name: Upload the lint failures
+        if: failure() && steps.lint.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-docs
+          path: build/lint.json
+          if-no-files-found: ignore
+          retention-days: 14
 
   # penumbra's tests (apps/penumbra), in the deps image, whose pip installs
   # its dependencies by hash: on a pull request that changes it, and in the

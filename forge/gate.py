@@ -11,8 +11,8 @@ reported under its unexpanded name, such as
 ``build-debug (amd64)``. A ruleset that named the architectures' jobs then
 waits forever on a pull request that changes no C++.
 
-The gate job needs the build jobs, lint's jobs on both architectures, and
-penumbra's job. It also needs the sanitizer jobs, coverage, bench, release,
+The gate job needs the build jobs, the four lint jobs, and penumbra's
+job. It also needs the sanitizer jobs, coverage, bench, release,
 release-image, repeatable, fuzz and vulnerabilities. So a release pull
 request and a nightly run wait for them. A pull request into develop runs
 no sanitizer job, and the gate passes with them skipped. The gate job runs

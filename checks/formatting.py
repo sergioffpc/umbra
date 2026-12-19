@@ -4,14 +4,17 @@
 
 Formats the given files in place, or every tracked C++ and Python file when
 none is given. With --check, it changes no file and fails when formatting
-would change one. ``python3 -m forge lint`` and CI run it so. The
-``check_*`` functions check content without changing any file. The
-pre-commit hook checks the staged changes with them. The linter checks the
-Python embedded in the workflows with them.
+would change one. ``python3 -m forge lint`` and CI run it so. With --kind
+cpp or --kind python, it formats or checks the files of that kind alone
+(see ``checks.sources.kind_of``). The ``check_*`` functions check content
+without changing any file. The pre-commit hook checks the staged changes
+with them. The linter checks the Python embedded in the workflows with
+them.
 
-Usage: python3 -m checks.formatting [--check] [PATH...]
+Usage: python3 -m checks.formatting [--check] [--kind KIND] [PATH...]
 """
 
+import argparse
 from collections.abc import Sequence
 import shutil
 import sys
@@ -218,10 +221,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         The process exit status: 0 when every formatter succeeded, or with
         --check when every file is formatted.
     """
-    paths = list(sys.argv[1:] if argv is None else argv)
-    check = "--check" in paths
-    paths = [path for path in paths if path != "--check"] or sources.tracked()
-    return check_files(paths) if check else format_files(paths)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="change no file: fail when one is not formatted",
+    )
+    parser.add_argument(
+        "--kind",
+        choices=("cpp", "python"),
+        help="format only the files of that kind",
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help="file relative to the repository root (default: all tracked)",
+    )
+    args = parser.parse_args(argv)
+    paths = sources.of_kind(args.paths or sources.tracked(), args.kind)
+    return check_files(paths) if args.check else format_files(paths)
 
 
 if __name__ == "__main__":

@@ -869,6 +869,70 @@ def lint(options: Options) -> list[Step]:
     return steps if options.json is None else [Findings(options.json, steps)]
 
 
+def lint_cpp(options: Options) -> list[Step]:
+    """Returns the steps that lint the C++ sources and what builds them.
+
+    The steps run, in order:
+
+    1. The file validators, on every tracked file of the kind cpp (see
+       checks.sources.kind_of).
+    2. clang-format's check.
+    3. clang-tidy and the clang-query rules, on every translation unit, or
+       with --since on those that the files changed since that commit
+       affect.
+    4. The check that every C++ file opens with a description block.
+
+    With --json, the steps run inside a Findings.
+    """
+    steps = [
+        Call("checks.conventions", ["--kind", "cpp"]),
+        Call("checks.formatting", ["--check", "--kind", "cpp"]),
+        Call("checks.lint", ["--kind", "cpp", *since_arguments(options)]),
+        *descriptions(options),
+    ]
+    return steps if options.json is None else [Findings(options.json, steps)]
+
+
+def lint_python(options: Options) -> list[Step]:
+    """Returns the steps that lint the Python sources.
+
+    The file validators on every tracked Python file, pyink's and isort's
+    checks, then pylint on every Python file. With --json, the steps run
+    inside a Findings.
+    """
+    steps = [
+        Call("checks.conventions", ["--kind", "python"]),
+        Call("checks.formatting", ["--check", "--kind", "python"]),
+        Call("checks.lint", ["--kind", "python"]),
+    ]
+    return steps if options.json is None else [Findings(options.json, steps)]
+
+
+def lint_workflows(options: Options) -> list[Step]:
+    """Returns the steps that lint the workflows.
+
+    The file validators on every workflow, then actionlint and the checks
+    of the Python embedded in the workflows. With --json, the steps run
+    inside a Findings.
+    """
+    steps = [
+        Call("checks.conventions", ["--kind", "workflows"]),
+        Call("checks.lint", ["--kind", "workflows"]),
+    ]
+    return steps if options.json is None else [Findings(options.json, steps)]
+
+
+def lint_docs(options: Options) -> list[Step]:
+    """Returns the steps that check the prose: the documents and comments.
+
+    The file validators on every tracked file, which read the comments of
+    the code and the documents, then CLAUDE.md against what it copies. They
+    need only Python 3. With --json, the steps run inside a Findings.
+    """
+    steps = [Call("checks.conventions"), Call("checks.claude_md")]
+    return steps if options.json is None else [Findings(options.json, steps)]
+
+
 def lint_summary(options: Options) -> list[Step]:
     """Returns the step that writes a lint's JSON records to the job's
     summary."""
@@ -2237,6 +2301,54 @@ LINT = Command(
                 " a Python file's syntax tree without its docstrings. A change"
                 " to any file but Markdown fails it too. The other checks"
                 " ignore --since."
+            ),
+        ),
+        Flavor(
+            "Lint the C++ code: the file validators on the C++ sources and"
+            " what builds them, clang-format, clang-tidy, the clang-query"
+            " rules and the description blocks.",
+            lint_cpp,
+            "--cpp --since HEAD^1",
+            flag=switch("--cpp", "", "lint the C++ code"),
+            args=(LINT_SINCE, JSON),
+            details=(
+                "With --since BASE, clang-tidy and the clang-query rules"
+                " analyze only the translation units that the files changed"
+                " since BASE affect, or every one when the change reaches them"
+                " all. The validators and clang-format check every file of the"
+                " kind. CI's lint-cpp job runs it."
+            ),
+        ),
+        Flavor(
+            "Lint the Python: the file validators, pyink, isort and pylint, on"
+            " every Python file.",
+            lint_python,
+            "--python",
+            flag=switch("--python", "", "lint the Python"),
+            args=(JSON,),
+            details="CI's lint-python job runs it.",
+        ),
+        Flavor(
+            "Lint the workflows: the file validators, actionlint and the"
+            " checks of the Python embedded in them.",
+            lint_workflows,
+            "--workflows",
+            flag=switch("--workflows", "", "lint the workflows"),
+            args=(JSON,),
+            details="CI's lint-workflows job runs it.",
+        ),
+        Flavor(
+            "Check the prose: the file validators on every tracked file, and"
+            " CLAUDE.md against what it copies.",
+            lint_docs,
+            "--docs",
+            flag=switch("--docs", "", "check the documents and comments"),
+            args=(JSON,),
+            details=(
+                "The validators read the documents and the comments of the"
+                " code: SPDX, NOLINT, SAFETY, the tense and the size of the"
+                " reference images among them. CI's lint-docs job runs it, on"
+                " the runner, since it needs only Python 3."
             ),
         ),
         Flavor(
