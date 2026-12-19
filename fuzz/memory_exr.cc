@@ -288,7 +288,7 @@ std::span<const std::byte> ExrFile() { return File(); }
 
 namespace umbra::base::bridge::oiio {
 
-std::expected<std::vector<ExrReadPart>, Error> ReadMultipartExr(
+std::expected<std::vector<ExrReadPart>, core::Error> ReadMultipartExr(
     std::string_view file) {
   fuzz::FieldReader reader(fuzz::ExrFile());
   std::vector<ExrReadPart> parts;
@@ -297,16 +297,16 @@ std::expected<std::vector<ExrReadPart>, Error> ReadMultipartExr(
     auto part = fuzz::ReadPart(reader);
     if (!part.has_value()) {
       return std::unexpected(
-          Error(ErrorCode::kUnavailable,
-                std::format("cannot read '{}': its part {} is not whole", file,
-                            index)));
+          core::Error(core::ErrorCode::kUnavailable,
+                      std::format("cannot read '{}': its part {} is not whole",
+                                  file, index)));
     }
     parts.push_back(*std::move(part));
   }
   return parts;
 }
 
-std::expected<ExrWritten, Error> WriteMultipartExr(
+std::expected<ExrWritten, core::Error> WriteMultipartExr(
     std::string_view file, std::span<const ExrPart> parts) {
   static_cast<void>(file);  // Whatever the path, the file is the one.
   fuzz::FieldWriter writer;

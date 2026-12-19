@@ -70,6 +70,9 @@
 #include "replay_connection.h"
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/machine/file_system.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -268,8 +271,24 @@ network::protocol::RenderNodeFigures FiguresOfAFrame() {
                     .waiting = {}}},
       .waiting = {},
   });
-  figures.scene_file_system = "ext4";
+  figures.scene_file_system = {
+      .kind = base::machine::FileSystemKind::kLocalDisk,
+      .type = "ext4",
+  };
   return figures;
+}
+
+// Returns the live figures of one device in a heartbeat, each present.
+base::machine::LiveFigures HeartbeatFiguresOfADevice() {
+  return {
+      .waited = std::chrono::milliseconds(250),
+      .memory_used = base::quantity::kGiB,
+      .memory_total = base::quantity::Bytes(std::uint64_t{8} << 30U),
+      .slowdown = base::machine::Slowdown::kNone,
+      .busy = 0.75,
+      .throttled = 0.0,
+      .others = 0.125,
+  };
 }
 
 // Writes the messages of a run into `dir`.
@@ -316,9 +335,12 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                   network::protocol::FilmReady{.product = product});
   WriteRemoteSeed(dir, "film-grant", MessageKind::kFilmSend,
                   network::protocol::FilmGrant{.product = product});
-  WriteRemoteSeed(
-      dir, "heartbeat", MessageKind::kHeartbeat,
-      network::protocol::NodeHeartbeat{.frame = 2, .finished = {4, 0}});
+  WriteRemoteSeed(dir, "heartbeat", MessageKind::kHeartbeat,
+                  network::protocol::NodeHeartbeat{
+                      .frame = 2,
+                      .finished = {4, 0},
+                      .devices = {HeartbeatFiguresOfADevice()},
+                  });
   WriteRemoteSeed(dir, "figures", MessageKind::kFigures, FiguresOfAFrame());
   WriteRemoteSeed(
       dir, "leave", MessageKind::kLeave,
