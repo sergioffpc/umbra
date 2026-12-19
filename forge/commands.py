@@ -2881,8 +2881,10 @@ RELEASE = Command(
             ),
             details=(
                 "The tag must be annotated and signed, on main, with the CMake"
-                " project version X.Y.Z; the image's tags are X.Y.Z, X.Y, X"
-                " and latest."
+                " project version X.Y.Z. The ci run of its commit's push to"
+                " main must end in success: the command waits for a run in"
+                " progress, and needs gh with a token. The image's tags are"
+                " X.Y.Z, X.Y, X and latest."
             ),
             ci=True,
         ),

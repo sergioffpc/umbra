@@ -393,7 +393,21 @@ To cut a release:
       image's SBOM. The assets keep it with the wheel.
 8. Once CI passes, merge the pull request with **Create a merge commit**.
    Then create the signed annotated tag `vX.Y.Z` on that merge commit of
-   `main` (`git tag -s`), and push the tag.
+   `main` (`git tag -s`), and push the tag. The tag need not wait for the
+   `ci` run of the merge: the release workflow waits for it.
+
+   Only the run of the push to `main` counts. A release merge usually
+   changes a path of the deps workflow, such as `forge/`. That workflow then
+   dispatches CI on `main`
+   (see [Third-party dependencies](#third-party-dependencies)). The
+   dispatched run cancels the push's run, since the newer run of a branch
+   cancels the older. The release workflow's `tag` job then fails, and names
+   the cancelled run. To publish:
+   1. Rerun the cancelled run (`gh run rerun <ci-run-id>`). The rerun
+      cancels the dispatched run, when that run has not ended.
+   2. Rerun the failed job of the release run
+      (`gh run rerun <release-run-id> --failed`). The job waits for the
+      rerun of step 1.
 9. Fast-forward the branch to `main` (`git merge --ff-only origin/main`),
    so that it holds the merge commit of `main`. Push it again: GitHub
    deleted it when it merged the pull request. Open a pull request from it
@@ -409,9 +423,16 @@ To cut a release:
 
 The tag starts the release workflow, `.github/workflows/release.yml`:
 
-1. `python3 -m forge release --tag` checks the tag. The tag is `vX.Y.Z`,
-   annotated and signed, on a commit of `main` whose CMake project version
-   is `X.Y.Z`.
+1. `python3 -m forge release --tag` checks the tag, before anything is
+   built or published:
+   1. The tag is `vX.Y.Z`, annotated and signed.
+   2. It points to a commit of `main` whose CMake project version is
+      `X.Y.Z`.
+   3. The `ci` workflow's run for the push of that commit to `main` ended in
+      success. Its latest attempt counts, so a rerun that passes satisfies
+      the rule. The command waits for a run in progress, within the job's
+      time limit. It fails, and names the run, when the run failed or was
+      cancelled. It fails too when there is no such run.
 2. The `publish` jobs run one per architecture, each on a runner of that
    architecture. Each job:
    1. builds the release image on the pinned deps image;
