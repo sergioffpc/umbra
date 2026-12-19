@@ -40,6 +40,7 @@ The jobs run these forge commands:
 | `penumbra` | `check --penumbra` |
 | The build jobs, and the `caches` job and workflow | `ci --trim-ccache`, `ci --prune-caches` and `ci --drop-caches`, which keep the compiler caches |
 | `conventions` | `deps --pin`, and `ci --branch-and-commits` |
+| `changes` and `nightly-report` | `ci --changes`, and for the nightly run `ci --nightly-start` and `ci --nightly-report` |
 | The `pull-request` workflow | `ci --title-and-description`, and `ci --dispatch` when the base branch changes |
 | The other jobs | the commands that check what CI checks, such as `deps --third-party`, `lint --only descriptions`, `ci --gate` and `release --image` |
 
@@ -51,64 +52,143 @@ of its architecture
 after its job and its architecture, such as `build-debug (amd64)` and
 `build-debug (arm64)`.
 
-A run takes one of four profiles. Each adds jobs to the one before:
+A run takes one of five profiles. The profile says which jobs the run pays
+for:
 
-| Profile | Build and sanitizer jobs, `lint` | `build-release` | `coverage` and `bench` | The release jobs |
-| --- | --- | --- | --- | --- |
-| `pull-request` | amd64 only | not run | not run | not run |
-| `builds` | both architectures | both architectures | not run | not run |
-| `whole` | both architectures | both architectures | run | not run |
-| `release` | both architectures | both architectures | run | run |
+| Profile | `build-debug` | `lint` | `penumbra` | The nightly jobs | `release` |
+| --- | --- | --- | --- | --- | --- |
+| `pull-request` | amd64 only | amd64 only, what the pull request changes | when the pull request changes penumbra | not run | not run |
+| `push` | both architectures | not run | not run | not run | not run |
+| `nightly` | both architectures | both architectures, every file | run | run | not run |
+| `release` | both architectures | both architectures, every file | run | run | run |
+| `idle` | not run | not run | not run | not run | not run |
 
-The event of the run decides its profile:
+`third-party` and `descriptions` run in every profile but `idle`.
+`conventions` runs in every profile but `push` and `idle`.
 
-| Event | Profile |
-| --- | --- |
-| A pull request into `main` from a `release/` or a `hotfix/` branch | `release` |
-| Any other pull request | `pull-request` |
-| A push to `main` | `builds` |
-| A push to `develop` | `whole` |
-| A run dispatched on a `release/` or a `hotfix/` branch | `release` |
-| A run dispatched on `develop` or `main` | `whole` |
-| A run dispatched on any other branch, such as a `feature/` or a `bugfix/` branch, or on a tag | `pull-request` |
+The nightly jobs are these. No pull request into `develop` and no push
+runs one:
 
-The deps workflow dispatches a run on a branch after each push that changes
-its inputs (see [Third-party dependencies](#third-party-dependencies)). On
-a `feature/` or a `bugfix/` branch, that run reports on the head of the
-branch's pull request. So it runs what the pull request runs.
-
-One expression of `ci.yml` decides the profile: the `profile` output of the
-`changes` job. Each job that depends on the profile reads
-`needs.changes.outputs.profile`, and tests no event for it.
-
-The `release` profile runs every check there is, whatever files the pull
-request changes: `python3 -m forge ci --changes` counts a release as a
-change to every kind. `lint` then analyzes every file. The release jobs are
-these (see [Versioning and releases](#versioning-and-releases)):
-
-- `release` checks the versions, the changelog and the tags.
+- `build-release` builds the release preset and runs every test, on both
+  architectures.
+- `sanitize-address`, `sanitize-thread` and `sanitize-realtime` run every
+  test under ASan, TSan and RTSan, on both architectures.
+- `coverage` and `bench` inform (see below).
 - `release-image` builds and checks the release image and the penumbra
   image, on both architectures. It keeps each image's SBOM.
 - `repeatable` runs `python3 -m forge audit --repeatable`, on amd64. It
   builds the release preset twice, cold, and compares the two installs.
 - `fuzz` calls the fuzz workflow. Its `release` job fuzzes every target,
-  under ASan and under UBSan. Each sanitizer has ten minutes in all.
+  under ASan and under UBSan. Each sanitizer has ten minutes in all. A
+  crash under either fails the job.
 - `vulnerabilities` calls the vulnerabilities workflow. OSV-Scanner checks
   the submodules. Grype checks the image that `release-image` builds,
   through its SBOM. A finding fails its scan's job.
 
+The `release` job checks the versions, the changelog and the tags of a
+release branch (see [Versioning and releases](#versioning-and-releases)).
+So only the `release` profile runs it.
+
+The event of the run decides its profile:
+
+| Event | Profile |
+| --- | --- |
+| A scheduled run, when `develop` holds no commit newer than the head of the last nightly run that passed | `idle` |
+| Any other scheduled run | `nightly` |
+| A run dispatched with the `nightly` input, on any branch | `nightly` |
+| A pull request into `main` from a `release/` or a `hotfix/` branch | `release` |
+| Any other pull request | `pull-request` |
+| A push to `develop` or `main` | `push` |
+| A run dispatched without the input on a `release/` or a `hotfix/` branch | `release` |
+| A run dispatched without the input on `develop` or `main` | `push` |
+| A run dispatched without the input on any other branch, such as a `feature/` or a `bugfix/` branch, or on a tag | `pull-request` |
+
+The deps workflow dispatches a run on a branch after each push that changes
+its inputs (see [Third-party dependencies](#third-party-dependencies)). On
+a `feature/` or a `bugfix/` branch, that run reports on the head of the
+branch's pull request. So it runs what the pull request runs. On `develop`
+or `main`, it runs what a push runs.
+
+One expression of `ci.yml` decides the profile: the `profile` output of the
+`changes` job. Each job that depends on the profile reads
+`needs.changes.outputs.profile`, and tests no event for it.
+
+The `nightly` and `release` profiles run every check, whatever files
+changed. `python3 -m forge ci --changes` counts a scheduled run, a
+dispatched run, a push and a release as a change to every kind. `lint` then
+analyzes every file.
+
 The pull request that carries a release branch back into `develop` takes
 the `pull-request` profile.
 
-A failure that only arm64 or the release build catches shows on `develop`.
-A `bugfix/` pull request fixes it. Such failures are rare, for two reasons.
-The architecture-dependent code is written and tested once. The pre-push
-hook builds and tests the debug preset on the developer's machine, which is
-arm64 for the maintainer.
+A pull request into `develop` runs the debug build and its tests on amd64,
+and no sanitizer. So some failures show only after the merge:
 
-`audit` checks the GPU module on both architectures. Outside the
-`pull-request` profile, `lint` runs on both architectures. The code only
-arm64 compiles, such as its CPU check, is then linted too. Each architecture
+- A failure that only arm64 catches in the debug build shows in the run of
+  the push to `develop`.
+- A failure that only a sanitizer or the release build catches shows in the
+  nightly run. It is a memory, threading or realtime error, or one of the
+  optimized build. It shows the next morning, among the commits of one day.
+
+A `bugfix/` pull request fixes such a failure. Run a sanitizer preset
+before the pull request when the change is at risk, such as
+`python3 -m forge check --preset tsan` for code that threads share. A
+nightly run dispatched on the branch runs them all (see below). Failures of
+arm64 alone are rare, for two reasons. The architecture-dependent code is
+written and tested once. The pre-push hook builds and tests the debug
+preset on the developer's machine, which is arm64 for the maintainer.
+
+The nightly run is the `ci` workflow's daily `schedule`. GitHub runs a
+schedule on the default branch, `develop`:
+
+- It runs every job that a release pull request into `main` runs, but
+  `release`.
+- Its cron comes after the daily batch run of the fuzz workflow usually
+  ends. So the nightly fuzzing starts from that day's corpus. The cron
+  differs from the two of the fuzz workflow, whose jobs tell their runs
+  apart by the cron.
+- `gh workflow run ci.yml --ref develop -f nightly=true` starts the same
+  run by hand. On another branch, the input runs the same jobs on that
+  branch. Such a run shows what the sanitizers say of a pull request. It
+  saves a compiler cache per preset under the branch, which GitHub evicts
+  after a week unused.
+- The workflow names a nightly run `nightly`, in the list of runs.
+- The nightly runs of a branch have a concurrency group of their own, which
+  cancels no run in progress. No push and no other dispatched run cancels a
+  nightly run, or is cancelled by one. A second nightly run waits for the
+  one in progress.
+- A nightly run passes when every job of it passed or was skipped. `gate`
+  gathers the results of the jobs it needs, as on a pull request.
+
+A scheduled run first decides whether it starts, in the `changes` job, with
+`python3 -m forge ci --nightly-start` (`forge/nightly.py`):
+
+- It does not start when the last nightly run that completed on `develop`
+  passed, on the same commit. `develop` then holds no newer commit. The run
+  takes the `idle` profile: `changes` is its only job, and it ends in
+  success.
+- A night after a failed or a cancelled night runs, with or without a new
+  commit.
+- A nightly run that is dispatched always runs.
+
+A nightly run on `develop` that fails leaves one open issue. The
+`nightly-report` job keeps it, with
+`python3 -m forge ci --nightly-report`. It runs after every other job, and
+reads their results from the GitHub API. The job alone has `issues: write`.
+The issue is kept as follows:
+
+- The issue is titled "The nightly run on develop fails". Its labels are
+  `bug`, `needs-triage` and `nightly`. The job finds the open issue by the
+  `nightly` label.
+- A night that fails opens the issue, or adds a comment to the open one.
+  Either names the failed jobs and links the run. It lists the commits on
+  `develop` since the head of the last nightly run that passed.
+- A night that passes comments on the open issue and closes it.
+- A nightly run dispatched on another branch reports nothing.
+
+`audit` checks the GPU module on both architectures. In the `nightly` and
+`release` profiles, `lint` runs on both architectures. The code only arm64
+compiles, such as its CPU check, is then linted too. Each architecture
 keeps its own clang-tidy cache. Only amd64 checks the target graph, which
 is the same on arm64. `conventions` and the other jobs run on amd64 only.
 
@@ -123,17 +203,19 @@ OSV-Scanner job of the vulnerabilities workflow, and the `fuzz` and
 their own.
 
 The rulesets of `develop` and `main` require `gate` in place of the build
-and sanitizer jobs and of `lint`. GitHub reports a matrix job that a pull
+jobs and of `lint`. GitHub reports a matrix job that a pull
 request does not need under its unexpanded name. An example is
 `build-debug (${{ matrix.arch }})` or `lint (${{ matrix.arch }})` on a pull
 request that changes only documentation. A ruleset that named
 `build-debug (amd64)` or `lint (amd64)` would then wait on it forever.
 `gate` runs on every pull request, whatever the jobs before it did. It runs
-after `changes`, `image`, the build and sanitizer jobs, `lint` and
-`penumbra`. It also runs after `coverage`, `bench` and the release jobs,
-which only some profiles run. `python3 -m forge ci --gate` passes when each
-of them passed or was skipped. It fails when one failed or was cancelled.
-So the ruleset of `main` waits for every job of a release pull request.
+after `changes`, `image`, `build-debug`, `lint` and `penumbra`. It also
+runs after the nightly jobs and `release`, which only some profiles run.
+`python3 -m forge ci --gate` passes when each of them passed or was
+skipped. It fails when one failed or was cancelled. So `gate` passes on a
+pull request into `develop`, whose sanitizer jobs are skipped. The ruleset
+of `main` waits for every job of a release pull request. Only the `idle`
+profile skips `gate`.
 
 The rulesets also require `title-and-description`, the check of the
 `pull-request` workflow. It checks what the author writes on GitHub. The
@@ -161,7 +243,10 @@ Each build job keeps its preset's ccache between runs, with
   it merges into.
 - A run saves its own cache even when it fails, with `ccache --show-stats`
   in its log.
-- A push to `develop` saves the cache that the pull requests start from.
+- A push to `develop` saves the debug cache that the pull requests start
+  from, on both architectures.
+- The nightly run saves the caches of the other presets on `develop`. The
+  next night starts from them, and so does a release pull request.
 
 GitHub keeps 10 GB of caches per repository, and evicts the least recently
 used beyond that, `develop`'s among them. So each ref keeps one ccache per
@@ -177,16 +262,18 @@ preset and architecture, the size of one build (`forge/ci_caches.py`):
   job that passed, it deletes the older ccaches of its preset and
   architecture on the run's ref, whatever image their keys name. The
   `caches` job alone has `actions: write`. A failed job deletes nothing, so
-  the last good cache stays until the next successful run. A fork's or
+  the last good cache stays until the next successful run. A job that the
+  profile skips deletes nothing either. So a push to `develop` keeps the
+  caches of the presets that only a nightly run builds. A fork's or
   Dependabot's pull request has a read-only token and skips the job.
 - When a pull request closes, merged or not, the `caches` workflow runs
   `ci --drop-caches`. It deletes every cache of the pull request's merge ref
   (`refs/pull/<n>/merge`), since only that pull request restores them.
 
 `develop` then holds eleven ccaches, about 1 GB in all: five presets on two
-architectures, and the coverage job's on amd64. A pull request holds four
-(debug, asan, tsan and rtsan on amd64), about a third of that. clang-tidy's
-caches sit beside them.
+architectures, and the coverage job's on amd64. A pull request holds one,
+the debug preset's on amd64. clang-tidy's caches sit beside them. The
+nightly run saves those of `develop`, which the pull requests start from.
 
 A pull request runs only the jobs its changes need, by the kinds of files it
 changes (`forge/changes.py`):
@@ -197,14 +284,14 @@ changes (`forge/changes.py`):
 | Python of `forge/`, `checks/` and `.githooks/`, the clang-query rules, workflows other than `ci.yml` | `lint` |
 | penumbra: `apps/penumbra/` and `forge/penumbra.py` | `lint` and `penumbra` |
 | Comments only, in a modified C++ file or a Python file the build jobs run. Its code, the C++ tokens or the Python syntax tree without docstrings, is the same as at the base branch's tip | `lint` |
-| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import) | `build-debug`, `sanitize-address`, `sanitize-thread`, `sanitize-realtime` and `lint`, on amd64 |
+| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import) | `build-debug` and `lint`, on amd64 |
 
-`sanitize-realtime`, the RTSan build, runs on pull requests too, and `gate`
-needs it. A C++ change may make a nonblocking function block at run time,
-and only this build sees that.
+No pull request into `develop` runs a sanitizer job. A C++ change may make
+a nonblocking function block at run time, and only `sanitize-realtime`, the
+RTSan build, sees that. The nightly run shows it, as it shows what ASan and
+TSan find.
 
-Two jobs run in the `whole` and `release` profiles only, so on no pull
-request into `develop`:
+Two of the nightly jobs inform, and fail on no number:
 
 - `coverage` fails only when the build or a test does. It writes the
   coverage per module to the job's summary. It keeps the HTML report as the
@@ -216,9 +303,10 @@ A pull request that changes a fuzzed parser, its fuzz targets or their
 build also runs the `fuzz` workflow (see [Fuzz
 targets](../CONTRIBUTING.md#fuzz-targets)). The workflow fuzzes only when
 the pull request changes C++ code, not only comments. On a pull request,
-the workflow fuzzes under ASan. Every day, it fuzzes `develop` under ASan,
-then under UBSan. A release pull request fuzzes under both, through the
-`fuzz` job of `ci.yml`.
+the workflow fuzzes under ASan. Every day, its batch run fuzzes `develop`
+under ASan, then under UBSan, and keeps the corpus. The nightly run and a
+release pull request fuzz under both, through the `fuzz` job of `ci.yml`.
+They start from that corpus.
 
 On a pull request, `lint` analyzes only what the pull request changes:
 
@@ -235,7 +323,8 @@ depend on:
 - a linter's configuration or rules;
 - the scripts that select the files and run the linters.
 
-A push to `develop` or `main` runs every job over every file.
+The nightly run and a release pull request lint every file. A push to
+`develop` or `main` lints none.
 
 ## Third-party dependencies
 
@@ -323,18 +412,21 @@ A push to `develop` or `main` runs every job over every file.
     dispatches the ci and pull-request workflows on the branch (see below).
     The workflow needs the repository setting "Allow GitHub Actions to
     create and approve pull requests".
-- The `vulnerabilities` workflow looks for known vulnerabilities, every
-  week and on demand. A pull request that changes what it ignores runs only
-  the check of the ignores. A release pull request runs the scans too,
-  through the `vulnerabilities` job of `ci.yml`.
+- The `vulnerabilities` workflow looks for known vulnerabilities. The
+  nightly run and a release pull request run its scans, through the
+  `vulnerabilities` job of `ci.yml`. So `develop` is scanned every day. A
+  dispatch of the workflow scans on demand. A pull request that changes
+  what it ignores runs only the check of the ignores.
   - OSV-Scanner checks each submodule's pinned commit against OSV.dev.
-  - Grype checks the SBOM of the latest release's image of each
-    architecture, its Ubuntu packages included. For a release pull request,
-    it checks the SBOM of the image that the pull request builds.
+  - Grype checks the SBOM of an image of each architecture, its Ubuntu
+    packages included. For the nightly run and a release pull request, the
+    image is the one that the run builds. For a dispatch, it is the latest
+    release's.
   - The NVIDIA downloads are in no open database, and nothing scans them.
 
-  A weekly run does not fail on a finding. A release pull request does:
-  its scan's job fails, and so `gate`. Each finding is a code scanning alert
+  A dispatched run does not fail on a finding. The nightly run and a
+  release pull request do: the scan's job fails, and so `gate`. The nightly
+  run then reports it in its issue. Each finding is a code scanning alert
   in the Security tab, which closes once a run no longer reports it. Fix a
   finding by moving the dependency. Or, once you have verified that umbra
   is not affected, ignore it in the scanner's configuration in
@@ -440,10 +532,10 @@ To cut a release:
    `python3 -m forge release --showcase`. It renders the scene into
    `docs/images/showcase.png`, the README's image. Commit both.
 7. Open a pull request into `main`. CI runs it in the `release` profile:
-   every job of the `whole` profile, on both architectures and whatever
-   files it changes, and the release jobs (see [Continuous
-   integration](#continuous-integration)). `gate` needs them all. The
-   release jobs check these:
+   every job of the `nightly` profile, on both architectures and whatever
+   files it changes, and the `release` job (see [Continuous
+   integration](#continuous-integration)). `gate` needs them all. These
+   jobs check the release:
    1. The CI `release` job checks that the branch version equals the CMake
       project version and git-cliff's bumped version. It checks that
       `vX.Y.Z` is not tagged yet, and that the changelog has a dated
@@ -499,8 +591,8 @@ To cut a release:
    into `develop`, and merge it with **Create a merge commit** too.
    `develop` then holds the tip of `main`. The next release branch is then
    up to date with `main`, as its ruleset requires. The pull request
-   into `develop` takes the `pull-request` profile, which runs no release
-   job.
+   into `develop` takes the `pull-request` profile, which runs neither a
+   nightly job nor `release`.
 
    If `develop` moved meanwhile, bring the branch up to date by merging
    `develop` into it locally, with a signed merge commit. Never rebase it,

@@ -1,22 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Whether the jobs that a pull request needs passed.
+"""Whether the jobs that a run needs passed.
 
-The jobs are the build, sanitizer, lint and penumbra jobs, and the jobs
-that only the whole and release profiles of ci.yml run. The rulesets of
-develop and main require one check, ``gate``, in place of each
-architecture's build and sanitizer job. A matrix job that its ``if`` skips
-is reported under its unexpanded name, such as
+The jobs are the build, lint and penumbra jobs, and the jobs that only the
+nightly and release profiles of ci.yml run, the sanitizer jobs among them.
+The rulesets of develop and main require one check, ``gate``, in place of
+each architecture's build job. A matrix job that its ``if`` skips is
+reported under its unexpanded name, such as
 ``build-debug (${{ matrix.arch }})``. It is never reported as
 ``build-debug (amd64)``. A ruleset that named the architectures' jobs then
 waits forever on a pull request that changes no C++.
 
-The gate job needs the build and sanitizer jobs, lint's jobs on both
-architectures, and penumbra's job. It also needs coverage, bench, release,
-release-image, repeatable, fuzz and vulnerabilities, so that a release pull
-request waits for them. It runs whatever they did. It passes
-when each job passed or was skipped. It fails when one failed or was
-cancelled.
+The gate job needs the build jobs, lint's jobs on both architectures, and
+penumbra's job. It also needs the sanitizer jobs, coverage, bench, release,
+release-image, repeatable, fuzz and vulnerabilities. So a release pull
+request and a nightly run wait for them. A pull request into develop runs
+no sanitizer job, and the gate passes with them skipped. The gate job runs
+whatever the jobs it needs did. It passes when each of them passed or was
+skipped. It fails when one failed or was cancelled.
 
 The gate reads the needed jobs' results from NEEDS, which the job sets to
 the JSON of the workflow's ``needs`` context.
@@ -30,8 +31,8 @@ import os
 import sys
 
 # The results of a needed job that pass the gate. Either the job ran and
-# passed, or the kinds of files that the pull request changes do not need
-# it.
+# passed, or the run does not need it: its profile leaves the job out, or
+# the kinds of files that the pull request changes do.
 PASSING = frozenset({"success", "skipped"})
 
 

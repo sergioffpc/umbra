@@ -2340,7 +2340,7 @@ The compiler and the analyzers enforce the code's safety guarantees:
 - lifetime and nullability annotations;
 - Clang Thread Safety Analysis;
 - explicit conversions;
-- sanitizers in CI.
+- sanitizers, which CI runs every night and on a release.
 
 None of them sees the invariants that hold between structures. Examples are
 the passes a ledger holds and the render nodes that hold them, or a film
@@ -2433,10 +2433,21 @@ between runs. The lint job keeps clang-tidy's results
 (`checks/clang_tidy_cache.py`). So a change to one file recompiles and
 reanalyzes little more than that file.
 
+CI checks more as a change moves on:
+
+- A pull request into `develop` runs the debug build with every test, and
+  the lint of what it changes. It runs no sanitizer.
+- A push to `develop` runs the debug build with every test, on both
+  architectures.
+- A nightly run on `develop` runs every check. That is every test in the
+  debug and release builds and under each sanitizer, on both architectures.
+  It is also the lint of every file, the fuzzing and the scan for known
+  vulnerabilities. A night that fails opens an issue.
+- A release pull request into `main` runs every check too.
+
 Every test and every CI job has a time limit, so a hang ends it. Some jobs
-inform and gate nothing: the coverage, the benchmarks of `benchmarks/` and
-the weekly scan for known vulnerabilities. These documents hold the
-details:
+inform and gate nothing: the coverage and the benchmarks of `benchmarks/`.
+These documents hold the details:
 
 - CONTRIBUTING.md holds the commands and the tests' limits
   ([Daily commands](../CONTRIBUTING.md#daily-commands),

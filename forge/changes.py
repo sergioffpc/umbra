@@ -36,7 +36,7 @@ The step outputs:
   documentation, ``comments`` files included. The image job and lint run
   on it.
 - ``cpp``: ``true`` when the pull request changes a ``cpp`` file. The build
-  and sanitizer jobs run on it. So do the coverage and bench jobs, in the
+  jobs run on it. So do the sanitizer, coverage and bench jobs, in the
   profiles of ci.yml that run them.
 - ``penumbra``: ``true`` when the pull request changes a ``penumbra`` file.
   The penumbra job runs on it.
@@ -45,9 +45,10 @@ A skipped required check counts as passed. The files are those of the
 whole pull request, a renamed file counted by both names. A file's content
 before the change is that of the first parent of the merge commit that the
 job checks out: the base branch's tip. So the checkout needs a depth of 2.
-Every event without a pull request, such as a push or a dispatched run,
-sets all three outputs to ``true``. So does a pull request into main from a
-release or a hotfix branch: a release runs every job, whatever it changes.
+Every event without a pull request sets all three outputs to ``true``: a
+push, a dispatched run, and the scheduled run of a night. So does a pull
+request into main from a release or a hotfix branch: a release runs every
+job, whatever it changes.
 
 The command needs the GitHub Actions variables GITHUB_EVENT_PATH and
 GITHUB_REPOSITORY. It also needs gh, authenticated by GH_TOKEN.

@@ -16,9 +16,11 @@ name: fuzz
 #   keeps none;
 # - every week, a pruning run drops the inputs of the corpus that add no
 #   coverage;
-# - a release or hotfix pull request into main fuzzes each target under ASan
-#   and under UBSan, whatever it changes. The ci workflow calls this workflow
-#   for it, in its release profile.
+# - the nightly run of the ci workflow on develop, and a release or hotfix
+#   pull request into main, fuzz each target under ASan and under UBSan,
+#   whatever changed. The ci workflow calls this workflow for them, in its
+#   nightly and release profiles. The nightly run starts from the corpus
+#   that the day's batch run keeps.
 #
 # A crash fails the job, and its input is an artifact of the run.
 on:
@@ -80,6 +82,8 @@ on:
       - third_party/Imath
       - third_party/OpenUSD
       - third_party/mdns
+  # The jobs tell the two runs apart by the cron. So the cron of the ci
+  # workflow's nightly run, which calls this workflow, differs from both.
   schedule:
     # The batch run, every day.
     - cron: '17 3 * * *'
@@ -89,7 +93,7 @@ on:
   workflow_call:
     inputs:
       release:
-        description: Fuzz for a release, each target under each sanitizer
+        description: Fuzz as for a release, each target under each sanitizer
         type: boolean
         default: false
 
@@ -165,9 +169,9 @@ jobs:
           mode: code-change
           sanitizer: address
 
-  # The run of a release: each target under each sanitizer, from the corpus
-  # that the batch runs keep. Only the ci workflow starts it, by calling this
-  # workflow from its release profile.
+  # The run of a release, and of a night: each target under each sanitizer,
+  # from the corpus that the batch runs keep. Only the ci workflow starts it,
+  # by calling this workflow from its nightly and release profiles.
   release:
     name: release (${{ matrix.sanitizer }})
     if: inputs.release
