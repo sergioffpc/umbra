@@ -141,7 +141,7 @@ double MeanLight(std::initializer_list<const contract::prim::Light*> lights,
   double sum = 0.0;
   for (std::uint32_t sample = 0; sample < kSamples; ++sample) {
     const light::LightSample drawn = light::SampleLight(
-        arrays.View(), {.point = {}, .time = 0.0F}, wavelengths,
+        arrays.View(), {.point = {}, .time = {}}, wavelengths,
         {.choice = uniforms.Next(), .point = uniforms.NextPair()}, *tables);
     sum += static_cast<double>(
         UnoccludedLight(PathWeight{}, bsdf, outgoing, drawn).Lanes().front());

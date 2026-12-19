@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What umbra's OptiX programs read and write of a ray's parameter t, typed
-// (include/umbra/base/math/ray.h). The functions trace a ray, read the range of
-// t the current ray is traced over, report an intersection, and hold t in the
-// 32 bits of a payload register. OptiX holds t as a float. The ray
-// parameter t counts lengths of the ray's direction, whatever its length.
+// What umbra's OptiX programs read and write of a ray's parameter t and of
+// its time, typed (include/umbra/base/math/ray.h and
+// include/umbra/base/quantity/shutter_time.h). The functions trace a ray,
+// read the range of t the current ray is traced over, report an
+// intersection, and hold t in the 32 bits of a payload register. OptiX holds
+// t as a float. The ray parameter t counts lengths of the ray's direction,
+// whatever its length. OptiX takes a ray's time as a float too, the fraction
+// of the shutter.
 // Each function converts t once, beside the intrinsic that takes it. So no
 // program reads or writes the raw number
 // (docs/adr/0069-quantities-carry-their-unit.md). Part of the OptiX bridge
@@ -22,6 +25,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/ray.h"
+#include "umbra/base/quantity/shutter_time.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -35,9 +39,9 @@ struct Ray {
   // The range of t it is traced over, both ends included.
   math::RayParameter<float> t_min;
   math::RayParameter<float> t_max;
-  // The ray's time within the shutter: 0 when the shutter opens,
-  // 1 when it closes.
-  float time;
+  // When the ray is cast. OptiX takes the time as the fraction of the
+  // shutter: 0 when the shutter opens, 1 when it closes.
+  quantity::ShutterFraction time;
 };
 
 // What a trace does besides finding the nearest hit: which instances it
@@ -65,7 +69,7 @@ __device__ __forceinline__ void Trace(OptixTraversableHandle top, Ray ray,
                                       const TraceOptions& options,
                                       Payload&... payload) {
   optixTrace(top, ray.origin, ray.direction, ray.t_min.Value(),
-             ray.t_max.Value(), ray.time, options.mask, options.flags,
+             ray.t_max.Value(), ray.time.Value(), options.mask, options.flags,
              options.sbt_offset, options.sbt_stride, options.miss_record,
              payload...);
 }

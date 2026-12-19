@@ -268,9 +268,12 @@ std::string DescribeMotion(const contract::prim::ChangeSet& changes,
   for (const contract::prim::Camera& camera : changes.cameras.added) {
     motion.samples = std::max(motion.samples, camera.camera_to_world.size());
   }
+  // The line names the shutter's ends as USD authors them, bare numbers of
+  // frames.
   return std::format(
-      "shutter {}..{}, {} moving (max {} {})", shutter.open, shutter.close,
-      base::diagnostic::FormatCount(motion.moving), motion.samples,
+      "shutter {}..{}, {} moving (max {} {})", shutter.open.Value(),
+      shutter.close.Value(), base::diagnostic::FormatCount(motion.moving),
+      motion.samples,
       base::diagnostic::Plural(motion.samples, "sample", "samples"));
 }
 

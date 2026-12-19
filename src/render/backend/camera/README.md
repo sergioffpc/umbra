@@ -23,12 +23,13 @@ Public headers (`include/umbra/render/backend/camera/`):
   - `GenerateRay`: the ray through a pixel, at the pixel's
     `CameraSamples`, as a point and a direction in world space. It is
     single-source. The samples give the pixel filter's offset, the point of
-    a thin lens and the time within the shutter.
+    a thin lens and the time within the shutter, a `ShutterFraction`.
   - `CameraToNdc`: the camera's projection to NDC, as OpenEXR's worldToNDC
     takes it.
 - `camera_model.h`, host code, once per product:
   - `MakeCameraModel`: the camera model of a camera, for the product that
-    the frame parameters describe.
+    the frame parameters describe. Its frame time is the one place where a
+    `FrameOffset` becomes a `ShutterFraction`.
 
 `memory` finds the frame's camera among the cameras a device holds by id.
 It makes that camera's model with `MakeCameraModel`

@@ -50,6 +50,7 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/prim/light.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/sampled_density.h"
@@ -103,8 +104,9 @@ class Sampled {
   }
 
   // Returns the sample at `uniforms`, at `time`.
-  [[nodiscard]] LightSample At(const LightUniforms& uniforms,
-                               float time = 0.0F) const {
+  [[nodiscard]] LightSample At(
+      const LightUniforms& uniforms,
+      base::quantity::ShutterFraction time = {}) const {
     return SampleLight(arrays_.View(), {.point = {}, .time = time},
                        wavelengths_, uniforms, *tables_);
   }
@@ -114,8 +116,7 @@ class Sampled {
   [[nodiscard]] float DensityAt(
       std::uint32_t emitter,
       const base::math::Pointf<base::math::World>& point) const {
-    return DensityOf(arrays_.View(), {.point = {}, .time = 0.0F}, emitter,
-                     point)
+    return DensityOf(arrays_.View(), {.point = {}, .time = {}}, emitter, point)
         .Mean()
         .Value();
   }
@@ -266,7 +267,8 @@ TEST(SampleLightTest, GivesNothingWhereItHasNoDensity) {
   for (const contract::prim::Light* const light :
        {&edge_on.light, &vanishing.light, &around.light}) {
     const LightSample sample =
-        Sampled({light}).At({.choice = 0.5F, .point = {0.5F, 0.5F}}, 1.0F);
+        Sampled({light}).At({.choice = 0.5F, .point = {0.5F, 0.5F}},
+                            base::quantity::ShutterFraction(1.0F));
     EXPECT_EQ(sample.radiance, spectrum::SampledSpectrum());
     EXPECT_TRUE(std::isinf(DensityOf(sample)));
     EXPECT_TRUE(base::math::IsUnitLength(sample.direction));
@@ -420,7 +422,7 @@ TEST(DensityTowardTest, IsTheDensityOfTheSample) {
     float total = 0.0F;
     for (const std::uint32_t emitter : lights.Table().infinite) {
       if (emitter == sample.emitter) {
-        total = DensityToward(lights.Table(), emitter, 0.0F, sample.direction)
+        total = DensityToward(lights.Table(), emitter, {}, sample.direction)
                     .Mean()
                     .Value();
       }

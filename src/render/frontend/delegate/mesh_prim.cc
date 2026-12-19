@@ -157,9 +157,9 @@ TimedSamples<pxr::VtValue> SampleComputedPoints(
   // Every time is computed, and none is dropped. More than kMaxMotionSamples
   // samples are resampled down, as a plain primvar's are.
   Utils::SampleComputedPrimvarValues<kMaxMotionSamples>(
-      {computed}, &delegate, static_cast<float>(shutter.open),
-      static_cast<float>(shutter.close),
-      std::numeric_limits<std::size_t>::max(), &values);
+      {computed}, &delegate, HydraTimeOf(shutter.open),
+      HydraTimeOf(shutter.close), std::numeric_limits<std::size_t>::max(),
+      &values);
   const auto found = values.find(pxr::HdTokens->points);
   if (found == values.end()) {
     return {};

@@ -154,7 +154,7 @@ TimedSamples<T> FromArray(
   for (const auto& [time, value] :
        std::views::zip(sampled.times, sampled.values) |
            std::views::take(sampled.count)) {
-    samples.times.push_back(time);
+    samples.times.push_back(FrameOffsetOf(time));
     samples.values.push_back(value);
   }
   return samples;

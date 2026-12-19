@@ -27,6 +27,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/pixel/pixel_filter.h"
@@ -92,7 +93,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline camera::CameraSamples DrawCameraSamples(
   return {
       .filter = pixel::SamplePixelFilter({filter.front(), filter.back()}),
       .lens = {lens.front(), lens.back()},
-      .time = time.front(),
+      .time = base::quantity::ShutterFraction(time.front()),
   };
 }
 

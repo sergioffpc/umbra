@@ -180,10 +180,7 @@ scene::Shutter RenderDelegate::ShutterOf(const pxr::SdfPath& settings) const {
   if (camera == prims_.cameras.end()) {
     return {};
   }
-  const scene::Shutter shutter{
-      .open = camera->second->GetShutterOpen(),
-      .close = camera->second->GetShutterClose(),
-  };
+  const scene::Shutter shutter = camera->second->OwnShutter();
   return IsMotionBlurred(shutter) ? shutter : scene::Shutter{};
 }
 

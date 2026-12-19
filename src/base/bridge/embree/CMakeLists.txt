@@ -31,5 +31,6 @@ umbra_add_bridge(
   base::core
   base::diagnostic
   base::math
+  base::quantity
   LINK
   embree)
