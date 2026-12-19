@@ -39,8 +39,10 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/wait_sampler.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/thread/thread_setup.h"
@@ -83,14 +85,49 @@ protocol::DeviceProductFigures ProductFiguresOf(
   };
 }
 
-// Puts the live figures of `node`'s devices on the process's board, under
-// the id of no render node: they are the process's own.
+// Puts the live figures of `node`'s devices, on `host`, on the process's
+// board. They go under the id of no render node: they are the process's
+// own.
 void PostOwnDevices(const RenderNode& node,
+                    const base::identity::HostName& host,
                     std::span<const base::machine::LiveFigures> figures) {
   base::machine::PostLiveDevices(
-      base::identity::kNoRenderNode, node.host,
+      base::identity::kNoRenderNode, host,
       protocol::NamedFiguresOf(node.devices, figures),
       std::chrono::steady_clock::now());
+}
+
+// The heartbeat of `sources` now. It holds the time the process's wait
+// sampler has caught so far. Until the render node is ready, it holds
+// nothing else. From then on it says how far the feeds are and what each
+// device says of itself, and the devices' figures go on the process's board.
+protocol::NodeHeartbeat HeartbeatOf(const BeatSources& sources)
+    UMBRA_REQUIRES(sources.ready) {
+  protocol::NodeHeartbeat heartbeat;
+  if (const NodeStage* const stage = sources.stage; stage != nullptr) {
+    heartbeat = sources.feeds->Heartbeat();
+    heartbeat.devices = stage->LiveFigures();
+    PostOwnDevices(*sources.node, *sources.host, heartbeat.devices);
+  }
+  if (const std::optional<base::machine::SampledWaits> waits =
+          base::machine::ProcessWaitSampler().Read();
+      waits.has_value()) {
+    heartbeat.sampled_disk = waits->disk;
+    heartbeat.sampled_network = waits->network;
+  }
+  return heartbeat;
+}
+
+// Posts the heartbeat of `sources` now through `outbox`. It builds and
+// posts the heartbeat in one hold of `sources.ready`, so that kReady never
+// passes a heartbeat built before it.
+void PostHeartbeat(Outbox& outbox, const BeatSources& sources)
+    UMBRA_EXCLUDES(sources.ready) {
+  const std::scoped_lock lock(sources.ready);
+  outbox.Post(
+      [heartbeat = HeartbeatOf(sources)](transport::Connection& connection) {
+        return protocol::Send(connection, heartbeat);
+      });
 }
 
 }  // namespace
@@ -109,13 +146,7 @@ void Beat(const std::stop_token& stop, Outbox& outbox,
     if (clock() < next) {
       continue;
     }
-    protocol::NodeHeartbeat heartbeat = sources.feeds->Heartbeat();
-    heartbeat.devices = sources.stage->LiveFigures();
-    PostOwnDevices(*sources.node, heartbeat.devices);
-    outbox.Post(
-        [heartbeat = std::move(heartbeat)](transport::Connection& connection) {
-          return protocol::Send(connection, heartbeat);
-        });
+    PostHeartbeat(outbox, sources);
     next = clock() + protocol::kHeartbeatInterval;
   }
   // The run's devices render no more.
@@ -519,9 +550,9 @@ void FrameService::SayLeaving(
   });
 }
 
-void FrameService::PostLeave(protocol::NodeLeave leave) {
-  outbox_->Post([leave = std::move(leave)](transport::Connection& connection) {
-    return protocol::Send(connection, leave);
+void FrameService::PostLeave(protocol::NodeBye bye) {
+  outbox_->Post([bye = std::move(bye)](transport::Connection& connection) {
+    return protocol::Send(connection, bye);
   });
 }
 

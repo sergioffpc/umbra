@@ -222,13 +222,13 @@ class LoggedRenderNode {
                    std::optional<std::uint32_t> sits_out = std::nullopt)
       : thread_([this, &network, &log, products = std::move(products), finish,
                  sits_out] {
-          auto link = network.Connect(transport::Endpoint{});
+          auto link = network.Connect(transport::Endpoint{},
+                                      base::identity::HostName("render-01"));
           if (!link.has_value()) {
             ADD_FAILURE() << link.error().message();
             return;
           }
           const RenderNode node{
-              .host = base::identity::HostName("render-01"),
               .devices = {{.name = "cpu0",
                            .kind = contract::metric::DeviceKind::kCpu,
                            .memory_bytes = base::quantity::Bytes()},
@@ -308,7 +308,7 @@ transport::Link Admit(transport::InMemoryNetwork& network,
     run.time_codes.emplace_back(frame);
   }
   EXPECT_TRUE(protocol::Send(*link->control, run).has_value());
-  Expect(*link->control, MessageKind::kJoin);
+  Expect(*link->control, MessageKind::kReady);
   EXPECT_TRUE(link->control->Send(MessageKind::kAccepted, {}).has_value());
   return *std::move(link);
 }
@@ -467,8 +467,7 @@ TEST(RenderNodeFramesTest, LeavesNamingBothListsWhenTheProductsDiffer) {
   transport::Connection& connection = *link.control;
 
   Announce(connection, 0, {"/Render/beauty"});
-  const auto left =
-      protocol::ReadLeave(Expect(connection, MessageKind::kLeave));
+  const auto left = protocol::ReadBye(Expect(connection, MessageKind::kBye));
   ASSERT_TRUE(left.has_value());
   EXPECT_NE(left->reason.find("/Render/beauty, /Render/aux"), std::string::npos)
       << left->reason;

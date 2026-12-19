@@ -28,7 +28,10 @@
 //   on a virtiofs mount. The process's wait sampler counts the time a
 //   thread of umbra's process waited on one
 //   (include/umbra/base/machine/wait_sampler.h). The sample holds it beside
-//   the PSI total, and the progress shows the larger share of the two.
+//   the PSI total. The sampled waits of the render nodes of the same
+//   machine, which their heartbeats carry, come apart
+//   (include/umbra/base/machine/live_waits.h). The progress shows the
+//   largest share of them all.
 // - Network mounts: the network file systems, read through
 //   include/umbra/base/machine/network_mounts.h.
 //   - NFS. /proc/self/mountstats gives, for each NFS mount, the bytes read
@@ -85,6 +88,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/network.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/live_waits.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -201,6 +205,10 @@ struct MachineSample {
   // The machine's host name, as its render nodes name it on the board, as
   // the app adds it. The board's devices of this host are the machine's.
   identity::HostName host;
+  // The render nodes' sampled waits on their board, as the app adds them
+  // (include/umbra/base/machine/live_waits.h). Those of the render nodes of
+  // `host` count on the machine's IO line.
+  std::vector<LiveWaits> node_waits;
 };
 
 // Reads the machine's counters. It finds the files once, at construction:

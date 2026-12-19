@@ -30,12 +30,12 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
     case MessageKind::kAccepted:
     case MessageKind::kStop:
       return 0;
-    case MessageKind::kJoin:
+    case MessageKind::kReady:
     case MessageKind::kHeartbeat:
     case MessageKind::kCommitted:
     case MessageKind::kBlockRequest:
     case MessageKind::kBlock:
-    case MessageKind::kLeave:
+    case MessageKind::kBye:
     case MessageKind::kRun:
     case MessageKind::kRefused:
     case MessageKind::kFrame:
@@ -58,7 +58,7 @@ std::string_view MessageKindName(MessageKind kind) {
       return "hello";
     case MessageKind::kWelcome:
       return "welcome";
-    case MessageKind::kJoin:
+    case MessageKind::kReady:
       return "join";
     case MessageKind::kHeartbeat:
       return "heartbeat";
@@ -70,7 +70,7 @@ std::string_view MessageKindName(MessageKind kind) {
       return "block";
     case MessageKind::kEnd:
       return "end";
-    case MessageKind::kLeave:
+    case MessageKind::kBye:
       return "leave";
     case MessageKind::kRun:
       return "run";

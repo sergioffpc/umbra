@@ -39,12 +39,17 @@ Public headers (`include/umbra/network/protocol/`):
     system.
 - `protocol.h`: the messages of a render node's run, one connection per
   render node, and their layout.
-  - The messages of joining: the run, the join with the stage identity,
-    the refusal, and the leave.
+  - The messages of joining: the run, the render node ready with its stage
+    identity (`kReady`), the acceptance or the refusal, and the leave
+    (`kBye`).
   - The messages of a frame: the frames, each device's commit, the
     requests and blocks of passes, the grants of partial films, and the
     partial films.
-  - A render node's heartbeat, and its figures of a frame.
+  - A render node's heartbeat, and its figures of a frame. A render node
+    beats from the run on. Its heartbeat carries the time its wait sampler
+    caught on the disk and on the network mounts
+    (`docs/adr/0077-a-hello-names-the-render-nodes-host.md`). Until it is
+    ready, the heartbeat holds those times alone.
   - `FilmSender`: sends a partial film a message at a time, header then
     chunks of its planes.
 

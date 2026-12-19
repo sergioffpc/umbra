@@ -11,9 +11,9 @@
 //   coordinator node                             render node
 //   kRun: scene, settings, frames,       ──────►  opens the stage
 //         the current frame
-//                                        ◄──────  kJoin: host, devices,
-//                                                 the stage's identity, load
-//                                                 (or kLeave: why it cannot
+//                                        ◄──────  kReady: devices, the
+//                                                 stage's identity, load
+//                                                 (or kBye: why it cannot
 //                                                 open the stage)
 //   kAccepted, or kRefused: why          ──────►
 //   kFrame: number, time code, products  ──────►  commits the frame it
@@ -36,7 +36,7 @@
 //                                        ◄──────  kFigures: the frame
 //                                                 before's figures
 //   kStop: leave cleanly                 ──────►  sends its films, then
-//                                        ◄──────  kLeave: why, and the
+//                                        ◄──────  kBye: why, and the
 //                                                 error, when it cannot
 //                                                 go on or is asked to
 //                                                 stop; its figures, when
@@ -97,7 +97,6 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
@@ -157,7 +156,7 @@ struct RunMessage {
   base::quantity::FrameIndex current_frame;
 };
 
-// A device of a render node, as the render node reports it in kJoin.
+// A device of a render node, as the render node reports it in kReady.
 struct NodeDevice {
   // The device's name on the render node ("cpu0", "gpu1").
   std::string name;
@@ -196,10 +195,9 @@ struct NodeDevice {
   return named;
 }
 
-// kJoin: the render node, once it has opened the stage.
-struct NodeJoin {
-  // The host name of the render node's machine.
-  base::identity::HostName host;
+// kReady: the render node, once it has opened the stage. Its hello named
+// its host (include/umbra/network/transport/transport.h).
+struct NodeReady {
   // The devices the render node renders on, in its order.
   std::vector<NodeDevice> devices;
   // The identity of the stage the render node opened. The coordinator node
@@ -263,7 +261,7 @@ struct ProductView {
 struct CommittedFrame {
   // The frame's number.
   base::quantity::FrameIndex frame;
-  // Each device's commit, in the order kJoin gave the devices.
+  // Each device's commit, in the order kReady gave the devices.
   std::vector<DeviceCommit> devices;
   // Each product's view of the frame, in the RenderSettings' order. Empty
   // for a render node whose stage gives none.
@@ -307,8 +305,13 @@ struct FilmGrant {
 // far its devices are with the current frame, and what each device says of
 // itself. The coordinator node's
 // progress counts these passes between two films
-// (include/umbra/coordinator/run/product_progress.h). The coordinator node's
+// (include/umbra/coordinator/run/product_progress.h). It also says how long
+// the render node's threads waited on FUSE mounts. The coordinator node's
 // own heartbeat carries nothing.
+//
+// A render node beats from the run on (kRun). Until it is ready (kReady),
+// its heartbeat holds the sampled waits alone: the frame 0, no pass and no
+// device.
 struct NodeHeartbeat {
   // The frame of the render node's feeds.
   base::quantity::FrameIndex frame;
@@ -316,7 +319,7 @@ struct NodeHeartbeat {
   // have finished so far, sent in a film or not. Each count only grows.
   std::vector<base::quantity::PassCount> finished;
   // Each device's live figures, in the order of the render node's devices
-  // (kJoin), as the live progress shows them
+  // (kReady), as the live progress shows them
   // (include/umbra/base/machine/live_devices.h). Each figure may be absent. On
   // the wire, a device is 7 optionals: the time waited in nanoseconds, the
   // memory in use and in all in bytes, the slowdown as a byte, and a GPU's
@@ -324,6 +327,15 @@ struct NodeHeartbeat {
   // as doubles. The GPUs' shares make the machine's GPU line: `umbra join`
   // shows its own, and `umbra render` those of the render node it forks.
   std::vector<base::machine::LiveFigures> devices;
+  // The time the render node's wait sampler caught its threads waiting on
+  // the disk: on a virtiofs mount (include/umbra/base/machine/wait_sampler.h).
+  // It is cumulative, from the sampler's start in the render node's process,
+  // and absent when the sampler has no source. On the wire, it is an
+  // optional duration in nanoseconds.
+  std::optional<std::chrono::nanoseconds> sampled_disk;
+  // The same time, caught waiting on the network mounts: on a FUSE network
+  // mount.
+  std::optional<std::chrono::nanoseconds> sampled_network;
 };
 
 // kFilmHeader: the head of a partial film.
@@ -346,8 +358,8 @@ struct FilmChunk {
   std::span<const std::byte> bytes;
 };
 
-// kLeave: the render node leaves the run.
-struct NodeLeave {
+// kBye: the render node leaves the run.
+struct NodeBye {
   // Why the render node leaves, for the coordinator node's warning.
   std::string reason;
   // The error that made the render node leave, as a failed device gave it.
@@ -362,7 +374,7 @@ struct NodeLeave {
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const RunMessage& run);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
-    transport::Connection& connection, const NodeJoin& join);
+    transport::Connection& connection, const NodeReady& ready);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const Refusal& refusal);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
@@ -378,7 +390,7 @@ struct NodeLeave {
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const FilmGrant& grant);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
-    transport::Connection& connection, const NodeLeave& leave);
+    transport::Connection& connection, const NodeBye& bye);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const NodeHeartbeat& heartbeat);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
@@ -440,7 +452,7 @@ class FilmSender {
 // Reads the payload of a message of its kind.
 [[nodiscard]] std::expected<RunMessage, base::core::Error> ReadRun(
     std::span<const std::byte> payload);
-[[nodiscard]] std::expected<NodeJoin, base::core::Error> ReadJoin(
+[[nodiscard]] std::expected<NodeReady, base::core::Error> ReadReady(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<Refusal, base::core::Error> ReadRefusal(
     std::span<const std::byte> payload);
@@ -456,7 +468,7 @@ class FilmSender {
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<FilmGrant, base::core::Error> ReadFilmGrant(
     std::span<const std::byte> payload);
-[[nodiscard]] std::expected<NodeLeave, base::core::Error> ReadLeave(
+[[nodiscard]] std::expected<NodeBye, base::core::Error> ReadBye(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<NodeHeartbeat, base::core::Error> ReadHeartbeat(
     std::span<const std::byte> payload);

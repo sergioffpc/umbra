@@ -26,11 +26,15 @@
 // - the render node's id;
 // - the Build of umbra that sends it (include/umbra/base/core/build.h).
 //
+// A hello holds a fifth: the host name of the render node's machine. So the
+// coordinator node names a render node by its host from its first message
+// on, while the render node still opens its stage.
+//
 // The exchange:
 //
 //   render node                            coordinator node
-//   hello   (control, 0, build)    ───►  checks the build, gives the next
-//                                        id, counting up from 1
+//   hello (control, 0, build, host) ───►  checks the build, gives the next
+//                                         id, counting up from 1
 //           ◄───  welcome (control, id, build)
 //   checks the build
 //
@@ -45,8 +49,10 @@
 // A coordinator node may find that the render node's build differs. It then
 // answers with its own build and the id of no render node, 0, and closes
 // the connection. Each end fails with an error that names both builds. Every
-// build lays out the frame's header and the greetings alike, so any two
-// builds get this far. The magic refuses a peer that is not umbra before
+// build lays out the frame's header and the greetings alike up to the
+// build, so any two builds get this far. The host is the one field a build
+// may lack: docs/adr/0077-a-hello-names-the-render-nodes-host.md says what
+// each build then reads. The magic refuses a peer that is not umbra before
 // its bytes are read as a greeting.
 //
 // After the welcome, each end proves that it holds the cluster token, or
@@ -136,6 +142,9 @@ struct Link {
   // endpoint. On the coordinator node, it is the render node's address and
   // port.
   Endpoint peer;
+  // The host name of the render node's machine, as its hello says it. Both
+  // ends hold the same name.
+  base::identity::HostName host;
   // The one connection. It carries every message, and each film in chunks.
   std::unique_ptr<Connection> control;
 };

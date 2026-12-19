@@ -91,11 +91,13 @@ void ExpectCarried(Connection& sender, Connection& receiver, MessageKind kind) {
 }
 
 // A coordinator node accepts a render node of its own build. Both ends hold a
-// Link of the same render node id, the first one. The connection carries
-// messages both ways. The test sends the kinds of message that a render sends.
+// Link of the same render node id, the first one, and of the host the hello
+// named. The connection carries messages both ways. The test sends the kinds
+// of message that a render sends.
 TEST(InMemoryTransportTest, AcceptsARenderNodeOfItsBuild) {
   InMemoryNetwork network;
-  auto render_node = network.Connect(kCoordinatorNode);
+  auto render_node =
+      network.Connect(kCoordinatorNode, base::identity::HostName("render-01"));
   ASSERT_TRUE(render_node.has_value()) << render_node.error().message();
   auto accepted = network.Accept(kNow);
   if (!accepted.has_value() || !accepted->has_value()) {
@@ -105,10 +107,12 @@ TEST(InMemoryTransportTest, AcceptsARenderNodeOfItsBuild) {
 
   EXPECT_EQ(render_node->render_node, base::identity::RenderNodeId{1});
   EXPECT_EQ(coordinator_node.render_node, render_node->render_node);
+  EXPECT_EQ(coordinator_node.host, base::identity::HostName("render-01"));
+  EXPECT_EQ(render_node->host, coordinator_node.host);
   EXPECT_EQ(render_node->peer, kCoordinatorNode);
 
   ExpectCarried(*render_node->control, *coordinator_node.control,
-                MessageKind::kJoin);
+                MessageKind::kReady);
   ExpectCarried(*coordinator_node.control, *render_node->control,
                 MessageKind::kFrame);
   ExpectCarried(*coordinator_node.control, *render_node->control,

@@ -236,14 +236,14 @@ TEST_F(CoordinatorNodeDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
                                       .frame_ended = {},
                                   });
   });
-  auto link = network.Connect(network::transport::Endpoint{});
+  auto link = network.Connect(network::transport::Endpoint{},
+                              base::identity::HostName("scripted"));
   ASSERT_TRUE(link.has_value()) << link.error().message();
   network::transport::Connection& connection = *link->control;
   Expect(connection, network::transport::MessageKind::kRun);
   ASSERT_TRUE(network::protocol::Send(
                   connection,
-                  network::protocol::NodeJoin{
-                      .host = base::identity::HostName("scripted"),
+                  network::protocol::NodeReady{
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},

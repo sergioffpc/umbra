@@ -245,7 +245,7 @@ std::expected<void, Fault> FrameRun::Act(
       return passes_.Begin(member, received.payload);
     case MessageKind::kFilmChunk:
       return passes_.Take(member, received.payload);
-    case MessageKind::kLeave:
+    case MessageKind::kBye:
       return Left(member, received.payload);
     case MessageKind::kHeartbeat:
       return passes_.Hear(member, received.payload);
@@ -320,7 +320,7 @@ std::expected<void, Fault> FrameRun::Figures(
 
 std::expected<void, Fault> FrameRun::Left(Member& member,
                                           std::span<const std::byte> payload) {
-  auto left = network::protocol::ReadLeave(payload);
+  auto left = network::protocol::ReadBye(payload);
   if (!left.has_value()) {
     return std::unexpected(Fault(left.error().message()));
   }

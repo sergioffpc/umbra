@@ -22,8 +22,10 @@
 // 2. cluster_connection_fuzzer: what a connection carries from its first
 //    byte. A connection in memory records it (fuzz/replay_connection.h). The
 //    seeds hold each end's greetings:
-//    - the render node's greeting, followed by its answer to the token's
-//      challenge;
+//    - the render node's greeting, which names its host, followed by its
+//      answer to the token's challenge;
+//    - the same greeting without a host, as a build released before the
+//      host sends it;
 //    - the coordinator node's greeting, followed by its challenge and its
 //      verdict, accepted or refused;
 //    - a refusal of another build;
@@ -31,11 +33,13 @@
 //      messages of a run.
 // 3. remote_protocol_fuzzer: each message of a run, as protocol.h encodes
 //    it, behind the number of its kind:
-//    - the run, a join, a refusal and a frame;
+//    - the run, a kReady, a refusal and a frame;
 //    - a commit with a product's view, a request and a block;
 //    - a film's readiness and grant, its header and a chunk;
-//    - a heartbeat and the figures of a frame;
-//    - a leave with those figures, and a leave without them.
+//    - a heartbeat with its sampled waits, one without them, and one of a
+//      render node not ready yet, with its sampled waits alone;
+//    - the figures of a frame;
+//    - a kBye with those figures, and a kBye without them.
 // 4. ies_profile_fuzzer: an IES profile of each photometric type that umbra
 //    reads, and of each symmetry. One more profile includes TILT data.
 // 5. ies_tilt_fuzzer: a profile of each form of the TILT line, and a TILT
@@ -212,17 +216,26 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
                   MessageKind::kHello,
                   {.role = kControlRole,
                    .render_node = kNoRenderNode,
-                   .build = build}},
+                   .build = build,
+                   .host = base::identity::HostName("render-01")}},
+           Stream{"hello-no-host",
+                  MessageKind::kHello,
+                  {.role = kControlRole,
+                   .render_node = kNoRenderNode,
+                   .build = build,
+                   .host = {}}},
            Stream{"welcome-control",
                   MessageKind::kWelcome,
                   {.role = kControlRole,
                    .render_node = RenderNodeId{1},
-                   .build = build}},
+                   .build = build,
+                   .host = {}}},
            Stream{"refusal-build",
                   MessageKind::kWelcome,
                   {.role = kControlRole,
                    .render_node = kNoRenderNode,
-                   .build = {.version = build.version, .commit = "another"}}},
+                   .build = {.version = build.version, .commit = "another"},
+                   .host = {}}},
        }) {
     ReplayConnection connection;
     Greet(connection, stream.kind, stream.greeting);
@@ -238,7 +251,10 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   }
   ReplayConnection refused;
   Greet(refused, MessageKind::kWelcome,
-        {.role = kControlRole, .render_node = RenderNodeId{1}, .build = build});
+        {.role = kControlRole,
+         .render_node = RenderNodeId{1},
+         .build = build,
+         .host = {}});
   sent(network::transport::SendChallenge(
       refused, {.token = network::transport::TokenHeld::kNo, .nonce = nonce}));
   sent(network::transport::SendVerdict(
@@ -246,14 +262,17 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   WriteStream(dir, "refusal-token", refused);
   ReplayConnection run;
   Greet(run, MessageKind::kHello,
-        {.role = kControlRole, .render_node = kNoRenderNode, .build = build});
+        {.role = kControlRole,
+         .render_node = kNoRenderNode,
+         .build = build,
+         .host = base::identity::HostName("render-01")});
   sent(network::transport::SendAnswer(run, answer));
-  Send(run, MessageKind::kJoin, small);
+  Send(run, MessageKind::kReady, small);
   Send(run, MessageKind::kHeartbeat);
   Send(run, MessageKind::kBlockRequest, small);
   Send(run, MessageKind::kCommitted, small);
   Send(run, MessageKind::kFilmHeader, small);
-  Send(run, MessageKind::kLeave, small);
+  Send(run, MessageKind::kBye, small);
   Send(run, MessageKind::kEnd);
   WriteStream(dir, "control-run", run);
 }
@@ -325,9 +344,8 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
           .time_codes = {base::quantity::TimeCode(1.0), std::nullopt},
           .current_frame = FrameIndex(1)});
   WriteRemoteSeed(
-      dir, "join", MessageKind::kJoin,
-      network::protocol::NodeJoin{
-          .host = base::identity::HostName("render-01"),
+      dir, "ready", MessageKind::kReady,
+      network::protocol::NodeReady{
           .devices = {{.name = "cpu0",
                        .kind = contract::metric::DeviceKind::kCpu,
                        .memory_bytes = base::quantity::kKiB}},
@@ -365,16 +383,34 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                       .frame = FrameIndex(2),
                       .finished = {PassCount(4), PassCount(0)},
                       .devices = {HeartbeatFiguresOfADevice()},
+                      .sampled_disk = std::chrono::milliseconds(250),
+                      .sampled_network = std::chrono::nanoseconds(0),
+                  });
+  WriteRemoteSeed(dir, "heartbeat-no-sampler", MessageKind::kHeartbeat,
+                  network::protocol::NodeHeartbeat{
+                      .frame = FrameIndex(2),
+                      .finished = {PassCount(4)},
+                      .devices = {HeartbeatFiguresOfADevice()},
+                      .sampled_disk = std::nullopt,
+                      .sampled_network = std::nullopt,
+                  });
+  WriteRemoteSeed(dir, "heartbeat-not-ready", MessageKind::kHeartbeat,
+                  network::protocol::NodeHeartbeat{
+                      .frame = FrameIndex(0),
+                      .finished = {},
+                      .devices = {},
+                      .sampled_disk = std::chrono::milliseconds(40),
+                      .sampled_network = std::chrono::milliseconds(10),
                   });
   WriteRemoteSeed(dir, "figures", MessageKind::kFigures, FiguresOfAFrame());
   WriteRemoteSeed(
-      dir, "leave", MessageKind::kLeave,
-      network::protocol::NodeLeave{
+      dir, "bye", MessageKind::kBye,
+      network::protocol::NodeBye{
           .reason = "suspended", .message = "", .figures = FiguresOfAFrame()});
-  WriteRemoteSeed(dir, "leave-failed", MessageKind::kLeave,
-                  network::protocol::NodeLeave{.reason = "a device failed",
-                                               .message = "out of memory",
-                                               .figures = std::nullopt});
+  WriteRemoteSeed(dir, "bye-failed", MessageKind::kBye,
+                  network::protocol::NodeBye{.reason = "a device failed",
+                                             .message = "out of memory",
+                                             .figures = std::nullopt});
   const std::vector<float> counts(2, 4.0F);
   std::vector<float> means(8, 0.5F);
   const std::array planes = {contract::product::FilmVar{

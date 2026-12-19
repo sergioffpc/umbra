@@ -42,7 +42,7 @@
 //    those whose connection closed. The coordinator node does not judge a
 //    render node that is heard by its films. A device that fails makes its
 //    render node leave. A render node slow to render is waited for. The
-//    coordinator node removes a render node that is lost or leaves (kLeave):
+//    coordinator node removes a render node that is lost or leaves (kBye):
 //    - the passes it held return to their ledgers;
 //    - its film arriving is dropped, and the next film is granted;
 //    - its unsent passes leave the progress;
@@ -65,7 +65,7 @@
 //    at its next round. It reports no such frame, writes the checkpoint of
 //    that frame (FrameWrite::CheckpointOfFailed) and fails the run.
 // 6. Keep the figures each render node sends of each frame (FrameBook).
-//    They come in kFigures, or with a clean kLeave. Keep too what the
+//    They come in kFigures, or with a clean kBye. Keep too what the
 //    coordinator node measured of each render node over the frame (FrameRun,
 //    frame_run.h). That is the passes and films folded, the bytes received
 //    and the rate. It is also the passes returned, and whether the render
@@ -368,8 +368,8 @@ void Run::KeepFigures(Member& member,
     if (auto figures = network::protocol::ReadFigures(received.payload)) {
       book_.Keep(*std::move(figures), member.figures.number);
     }
-  } else if (received.kind == MessageKind::kLeave) {
-    if (auto left = network::protocol::ReadLeave(received.payload);
+  } else if (received.kind == MessageKind::kBye) {
+    if (auto left = network::protocol::ReadBye(received.payload);
         left.has_value() && left->figures.has_value()) {
       book_.Keep(*std::move(left->figures), member.figures.number);
     }

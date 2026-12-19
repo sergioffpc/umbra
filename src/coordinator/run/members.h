@@ -71,8 +71,8 @@ namespace umbra::coordinator::run {
 struct Member {
   // The render node's connections. The run uses the first.
   network::transport::Link link;
-  // The render node as it joined. Its number is set from the start, and its
-  // host and devices once it is accepted.
+  // The render node as it joined. Its number and its host are set from the
+  // start, as its greetings gave them, and its devices once it is accepted.
   RenderNodeRun figures;
   // Whether the render node has been accepted yet, and whether it is gone
   // since. A gone render node was lost, or left.
@@ -95,7 +95,7 @@ struct Member {
   std::string closed UMBRA_GUARDED_BY(closed_mutex);
 
   // How the coordinator node's log lines name the render node: "render node 2
-  // (render-02)". Before it reports its host: "render node 2 (joining)".
+  // (render-02)". One whose hello named no host: "render node 2 (joining)".
   [[nodiscard]] std::string Name() const;
 
   // Whether the render node renders: it is accepted, and not gone.
@@ -169,8 +169,8 @@ class Members {
   //    call.
   // 2. Look at the next connection in turn that has a message, and give
   //    what it means for the run.
-  //    a. Deal with a joining render node's join or leave here. Give
-  //       kJoined when the render node is accepted.
+  //    a. Deal with a joining render node's join, heartbeat or leave
+  //       here. Give kJoined when the render node is accepted.
   //    b. Give an accepted render node silent for kSilence as lost.
   // 3. Wait a moment when no connection has anything.
   //
@@ -242,14 +242,21 @@ class Members {
   [[nodiscard]] MemberEvent Received(
       std::size_t position, const network::transport::Received& received);
   // Handles `received`, which the joining render node at `position` of
-  // members_ sent. Accepts or refuses its join. Turns it away for a leave
-  // or any other message. Gives kJoined when it accepts the render node.
+  // members_ sent. Accepts or refuses its join. Hears its heartbeat, which
+  // changes nothing of the run. Turns it away for a leave or any other
+  // message. Gives kJoined when it accepts the render node.
   [[nodiscard]] MemberEvent Joining(
       std::size_t position, const network::transport::Received& received);
-  // Accepts the joining render node at `position`, which sent `join`. Refuses
+  // Hears `heartbeat`, which the joining render node at `position` of
+  // members_ sent while it opens its stage. Puts its sampled waits on the
+  // process's board. Turns the render node away when the heartbeat does not
+  // read.
+  [[nodiscard]] MemberEvent HearJoining(
+      std::size_t position, const network::transport::Received& heartbeat);
+  // Accepts the joining render node at `position`, which sent `ready`. Refuses
   // it when its stage identity is not the coordinator node's.
   [[nodiscard]] MemberEvent Join(std::size_t position,
-                                 network::protocol::NodeJoin join)
+                                 network::protocol::NodeReady ready)
       UMBRA_EXCLUDES(in_run_mutex_);
   // Refuses the joining render node at `position`, which joined, for `reason`.
   // Warns of it, tells the render node (kRefused), and turns it away.

@@ -594,9 +594,9 @@ class RenderNodeRun {
       : gate_(!gated), film_interval_(film_interval), frames_(frames) {
     coordinator_node_ = std::move(pair.coordinator_node);
     link_.render_node = base::identity::RenderNodeId{1};
+    link_.host = base::identity::HostName("render-01");
     link_.control = std::move(pair.render_node);
-    RenderNode node{.host = base::identity::HostName("render-01"),
-                    .devices = {}};
+    RenderNode node{.devices = {}};
     for (std::uint32_t index = 0; index < devices; ++index) {
       node.devices.push_back(
           {.name = contract::metric::DeviceName(
@@ -655,7 +655,7 @@ class RenderNodeRun {
                 .current_frame = base::quantity::FrameIndex(0),
             })
             .has_value());
-    ASSERT_EQ(Next(kPatience).kind, MessageKind::kJoin);
+    ASSERT_EQ(Next(kPatience).kind, MessageKind::kReady);
     ASSERT_TRUE(
         coordinator_node_->Send(MessageKind::kAccepted, {}).has_value());
     ASSERT_TRUE(protocol::Send(*coordinator_node_,
@@ -1132,8 +1132,7 @@ class OpenedBy {
       : thread_([this, &link, open = std::move(open)] {
           end_ =
               ServeRun(link,
-                       {.host = base::identity::HostName("render-02"),
-                        .devices = {{.name = "cpu0",
+                       {.devices = {{.name = "cpu0",
                                      .kind = contract::metric::DeviceKind::kCpu,
                                      .memory_bytes = base::quantity::Bytes()}}},
                        open);
@@ -1194,6 +1193,7 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
   transport::Link link{
       .render_node = base::identity::RenderNodeId{2},
       .peer = {},
+      .host = base::identity::HostName("render-02"),
       .control = std::move(pair.render_node),
   };
   const contract::provenance::StageIdentity identity{
@@ -1211,8 +1211,8 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
       protocol::Send(*pair.coordinator_node, OneFrameRun()).has_value());
 
   const Message join = FirstOf(*pair.coordinator_node);
-  ASSERT_EQ(join.kind, MessageKind::kJoin);
-  const auto read = protocol::ReadJoin(join.payload);
+  ASSERT_EQ(join.kind, MessageKind::kReady);
+  const auto read = protocol::ReadReady(join.payload);
   ASSERT_TRUE(read.has_value()) << read.error().message();
   EXPECT_EQ(read->identity, identity);
 
@@ -1230,6 +1230,7 @@ TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   transport::Link link{
       .render_node = base::identity::RenderNodeId{2},
       .peer = {},
+      .host = base::identity::HostName("render-02"),
       .control = std::move(pair.render_node),
   };
   OpenedBy node(
@@ -1243,8 +1244,8 @@ TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
       protocol::Send(*pair.coordinator_node, OneFrameRun()).has_value());
 
   const Message leave = FirstOf(*pair.coordinator_node);
-  ASSERT_EQ(leave.kind, MessageKind::kLeave);
-  const auto read = protocol::ReadLeave(leave.payload);
+  ASSERT_EQ(leave.kind, MessageKind::kBye);
+  const auto read = protocol::ReadBye(leave.payload);
   ASSERT_TRUE(read.has_value()) << read.error().message();
   EXPECT_EQ(read->reason, "cannot open /scene.usda: no such file");
   EXPECT_EQ(node.End(), RunEnd::kFailed);
@@ -1355,8 +1356,8 @@ TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
          leave.kind == MessageKind::kBlockRequest) {
     leave = run.Next(kPatience);
   }
-  ASSERT_EQ(leave.kind, MessageKind::kLeave);
-  const auto left = protocol::ReadLeave(leave.payload);
+  ASSERT_EQ(leave.kind, MessageKind::kBye);
+  const auto left = protocol::ReadBye(leave.payload);
   ASSERT_TRUE(left.has_value());
   EXPECT_EQ(left->reason, "the coordinator node asked it to stop");
   EXPECT_TRUE(left->message.empty());

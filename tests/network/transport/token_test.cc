@@ -77,6 +77,7 @@ Greeting ThisHello() {
       .role = kControlRole,
       .render_node = base::identity::kNoRenderNode,
       .build = ThisBuild(),
+      .host = {},
   };
 }
 

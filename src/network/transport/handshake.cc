@@ -7,15 +7,19 @@
 //    render node's id, then the build. The role and the id are each a
 //    little-endian 32-bit number. The build is its version and its commit.
 //    Each is a little-endian 32-bit length, then that many bytes of
-//    printable ASCII.
+//    printable ASCII. A hello's host follows the commit, laid out the same
+//    way. A greeting that names no host ends at the commit
+//    (docs/adr/0077-a-hello-names-the-render-nodes-host.md).
 // 2. The reader checks a greeting in this order:
 //    a. The magic comes first. A peer that is not umbra is refused before
 //       its bytes are read as a greeting.
-//    b. Each length must be at most kMaxBuildFieldBytes. The reader checks
-//       it before it reads the bytes the length counts.
-//    c. Each byte of the build must be printable. A peer's build then
-//       reaches the log as text.
-//    d. No byte may follow the commit.
+//    b. Each length must be within its limit: kMaxBuildFieldBytes for a
+//       string of the build, and 1 to kMaxHostBytes for the host. The
+//       reader checks it before it reads the bytes the length counts.
+//    c. Each byte of a string must be printable. A peer's build and its
+//       host then reach the log as text.
+//    d. No byte may follow the host, or the commit of a greeting without
+//       one.
 // 3. The end then compares the peer's build with its own. Two builds refuse
 //    each other, and the error names both. The role and the id come
 //    after, since only the same build sends them.
@@ -48,6 +52,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
@@ -78,7 +83,8 @@ constexpr std::size_t kBuildOffset = 12;
 static_assert(kRenderNodeOffset + sizeof(base::identity::RenderNodeId) ==
               kBuildOffset);
 static_assert(kBuildOffset +
-                  (2 * (sizeof(std::uint32_t) + kMaxBuildFieldBytes)) ==
+                  (2 * (sizeof(std::uint32_t) + kMaxBuildFieldBytes)) +
+                  sizeof(std::uint32_t) + kMaxHostBytes ==
               kMaxGreetingBytes);
 
 // The kUnavailable error of a handshake that failed for `reason`.
@@ -116,20 +122,19 @@ bool IsPrintable(char character) {
   return character >= ' ' && character <= '~';
 }
 
-// Whether `field` may be a string of a greeting's build: printable ASCII of
-// at most kMaxBuildFieldBytes.
-bool IsGreetingField(std::string_view field) {
-  return field.size() <= kMaxBuildFieldBytes &&
-         std::ranges::all_of(field, IsPrintable);
+// Whether `field` may be a string of a greeting: printable ASCII of at most
+// `limit` bytes.
+bool IsGreetingField(std::string_view field, std::uint64_t limit) {
+  return field.size() <= limit && std::ranges::all_of(field, IsPrintable);
 }
 
-// Takes a string of the build off the front of `rest`: its length, then its
-// bytes. Returns none when the length exceeds kMaxBuildFieldBytes or the
-// size of `rest`. Returns none too when a byte is not printable ASCII.
-std::optional<std::string> TakeBuildField(std::span<const std::byte>& rest) {
+// Takes a string of a greeting off the front of `rest`: its length, then
+// its bytes. Returns none when the length exceeds `limit` or the size of
+// `rest`. Returns none too when a byte is not printable ASCII.
+std::optional<std::string> TakeField(std::span<const std::byte>& rest,
+                                     std::uint64_t limit) {
   const auto length = TakeNumber(rest);
-  if (!length.has_value() || *length > kMaxBuildFieldBytes ||
-      *length > rest.size()) {
+  if (!length.has_value() || *length > limit || *length > rest.size()) {
     return std::nullopt;
   }
   const std::span<const std::byte> bytes = rest.first(*length);
@@ -144,10 +149,27 @@ std::optional<std::string> TakeBuildField(std::span<const std::byte>& rest) {
   return field;
 }
 
-// Writes `field`, a string of the build, at the front of `out`: its length,
-// then its bytes. Returns the part of `out` after it. `out` must have room.
-std::span<std::byte> PutBuildField(std::string_view field,
-                                   std::span<std::byte> out) {
+// Takes the host off the front of `rest`, the bytes after the commit. A
+// greeting that names no host has none: the host is then empty. Returns none
+// when the host's field is not a string of 1 to kMaxHostBytes bytes. A field
+// of no bytes is refused, so that a greeting has one encoding.
+std::optional<base::identity::HostName> TakeHost(
+    std::span<const std::byte>& rest) {
+  if (rest.empty()) {
+    return base::identity::HostName();
+  }
+  auto host = TakeField(rest, kMaxHostBytes);
+  if (!host.has_value() || host->empty()) {
+    return std::nullopt;
+  }
+  return base::identity::HostName(std::move(*host));
+}
+
+// Writes `field`, a string of a greeting, at the front of `out`: its
+// length, then its bytes. Returns the part of `out` after it. `out` must
+// have room.
+std::span<std::byte> PutField(std::string_view field,
+                              std::span<std::byte> out) {
   PutBytes(static_cast<std::uint32_t>(field.size()),
            out.first<sizeof(std::uint32_t)>());
   out = out.subspan(sizeof(std::uint32_t));
@@ -157,27 +179,53 @@ std::span<std::byte> PutBuildField(std::string_view field,
   return out.subspan(field.size());
 }
 
+// Why `greeting` cannot be written, or none when it can. A string of its
+// build, or its host, is not printable ASCII within its limit.
+std::optional<Error> Unwritable(const Greeting& greeting) {
+  const Build& build = greeting.build;
+  if (!IsGreetingField(build.version, kMaxBuildFieldBytes) ||
+      !IsGreetingField(build.commit, kMaxBuildFieldBytes)) {
+    return Error(
+        ErrorCode::kInvalidArgument,
+        std::format("a greeting's build, {}, is not printable ASCII of at "
+                    "most {} bytes a string",
+                    FormatBuild(build), kMaxBuildFieldBytes));
+  }
+  if (!IsGreetingField(greeting.host.Text(), kMaxHostBytes)) {
+    return Error(
+        ErrorCode::kInvalidArgument,
+        std::format("a greeting's host, of {} bytes, is not printable ASCII "
+                    "of at most {} bytes",
+                    greeting.host.Text().size(), kMaxHostBytes));
+  }
+  return std::nullopt;
+}
+
 // Whether `role`, from a peer's greeting, is kControlRole, the only role.
 // Any other number off the wire is not a role.
 bool IsControlRole(std::uint32_t role) { return role == kControlRole; }
 
 // The greeting whose payload is `payload`. Returns none when the payload is
-// not a greeting's, in four cases:
+// not a greeting's, in five cases:
 //
 // - it is too short;
 // - it lacks the magic;
-// - TakeBuildField refuses a string of its build;
-// - bytes follow the commit.
+// - TakeField refuses a string of its build;
+// - TakeHost refuses its host;
+// - bytes follow the host.
 std::optional<Greeting> DecodeGreeting(std::span<const std::byte> payload) {
   if (payload.size() < kBuildOffset ||
       !std::ranges::equal(payload.first<kMagic.size()>(), kMagic)) {
     return std::nullopt;
   }
   std::span<const std::byte> rest = payload.subspan(kBuildOffset);
-  auto build_version = TakeBuildField(rest);
-  auto build_commit = TakeBuildField(rest);
-  if (!build_version.has_value() || !build_commit.has_value() ||
-      !rest.empty()) {
+  auto build_version = TakeField(rest, kMaxBuildFieldBytes);
+  auto build_commit = TakeField(rest, kMaxBuildFieldBytes);
+  if (!build_version.has_value() || !build_commit.has_value()) {
+    return std::nullopt;
+  }
+  auto host = TakeHost(rest);
+  if (!host.has_value() || !rest.empty()) {
     return std::nullopt;
   }
   const auto field = [&](std::size_t offset) {
@@ -192,6 +240,7 @@ std::optional<Greeting> DecodeGreeting(std::span<const std::byte> payload) {
               .version = std::move(*build_version),
               .commit = std::move(*build_commit),
           },
+      .host = std::move(*host),
   };
 }
 
@@ -352,13 +401,8 @@ Error HandshakeFailed(std::string_view reason, ErrorCode code) {
 
 std::expected<std::vector<std::byte>, Error> EncodeGreeting(
     const Greeting& greeting) {
-  const Build& build = greeting.build;
-  if (!IsGreetingField(build.version) || !IsGreetingField(build.commit)) {
-    return std::unexpected(Error(
-        ErrorCode::kInvalidArgument,
-        std::format("a greeting's build, {}, is not printable ASCII of at "
-                    "most {} bytes a string",
-                    FormatBuild(build), kMaxBuildFieldBytes)));
+  if (auto unwritable = Unwritable(greeting)) {
+    return std::unexpected(std::move(*unwritable));
   }
   std::array<std::byte, kMaxGreetingBytes> payload{};
   const auto out = std::span(payload);
@@ -366,11 +410,14 @@ std::expected<std::vector<std::byte>, Error> EncodeGreeting(
   PutBytes(greeting.role, out.subspan<kRoleOffset, 4>());
   PutBytes(std::to_underlying(greeting.render_node),
            out.subspan<kRenderNodeOffset, 4>());
-  const std::span<std::byte> after_version =
-      PutBuildField(build.version, out.subspan(kBuildOffset));
-  const std::span<std::byte> after_commit =
-      PutBuildField(build.commit, after_version);
-  const auto encoded = out.first(out.size() - after_commit.size());
+  std::span<std::byte> rest =
+      PutField(greeting.build.version, out.subspan(kBuildOffset));
+  rest = PutField(greeting.build.commit, rest);
+  // A greeting that names no host ends here, as in a build without the host.
+  if (!greeting.host.IsEmpty()) {
+    rest = PutField(greeting.host.Text(), rest);
+  }
+  const auto encoded = out.first(out.size() - rest.size());
   return std::vector<std::byte>(encoded.begin(), encoded.end());
 }
 
@@ -459,10 +506,13 @@ std::expected<Greeting, Error> AwaitHello(Connection& connection,
     // The welcome tells the render node this end's build. The render
     // node's own error then names both builds. The refusal stands whether
     // or not the welcome arrives.
+    // The welcome names no host. So it ends at the commit, where a build
+    // without the host stops reading.
     const Greeting refusal{
         .role = hello->role,
         .render_node = base::identity::kNoRenderNode,
         .build = build,
+        .host = {},
     };
     if (const auto told =
             SendGreeting(connection, MessageKind::kWelcome, refusal);

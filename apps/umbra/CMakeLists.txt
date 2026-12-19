@@ -14,7 +14,7 @@ find_package(absl CONFIG REQUIRED)
 # relay that writes a forked render node's stderr through that writer. A
 # library of its own, so that tests/umbra/ checks the presentation.
 add_library(umbra_app_diagnostics STATIC figure_marks.cc log_output.cc
-                                         machine_lines.cc
+                                         machine_lines.cc node_shares.cc
                                          progress_output.cc
                                          stderr_output.cc stderr_relay.cc)
 target_include_directories(umbra_app_diagnostics PUBLIC

@@ -118,7 +118,7 @@ std::expected<Ends, Error> Open(Medium medium) {
   ends.listener = std::move(*listener);
   const base::identity::Port port = ends.listener->port();
   auto dialed = std::async(std::launch::async, [port] {
-    TcpDialer dialer;
+    TcpDialer dialer(base::identity::HostName("benchmark"));
     return dialer.Connect({.address = kLoopback, .port = port});
   });
   auto accepted = ends.listener->Accept(kHandshakeWait);

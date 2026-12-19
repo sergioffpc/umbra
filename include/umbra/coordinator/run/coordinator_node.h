@@ -22,12 +22,12 @@
 //
 // 1. The render node connects. The coordinator node sends it the run (kRun),
 //    with the frame in progress.
-// 2. The render node opens the stage itself. This may take minutes, while
-//    the other render nodes render on.
-// 3. The render node joins (kJoin) with the identity of the stage it opened.
-//    The stage identity is the digest of each layer the stage used, and of
-//    its color configuration
-//    (include/umbra/contract/provenance/stage_identity.h).
+// 2. The render node opens the stage itself, which may take minutes. Its
+//    heartbeats come meanwhile, and keep it out of the run. Any other
+//    message but kReady and kBye turns it away.
+// 3. The render node joins (kReady) with the identity of the stage it opened.
+//    The stage identity is the digest of each layer the stage used, and of its
+//    color configuration (include/umbra/contract/provenance/stage_identity.h).
 // 4. The coordinator node compares that identity with its own. It computed its
 //    own as it read the stage, with payloads loaded, before closing it.
 //    a. When the two are the same, the coordinator node accepts the render node
@@ -40,12 +40,12 @@
 //       another scene. A film of its passes, folded with the others', would
 //       be an image of neither scene.
 //
-// A render node that cannot open the stage leaves (kLeave), and says why.
+// A render node that cannot open the stage leaves (kBye), and says why.
 // The coordinator node warns of it as of a refusal. The greetings refuse a
 // render node of another build before any of this
 // (include/umbra/network/transport/transport.h). The coordinator node's log
-// lines name a render node by the number its welcome gave it. They add its host
-// once it has joined: "render node 2 (render-02)".
+// lines name a render node by the number its welcome gave it, and by the
+// host its hello named: "render node 2 (render-02)".
 //
 // Handing out passes. Each product frame keeps a ledger of where each of
 // its passes is (include/umbra/contract/pass/pass_ledger.h). A pass is not yet
@@ -188,7 +188,7 @@
 // of that render node that arrives is discarded, and the product film stays
 // intact. The render node's finished, unsent passes leave the progress.
 //
-// A render node leaves (kLeave) when it is asked to stop, or when its device
+// A render node leaves (kBye) when it is asked to stop, or when its device
 // fails. It sends its films first, so only the passes that no film holds
 // return. The run goes on, and the coordinator node warns of a failure. When no
 // render node is left, a run with a cluster waits for another to join. A run
@@ -207,7 +207,7 @@
 //
 // - Suspend. A suspend (RunControl) stops the handing out of blocks, and asks
 //   every render node to stop (kStop). Each render node sends its films and
-//   leaves (kLeave). Once every film is folded, or its render node lost, the
+//   leaves (kBye). Once every film is folded, or its render node lost, the
 //   coordinator node writes the checkpoint. The run ends suspended, and says
 //   that the same command resumes it.
 // - Cancel. A first interrupt only asks for a second, which confirms the
@@ -388,7 +388,7 @@ struct RenderNodeRun {
   // The render node's number in the run, from 1. The log names the render
   // node by it.
   base::identity::RenderNodeId number = base::identity::kNoRenderNode;
-  // The render node's host and devices, as it reported them when it joined.
+  // Its host, as its hello named it, and its devices, as it joined with them.
   base::identity::HostName host;
   std::vector<network::protocol::NodeDevice> devices;
   // How long the render node took to open the stage.
@@ -406,8 +406,8 @@ struct RenderNodeRun {
 struct TurnedAway {
   // The render node's number in the run.
   base::identity::RenderNodeId number = base::identity::kNoRenderNode;
-  // The render node's host, once it reported it. Empty when it left before
-  // joining.
+  // The render node's host, as its hello named it. Empty when the hello
+  // named none.
   base::identity::HostName host;
   // Why it took no part, as both ends warned of it.
   std::string reason;

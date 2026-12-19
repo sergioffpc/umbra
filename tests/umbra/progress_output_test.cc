@@ -413,7 +413,8 @@ base::machine::MachineSample BusyDisk() {
                                       .cpu = {},
                                       .memory = {},
                                       .devices = {},
-                                      .host = {}};
+                                      .host = {},
+                                      .node_waits = {}};
   sample.disk = {
       .in = base::quantity::Bytes(read.fetch_add(10'000'000) + 10'000'000),
       .out = base::quantity::Bytes(0),

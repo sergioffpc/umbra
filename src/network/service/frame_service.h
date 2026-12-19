@@ -35,6 +35,7 @@
 #include "outbox.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -56,22 +57,33 @@ inline constexpr std::chrono::milliseconds kPoll{250};
 // How the frames have gone so far:
 // - kRendering: they still render;
 // - kLeft: the render node left the run cleanly, its films sent;
-// - kFailed: the frames failed. The render node has said kLeave, unless
+// - kFailed: the frames failed. The render node has said kBye, unless
 //   the failure was a frame announced out of order.
 enum class FrameState : std::uint8_t { kRendering, kLeft, kFailed };
 
 // What a heartbeat tells, each outliving the beat: how far `feeds` are, and
-// the live figures of the devices of `stage`, which render for `node`.
+// the live figures of the devices of `stage`, which render for `node` on
+// `host`.
 struct BeatSources {
+  // The feeds of the frames, which say how far each product frame is.
   const FrameFeeds* feeds;
-  const NodeStage* stage;
+  // Held while a heartbeat is built and posted, and while kReady is posted
+  // and the stage stored. The outbox sends in the order of posting. So every
+  // heartbeat before kReady holds nothing of the stage, and none after it.
+  mutable std::mutex ready;
+  // Null until the render node is ready (kReady). A heartbeat then holds
+  // nothing of a frame, a pass or a device.
+  const NodeStage* UMBRA_NULLABLE stage UMBRA_GUARDED_BY(ready);
+  // The render node, whose devices the board names.
   const RenderNode* node;
+  // The host name of the render node's machine, which the board names too.
+  const base::identity::HostName* host;
 };
 
 // Posts a heartbeat of `sources` through `outbox` every kHeartbeatInterval
-// of `clock`, until `stop` is requested. Each heartbeat puts the devices'
-// figures on the process's board too, under the id of no render node, so
-// that `umbra join` shows its own devices
+// of `clock`, until `stop` is requested. Once the render node is ready,
+// each heartbeat puts the devices' figures on the process's board too, under
+// the id of no render node, so that `umbra join` shows its own devices
 // (include/umbra/base/machine/live_devices.h). They go off the board as the
 // beat stops. The outbox logs a heartbeat not sent at
 // debug level only, since the thread that receives finds the connection closed.
@@ -141,7 +153,7 @@ class FrameService {
   // 1. Its feeds hand out no more passes.
   // 2. Its devices finish their batches.
   // 3. The films of what they rendered go.
-  // 4. The frame's thread then says the render node leaves (kLeave).
+  // 4. The frame's thread then says the render node leaves (kBye).
   void StartLeaving(std::string reason) UMBRA_EXCLUDES(mutex_);
 
   // Acts on a message of `kind` whose payload is `payload`. Gives how the
@@ -224,7 +236,7 @@ class FrameService {
   [[nodiscard]] std::expected<void, base::core::Error> Render(
       base::quantity::FrameIndex number, base::quantity::ProductCount products);
 
-  // Leaves the run for `reason`. Says why (kLeave), and has the calling
+  // Leaves the run for `reason`. Says why (kBye), and has the calling
   // thread end the run.
   void Leave(const std::string& reason);
 
@@ -239,21 +251,21 @@ class FrameService {
   // ended.
   [[nodiscard]] bool IsLeaving() const UMBRA_EXCLUDES(mutex_);
 
-  // Says why the render node leaves cleanly (kLeave), once the frames are
+  // Says why the render node leaves cleanly (kBye), once the frames are
   // done with and its films sent. The leave carries `figures`, those of the
   // frame it leaves, if any. The calling thread then ends the run. Does
   // nothing when the render node does not leave.
   void SayLeaving(std::optional<protocol::RenderNodeFigures> figures)
       UMBRA_EXCLUDES(mutex_);
 
-  // Sends `leave` through the outbox, after what the outbox holds. The
+  // Sends `bye` through the outbox, after what the outbox holds. The
   // state says the render node has left before the leave is posted. The
   // coordinator node closes the connection once it reads the leave. The calling
   // thread then finds the connection closed. It must take that close for
   // the end of a leave, not for a lost coordinator node. Its kSilence wait for
   // the close thus starts as the leave is posted, not as it is sent. An
   // outbox that takes longer than kSilence to send it is stalled already.
-  void PostLeave(protocol::NodeLeave leave);
+  void PostLeave(protocol::NodeBye bye);
 
   // Records that the frames failed, as `message` says. Logs the message
   // and has the calling thread end the run. Once the run has ended, a frame

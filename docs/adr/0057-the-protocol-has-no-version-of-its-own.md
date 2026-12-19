@@ -7,6 +7,12 @@ Revised by docs/adr/0070-the-txt-record-says-the-build.md. The TXT record
 holds `version=` and `commit=` in place of `umbra=`. Its keys, which no
 program reads, are no longer a one-way door.
 
+Revised by docs/adr/0077-a-hello-names-the-render-nodes-host.md. A hello
+ends with the host name of the render node's machine, after the commit. A
+build of 0.5.0 or earlier reads such a hello as no greeting, and refuses it
+without naming the later build. A later build reads an earlier hello as one
+of no host, and refuses it naming both builds.
+
 This decision supersedes what three decisions say of the protocol's
 version:
 

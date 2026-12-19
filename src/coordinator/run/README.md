@@ -120,7 +120,12 @@ Private headers (`src/coordinator/run/`):
 - `members.h`: `Members`, the render nodes of a run, joining and accepted.
   - The listener's thread accepts their connections. Each render node is
     sent the run, and its join is checked against the coordinator node's
-    stage identity.
+    stage identity. A joining render node's heartbeats are heard, and keep
+    it joining.
+  - Every heartbeat's sampled waits go on the process's board of waits,
+    under the render node's number and host, for the IO line
+    (`include/umbra/base/machine/live_waits.h`). A render node that leaves
+    the members leaves the board too.
   - The coordinator node's thread receives in rounds over the connections,
     one message of each at a time.
   - A thread of its own sends each render node heartbeats. A render node

@@ -142,13 +142,12 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
 
 // A join reads back with its devices and its stage identity. A render
 // node of a CPU and a GPU joins with two layers and an OpenColorIO config.
-// The host, the devices, the layers' digests and the load time arrive.
+// The devices, the layers' digests and the load time arrive.
 TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(
       Send(*pair.render_node,
-           NodeJoin{
-               .host = base::identity::HostName("render-02"),
+           NodeReady{
                .devices = {{.name = "cpu0",
                             .kind = contract::metric::DeviceKind::kCpu,
                             .memory_bytes = base::quantity::Bytes(64)},
@@ -164,9 +163,9 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
            })
           .has_value());
 
-  const auto join = ReadJoin(Next(*pair.coordinator_node, MessageKind::kJoin));
+  const auto join =
+      ReadReady(Next(*pair.coordinator_node, MessageKind::kReady));
   ASSERT_TRUE(join.has_value()) << join.error().message();
-  EXPECT_EQ(join->host, base::identity::HostName("render-02"));
   ASSERT_EQ(join->devices.size(), 2U);
   EXPECT_EQ(join->devices.at(1).name, "gpu0");
   EXPECT_EQ(join->devices.at(1).kind, contract::metric::DeviceKind::kGpu);
@@ -250,7 +249,9 @@ TEST(ProtocolTest, AHeartbeatCarriesThePassesFinishedOfEachProductFrame) {
                                         PassCount(5)};
   ASSERT_TRUE(Send(*pair.render_node, NodeHeartbeat{.frame = FrameIndex(3),
                                                     .finished = finished,
-                                                    .devices = {}})
+                                                    .devices = {},
+                                                    .sampled_disk = {},
+                                                    .sampled_network = {}})
                   .has_value());
   const auto beat =
       ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
@@ -275,7 +276,9 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
   const base::machine::LiveFigures none{};
   ASSERT_TRUE(Send(*pair.render_node, NodeHeartbeat{.frame = FrameIndex(1),
                                                     .finished = {PassCount(4)},
-                                                    .devices = {every, none}})
+                                                    .devices = {every, none},
+                                                    .sampled_disk = {},
+                                                    .sampled_network = {}})
                   .has_value());
   const auto beat =
       ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
@@ -298,6 +301,44 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
   EXPECT_EQ(beat->finished, (std::vector<PassCount>{PassCount(4)}));
 }
 
+// A heartbeat carries the render node's sampled waits on the disk and on
+// the network mounts, each to the nanosecond, or absent without a sampler's
+// source. A heartbeat of a render node not ready holds them alone.
+TEST(ProtocolTest, AHeartbeatCarriesTheSampledWaitsPresentAndAbsent) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  const NodeHeartbeat present{
+      .frame = FrameIndex(0),
+      .finished = {},
+      .devices = {},
+      .sampled_disk = std::chrono::nanoseconds(2'500'000'007),
+      .sampled_network = std::chrono::nanoseconds(1),
+  };
+  const NodeHeartbeat absent{
+      .frame = FrameIndex(2),
+      .finished = {PassCount(3)},
+      .devices = {base::machine::LiveFigures{}},
+      .sampled_disk = std::nullopt,
+      .sampled_network = std::nullopt,
+  };
+  ASSERT_TRUE(Send(*pair.render_node, present).has_value());
+  ASSERT_TRUE(Send(*pair.render_node, absent).has_value());
+  const auto first =
+      ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
+  ASSERT_TRUE(first.has_value()) << first.error().message();
+  EXPECT_EQ(first->sampled_disk, std::chrono::nanoseconds(2'500'000'007));
+  EXPECT_EQ(first->sampled_network, std::chrono::nanoseconds(1));
+  EXPECT_EQ(first->frame, FrameIndex(0));
+  EXPECT_TRUE(first->finished.empty());
+  EXPECT_TRUE(first->devices.empty());
+  const auto second =
+      ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
+  ASSERT_TRUE(second.has_value()) << second.error().message();
+  EXPECT_EQ(second->sampled_disk, std::nullopt);
+  EXPECT_EQ(second->sampled_network, std::nullopt);
+  EXPECT_EQ(second->finished, (std::vector<PassCount>{PassCount(3)}));
+  EXPECT_EQ(second->devices.size(), 1U);
+}
+
 // A share outside 0 to 1 is no share: a heartbeat that carries one is
 // malformed. A Fraction holds no such share. So the test sends a share of
 // 1, which the wire carries as a double, and writes 1.5 over it.
@@ -307,7 +348,9 @@ TEST(ProtocolTest, AHeartbeatWithAShareOutOfRangeIsMalformed) {
   figures.busy = base::quantity::Fraction(1.0F);
   ASSERT_TRUE(Send(*pair.render_node, NodeHeartbeat{.frame = FrameIndex(1),
                                                     .finished = {},
-                                                    .devices = {figures}})
+                                                    .devices = {figures},
+                                                    .sampled_disk = {},
+                                                    .sampled_network = {}})
                   .has_value());
   std::vector<std::byte> payload =
       Next(*pair.coordinator_node, MessageKind::kHeartbeat);
@@ -327,12 +370,11 @@ TEST(ProtocolTest, AHeartbeatWithAShareOutOfRangeIsMalformed) {
 TEST(ProtocolTest, ALeaveCarriesItsReasonAndTheError) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.render_node,
-                   NodeLeave{.reason = "it failed to render frame 2",
-                             .message = "gpu0: an illegal memory access",
-                             .figures = {}})
+                   NodeBye{.reason = "it failed to render frame 2",
+                           .message = "gpu0: an illegal memory access",
+                           .figures = {}})
                   .has_value());
-  const auto left =
-      ReadLeave(Next(*pair.coordinator_node, MessageKind::kLeave));
+  const auto left = ReadBye(Next(*pair.coordinator_node, MessageKind::kBye));
   ASSERT_TRUE(left.has_value()) << left.error().message();
   EXPECT_EQ(left->reason, "it failed to render frame 2");
   EXPECT_EQ(left->message, "gpu0: an illegal memory access");
@@ -474,12 +516,11 @@ TEST(ProtocolTest, FiguresReadBackAsSent) {
 TEST(ProtocolTest, ACleanLeaveCarriesItsFigures) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.render_node,
-                   NodeLeave{.reason = "the coordinator node asked it to stop",
-                             .message = {},
-                             .figures = SomeFigures()})
+                   NodeBye{.reason = "the coordinator node asked it to stop",
+                           .message = {},
+                           .figures = SomeFigures()})
                   .has_value());
-  const auto left =
-      ReadLeave(Next(*pair.coordinator_node, MessageKind::kLeave));
+  const auto left = ReadBye(Next(*pair.coordinator_node, MessageKind::kBye));
   ASSERT_TRUE(left.has_value()) << left.error().message();
   ASSERT_TRUE(left->figures.has_value());
   ExpectSomeFigures(*left->figures);
@@ -815,7 +856,10 @@ TEST(ProtocolTest, ABlockCrossesAsFourNumbersAndItsFilmInterval) {
 // A heartbeat's payload is its frame, a little-endian 32-bit number, then
 // two arrays. Each array is a 64-bit count, then its elements. The passes
 // finished of each product are 64-bit counts, though a product's passes fit
-// 32 bits. This heartbeat has two products and no device.
+// 32 bits. The sampled waits on the disk and on the network mounts follow:
+// each a byte, 1 when present, then its nanoseconds in 64 bits. This
+// heartbeat has two products, no device, and a sampled wait on the disk
+// alone.
 TEST(ProtocolTest, AHeartbeatCrossesWithItsPassesAs64BitCounts) {
   const std::vector<std::byte> bytes = BytesOf({
       0x01, 0x02, 0x03, 0x04,                          // The frame.
@@ -823,10 +867,15 @@ TEST(ProtocolTest, AHeartbeatCrossesWithItsPassesAs64BitCounts) {
       0x05, 0x06, 0x07, 0x08, 0x00, 0x00, 0x00, 0x00,  // 0x08070605 passes.
       0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // 12 passes.
       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // No device.
+      0x01,                                            // A wait on the disk:
+      0x09, 0x0a, 0x0b, 0x0c, 0x00, 0x00, 0x00, 0x00,  // 0x0c0b0a09 ns.
+      0x00,                                            // None on the network.
   });
   const NodeHeartbeat sent{.frame = FrameIndex(0x04030201),
                            .finished = {PassCount(0x08070605), PassCount(12)},
-                           .devices = {}};
+                           .devices = {},
+                           .sampled_disk = std::chrono::nanoseconds(0x0c0b0a09),
+                           .sampled_network = std::nullopt};
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
   EXPECT_EQ(Next(*pair.coordinator_node, MessageKind::kHeartbeat), bytes);
@@ -836,6 +885,8 @@ TEST(ProtocolTest, AHeartbeatCrossesWithItsPassesAs64BitCounts) {
   EXPECT_EQ(beat->frame, sent.frame);
   EXPECT_EQ(beat->finished, sent.finished);
   EXPECT_TRUE(beat->devices.empty());
+  EXPECT_EQ(beat->sampled_disk, sent.sampled_disk);
+  EXPECT_EQ(beat->sampled_network, std::nullopt);
 }
 
 // A product has no more passes than 32 bits hold. A heartbeat whose count
@@ -846,6 +897,7 @@ TEST(ProtocolTest, AHeartbeatWithMorePassesThan32BitsHoldIsMalformed) {
       0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // One product.
       0x0c, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,  // 2³² + 12 passes.
       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // No device.
+      0x00, 0x00,                                      // No sampled wait.
   });
   const auto beat = ReadHeartbeat(bytes);
   ASSERT_FALSE(beat.has_value());

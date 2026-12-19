@@ -12,17 +12,18 @@
 // - src/network/service/frame_feeds.cc holds the feeds, steps 4 to 6 and the
 //   film wait of step 8.
 //
-// 1. Wait for the run. Open the stage, with the feeds of FrameFeeds as its
-//    products' passes, and time the load. Join with the stage identity, and
-//    wait to be accepted. A stage that does not open, or whose layers cannot
-//    be digested, leaves the run instead (kLeave). The first frame announced
-//    is the run's frame in progress, which syncs straight from the load.
+// 1. Wait for the run, and start the beat of step 7. Open the stage, with
+//    the feeds of FrameFeeds as its products' passes, and time the load.
+//    Join with the stage identity, and wait to be accepted. A stage that
+//    does not open, or whose layers cannot be digested, leaves the run
+//    instead (kBye). The first frame announced is the run's frame in
+//    progress, which syncs straight from the load.
 // 2. Go through the frames on a thread of their own, the frame's thread.
 //    The calling thread hands it each frame announced.
 //    a. Prepare the feeds of the first frame announced, and sync it. The
 //       stage's products take their feeds as they sync.
 //    b. Check the frame's products against those the sync gave. A mismatch
-//       sends kLeave and ends the run.
+//       sends kBye and ends the run.
 //    c. Begin the frame's feeds, and commit the frame on the stage. Say so,
 //       with each device's fit.
 //    d. Sync the run's next frame, if any, while the devices render this
@@ -79,11 +80,13 @@
 //    for the partial film in flight, if any. Then what was handed over
 //    since, if anything, goes the same way, as the product frame's last
 //    partial film.
-// 7. Beat. Every kHeartbeatInterval of the clock, a thread of its own posts
-//    a heartbeat through the Outbox. The heartbeat holds the frame, the
-//    passes the devices of each feed have rendered so far
-//    (PassFeed::Rendered), and each device's live figures. The same figures
-//    go on the process's board, for the render node's own progress.
+// 7. Beat, from the run on. Every kHeartbeatInterval of the clock, a thread
+//    of its own posts a heartbeat through the Outbox. Until the render node
+//    is ready, the heartbeat holds nothing of a frame, a pass or a
+//    device. From then on it holds the frame, the passes the devices of
+//    each feed have rendered so far (PassFeed::Rendered), and each device's
+//    live figures. The same figures go on the process's board, for the
+//    render node's own progress.
 // 8. Send the figures. Once a frame is finished, the frame's thread waits
 //    for the next announcement. Then it posts the frame's figures
 //    (kFigures):
@@ -100,7 +103,7 @@
 //    out since is its film wait. As the run ends (kEnd), the last frame's
 //    figures go the same way. The render node then waits for the
 //    coordinator node to close. A clean leave carries the figures in its
-//    kLeave.
+//    kBye.
 
 #include "umbra/network/service/render_node.h"
 
@@ -109,6 +112,8 @@
 #include <expected>
 #include <format>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <stop_token>
@@ -121,6 +126,7 @@
 #include "outbox.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/network.h"  // IWYU pragma: keep, for the formatter.
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
@@ -206,14 +212,14 @@ std::optional<RunEnd> AwaitAcceptance(transport::Connection& connection) {
 }
 
 // Leaves the run of the coordinator node on `connection` before joining it, for
-// `reason`. Warns of the reason, says it (kLeave), and closes the
+// `reason`. Warns of the reason, says it (kBye), and closes the
 // connection.
 RunEnd LeaveBeforeJoining(transport::Connection& connection,
                           const std::string& reason) {
   UMBRA_LOG_WARNING(kCluster, "Cannot take part in the run: {}", reason);
   if (auto sent = protocol::Send(
           connection,
-          protocol::NodeLeave{.reason = reason, .message = {}, .figures = {}});
+          protocol::NodeBye{.reason = reason, .message = {}, .figures = {}});
       !sent.has_value()) {
     UMBRA_LOG_DEBUG(kCluster, "the leave not sent: {}", sent.error().message());
   }
@@ -221,29 +227,69 @@ RunEnd LeaveBeforeJoining(transport::Connection& connection,
   return RunEnd::kFailed;
 }
 
-// Joins the run `run` of the coordinator node of `link`, as `node`, and waits
-// to be accepted. The link's control connection is open. The node's stage has
-// the identity `identity`, and took `load_time` to open. Gives how the run ends
-// when the render node is not accepted.
-std::optional<RunEnd> Join(transport::Link& link, const RenderNode& node,
-                           const protocol::RunMessage& run,
-                           contract::provenance::StageIdentity identity,
-                           std::chrono::nanoseconds load_time) {
-  transport::Connection& connection = *link.control;
-  const protocol::NodeJoin join{
-      .host = node.host,
-      .devices = node.devices,
-      .identity = std::move(identity),
-      .load_time = load_time,
-  };
-  if (!protocol::Send(connection, join).has_value()) {
-    return RunEnd::kCoordinatorNodeLost;
+// A stage that opened, and what its join says of it.
+struct OpenedStage {
+  // The stage the caller opened, which renders the run's frames.
+  std::unique_ptr<NodeStage> stage;
+  // The digest of each layer the stage used, which kReady carries.
+  contract::provenance::StageIdentity identity;
+  // How long the stage took to open, by the run's clock.
+  std::chrono::nanoseconds load_time{};
+};
+
+// Opens the stage of `run` with `open`, its products' passes taken from
+// `feeds`, and digests its layers. `clock` times the load. Gives why the
+// render node cannot take part in the run when either fails.
+std::expected<OpenedStage, std::string> OpenStage(
+    const StageOpener& open, const protocol::RunMessage& run, FrameFeeds& feeds,
+    const protocol::Clock& clock) {
+  const auto start = clock();
+  auto stage = open(run.scene, run.settings, feeds);
+  const auto loaded = clock();
+  if (!stage.has_value()) {
+    return std::unexpected(
+        std::format("cannot open {}: {}", run.scene, stage.error().message()));
   }
+  auto identity = (*stage)->Identity();
+  if (!identity.has_value()) {
+    return std::unexpected(std::format("cannot digest the layers of {}: {}",
+                                       run.scene, identity.error().message()));
+  }
+  return OpenedStage{
+      .stage = *std::move(stage),
+      .identity = *std::move(identity),
+      .load_time =
+          std::chrono::duration_cast<std::chrono::nanoseconds>(loaded - start),
+  };
+}
+
+// Joins the run `run` of the coordinator node of `link`, as the render node
+// of `sources`, with `opened`, and waits to be accepted. The link's control
+// connection is open. kReady goes out through `outbox`, after every
+// heartbeat posted before it. From then on, the heartbeats of `sources` hold
+// the stage's frames and devices. Gives how the run ends when the render
+// node is not accepted.
+std::optional<RunEnd> Join(transport::Link& link, Outbox& outbox,
+                           const protocol::RunMessage& run, OpenedStage& opened,
+                           BeatSources& sources) UMBRA_EXCLUDES(sources.ready) {
+  transport::Connection& connection = *link.control;
+  {
+    const std::scoped_lock lock(sources.ready);
+    outbox.Post([ready = protocol::NodeReady{
+                     .devices = sources.node->devices,
+                     .identity = std::move(opened.identity),
+                     .load_time = opened.load_time,
+                 }](transport::Connection& sending) {
+      return protocol::Send(sending, ready);
+    });
+    sources.stage = opened.stage.get();
+  }
+  // A kReady not sent leaves the connection closed, which the wait finds.
   if (const auto refused = AwaitAcceptance(connection)) {
     return refused;
   }
   UMBRA_LOG_INFO(kCluster, "Render node {} ({}) joined the run of {}",
-                 link.render_node, node.host, run.scene);
+                 link.render_node, link.host, run.scene);
   return std::nullopt;
 }
 
@@ -264,37 +310,28 @@ RunEnd ServeRun(transport::Link& link, const RenderNode& node,
   // Destroyed after the stage, whose products take their passes from it.
   Outbox outbox(connection);
   FrameFeeds feeds(outbox, clock);
-  const auto start = clock();
-  auto stage = open(run->scene, run->settings, feeds);
-  const auto loaded = clock();
-  if (!stage.has_value()) {
-    return LeaveBeforeJoining(
-        connection,
-        std::format("cannot open {}: {}", run->scene, stage.error().message()));
-  }
-  auto identity = (*stage)->Identity();
-  if (!identity.has_value()) {
-    return LeaveBeforeJoining(
-        connection, std::format("cannot digest the layers of {}: {}",
-                                run->scene, identity.error().message()));
-  }
-  if (const auto refused = Join(
-          link, node, *run, *std::move(identity),
-          std::chrono::duration_cast<std::chrono::nanoseconds>(loaded - start));
-      refused.has_value()) {
-    return *refused;
-  }
-  // Beats while the run is served. The beat stops before the feeds and the
-  // outbox it reads are destroyed.
-  const BeatSources sources{
+  std::expected<OpenedStage, std::string> opened;
+  // Beats from the run on, while the stage opens too. The beat stops before
+  // the stage, the feeds and the outbox it reads are destroyed.
+  BeatSources sources{
       .feeds = &feeds,
-      .stage = stage->get(),
+      .ready = {},
+      .stage = nullptr,
       .node = &node,
+      .host = &link.host,
   };
   const std::jthread beating(Beat, std::ref(outbox), std::cref(sources),
                              std::cref(clock));
-  return FrameService(connection, outbox, *run, node, **stage, feeds, silence,
-                      std::move(leave))
+  opened = OpenStage(open, *run, feeds, clock);
+  if (!opened.has_value()) {
+    return LeaveBeforeJoining(connection, opened.error());
+  }
+  if (const auto refused = Join(link, outbox, *run, *opened, sources);
+      refused.has_value()) {
+    return *refused;
+  }
+  return FrameService(connection, outbox, *run, node, *opened->stage, feeds,
+                      silence, std::move(leave))
       .Run();
 }
 

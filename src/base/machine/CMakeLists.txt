@@ -9,6 +9,7 @@ umbra_add_module(
   file_system.cc
   io_wait.cc
   live_devices.cc
+  live_waits.cc
   machine_sample.cc
   memory_policy.cc
   network_mounts.cc

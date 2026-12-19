@@ -70,6 +70,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/machine/live_waits.h"
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
@@ -412,13 +413,13 @@ class TestRenderNode {
     if (after != nullptr) {
       after->AwaitEnd();
     }
-    auto link = network.Connect(network::transport::Endpoint{});
+    auto link = network.Connect(network::transport::Endpoint{},
+                                base::identity::HostName(host_));
     if (!link.has_value()) {
       ADD_FAILURE() << link.error().message();
       return;
     }
-    network::service::RenderNode node{.host = base::identity::HostName(host_),
-                                      .devices = {}};
+    network::service::RenderNode node{.devices = {}};
     for (const device::pipeline::Device* const device : devices_) {
       node.devices.push_back({.name = std::string(device->name()),
                               .kind = contract::metric::DeviceKind::kCpu,
@@ -1018,8 +1019,10 @@ TEST_F(CoordinatorNodeTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
   EXPECT_EQ(joined.host, base::identity::HostName("render-01"));
   ASSERT_EQ(joined.devices.size(), 1U);
   EXPECT_EQ(joined.devices.front().name, "cpu0");
-  // The clock steps once between the two reads that time the load.
-  EXPECT_EQ(joined.load_time, std::chrono::seconds(1));
+  // The clock steps at least once between the two reads that time the load.
+  // The heartbeat, which beats while the stage opens, may read it between
+  // them too.
+  EXPECT_GE(joined.load_time, std::chrono::seconds(1));
 }
 
 // The coordinator node reserves, for each product, the memory of two films of
@@ -1191,7 +1194,8 @@ TEST_F(CoordinatorNodeTest,
                          },
                          StillClock());
   });
-  auto link = network.Connect(network::transport::Endpoint{});
+  auto link = network.Connect(network::transport::Endpoint{},
+                              base::identity::HostName("scripted"));
   ASSERT_TRUE(link.has_value()) << link.error().message();
   network::transport::Connection& connection = *link->control;
 
@@ -1201,8 +1205,7 @@ TEST_F(CoordinatorNodeTest,
   Expect(connection, network::transport::MessageKind::kRun);
   ASSERT_TRUE(network::protocol::Send(
                   connection,
-                  network::protocol::NodeJoin{
-                      .host = base::identity::HostName("scripted"),
+                  network::protocol::NodeReady{
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
@@ -1321,15 +1324,15 @@ TEST_F(CoordinatorNodeTest,
                          },
                          StillClock());
   });
-  auto link = network.Connect(network::transport::Endpoint{});
+  auto link = network.Connect(network::transport::Endpoint{},
+                              base::identity::HostName("scripted"));
   ASSERT_TRUE(link.has_value()) << link.error().message();
   network::transport::Connection& connection = *link->control;
 
   Expect(connection, network::transport::MessageKind::kRun);
   ASSERT_TRUE(network::protocol::Send(
                   connection,
-                  network::protocol::NodeJoin{
-                      .host = base::identity::HostName("scripted"),
+                  network::protocol::NodeReady{
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
@@ -2038,7 +2041,8 @@ void ExpectRefused(
   network::transport::InMemoryNetwork network;
   CoordinatorNodeThread coordinating(network, **local, out);
 
-  auto link = network.Connect(network::transport::Endpoint{});
+  auto link = network.Connect(network::transport::Endpoint{},
+                              base::identity::HostName("render-07"));
   ASSERT_TRUE(link.has_value()) << link.error().message();
   network::transport::Connection& connection = *link->control;
   Expect(connection, network::transport::MessageKind::kRun);
@@ -2048,8 +2052,7 @@ void ExpectRefused(
   change(*identity);
   ASSERT_TRUE(network::protocol::Send(
                   connection,
-                  network::protocol::NodeJoin{
-                      .host = base::identity::HostName("render-07"),
+                  network::protocol::NodeReady{
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
@@ -2076,6 +2079,183 @@ void ExpectRefused(
   ASSERT_EQ(figures->render_nodes.size(), 1U);
   EXPECT_EQ(figures->render_nodes.front().number,
             base::identity::RenderNodeId{2});
+}
+
+// The coordinator node hears the heartbeats of a render node that is not
+// ready, and keeps it as joining. The render node sends three heartbeats
+// while its stage opens, then says it is ready, and is accepted. It takes
+// no part in the run before that: no message but heartbeats comes between
+// kRun and kAccepted. Another render node renders the run, and the first
+// one then closes its connection.
+TEST_F(CoordinatorNodeTest, HearsTheHeartbeatsOfARenderNodeThatIsNotReady) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+  network::transport::InMemoryNetwork network;
+  CoordinatorNodeThread coordinating(network, **local, out);
+
+  auto link = network.Connect(network::transport::Endpoint{},
+                              base::identity::HostName("render-05"));
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  network::transport::Connection& connection = *link->control;
+  Expect(connection, network::transport::MessageKind::kRun);
+  for (int beat = 0; beat < 3; ++beat) {
+    ASSERT_TRUE(
+        network::protocol::Send(connection, network::protocol::NodeHeartbeat{})
+            .has_value());
+  }
+  ASSERT_TRUE(network::protocol::Send(
+                  connection,
+                  network::protocol::NodeReady{
+                      .devices = {{.name = "cpu0",
+                                   .kind = contract::metric::DeviceKind::kCpu,
+                                   .memory_bytes = base::quantity::Bytes()}},
+                      .identity = *(*local)->Identity(),
+                      .load_time = {},
+                  })
+                  .has_value());
+  Expect(connection, network::transport::MessageKind::kAccepted);
+
+  SteppedClock clock;
+  TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
+  EXPECT_EQ(node.Join(), network::service::RunEnd::kRunEnded);
+  connection.Close();
+  const auto figures = coordinating.Join();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_TRUE(figures->turned_away.empty());
+  ASSERT_EQ(figures->render_nodes.size(), 2U);
+  EXPECT_EQ(figures->render_nodes.front().host,
+            base::identity::HostName("render-05"));
+}
+
+// The sampled time on the disk of render node `host` on the process's board
+// of waits, once it is `disk`, within 10 s. None when the board does not get
+// there.
+std::optional<base::machine::LiveWaits> AwaitWaits(
+    const base::identity::HostName& host, std::chrono::nanoseconds disk) {
+  const auto until =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (std::chrono::steady_clock::now() < until) {
+    for (const base::machine::LiveWaits& waits :
+         base::machine::ReadLiveWaits()) {
+      if (waits.host == host && waits.latest.waits.disk == disk) {
+        return waits;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return std::nullopt;
+}
+
+// A heartbeat of frame 0 that holds nothing but the sampled waits `disk`
+// and `network`.
+network::protocol::NodeHeartbeat WaitsBeat(std::chrono::nanoseconds disk,
+                                           std::chrono::nanoseconds network) {
+  return {
+      .frame = base::quantity::FrameIndex(0),
+      .finished = {},
+      .devices = {},
+      .sampled_disk = disk,
+      .sampled_network = network,
+  };
+}
+
+// The coordinator node puts each heartbeat's sampled waits on the board of
+// waits, under the render node's number and the host its hello named. It
+// does so before the render node is ready, and after. The render node goes
+// off the board once it is lost.
+TEST_F(CoordinatorNodeTest, PostsTheSampledWaitsOfARenderNodeFromItsRunOn) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+  network::transport::InMemoryNetwork network;
+  CoordinatorNodeThread coordinating(network, **local, out);
+  const base::identity::HostName host("render-07");
+
+  auto link = network.Connect(network::transport::Endpoint{}, host);
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  network::transport::Connection& connection = *link->control;
+  Expect(connection, network::transport::MessageKind::kRun);
+  using std::chrono::milliseconds;
+  ASSERT_TRUE(network::protocol::Send(
+                  connection, WaitsBeat(milliseconds(100), milliseconds(0)))
+                  .has_value());
+  ASSERT_TRUE(network::protocol::Send(
+                  connection, WaitsBeat(milliseconds(600), milliseconds(5)))
+                  .has_value());
+  const auto joining = AwaitWaits(host, milliseconds(600));
+  ASSERT_TRUE(joining.has_value());
+  EXPECT_EQ(joining->render_node, link->render_node);
+  EXPECT_EQ(joining->latest.waits.network, milliseconds(5));
+  ASSERT_TRUE(joining->before.has_value());
+  EXPECT_EQ(joining->before->waits.disk, milliseconds(100));
+
+  ASSERT_TRUE(network::protocol::Send(
+                  connection,
+                  network::protocol::NodeReady{
+                      .devices = {{.name = "cpu0",
+                                   .kind = contract::metric::DeviceKind::kCpu,
+                                   .memory_bytes = base::quantity::Bytes()}},
+                      .identity = *(*local)->Identity(),
+                      .load_time = {},
+                  })
+                  .has_value());
+  Expect(connection, network::transport::MessageKind::kAccepted);
+  ASSERT_TRUE(network::protocol::Send(
+                  connection, WaitsBeat(milliseconds(900), milliseconds(5)))
+                  .has_value());
+  const auto ready = AwaitWaits(host, milliseconds(900));
+  ASSERT_TRUE(ready.has_value());
+  EXPECT_EQ(ready->first.disk, milliseconds(100));
+
+  SteppedClock clock;
+  TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
+  EXPECT_EQ(node.Join(), network::service::RunEnd::kRunEnded);
+  connection.Close();
+  const auto figures = coordinating.Join();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_TRUE(std::ranges::none_of(base::machine::ReadLiveWaits(),
+                                   [&](const base::machine::LiveWaits& waits) {
+                                     return waits.host == host;
+                                   }));
+}
+
+// The coordinator node turns away a render node that is not ready and sends
+// a message other than a heartbeat, kReady or kBye. The render node sends a
+// heartbeat, which is heard, then a commit. The coordinator node keeps the
+// reason, and the run goes on with another render node.
+TEST_F(CoordinatorNodeTest, TurnsAwayARenderNodeThatCommitsBeforeItIsReady) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+  network::transport::InMemoryNetwork network;
+  CoordinatorNodeThread coordinating(network, **local, out);
+
+  auto link = network.Connect(network::transport::Endpoint{},
+                              base::identity::HostName("render-06"));
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  network::transport::Connection& connection = *link->control;
+  Expect(connection, network::transport::MessageKind::kRun);
+  ASSERT_TRUE(
+      network::protocol::Send(connection, network::protocol::NodeHeartbeat{})
+          .has_value());
+  ASSERT_TRUE(connection.Send(network::transport::MessageKind::kCommitted, {})
+                  .has_value());
+
+  SteppedClock clock;
+  TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
+  EXPECT_EQ(node.Join(), network::service::RunEnd::kRunEnded);
+  const auto figures = coordinating.Join();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->turned_away.size(), 1U);
+  EXPECT_EQ(figures->turned_away.front().host,
+            base::identity::HostName("render-06"));
+  EXPECT_EQ(figures->turned_away.front().reason,
+            "a committed message instead of joining");
+  EXPECT_EQ(figures->render_nodes.size(), 1U);
 }
 
 // The coordinator node refuses a render node whose stage has a layer of another
@@ -2140,8 +2320,9 @@ TEST_F(CoordinatorNodeTest, RefusesARenderNodeOfAnotherBuild) {
 }
 
 // A render node that cannot open the scene at the run's path leaves instead
-// of joining, and says why. The coordinator node keeps the reason. The run goes
-// on with a render node that can open the scene.
+// of joining, and says why. The coordinator node keeps the reason, and the
+// host that the render node's hello named. The run goes on with a render
+// node that can open the scene.
 TEST_F(CoordinatorNodeTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
@@ -2150,10 +2331,11 @@ TEST_F(CoordinatorNodeTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
   network::transport::InMemoryNetwork network;
   CoordinatorNodeThread coordinating(network, **local, out);
 
-  auto link = network.Connect(network::transport::Endpoint{});
+  auto link = network.Connect(network::transport::Endpoint{},
+                              base::identity::HostName("render-09"));
   ASSERT_TRUE(link.has_value()) << link.error().message();
   const network::service::RunEnd end = network::service::ServeRun(
-      *link, {.host = base::identity::HostName("render-09"), .devices = {}},
+      *link, {.devices = {}},
       [](std::string_view, std::string_view, contract::pass::ProductPasses&)
           -> std::expected<std::unique_ptr<network::service::NodeStage>,
                            base::core::Error> {
@@ -2171,6 +2353,8 @@ TEST_F(CoordinatorNodeTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
   EXPECT_EQ(
       figures->turned_away.front().reason,
       std::format("cannot open {}: no such file", (*local)->scene().string()));
+  EXPECT_EQ(figures->turned_away.front().host,
+            base::identity::HostName("render-09"));
   EXPECT_EQ(figures->render_nodes.size(), 1U);
 }
 

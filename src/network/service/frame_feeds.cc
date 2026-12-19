@@ -152,6 +152,8 @@ protocol::NodeHeartbeat FrameFeeds::Heartbeat() const {
       .frame = frame_,
       .finished = {},
       .devices = {},
+      .sampled_disk = std::nullopt,
+      .sampled_network = std::nullopt,
   };
   for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
     heartbeat.finished.push_back(feed->finished());

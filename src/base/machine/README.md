@@ -72,7 +72,8 @@ Public headers (`include/umbra/base/machine/`):
   - `machine_sample.h`: the machine's counters that the live progress
     samples every 100 ms. They are the bytes of the disks and of the
     network mounts, and the time blocked on each, the sampled time
-    included. The app adds umbra's connections to the network. The network mounts come from
+    included. The app adds umbra's connections to the network, and the
+    render nodes' sampled waits from `live_waits.h`. The network mounts come from
     `network_mounts.h`. The sample also holds the cgroup's CPU time, quota
     and pressure, and its memory, limit and pressure. Its parsers take each
     file's text, so that tests give them fixtures.
@@ -82,6 +83,10 @@ Public headers (`include/umbra/base/machine/`):
     progress draws it.
   - `node_figures.h`: a NUMA node's live figures for its CPU device: its
     memory, from the node's meminfo, and its cores' thermal throttling.
+  - `live_waits.h`: the board of the render nodes' sampled waits, by render
+    node and host. A coordinator node posts each heartbeat's, and the IO
+    line counts those of the render nodes of its machine
+    (`docs/adr/0077-a-hello-names-the-render-nodes-host.md`).
 
 Private headers (`src/base/machine/`):
 

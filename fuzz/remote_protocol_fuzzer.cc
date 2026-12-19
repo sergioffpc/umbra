@@ -123,8 +123,8 @@ struct Decoder {
 constexpr std::array kDecoders = {
     Decoder{MessageKind::kRun,
             Check<network::protocol::RunMessage, network::protocol::ReadRun>},
-    Decoder{MessageKind::kJoin,
-            Check<network::protocol::NodeJoin, network::protocol::ReadJoin>},
+    Decoder{MessageKind::kReady,
+            Check<network::protocol::NodeReady, network::protocol::ReadReady>},
     Decoder{MessageKind::kRefused,
             Check<network::protocol::Refusal, network::protocol::ReadRefusal>},
     Decoder{MessageKind::kFrame, Check<network::protocol::FrameAnnouncement,
@@ -142,8 +142,8 @@ constexpr std::array kDecoders = {
     Decoder{
         MessageKind::kFilmSend,
         Check<network::protocol::FilmGrant, network::protocol::ReadFilmGrant>},
-    Decoder{MessageKind::kLeave,
-            Check<network::protocol::NodeLeave, network::protocol::ReadLeave>},
+    Decoder{MessageKind::kBye,
+            Check<network::protocol::NodeBye, network::protocol::ReadBye>},
     Decoder{MessageKind::kHeartbeat, Check<network::protocol::NodeHeartbeat,
                                            network::protocol::ReadHeartbeat>},
     Decoder{MessageKind::kFigures, Check<network::protocol::RenderNodeFigures,

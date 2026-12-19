@@ -248,6 +248,7 @@ std::expected<std::optional<Link>, Error> TcpListener::Admit(
       .role = kControlRole,
       .render_node = render_node,
       .build = build_,
+      .host = {},
   };
   if (auto sent = SendGreeting(*connection, MessageKind::kWelcome, welcome);
       !sent.has_value()) {
@@ -271,6 +272,7 @@ std::expected<std::optional<Link>, Error> TcpListener::Admit(
   return Link{
       .render_node = render_node,
       .peer = peer,
+      .host = hello->host,
       .control = std::move(connection),
   };
 }
@@ -288,6 +290,7 @@ std::expected<Link, Error> TcpDialer::Connect(
                                  .role = kControlRole,
                                  .render_node = base::identity::kNoRenderNode,
                                  .build = build_,
+                                 .host = host_,
                              },
                              token_, welcome_wait_);
   if (!control.has_value()) {
@@ -296,6 +299,7 @@ std::expected<Link, Error> TcpDialer::Connect(
   return Link{
       .render_node = control->second,
       .peer = coordinator_node,
+      .host = host_,
       .control = std::move(control->first),
   };
 }

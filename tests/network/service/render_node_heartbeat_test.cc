@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -157,6 +158,71 @@ transport::Received Next(transport::Connection& connection) {
   return {};
 }
 
+// A render node beats from the run on, while its stage still opens. The
+// stage's opening waits for the test. Meanwhile the coordinator node hears
+// three heartbeats, each with nothing of a frame, a pass or a device. The
+// render node says it is ready only once its stage is open.
+TEST(RenderNodeHeartbeatTest, BeatsWhileItsStageOpens) {
+  transport::ConnectionPair pair = transport::MakeConnectionPair();
+  transport::Link link{
+      .render_node = base::identity::RenderNodeId{1},
+      .peer = {},
+      .host = base::identity::HostName("render-01"),
+      .control = std::move(pair.render_node),
+  };
+  SteppedClock clock;
+  std::promise<void> open;
+  RunEnd end = RunEnd::kFailed;
+  std::thread serving([&] {
+    end = ServeRun(
+        link,
+        {.devices = {{.name = "cpu0",
+                      .kind = contract::metric::DeviceKind::kCpu,
+                      .memory_bytes = base::quantity::Bytes()}}},
+        [&open](std::string_view, std::string_view,
+                contract::pass::ProductPasses& passes)
+            -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
+          open.get_future().wait();
+          return std::make_unique<TakingStage>(passes);
+        },
+        clock.AsClock());
+  });
+  transport::Connection& coordinator_node = *pair.coordinator_node;
+  EXPECT_TRUE(
+      protocol::Send(
+          coordinator_node,
+          protocol::RunMessage{.scene = "scene.usda",
+                               .settings = "/Render/final",
+                               .time_codes = {std::nullopt},
+                               .current_frame = base::quantity::FrameIndex(0)})
+          .has_value());
+
+  int bare = 0;
+  for (int beat = 0; beat < 3; ++beat) {
+    const transport::Received received = Next(coordinator_node);
+    EXPECT_EQ(received.kind, MessageKind::kHeartbeat)
+        << transport::MessageKindName(received.kind);
+    const auto heartbeat = protocol::ReadHeartbeat(received.payload);
+    if (received.kind == MessageKind::kHeartbeat && heartbeat.has_value() &&
+        heartbeat->frame == base::quantity::FrameIndex(0) &&
+        heartbeat->finished.empty() && heartbeat->devices.empty()) {
+      ++bare;
+    }
+  }
+  EXPECT_EQ(bare, 3);
+
+  open.set_value();
+  transport::Received received = Next(coordinator_node);
+  while (received.kind == MessageKind::kHeartbeat) {
+    received = Next(coordinator_node);
+  }
+  EXPECT_EQ(received.kind, MessageKind::kReady)
+      << transport::MessageKindName(received.kind);
+  coordinator_node.Close();
+  serving.join();
+  EXPECT_EQ(end, RunEnd::kCoordinatorNodeLost);
+}
+
 // A heartbeat says the passes that the devices have finished so far. The
 // render node gets all 4 passes of its product in one block. The counts
 // it sends never fall, and the last one holds all 4 passes.
@@ -165,6 +231,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   transport::Link link{
       .render_node = base::identity::RenderNodeId{1},
       .peer = {},
+      .host = base::identity::HostName("render-01"),
       .control = std::move(pair.render_node),
   };
   SteppedClock clock;
@@ -172,8 +239,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   std::thread serving([&] {
     end = ServeRun(
         link,
-        {.host = base::identity::HostName("render-01"),
-         .devices = {{.name = "cpu0",
+        {.devices = {{.name = "cpu0",
                       .kind = contract::metric::DeviceKind::kCpu,
                       .memory_bytes = base::quantity::Bytes()}}},
         [](std::string_view, std::string_view,
@@ -205,7 +271,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
     if (received.kind == MessageKind::kNone) {
       break;
     }
-    if (received.kind == MessageKind::kJoin && !joined) {
+    if (received.kind == MessageKind::kReady && !joined) {
       joined = true;
       ASSERT_TRUE(
           coordinator_node.Send(MessageKind::kAccepted, {}).has_value());

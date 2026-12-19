@@ -33,6 +33,7 @@ The decisions behind it:
 - `docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`
 - `docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md`
 - `docs/adr/0057-the-protocol-has-no-version-of-its-own.md`
+- `docs/adr/0077-a-hello-names-the-render-nodes-host.md`
 
 ## Public headers
 
@@ -69,7 +70,9 @@ In `include/umbra/network/transport/`:
 In `src/network/transport/`:
 
 - `handshake.h`: the greetings, and the token's challenge, answer and
-  verdict, which both transports exchange. It reads and writes them with no
+  verdict, which both transports exchange. A hello names the render node's
+  host after its build. A welcome ends at the build, the layout that every
+  build reads. It reads and writes them with no
   cryptography, so the fuzz target needs none.
 - `authentication.h`: each end's steps of the token's exchange. It computes
   and checks the proofs.

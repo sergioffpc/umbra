@@ -15,7 +15,9 @@
 //
 // A few things stay the same in every build: the frame's header, the
 // numbers of kHello and kWelcome, and the greeting's layout. So two builds
-// can read each other's greeting, and refuse each other.
+// can read each other's greeting, and refuse each other. The host at a
+// hello's end is the one field a build may lack
+// (docs/adr/0077-a-hello-names-the-render-nodes-host.md).
 //
 // Every message is framed by its length and its kind
 // (include/umbra/network/transport/frame.h). A receiver reads the kind and the
@@ -45,18 +47,30 @@ namespace umbra::network::transport {
 // digits with "-dirty" after it, or "unknown", too.
 inline constexpr std::uint64_t kMaxBuildFieldBytes = 128;
 
+// The most bytes of the host's name in a hello. A DNS name takes at most
+// 255 bytes (P. Mockapetris, "Domain Names - Implementation and
+// Specification", RFC 1035, IETF, 1987,
+// https://www.rfc-editor.org/rfc/rfc1035, section 2.3.4). A render node
+// names its machine by a DNS label, of at most 63.
+inline constexpr std::uint64_t kMaxHostBytes = 255;
+
 // The largest payload of a greeting, in bytes
 // (src/network/transport/handshake.h). A greeting holds, in order:
 // 1. three little-endian 32-bit fields: the magic, the connection's role
 //    and the render node's id;
 // 2. the build of umbra that sends it: its version, then its commit. Each
 //    is a little-endian 32-bit length, then at most kMaxBuildFieldBytes
-//    bytes.
-// Every build lays out a greeting alike, so two builds can tell each other
-// their builds. The greeting is one of the formats that outlive a build
-// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+//    bytes;
+// 3. in a hello, the host name of the render node's machine: a
+//    little-endian 32-bit length, then at most kMaxHostBytes bytes. A
+//    welcome ends at the commit.
+// Every build lays out a greeting alike up to the commit, so two builds can
+// tell each other their builds. The greeting is one of the formats that
+// outlive a build (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+// docs/adr/0077-a-hello-names-the-render-nodes-host.md says what a build
+// without the host makes of a hello with one.
 inline constexpr std::uint64_t kMaxGreetingBytes =
-    12 + (2 * (4 + kMaxBuildFieldBytes));
+    12 + (2 * (4 + kMaxBuildFieldBytes)) + (4 + kMaxHostBytes);
 
 // The bytes of a nonce of the token's challenge and of its answer: 256 bits
 // from the system's random generator (include/umbra/network/transport/token.h).
@@ -98,17 +112,18 @@ enum class MessageKind : std::uint32_t {
   // refused, so a frame of zeros is refused too.
   kNone = 0,
   // The first message of a connection, from the render node that opened
-  // it. It says who the render node is, and what the connection is for. A
-  // greeting, of at most kMaxGreetingBytes.
+  // it. It says who the render node is, on which host, and what the
+  // connection is for. A greeting, of at most kMaxGreetingBytes.
   kHello = 1,
   // The coordinator node's answer to a hello: its own build, and the render
   // node's id. A greeting, of at most kMaxGreetingBytes. When the builds
   // differ, the id is that of no render node, 0, and the coordinator node
   // closes the connection after the welcome.
   kWelcome = 2,
-  // A render node's first message once it has the run. It names the render
-  // node's machine, its devices, and the identity of the stage it opened.
-  kJoin = 3,
+  // A render node has opened the stage, and is ready to render. The message
+  // names the render node's devices, and the identity of the stage it
+  // opened.
+  kReady = 3,
   // A sign of life that both ends send every second. The coordinator node's has
   // no payload. A render node's carries the passes its devices have
   // finished (include/umbra/network/protocol/protocol.h).
@@ -127,7 +142,8 @@ enum class MessageKind : std::uint32_t {
   kEnd = 12,
   // A render node leaves the run, once it has sent the films of the passes
   // it rendered. The message says why, and holds the render node's figures.
-  kLeave = 13,
+  // It closes the dialog that kHello and kWelcome open.
+  kBye = 13,
   // The coordinator node's run, sent to a render node it has welcomed: the
   // scene, the settings, the frames and the frame in progress.
   kRun = 16,
@@ -155,7 +171,7 @@ enum class MessageKind : std::uint32_t {
   // it.
   kFilmSend = 23,
   // The coordinator node asks a render node to leave the run cleanly. The
-  // render node sends the films of what it rendered, then leaves (kLeave).
+  // render node sends the films of what it rendered, then leaves (kBye).
   kStop = 24,
   // A render node's figures of a frame, once the frame is over. The render
   // node sends them when the next frame is announced, or the run ends.
@@ -180,7 +196,9 @@ enum class MessageKind : std::uint32_t {
 [[nodiscard]] std::optional<std::uint64_t> MaxPayload(MessageKind kind);
 
 // The name of `kind` for diagnostics, such as "hello". "unknown" for a
-// value that is not a kind. The view is of a string literal.
+// value that is not a kind. The view is of a string literal. A diagnostic
+// names what the render node does: kReady is its "join", and kBye its
+// "leave".
 [[nodiscard]] std::string_view MessageKindName(MessageKind kind);
 
 }  // namespace umbra::network::transport

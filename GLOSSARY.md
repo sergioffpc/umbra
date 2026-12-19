@@ -639,7 +639,10 @@ the process, every 10 ms in a phase that reads or writes a file, and every
 100 ms in a render. A look that finds a thread asleep in a read, a write or
 a sync on such a mount counts one interval. A wait on virtiofs counts
 toward the disk, and a wait on a FUSE network mount toward the network
-(docs/adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md).
+(docs/adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md). A
+render node's heartbeat carries what its sampler caught, so that the IO
+line of its coordinator node's machine counts it
+(docs/adr/0077-a-hello-names-the-render-nodes-host.md).
 _Avoid:_ profiler, tracer
 
 **Movie**:
