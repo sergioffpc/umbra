@@ -462,6 +462,10 @@ python3 -m forge lint --json lint.json        # the failures as JSON records too
 python3 -m forge check --junit junit.xml      # the tests' JUnit report too
 ```
 
+A build ends with ccache's report of its own compiles: the hits, the misses
+and the hit rate. The report leaves out the builds of the other worktrees,
+which share the cache.
+
 forge has one command per domain. Each way to run a command is one of its
 flavors, selected by an option:
 
