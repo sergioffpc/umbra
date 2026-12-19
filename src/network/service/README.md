@@ -23,12 +23,16 @@ render delegate depends on the other.
 Public headers (`include/umbra/network/service/`):
 
 - `render_node.h`: the render node's service of the coordinator node.
-  - `ServeRun`: serves one run. Given the run, the render node opens the
-    stage itself and joins with the stage identity. It leaves, saying why,
+  - `ServeRun`: serves one run. Given the run, the render node starts its
+    heartbeat, opens the stage itself, and says it is ready (`kReady`)
+    with the stage identity. It leaves, saying why,
     when it cannot open the stage or read a layer. It renders each frame
     announced on its devices, from one `BlockFeed` per product frame
     (`include/umbra/contract/pass/blocks.h`). It sends its partial films, a
-    heartbeat every second, and its figures of each frame. It leaves the
+    heartbeat every second from the run on, and its figures of each frame.
+    The heartbeat carries the process's sampled waits on FUSE mounts, while
+    the stage opens too
+    (`docs/adr/0077-a-hello-names-the-render-nodes-host.md`). It leaves the
     run cleanly on `kStop`, on its stop token, or when a device fails.
   - `NodeStage`: the stage the caller opens, which syncs, commits and
     finishes each frame.
@@ -44,7 +48,8 @@ Private headers (`src/network/service/`):
   product frame. The feeds ask for passes and send the partial films.
 - `frame_service.h`: the service of a run's frames, once the render node
   has joined. It receives the coordinator node's messages. It goes through
-  the frames on a thread of its own, and runs the heartbeat.
+  the frames on a thread of its own. It also holds the heartbeat, which
+  beats from the run on.
 - `outbox.h`: what a render node sends on its one connection. Partial
   films go out one at a time. Small messages posted meanwhile, such as
   block requests and heartbeats, go out between two chunks. The outbox

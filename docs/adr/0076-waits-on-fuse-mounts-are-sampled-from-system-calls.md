@@ -1,5 +1,11 @@
 # Waits on FUSE mounts are sampled from system calls
 
+Revised by docs/adr/0077-a-hello-names-the-render-nodes-host.md. A render
+node's heartbeat carries its sampled times, from the moment it has the run.
+`umbra render`'s IO line takes the largest of its own share and the shares
+of the render nodes of its machine, the one it forks among them. So the
+stage's load and the textures' reads show on its terminal.
+
 This decision revises two records:
 
 - docs/adr/0023-phases-are-timed-and-reported.md. Its `blocked_seconds`

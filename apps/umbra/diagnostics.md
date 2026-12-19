@@ -286,30 +286,49 @@ over the last second, and is left out when it is zero.
 `N% blocked` is the share of the last second spent waiting on the
 resource, capped at 100%:
 
-- for `disk`, the larger of two shares, which may overlap:
+- for `disk`, the largest of these shares, which may overlap:
   - the time a task of umbra's cgroup waited for IO, from the `some` line
     of the cgroup's `io.pressure`;
   - the sampled time a thread of umbra's waited on a virtiofs mount;
-- for `network`, the larger of three shares, which may overlap:
+  - the sampled time a thread of a render node of the same machine waited
+    on a virtiofs mount;
+- for `network`, the largest of these shares, which may overlap:
   - the time the NFS servers took on reads and writes. Requests overlap,
     so a busy mount reaches 100%. SMB has no such time;
   - the time a send of umbra's waited for room in a full socket buffer.
     The peer, or the link, then takes the bytes slower than umbra sends
     them;
   - the sampled time a thread of umbra's waited on a FUSE network mount,
-    such as `fuse.sshfs`.
+    such as `fuse.sshfs`;
+  - the sampled time a thread of a render node of the same machine waited
+    on a FUSE network mount.
 
-The sampled times come from umbra's own threads (see [Sampled
+The shares are never added: the line shows the largest. The sampled times
+come from the threads of one process each (see [Sampled
 waits](#sampled-waits)). No counter holds the bytes of a virtiofs or FUSE
 mount. So a resource whose only sign is a sampled wait shows a rate of
 zero: `disk 0.0 B/s, 43% blocked`.
+
+Each terminal shows these sampled waits:
+
+| Terminal | Sampled waits on its IO line |
+| --- | --- |
+| `umbra render` | its own process's: writing the products and the checkpoints. Those of the render node it starts: loading the stage and reading the textures. Those of any `umbra join` of the same machine in its run. |
+| `umbra join` | its own process's: loading the stage and reading the textures. |
+
+A render node's heartbeat, every second, carries the times its sampler
+caught, from the moment it has the run, while it loads the stage too. Its
+share is the growth between its last two heartbeats, over the time between
+them. A render node counts while it is in the run or joining it, and no
+more once it has left or is lost. A render node of another machine waits
+on that machine's disk: its waits are not on this line.
 
 A figure whose source is missing is left out, never shown as 0. Without
 cgroup v2 or its pressure stall information, there is no `blocked` for
 `disk`, unless a sample caught a wait.
 
 The figures are the machine's, not umbra's alone, except the sampled
-times. So a disk that another process keeps busy shows too. In a container, the disks and the mounts are
+times, which are umbra's processes'. So a disk that another process keeps busy shows too. In a container, the disks and the mounts are
 those the container sees, and the cgroup is the container's. Each terminal
 shows its own machine: `umbra render` shows the coordinator node's machine,
 which runs the render node it starts. `umbra join` shows the render node's
@@ -692,10 +711,12 @@ The samples miss three waits:
   `blocked_seconds` alone.
 - A call that takes a path, such as an open or a `stat`, names no file
   descriptor.
-- A thread of another process. `umbra render` shows the sampled waits of
-  the coordinator node's process on its IO line: the writes and the
-  checkpoints. The render node it starts samples its own threads. Its
-  load's sampled times reach the report and the `load-io` hint.
+- A thread of another process than umbra's. Each process of umbra
+  samples its own threads. A render node's heartbeats carry its sampled
+  times to its coordinator node, whose IO line counts those of the render
+  nodes of its machine (see [The machine's IO under a
+  phase](#the-machines-io-under-a-phase)). A render node's load's sampled
+  times reach the report and the `load-io` hint.
 
 Where the kernel hides a thread's system call from the process, as under
 some security profiles, the sampled figures are null.
