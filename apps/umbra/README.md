@@ -100,7 +100,7 @@ and ↑ out, of its `disk` and its `network`, and the share of the last
 second spent waiting on each, `N% blocked`:
 
 ```text
-Rendering renders/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+Rendering output/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
   cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
   gpu 88% busy, 9% throttled, 15% others · vram 80%
   disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, 60% blocked
@@ -141,7 +141,7 @@ video:
 figure is marked.
 
 The repository's reference scene is the Cornell box. It renders a 512×512
-image into `renders/cornell_box/final/default/cornell_box.exr`. The image
+image into `output/cornell_box/final/default/cornell_box.exr`. The image
 holds the color, albedo, normal, depth and denoised color:
 
 ```sh
@@ -251,7 +251,7 @@ What umbra renders:
 Every run writes into a run directory of its own,
 `<root>/<scene>/<settings>/<frames>/`:
 
-- `<root>` is `renders/`, in the directory umbra runs in, or the directory
+- `<root>` is `output/`, in the directory umbra runs in, or the directory
   `--root=<dir>` names.
 - `<scene>` is the scene file's name without its extension: `shot010` for
   `shot010.usda`.
@@ -282,9 +282,9 @@ directories, in `<root>/<scene>/<settings>/` (see
 [Making a movie](#making-a-movie)).
 
 ```sh
-umbra render shot010.usda --settings=/Render/final   # into renders/shot010/final/<start>-<end>/ of the stage
-umbra render shot010.usda --frames=1..24             # into renders/shot010/<settings>/1-24/
-umbra render shot010.usda --frames=25..48 --step=2   # into renders/shot010/<settings>/25-48x2/
+umbra render shot010.usda --settings=/Render/final   # into output/shot010/final/<start>-<end>/ of the stage
+umbra render shot010.usda --frames=1..24             # into output/shot010/<settings>/1-24/
+umbra render shot010.usda --frames=25..48 --step=2   # into output/shot010/<settings>/25-48x2/
 umbra render shot010.usda --root=/mnt/renders        # into /mnt/renders/shot010/<settings>/<frames>/
 ```
 
@@ -368,7 +368,7 @@ umbra turns the rate into a fraction this way:
   carry `frame` alone.
 
 ```sh
-oiiotool --info -v renders/scene/final/1-24/frame.0001.exr    # shows frame and framesPerSecond
+oiiotool --info -v output/scene/final/1-24/frame.0001.exr    # shows frame and framesPerSecond
 ```
 
 Every file also holds OpenEXR's `chromaticities`. They say that the file's
@@ -414,9 +414,9 @@ A render farm checks a job this way before it queues it.
 ## Making a movie
 
 ```sh
-umbra render shot010.usda --frames=1..120      # renders/shot010/<settings>/1-120/beauty.0001.exr, ...
-umbra render shot010.usda --frames=121..240    # renders/shot010/<settings>/121-240/beauty.0121.exr, ...
-umbra encode shot010.usda                      # renders/shot010/<settings>/beauty.mp4, of frames 1 to 240
+umbra render shot010.usda --frames=1..120      # output/shot010/<settings>/1-120/beauty.0001.exr, ...
+umbra render shot010.usda --frames=121..240    # output/shot010/<settings>/121-240/beauty.0121.exr, ...
+umbra encode shot010.usda                      # output/shot010/<settings>/beauty.mp4, of frames 1 to 240
 ```
 
 `umbra encode` turns the frames of completed runs into one movie per render
@@ -505,15 +505,15 @@ render node and device. A render ends with the command for its run
 directory:
 
 ```text
-Stats: umbra stats renders/cornell_box/final/default
+Stats: umbra stats output/cornell_box/final/default
 ```
 
 ```sh
-umbra stats renders/shot010/final/1-24                 # the run's totals, and a line per frame
-umbra stats renders/shot010/final/1-24 --frame=12      # frame 12 in detail
-umbra stats renders/shot010/final/1-24 --frame=12 --node=2   # render node 2 of frame 12
-umbra stats renders/shot010/final/1-24/stats.0012.json # one file
-umbra stats renders/shot010/final/1-24 --json | jq '.totals'
+umbra stats output/shot010/final/1-24                 # the run's totals, and a line per frame
+umbra stats output/shot010/final/1-24 --frame=12      # frame 12 in detail
+umbra stats output/shot010/final/1-24 --frame=12 --node=2   # render node 2 of frame 12
+umbra stats output/shot010/final/1-24/stats.0012.json # one file
+umbra stats output/shot010/final/1-24 --json | jq '.totals'
 ```
 
 A run of one frame shows that frame in detail. Each line holds one
@@ -526,7 +526,7 @@ Frame default: 9.34 s
   denoise: 753 ms (8%)
   write: 88 ms (1%)
   peak RSS: 542 MiB, coordinator node
-Product renders/cornell_box/final/default/cornell_box.exr
+Product output/cornell_box/final/default/cornell_box.exr
   pixels: 262,144
   samples per pixel: 256
   films: 9
@@ -612,8 +612,8 @@ before a change, or by another build. It answers whether the change made
 the render faster or slower, and in which phase:
 
 ```sh
-umbra stats renders/after/shot010/final/1-24 --against=renders/before/shot010/final/1-24
-umbra stats renders/after/shot010/final/1-24 --against=renders/before/shot010/final/1-24 --frame=12
+umbra stats output/after/shot010/final/1-24 --against=output/before/shot010/final/1-24
+umbra stats output/after/shot010/final/1-24 --against=output/before/shot010/final/1-24 --frame=12
 ```
 
 Each figure shows the run's value first, then the base's and the change:
@@ -765,7 +765,7 @@ to it:
 - `umbra:layers`: the SHA-1 of every layer of the stage.
 
 ```sh
-oiiotool --info -v renders/scene/final/1-24/checkpoint    # its parts and their headers
+oiiotool --info -v output/scene/final/1-24/checkpoint    # its parts and their headers
 ```
 
 umbra writes a checkpoint next to the last one. It renames the new one over
@@ -803,7 +803,7 @@ directory and the frame it resumes at. It says how many passes of each of
 that frame's products the checkpoint holds:
 
 ```text
-Resuming the run in 'renders/scene/final/1-24' from its checkpoint, at frame 7, which holds 412 of the 1024 passes of renders/scene/final/1-24/beauty.0007.exr
+Resuming the run in 'output/scene/final/1-24' from its checkpoint, at frame 7, which holds 412 of the 1024 passes of output/scene/final/1-24/beauty.0007.exr
 ```
 
 A run may fail to write a frame, on a disk that is full or a mount that is

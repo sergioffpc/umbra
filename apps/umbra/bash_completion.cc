@@ -121,7 +121,7 @@ _PROGRAM() {
     return 0
   fi
   # --root=dir as one word, where COMP_WORDBREAKS has no '='. bash would
-  # take --root=renders for a file name, so a directory gets its '/' here.
+  # take --root=output for a file name, so a directory gets its '/' here.
   if [[ -z "${ended}" && "${cur}" == --*=* ]]; then
     _PROGRAM_value "${command}" "${cur%%=*}" "${cur#*=}"
     compopt +o filenames 2> /dev/null

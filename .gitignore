@@ -3,7 +3,7 @@
 /out/
 
 # The run directories of renders started at the repository root
-/renders/
+/output/
 
 # CMake
 CMakeUserPresets.json

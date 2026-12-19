@@ -237,7 +237,7 @@ version carries its release notes and these Sigstore bundles:
 
 `umbra help` lists the commands. `umbra help <command>` lists every option
 of one command. The repository's reference scene, the Cornell box, renders
-into `renders/cornell_box/final/default/cornell_box.exr`:
+into `output/cornell_box/final/default/cornell_box.exr`:
 
 ```sh
 umbra render examples/cornell_box.usda

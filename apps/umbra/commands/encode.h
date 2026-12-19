@@ -39,7 +39,7 @@ inline constexpr std::array<cli::OptionSpec, 4> kEncodeOptions = {
     cli::ValueOption('\0', "root", "dir", {},
                      "the directory of the run directories, "
                      "<dir>/<scene>/<settings>/<frames> (default: "
-                     "renders)"),
+                     "output)"),
     cli::ValueOption('\0', "layer", "name", {},
                      "the layer the movies show (default: the "
                      "denoised var, or the color var without "

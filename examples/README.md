@@ -2,7 +2,7 @@
 
 Example USD scenes to render with `umbra render`. Each scene renders
 through the RenderSettings prim that its stage names. It writes its products
-into its run directory, under `renders/` in the directory you render it
+into its run directory, under `output/` in the directory you render it
 from. See
 [Where a render writes](../apps/umbra/README.md#where-a-render-writes).
 
@@ -19,7 +19,7 @@ from. See
   - The meshes are the measured polygons. They render as authored, not
     subdivided.
   - The scene renders a 512×512 product,
-    `renders/cornell_box/final/default/cornell_box.exr`, at 256 samples per
+    `output/cornell_box/final/default/cornell_box.exr`, at 256 samples per
     pixel. The product holds the color, albedo, normal, depth and denoised
     color.
 

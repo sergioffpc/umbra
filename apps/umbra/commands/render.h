@@ -198,7 +198,7 @@ inline constexpr std::array<cli::OptionSpec, 12> kRenderOptions = {
     cli::ValueOption('\0', "root", "dir", {},
                      "the directory of the run directories, "
                      "<dir>/<scene>/<settings>/<frames> (default: "
-                     "renders)"),
+                     "output)"),
     kClusterOption,
     kInterfaceOption,
     kPortOption,

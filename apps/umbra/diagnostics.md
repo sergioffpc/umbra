@@ -35,9 +35,9 @@ the slowest commit and the largest peak memory among the render nodes. Its
 last line gives the coordinator node's own peak memory:
 
 ```text
-Rendering renders/cornell_box/final/default/cornell_box.exr: 100% (256/256 spp), 1.70 s, done.
-Denoising renders/cornell_box/final/default/cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
-Wrote renders/cornell_box/final/default/cornell_box.exr
+Rendering output/cornell_box/final/default/cornell_box.exr: 100% (256/256 spp), 1.70 s, done.
+Denoising output/cornell_box/final/default/cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
+Wrote output/cornell_box/final/default/cornell_box.exr
 Frame default: 256 passes on 1 render node, 2 devices in 1.70 s
   slowest sync: 15 ms, render node 1 (render-01)
   slowest commit: 4 ms, render node 1 (render-01)
@@ -56,7 +56,7 @@ render:
 Loading stage: 100% (1/1 layers), 3 ms, 27 prims, done.
 Syncing scene: 100% (13/13 prims), 15 ms, 30 triangles, 4.59 KiB, done.
 Committing scene: 100% (2/2 devices), 4 ms, 62.7 KiB, done.
-Rendering renders/cornell_box/final/default/cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
+Rendering output/cornell_box/final/default/cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
 ```
 
 The render node that `umbra render` starts shows no phases. Its coordinator
@@ -126,8 +126,8 @@ writes them beside the coordinator node's lines:
 ```text
 debug: device: commit cpu0: 38.4 KiB held, 4.52 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; TLAS 8 instances in 0 ms
 debug: device: commit cpu1: 38.4 KiB held, 4.52 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; TLAS 8 instances in 0 ms
-debug: device: render renders/cornell_box/final/default/cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
-debug: device: render renders/cornell_box/final/default/cornell_box.exr cpu1: 112 passes (44%) in 2.67 s
+debug: device: render output/cornell_box/final/default/cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
+debug: device: render output/cornell_box/final/default/cornell_box.exr cpu1: 112 passes (44%) in 2.67 s
 ```
 
 At `debug`, the `device` component also checks each change set before any
@@ -167,7 +167,7 @@ CPU and the memory of umbra's cgroup. In a container, the cgroup is the
 container's:
 
 ```text
-Rendering renders/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+Rendering output/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
   cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
   disk ↓150.0 ↑30.0 MB/s, 18% blocked
 ```
@@ -210,7 +210,7 @@ memory line shows the machine's GPUs. It tells whether the GPUs hold the
 phase back, and whether another process takes them:
 
 ```text
-Rendering renders/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+Rendering output/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
   cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
   gpu 88% busy, 9% throttled, 15% others · vram 80%
   disk ↓150.0 ↑30.0 MB/s, 18% blocked
@@ -258,7 +258,7 @@ machine's IO. It tells whether the disk or the network holds the phase
 back, while the phase runs:
 
 ```text
-Rendering renders/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+Rendering output/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
   disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, 60% blocked
 ```
 
@@ -410,8 +410,8 @@ the files themselves:
 
 ```sh
 umbra render scene.usda --settings=/Render/final --frames=1..24
-jq '.render_seconds' renders/scene/final/1-24/stats.*.json   # each frame's render time
-jq -s 'map(.render_seconds) | add' renders/scene/final/*/stats.*.json   # over every run
+jq '.render_seconds' output/scene/final/1-24/stats.*.json   # each frame's render time
+jq -s 'map(.render_seconds) | add' output/scene/final/*/stats.*.json   # over every run
 ```
 
 The coordinator node writes the report of a frame while the next frame
@@ -445,7 +445,7 @@ one file, wrapped for reading:
             "memory_limit_bytes": null, "memory_limit_reached": 0,
             "cpu_limit": null, "throttled_seconds": 0, "cpus": 32,
             "cpu_pressure_seconds": 0.21, "cpu_usage_seconds": 41.3},
- "products": [{"file": "renders/shot/final/1001-1100/beauty.1001.exr", "pixels": 2073600,
+ "products": [{"file": "output/shot/final/1001-1100/beauty.1001.exr", "pixels": 2073600,
                "render": {"samples_per_pixel": 512, "films": 61},
                "denoise": {"seconds": 0.845, "device": "cpu"},
                "write": {"seconds": 0.096, "bytes": 33182510, "vars": 5, "channels": 15,

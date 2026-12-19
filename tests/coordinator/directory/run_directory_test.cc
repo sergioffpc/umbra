@@ -112,22 +112,22 @@ TEST(FramesNameTest, TakesOnlyTheNameItWouldGive) {
 // A run directory's path joins the root, the scene file's stem, the
 // settings and the frames. The cases are a relative and an absolute root.
 TEST(RunDirectoryTest, IsTheRootTheSceneTheSettingsAndTheFrames) {
-  EXPECT_EQ(SettingsDirectory("renders", "shots/shot010.usda", "final"),
-            std::filesystem::path("renders/shot010/final"));
+  EXPECT_EQ(SettingsDirectory("output", "shots/shot010.usda", "final"),
+            std::filesystem::path("output/shot010/final"));
   EXPECT_EQ(
-      RunDirectory("renders", "shots/shot010.usda", "final",
+      RunDirectory("output", "shots/shot010.usda", "final",
                    RunFrames{.first = base::quantity::TimeCode(1),
                              .last = base::quantity::TimeCode(24),
                              .step = base::quantity::TimeCodeInterval(1)}),
-      std::filesystem::path("renders/shot010/final/1-24"));
+      std::filesystem::path("output/shot010/final/1-24"));
   EXPECT_EQ(
       RunDirectory("/mnt/renders", "/shots/shot010.usdz", "default",
                    RunFrames{.first = base::quantity::TimeCode(1),
                              .last = base::quantity::TimeCode(240),
                              .step = base::quantity::TimeCodeInterval(2)}),
       std::filesystem::path("/mnt/renders/shot010/default/1-240x2"));
-  EXPECT_EQ(RunDirectory("renders", "still.usda", "final", std::nullopt),
-            std::filesystem::path("renders/still/final/default"));
+  EXPECT_EQ(RunDirectory("output", "still.usda", "final", std::nullopt),
+            std::filesystem::path("output/still/final/default"));
 }
 
 // A missing or an empty directory renders from the start, and classifying
@@ -176,8 +176,8 @@ TEST(RunDirectoryTest, FilesWithoutACheckpointAreRefusedAndKept) {
 // `umbra encode` says to remove a movie in the words of a run directory's
 // refusal. The cases are a run directory, one movie and two movies.
 TEST(RunDirectoryTest, EncodeSaysToRemoveItsMoviesAsRenderDoesItsDirectory) {
-  EXPECT_EQ(RemoveToRenderAgain("renders/shot010/final/1-24"),
-            "remove 'renders/shot010/final/1-24' to render again");
+  EXPECT_EQ(RemoveToRenderAgain("output/shot010/final/1-24"),
+            "remove 'output/shot010/final/1-24' to render again");
   const std::array<std::filesystem::path, 1> one = {"final/beauty.mp4"};
   EXPECT_EQ(RemoveToEncodeAgain(one),
             "remove 'final/beauty.mp4' to encode it again");
@@ -217,7 +217,7 @@ TEST(RunDirectoryTest, ACheckpointThatIsADirectoryIsRefused) {
 TEST(RunDirectoryTest, CreatesAMissingDirectoryWithItsParents) {
   const checkpoint::ScratchDirectory scratch;
   const std::filesystem::path directory =
-      scratch.path() / "renders" / "shot010" / "final";
+      scratch.path() / "output" / "shot010" / "final";
 
   ASSERT_TRUE(CreateRunDirectory(directory).has_value());
   EXPECT_TRUE(std::filesystem::is_directory(directory));
@@ -294,7 +294,7 @@ TEST(CompletedRunsTest, AreTheRunDirectoriesOfFramesInTheirOrder) {
   MakeRun(scratch.path(), "01-24");
   WriteFile(scratch.path() / "beauty.mp4");
 
-  const auto runs = CompletedRuns(scratch.path(), "renders");
+  const auto runs = CompletedRuns(scratch.path(), "output");
 
   ASSERT_TRUE(runs.has_value()) << runs.error().message();
   EXPECT_EQ(*runs, (std::vector{early, middle, late}));
@@ -308,7 +308,7 @@ TEST(CompletedRunsTest, RefusesARunThatHasNotCompleted) {
   const std::filesystem::path suspended = MakeRun(scratch.path(), "25-48");
   WriteFile(suspended / kCheckpointFile);
 
-  const auto runs = CompletedRuns(scratch.path(), "renders");
+  const auto runs = CompletedRuns(scratch.path(), "output");
 
   ASSERT_FALSE(runs.has_value());
   EXPECT_EQ(runs.error().code(), ErrorCode::kInvalidArgument);
@@ -322,13 +322,13 @@ TEST(CompletedRunsTest, RefusesARunThatHasNotCompleted) {
 TEST(CompletedRunsTest, RefusesASettingsDirectoryWithoutARunOfFrames) {
   const checkpoint::ScratchDirectory scratch;
 
-  const auto missing = CompletedRuns(scratch.path() / "none", "renders");
+  const auto missing = CompletedRuns(scratch.path() / "none", "output");
   ASSERT_FALSE(missing.has_value());
   EXPECT_EQ(missing.error().code(), ErrorCode::kInvalidArgument);
-  EXPECT_TRUE(missing.error().message().contains("renders"));
+  EXPECT_TRUE(missing.error().message().contains("output"));
 
   MakeRun(scratch.path(), "default");
-  const auto still = CompletedRuns(scratch.path(), "renders");
+  const auto still = CompletedRuns(scratch.path(), "output");
   ASSERT_FALSE(still.has_value());
   EXPECT_EQ(still.error().code(), ErrorCode::kInvalidArgument);
 }

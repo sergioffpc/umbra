@@ -122,7 +122,7 @@ struct RenderProduct {
   // prim's. The path names the product on the wire of a distributed render.
   std::string path;
   // The file: the productName, with its frame expanded
-  // ("renders/shot010/final/beauty.0012.exr"). A relative productName is
+  // ("output/shot010/final/beauty.0012.exr"). A relative productName is
   // resolved against the render's directory.
   std::string file;
   // The camera the product sees through.
