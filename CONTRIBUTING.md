@@ -1653,9 +1653,12 @@ limit it.
   release pull request. It fails no pull request into `develop`.
 
   It builds them in its own image, `.clusterfuzzlite/Dockerfile`, on
-  OSS-Fuzz's builder rather than umbra's toolchain image. It runs them in
-  OSS-Fuzz's runner image, whose C library is older than the toolchain
-  image's. A crash fails the job, and its input is an artifact of the run.
+  OSS-Fuzz's builder rather than umbra's toolchain image. The batch and
+  pruning runs fuzz them in OSS-Fuzz's runner image, whose C library is
+  older than the toolchain image's. The other jobs fuzz them on the CI
+  runner, through `python3 -m forge fuzz --code-change` (see [Continuous
+  integration](docs/maintaining.md#continuous-integration)). A crash fails
+  the job, and its input is an artifact of the run.
 - ClusterFuzzLite's build runs `.clusterfuzzlite/build.sh`, which runs
   `python3 -m forge fuzz --oss-fuzz` in that image.
   - It builds Imath, mdns and the header-only OpenQMC from their

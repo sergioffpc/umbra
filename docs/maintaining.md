@@ -308,6 +308,32 @@ under ASan, then under UBSan, and keeps the corpus. The nightly run and a
 release pull request fuzz under both, through the `fuzz` job of `ci.yml`.
 They start from that corpus.
 
+Every job of the fuzz workflow builds the targets with ClusterFuzzLite's
+`build_fuzzers`. The batch and pruning runs then fuzz with its
+`run_fuzzers`, which keeps each target's corpus as an artifact of the run.
+The other jobs fuzz on the runner, through
+`python3 -m forge fuzz --code-change` (`forge/fuzz_code_change.py`). They
+are the jobs of a pull request, of the nightly run and of a release, and
+the run under UBSan.
+
+- forge downloads each target's kept corpus, the newest artifact named
+  `cifuzz-corpus-<target>`. It makes two requests to the GitHub API for
+  each target, and no other, and its log ends with their count.
+- It runs each target for its share of the job's time, from that corpus and
+  its seed corpus, under the job's sanitizer.
+- The first crash that reproduces fails the job. Its input and the
+  target's log are the artifact `fuzz-crash-<sanitizer>` of the run.
+
+`run_fuzzers` has a code-change mode, which no job uses. That mode asks of
+each crash whether a build of one of the commits before the base has it
+too. To find that build, it lists the repository's artifacts, and no job
+uploads one. Its listing may request pages until the API's rate limit. The
+limit of `GITHUB_TOKEN` is shared by every workflow of the repository, so
+`caches`, `deps-manifest`, `title-and-description` and CodeQL then fail
+until it resets. For the same reason, the `build_fuzzers` of a pull request
+keeps every target (`keep-unaffected-fuzz-targets`): to drop some, it would
+search the artifacts for a coverage report.
+
 On a pull request, `lint` analyzes only what the pull request changes:
 
 - clang-tidy and the clang-query rules analyze the translation units its

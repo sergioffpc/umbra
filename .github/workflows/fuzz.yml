@@ -23,6 +23,14 @@ name: fuzz
 #   that the day's batch run keeps.
 #
 # A crash fails the job, and its input is an artifact of the run.
+#
+# ClusterFuzzLite's build_fuzzers builds the targets in every job. The batch
+# and pruning runs fuzz them with its run_fuzzers, which keeps the corpus.
+# The other jobs fuzz in place of its code-change mode, with
+# python3 -m forge fuzz --code-change (forge/fuzz_code_change.py). That
+# mode asks of each crash whether it is new, by a search of the
+# repository's artifacts that may not end before the API's rate limit,
+# which every workflow shares. forge makes two requests for each target.
 on:
   pull_request:
     # What the fuzz targets are built from: the parsers, the headers they
@@ -148,6 +156,13 @@ jobs:
       # Downloads the corpus that the batch runs keep as artifacts.
       actions: read
     steps:
+      # forge runs from the checkout. build_fuzzers clones the repository
+      # on its own, and writes the targets to build-out/ in the checkout.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       # Every target is kept. To drop the targets a pull request does not
       # affect, ClusterFuzzLite reads a coverage report, which no job here
       # writes. Its search for one lists the repository's artifacts. It may
@@ -162,12 +177,17 @@ jobs:
 
       # Two minutes in all, shared by the targets.
       - name: Fuzz
-        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m forge fuzz --code-change address --total-seconds 120
+
+      - name: Upload the crash
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          fuzz-seconds: 120
-          mode: code-change
-          sanitizer: address
+          name: fuzz-crash-address
+          path: build/fuzz/crashes/
+          if-no-files-found: ignore
 
   # The run of a release, and of a night: each target under each sanitizer,
   # from the corpus that the batch runs keep. Only the ci workflow starts it,
@@ -186,6 +206,11 @@ jobs:
       # Downloads the corpus that the batch runs keep as artifacts.
       actions: read
     steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       # Every target is kept, as in the pull-request job.
       - name: Build the fuzz targets
         uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
@@ -197,12 +222,20 @@ jobs:
 
       # Ten minutes in all, shared by the targets.
       - name: Fuzz
-        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SANITIZER: ${{ matrix.sanitizer }}
+        run: >-
+          python3 -m forge fuzz --code-change "${SANITIZER}"
+          --total-seconds 600
+
+      - name: Upload the crash
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          fuzz-seconds: 600
-          mode: code-change
-          sanitizer: ${{ matrix.sanitizer }}
+          name: fuzz-crash-${{ matrix.sanitizer }}
+          path: build/fuzz/crashes/
+          if-no-files-found: ignore
 
   # The batch run, every day and when dispatched; the corpus it keeps is
   # that of the ASan build, which every run shares.
@@ -238,10 +271,9 @@ jobs:
   #
   # This run keeps no corpus. ClusterFuzzLite names a target's corpus without
   # its sanitizer, and its batch mode always uploads one. So this run fuzzes
-  # in code-change mode, which uploads a crash's input and no corpus. That
-  # mode fixes libFuzzer's seed, and stops at the first crash. On a crash, it
-  # also reads the repository's whole list of artifacts, in search of an
-  # earlier build to run the input on.
+  # as the code-change jobs do, through forge, which keeps a crash's input
+  # and no corpus. libFuzzer's seed is fixed, and the run stops at the first
+  # crash.
   batch-undefined:
     needs: batch
     if: ${{ !cancelled() && needs.batch.result != 'skipped' }}
@@ -252,6 +284,11 @@ jobs:
       # Downloads the corpus that the batch run keeps as artifacts.
       actions: read
     steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Build the fuzz targets
         uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
@@ -262,12 +299,17 @@ jobs:
       # run's time, since this run keeps only a crash's input. Every other
       # input it finds is lost.
       - name: Fuzz
-        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m forge fuzz --code-change undefined --total-seconds 1800
+
+      - name: Upload the crash
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          fuzz-seconds: 1800
-          mode: code-change
-          sanitizer: undefined
+          name: fuzz-crash-undefined
+          path: build/fuzz/crashes/
+          if-no-files-found: ignore
 
   prune:
     if: github.event.schedule == '47 5 * * 0'
