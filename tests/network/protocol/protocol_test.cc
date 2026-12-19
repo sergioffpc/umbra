@@ -447,6 +447,8 @@ RenderNodeFigures FiguresOfDurations() {
   contract::metric::LoadStatistics load;
   load.time = next();
   load.io.blocked = next();
+  load.io.sampled_disk_blocked = next();
+  load.io.sampled_network_blocked = next();
   figures.load = load;
   figures.sync.time = next();
   for (contract::metric::PrimSyncStatistics& type : figures.sync.prim_types) {
@@ -486,6 +488,8 @@ std::vector<std::optional<contract::metric::PhaseTime>> DurationsOf(
   if (figures.load.has_value()) {
     durations.emplace_back(figures.load->time);
     durations.push_back(figures.load->io.blocked);
+    durations.push_back(figures.load->io.sampled_disk_blocked);
+    durations.push_back(figures.load->io.sampled_network_blocked);
   }
   durations.emplace_back(figures.sync.time);
   for (const contract::metric::PrimSyncStatistics& type :
@@ -527,8 +531,8 @@ TEST(ProtocolTest, EveryDurationOfTheFiguresReadsBackToTheNanosecond) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
   const auto durations = DurationsOf(*figures);
-  // The figures hold 20 durations beside one per prim type.
-  ASSERT_EQ(durations.size(), 20U + contract::metric::kPrimTypes);
+  // The figures hold 22 durations beside one per prim type.
+  ASSERT_EQ(durations.size(), 22U + contract::metric::kPrimTypes);
   for (std::size_t index = 0; index < durations.size(); ++index) {
     ASSERT_TRUE(durations.at(index).has_value()) << index;
     EXPECT_EQ(
