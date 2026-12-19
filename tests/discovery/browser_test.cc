@@ -3,14 +3,14 @@
 //
 // Tests the browser, the render node's half of discovery
 // (include/umbra/discovery/browser.h). The browser is a state machine. It
-// looks for the coordinator of the render node's cluster. It keeps the
-// coordinator while the coordinator's records live, and says when to
+// looks for the coordinator node of the render node's cluster. It keeps the
+// coordinator node while the coordinator node's records live, and says when to
 // connect to it.
 //
 // The browser takes the time and the messages that the render node hears
 // as arguments. So each test plays the link:
 //
-// 1. The test builds a coordinator's announcement or goodbye with the
+// 1. The test builds a coordinator node's announcement or goodbye with the
 //    bridge's encoders (include/umbra/ext/mdns/records.h).
 // 2. The test decodes the message as the render node's socket would.
 // 3. The test steps the time.
@@ -65,17 +65,17 @@ constexpr seconds kSrvTtl{120};
 // The start of every test, an arbitrary time far from the clock's epoch.
 const Clock::time_point kStart = Clock::time_point{} + hours(1);
 
-// The coordinator's address.
-constexpr Ipv4Address kCoordinatorAddress{.octets = {192, 168, 1, 7}};
+// The coordinator node's address.
+constexpr Ipv4Address kCoordinatorNodeAddress{.octets = {192, 168, 1, 7}};
 
-// A second address of the coordinator, on another interface.
+// A second address of the coordinator node, on another interface.
 constexpr Ipv4Address kSecondAddress{.octets = {10, 0, 0, 7}};
 
 // The address of another machine.
 constexpr Ipv4Address kOtherAddress{.octets = {192, 168, 1, 8}};
 
 // Returns the instance of `cluster` that `host` serves on `port`. Its TXT
-// record gives umbra's version, as a coordinator announces it.
+// record gives umbra's version, as a coordinator node announces it.
 Instance MakeInstance(std::string cluster, std::string host,
                       std::uint16_t port) {
   return {
@@ -83,13 +83,13 @@ Instance MakeInstance(std::string cluster, std::string host,
       .name = std::move(cluster),
       .host = std::move(host),
       .port = port,
-      .addresses = {kCoordinatorAddress},
+      .addresses = {kCoordinatorNodeAddress},
       .txt = {{.key = "version", .value = "0.1.0"}},
   };
 }
 
-// Returns the coordinator of the cluster `render`.
-Instance RenderCoordinator() {
+// Returns the coordinator node of the cluster `render`.
+Instance RenderCoordinatorNode() {
   return MakeInstance("render", "render-01", 41234);
 }
 
@@ -116,37 +116,37 @@ Message Goodbye(const Instance& instance) {
   return Heard(ext::mdns::EncodeGoodbye(instance));
 }
 
-// Returns the coordinator that RenderCoordinator announces, as the render
-// node finds it at kCoordinatorAddress.
-Coordinator ExpectedCoordinator() {
+// Returns the coordinator node that RenderCoordinatorNode announces, as the
+// render node finds it at kCoordinatorNodeAddress.
+CoordinatorNode ExpectedCoordinatorNode() {
   return {
       .host = "render-01",
-      .address = kCoordinatorAddress,
+      .address = kCoordinatorNodeAddress,
       .port = 41234,
   };
 }
 
-// Returns a browser of the cluster `render` that finds its coordinator at
-// `now`. The coordinator is ready at once.
+// Returns a browser of the cluster `render` that finds its coordinator node at
+// `now`. The coordinator node is ready at once.
 Browser FoundAt(Clock::time_point now) {
   Browser browser("render", 7, kStart);
   const std::vector<BrowseEvent> events = browser.Receive(
-      Announcement(RenderCoordinator()), kCoordinatorAddress, now);
+      Announcement(RenderCoordinatorNode()), kCoordinatorNodeAddress, now);
   EXPECT_EQ(events.size(), 1U);
   return browser;
 }
 
-// Returns the coordinator that `browser` offers at `now`. When the browser
-// offers none, the result is a coordinator with no host.
-Coordinator ReadyAt(const Browser& browser, Clock::time_point now) {
-  return browser.Ready(now).value_or(Coordinator{});
+// Returns the coordinator node that `browser` offers at `now`. When the browser
+// offers none, the result is a coordinator node with no host.
+CoordinatorNode ReadyAt(const Browser& browser, Clock::time_point now) {
+  return browser.Ready(now).value_or(CoordinatorNode{});
 }
 
 // The browser's queries back off from one second apart to an hour apart
 // (section 5.2). The first query goes after a random 20 to 120 ms, so that
 // render nodes started together do not ask in step. The first two queries
 // go a second apart. Each interval is then at least twice the one before,
-// up to an hour. Slow queries lose nothing, because a coordinator that
+// up to an hour. Slow queries lose nothing, because a coordinator node that
 // starts later announces itself unasked.
 TEST(BrowserTest, QueriesBackOffFromOneSecondToAnHour) {
   Browser browser("render", 7, kStart);
@@ -187,44 +187,44 @@ TEST(BrowserTest, FirstQueryWaitIsRandom) {
   EXPECT_NE(std::ranges::min(firsts), std::ranges::max(firsts));
 }
 
-// The announcement of `render._umbra._tcp.local.` gives the coordinator
+// The announcement of `render._umbra._tcp.local.` gives the coordinator node
 // of the cluster `render`. Its SRV record gives the host and the port. The
-// source of the message is the address to connect to. The coordinator is
+// source of the message is the address to connect to. The coordinator node is
 // ready at once.
-TEST(BrowserTest, FindsTheCoordinatorOfItsCluster) {
+TEST(BrowserTest, FindsTheCoordinatorNodeOfItsCluster) {
   Browser browser("render", 7, kStart);
   const Clock::time_point heard = kStart + seconds(1);
 
   const std::vector<BrowseEvent> events = browser.Receive(
-      Announcement(RenderCoordinator()), kCoordinatorAddress, heard);
+      Announcement(RenderCoordinatorNode()), kCoordinatorNodeAddress, heard);
 
   ASSERT_EQ(events.size(), 1U);
   EXPECT_EQ(events.at(0).kind, BrowseEventKind::kFound);
-  EXPECT_EQ(events.at(0).coordinator, ExpectedCoordinator());
-  EXPECT_EQ(events.at(0).coordinator.address, kCoordinatorAddress);
-  EXPECT_EQ(ReadyAt(browser, heard), ExpectedCoordinator());
-  EXPECT_EQ(ReadyAt(browser, heard).address, kCoordinatorAddress);
-  EXPECT_EQ(Describe(events.at(0).coordinator),
+  EXPECT_EQ(events.at(0).coordinator_node, ExpectedCoordinatorNode());
+  EXPECT_EQ(events.at(0).coordinator_node.address, kCoordinatorNodeAddress);
+  EXPECT_EQ(ReadyAt(browser, heard), ExpectedCoordinatorNode());
+  EXPECT_EQ(ReadyAt(browser, heard).address, kCoordinatorNodeAddress);
+  EXPECT_EQ(Describe(events.at(0).coordinator_node),
             "render-01 (192.168.1.7:41234)");
 }
 
 // Cluster names compare without regard to ASCII case, as instance labels
 // do (RFC 1034, section 3.1). A browser of the cluster `Render` finds the
-// coordinator of `render`.
+// coordinator node of `render`.
 TEST(BrowserTest, ClusterNamesIgnoreCase) {
   Browser browser("Render", 7, kStart);
 
   const std::vector<BrowseEvent> events = browser.Receive(
-      Announcement(RenderCoordinator()), kCoordinatorAddress, kStart);
+      Announcement(RenderCoordinatorNode()), kCoordinatorNodeAddress, kStart);
 
   ASSERT_EQ(events.size(), 1U);
   EXPECT_EQ(events.at(0).kind, BrowseEventKind::kFound);
 }
 
-// The browser ignores the coordinators of other clusters. Several clusters
+// The browser ignores the coordinator nodes of other clusters. Several clusters
 // can share a network, and the render node hears every announcement of
 // `_umbra._tcp`. An announcement of the cluster `lighting` finds nothing.
-TEST(BrowserTest, IgnoresAnotherClustersCoordinator) {
+TEST(BrowserTest, IgnoresAnotherClustersCoordinatorNode) {
   Browser browser("render", 7, kStart);
 
   EXPECT_TRUE(
@@ -237,27 +237,28 @@ TEST(BrowserTest, IgnoresAnotherClustersCoordinator) {
 }
 
 // The browser learns only from responses, and queries change nothing. A
-// coordinator's probe finds nothing.
+// coordinator node's probe finds nothing.
 TEST(BrowserTest, IgnoresQueries) {
   Browser browser("render", 7, kStart);
 
-  EXPECT_TRUE(browser
-                  .Receive(Heard(ext::mdns::EncodeProbe(RenderCoordinator())),
-                           kCoordinatorAddress, kStart)
-                  .empty());
+  EXPECT_TRUE(
+      browser
+          .Receive(Heard(ext::mdns::EncodeProbe(RenderCoordinatorNode())),
+                   kCoordinatorNodeAddress, kStart)
+          .empty());
 
   EXPECT_FALSE(browser.Ready(kStart).has_value());
 }
 
-// The browser offers a coordinator whatever its TXT record holds. The
-// handshake decides whether a render node and a coordinator pair, by their
+// The browser offers a coordinator node whatever its TXT record holds. The
+// handshake decides whether a render node and a coordinator node pair, by their
 // builds (docs/adr/0057-the-protocol-has-no-version-of-its-own.md). The
 // records do not decide it. Here the TXT record holds keys that the render
 // node does not read: `proto` and another umbra version. The browser finds
-// the coordinator once and offers it at once.
-TEST(BrowserTest, OffersACoordinatorWhateverItsTxtRecordHolds) {
+// the coordinator node once and offers it at once.
+TEST(BrowserTest, OffersACoordinatorNodeWhateverItsTxtRecordHolds) {
   Browser browser("render", 7, kStart);
-  Instance instance = RenderCoordinator();
+  Instance instance = RenderCoordinatorNode();
   instance.txt = {
       {.key = "proto", .value = "3"},
       {.key = "umbra", .value = "0.2.1"},
@@ -265,36 +266,37 @@ TEST(BrowserTest, OffersACoordinatorWhateverItsTxtRecordHolds) {
   const Message announcement = Announcement(instance);
 
   const std::vector<BrowseEvent> first =
-      browser.Receive(announcement, kCoordinatorAddress, kStart);
-  const std::vector<BrowseEvent> again =
-      browser.Receive(announcement, kCoordinatorAddress, kStart + seconds(1));
+      browser.Receive(announcement, kCoordinatorNodeAddress, kStart);
+  const std::vector<BrowseEvent> again = browser.Receive(
+      announcement, kCoordinatorNodeAddress, kStart + seconds(1));
 
   ASSERT_EQ(first.size(), 1U);
   EXPECT_EQ(first.at(0).kind, BrowseEventKind::kFound);
-  EXPECT_EQ(first.at(0).coordinator, ExpectedCoordinator());
+  EXPECT_EQ(first.at(0).coordinator_node, ExpectedCoordinatorNode());
   EXPECT_TRUE(again.empty());
-  EXPECT_EQ(browser.Ready(kStart + seconds(1)), ExpectedCoordinator());
+  EXPECT_EQ(browser.Ready(kStart + seconds(1)), ExpectedCoordinatorNode());
 }
 
-// The browser forgets a coordinator at once when the coordinator says
-// goodbye. A coordinator that ends its run withdraws its records at a TTL of
-// 0 (section 10.1). The browser then has no coordinator to offer.
-TEST(BrowserTest, ForgetsACoordinatorThatSaysGoodbye) {
+// The browser forgets a coordinator node at once when the coordinator node says
+// goodbye. A coordinator node that ends its run withdraws its records at a TTL
+// of 0 (section 10.1). The browser then has no coordinator node to offer.
+TEST(BrowserTest, ForgetsACoordinatorNodeThatSaysGoodbye) {
   Browser browser = FoundAt(kStart);
 
-  const std::vector<BrowseEvent> events = browser.Receive(
-      Goodbye(RenderCoordinator()), kCoordinatorAddress, kStart + seconds(5));
+  const std::vector<BrowseEvent> events =
+      browser.Receive(Goodbye(RenderCoordinatorNode()), kCoordinatorNodeAddress,
+                      kStart + seconds(5));
 
   ASSERT_EQ(events.size(), 1U);
   EXPECT_EQ(events.at(0).kind, BrowseEventKind::kWithdrawn);
-  EXPECT_EQ(events.at(0).coordinator, ExpectedCoordinator());
+  EXPECT_EQ(events.at(0).coordinator_node, ExpectedCoordinatorNode());
   EXPECT_FALSE(browser.Ready(kStart + seconds(5)).has_value());
 }
 
 // A goodbye withdraws only the records of the machine that sends it. A
 // goodbye of the cluster `render` from another host and port, such as an
-// old coordinator's, leaves the browser's coordinator in place.
-TEST(BrowserTest, KeepsItsCoordinatorOnAnotherMachinesGoodbye) {
+// old coordinator node's, leaves the browser's coordinator node in place.
+TEST(BrowserTest, KeepsItsCoordinatorNodeOnAnotherMachinesGoodbye) {
   Browser browser = FoundAt(kStart);
 
   EXPECT_TRUE(browser
@@ -302,13 +304,13 @@ TEST(BrowserTest, KeepsItsCoordinatorOnAnotherMachinesGoodbye) {
                            kOtherAddress, kStart + seconds(5))
                   .empty());
 
-  EXPECT_EQ(ReadyAt(browser, kStart + seconds(5)), ExpectedCoordinator());
+  EXPECT_EQ(ReadyAt(browser, kStart + seconds(5)), ExpectedCoordinatorNode());
 }
 
-// The browser forgets a coordinator when the coordinator's records expire.
-// With no goodbye, as when a coordinator fails, the browser keeps the
-// coordinator for the TTL of its SRV record, 120 s.
-TEST(BrowserTest, ForgetsACoordinatorWhoseRecordsExpire) {
+// The browser forgets a coordinator node when the coordinator node's records
+// expire. With no goodbye, as when a coordinator node fails, the browser keeps
+// the coordinator node for the TTL of its SRV record, 120 s.
+TEST(BrowserTest, ForgetsACoordinatorNodeWhoseRecordsExpire) {
   Browser browser = FoundAt(kStart);
 
   EXPECT_TRUE(browser.Poll(kStart + kSrvTtl - milliseconds(1)).empty());
@@ -317,19 +319,19 @@ TEST(BrowserTest, ForgetsACoordinatorWhoseRecordsExpire) {
 
   ASSERT_EQ(events.size(), 1U);
   EXPECT_EQ(events.at(0).kind, BrowseEventKind::kExpired);
-  EXPECT_EQ(events.at(0).coordinator, ExpectedCoordinator());
+  EXPECT_EQ(events.at(0).coordinator_node, ExpectedCoordinatorNode());
   EXPECT_FALSE(browser.Ready(kStart + kSrvTtl).has_value());
 }
 
-// A new announcement of the same coordinator renews its records. The
-// coordinator lives one TTL from the last announcement heard.
-TEST(BrowserTest, AnAnnouncementRenewsTheCoordinator) {
+// A new announcement of the same coordinator node renews its records. The
+// coordinator node lives one TTL from the last announcement heard.
+TEST(BrowserTest, AnAnnouncementRenewsTheCoordinatorNode) {
   Browser browser = FoundAt(kStart);
   const Clock::time_point renewed = kStart + seconds(100);
 
   EXPECT_TRUE(browser
-                  .Receive(Announcement(RenderCoordinator()),
-                           kCoordinatorAddress, renewed)
+                  .Receive(Announcement(RenderCoordinatorNode()),
+                           kCoordinatorNodeAddress, renewed)
                   .empty());
 
   EXPECT_TRUE(browser.Poll(kStart + kSrvTtl).empty());
@@ -349,18 +351,18 @@ Clock::time_point QueryUntilHourly(Browser& browser) {
   return now - hours(1) + milliseconds(1);
 }
 
-// The browser refreshes its coordinator at 80%, 85%, 90% and 95% of the
-// records' TTL (section 5.2). So a coordinator that is still there answers
+// The browser refreshes its coordinator node at 80%, 85%, 90% and 95% of the
+// records' TTL (section 5.2). So a coordinator node that is still there answers
 // before its records expire. Each refresh is at most 2% of the TTL late.
 // No other query is due before the records expire. The test first queries
 // until the continuous queries are an hour apart. So every query due within
 // the TTL is a refresh.
-TEST(BrowserTest, RefreshesTheCoordinatorAt80To95PercentOfItsTtl) {
+TEST(BrowserTest, RefreshesTheCoordinatorNodeAt80To95PercentOfItsTtl) {
   Browser browser("render", 7, kStart);
   const Clock::time_point heard = QueryUntilHourly(browser);
   ASSERT_EQ(browser
-                .Receive(Announcement(RenderCoordinator()), kCoordinatorAddress,
-                         heard)
+                .Receive(Announcement(RenderCoordinatorNode()),
+                         kCoordinatorNodeAddress, heard)
                 .size(),
             1U);
 
@@ -374,58 +376,59 @@ TEST(BrowserTest, RefreshesTheCoordinatorAt80To95PercentOfItsTtl) {
   EXPECT_FALSE(browser.IsQueryDue(heard + kSrvTtl - milliseconds(1)));
 }
 
-// After a failure to connect, the browser offers the coordinator again
+// After a failure to connect, the browser offers the coordinator node again
 // after 1, 2, 4 and up to 30 seconds (ADR 0024). A failure comes, for
-// example, from a failed coordinator whose announcement a cache still
-// holds. The waits are short enough to join a coordinator that is only
+// example, from a failed coordinator node whose announcement a cache still
+// holds. The waits are short enough to join a coordinator node that is only
 // slow. They are long enough not to flood one that is gone.
 TEST(BrowserTest, TriesToConnectAgainAfter1To30Seconds) {
   Browser browser = FoundAt(kStart);
   Clock::time_point now = kStart;
   for (const int wait : {1, 2, 4, 8, 16, 30, 30}) {
-    ASSERT_EQ(ReadyAt(browser, now), ExpectedCoordinator()) << wait;
+    ASSERT_EQ(ReadyAt(browser, now), ExpectedCoordinatorNode()) << wait;
     browser.Failed(now);
     EXPECT_FALSE(
         browser.Ready(now + seconds(wait) - milliseconds(1)).has_value())
         << wait;
     EXPECT_LE(browser.Deadline(), now + seconds(wait)) << wait;
     now += seconds(wait);
-    // The test keeps the coordinator's records alive, as the coordinator's
-    // answers to the refreshes would.
-    static_cast<void>(browser.Receive(Announcement(RenderCoordinator()),
-                                      kCoordinatorAddress, now));
+    // The test keeps the coordinator node's records alive, as the coordinator
+    // node's answers to the refreshes would.
+    static_cast<void>(browser.Receive(Announcement(RenderCoordinatorNode()),
+                                      kCoordinatorNodeAddress, now));
   }
-  EXPECT_EQ(ReadyAt(browser, now), ExpectedCoordinator());
+  EXPECT_EQ(ReadyAt(browser, now), ExpectedCoordinatorNode());
 }
 
-// The browser does not offer again a coordinator that refused the render
-// node, while the coordinator is known. Such a coordinator, of another build
-// of umbra for example, refuses the render node on every try. So the render
-// node warns once per coordinator. The browser offers two coordinators at
-// once:
+// The browser does not offer again a coordinator node that refused the render
+// node, while the coordinator node is known. Such a coordinator node, of
+// another build of umbra for example, refuses the render node on every try. So
+// the render node warns once per coordinator node. The browser offers two
+// coordinator nodes at once:
 //
-// - the same coordinator, once it says goodbye and announces itself again,
-//   as a coordinator restarted on another build does;
-// - a new coordinator of the cluster.
-TEST(BrowserTest, ACoordinatorThatRefusedIsNotOfferedAgain) {
+// - the same coordinator node, once it says goodbye and announces itself again,
+//   as a coordinator node restarted on another build does;
+// - a new coordinator node of the cluster.
+TEST(BrowserTest, ACoordinatorNodeThatRefusedIsNotOfferedAgain) {
   Browser browser = FoundAt(kStart);
-  ASSERT_EQ(ReadyAt(browser, kStart), ExpectedCoordinator());
+  ASSERT_EQ(ReadyAt(browser, kStart), ExpectedCoordinatorNode());
   browser.Refused();
 
   EXPECT_FALSE(browser.Ready(kStart + seconds(30)).has_value());
-  static_cast<void>(browser.Receive(Announcement(RenderCoordinator()),
-                                    kCoordinatorAddress, kStart + seconds(60)));
+  static_cast<void>(browser.Receive(Announcement(RenderCoordinatorNode()),
+                                    kCoordinatorNodeAddress,
+                                    kStart + seconds(60)));
   EXPECT_FALSE(browser.Ready(kStart + seconds(60)).has_value());
 
   const Clock::time_point restarted = kStart + seconds(90);
-  ASSERT_EQ(
-      browser
-          .Receive(Goodbye(RenderCoordinator()), kCoordinatorAddress, restarted)
-          .size(),
-      1U);
-  static_cast<void>(browser.Receive(Announcement(RenderCoordinator()),
-                                    kCoordinatorAddress, restarted));
-  EXPECT_EQ(ReadyAt(browser, restarted), ExpectedCoordinator());
+  ASSERT_EQ(browser
+                .Receive(Goodbye(RenderCoordinatorNode()),
+                         kCoordinatorNodeAddress, restarted)
+                .size(),
+            1U);
+  static_cast<void>(browser.Receive(Announcement(RenderCoordinatorNode()),
+                                    kCoordinatorNodeAddress, restarted));
+  EXPECT_EQ(ReadyAt(browser, restarted), ExpectedCoordinatorNode());
 
   browser.Refused();
   const Clock::time_point replaced = kStart + seconds(120);
@@ -435,11 +438,12 @@ TEST(BrowserTest, ACoordinatorThatRefusedIsNotOfferedAgain) {
   EXPECT_EQ(ReadyAt(browser, replaced).host, "render-02");
 }
 
-// The browser offers a new coordinator of the cluster at once. The new
-// coordinator is on another host or port, and replaces the old one. The old
-// coordinator failed 4 times. The wait after the new coordinator's first
-// failure is back at 1 s, because the new coordinator had not failed.
-TEST(BrowserTest, ANewCoordinatorIsTriedAtOnce) {
+// The browser offers a new coordinator node of the cluster at once. The new
+// coordinator node is on another host or port, and replaces the old one. The
+// old coordinator node failed 4 times. The wait after the new coordinator
+// node's first failure is back at 1 s, because the new coordinator node had not
+// failed.
+TEST(BrowserTest, ANewCoordinatorNodeIsTriedAtOnce) {
   Browser browser = FoundAt(kStart);
   Clock::time_point now = kStart;
   for (int i = 0; i < 4; ++i) {
@@ -453,12 +457,12 @@ TEST(BrowserTest, ANewCoordinatorIsTriedAtOnce) {
 
   ASSERT_EQ(events.size(), 1U);
   EXPECT_EQ(events.at(0).kind, BrowseEventKind::kFound);
-  const Coordinator fresh{
+  const CoordinatorNode fresh{
       .host = "render-02",
       .address = kOtherAddress,
       .port = 5000,
   };
-  EXPECT_EQ(events.at(0).coordinator, fresh);
+  EXPECT_EQ(events.at(0).coordinator_node, fresh);
   EXPECT_EQ(ReadyAt(browser, now), fresh);
   EXPECT_EQ(ReadyAt(browser, now).address, kOtherAddress);
   browser.Failed(now);
@@ -466,55 +470,56 @@ TEST(BrowserTest, ANewCoordinatorIsTriedAtOnce) {
   EXPECT_EQ(ReadyAt(browser, now + seconds(1)), fresh);
 }
 
-// A coordinator heard from a second address is the same coordinator. A
-// coordinator on two interfaces of the link is heard from two addresses.
-// The host and the port name the coordinator. The browser does not find it
+// A coordinator node heard from a second address is the same coordinator node.
+// A coordinator node on two interfaces of the link is heard from two addresses.
+// The host and the port name the coordinator node. The browser does not find it
 // again, and still reaches it at the address heard first.
-TEST(BrowserTest, ACoordinatorHeardOnASecondAddressIsTheSame) {
+TEST(BrowserTest, ACoordinatorNodeHeardOnASecondAddressIsTheSame) {
   Browser browser = FoundAt(kStart);
 
   EXPECT_TRUE(browser
-                  .Receive(Announcement(RenderCoordinator()), kSecondAddress,
-                           kStart + seconds(1))
+                  .Receive(Announcement(RenderCoordinatorNode()),
+                           kSecondAddress, kStart + seconds(1))
                   .empty());
 
-  EXPECT_EQ(ReadyAt(browser, kStart + seconds(1)).address, kCoordinatorAddress);
+  EXPECT_EQ(ReadyAt(browser, kStart + seconds(1)).address,
+            kCoordinatorNodeAddress);
 }
 
-// The browser offers a joined coordinator again only after the render node
-// leaves it. While the render node renders for its coordinator, the
+// The browser offers a joined coordinator node again only after the render node
+// leaves it. While the render node renders for its coordinator node, the
 // browser offers nothing. Once the render node leaves, the browser offers
-// the coordinator again a second later. That second is time enough to hear
-// the goodbye of a coordinator that ended its run.
-TEST(BrowserTest, AJoinedCoordinatorIsOfferedAgainOnlyAfterLeaving) {
+// the coordinator node again a second later. That second is time enough to hear
+// the goodbye of a coordinator node that ended its run.
+TEST(BrowserTest, AJoinedCoordinatorNodeIsOfferedAgainOnlyAfterLeaving) {
   Browser browser = FoundAt(kStart);
-  browser.Joined(ExpectedCoordinator());
+  browser.Joined(ExpectedCoordinatorNode());
 
   EXPECT_FALSE(browser.Ready(kStart + seconds(10)).has_value());
 
   const Clock::time_point left = kStart + seconds(20);
   browser.Left(left);
   EXPECT_FALSE(browser.Ready(left + milliseconds(999)).has_value());
-  EXPECT_EQ(ReadyAt(browser, left + seconds(1)), ExpectedCoordinator());
+  EXPECT_EQ(ReadyAt(browser, left + seconds(1)), ExpectedCoordinatorNode());
 }
 
-// The browser offers the cluster's next coordinator after the joined one
+// The browser offers the cluster's next coordinator node after the joined one
 // says goodbye. So a long-lived render node serves one run after another
-// (ADR 0024). Here the joined coordinator ends its run and says goodbye.
-// The next coordinator, on port 41300, is found and offered.
-TEST(BrowserTest, ServesTheNextCoordinatorAfterAGoodbye) {
+// (ADR 0024). Here the joined coordinator node ends its run and says goodbye.
+// The next coordinator node, on port 41300, is found and offered.
+TEST(BrowserTest, ServesTheNextCoordinatorNodeAfterAGoodbye) {
   Browser browser = FoundAt(kStart);
-  browser.Joined(ExpectedCoordinator());
+  browser.Joined(ExpectedCoordinatorNode());
   ASSERT_EQ(browser
-                .Receive(Goodbye(RenderCoordinator()), kCoordinatorAddress,
-                         kStart + seconds(30))
+                .Receive(Goodbye(RenderCoordinatorNode()),
+                         kCoordinatorNodeAddress, kStart + seconds(30))
                 .size(),
             1U);
 
   const Clock::time_point next = kStart + seconds(40);
   const Instance successor = MakeInstance("render", "render-01", 41300);
   const std::vector<BrowseEvent> events =
-      browser.Receive(Announcement(successor), kCoordinatorAddress, next);
+      browser.Receive(Announcement(successor), kCoordinatorNodeAddress, next);
 
   ASSERT_EQ(events.size(), 1U);
   EXPECT_EQ(events.at(0).kind, BrowseEventKind::kFound);

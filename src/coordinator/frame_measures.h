@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What the coordinator measures of each render node over one frame. The
+// What the coordinator node measures of each render node over one frame. The
 // measures serve two ends:
 // - they size the render node's blocks, and choose its film interval T
 //   (include/umbra/coordinator/film_interval.h);
 // - they make the render node's entry in the frame's report
 //   (RenderNodeFrame, include/umbra/coordinator/frame_report.h).
 //
-// The coordinator measures four things of each render node:
+// The coordinator node measures four things of each render node:
 // - its rate on each product, from its films folded whole;
-// - the cost of its films to the coordinator, from which T is chosen;
+// - the cost of its films to the coordinator node, from which T is chosen;
 // - what crossed its connection;
 // - the time each of its devices ran slowed down, from its heartbeats.
 //
@@ -53,14 +53,14 @@ using Rates = std::map<std::pair<std::uint32_t, std::uint32_t>, double>;
 struct Pace {
   // Carried from frame to frame.
   Rates rates;
-  // The coordinator's clock. Outlives the run.
+  // The coordinator node's clock. Outlives the run.
   const remote::Clock* clock;
 };
 
 // Whether a render node that is gone from the run was lost, or left.
 enum class Loss : std::uint8_t { kLost, kLeft };
 
-// What the coordinator measures of each render node over one frame.
+// What the coordinator node measures of each render node over one frame.
 class FrameMeasures {
  public:
   // The measures of frame `frame` of the render nodes of `members`. `pace`
@@ -70,11 +70,11 @@ class FrameMeasures {
                 Pace& pace UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : frame_(frame), members_(&members), pace_(&pace) {}
 
-  // Whether the coordinator still takes a render node's measures of the
+  // Whether the coordinator node still takes a render node's measures of the
   // frame.
   enum class Open : std::uint8_t { kNo, kYes };
 
-  // What the coordinator measures of one render node over the frame.
+  // What the coordinator node measures of one render node over the frame.
   struct Taking {
     // The connection's received bytes and link figures when the frame
     // started for the render node.
@@ -139,9 +139,9 @@ class FrameMeasures {
   void Measure(const Member& member, ProductFrameState& product_frame);
 
   // Measures what `member`'s film of `product_frame`'s product, just folded
-  // whole, cost the coordinator. The cost is the time from the film's grant
-  // until now. Of that time, the film's folds took `film.folding`. Adds the
-  // cost to the render node's film costs and to the frame's measures of it.
+  // whole, cost the coordinator node. The cost is the time from the film's
+  // grant until now. Of that time, the film's folds took `film.folding`. Adds
+  // the cost to the render node's film costs and to the frame's measures of it.
   // Then chooses T again.
   void Cost(Member& member, const ProductFrameState& product_frame);
 
@@ -153,16 +153,16 @@ class FrameMeasures {
 
   // Chooses T again for each render node in the run whose films have a
   // cost (include/umbra/coordinator/film_interval.h). The choice counts the
-  // render nodes in the run now. The coordinator calls it as a film changes
-  // a render node's cost. It calls it too as a render node joins or leaves,
-  // which changes their number. The coordinator logs each T that changes at
-  // debug, and the render node's next block carries it. A held T counts
-  // into the frame's measures at once, so the hint fires even when no block
-  // follows.
+  // render nodes in the run now. The coordinator node calls it as a film
+  // changes a render node's cost. It calls it too as a render node joins or
+  // leaves, which changes their number. The coordinator node logs each T that
+  // changes at debug, and the render node's next block carries it. A held T
+  // counts into the frame's measures at once, so the hint fires even when no
+  // block follows.
   void Retime();
 
   // The render nodes that took part in the frame, in the order they
-  // joined, with what the coordinator measured of each. Called once the
+  // joined, with what the coordinator node measured of each. Called once the
   // frame has run. The report adds the figures the render nodes sent.
   [[nodiscard]] std::vector<RenderNodeFrame> Result();
 
@@ -182,7 +182,7 @@ class FrameMeasures {
   std::uint32_t frame_;
   Members* members_;
   Pace* pace_;
-  // What the coordinator measures of each render node in the frame, by
+  // What the coordinator node measures of each render node in the frame, by
   // render node number.
   std::map<std::uint32_t, Taking> taking_;
 };

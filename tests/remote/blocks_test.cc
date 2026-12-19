@@ -5,9 +5,8 @@
 // (include/umbra/remote/blocks.h). A distributed render renders exactly its
 // samples per pixel only when each pass of the product's counter goes to
 // exactly one device of one render node. A render node asks the coordinator
-// for blocks, cut from the product frame's one counter. The render node's
-// feed holds the blocks, and its devices take their batches from the
-// feed.
+// node for blocks, cut from the product frame's one counter. The render node's
+// feed holds the blocks, and its devices take their batches from the feed.
 
 #include "umbra/remote/blocks.h"
 
@@ -55,21 +54,21 @@ std::vector<std::uint32_t> PassesOf(std::span<const PassBatch> batches) {
   return passes;
 }
 
-// The size of the blocks that the coordinator hands out. It is neither 1
+// The size of the blocks that the coordinator node hands out. It is neither 1
 // nor a multiple of the batch size.
 constexpr std::uint32_t kBlockSize = 7;
 
 // A render node without the network. When its feed holds no passes at
-// hand, the render node takes a block from the coordinator's counter. The
+// hand, the render node takes a block from the coordinator node's counter. The
 // block goes straight to its feed. The render node asks for one block at a
-// time, as over its one connection to the coordinator. Once the counter
+// time, as over its one connection to the coordinator node. Once the counter
 // runs out, the block is empty, and the empty block ends the feed.
 class RenderNode {
  public:
-  // A render node of the coordinator whose counter is `passes`. The
+  // A render node of the coordinator node whose counter is `passes`. The
   // counter outlives the render node.
   explicit RenderNode(device::PassCounter& passes)
-      : coordinator_(&passes), passes_(kSamplesPerPixel, feed_) {}
+      : coordinator_node_(&passes), passes_(kSamplesPerPixel, feed_) {}
 
   // Has its devices take every batch they can, each device on its own
   // thread. Each device records its batches in its vector of `batches`.
@@ -93,17 +92,17 @@ class RenderNode {
         std::this_thread::yield();
         continue;
       }
-      const PassBatch block = coordinator_->Take(kBlockSize);
+      const PassBatch block = coordinator_node_->Take(kBlockSize);
       feed_.Give(block);
       more = !block.IsEmpty();
     }
   }
 
  private:
-  // The coordinator's counter, which the render node cuts its blocks
+  // The coordinator node's counter, which the render node cuts its blocks
   // from.
-  device::PassCounter* coordinator_;
-  // Feeds the devices from the coordinator's blocks.
+  device::PassCounter* coordinator_node_;
+  // Feeds the devices from the coordinator node's blocks.
   BlockFeed feed_;
   // The counter that the devices take their batches from. feed_ feeds
   // it.
@@ -118,7 +117,7 @@ TEST(BlockFeedTest, HandsOutEveryPassOnceAcrossLocalDevicesAndRenderNodes) {
   device::PassCounter passes(kSamplesPerPixel);
   RenderNode first(passes);
   RenderNode second(passes);
-  // The batches that each device took, by machine: the coordinator's
+  // The batches that each device took, by machine: the coordinator node's
   // machine, then render node 1, then render node 2.
   std::array<std::array<std::vector<PassBatch>, kDevicesPerMachine>, 3> taken;
 

@@ -20,7 +20,7 @@
 //
 // The stop signals reach the run through one global, run_control. A
 // signal handler reaches nothing but a global. The handler counts SIGINT.
-// The coordinator cancels the run once a second SIGINT follows the first
+// The coordinator node cancels the run once a second SIGINT follows the first
 // within 5 s (include/umbra/coordinator/cancel_confirmation.h). SIGTERM and
 // SIGTSTP ask the run to suspend. Once the run stops, by suspend or
 // cancel, a signal changes nothing. The handler then says so on stderr
@@ -28,7 +28,7 @@
 // Ctrl-\ (SIGQUIT), the one key that ends umbra at once
 // (apps/umbra/thread_stacks.h). The child ignores all these signals. A
 // terminal sends them to its whole foreground process group, and the
-// coordinator alone decides.
+// coordinator node alone decides.
 
 #include "commands/render.h"
 
@@ -67,7 +67,7 @@
 #include "tev.h"
 #include "umbra/cluster/tcp_transport.h"
 #include "umbra/cluster/transport.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/core/build_info.h"
 #include "umbra/core/error.h"
@@ -88,7 +88,7 @@ namespace {
 using core::Error;
 using core::ErrorCode;
 
-// Where the coordinator listens for render nodes: its TCP sockets, and,
+// Where the coordinator node listens for render nodes: its TCP sockets, and,
 // with --cluster, the mDNS sockets that carry its announcement.
 struct Listening {
   // The sockets the render nodes connect to
@@ -106,7 +106,7 @@ struct Listening {
   }
 };
 
-// Opens the sockets that `options` asks the coordinator to listen on:
+// Opens the sockets that `options` asks the coordinator node to listen on:
 // - without a cluster, the loopback alone, at a port the system chooses;
 // - with a cluster, the interface's address or every address, at --port
 //   or a port the system chooses;
@@ -154,7 +154,7 @@ class ForkedRenderNode {
 
   // Whether the child may still join the run. It is kGone once the child
   // has ended and is reaped. A child that ends before it joins closes no
-  // connection the coordinator holds, so the coordinator asks here.
+  // connection the coordinator node holds, so the coordinator node asks here.
   [[nodiscard]] coordinator::Awaited JoinOutlook() {
     return HasEnded() ? coordinator::Awaited::kGone
                       : coordinator::Awaited::kMayJoin;
@@ -274,7 +274,7 @@ std::string_view AlreadyStopping(render::RunStop stopping) {
 }
 
 // The handler of SIGINT, SIGTERM and SIGTSTP in a render
-// (RunControl::Signal). It counts SIGINT, for the coordinator to confirm.
+// (RunControl::Signal). It counts SIGINT, for the coordinator node to confirm.
 // SIGTERM and SIGTSTP suspend the run. A signal that arrives once the run
 // stops changes nothing, and the handler says so. The handler makes only
 // async-signal-safe calls: atomics, and write. It keeps errno for the
@@ -314,7 +314,7 @@ std::expected<void, Error> HandleRunSignals() {
   return {};
 }
 
-// The checkpoints of the run whose plan is `plan`. The coordinator writes
+// The checkpoints of the run whose plan is `plan`. The coordinator node writes
 // one every coordinator::kCheckpointInterval, to `checkpoint` in the run
 // directory. The run resumes from it when the plan says so.
 coordinator::RunCheckpoints CheckpointsOf(const RunPlan& plan) {
@@ -330,7 +330,7 @@ coordinator::RunCheckpoints CheckpointsOf(const RunPlan& plan) {
 }
 
 // The exit status of the run whose plan is `plan`, which ended as
-// `figures` say. The coordinator has already said how the run ended:
+// `figures` say. The coordinator node has already said how the run ended:
 // - 0 when the run completed;
 // - 75 when it was suspended;
 // - 130 when it was cancelled.
@@ -362,7 +362,7 @@ int ExitOf(const RunPlan& plan,
   return kExitSuccess;
 }
 
-// The coordinator's announcement of its cluster. While it lives, it claims
+// The coordinator node's announcement of its cluster. While it lives, it claims
 // the cluster's name on the mDNS sockets of `listening`, with the
 // listener's port. It is null without a cluster. Fails when another machine
 // announces the cluster.
@@ -433,7 +433,7 @@ void LogStatsCommand(const std::filesystem::path& directory) {
 // Shows umbra's version and build on stderr, and the devices of the render
 // node of the fork, unless `global` has -q. ShowDevices reads the hardware
 // for them, though the render node reads it too. So a --devices that names
-// no device is a usage error here. Otherwise the coordinator would wait
+// no device is a usage error here. Otherwise the coordinator node would wait
 // forever for a render node that never joins. ShowDevices warns of the
 // devices the render leaves out, and the render node does not repeat the
 // warning. Fails with kInvalidArgument for such a --devices, or as reading
@@ -470,7 +470,7 @@ std::expected<void, Error> ShowDevices(const cli::ParsedCommand& global,
 
 // Coordinates the render of `request` with the render nodes that connect
 // to `listening`, once the libraries are initialized. It plans the run,
-// announces the cluster, if any, and starts the run. The coordinator
+// announces the cluster, if any, and starts the run. The coordinator node
 // renders the run, and writes each frame's file of the report. Then the
 // command that shows the report is named. The run fails when `child`, the
 // render node of the fork, ends before it joins. Returns umbra's exit
@@ -519,7 +519,7 @@ int CoordinateRender(const RenderRequest& request, Listening& listening,
 }
 
 // Forks the render node of `request`, unless --devices=none, for the
-// coordinator that listens on `listening`. In the parent, `child` holds
+// coordinator node that listens on `listening`. In the parent, `child` holds
 // the render node, and the result is none. In the child, the result is the
 // child's exit status, once its run is over. Fails when the system refuses
 // the fork.
@@ -540,14 +540,14 @@ std::expected<std::optional<int>, Error> ForkRenderNode(
     child.Adopt(forked);
     return std::nullopt;
   }
-  const cluster::Endpoint coordinator{
+  const cluster::Endpoint coordinator_node{
       .address = cluster::kLoopback,
       .port = listening.listener->port(),
   };
-  // The coordinator's sockets belong to the coordinator, so the child
+  // The coordinator node's sockets belong to the coordinator node, so the child
   // closes its copies.
   listening.Close();
-  return ServeForkedRenderNode(request.devices, coordinator,
+  return ServeForkedRenderNode(request.devices, coordinator_node,
                                request.cluster.token);
 }
 
@@ -557,7 +557,7 @@ std::expected<std::optional<int>, Error> ForkRenderNode(
 // Returns umbra's exit status. In the child of the fork, it returns the
 // child's own exit status.
 int RenderOn(const cli::ParsedCommand& global, const RenderRequest& request) {
-  WarnOpenCluster(request.cluster, ClusterEnd::kCoordinator);
+  WarnOpenCluster(request.cluster, ClusterEnd::kCoordinatorNode);
   auto listening = Listen(request.cluster);
   if (!listening.has_value()) {
     return Failure(listening.error());
@@ -580,7 +580,7 @@ int RenderOn(const cli::ParsedCommand& global, const RenderRequest& request) {
   const int status = CoordinateRender(request, *listening, child);
   // The run is over and its connections are closed. The render node of
   // the fork ends once it sees that. The sockets close first, so a child
-  // that is still starting finds no coordinator.
+  // that is still starting finds no coordinator node.
   listening->Close();
   child.Reap(std::chrono::duration_cast<std::chrono::milliseconds>(
       2 * remote::kSilence));

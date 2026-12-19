@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The fuzz target of the decoders of the messages that a coordinator and a
+// The fuzz target of the decoders of the messages that a coordinator node and a
 // render node exchange once their greetings are done
 // (include/umbra/remote/protocol.h). The input is one message's payload,
 // from a peer that nobody vouches for. In a cluster without a token, any
 // machine on the network may join as a render node. A render node reads
-// whatever answers at its coordinator's address. See fuzz/fuzz.h for
+// whatever answers at its coordinator node's address. See fuzz/fuzz.h for
 // fuzzing.
 //
 // The input. Its first byte is a MessageKind's number. That number picks the

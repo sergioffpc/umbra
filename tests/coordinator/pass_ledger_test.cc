@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests the coordinator's ledger of the passes of one product frame
+// Tests the coordinator node's ledger of the passes of one product frame
 // (include/umbra/coordinator/pass_ledger.h). The tests check four
 // properties:
 //

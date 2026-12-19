@@ -7,9 +7,9 @@
 // IdentityDifference compares the layers as maps from identifier to digest,
 // so their order counts for nothing:
 //
-// 1. A layer of the coordinator's that the render node used with another
+// 1. A layer of the coordinator node's that the render node used with another
 //    digest, or not at all.
-// 2. A layer that the render node used and the coordinator did not.
+// 2. A layer that the render node used and the coordinator node did not.
 // 3. The color configurations, last, by the digests of their texts.
 
 #include "umbra/render/stage_identity.h"
@@ -109,13 +109,14 @@ std::optional<std::string> IdentityDifference(const StageIdentity& expected,
   const std::map<std::string, std::string> ours = ByIdentifier(expected.layers);
   for (const auto& [identifier, sha1] : theirs) {
     if (!ours.contains(identifier)) {
-      return std::format("another layers' digest: {} is not the coordinator's",
-                         identifier);
+      return std::format(
+          "another layers' digest: {} is not the coordinator node's",
+          identifier);
     }
   }
   if (expected.color_config.sha1 != other.color_config.sha1) {
     return std::format(
-        "another $OCIO: the coordinator's is {}, the render node's {}",
+        "another $OCIO: the coordinator node's is {}, the render node's {}",
         expected.color_config.source, other.color_config.source);
   }
   return std::nullopt;

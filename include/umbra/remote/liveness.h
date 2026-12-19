@@ -3,9 +3,9 @@
 //
 // How each end of a distributed render knows the other is still there
 // (docs/adr/0024-workers-find-their-coordinator-by-mdns.md). This file owns
-// the theory of heartbeats and silence. What the coordinator does with a
+// the theory of heartbeats and silence. What the coordinator node does with a
 // render node it holds failed is in src/coordinator/members.h. What a render
-// node does when it loses its coordinator is in
+// node does when it loses its coordinator node is in
 // include/umbra/remote/render_node.h.
 //
 // Why heartbeats. A machine can vanish with its connections open: its power
@@ -38,11 +38,11 @@
 // rest of its connection has stopped. What is sent to the peer then fills
 // the socket's buffers and stops. A send then blocks until TCP gives up. TCP
 // never gives up, since the peer's acknowledgements still come. So the
-// coordinator also watches what it sends a render node. Something may be due
-// to go out on the render node's connection while no byte of it has left for
-// kSilence. The coordinator then holds the render node failed, as it does a
-// silent one. Progress counts, not completion. A send on a slow link that
-// keeps moving fails no one, however long it takes.
+// coordinator node also watches what it sends a render node. Something may be
+// due to go out on the render node's connection while no byte of it has left
+// for kSilence. The coordinator node then holds the render node failed, as it
+// does a silent one. Progress counts, not completion. A send on a slow link
+// that keeps moving fails no one, however long it takes.
 //
 // TCP keepalive is on as a backstop under the connection
 // (include/umbra/cluster/tcp_transport.h). It ends a connection whose peer

@@ -44,12 +44,12 @@ each step of lessons 1 and 2. You can also say which rules of the module graph t
 </div>
 
 <div class="q" data-correct="1">
-<div class="prompt">On one machine, how does the forked render node reach its coordinator?</div>
+<div class="prompt">On one machine, how does the forked render node reach its coordinator node?</div>
 <div class="opts">
 <button>Through shared memory, since both run on one machine.</button>
 <button>Over TCP on the loopback, as a cluster's render node does.</button>
 <button>Through a pipe that the fork opens between the two.</button>
-<button>Through Hydra, which the coordinator opens for the child.</button>
+<button>Through Hydra, which the coordinator node opens for the child.</button>
 </div>
 <div class="why">From lesson 1: a local render and a cluster render run the same code over the same transport (ADR 0037).</div>
 </div>
@@ -74,7 +74,7 @@ For a contributor, this answers two questions: where does this code go, and what
 <li><strong>Backends:</strong> <code>device/cpu</code> (Embree, oneTBB) and <code>device/gpu</code> (CUDA, OptiX).</li>
 <li><strong>Shared:</strong> <code>render</code> (products, vars, buffers, denoise, files) and <code>cluster</code> (the TCP connection).</li>
 <li><strong>Render node:</strong> <code>delegate</code> (Hydra) and <code>remote</code> (the render node service and the protocol).</li>
-<li><strong>Coordinator:</strong> <code>coordinator</code>, <code>resume</code> (run directory and checkpoint), <code>discovery</code> (mDNS) and <code>movie</code>.</li>
+<li><strong>Coordinator node:</strong> <code>coordinator node</code>, <code>resume</code> (run directory and checkpoint), <code>discovery</code> (mDNS) and <code>movie</code>.</li>
 <li><strong>Application:</strong> <code>apps/umbra</code>, the command line, which wires everything together.</li>
 </ol>
 
@@ -83,7 +83,7 @@ For a contributor, this answers two questions: where does this code go, and what
 <li><strong>No cycles.</strong> No module depends on itself through others.</li>
 <li><strong>No OpenUSD below the delegate.</strong> <code>core</code>, <code>device</code>, <code>render</code> and the backends reach neither OpenUSD, <code>ext::usd</code> nor the delegate. Only the delegate speaks Hydra
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0012-umbra-is-a-hydra-renderer.md">ADR 0012</a>).</li>
-<li><strong>The coordinator does not render.</strong> It reaches neither Hydra, the delegate, the backends nor the rendering modules
+<li><strong>The coordinator node does not render.</strong> It reaches neither Hydra, the delegate, the backends nor the rendering modules
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0035-only-the-render-node-renders.md">ADR 0035</a>).</li>
 <li><strong>The delegate and remote do not know each other.</strong> <code>apps/umbra</code> wires them in <code>node_stage.h</code>: the delegate's session is the <code>NodeStage</code> through which remote renders.</li>
 <li><strong>Rendering stays away from the bridges.</strong> <code>device</code> and the rendering modules reach no bridge, and the rendering modules reach no backend. The same code must compile with clang and with nvcc
@@ -99,10 +99,10 @@ For a contributor, this answers two questions: where does this code go, and what
 <tr><th>Step, from lessons 1 and 2</th><th>Module</th></tr>
 <tr><td>Render node fork, signals, commands</td><td><code>apps/umbra</code></td></tr>
 <tr><td>TCP connection, handshake, cluster token</td><td><code>cluster</code></td></tr>
-<tr><td>Finding the coordinator of a cluster</td><td><code>discovery</code></td></tr>
+<tr><td>Finding the coordinator node of a cluster</td><td><code>discovery</code></td></tr>
 <tr><td>Messages: ask for blocks, send partial films</td><td><code>remote</code></td></tr>
-<tr><td>Hand out blocks; fold into the product film</td><td><code>coordinator</code></td></tr>
-<tr><td>Denoise and writing the EXRs</td><td><code>render</code>, called by the coordinator</td></tr>
+<tr><td>Hand out blocks; fold into the product film</td><td><code>coordinator node</code></td></tr>
+<tr><td>Denoise and writing the EXRs</td><td><code>render</code>, called by the coordinator node</td></tr>
 <tr><td>Sync, host copies, ledger, change set</td><td><code>delegate</code></td></tr>
 <tr><td>Device interface, pass counter, host films, partial films</td><td><code>device</code></td></tr>
 <tr><td>Embree BVH, tiles</td><td><code>device/cpu</code></td></tr>
@@ -115,7 +115,7 @@ For a contributor, this answers two questions: where does this code go, and what
 <div class="q" data-correct="1">
 <div class="prompt">They want to change how the render node asks for the next block.</div>
 <div class="opts">
-<button><code>coordinator</code></button>
+<button><code>coordinator node</code></button>
 <button><code>remote</code></button>
 <button><code>cluster</code></button>
 <button><code>delegate</code></button>
@@ -148,25 +148,25 @@ For a contributor, this answers two questions: where does this code go, and what
 <div class="q" data-correct="2">
 <div class="prompt">They want to write a new kind of render var into the EXR file.</div>
 <div class="opts">
-<button><code>coordinator</code></button>
+<button><code>coordinator node</code></button>
 <button><code>delegate</code></button>
 <button><code>render</code></button>
 <button><code>movie</code></button>
 </div>
-<div class="why">Render products, vars and file writing belong to <code>render</code>, which the delegate and the coordinator share.</div>
+<div class="why">Render products, vars and file writing belong to <code>render</code>, which the delegate and the coordinator node share.</div>
 </div>
 
 <h3>What does the lint say?</h3>
 
 <div class="q" data-correct="1">
-<div class="prompt"><code>coordinator</code> now includes a header from <code>camera</code>, to compute the view. What happens?</div>
+<div class="prompt"><code>coordinator node</code> now includes a header from <code>camera</code>, to compute the view. What happens?</div>
 <div class="opts">
 <button>It passes, because <code>camera</code> is single-source and has no bridges.</button>
-<button>It fails: the coordinator cannot reach rendering modules.</button>
+<button>It fails: the coordinator node cannot reach rendering modules.</button>
 <button>It passes, as long as <code>camera</code> does not depend on the delegate.</button>
 <button>It fails only if <code>camera</code> depends on a bridge.</button>
 </div>
-<div class="why">ADR 0035: the coordinator does not render. The render node sends it each product's view, at the commit.</div>
+<div class="why">ADR 0035: the coordinator node does not render. The render node sends it each product's view, at the commit.</div>
 </div>
 
 <div class="q" data-correct="3">
@@ -190,7 +190,7 @@ For a contributor, this answers two questions: where does this code go, and what
 <code>apps/umbra</code>. A step of the flow belongs to the module that owns its concept: blocks and partial films to
 <code>remote</code>, the change set's contents to <code>delegate</code>, tiles to <code>device/cpu</code>. A module sees
 only its own headers and those of the modules it depends on. <code>python3 -m forge lint --only modules</code> rejects
-cycles, OpenUSD below the delegate, a coordinator that reaches rendering, and rendering that reaches a bridge.</p>
+cycles, OpenUSD below the delegate, a coordinator node that reaches rendering, and rendering that reaches a bridge.</p>
 </div>
 </div>
 

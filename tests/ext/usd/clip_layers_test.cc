@@ -9,7 +9,7 @@
 //
 // OpenUSD opens a clip's layer only when it first resolves a clipped value.
 // Before that, the stage's used layers hold no clip. The tests read the
-// layers right after the stage opens, before any value, as a coordinator
+// layers right after the stage opens, before any value, as a coordinator node
 // and a render node both do. They check that the clips and the manifest are
 // listed all the same.
 
@@ -259,20 +259,21 @@ TEST_F(ClipLayersTest, ReadingATemplateClippedValueChangesNothing) {
 }
 
 // A clip's content counts in the stage identity. When the second clip
-// changes after the coordinator's identity is taken, the identities differ,
-// and the difference names that clip's path.
+// changes after the coordinator node's identity is taken, the identities
+// differ, and the difference names that clip's path.
 TEST_F(ClipLayersTest, AChangedClipFileGivesAnotherIdentityNamingIt) {
   WriteExplicitClips();
   const pxr::UsdStageRefPtr stage = OpenScene(kExplicitClips);
   ASSERT_TRUE(stage);
-  const render::StageIdentity coordinator = IdentityOf(UsedLayersOf(*stage));
+  const render::StageIdentity coordinator_node =
+      IdentityOf(UsedLayersOf(*stage));
 
   // The render node's copy of the second clip holds another value.
   Write("clip_2.usda", ClipText(2, 21));
   const render::StageIdentity render_node = IdentityOf(UsedLayersOf(*stage));
 
   const std::optional<std::string> difference =
-      render::IdentityDifference(coordinator, render_node);
+      render::IdentityDifference(coordinator_node, render_node);
   ASSERT_TRUE(difference.has_value());
   EXPECT_NE(difference->find(PathOf("clip_2.usda")), std::string::npos)
       << *difference;
@@ -284,14 +285,15 @@ TEST_F(ClipLayersTest, AMissingClipFileGivesAnotherIdentityNamingIt) {
   WriteExplicitClips();
   const pxr::UsdStageRefPtr stage = OpenScene(kExplicitClips);
   ASSERT_TRUE(stage);
-  const render::StageIdentity coordinator = IdentityOf(UsedLayersOf(*stage));
+  const render::StageIdentity coordinator_node =
+      IdentityOf(UsedLayersOf(*stage));
 
   // The render node has no copy of the second clip.
   std::filesystem::remove(directory_ / "clip_2.usda");
   const render::StageIdentity render_node = IdentityOf(UsedLayersOf(*stage));
 
   const std::optional<std::string> difference =
-      render::IdentityDifference(coordinator, render_node);
+      render::IdentityDifference(coordinator_node, render_node);
   ASSERT_TRUE(difference.has_value());
   EXPECT_NE(difference->find("clip_2.usda"), std::string::npos) << *difference;
 }

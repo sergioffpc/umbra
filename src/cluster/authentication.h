@@ -10,10 +10,10 @@
 // (tests/cluster/in_memory_transport.h) then runs the steps of both ends in
 // turn, in one thread. The steps run in this order:
 //
-//   coordinator: SendTokenChallenge          after its welcome
-//   render node: AnswerTokenChallenge        after the welcome
-//   coordinator: JudgeTokenAnswer
-//   render node: AwaitTokenVerdict
+//   coordinator node: SendTokenChallenge     after its welcome
+//   render node:      AnswerTokenChallenge   after the welcome
+//   coordinator node: JudgeTokenAnswer
+//   render node:      AwaitTokenVerdict
 //
 // A refusal fails with kFailedPrecondition and names why. Every retry is
 // refused the same way, as for an end of another build.
@@ -37,20 +37,20 @@ namespace umbra::cluster {
 // What a render node keeps of the exchange between its answer and the
 // verdict: the challenge it answers and the nonce it draws.
 struct TokenExchange {
-  // The coordinator's challenge.
+  // The coordinator node's challenge.
   Challenge challenge;
-  // The render node's nonce, which the coordinator's proof covers.
+  // The render node's nonce, which the coordinator node's proof covers.
   Nonce nonce{};
 };
 
-// The coordinator's first step. Sends its challenge and returns it. The
-// challenge says whether the coordinator holds `token`. It carries a nonce
+// The coordinator node's first step. Sends its challenge and returns it. The
+// challenge says whether the coordinator node holds `token`. It carries a nonce
 // drawn for this connection.
 [[nodiscard]] std::expected<Challenge, core::Error> SendTokenChallenge(
     Connection& connection, const std::optional<ClusterToken>& token);
 
 // The render node's first step, after the welcome. Waits at most `timeout`
-// for the coordinator's challenge, and answers it. The answer carries the
+// for the coordinator node's challenge, and answers it. The answer carries the
 // render node's own nonce and its proof of `token`. The proof covers the
 // challenge and `hello`, the greeting the render node sends. Fails with:
 //
@@ -63,10 +63,10 @@ struct TokenExchange {
     const std::optional<ClusterToken>& token,
     std::chrono::milliseconds timeout);
 
-// The coordinator's second step. Waits at most `timeout` for the answer to
+// The coordinator node's second step. Waits at most `timeout` for the answer to
 // `challenge`, which follows the welcome to `hello`. Checks the answer's
-// proof against `token`, in constant time. Then the coordinator does one of
-// two things:
+// proof against `token`, in constant time. Then the coordinator node does one
+// of two things:
 //
 // - accepts the render node, with its own proof over the render node's
 //   nonce;
@@ -82,11 +82,11 @@ struct TokenExchange {
     std::chrono::milliseconds timeout);
 
 // The render node's second step. Waits at most `timeout` for the verdict
-// on its answer of `exchange`. Checks the coordinator's proof against
+// on its answer of `exchange`. Checks the coordinator node's proof against
 // `token`, in constant time. Fails with:
 //
-// - kFailedPrecondition when the coordinator refuses the render node, or
-//   the coordinator's proof is wrong, naming why;
+// - kFailedPrecondition when the coordinator node refuses the render node, or
+//   the coordinator node's proof is wrong, naming why;
 // - kPeerGone when the connection closes or resets first;
 // - kUnavailable when no verdict comes in time.
 [[nodiscard]] std::expected<void, core::Error> AwaitTokenVerdict(

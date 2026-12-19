@@ -3,7 +3,7 @@
 //
 // How a run renders, writes and reports its frames one after another. See
 // src/coordinator/run.h for the run. Steps 0 to 3 prepare the run: see
-// src/coordinator/coordinator.cc.
+// src/coordinator/coordinator_node.cc.
 //
 // 4. Render each frame (FrameRun, frame_run.h, which owns steps 4 to 4c):
 //    a. Take the products read of the frame in step 1. Give each product a
@@ -31,18 +31,18 @@
 //    only once the write of the frame before has freed it (FilmRelease).
 //    Until then, the product's films due wait, and the loop looks again at
 //    each round. The product frame's progress counts each heartbeat's
-//    finished passes and each film folded. The coordinator shows the oldest
-//    product frame not yet whole: its line, and its film on the display,
+//    finished passes and each film folded. The coordinator node shows the
+//    oldest product frame not yet whole: its line, and its film on the display,
 //    copied after each fold.
 // 4a. Choose each render node's T (film_interval.h). Choose it again when
 //    one of the render node's films changes its cost. Choose every render
 //    node's T again when a render node joins or leaves the run. Log at debug
 //    each T that changes.
 // 4b. At each round, Members loses the render nodes that are silent, and
-//    those whose connection closed. The coordinator does not judge a render
-//    node that is heard by its films. A device that fails makes its render
-//    node leave. A render node slow to render is waited for. The coordinator
-//    removes a render node that is lost or leaves (kLeave):
+//    those whose connection closed. The coordinator node does not judge a
+//    render node that is heard by its films. A device that fails makes its
+//    render node leave. A render node slow to render is waited for. The
+//    coordinator node removes a render node that is lost or leaves (kLeave):
 //    - the passes it held return to their ledgers;
 //    - its film arriving is dropped, and the next film is granted;
 //    - its unsent passes leave the progress;
@@ -66,7 +66,7 @@
 //    that frame (FrameWrite::CheckpointOfFailed) and fails the run.
 // 6. Keep the figures each render node sends of each frame (FrameBook).
 //    They come in kFigures, or with a clean kLeave. Keep too what the
-//    coordinator measured of each render node over the frame (FrameRun,
+//    coordinator node measured of each render node over the frame (FrameRun,
 //    frame_run.h). That is the passes and films folded, the bytes received
 //    and the rate. It is also the passes returned, and whether the render
 //    node was lost or left. Report the
@@ -103,7 +103,7 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/coordinator/cluster_map.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/coordinator/product_film.h"
 #include "umbra/coordinator/product_progress.h"

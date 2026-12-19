@@ -3,7 +3,7 @@
 #
 # The transport in memory, in_memory_transport.h, is a test double: the
 # tests of cluster, coordinator and remote and the connection benchmark run
-# their coordinators and render nodes over it, and no production target
+# their coordinator nodes and render nodes over it, and no production target
 # links it (umbra_add_test_support).
 
 umbra_add_test_support(

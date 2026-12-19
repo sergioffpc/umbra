@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The checks and descriptions of what a coordinator and its render nodes
+// The checks and descriptions of what a coordinator node and its render nodes
 // share, declared in include/umbra/discovery/cluster.h.
 
 #include "umbra/discovery/cluster.h"
@@ -84,10 +84,10 @@ std::vector<ext::mdns::TxtEntry> TxtOfThisBuild() {
   };
 }
 
-std::string Describe(const Coordinator& coordinator) {
-  return std::format("{} ({}:{})", coordinator.host,
-                     ext::mdns::ToString(coordinator.address),
-                     coordinator.port);
+std::string Describe(const CoordinatorNode& coordinator_node) {
+  return std::format("{} ({}:{})", coordinator_node.host,
+                     ext::mdns::ToString(coordinator_node.address),
+                     coordinator_node.port);
 }
 
 std::expected<std::string, Error> HostLabel() {

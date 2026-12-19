@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// One product frame on the coordinator. A product frame is one render
+// One product frame on the coordinator node. A product frame is one render
 // product of one frame of the run. Its state holds:
 // - the product, as its file is written;
 // - its ledger of passes (include/umbra/coordinator/pass_ledger.h);
@@ -18,7 +18,8 @@
 // the checkpoint's frame in progress from that film and those passes. It
 // does so only once it finds that the product is still the scene's. What a
 // checkpoint holds is in include/umbra/render/checkpoint.h. When the
-// coordinator writes one is in include/umbra/coordinator/coordinator.h.
+// coordinator node writes one is in
+// include/umbra/coordinator/coordinator_node.h.
 
 #pragma once
 
@@ -32,7 +33,7 @@
 #include <string_view>
 #include <vector>
 
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/pass_ledger.h"
 #include "umbra/coordinator/product_film.h"
 #include "umbra/coordinator/product_progress.h"
@@ -49,7 +50,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator {
 
-// The state of one product frame on the coordinator: its ledger of
+// The state of one product frame on the coordinator node: its ledger of
 // passes, and the product film that its partial films fold into.
 struct ProductFrameState {
   // The render product, as its file is written.
@@ -76,7 +77,7 @@ struct ProductFrameState {
   // The passes of the partial film that is arriving, from its header. Only
   // one film of a product arrives at a time (ProductFilm).
   device::PassRanges arriving;
-  // When the coordinator granted the last film (kFilmSend), on its clock,
+  // When the coordinator node granted the last film (kFilmSend), on its clock,
   // and how long the film's chunks have taken to fold so far. The film's
   // cost is measured from both once the film is whole
   // (include/umbra/coordinator/film_interval.h).

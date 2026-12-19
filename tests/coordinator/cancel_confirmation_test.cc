@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests how the coordinator confirms a cancel
+// Tests how the coordinator node confirms a cancel
 // (include/umbra/coordinator/cancel_confirmation.h). The rule has three
 // parts:
 //
@@ -14,8 +14,8 @@
 // by hand. A sink of the test's records takes the prompt, as the progress
 // notice.
 //
-// The later tests check the coordinator's own confirmation. The test plays a
-// render node by hand over an InMemoryNetwork
+// The later tests check the coordinator node's own confirmation. The test plays
+// a render node by hand over an InMemoryNetwork
 // (tests/coordinator/fake_render_node.h). They show three cases:
 //
 // a. A first interrupt leaves the render going.
@@ -23,7 +23,7 @@
 // c. An interrupt during a suspend leaves it a suspend. The last line says
 //    how to resume.
 //
-// These tests record what the coordinator logs and notices. So they can
+// These tests record what the coordinator node logs and notices. So they can
 // wait for the prompt before they go on.
 
 #include "umbra/coordinator/cancel_confirmation.h"
@@ -43,7 +43,7 @@
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/cluster/message.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/render/checkpoint.h"
 
 namespace umbra::coordinator {
@@ -52,7 +52,7 @@ namespace {
 using std::chrono::milliseconds;
 using std::chrono::seconds;
 using ::umbra::cluster::MessageKind;
-using ::umbra::coordinator::scripted::CoordinatorRun;
+using ::umbra::coordinator::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::scripted::FakeRenderNode;
 using ::umbra::coordinator::scripted::Passes;
 using ::umbra::delegate::StageRender;
@@ -83,7 +83,7 @@ TEST(CancelPromptTest, CountsTheSecondsLeftUp) {
 
 // One interrupt cancels nothing. The cancel is pending for 5 s of the
 // clock, and its prompt is the notice. The notice is set again only when
-// its seconds change, however often the coordinator looks. The notice is
+// its seconds change, however often the coordinator node looks. The notice is
 // cleared at the end.
 TEST(CancelConfirmationTest, AFirstInterruptOnlyAsks) {
   RunControl control;
@@ -119,7 +119,7 @@ TEST(CancelConfirmationTest, ASecondInterruptWithinFiveSecondsCancels) {
   EXPECT_EQ(control.requested(), RunStop::kCancel);
 }
 
-// Two interrupts between two looks of the coordinator confirm each other.
+// Two interrupts between two looks of the coordinator node confirm each other.
 TEST(CancelConfirmationTest, TwoInterruptsAtOnceCancel) {
   RunControl control;
   CancelConfirmation confirmation;
@@ -153,7 +153,7 @@ TEST(CancelConfirmationTest, ASecondInterruptAfterFiveSecondsAsksAgain) {
   EXPECT_EQ(Occurrences(shown.Notices(), kPrompt), 2U);
 }
 
-// The deadline comes first. The coordinator may see a second interrupt
+// The deadline comes first. The coordinator node may see a second interrupt
 // only after the 5 s have passed. That interrupt asks again, and does not
 // cancel.
 TEST(CancelConfirmationTest, AnInterruptSeenAfterTheDeadlineAsksAgain) {
@@ -224,16 +224,17 @@ scripted::Configure CheckpointedBy(RunControl& control,
 }
 
 // A first interrupt leaves the render going, and the prompt is noticed. A
-// second interrupt cancels the render. The coordinator tells the render node
-// that the run ended, and deletes the checkpoint.
-TEST_F(CancelConfirmationRunTest, TheCoordinatorCancelsOnTheSecondInterrupt) {
+// second interrupt cancels the render. The coordinator node tells the render
+// node that the run ended, and deletes the checkpoint.
+TEST_F(CancelConfirmationRunTest,
+       TheCoordinatorNodeCancelsOnTheSecondInterrupt) {
   auto stage = StageRender::Open(scripted::StageOf(64));
   ASSERT_TRUE(stage.has_value());
   const std::filesystem::path directory = (*stage)->directory();
   RunControl control;
   const core::testing::ProgressCapture shown;
-  CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
-                     CheckpointedBy(control, directory));
+  CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kNo,
+                         CheckpointedBy(control, directory));
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
@@ -263,8 +264,8 @@ TEST_F(CancelConfirmationRunTest, AnInterruptDuringASuspendLeavesASuspend) {
   RunControl control;
   const core::testing::LogCapture logged;
   const core::testing::ProgressCapture shown;
-  CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
-                     CheckpointedBy(control, directory));
+  CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kNo,
+                         CheckpointedBy(control, directory));
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
@@ -275,7 +276,7 @@ TEST_F(CancelConfirmationRunTest, AnInterruptDuringASuspendLeavesASuspend) {
   EXPECT_EQ(control.Signal(StopSignal::kInterrupt), SignalTaken::kIgnored);
   EXPECT_EQ(control.Signal(StopSignal::kInterrupt), SignalTaken::kIgnored);
   node.SendFilm(0, 0, 1);
-  node.Leave("the coordinator asked it to stop");
+  node.Leave("the coordinator node asked it to stop");
   EXPECT_EQ(node.Next().kind, MessageKind::kNone);
 
   const auto figures = run.Result();

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests what the coordinator of a distributed render shows on the display
-// (include/umbra/coordinator/coordinator.h). The coordinator shows its own
-// product film, read between two folds. It shows one product frame at a
+// Tests what the coordinator node of a distributed render shows on the display
+// (include/umbra/coordinator/coordinator_node.h). The coordinator node shows
+// its own product film, read between two folds. It shows one product frame at a
 // time, in the products' order:
 //
 // 1. Begin, as the product frame starts showing.
@@ -11,7 +11,7 @@
 // 3. End, once the product film holds every pass.
 //
 // The test scripts the render node. The render node joins, commits the
-// frame, and sends partial films of constant means. The coordinator folds
+// frame, and sends partial films of constant means. The coordinator node folds
 // them, and the display asks nothing of it.
 
 #include "umbra/render/display.h"
@@ -36,7 +36,7 @@
 #include "stage_render.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/core/error.h"
 #include "umbra/device/colorimetry.h"
 #include "umbra/device/device_kind.h"
@@ -160,8 +160,8 @@ std::vector<std::byte> Expect(cluster::Connection& connection,
   return {};
 }
 
-// Sends a partial film of `product` once the coordinator grants it. Each of
-// the kPixels pixels holds the passes of `ranges`. Each of the `floats`
+// Sends a partial film of `product` once the coordinator node grants it. Each
+// of the kPixels pixels holds the passes of `ranges`. Each of the `floats`
 // floats of the var plane is `value`.
 void SendFilm(cluster::Connection& connection, remote::ProductFrame product,
               const device::PassRanges& ranges, std::uint64_t floats,
@@ -169,7 +169,7 @@ void SendFilm(cluster::Connection& connection, remote::ProductFrame product,
   ASSERT_TRUE(remote::Send(connection, remote::FilmReady{.product = product})
                   .has_value());
   Expect(connection, cluster::MessageKind::kFilmSend);
-  // One plane holds every float. The coordinator reads the planes as one
+  // One plane holds every float. The coordinator node reads the planes as one
   // stream, however the partial film cuts it.
   std::vector<float> counts(kPixels, static_cast<float>(ranges.passes()));
   std::vector<float> means(floats, value);
@@ -180,7 +180,7 @@ void SendFilm(cluster::Connection& connection, remote::ProductFrame product,
                   .has_value());
 }
 
-class CoordinatorDisplayTest : public testing::Test {
+class CoordinatorNodeDisplayTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
     ASSERT_TRUE(StageRender::Initialize().has_value());
@@ -190,7 +190,7 @@ class CoordinatorDisplayTest : public testing::Test {
 // The display shows each product film after each of its partial films
 // folds. The beauty folds two partial films and the aux one. The display
 // updates once for each, one product at a time.
-TEST_F(CoordinatorDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
+TEST_F(CoordinatorNodeDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -241,7 +241,7 @@ TEST_F(CoordinatorDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
   SendFilm(connection, aux, {{.first = 0, .end = 2}}, kAuxFloats, 7.0F);
   SendFilm(connection, beauty, {{.first = 1, .end = 4}}, kBeautyFloats, 3.0F);
   Expect(connection, cluster::MessageKind::kEnd);
-  // The render node sends no figures and closes. The coordinator waits for
+  // The render node sends no figures and closes. The coordinator node waits for
   // none.
   connection.Close();
   coordinating.join();

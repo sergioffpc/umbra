@@ -74,17 +74,17 @@ std::expected<void, Error> CheckRoot(const RenderRequest& request) {
 }
 
 // Checks the --devices of `request` against its --cluster. Without
-// devices of its own, the coordinator renders only with the render nodes
-// that join it. Those render nodes need a cluster to find the coordinator.
+// devices of its own, the coordinator node renders only with the render nodes
+// that join it. Those render nodes need a cluster to find the coordinator node.
 // Fails when --devices=none comes without --cluster.
 std::expected<void, Error> ParseRenderNodeOptions(
     const RenderRequest& request) {
   if (!HasOwnRenderNode(request) && !request.cluster.cluster.has_value()) {
-    return std::unexpected(
-        Error(ErrorCode::kInvalidArgument,
-              "render: --devices=none needs --cluster: without devices of "
-              "its own, the coordinator renders only with render nodes that "
-              "join it"));
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        "render: --devices=none needs --cluster: without devices of "
+        "its own, the coordinator node renders only with render nodes that "
+        "join it"));
   }
   return {};
 }

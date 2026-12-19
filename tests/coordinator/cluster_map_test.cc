@@ -14,12 +14,12 @@
 //    right.
 // 5. The map's lines show each render node and its devices.
 //
-// The later tests run a coordinator against render nodes the test plays by
+// The later tests run a coordinator node against render nodes the test plays by
 // hand (tests/coordinator/fake_render_node.h). They check two properties:
 //
 // a. A render node lost mid-frame keeps in the map the passes folded from
 //    its partial films.
-// b. The coordinator logs the map once, after the last frame's summary
+// b. The coordinator node logs the map once, after the last frame's summary
 //    line.
 
 #include "umbra/coordinator/cluster_map.h"
@@ -38,7 +38,7 @@
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/cluster/message.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/device/device_kind.h"
 #include "umbra/remote/protocol.h"
@@ -51,7 +51,7 @@ namespace {
 using device::DeviceKind;
 using render::PhaseTime;
 using ::umbra::cluster::MessageKind;
-using ::umbra::coordinator::scripted::CoordinatorRun;
+using ::umbra::coordinator::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::scripted::FakeRenderNode;
 using ::umbra::coordinator::scripted::Passes;
 using ::umbra::delegate::StageRender;
@@ -315,7 +315,7 @@ TEST(ClusterMapTest, ItsLinesShowEachRenderNodeAndItsDevicesUnderIt) {
   EXPECT_EQ(text.back(), '\n') << text;
 }
 
-// Runs a coordinator against render nodes played by hand.
+// Runs a coordinator node against render nodes played by hand.
 class ClusterMapRunTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
@@ -332,7 +332,7 @@ class ClusterMapRunTest : public testing::Test {
 // split that pass between the devices. Render node 1 sent no figures of
 // them.
 TEST_F(ClusterMapRunTest, ARenderNodeLostMidFrameKeepsThePassesOfItsFilms) {
-  CoordinatorRun run(3, 1);
+  CoordinatorNodeRun run(3, 1);
   FakeRenderNode lost(run, 2, 0, "render-01");
   FakeRenderNode other(run, 1, 0, "render-02");
   ASSERT_TRUE(lost.Join().has_value());
@@ -367,10 +367,10 @@ TEST_F(ClusterMapRunTest, ARenderNodeLostMidFrameKeepsThePassesOfItsFilms) {
   EXPECT_EQ(stayed.percent, 67U);
 }
 
-// The coordinator logs the map once, at info, after the frame's summary.
+// The coordinator node logs the map once, at info, after the frame's summary.
 TEST_F(ClusterMapRunTest, TheMapIsLoggedOnceAfterTheSummary) {
   const core::testing::LogCapture capture;
-  CoordinatorRun run(2, 1);
+  CoordinatorNodeRun run(2, 1);
   FakeRenderNode node(run, 1, 0, "render-01");
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);

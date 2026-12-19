@@ -2,7 +2,7 @@
 # Copyright The Umbra Authors
 
 # What a render does with a frame once its passes are rendered, with no
-# OpenUSD and no Hydra: the render delegate and the coordinator share it.
+# OpenUSD and no Hydra: the render delegate and the coordinator node share it.
 umbra_add_module(
   render
   SOURCES

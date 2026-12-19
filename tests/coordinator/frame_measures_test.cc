@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests what the coordinator measures of each render node over a frame
+// Tests what the coordinator node measures of each render node over a frame
 // (src/coordinator/frame_measures.h), through the frame's report. The test
 // plays a render node by hand over an InMemoryNetwork, with a clock that
 // the test steps (tests/coordinator/fake_render_node.h).
 //
 // The heartbeats of a render node say, for each device, whether its clocks
-// are slowed down and why. The coordinator counts the time since the
+// are slowed down and why. The coordinator node counts the time since the
 // heartbeat before for each device a heartbeat says is slowed down. The
-// test sends a film after each heartbeat it times. The coordinator grants
+// test sends a film after each heartbeat it times. The coordinator node grants
 // the film only once it has read the heartbeat before it, so the clock
 // does not move under the heartbeat.
 
@@ -21,7 +21,7 @@
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/cluster/message.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/core/live_devices.h"
 #include "umbra/remote/protocol.h"
@@ -32,7 +32,7 @@ namespace {
 
 using std::chrono::milliseconds;
 using ::umbra::cluster::MessageKind;
-using ::umbra::coordinator::scripted::CoordinatorRun;
+using ::umbra::coordinator::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::scripted::FakeRenderNode;
 using ::umbra::delegate::StageRender;
 
@@ -60,7 +60,7 @@ core::LiveFigures SlowedBy(std::optional<core::Slowdown> slowdown) {
 // before its first heartbeat, then not slowed down for 2 s, then at its
 // power cap for 4 s.
 TEST_F(FrameMeasuresTest, ASlowedDownDeviceCountsTheTimeSinceTheBeatBefore) {
-  CoordinatorRun run(2, 1);
+  CoordinatorNodeRun run(2, 1);
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
@@ -93,7 +93,7 @@ TEST_F(FrameMeasuresTest, ASlowedDownDeviceCountsTheTimeSinceTheBeatBefore) {
 // A device whose heartbeats cannot say whether it is slowed down has no
 // slowdowns, so its report says null rather than 0.
 TEST_F(FrameMeasuresTest, ADeviceThatCannotTellHasNoSlowdowns) {
-  CoordinatorRun run(1, 1);
+  CoordinatorNodeRun run(1, 1);
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);

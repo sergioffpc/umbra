@@ -3,20 +3,19 @@
 //
 // Tests of a distributed render, with both of its sides in one process. The
 // two sides talk over an InMemoryNetwork:
-// - A coordinator (include/umbra/coordinator/coordinator.h) reads the render
-//   settings, hands out the sample passes and folds the partial films.
+// - A coordinator node (include/umbra/coordinator/coordinator_node.h) reads the
+//   render settings, hands out the sample passes and folds the partial films.
 // - A render node (include/umbra/remote/render_node.h) opens the same stage
 //   through the render delegate. It renders the passes it is handed on its
 //   device, and sends back its partial films.
 //
 // The results do not depend on how fast each side runs. The test steps the
-// render node's clock by hand. The coordinator's clock stands still, so the
-// coordinator loses no render node for being slow on a loaded machine.
-// Render nodes that must all take part meet before any of them renders a
-// pass.
+// render node's clock by hand. The coordinator node's clock stands still, so
+// the coordinator node loses no render node for being slow on a loaded machine.
+// Render nodes that must all take part meet before any of them renders a pass.
 //
 // A pass gives the same samples on any device. A film is a running mean,
-// weighted by its counts. So the images the coordinator writes equal those
+// weighted by its counts. So the images the coordinator node writes equal those
 // of a local render of the same stage, up to the rounding of the merge.
 // Every pass of every product is also folded exactly once. A pass folded
 // twice, or lost, still gives a plausible image. So the tests check the
@@ -27,10 +26,10 @@
 // it renders, by swap and zero, and the image is a fold of those films.
 //
 // A render node that the test scripts renders nothing. It shows how the
-// coordinator grants films: one film of a product frame at a time. The
-// coordinator grants the next film only once the one before has folded.
+// coordinator node grants films: one film of a product frame at a time. The
+// coordinator node grants the next film only once the one before has folded.
 
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 
 #include <gtest/gtest.h>
 #include <unistd.h>
@@ -200,14 +199,14 @@ class SteppedClock {
   std::atomic<std::int64_t> steps_{0};
 };
 
-// The coordinator's clock in these tests, which stands still. The
-// coordinator times three things on its clock:
+// The coordinator node's clock in these tests, which stands still. The
+// coordinator node times three things on its clock:
 // - a render node's silence, up to kSilence;
 // - a send that stalls, up to kSilence;
 // - its wait for the figures of the last frame.
 // On the steady clock, a loaded machine or a sanitizer's slowdown could make
-// the coordinator lose a render node that is only slow. With a clock that
-// stands still, the coordinator loses no render node for time. It measures
+// the coordinator node lose a render node that is only slow. With a clock that
+// stands still, the coordinator node loses no render node for time. It measures
 // no rate, so each block is one pass per device, and it sends no heartbeat.
 // tests/coordinator/losses_test.cc steps a clock of its own through those
 // rules.
@@ -257,8 +256,8 @@ std::mutex& OpenUsdWork() {
 }
 
 // The stage a render node opens through the render delegate, on the render
-// node's devices. The coordinator hands out the passes of its products. The
-// devices see no frame until the render node commits it.
+// node's devices. The coordinator node hands out the passes of its products.
+// The devices see no frame until the render node commits it.
 class SessionStage final : public remote::NodeStage {
  public:
   // The stage of `session`. Its first commit waits at `meeting`, unless
@@ -309,7 +308,7 @@ class SessionStage final : public remote::NodeStage {
 
   std::expected<std::vector<remote::DeviceCommit>, core::Error> CommitFrame()
       override {
-    // The render node commits a frame once the coordinator announces it.
+    // The render node commits a frame once the coordinator node announces it.
     // That is after the render node joins, and before it asks for a pass.
     if (meeting_ != nullptr) {
       std::exchange(meeting_, nullptr)->Arrive();
@@ -349,15 +348,15 @@ class SessionStage final : public remote::NodeStage {
   Rendezvous* meeting_;
 };
 
-// A render node that serves one run of the coordinator of `network`. It
+// A render node that serves one run of the coordinator node of `network`. It
 // runs on a thread of its own until the run ends:
 // - `host` names its machine.
 // - `devices` are its devices, by default one CPU device, cpu0.
 // - It writes its own product files, if any, in `directory`.
 // - It waits at `meeting`, if set, before its first commit.
 // - It connects only once the run of `after`, if set, has ended.
-// - It times its coordinator's silence by `silence`. By default that clock
-//   stands still, as StillClock says of the coordinator's clock.
+// - It times its coordinator node's silence by `silence`. By default that clock
+//   stands still, as StillClock says of the coordinator node's clock.
 class TestRenderNode {
  public:
   TestRenderNode(cluster::InMemoryNetwork& network,
@@ -426,7 +425,7 @@ class TestRenderNode {
   std::filesystem::path directory_;
   device::cpu::CpuDevice device_{0};
   std::vector<device::Device*> devices_;
-  remote::RunEnd end_ = remote::RunEnd::kCoordinatorLost;
+  remote::RunEnd end_ = remote::RunEnd::kCoordinatorNodeLost;
   // Set once the run has ended; see AwaitEnd().
   std::promise<void> ended_;
   std::shared_future<void> ended_future_ = ended_.get_future().share();
@@ -508,9 +507,9 @@ void ExpectSameImage(std::span<const float> written,
   }
 }
 
-// The tests of a coordinator and its render nodes. The suite initializes
+// The tests of a coordinator node and its render nodes. The suite initializes
 // StageRender once, before its first test.
-class CoordinatorTest : public testing::Test {
+class CoordinatorNodeTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
     ASSERT_TRUE(StageRender::Initialize().has_value());
@@ -520,7 +519,7 @@ class CoordinatorTest : public testing::Test {
 // One render node writes the images of a local render of the same stage.
 // The beauty's file also records the camera's transforms, and the
 // chromaticities of ACEScg.
-TEST_F(CoordinatorTest, OneRenderNodeRendersTheImagesOfALocalRender) {
+TEST_F(CoordinatorNodeTest, OneRenderNodeRendersTheImagesOfALocalRender) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   ASSERT_TRUE((*local)->RenderFrame().has_value());
@@ -568,10 +567,10 @@ TEST_F(CoordinatorTest, OneRenderNodeRendersTheImagesOfALocalRender) {
       (*local)->Pixels("normal", 1), "normal");
 }
 
-// The coordinator folds every pass of every product frame exactly once.
+// The coordinator node folds every pass of every product frame exactly once.
 // Two frames of two products give four product frames. Each holds 6 passes
 // of the beauty, or 3 of the aux.
-TEST_F(CoordinatorTest, FoldsEveryPassOfEveryProductFrameOnce) {
+TEST_F(CoordinatorNodeTest, FoldsEveryPassOfEveryProductFrameOnce) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -604,10 +603,10 @@ TEST_F(CoordinatorTest, FoldsEveryPassOfEveryProductFrameOnce) {
   }
 }
 
-// Only the coordinator writes the products. A render node resolves a
+// Only the coordinator node writes the products. A render node resolves a
 // product's relative file against its own directory, here "node". The
 // render node prepares no directory for that file on its machine.
-TEST_F(CoordinatorTest, ARenderNodePreparesNoProductFile) {
+TEST_F(CoordinatorNodeTest, ARenderNodePreparesNoProductFile) {
   const std::string directory =
       std::format("coordinator-test-{}-node-output", ::getpid());
   std::string stage(kStage);
@@ -667,7 +666,7 @@ std::expected<void, core::Error> RenderAsInRun(StageRender& local, int frame) {
 }
 
 // Expects the beauty's and the aux's files of frame `frame`, which the
-// coordinator wrote in `out`, to hold the images of `local`. `local` is a
+// coordinator node wrote in `out`, to hold the images of `local`. `local` is a
 // local render of the same frame.
 void ExpectFrameOf(const std::filesystem::path& out, int frame,
                    const StageRender& local) {
@@ -690,7 +689,7 @@ void ExpectFrameOf(const std::filesystem::path& out, int frame,
 // Each frame of a run of three frames gives the images of a local render of
 // that frame. The ball moves, so a frame written with another frame's
 // samples would differ.
-TEST_F(CoordinatorTest, RendersEachOfSeveralFramesAsALocalRenderDoes) {
+TEST_F(CoordinatorNodeTest, RendersEachOfSeveralFramesAsALocalRenderDoes) {
   auto local = StageRender::Open(MovingStage());
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -728,10 +727,10 @@ TEST_F(CoordinatorTest, RendersEachOfSeveralFramesAsALocalRenderDoes) {
 // - the commit of N;
 // - the render of N;
 // - the load of the stage, with the first frame alone.
-// The coordinator also reports each frame once, in order, through
+// The coordinator node also reports each frame once, in order, through
 // frame_ended. The first frame syncs every prim, and a later frame syncs
 // only the ball that moved. So a sync counted in the wrong frame shows.
-TEST_F(CoordinatorTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
+TEST_F(CoordinatorNodeTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
   auto local = StageRender::Open(MovingStage());
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -778,7 +777,7 @@ TEST_F(CoordinatorTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
     EXPECT_EQ(cpu.fit, render::CommitFit::kFits);
     EXPECT_GT(cpu.commit.held_bytes, 0U);
     // The render node's one device renders every pass of each product: 6
-    // of the beauty and 3 of the aux. The coordinator folds them all from
+    // of the beauty and 3 of the aux. The coordinator node folds them all from
     // the render node's films.
     ASSERT_EQ(cpu.products.size(), 2U);
     EXPECT_EQ(cpu.products.at(0).passes, 6U);
@@ -845,7 +844,7 @@ class TightDevice final : public device::Device {
 // delegate keeps no host copy to give it the rest. So the device gets no
 // change set and no pass again. The render node's other device renders
 // every frame.
-TEST_F(CoordinatorTest, ADeviceThatRunsOutOfMemorySitsOutTheRestOfTheRun) {
+TEST_F(CoordinatorNodeTest, ADeviceThatRunsOutOfMemorySitsOutTheRestOfTheRun) {
   auto local = StageRender::Open(MovingStage());
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -899,12 +898,12 @@ TEST_F(CoordinatorTest, ADeviceThatRunsOutOfMemorySitsOutTheRestOfTheRun) {
 // The run fails, naming the frame, when a frame's render data fits no
 // device of any render node. Each render node asks for passes only for its
 // devices that fit. So no render node asks for that frame's passes, and
-// heartbeats keep every render node in the run. The coordinator holds each
+// heartbeats keep every render node in the run. The coordinator node holds each
 // render node's fit from its kCommitted. It fails the run rather than wait
 // for passes that no render node asks for. The frame before, which fits, is
 // written. Both render nodes meet before their first commit, so each
 // renders the first frame and runs out of memory at the second.
-TEST_F(CoordinatorTest, AFrameThatFitsNoDeviceOfAnyRenderNodeFailsTheRun) {
+TEST_F(CoordinatorNodeTest, AFrameThatFitsNoDeviceOfAnyRenderNodeFailsTheRun) {
   auto local = StageRender::Open(MovingStage());
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -948,7 +947,7 @@ TEST_F(CoordinatorTest, AFrameThatFitsNoDeviceOfAnyRenderNodeFailsTheRun) {
 
 // The run's figures name the render node that joined, its host and its
 // devices, and the time it took to load the stage.
-TEST_F(CoordinatorTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
+TEST_F(CoordinatorNodeTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -981,10 +980,10 @@ TEST_F(CoordinatorTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
   EXPECT_EQ(joined.load_time, std::chrono::seconds(1));
 }
 
-// The coordinator reserves, for each product, the memory of two films of
+// The coordinator node reserves, for each product, the memory of two films of
 // that product's largest frame. A run whose resolution grows shows that it
 // sizes them by the largest frame, not the first.
-TEST_F(CoordinatorTest, ReservesTwoFilmsOfEachProductsLargestFrame) {
+TEST_F(CoordinatorNodeTest, ReservesTwoFilmsOfEachProductsLargestFrame) {
   // The resolution grows from 24 × 16 at frame 1 to 32 × 20 at frame 2.
   std::string stage(kStage);
   const std::string resolution = "int2 resolution = (24, 16)";
@@ -1021,7 +1020,7 @@ TEST_F(CoordinatorTest, ReservesTwoFilmsOfEachProductsLargestFrame) {
 }
 
 // The payload of the next message on `connection`, within a few seconds.
-// The message must be of `kind`. The coordinator's heartbeats are skipped.
+// The message must be of `kind`. The coordinator node's heartbeats are skipped.
 std::vector<std::byte> Expect(cluster::Connection& connection,
                               cluster::MessageKind kind) {
   const auto until =
@@ -1046,7 +1045,7 @@ std::vector<std::byte> Expect(cluster::Connection& connection,
   return {};
 }
 
-// Whether `connection` receives no message for a while. The coordinator's
+// Whether `connection` receives no message for a while. The coordinator node's
 // heartbeats do not count.
 bool StaysQuiet(cluster::Connection& connection) {
   const auto until =
@@ -1112,10 +1111,11 @@ void SendHead(cluster::Connection& connection, remote::ProductFrame product,
                   .has_value());
 }
 
-// The coordinator grants a second buffer of a product frame only once the
+// The coordinator node grants a second buffer of a product frame only once the
 // first has folded. A scripted render node announces a second buffer while it
 // is still sending the first.
-TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
+TEST_F(CoordinatorNodeTest,
+       LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -1203,7 +1203,7 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   SendChunks(connection, aux, kFloats, 1);
   Expect(connection, cluster::MessageKind::kBlock);
   Expect(connection, cluster::MessageKind::kEnd);
-  // The render node closes without sending figures. The coordinator waits
+  // The render node closes without sending figures. The coordinator node waits
   // for none.
   connection.Close();
   coordinating.join();
@@ -1216,10 +1216,11 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   EXPECT_EQ(figures->products.at(1).films, 1U);
 }
 
-// The coordinator grants no film of a product while it writes that
+// The coordinator node grants no film of a product while it writes that
 // product's previous frame. The product film is still being written, so a
 // fold into it must wait.
-TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
+TEST_F(CoordinatorNodeTest,
+       LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -1287,7 +1288,7 @@ TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
     Expect(connection, cluster::MessageKind::kBlock);
   }
 
-  // The coordinator announces frame 1 as the write of frame 0 starts. The
+  // The coordinator node announces frame 1 as the write of frame 0 starts. The
   // film of frame 1's beauty waits until that write ends.
   const auto announced =
       remote::ReadFrame(Expect(connection, cluster::MessageKind::kFrame));
@@ -1323,7 +1324,7 @@ TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
   SendChunks(connection, aux, kFloats, 1);
   Expect(connection, cluster::MessageKind::kBlock);
   Expect(connection, cluster::MessageKind::kEnd);
-  // The render node closes without sending figures. The coordinator waits
+  // The render node closes without sending figures. The coordinator node waits
   // for none.
   connection.Close();
   coordinating.join();
@@ -1334,7 +1335,7 @@ TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
 
 // Two render nodes that share the passes of each frame write the images of
 // a local render of the same stage.
-TEST_F(CoordinatorTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
+TEST_F(CoordinatorNodeTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
   auto local = StageRender::Open(MovingStage());
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -1386,7 +1387,7 @@ TEST_F(CoordinatorTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
 // commits. That point belongs to the render node, whatever the machine's
 // speed.
 //
-// The coordinator hands out passes in the order of the products. By that
+// The coordinator node hands out passes in the order of the products. By that
 // point, every pass of the first product is handed out and rendered. The
 // second product is at most one block in. Once asked to stop, the run hands
 // out no more passes (Coordinate).
@@ -1448,7 +1449,8 @@ RunCheckpoints CheckpointsIn(const std::filesystem::path& out, RunStart start) {
 // local render. One render node suspends the run in the middle of its
 // second frame. Two render nodes resume it. Across the two processes, every
 // pass of the second frame is folded once.
-TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
+TEST_F(CoordinatorNodeTest,
+       ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
   auto local = StageRender::Open(MovingStage());
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -1558,7 +1560,7 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
 //   product film belongs to the next frame.
 // - The product whose write failed is folded whole.
 // The same run, started again, then writes every frame.
-TEST_F(CoordinatorTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
+TEST_F(CoordinatorNodeTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
   auto local = StageRender::Open(MovingStage());
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -1644,10 +1646,11 @@ TEST_F(CoordinatorTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
 
 // A run without a cluster fails once the render node it awaits is gone. The
 // run counts on the render node that its command starts. When that render
-// node ends before it joins, no connection of the coordinator closes. So the
-// run asks whether the render node may still join. Once it may not, the run
+// node ends before it joins, no connection of the coordinator node closes. So
+// the run asks whether the render node may still join. Once it may not, the run
 // fails and says why, rather than wait for a render node that never comes.
-TEST_F(CoordinatorTest, FailsWithoutAClusterOnceTheRenderNodeAwaitedIsGone) {
+TEST_F(CoordinatorNodeTest,
+       FailsWithoutAClusterOnceTheRenderNodeAwaitedIsGone) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -1683,13 +1686,13 @@ TEST_F(CoordinatorTest, FailsWithoutAClusterOnceTheRenderNodeAwaitedIsGone) {
   EXPECT_FALSE(std::filesystem::exists(out / "beauty.exr"));
 }
 
-// The coordinator closes the stage before the run begins. It opens the
+// The coordinator node closes the stage before the run begins. It opens the
 // stage, with payloads loaded, only to read the settings of every frame and
-// digest the layers. So the coordinator never holds a composed scene beside
-// a render node's. The test's scene has a payload that no other stage of the
-// test opens. The run asks after the render node it awaits only once the run
-// has begun. By then, the payload is gone from OpenUSD's layer registry.
-TEST_F(CoordinatorTest, ClosesTheStageBeforeTheRunBegins) {
+// digest the layers. So the coordinator node never holds a composed scene
+// beside a render node's. The test's scene has a payload that no other stage of
+// the test opens. The run asks after the render node it awaits only once the
+// run has begun. By then, the payload is gone from OpenUSD's layer registry.
+TEST_F(CoordinatorNodeTest, ClosesTheStageBeforeTheRunBegins) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path directory = (*local)->directory() / "closed";
@@ -1758,7 +1761,7 @@ def Sphere "ball"
 // not joined yet, as one that opens a large stage is. The run asks nothing
 // while a render node joins. It fails only once that render node is gone
 // too.
-TEST_F(CoordinatorTest, AJoiningRenderNodeHoldsARunWhoseAwaitedIsGone) {
+TEST_F(CoordinatorNodeTest, AJoiningRenderNodeHoldsARunWhoseAwaitedIsGone) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -1849,7 +1852,8 @@ class FailingDevice final : public device::Device {
 // A render node whose device fails leaves the run and says why. The other
 // render node renders every pass. The run writes the images of a local
 // render of the same stage.
-TEST_F(CoordinatorTest, ARenderNodeWhoseDeviceFailsLeavesAndTheRenderGoesOn) {
+TEST_F(CoordinatorNodeTest,
+       ARenderNodeWhoseDeviceFailsLeavesAndTheRenderGoesOn) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   ASSERT_TRUE((*local)->RenderFrame().has_value());
@@ -1905,12 +1909,13 @@ TEST_F(CoordinatorTest, ARenderNodeWhoseDeviceFailsLeavesAndTheRenderGoesOn) {
       ShownOf((*local)->Pixels("color", 0)), "color");
 }
 
-// A coordinator of one frame of `local`'s stage, on a thread of its own.
+// A coordinator node of one frame of `local`'s stage, on a thread of its own.
 // It writes its products in `out`.
-class CoordinatorThread {
+class CoordinatorNodeThread {
  public:
-  CoordinatorThread(cluster::InMemoryNetwork& network, const StageRender& local,
-                    const std::filesystem::path& out)
+  CoordinatorNodeThread(cluster::InMemoryNetwork& network,
+                        const StageRender& local,
+                        const std::filesystem::path& out)
       : thread_([this, &network, scene = local.scene().string(),
                  directory = out.string()] {
           figures_ = Coordinate(network,
@@ -1938,10 +1943,10 @@ class CoordinatorThread {
   std::thread thread_;
 };
 
-// Joins a coordinator of kStage as a render node whose stage identity
-// `change` alters. Expects the coordinator to refuse it for the reason that
-// `reason` gives of the coordinator's identity. The run then goes on with a
-// render node of the same stage.
+// Joins a coordinator node of kStage as a render node whose stage identity
+// `change` alters. Expects the coordinator node to refuse it for the reason
+// that `reason` gives of the coordinator node's identity. The run then goes on
+// with a render node of the same stage.
 void ExpectRefused(
     const std::function<void(render::StageIdentity&)>& change,
     const std::function<std::string(const render::StageIdentity&)>& reason) {
@@ -1950,7 +1955,7 @@ void ExpectRefused(
   const std::filesystem::path out = (*local)->directory() / "cluster";
   std::filesystem::create_directories(out);
   cluster::InMemoryNetwork network;
-  CoordinatorThread coordinating(network, **local, out);
+  CoordinatorNodeThread coordinating(network, **local, out);
 
   auto link = network.Connect(cluster::Endpoint{});
   ASSERT_TRUE(link.has_value()) << link.error().message();
@@ -1988,23 +1993,23 @@ void ExpectRefused(
   EXPECT_EQ(figures->render_nodes.front().number, 2U);
 }
 
-// The coordinator refuses a render node whose stage has a layer of another
+// The coordinator node refuses a render node whose stage has a layer of another
 // digest, and names the layer.
-TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherLayersDigest) {
+TEST_F(CoordinatorNodeTest, RefusesARenderNodeOfAnotherLayersDigest) {
   ExpectRefused(
       [](render::StageIdentity& identity) {
         ASSERT_FALSE(identity.layers.empty());
         identity.layers.front().sha1 = std::string(40, '0');
       },
-      [](const render::StageIdentity& coordinator) {
+      [](const render::StageIdentity& coordinator_node) {
         return "another layers' digest: " +
-               coordinator.layers.front().identifier + " differs";
+               coordinator_node.layers.front().identifier + " differs";
       });
 }
 
-// The coordinator refuses a render node whose colors convert through
+// The coordinator node refuses a render node whose colors convert through
 // another OpenColorIO config, and names both configs.
-TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherColorConfiguration) {
+TEST_F(CoordinatorNodeTest, RefusesARenderNodeOfAnotherColorConfiguration) {
   const auto config = render::ThisColorConfig();
   ASSERT_TRUE(config.has_value()) << config.error().message();
   ExpectRefused(
@@ -2012,21 +2017,21 @@ TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherColorConfiguration) {
         identity.color_config = {.source = "/studio/config.ocio",
                                  .sha1 = std::string(40, '0')};
       },
-      [&config](const render::StageIdentity& /*coordinator*/) {
-        return "another $OCIO: the coordinator's is " + config->source +
+      [&config](const render::StageIdentity& /*coordinator_node*/) {
+        return "another $OCIO: the coordinator node's is " + config->source +
                ", the render node's /studio/config.ocio";
       });
 }
 
 // The greetings refuse a render node of another build, and each end names
 // both builds. The run goes on with a render node of this build.
-TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherBuild) {
+TEST_F(CoordinatorNodeTest, RefusesARenderNodeOfAnotherBuild) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
   std::filesystem::create_directories(out);
   cluster::InMemoryNetwork network;
-  CoordinatorThread coordinating(network, **local, out);
+  CoordinatorNodeThread coordinating(network, **local, out);
 
   const cluster::Build build{.version = "0.0.1", .commit = "0123456789abcdef"};
   const core::testing::LogCapture capture;
@@ -2048,15 +2053,15 @@ TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherBuild) {
 }
 
 // A render node that cannot open the scene at the run's path leaves instead
-// of joining, and says why. The coordinator keeps the reason. The run goes
+// of joining, and says why. The coordinator node keeps the reason. The run goes
 // on with a render node that can open the scene.
-TEST_F(CoordinatorTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
+TEST_F(CoordinatorNodeTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
   std::filesystem::create_directories(out);
   cluster::InMemoryNetwork network;
-  CoordinatorThread coordinating(network, **local, out);
+  CoordinatorNodeThread coordinating(network, **local, out);
 
   auto link = network.Connect(cluster::Endpoint{});
   ASSERT_TRUE(link.has_value()) << link.error().message();
@@ -2081,13 +2086,13 @@ TEST_F(CoordinatorTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
   EXPECT_EQ(figures->render_nodes.size(), 1U);
 }
 
-// A render node stays in the run while the coordinator's last write takes
-// longer than kSilence. The coordinator's thread blocks on the write of the
-// last frame, as a slow denoise and write would. The heartbeats go on from a
-// thread of their own. The render node times its coordinator's silence on
-// the same clock. So it stays in the run, receives kEnd, and sends its
+// A render node stays in the run while the coordinator node's last write takes
+// longer than kSilence. The coordinator node's thread blocks on the write of
+// the last frame, as a slow denoise and write would. The heartbeats go on from
+// a thread of their own. The render node times its coordinator node's silence
+// on the same clock. So it stays in the run, receives kEnd, and sends its
 // figures of that frame.
-TEST_F(CoordinatorTest, ARenderNodeOutlastsALastWriteLongerThanTheSilence) {
+TEST_F(CoordinatorNodeTest, ARenderNodeOutlastsALastWriteLongerThanTheSilence) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";

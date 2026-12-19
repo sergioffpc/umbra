@@ -3,8 +3,8 @@
 //
 // Tests of the stage identity (include/umbra/render/stage_identity.h). They
 // cover the digest of the layers, read from their files or their text. They
-// cover what a coordinator says differs when a render node's identity is not
-// its own. The tests build the compared identities by hand, so each
+// cover what a coordinator node says differs when a render node's identity is
+// not its own. The tests build the compared identities by hand, so each
 // difference is the only one.
 
 #include "umbra/render/stage_identity.h"
@@ -136,7 +136,7 @@ TEST(StageIdentityTest, NamesALayerOfAnotherDigest) {
 }
 
 // A layer that only one side used is named, whichever side used it. Here
-// the render node lacks the ball, or has a cup the coordinator lacks.
+// the render node lacks the ball, or has a cup the coordinator node lacks.
 TEST(StageIdentityTest, NamesALayerOnlyOneSideUsed) {
   StageIdentity fewer = Shot();
   fewer.layers.pop_back();
@@ -147,7 +147,7 @@ TEST(StageIdentityTest, NamesALayerOnlyOneSideUsed) {
             "another layers' digest: /assets/ball.usda is missing");
   EXPECT_EQ(IdentityDifference(Shot(), more),
             "another layers' digest: /assets/cup.usda is not the "
-            "coordinator's");
+            "coordinator node's");
 }
 
 // Color configurations of different texts are a difference that names
@@ -157,7 +157,7 @@ TEST(StageIdentityTest, NamesBothColorConfigurations) {
   other.color_config = {.source = "/studio/ocio/config.ocio", .sha1 = "ffff"};
 
   EXPECT_EQ(IdentityDifference(Shot(), other),
-            "another $OCIO: the coordinator's is ocio://cg-config-latest, "
+            "another $OCIO: the coordinator node's is ocio://cg-config-latest, "
             "the render node's /studio/ocio/config.ocio");
 }
 

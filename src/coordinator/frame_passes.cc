@@ -1,32 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator hands out a frame's passes in blocks, and folds them
+// How the coordinator node hands out a frame's passes in blocks, and folds them
 // from the partial films that hold them. See frame_passes.h.
 //
 // 1. Handing out a block. A render node asks for a block of the frame:
-//    a. The coordinator answers with passes of the oldest product that has
+//    a. The coordinator node answers with passes of the oldest product that has
 //       passes to hand out. Returned passes go first. BlockSize gives how
 //       many.
 //    b. When no product has passes to hand out, the request waits. The
-//       coordinator serves it again when passes return, or when a product
+//       coordinator node serves it again when passes return, or when a product
 //       frame ends.
 // 2. Folding a film. A render node sends its passes back as a partial
-//    film. The coordinator receives one film of a product at a time:
+//    film. The coordinator node receives one film of a product at a time:
 //    a. A film waits until the product film is started and no other film
-//       of the product is granted. Then the coordinator grants it.
+//       of the product is granted. Then the coordinator node grants it.
 //    b. The film's header starts the fold. Each chunk that follows is
 //       added into the product film.
 //    c. After the last chunk, the render node no longer holds those
-//       passes. The coordinator measures the render node's rate from the
+//       passes. The coordinator node measures the render node's rate from the
 //       film, and grants the next film.
 //    d. When every pass of the product is folded, the product frame ends.
-//       The coordinator sends every render node an empty block to say so.
+//       The coordinator node sends every render node an empty block to say so.
 // 3. Losing a render node. A render node that is gone returns the passes
 //    it held:
-//    a. The coordinator drops the film the render node was sending, and
+//    a. The coordinator node drops the film the render node was sending, and
 //       grants the next film.
-//    b. The coordinator forgets the films and the block request of that
+//    b. The coordinator node forgets the films and the block request of that
 //       render node that waited.
 
 #include "frame_passes.h"
@@ -50,7 +50,7 @@
 #include "frame_measures.h"
 #include "members.h"
 #include "product_frame_state.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/film_interval.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/coordinator/product_film.h"

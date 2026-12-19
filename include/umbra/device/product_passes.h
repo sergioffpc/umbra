@@ -4,15 +4,15 @@
 // Where a render node takes the sample passes of a frame's render products,
 // and where their films go. The render node does not count each product's
 // passes itself:
-// - The coordinator hands out every product's passes in blocks.
+// - The coordinator node hands out every product's passes in blocks.
 // - The render node's devices render each product batch by batch, from a
 //   counter (include/umbra/device/pass_counter.h). The product's PassFeed
 //   feeds the counter.
 // - Each device hands its device film over by swap and zero when a partial
 //   film is due (include/umbra/device/host_film.h). PartialFilms merges what
 //   the devices handed over into the partial film.
-// - The render node sends the partial film to the coordinator. The
-//   coordinator folds the partial films into one product film per product,
+// - The render node sends the partial film to the coordinator node. The
+//   coordinator node folds the partial films into one product film per product,
 //   and denoises and writes it.
 
 #pragma once

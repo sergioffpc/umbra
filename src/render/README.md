@@ -10,9 +10,9 @@ holds:
 - the files of the render products, and how they are written;
 - the figures of a frame, and the hints those figures fire.
 
-The render delegate and the coordinator of a distributed render share the
-module. The coordinator holds no scene. It denoises and writes the products
-through `render`.
+The render delegate and the coordinator node of a distributed render share
+the module. The coordinator node holds no scene. It denoises and writes the
+products through `render`.
 
 The module depends on `core`, `device` and `math`. The frame's figures hold
 `device`'s figures of a commit and of a render node. It also depends on four
@@ -44,14 +44,14 @@ Public headers (`include/umbra/render/`). The tests of `render_vars.h`,
 - `settings_products.h`: the rules that turn a RenderSettings prim into
   render products.
   - One function applies them over a plain description of the prim. The
-    render delegate fills the description from Hydra. The coordinator fills
-    it from UsdRender, read without Hydra.
+    render delegate fills the description from Hydra. The coordinator node
+    fills it from UsdRender, read without Hydra.
   - The rules cover the implicit product, the vars umbra renders, the
     samples per pixel and their default, the data window and every check of
     a product.
 - `buffer_layout.h`: the render buffers a product renders into. There is one
   per var, plus the denoise inputs. The render delegate creates them. The
-  coordinator folds films into them.
+  coordinator node folds films into them.
 - `film_value.h`: what a render var's plane of a film holds. It is the var's
   own channels, or light in CIE XYZ.
 - `film_color.h`: where a film's light, in CIE XYZ, becomes ACEScg. The
@@ -71,7 +71,7 @@ Public headers (`include/umbra/render/`). The tests of `render_vars.h`,
   - The states of a run, and `RunControl`, which asks a run to suspend or
     cancel.
   - What a checkpoint holds: each product frame's film, with its pass
-    ranges. The coordinator takes them from its product films. `resume`
+    ranges. The coordinator node takes them from its product films. `resume`
     writes the checkpoint.
 - `frame_statistics.h`: the figures of a render. They hold each phase's
   time and sizes, per frame and per render product, and the host's peak
@@ -83,7 +83,7 @@ Public headers (`include/umbra/render/`). The tests of `render_vars.h`,
 - `stage_identity.h`: what makes two processes render the same scene.
   - The stage identity is a digest of each layer of the stage, and of the
     color configuration.
-  - A checkpoint records it. A coordinator compares it with each render
+  - A checkpoint records it. A coordinator node compares it with each render
     node's before it accepts the render node.
   - When two identities differ, it says what differs.
 - `report_json.h`: the JSON of each struct of the frame statistics, and of

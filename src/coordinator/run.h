@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A run on the coordinator, once the run is prepared. The run renders its
+// A run on the coordinator node, once the run is prepared. The run renders its
 // frames one after another. It hands out each frame's passes, writes the
 // frame while the next frame renders, and then reports the frame.
-// src/coordinator/coordinator.cc prepares the run. src/coordinator/run.cc
+// src/coordinator/coordinator_node.cc prepares the run. src/coordinator/run.cc
 // says how the run renders, writes and reports its frames.
 
 #pragma once
@@ -25,7 +25,7 @@
 #include "product_frame_state.h"
 #include "umbra/cluster/message.h"
 #include "umbra/coordinator/cancel_confirmation.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/coordinator/product_film.h"
 #include "umbra/core/error.h"
@@ -43,9 +43,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::coordinator {
 
 // What the run reads of its stage, all of it before the run begins. The
-// coordinator opens the stage only to read this. It closes the stage before
-// it sends any render node the run. The coordinator's composed scene thus
-// never sits in memory beside a render node's.
+// coordinator node opens the stage only to read this. It closes the stage
+// before it sends any render node the run. The coordinator node's composed
+// scene thus never sits in memory beside a render node's.
 struct StageRead {
   // The path of the RenderSettings prim the run renders with.
   std::string settings;
@@ -66,7 +66,7 @@ struct RunStartAt {
 };
 
 // A frame that has rendered and is not reported yet. It holds the frame's
-// report so far, the meter of the coordinator's system since the frame's
+// report so far, the meter of the coordinator node's system since the frame's
 // announcement, and when the announcement was.
 struct PendingReport {
   FrameReport report;

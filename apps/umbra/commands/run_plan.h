@@ -14,7 +14,7 @@
 
 #include "commands/render_request.h"
 #include "frames.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN

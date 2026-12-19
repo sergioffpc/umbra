@@ -75,7 +75,7 @@ namespace pxr = PXR_NS;
 // - A product has one buffer per render var. Hydra binds it by the AOV name
 //   AovName of the var's source.
 // - A product with a denoised var also has one buffer per denoise input
-//   that it has no var of. The coordinator denoises from those inputs.
+//   that it has no var of. The coordinator node denoises from those inputs.
 // - Each product takes its passes from the feed of its index among the
 //   render node's ProductPasses. It gives that feed its films as partial
 //   films.

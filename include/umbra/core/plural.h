@@ -3,7 +3,7 @@
 //
 // The word that follows a count in the messages umbra logs. A message says
 // "1 mesh" and "3 meshes", never "3 mesh(es)". Commit warnings, sync
-// descriptions, hints and the coordinator's reports use it.
+// descriptions, hints and the coordinator node's reports use it.
 
 #pragma once
 

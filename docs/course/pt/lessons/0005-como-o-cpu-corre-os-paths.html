@@ -46,12 +46,12 @@ pelas stages, fazer a conta do tamanho do buffer, e prever o tamanho do batch se
 <div class="q" data-correct="0">
 <div class="prompt">Onde se juntam os samples de todos os render nodes de um product frame?</div>
 <div class="opts">
-<button>No product film, no coordinator.</button>
+<button>No product film, no coordinator node.</button>
 <button>No device film, no <code>cpu0</code>.</button>
 <button>No host film, no render node.</button>
 <button>No partial film, no delegate.</button>
 </div>
-<div class="why">Da lição 1: cada render node envia partial films, e o coordinator faz fold deles no product film.</div>
+<div class="why">Da lição 1: cada render node envia partial films, e o coordinator node faz fold deles no product film.</div>
 </div>
 
 <h2>A ideia central: uma stage de cada vez, sobre mil paths</h2>

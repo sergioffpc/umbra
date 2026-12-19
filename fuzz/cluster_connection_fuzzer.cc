@@ -2,17 +2,17 @@
 // Copyright The Umbra Authors
 //
 // The fuzz target of the framing and the handshake of the connections
-// between a coordinator and its render nodes (include/umbra/cluster/frame.h,
-// include/umbra/cluster/transport.h). The input is a stream of bytes from a
-// peer that nobody vouches for. A coordinator accepts any machine that
-// connects. A render node reads whatever answers at its coordinator's
-// address. See fuzz/fuzz.h for fuzzing.
+// between a coordinator node and its render nodes
+// (include/umbra/cluster/frame.h, include/umbra/cluster/transport.h). The input
+// is a stream of bytes from a peer that nobody vouches for. A coordinator node
+// accepts any machine that connects. A render node reads whatever answers at
+// its coordinator node's address. See fuzz/fuzz.h for fuzzing.
 //
 // The two readers. The target reads the stream as each end reads it,
 // through a connection in memory (fuzz/replay_connection.h):
 //
-// - A coordinator waits for a hello, and for the answer to its challenge of
-//   the cluster token. Then it reads every message after them.
+// - A coordinator node waits for a hello, and for the answer to its challenge
+//   of the cluster token. Then it reads every message after them.
 // - A render node waits for the welcome to its hello, the challenge and the
 //   verdict (include/umbra/cluster/token.h).
 //
@@ -21,7 +21,7 @@
 // - The handshake gives a greeting that passes its checks, or it fails. It
 //   fails with kUnavailable, with kPeerGone when the stream ends first, or
 //   with kFailedPrecondition for another build.
-// - A greeting that passes is checked further. The coordinator's hello is
+// - A greeting that passes is checked further. The coordinator node's hello is
 //   of its build and a role, and encodes back into the bytes it came from.
 //   The render node's session is not 0.
 // - The token's challenge, answer and verdict each decode, or fail with
@@ -34,7 +34,7 @@
 // - A Receive that fails gives kPeerGone or kOutOfRange. kPeerGone is for a
 //   stream that ends within a message.
 //
-// 1. Read the stream as a coordinator: the hello, the answer, then the
+// 1. Read the stream as a coordinator node: the hello, the answer, then the
 //    messages after them until the stream ends or a frame is refused.
 // 2. Read it as a render node: the welcome, the challenge, the verdict.
 
@@ -134,8 +134,8 @@ void ReadMessages(ReplayConnection& connection,
   }
 }
 
-// Reads `stream` as a coordinator: its hello, then the messages after it.
-void ReadAsCoordinator(std::span<const std::byte> stream) {
+// Reads `stream` as a coordinator node: its hello, then the messages after it.
+void ReadAsCoordinatorNode(std::span<const std::byte> stream) {
   ReplayConnection connection(stream);
   const auto hello = cluster::AwaitHello(connection, RecordedBuild(), kNow);
   if (!hello.has_value()) {
@@ -145,7 +145,7 @@ void ReadAsCoordinator(std::span<const std::byte> stream) {
     return;
   }
   Require(hello->build == RecordedBuild(),
-          "an accepted hello is of the coordinator's build");
+          "an accepted hello is of the coordinator node's build");
   Require(hello->role == kControlRole,
           "an accepted hello is for a connection of a role");
   // The greeting, sent again, is the frame it was read from.
@@ -199,7 +199,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size) {
   using umbra::cluster::kControlRole;
   const std::span<const std::byte> stream = umbra::fuzz::InputBytes(data, size);
-  umbra::fuzz::ReadAsCoordinator(stream);
+  umbra::fuzz::ReadAsCoordinatorNode(stream);
   umbra::fuzz::ReadAsRenderNode(stream,
                                 {.role = kControlRole,
                                  .session = 0,

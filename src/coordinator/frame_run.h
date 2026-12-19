@@ -3,10 +3,10 @@
 //
 // One frame of a run, round by round, until the frame ends. This file
 // covers steps 4 to 4c of run.cc. What a pass, a block, a partial film and
-// T are is in include/umbra/coordinator/coordinator.h. That file also says
+// T are is in include/umbra/coordinator/coordinator_node.h. That file also says
 // why the fold of the partial films is the image of every pass rendered.
 //
-// The frame runs in rounds on the coordinator's thread. Each round acts on
+// The frame runs in rounds on the coordinator node's thread. Each round acts on
 // at most one event among the render nodes (members.h):
 // - a render node joins;
 // - a render node is lost;
@@ -37,7 +37,7 @@
 #include "product_frame_state.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/coordinator/cancel_confirmation.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/coordinator/product_film.h"
 #include "umbra/core/error.h"
@@ -132,7 +132,7 @@ enum class FrameEnd : std::uint8_t {
   kAbandoned,
 };
 
-// One frame of the run, as the coordinator hands out and folds its passes.
+// One frame of the run, as the coordinator node hands out and folds its passes.
 class FrameRun {
  public:
   // The frame that `announced` announces, whose product frames are
@@ -224,7 +224,7 @@ class FrameRun {
   // Gives none while the frame goes on.
   [[nodiscard]] std::optional<FrameEnd> Stop();
 
-  // Starts suspending the run. The coordinator sends no block from now on,
+  // Starts suspending the run. The coordinator node sends no block from now on,
   // and drops the block requests that waited. It asks every render node to
   // stop (kStop).
   void StartSuspending();
@@ -233,8 +233,8 @@ class FrameRun {
   // That render node is the one the run counts on (RunRequest::awaited),
   // and it is gone. This applies only without a cluster, and with no render
   // node in the run or joining it. A render node that ends before it joins
-  // closes no connection the coordinator holds. So nothing else tells the
-  // coordinator.
+  // closes no connection the coordinator node holds. So nothing else tells the
+  // coordinator node.
   void AbandonIfTheAwaitedIsGone();
 
   // Writes the periodic checkpoint when it is due, from the frame's films,
@@ -288,10 +288,10 @@ class FrameRun {
       Member& member, std::span<const std::byte> payload);
 
   // Handles `member`, gone as `why` says: lost, or left.
-  // 1. The coordinator removes the render node from the run.
+  // 1. The coordinator node removes the render node from the run.
   // 2. Every pass it held of the frame returns, to be handed out again
   //    first.
-  // 3. The coordinator drops the film the render node was sending, if any.
+  // 3. The coordinator node drops the film the render node was sending, if any.
   //    It grants the next film that waits for that product film.
   // 4. The passes the render node had not sent leave the progress.
   // With no render node left, a run with a cluster waits for one. Without a
@@ -327,7 +327,7 @@ class FrameRun {
   Suspending suspending_ = Suspending::kNo;
   // Why the run has no render node left, once it has none and no cluster.
   std::optional<core::Error> abandoned_;
-  // What the coordinator measures of each render node, and the frame's
+  // What the coordinator node measures of each render node, and the frame's
   // passes. The passes record their measures into `measures_`.
   FrameMeasures measures_;
   FramePasses passes_;

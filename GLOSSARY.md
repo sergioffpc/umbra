@@ -58,7 +58,7 @@ commit. It names each prim by id, with what changed in it
 **Commit**:
 A commit hands a frame's change set to a device. The device applies the
 change set to its render data once the render node commits the frame. The
-render node commits the frame as its coordinator announces it
+render node commits the frame as its coordinator node announces it
 (docs/adr/0013-devices-render-from-their-own-memory.md,
 docs/adr/0036-frames-render-one-after-another.md).
 
@@ -213,18 +213,18 @@ _Avoid:_ the device's film, local film
 
 **Partial film**:
 A partial film is the device films of one render node, merged with each pixel
-weighted by its counts. The render node sends one to its coordinator every
-film interval T (`device::PartialFilms`,
+weighted by its counts. The render node sends one to its coordinator node
+every film interval T (`device::PartialFilms`,
 include/umbra/device/product_passes.h). The render node first says that a
-partial film is ready. It sends the partial film once the coordinator grants
-it (`kFilmSend`). The coordinator grants one partial film of a product frame
-at a time, and only once the product film is started.
+partial film is ready. It sends the partial film once the coordinator node
+grants it (`kFilmSend`). The coordinator node grants one partial film of a
+product frame at a time, and only once the product film is started.
 _Avoid:_ let a film go
 
 **Product film**:
 The product film is the fold of every partial film of one product frame. The
-coordinator holds it, denoises it and writes it (`coordinator::ProductFilm`,
-include/umbra/coordinator/product_film.h).
+coordinator node holds it, denoises it and writes it
+(`coordinator::ProductFilm`, include/umbra/coordinator/product_film.h).
 _Avoid:_ the product's film, global film, coordinator film
 
 **Fold kind**:
@@ -248,7 +248,7 @@ fold (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 ## Distributed renders
 
 **Cluster**:
-A cluster is one coordinator and the render nodes that render for it. A
+A cluster is one coordinator node and the render nodes that render for it. A
 string names the cluster, and both take it with `--cluster`
 (docs/adr/0024-workers-find-their-coordinator-by-mdns.md,
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). The
@@ -267,7 +267,7 @@ _Avoid:_ cluster, for this
 **Cluster token**:
 The cluster token is the secret that every machine of a cluster holds. It
 comes from `UMBRA_CLUSTER_TOKEN` or `--cluster-token-file`. With it, a
-coordinator and a render node prove to each other that both belong to the
+coordinator node and a render node prove to each other that both belong to the
 cluster. They prove it by challenge and response. The cluster token never
 crosses the network
 (docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md). A
@@ -279,21 +279,21 @@ A build is one version of umbra, built from one commit. Every machine of a
 cluster runs the same build. A run resumes only in the build that suspended it
 (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md).
 
-**Coordinator**:
-The coordinator orchestrates a render: it is `umbra render`. It reads the
+**Coordinator node**:
+The coordinator node orchestrates a render: it is `umbra render`. It reads the
 render settings and hands out blocks of sample passes. It folds the partial
 films into product films, denoises them and writes them. While the run
-renders, the coordinator has no devices, runs no sync and holds no scene
+renders, the coordinator node has no devices, runs no sync and holds no scene
 (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 
 **Render node**:
 A render node is a process of umbra that renders on its machine's devices. It
 opens the stage itself. It renders the blocks of sample passes that its
-coordinator hands it, and sends back partial films. A render node is either
-`umbra join` or the child that `umbra render` forks. `umbra join` lives on
-from one coordinator of its cluster to the next. The forked child serves its
-parent's run alone (docs/adr/0035-only-the-render-node-renders.md,
+coordinator node hands it, and sends back partial films. A render node is
+either `umbra join` or the child that `umbra render` forks. `umbra join` lives
+on from one coordinator node of its cluster to the next. The forked child
+serves its parent's run alone (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). "Node" is
 never written alone.
 _Avoid:_ worker, node, server
@@ -303,25 +303,26 @@ The stage identity is what makes two processes render the same scene. It
 holds the SHA-1 of each layer of the stage, by the layer's identifier. The
 layers of the stage's value clips, and their manifests, count too. The stage
 identity also holds the SHA-1 of the OpenColorIO config that the stage's
-colors convert through. A coordinator accepts a render node only when the
-render node's stage has the coordinator's own identity. A checkpoint records
-the layers' digests (docs/adr/0035-only-the-render-node-renders.md).
+colors convert through. A coordinator node accepts a render node only when the
+render node's stage has the coordinator node's own identity. A checkpoint
+records the layers' digests (docs/adr/0035-only-the-render-node-renders.md).
 
 **Block of passes**:
 A block of passes is a range of sample passes of one product frame. The
-coordinator hands it to one render node at once. A block holds as many passes
-as the render node renders in its film interval. The coordinator measures
-that rate from the render node's partial films. The render node's devices take
-their batches from its blocks. The render node asks for the next block before
-they run out (docs/adr/0035-only-the-render-node-renders.md).
+coordinator node hands it to one render node at once. A block holds as many
+passes as the render node renders in its film interval. The coordinator node
+measures that rate from the render node's partial films. The render node's
+devices take their batches from its blocks. The render node asks for the next
+block before they run out (docs/adr/0035-only-the-render-node-renders.md).
 
 **Film interval**:
 The film interval, T, is how often a render node sends a partial film of each
 product frame it renders. So T is also how long each block keeps the render
-node busy. The coordinator chooses T per render node, from what the render
-node's partial films cost the coordinator. It picks the shortest T that keeps
-the partial films of every render node within a tenth of the coordinator's
-time. T stays from 1 s to 60 s. The coordinator sends T with each block
+node busy. The coordinator node chooses T per render node, from what the
+render node's partial films cost the coordinator node. It picks the shortest T
+that keeps the partial films of every render node within a tenth of the
+coordinator node's time. T stays from 1 s to 60 s. The coordinator node sends
+T with each block
 (docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md).
 _Avoid:_ partial-film interval
 
@@ -537,17 +538,17 @@ _Avoid:_ output directory, render folder
 
 **Frame in progress**:
 A frame in progress is a frame of a run that is started and not finished. On
-the coordinator, it is the frame whose passes the coordinator hands out and
-folds. A checkpoint holds that frame. On a render node, it is the frame that
-the devices render. The next frame is in progress too, synced on the host
-ahead of the devices. So a render node has two frames in progress at most
-(docs/adr/0036-frames-render-one-after-another.md).
+the coordinator node, it is the frame whose passes the coordinator node hands
+out and folds. A checkpoint holds that frame. On a render node, it is the
+frame that the devices render. The next frame is in progress too, synced on
+the host ahead of the devices. So a render node has two frames in progress at
+most (docs/adr/0036-frames-render-one-after-another.md).
 _Avoid:_ frame in flight
 
 **Checkpoint**:
 A checkpoint is the one file from which a suspended or failed run resumes. It
 holds the run's frame in progress, its product films and the passes they
-hold, with the run's identity. The coordinator writes it every 15 minutes
+hold, with the run's identity. The coordinator node writes it every 15 minutes
 while the run renders, and as the run suspends
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
 docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
@@ -564,16 +565,16 @@ _Avoid:_ restart (a run that starts over from its first frame)
 
 **Suspend**:
 To suspend is to stop a running run so that it can be resumed. The
-coordinator asks every render node to stop. The devices of each render node
-finish the batch each renders, and the render node sends its partial films.
-Then the coordinator writes the checkpoint from its product films
+coordinator node asks every render node to stop. The devices of each render
+node finish the batch each renders, and the render node sends its partial
+films. Then the coordinator node writes the checkpoint from its product films
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Avoid:_ pause, for a run that ends its process
 
 **Cancel**:
 To cancel is to stop a running run for good. Its devices finish the batch each
-renders. The coordinator writes nothing of the frame in progress, and deletes
-the checkpoint (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+renders. The coordinator node writes nothing of the frame in progress, and
+deletes the checkpoint (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Avoid:_ abort, kill
 
 **Phase**:
@@ -919,8 +920,9 @@ signs off on each commit, with `git commit -s`.
 
 **DNS-SD**:
 DNS-based service discovery (RFC 6763): finding the instances of a service
-through their PTR, SRV and TXT records. A render node finds its coordinator by
-DNS-SD over mDNS (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+through their PTR, SRV and TXT records. A render node finds its coordinator
+node by DNS-SD over mDNS
+(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 
 **DOI**:
 Digital object identifier: the persistent identifier of a paper, resolved at
@@ -978,7 +980,7 @@ the static metadata of SMPTE ST 2086 and CTA-861.3
 
 **HMAC**:
 Hash-based message authentication code (RFC 2104): a tag computed from a
-secret key and a message, through a hash. A coordinator and a render node
+secret key and a message, through a hash. A coordinator node and a render node
 prove that they hold the cluster token with it. Each sends the HMAC-SHA-256 of
 the other's challenge (include/umbra/cluster/token.h).
 
@@ -1052,8 +1054,8 @@ tone-map the movie.
 
 **mDNS**:
 Multicast DNS (RFC 6762): DNS questions and answers sent to every host on the
-local link, with no DNS server. A coordinator announces its cluster by mDNS
-(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+local link, with no DNS server. A coordinator node announces its cluster by
+mDNS (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 
 **MIS**:
 Multiple importance sampling: combining samples drawn from several

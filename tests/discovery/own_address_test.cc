@@ -3,7 +3,7 @@
 //
 // Tests whether an address found by mDNS is this machine's own
 // (include/umbra/ext/mdns/socket.h). A render node that finds its
-// coordinator at one of its own addresses connects over the loopback
+// coordinator node at one of its own addresses connects over the loopback
 // instead.
 //
 // The loopback's address belongs to every machine. An address of

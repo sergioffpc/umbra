@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator computes a render node's T from its film costs. The
+// How the coordinator node computes a render node's T from its film costs. The
 // rule, and why, is in include/umbra/coordinator/film_interval.h.
 //
 // 1. A film's cost goes into its product's smoothed cost. The first film

@@ -89,7 +89,7 @@ TEST(OutboxTest, SendsWhatIsPostedWhenNoFilmIsGoingOut) {
   Outbox outbox(*pair.render_node);
   PostHeartbeat(outbox);
   PostRequest(outbox);
-  EXPECT_EQ(KindsOn(*pair.coordinator, 2),
+  EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),
             (std::vector<MessageKind>{MessageKind::kHeartbeat,
                                       MessageKind::kBlockRequest}));
 }
@@ -125,9 +125,9 @@ TEST(OutboxTest, APostReturnsWhileASendStalls) {
     return connection.Send(MessageKind::kHeartbeat, {});
   });
   PostRequest(outbox);
-  EXPECT_TRUE(IsQuiet(*pair.coordinator));
+  EXPECT_TRUE(IsQuiet(*pair.coordinator_node));
   release.set_value();
-  EXPECT_EQ(KindsOn(*pair.coordinator, 2),
+  EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),
             (std::vector<MessageKind>{MessageKind::kHeartbeat,
                                       MessageKind::kBlockRequest}));
 }
@@ -157,7 +157,7 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
   sent = outbox.SendNext();
   ASSERT_TRUE(sent.has_value());
   EXPECT_FALSE(*sent);
-  EXPECT_EQ(KindsOn(*pair.coordinator, 4),
+  EXPECT_EQ(KindsOn(*pair.coordinator_node, 4),
             (std::vector<MessageKind>{
                 MessageKind::kFilmHeader, MessageKind::kHeartbeat,
                 MessageKind::kBlockRequest, MessageKind::kFilmChunk}));
@@ -170,7 +170,7 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
   ASSERT_TRUE(sent.has_value());
   EXPECT_TRUE(*sent);
   PostHeartbeat(outbox);
-  EXPECT_EQ(KindsOn(*pair.coordinator, 4),
+  EXPECT_EQ(KindsOn(*pair.coordinator_node, 4),
             (std::vector<MessageKind>{
                 MessageKind::kFilmChunk, MessageKind::kHeartbeat,
                 MessageKind::kFilmChunk, MessageKind::kHeartbeat}));
@@ -189,7 +189,7 @@ TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
                   .SendFilm(FilmSender({.frame = 1, .product = 0},
                                        {{.first = 0, .end = 2}}, {}, planes))
                   .has_value());
-  EXPECT_EQ(KindsOn(*pair.coordinator, 2),
+  EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),
             (std::vector<MessageKind>{MessageKind::kFilmHeader,
                                       MessageKind::kFilmChunk}));
 }
@@ -204,7 +204,7 @@ TEST(OutboxTest, SendsWhatIsPostedBeforeItIsDestroyed) {
     PostHeartbeat(outbox);
     PostRequest(outbox);
   }
-  EXPECT_EQ(KindsOn(*pair.coordinator, 2),
+  EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),
             (std::vector<MessageKind>{MessageKind::kHeartbeat,
                                       MessageKind::kBlockRequest}));
 }

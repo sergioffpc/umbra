@@ -24,8 +24,8 @@
 //    seeds hold each end's greetings:
 //    - the render node's greeting, followed by its answer to the token's
 //      challenge;
-//    - the coordinator's greeting, followed by its challenge and its verdict,
-//      accepted or refused;
+//    - the coordinator node's greeting, followed by its challenge and its
+//      verdict, accepted or refused;
 //    - a refusal of another build;
 //    - a control connection's hello and answer, followed by the first
 //      messages of a run.

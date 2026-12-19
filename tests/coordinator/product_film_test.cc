@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // Tests the product film (include/umbra/coordinator/product_film.h). The
-// product film is the coordinator's double-buffered fold of a product's
+// product film is the coordinator node's double-buffered fold of a product's
 // partial films. The tests check these properties:
 //
 // 1. Partial films fold chunk by chunk, in any order, cut at any pixel.

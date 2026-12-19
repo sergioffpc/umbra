@@ -156,7 +156,7 @@ and add no timer.
   the seconds they rendered over the devices times that wall time.
 - Without a label, `animated` also renders on a cluster on this machine,
   as `macro/animated/cluster/...` (`forge/bench_cluster.py`):
-  - a coordinator with no render node of its own (`--devices=none`);
+  - a coordinator node with no render node of its own (`--devices=none`);
   - four render nodes (`umbra join`), each on a CPU device pinned to a CPU
     set of its own.
 
@@ -206,7 +206,7 @@ Its loopback cases are named and labeled `loopback`. No packet leaves the
 machine, so they time the kernel's TCP path, not a network. To measure a
 real link, render on two machines with umbra itself:
 
-1. On the coordinator, `umbra render scene.usda --cluster=bench
+1. On the coordinator node, `umbra render scene.usda --cluster=bench
    --devices=none`, so that every pass is the render node's and every byte
    crosses the link.
 2. On the render node, `umbra join --cluster=bench`, on the same

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator sums up a frame from what it measured and what its
+// How the coordinator node sums up a frame from what it measured and what its
 // render nodes sent. What each part says is in
 // include/umbra/coordinator/frame_report.h.
 //
 // 1. The hints:
-//    a. The coordinator's own frame statistics: its peak RSS, the frame's
+//    a. The coordinator node's own frame statistics: its peak RSS, the frame's
 //       time and each product's write. They are read with its system and
 //       the checkpoints it wrote.
 //    b. Each render node's figures, made into frame statistics of its own:
@@ -16,8 +16,8 @@
 //       the device's render time from its figures.
 //    d. Each connection's link: the devices' render time and film wait,
 //       against the smaller of the two kernels' buffer ceilings.
-//    e. Each render node's films against the coordinator's budget for them,
-//       when its T is held at the longest.
+//    e. Each render node's films against the coordinator node's budget for
+//       them, when its T is held at the longest.
 //    f. The frame's passes against the devices the frame fit.
 // 2. The line of the report: the objects of the frame statistics, as
 //    include/umbra/render/report_json.h writes them. Each object has one
@@ -60,10 +60,10 @@ using ::umbra::ext::json::Object;
 using ::umbra::ext::json::Value;
 using ::umbra::render::SecondsOf;
 
-// The coordinator's figures of `report` as frame statistics, for the hints
+// The coordinator node's figures of `report` as frame statistics, for the hints
 // about its own machine. They are the frame's time, the peak RSS and each
 // product's write.
-render::FrameStatistics CoordinatorStatisticsOf(const FrameReport& report) {
+render::FrameStatistics CoordinatorNodeStatisticsOf(const FrameReport& report) {
   render::FrameStatistics frame;
   frame.time_code = report.time_code;
   frame.time = report.time;
@@ -196,7 +196,7 @@ std::vector<render::Hint> NodeHintsOf(const RenderNodeFrame& node) {
 }
 
 // The film-interval hint of `node`, in a run of `frames` frames. It weighs
-// the render node's films against the coordinator's budget. It fires only
+// the render node's films against the coordinator node's budget. It fires only
 // when the render node's T is held at the longest.
 std::optional<render::Hint> FilmIntervalHintOf(const RenderNodeFrame& node,
                                                std::uint64_t frames) {
@@ -219,7 +219,7 @@ std::optional<render::Hint> FilmIntervalHintOf(const RenderNodeFrame& node,
 }
 
 // The number of devices of `node` that the frame fit, as its kCommitted
-// says. The frame may end before the kCommitted reaches the coordinator.
+// says. The frame may end before the kCommitted reaches the coordinator node.
 // Then the render node's own figures say it. None when it sent neither.
 std::optional<std::uint64_t> DevicesFitOf(const RenderNodeFrame& node) {
   if (node.fit.has_value()) {
@@ -348,7 +348,7 @@ Value DeviceOf(const remote::DeviceFigures& device,
   };
 }
 
-// The state of a machine over the frame: the coordinator's or a render
+// The state of a machine over the frame: the coordinator node's or a render
 // node's.
 Value SystemOf(const core::SystemFigures& system) {
   return Object{
@@ -388,7 +388,7 @@ Value SystemOf(const core::SystemFigures& system) {
 }
 
 // The members of the entry of `node`. Its number and host come first. Then
-// come the coordinator's measures of it:
+// come the coordinator node's measures of it:
 //
 // - the passes and films folded;
 // - the bytes received;
@@ -568,9 +568,9 @@ Value MountKindOf(core::FileSystemKind kind) {
   return {};
 }
 
-// The members of the entry of `node` after the coordinator's measures. They
-// are the render node's own `figures`, with the load first when the figures
-// hold it.
+// The members of the entry of `node` after the coordinator node's measures.
+// They are the render node's own `figures`, with the load first when the
+// figures hold it.
 Object FiguresOf(const remote::RenderNodeFigures& figures,
                  const RenderNodeFrame& node) {
   Array devices;
@@ -612,7 +612,7 @@ std::string RenderNodeFrame::Name() const {
 
 std::vector<render::Hint> ReportHints(const FrameReport& report) {
   std::vector<render::Hint> hints = render::HintsOf(
-      CoordinatorStatisticsOf(report),
+      CoordinatorNodeStatisticsOf(report),
       {
           .system = report.system,
           .load = std::nullopt,
@@ -646,7 +646,7 @@ std::string SummaryLine(const FrameReport& report) {
     return core::FormatDuration(time);
   };
   return std::format(
-      "{}: {} {} on {} {}{} in {}{}{}{}\n  coordinator's peak RSS: {}{}",
+      "{}: {} {} on {} {}{} in {}{}{}{}\n  coordinator node's peak RSS: {}{}",
       FrameNameOf(report), core::FormatCount(passes),
       core::Plural(passes, "pass", "passes"), core::FormatCount(nodes),
       core::Plural(nodes, "render node", "render nodes"),

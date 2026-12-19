@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator writes its checkpoints. Why a periodic checkpoint is
+// How the coordinator node writes its checkpoints. Why a periodic checkpoint is
 // written on a thread of its own is in src/coordinator/checkpoints.h.
 //
 // 1. A periodic checkpoint is due once the clock passes the interval since

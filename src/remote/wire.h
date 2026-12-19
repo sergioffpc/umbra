@@ -10,7 +10,7 @@
 // Every number is copied as it lies in memory. Every host umbra builds for is
 // little-endian (include/umbra/cluster/frame.h). So neither end swaps bytes.
 //
-// Why fields and not structs. A coordinator and its render nodes may be of
+// Why fields and not structs. A coordinator node and its render nodes may be of
 // different architectures, amd64 and arm64
 // (docs/adr/0029-linux-arm64-is-a-native-target.md). Their compilers may lay
 // one struct out differently: its padding, its alignment, the width of a

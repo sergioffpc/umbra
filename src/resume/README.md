@@ -26,9 +26,9 @@ The render module owns what a checkpoint holds
 (`include/umbra/render/checkpoint.h`). This module owns the file. It writes
 and reads the file through `ext::oiio`. It depends on `core`, `device`,
 `render` and that bridge, and not on the render delegate. So the
-coordinator of a distributed render, which links no Hydra, writes and reads
-the file too (`include/umbra/coordinator/coordinator.h`). The `umbra`
-program calls the module from `umbra render` and `umbra encode`.
+coordinator node of a distributed render, which links no Hydra, writes and
+reads the file too (`include/umbra/coordinator/coordinator_node.h`). The
+`umbra` program calls the module from `umbra render` and `umbra encode`.
 
 Public headers (`include/umbra/resume/`):
 

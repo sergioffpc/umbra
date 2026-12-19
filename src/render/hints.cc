@@ -28,13 +28,13 @@
 //    holds the bytes of an other mount, so its blocked share alone fires
 //    the hint.
 // 6. device-throttled. Each heartbeat of a render node says whether each
-//    device was slowed down. The coordinator counts the time between
+//    device was slowed down. The coordinator node counts the time between
 //    heartbeats that said so, by reason. The hint names the reason of the
 //    longer time.
 // 7. network-buffer. A render node's devices waited for passes, while a
 //    film of theirs was still being sent, for a share of their render time.
 //    A kernel caps the connection's buffer below the size umbra wants.
-//    a. The coordinator receives one film at a time per product frame. A
+//    a. The coordinator node receives one film at a time per product frame. A
 //       product ends only once every pass of it is folded. So a film that
 //       crawls holds the devices up.
 //    b. A sender may have at most a receive window of bytes
@@ -47,8 +47,8 @@
 //    get no pass. Each pass waits on one device alone. So fewer devices, on
 //    fewer render nodes, render the frame as fast. The remedy counts the
 //    render nodes that suffice, those of the most devices first.
-// 10. film-interval. N render nodes, each costing the coordinator C per
-//    film interval T, take N·C/T of the coordinator's time. Keeping that
+// 10. film-interval. N render nodes, each costing the coordinator node C per
+//    film interval T, take N·C/T of the coordinator node's time. Keeping that
 //    within the budget f needs T = N·C/f, which was beyond the longest, L.
 //    The finding says where most of a film's time went: to receiving it,
 //    or to folding it, whichever is more than half. The remedy depends on
@@ -547,7 +547,7 @@ std::string FilmIntervalRemedy(const FilmBudget& budget, std::uint64_t nodes) {
       1);
   return std::format(
       "Join fewer render nodes to --cluster: at most {} {} the films within "
-      "{}% of the coordinator's time.",
+      "{}% of the coordinator node's time.",
       core::FormatCount(fewer), fewer == 1 ? "keeps" : "keep",
       PercentOf(budget.budget));
 }
@@ -676,9 +676,10 @@ std::optional<Hint> FilmIntervalHint(const FilmBudget& budget) {
               CountFigure("render_nodes", nodes),
           },
       .finding = std::format(
-          "{}'s films took {} each from the coordinator's grant to their "
+          "{}'s films took {} each from the coordinator node's grant to their "
           "fold, {}% of it {}: keeping the films of {} {} within {}% of the "
-          "coordinator's time needs a film interval of {:.0f} s, beyond the "
+          "coordinator node's time needs a film interval of {:.0f} s, beyond "
+          "the "
           "longest, {:.0f} s, at which it was held.",
           budget.render_node, core::FormatDuration(budget.film),
           PercentOf(folding ? fold_share : 1.0 - fold_share),

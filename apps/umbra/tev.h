@@ -9,8 +9,8 @@
 // image's noise clears as the frame renders.
 //
 // A display is umbra's interface for showing render products while they
-// render (include/umbra/render/display.h). The coordinator calls the display
-// each time it folds a partial film of the product it shows
+// render (include/umbra/render/display.h). The coordinator node calls the
+// display each time it folds a partial film of the product it shows
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 // include/umbra/device/pass_counter.h describes sample passes, and
 // include/umbra/device/image.h the data window.

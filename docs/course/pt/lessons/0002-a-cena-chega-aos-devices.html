@@ -27,7 +27,7 @@ cada device renderiza só da sua memória. Demora uns 20 minutos.
 <div class="prompt">Quem decide o tamanho de um block de passes?</div>
 <div class="opts">
 <button>O device mais rápido do render node, pelo seu batch.</button>
-<button>O coordinator, pelo que o render node renderiza em T.</button>
+<button>O coordinator node, pelo que o render node renderiza em T.</button>
 <button>O render node, pelo número de devices que tem.</button>
 <button>O utilizador, pela opção que passa a <code>umbra render</code>.</button>
 </div>
@@ -37,7 +37,7 @@ cada device renderiza só da sua memória. Demora uns 20 minutos.
 <div class="q" data-correct="3">
 <div class="prompt">Porque é que o host film e o partial film são buffers diferentes?</div>
 <div class="opts">
-<button>Porque o partial film vive na memória do coordinator.</button>
+<button>Porque o partial film vive na memória do coordinator node.</button>
 <button>Porque o host film guarda só os samples do GPU.</button>
 <button>Porque o partial film tem um formato só para a rede.</button>
 <button>Porque os devices entregam enquanto o partial film sai.</button>
@@ -75,7 +75,7 @@ anterior: a <strong>change set</strong>.
 metros, ACEScg, subdivision surfaces já divididas em triângulos.</li>
 <li><strong>Delegate:</strong> o committer compara as host copies com o <strong>ledger</strong>,
 o registo do que os devices já têm, e constrói a change set: added, updated, removed, por dense id.</li>
-<li><strong>Delegate:</strong> o frame in progress guarda a change set até o coordinator anunciar o frame.</li>
+<li><strong>Delegate:</strong> o frame in progress guarda a change set até o coordinator node anunciar o frame.</li>
 <li><strong>Device:</strong> no commit, cada device copia a change set para a sua memória e atualiza as suas
 acceleration structures.</li>
 <li><strong>Device:</strong> o último device a acabar liberta as host copies.</li>
@@ -155,7 +155,7 @@ Nenhum device precisa de saber subdividir.
 <div class="prompt">Quando é libertada uma host copy?</div>
 <div class="opts">
 <button>Logo que o committer constrói a change set dela.</button>
-<button>Quando o coordinator escreve a imagem do frame.</button>
+<button>Quando o coordinator node escreve a imagem do frame.</button>
 <button>Nunca: o delegate guarda-as até ao fim da run.</button>
 <button>Quando todos os devices fizeram commit do frame.</button>
 </div>
@@ -177,7 +177,7 @@ Nenhum device precisa de saber subdividir.
 <div class="prompt">Porque faz o delegate sync de N+1 enquanto os devices renderizam N?</div>
 <div class="opts">
 <button>Para que os devices possam renderizar dois frames juntos.</button>
-<button>Para que o coordinator possa juntar os dois frames.</button>
+<button>Para que o coordinator node possa juntar os dois frames.</button>
 <button>Para que o commit de N+1 esteja pronto quando N acaba.</button>
 <button>Para que as host copies de N durem até ao fim de N+1.</button>
 </div>
@@ -189,7 +189,7 @@ Nenhum device precisa de saber subdividir.
 <div class="opts">
 <button>Que é possível, se o CPU device também passar a fazê-lo.</button>
 <button>Que os devices só recebem triângulos: divide-se no sync.</button>
-<button>Que a subdivisão é feita pelo coordinator, que envia os triângulos.</button>
+<button>Que a subdivisão é feita pelo coordinator node, que envia os triângulos.</button>
 <button>Que a subdivisão acontece no commit, dentro de cada device.</button>
 </div>
 <div class="why">ADR 0016: a subdivisão é feita no sync, pelo tamanho no ecrã. Mudar isso pede um ADR novo.</div>

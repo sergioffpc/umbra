@@ -10,8 +10,8 @@
 // - the vars left out;
 // - each kind of settings that a render cannot use.
 //
-// The render delegate and the coordinator both convert through these rules.
-// So the rules hold for both.
+// The render delegate and the coordinator node both convert through these
+// rules. So the rules hold for both.
 
 #include "umbra/render/settings_products.h"
 

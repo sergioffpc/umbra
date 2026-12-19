@@ -33,7 +33,7 @@ namespace umbra::stats {
 struct FrameFile {
   // Where the file is.
   std::filesystem::path path;
-  // The file's object, as the coordinator wrote it.
+  // The file's object, as the coordinator node wrote it.
   ext::json::Value report;
 };
 

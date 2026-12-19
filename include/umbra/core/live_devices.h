@@ -11,7 +11,7 @@
 //
 // - The time the device waited for passes, summed over every product it
 //   rendered, the wait in progress included. A render node's device waits
-//   for the coordinator's blocks.
+//   for the coordinator node's blocks.
 //   The share of the last second it waited is the growth of this sum over
 //   that second.
 // - Its memory in use and its total: the NUMA node's RAM for a CPU device,
@@ -24,9 +24,9 @@
 //   near 100% is the design, and says nothing of one device.
 //
 // The board holds the figures last heard of every render node's devices.
-// A render node posts its own at each heartbeat. The coordinator posts each
-// render node's as the heartbeat arrives, and forgets a render node that is
-// gone. The app reads the board to draw the device lines. Core only holds
+// A render node posts its own at each heartbeat. The coordinator node posts
+// each render node's as the heartbeat arrives, and forgets a render node that
+// is gone. The app reads the board to draw the device lines. Core only holds
 // the figures; the app presents them (docs/adr/0061-core-reports-
 // diagnostics-the-app-presents-them.md).
 

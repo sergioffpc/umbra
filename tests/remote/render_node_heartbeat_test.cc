@@ -2,12 +2,12 @@
 // Copyright The Umbra Authors
 //
 // Tests a render node's heartbeats (include/umbra/remote/render_node.h).
-// Every second of its clock, a render node sends its coordinator a
+// Every second of its clock, a render node sends its coordinator node a
 // heartbeat. The heartbeat says how many passes the devices have finished
 // of each product of the current frame. The counts are cumulative. So the
-// coordinator's progress moves between two partial films.
+// coordinator node's progress moves between two partial films.
 //
-// The test scripts the coordinator. The render node's stage renders
+// The test scripts the coordinator node. The render node's stage renders
 // nothing. Its one device takes the passes of the first product from its
 // feed, batch by batch, as a device's loop does.
 
@@ -136,7 +136,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   cluster::Link link{
       .session = 1, .peer = {}, .control = std::move(pair.render_node)};
   SteppedClock clock;
-  RunEnd end = RunEnd::kCoordinatorLost;
+  RunEnd end = RunEnd::kCoordinatorNodeLost;
   std::thread serving([&] {
     end = ServeRun(
         link,
@@ -150,44 +150,46 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
         },
         clock.AsClock());
   });
-  cluster::Connection& coordinator = *pair.coordinator;
-  ASSERT_TRUE(Send(coordinator, RunMessage{.scene = "scene.usda",
-                                           .settings = "/Render/final",
-                                           .time_codes = {std::nullopt},
-                                           .current_frame = 0})
+  cluster::Connection& coordinator_node = *pair.coordinator_node;
+  ASSERT_TRUE(Send(coordinator_node, RunMessage{.scene = "scene.usda",
+                                                .settings = "/Render/final",
+                                                .time_codes = {std::nullopt},
+                                                .current_frame = 0})
                   .has_value());
 
-  // The coordinator accepts the render node's join and announces the
-  // frame. At the first block request, the coordinator sends every pass of
+  // The coordinator node accepts the render node's join and announces the
+  // frame. At the first block request, the coordinator node sends every pass of
   // the product in one block. Then it sends the empty block that ends the
   // feed.
   std::vector<std::uint32_t> heard;
   bool joined = false;
   bool handed = false;
   while (heard.empty() || heard.back() < kPasses) {
-    const cluster::Received received = Next(coordinator);
+    const cluster::Received received = Next(coordinator_node);
     if (received.kind == MessageKind::kNone) {
       break;
     }
     if (received.kind == MessageKind::kJoin && !joined) {
       joined = true;
-      ASSERT_TRUE(coordinator.Send(MessageKind::kAccepted, {}).has_value());
-      ASSERT_TRUE(Send(coordinator, FrameAnnouncement{.frame = 0,
-                                                      .time_code = {},
-                                                      .products = {"/beauty"}})
-                      .has_value());
+      ASSERT_TRUE(
+          coordinator_node.Send(MessageKind::kAccepted, {}).has_value());
+      ASSERT_TRUE(
+          Send(coordinator_node,
+               FrameAnnouncement{
+                   .frame = 0, .time_code = {}, .products = {"/beauty"}})
+              .has_value());
     } else if (received.kind == MessageKind::kBlockRequest && !handed) {
       handed = true;
       const ProductFrame product{.frame = 0, .product = 0};
+      ASSERT_TRUE(Send(coordinator_node,
+                       PassBlock{.product = product,
+                                 .passes = {.first = 0, .end = kPasses},
+                                 .film_interval = kFirstFilmInterval})
+                      .has_value());
       ASSERT_TRUE(
-          Send(coordinator, PassBlock{.product = product,
-                                      .passes = {.first = 0, .end = kPasses},
-                                      .film_interval = kFirstFilmInterval})
-              .has_value());
-      ASSERT_TRUE(
-          Send(coordinator, PassBlock{.product = product,
-                                      .passes = {.first = 0, .end = 0},
-                                      .film_interval = kFirstFilmInterval})
+          Send(coordinator_node, PassBlock{.product = product,
+                                           .passes = {.first = 0, .end = 0},
+                                           .film_interval = kFirstFilmInterval})
               .has_value());
     } else if (received.kind == MessageKind::kHeartbeat) {
       const auto beat = ReadHeartbeat(received.payload);
@@ -200,10 +202,10 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
       }
     }
   }
-  ASSERT_TRUE(coordinator.Send(MessageKind::kEnd, {}).has_value());
-  // The render node sends its figures, then waits for the coordinator to
+  ASSERT_TRUE(coordinator_node.Send(MessageKind::kEnd, {}).has_value());
+  // The render node sends its figures, then waits for the coordinator node to
   // close.
-  coordinator.Close();
+  coordinator_node.Close();
   serving.join();
   EXPECT_EQ(end, RunEnd::kRunEnded);
 

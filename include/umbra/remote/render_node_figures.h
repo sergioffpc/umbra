@@ -2,9 +2,9 @@
 // Copyright The Umbra Authors
 //
 // What a render node measured of one frame, as it sends the figures to its
-// coordinator (kFigures, include/umbra/remote/protocol.h). The figures are
-// raw, phase by phase and device by device. From them the coordinator alone
-// writes the frame's summary, its line of the report and the hints
+// coordinator node (kFigures, include/umbra/remote/protocol.h). The figures are
+// raw, phase by phase and device by device. From them the coordinator node
+// alone writes the frame's summary, its line of the report and the hints
 // (include/umbra/coordinator/frame_report.h,
 // docs/adr/0023-phases-are-timed-and-reported.md).
 //
@@ -30,8 +30,8 @@
 // A device's time waiting for work is the time it had no pass to render
 // while the frame was current. The device waits in two cases:
 //
-// - its feed is empty, and it waits for a block from the coordinator or for
-//   a product frame to end (include/umbra/coordinator/coordinator.h);
+// - its feed is empty, and it waits for a block from the coordinator node or
+//   for a product frame to end (include/umbra/coordinator/coordinator_node.h);
 // - it has left the frame's last product, and waits until the frame ends.
 //
 // The sync and the commit are not waits, nor is a frame the device sat out.

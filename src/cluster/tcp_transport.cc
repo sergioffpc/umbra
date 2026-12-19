@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a coordinator accepts its render nodes over TCP, and how a render
-// node connects to its coordinator. include/umbra/cluster/transport.h owns
+// How a coordinator node accepts its render nodes over TCP, and how a render
+// node connects to its coordinator node. include/umbra/cluster/transport.h owns
 // the handshake.
 //
-// The coordinator listens at the address it is given. When that address
-// is one of the machine's own, other than the loopback's, the coordinator
+// The coordinator node listens at the address it is given. When that address
+// is one of the machine's own, other than the loopback's, the coordinator node
 // listens on the loopback too.
 //
-// The coordinator's Accept:
+// The coordinator node's Accept:
 // 1. Poll the listening sockets until the deadline. Accept a connection on
 //    the first socket that has one waiting.
-// 2. Read the connection's hello. The coordinator warns about a refused
+// 2. Read the connection's hello. The coordinator node warns about a refused
 //    connection and closes it, and the wait goes on.
 // 3. Set keepalive, TCP_NODELAY and the buffers on the connection. Send the
 //    welcome with the next session id.
@@ -21,7 +21,7 @@
 //
 // The render node's Connect:
 // 1. Open a socket, and set keepalive, TCP_NODELAY and the buffers.
-// 2. Connect to the coordinator.
+// 2. Connect to the coordinator node.
 // 3. Send the hello, and wait for the welcome, which gives the session id.
 // 4. Answer the challenge, and check the verdict.
 
@@ -76,10 +76,10 @@ bool IsTransient(int error) {
          error == ECONNABORTED || error == EPROTO || IsOutOfResources(error);
 }
 
-// Opens a connection to `coordinator`, with the socket options of a render
+// Opens a connection to `coordinator_node`, with the socket options of a render
 // node's connection set.
 std::expected<std::unique_ptr<Connection>, Error> Dial(
-    const Endpoint& coordinator) {
+    const Endpoint& coordinator_node) {
   const auto socket = OpenSocket();
   if (!socket.has_value()) {
     return std::unexpected(socket.error());
@@ -88,21 +88,22 @@ std::expected<std::unique_ptr<Connection>, Error> Dial(
   if (auto set = SetLinkOptions(*socket); !set.has_value()) {
     return std::unexpected(set.error());
   }
-  if (auto connected = ConnectWithin(*socket, coordinator, kHandshakeTimeout);
+  if (auto connected =
+          ConnectWithin(*socket, coordinator_node, kHandshakeTimeout);
       !connected.has_value()) {
     return std::unexpected(connected.error());
   }
   return connection;
 }
 
-// Opens a connection to `coordinator` and greets it with `hello`. Waits at
+// Opens a connection to `coordinator_node` and greets it with `hello`. Waits at
 // most `welcome_wait` for the welcome, then proves `token` to the
-// coordinator. Returns the connection and the welcome's session id.
+// coordinator node. Returns the connection and the welcome's session id.
 std::expected<std::pair<std::unique_ptr<Connection>, std::uint32_t>, Error>
-OpenGreeted(const Endpoint& coordinator, const Greeting& hello,
+OpenGreeted(const Endpoint& coordinator_node, const Greeting& hello,
             const std::optional<ClusterToken>& token,
             std::chrono::milliseconds welcome_wait) {
-  auto connection = Dial(coordinator);
+  auto connection = Dial(coordinator_node);
   if (!connection.has_value()) {
     return std::unexpected(connection.error());
   }
@@ -266,14 +267,15 @@ std::expected<std::optional<Link>, Error> TcpListener::Admit(
   };
 }
 
-std::expected<Link, Error> TcpDialer::Connect(const Endpoint& coordinator) {
+std::expected<Link, Error> TcpDialer::Connect(
+    const Endpoint& coordinator_node) {
   const auto failed = [&](const Error& error) {
     return std::unexpected(
         Error(error.code(),
-              std::format("cannot join the coordinator at {}: {}",
-                          FormatEndpoint(coordinator), error.message())));
+              std::format("cannot join the coordinator node at {}: {}",
+                          FormatEndpoint(coordinator_node), error.message())));
   };
-  auto control = OpenGreeted(coordinator,
+  auto control = OpenGreeted(coordinator_node,
                              {
                                  .role = kControlRole,
                                  .session = 0,
@@ -285,7 +287,7 @@ std::expected<Link, Error> TcpDialer::Connect(const Endpoint& coordinator) {
   }
   return Link{
       .session = control->second,
-      .peer = coordinator,
+      .peer = coordinator_node,
       .control = std::move(control->first),
   };
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node serves its coordinator's run. What the render node
+// How a render node serves its coordinator node's run. What the render node
 // does, and the messages it exchanges, are in
 // include/umbra/remote/render_node.h. The run takes eight steps, split over
 // three files:
@@ -59,7 +59,7 @@
 //       asks the devices to hand their device films over (swap and zero).
 //    b. Once the first device has handed over, the feed says a partial film
 //       is due (kFilmReady), once per partial film.
-//    c. The calling thread receives the coordinator's grant (kFilmSend).
+//    c. The calling thread receives the coordinator node's grant (kFilmSend).
 //    d. The films' thread takes what the devices handed over by then,
 //       merged (device::PartialFilms). It sends the merge from the merged
 //       planes, where they lie, through the Outbox. So block requests go
@@ -72,7 +72,8 @@
 //    over, and again once it has. A partial film granted in between clears
 //    the urgency, yet takes nothing the device hands over after it. Without
 //    the second time, that device film would stay unsent. The device would
-//    wait for passes that the coordinator keeps until the partial film comes.
+//    wait for passes that the coordinator node keeps until the partial film
+//    comes.
 // 6. Once every device has left a product frame, the frame's thread waits
 //    for the partial film in flight, if any. Then what was handed over
 //    since, if anything, goes the same way, as the product frame's last
@@ -97,7 +98,8 @@
 //    out so far. As the device is given passes, the time they spent going
 //    out since is its film wait. As the run ends (kEnd), the last frame's
 //    figures go the same way. The render node then waits for the
-//    coordinator to close. A clean leave carries the figures in its kLeave.
+//    coordinator node to close. A clean leave carries the figures in its
+//    kLeave.
 
 #include "umbra/remote/render_node.h"
 
@@ -133,7 +135,7 @@ namespace {
 using ::umbra::cluster::MessageKind;
 using ::umbra::cluster::ReceiveStatus;
 
-// A message of the coordinator, received whole, or why there is none.
+// A message of the coordinator node, received whole, or why there is none.
 struct Message {
   // kMessage, or kClosed when the connection closed or failed.
   ReceiveStatus status = ReceiveStatus::kClosed;
@@ -161,35 +163,36 @@ Message Await(cluster::Connection& connection) {
   }
 }
 
-// The run the coordinator sends first on `connection`. Gives how the run
-// ends, and logs it, when the coordinator is lost or sends something else.
+// The run the coordinator node sends first on `connection`. Gives how the run
+// ends, and logs it, when the coordinator node is lost or sends something else.
 std::expected<RunMessage, RunEnd> AwaitRun(cluster::Connection& connection) {
   const Message first = Await(connection);
   if (first.status != ReceiveStatus::kMessage ||
       first.kind != MessageKind::kRun) {
-    UMBRA_LOG_WARNING(kCluster, "Lost the coordinator before its run");
-    return std::unexpected(RunEnd::kCoordinatorLost);
+    UMBRA_LOG_WARNING(kCluster, "Lost the coordinator node before its run");
+    return std::unexpected(RunEnd::kCoordinatorNodeLost);
   }
   auto run = ReadRun(first.payload);
   if (!run.has_value()) {
-    UMBRA_LOG_WARNING(kCluster, "A malformed run from the coordinator");
+    UMBRA_LOG_WARNING(kCluster, "A malformed run from the coordinator node");
     connection.Close();
     return std::unexpected(RunEnd::kFailed);
   }
   return *std::move(run);
 }
 
-// Waits for the coordinator on `connection` to accept the render node.
-// Gives how the run ends when the coordinator does not accept it.
+// Waits for the coordinator node on `connection` to accept the render node.
+// Gives how the run ends when the coordinator node does not accept it.
 std::optional<RunEnd> AwaitAcceptance(cluster::Connection& connection) {
   const Message answer = Await(connection);
   if (answer.status != ReceiveStatus::kMessage) {
-    UMBRA_LOG_WARNING(kCluster, "Lost the coordinator before it accepted");
-    return RunEnd::kCoordinatorLost;
+    UMBRA_LOG_WARNING(kCluster, "Lost the coordinator node before it accepted");
+    return RunEnd::kCoordinatorNodeLost;
   }
   if (answer.kind == MessageKind::kRefused) {
     const auto refusal = ReadRefusal(answer.payload);
-    UMBRA_LOG_WARNING(kCluster, "The coordinator refused this render node: {}",
+    UMBRA_LOG_WARNING(kCluster,
+                      "The coordinator node refused this render node: {}",
                       refusal.has_value() ? refusal->reason : "no reason");
     return RunEnd::kRefused;
   }
@@ -200,7 +203,7 @@ std::optional<RunEnd> AwaitAcceptance(cluster::Connection& connection) {
   return std::nullopt;
 }
 
-// Leaves the run of the coordinator on `connection` before joining it, for
+// Leaves the run of the coordinator node on `connection` before joining it, for
 // `reason`. Warns of the reason, says it (kLeave), and closes the
 // connection.
 RunEnd LeaveBeforeJoining(cluster::Connection& connection,
@@ -216,10 +219,10 @@ RunEnd LeaveBeforeJoining(cluster::Connection& connection,
   return RunEnd::kFailed;
 }
 
-// Joins the run `run` of the coordinator of `link`, as `node`, and waits to
-// be accepted. The link's control connection is open. The node's stage has
-// the identity `identity`, and took `load_time` to open. Gives how the run
-// ends when the render node is not accepted.
+// Joins the run `run` of the coordinator node of `link`, as `node`, and waits
+// to be accepted. The link's control connection is open. The node's stage has
+// the identity `identity`, and took `load_time` to open. Gives how the run ends
+// when the render node is not accepted.
 std::optional<RunEnd> Join(cluster::Link& link, const RenderNode& node,
                            const RunMessage& run,
                            render::StageIdentity identity,
@@ -232,7 +235,7 @@ std::optional<RunEnd> Join(cluster::Link& link, const RenderNode& node,
       .load_time = load_time,
   };
   if (!Send(connection, join).has_value()) {
-    return RunEnd::kCoordinatorLost;
+    return RunEnd::kCoordinatorNodeLost;
   }
   if (const auto refused = AwaitAcceptance(connection)) {
     return refused;
@@ -249,7 +252,7 @@ RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
                 const StageOpener& open, const Clock& clock,
                 std::stop_token leave, const Clock& silence) {
   if (link.control == nullptr) {
-    return RunEnd::kCoordinatorLost;
+    return RunEnd::kCoordinatorNodeLost;
   }
   cluster::Connection& connection = *link.control;
   const auto run = AwaitRun(connection);

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator converts the products of the render settings. The
-// coordinator reads the settings with UsdRender, without Hydra. It describes
-// the products to the render module, and places their files. The render
-// module converts them by the rules the render delegate uses too
+// How the coordinator node converts the products of the render settings. The
+// coordinator node reads the settings with UsdRender, without Hydra. It
+// describes the products to the render module, and places their files. The
+// render module converts them by the rules the render delegate uses too
 // (include/umbra/render/settings_products.h).
 //
-// 1. The coordinator copies each value ext::usd reads into the render
+// 1. The coordinator node copies each value ext::usd reads into the render
 //    description:
 //    a. the framing's motion blur and depth of field, as the devices' enums;
 //    b. umbra:samplesPerPixel, unchecked, with whether it is an int.

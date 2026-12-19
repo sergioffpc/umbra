@@ -58,16 +58,16 @@
 //                    its render took a second or more: some devices had
 //                    nothing to render
 //   film-interval    keeping a render node's films within the
-//                    coordinator's budget for them needed a film interval
+//                    coordinator node's budget for them needed a film interval
 //                    beyond the longest, at which it was held: its films
-//                    took more of the coordinator's time than the budget
+//                    took more of the coordinator node's time than the budget
 //
-// On a distributed render the coordinator evaluates every rule
-// (include/umbra/coordinator/coordinator.h):
+// On a distributed render the coordinator node evaluates every rule
+// (include/umbra/coordinator/coordinator_node.h):
 // - memory-limit, memory-stall, cpu-limit, cpu-pressure, load-io and
-//   write-io once for the coordinator, and once per render node, on that
+//   write-io once for the coordinator node, and once per render node, on that
 //   render node's own figures and system;
-// - checkpoint-io once for the coordinator, which writes the checkpoints;
+// - checkpoint-io once for the coordinator node, which writes the checkpoints;
 // - device-throttled once per device of a render node, on the slowdowns
 //   its heartbeats said;
 // - network-buffer, retransmissions and film-interval once per render
@@ -155,7 +155,7 @@ struct HintContext {
   // products.
   std::vector<core::FileSystem> product_file_systems;
   // The checkpoints written over the frame, in the order they were written.
-  // Only the coordinator writes them.
+  // Only the coordinator node writes them.
   std::vector<CheckpointWriteStatistics> checkpoints;
   // The file system of the checkpoint's file (core::FileSystemOf).
   core::FileSystem checkpoint_file_system;
@@ -181,10 +181,10 @@ struct NodeLink {
   // of theirs was still being sent, summed over the devices. A film still
   // on its way holds up the next one, and the product's end with it.
   PhaseTime film_wait{};
-  // The bytes the coordinator received from the render node over the
+  // The bytes the coordinator node received from the render node over the
   // frame, mostly its films.
   std::uint64_t received_bytes = 0;
-  // The TCP segments the coordinator sent the render node over the frame,
+  // The TCP segments the coordinator node sent the render node over the frame,
   // those sent again included. Then the segments among them that were sent
   // again. Both are 0 over a transport in memory.
   std::uint64_t segments_sent = 0;
@@ -195,7 +195,7 @@ struct NodeLink {
   // The largest size the connection's buffers may grow to, in bytes. It is
   // the smaller of two kernel limits, as far as either is known:
   // - the render node's kernel limits the send buffer;
-  // - the coordinator's kernel limits the receive buffer.
+  // - the coordinator node's kernel limits the receive buffer.
   // None over a transport in memory, or when neither kernel's limits can be
   // read.
   std::optional<std::uint64_t> buffer_ceiling;
@@ -253,14 +253,14 @@ struct PassSpread {
 // least as many passes as devices, or rendered in less than a second.
 [[nodiscard]] std::optional<Hint> TooFewPassesHint(const PassSpread& spread);
 
-// A render node's partial films against the coordinator's budget for them,
+// A render node's partial films against the coordinator node's budget for them,
 // as the film-interval rule reads them. See
 // include/umbra/coordinator/film_interval.h.
 struct FilmBudget {
   // The render node, by its host's name.
   std::string render_node;
   // The mean time of the render node's films over the frame, from the
-  // coordinator's grant until the whole film is folded. Then the part of
+  // coordinator node's grant until the whole film is folded. Then the part of
   // that time spent folding. The rest is receiving the film, over the
   // network or the loopback.
   PhaseTime film{};
@@ -271,7 +271,7 @@ struct FilmBudget {
   std::uint64_t render_nodes = 0;
   // The longest film interval there is, at which the render node was held.
   PhaseTime longest{};
-  // The share of the coordinator's time that the films may take, from 0
+  // The share of the coordinator node's time that the films may take, from 0
   // to 1.
   double budget = 0.0;
   // The frames of the run. More than one turns the remedy to a render farm.

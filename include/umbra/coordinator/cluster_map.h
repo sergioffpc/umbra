@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The cluster map: what each render node, and each device inside it, did
-// over the whole run. The coordinator logs it at info when the run ends,
+// over the whole run. The coordinator node logs it at info when the run ends,
 // after the last frame's summary line. The map comes from the frames'
 // reports alone (include/umbra/coordinator/frame_report.h). So it says
 // nothing that the summaries and `stats.<frame>.json` do not.
@@ -33,7 +33,7 @@
 // render, waits included.
 //
 // A render node's passes are those folded from its films, summed over every
-// frame. The coordinator measures them, and their sum is the render's. The
+// frame. The coordinator node measures them, and their sum is the render's. The
 // render node's devices split those passes as their figures do. A device's
 // figures give the passes it rendered, over every frame the render node
 // sent figures of.
@@ -104,9 +104,9 @@ struct DeviceRow {
 
 // One render node over the run.
 struct RenderNodeRow {
-  // The render node's number in the run, as the coordinator names it.
+  // The render node's number in the run, as the coordinator node names it.
   std::uint32_t number = 0;
-  // The render node's host, as the coordinator names it.
+  // The render node's host, as the coordinator node names it.
   std::string host;
   // The passes folded from the render node's films, over every frame.
   std::uint64_t passes = 0;
@@ -166,9 +166,9 @@ struct ClusterMap {
 // See the file description.
 [[nodiscard]] ClusterMap ClusterMapOf(std::span<const FrameReport> frames);
 
-// The lines of `map` as the coordinator logs them, each ending in a newline.
-// A heading comes first. Then each render node's heading follows, with its
-// figures and its devices' rows indented under it.
+// The lines of `map` as the coordinator node logs them, each ending in a
+// newline. A heading comes first. Then each render node's heading follows, with
+// its figures and its devices' rows indented under it.
 [[nodiscard]] std::string ClusterMapText(const ClusterMap& map);
 
 }  // namespace umbra::coordinator

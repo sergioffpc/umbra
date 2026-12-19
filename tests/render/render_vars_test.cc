@@ -16,7 +16,7 @@
 // ImageOf must hand a device the product's framing unchanged. A RenderVar
 // prim's sourceType, sourceName and dataType must give the same var to
 // every reader. The render delegate reads them through Hydra, and the
-// coordinator without it.
+// coordinator node without it.
 
 #include "umbra/render/render_vars.h"
 

@@ -148,7 +148,7 @@ class LayerList {
  private:
   // Lists the clips and manifest of each clip set of `clips`. The sets come
   // in the order of their names, which a VtDictionary keeps. So the
-  // coordinator and the render node list them alike.
+  // coordinator node and the render node list them alike.
   void AddClipsOf(const pxr::UsdClipsAPI& clips) {
     pxr::VtDictionary sets;
     if (!clips.GetClips(&sets)) {

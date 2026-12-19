@@ -64,7 +64,7 @@ the work.
 
 - The run directory decides what a run does
   ([#563](https://github.com/sergioffpc/umbra/issues/563)).
-- The coordinator chooses the film interval
+- The coordinator node chooses the film interval
   ([#565](https://github.com/sergioffpc/umbra/issues/565)).
 - `umbra join` names a render node ([#569](https://github.com/sergioffpc/umbra/issues/569)).
 - A movie is never overwritten ([#567](https://github.com/sergioffpc/umbra/issues/567)).

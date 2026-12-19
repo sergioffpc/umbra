@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tells the coordinator's tests whether OpenUSD's layer registry holds a
+// Tells the coordinator node's tests whether OpenUSD's layer registry holds a
 // layer. The tests cannot include OpenUSD's headers. They are built without
 // RTTI, as every module but the bridge is
 // (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).

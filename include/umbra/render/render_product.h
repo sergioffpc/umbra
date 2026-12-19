@@ -7,7 +7,7 @@
 //
 // Two places convert products from the stage's UsdRender prims:
 // - The render delegate reads the prims through Hydra.
-// - The coordinator of a distributed render holds no scene. It reads the
+// - The coordinator node of a distributed render holds no scene. It reads the
 //   same prims without Hydra.
 //
 // Both write the products as include/umbra/render/product_file.h says.

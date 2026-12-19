@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests that the coordinator and the render delegate agree on the render
-// products. The coordinator converts the products from the render settings
+// Tests that the coordinator node and the render delegate agree on the render
+// products. The coordinator node converts the products from the render settings
 // read without Hydra (include/umbra/coordinator/products.h, through
 // include/umbra/ext/usd/render_settings.h). The render delegate commits its
-// products through Hydra (Session::synced). The coordinator sizes its films
-// and names its products from its own. Its render nodes render the render
-// delegate's. So the two must agree plane for plane. The test compares them
-// at several time codes of a stage whose products animate their framing.
+// products through Hydra (Session::synced). The coordinator node sizes its
+// films and names its products from its own. Its render nodes render the render
+// delegate's. So the two must agree plane for plane. The test compares them at
+// several time codes of a stage whose products animate their framing.
 //
 // Both convert through one function of `render`
 // (include/umbra/render/settings_products.h), each from its own reader. The
 // test compares each product field by field: its file, its framing, its
 // data window, its samples per pixel and its vars. It computes none of the
-// rules again. The coordinator's file is the render node's, resolved
-// against the directory the coordinator writes into.
+// rules again. The coordinator node's file is the render node's, resolved
+// against the directory the coordinator node writes into.
 
 #include <gtest/gtest.h>
 #include <pxr/usd/usd/stage.h>
@@ -156,7 +156,7 @@ def Scope "Render"
 )usda";
 
 // Expects `committed`, a product the render delegate committed, to equal
-// `converted`, as the coordinator converted it into `directory`.
+// `converted`, as the coordinator node converted it into `directory`.
 void ExpectSame(const RenderProduct& committed, const RenderProduct& converted,
                 const std::filesystem::path& directory) {
   EXPECT_EQ(committed.path, converted.path);
@@ -184,7 +184,7 @@ void ExpectSame(const RenderProduct& committed, const RenderProduct& converted,
 }
 
 // Renders `usda` at each of its time codes. Expects the products the render
-// delegate commits at each to be those the coordinator converts.
+// delegate commits at each to be those the coordinator node converts.
 void ExpectConvertedAlike(std::string_view usda) {
   auto render = StageRender::Open(usda);
   ASSERT_TRUE(render.has_value()) << render.error().message();
@@ -214,14 +214,14 @@ void ExpectConvertedAlike(std::string_view usda) {
   }
 }
 
-// The coordinator converts the products the render delegate commits, as
+// The coordinator node converts the products the render delegate commits, as
 // they animate. The case: a stage with two products, at each of its time
 // codes.
 TEST(RenderSettingsReaderTest, ConvertsWhatTheDelegateCommitsAtEachTimeCode) {
   ExpectConvertedAlike(kStage);
 }
 
-// The coordinator converts the implicit product as the render delegate
+// The coordinator node converts the implicit product as the render delegate
 // does. The case: settings that name no product.
 TEST(RenderSettingsReaderTest, ConvertsTheImplicitProductAsTheDelegateDoes) {
   ExpectConvertedAlike(kImplicitStage);

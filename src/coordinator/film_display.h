@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator shows a product frame on the display
+// How the coordinator node shows a product frame on the display
 // (include/umbra/render/display.h). It shows its own product film, never a
 // render node's film.
 //
 // The product film holds two buffers that swap at the end of each fold
 // (include/umbra/coordinator/product_film.h). So the display cannot view it
-// directly. Instead, between two folds, the coordinator copies the current
+// directly. Instead, between two folds, the coordinator node copies the current
 // buffer into pixels the display owns:
 //
 // - one buffer per render var of the product;
 // - light converted to ACEScg on the way (include/umbra/render/film_color.h).
 //
-// The display shows those pixels until the next copy. The coordinator copies
-// once per folded film. That is at most one copy every film interval T per
-// render node. Each copy is small next to the fold itself.
+// The display shows those pixels until the next copy. The coordinator node
+// copies once per folded film. That is at most one copy every film interval T
+// per render node. Each copy is small next to the fold itself.
 //
 // The denoised color has no plane in the film. So it shows nothing on the
-// coordinator's display. The product frame has left the display by the time
-// the frame is denoised.
+// coordinator node's display. The product frame has left the display by the
+// time the frame is denoised.
 
 #pragma once
 

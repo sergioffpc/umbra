@@ -36,9 +36,10 @@ which argues why umbra meets them. Other documents cover the rest:
 - **It authenticates the machines of a cluster that has a token.** The
   cluster token comes from `UMBRA_CLUSTER_TOKEN`, or from a file only its
   owner may access (`--cluster-token-file`). With a token:
-  - a coordinator admits only the render nodes that prove they hold it;
-  - a render node renders only for a coordinator that proves it holds it
-    too.
+  - a coordinator node admits only the render nodes that prove they hold
+    it;
+  - a render node renders only for a coordinator node that proves it holds
+    it too.
 
   Each end proves the token by challenge and response, with HMAC-SHA-256
   over nonces drawn for each connection. The token never crosses the
@@ -56,19 +57,19 @@ which argues why umbra meets them. Other documents cover the rest:
 
 - **A cluster without a token is not authenticated, and no cluster is
   encrypted.**
-  - Without a token, any machine on the network can join a coordinator as
-    a render node. It then learns the path of the coordinator's scene and
-    its settings.
-  - Without a token, any machine can also answer as a coordinator. A render
-    node then opens and renders a scene of that machine's naming. Both
-    commands warn of this at startup.
+  - Without a token, any machine on the network can join a coordinator node
+    as a render node. It then learns the path of the coordinator node's
+    scene and its settings.
+  - Without a token, any machine can also answer as a coordinator node. A
+    render node then opens and renders a scene of that machine's naming.
+    Both commands warn of this at startup.
   - With a token, the token authenticates the two ends when their
     connection opens. The messages after the handshake are neither
     encrypted nor authenticated one by one. Anyone who reads the network
     sees the scene's path and the images. A peer that can change the
     traffic in flight can relay a handshake and alter what follows it.
-  - The coordinator trusts the films a render node returns.
-  - mDNS is never authenticated. Any machine can see a coordinator, or
+  - The coordinator node trusts the films a render node returns.
+  - mDNS is never authenticated. Any machine can see a coordinator node, or
     announce a cluster's name first.
 
   Run a cluster on a private network, or inside a VPN on any network its
@@ -77,9 +78,9 @@ which argues why umbra meets them. Other documents cover the rest:
   [ADR 0024](adr/0024-workers-find-their-coordinator-by-mdns.md),
   [ADR 0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md),
   [ADR 0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)).
-  A coordinator also refuses a peer of another build of umbra. That check
-  is of compatibility, not of identity
-  ([ADR 0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)).
+  A coordinator node also refuses a peer of another build of umbra. That
+  check is of compatibility, not of identity ([ADR
+  0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)).
 - **The images streamed to tev are not encrypted**, over tev's TCP
   protocol.
 - **A scene is not a security boundary.** Third-party libraries read a USD
@@ -107,7 +108,7 @@ which argues why umbra meets them. Other documents cover the rest:
 | Adversary | What it can do |
 | --- | --- |
 | The author of a scene | Craft a USD stage, its layers, textures and shaders, to exploit a parser or to exhaust memory and time. |
-| A host on the local network | Send bytes to a coordinator or a render node, answer mDNS queries, or join a cluster that has no token. |
+| A host on the local network | Send bytes to a coordinator node or a render node, answer mDNS queries, or join a cluster that has no token. |
 | A compromised dependency or build tool | Put code into umbra through a submodule, a GitHub Action or a base image. |
 | A malicious contribution | Hide a weakness in a pull request. |
 

@@ -55,7 +55,7 @@
 //    from its products. Then it ends the frame, which destroys it. The
 //    session keeps the frame's render settings and statistics, as those of
 //    the frame finished last. The render node, not the session, sums up its
-//    own figures. The coordinator sums up the render's.
+//    own figures. The coordinator node sums up the render's.
 
 #include "umbra/delegate/session.h"
 

@@ -5,7 +5,7 @@
 // (apps/umbra/stats_view.h). The tests check that:
 // - a frame shows its time by phase, its products, its render nodes and
 //   their devices, one figure or one subject a line;
-// - a lost render node shows the coordinator's measures of it alone;
+// - a lost render node shows the coordinator node's measures of it alone;
 // - --node keeps one render node, and names those there are when it is
 //   missing;
 // - a run of several frames shows its totals and a line per frame;
@@ -17,7 +17,7 @@
 // - a hint fired by several frames shows once;
 // - the joined JSON holds the reports and their totals.
 //
-// The reports are written here as the coordinator writes them, from the
+// The reports are written here as the coordinator node writes them, from the
 // stats file of a render of examples/cornell_box.usda.
 
 #include "stats_view.h"
@@ -95,14 +95,14 @@ std::string Report(std::string_view frame, double seconds,
       frame, seconds, nodes, members);
 }
 
-// A render node lost during the frame, as the coordinator reports it.
+// A render node lost during the frame, as the coordinator node reports it.
 constexpr std::string_view kLostNode =
     R"(,{"number":2,"host":"render-02","passes":128,"films":4,)"
     R"("received_bytes":1048576,"rate":4.3,"passes_returned":6,)"
     R"("film_interval_seconds":null,"film_seconds":null,)"
     R"("lost":true,"reason":"its connection closed"})";
 
-// A hint, as the coordinator reports it.
+// A hint, as the coordinator node reports it.
 constexpr std::string_view kHint =
     R"(,"hints":[{"rule":"cpu-limit","figures":{},)"
     R"("finding":"the CPU limit held umbra back",)"
@@ -139,7 +139,7 @@ TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
            "  render: 8.50 s (91%)",
            "  denoise: 750 ms (8%)",
            "  write: 88 ms (1%)",
-           "  peak RSS: 542.0 MiB, coordinator",
+           "  peak RSS: 542.0 MiB, coordinator node",
            "Product renders/cornell_box.exr",
            "  pixels: 262,144",
            "  samples per pixel: 256",
@@ -273,7 +273,7 @@ TEST(StatsViewTest, TheFilmsLineHasNoRateOverNoTime) {
       << *text;
 }
 
-TEST(StatsViewTest, ALostRenderNodeShowsTheCoordinatorsMeasuresAlone) {
+TEST(StatsViewTest, ALostRenderNodeShowsTheCoordinatorNodesMeasuresAlone) {
   const auto text =
       FrameText(Parsed(Report("1001", 9.34, kLostNode)), std::nullopt);
   ASSERT_TRUE(text.has_value()) << text.error().message();
@@ -324,7 +324,7 @@ TEST(StatsViewTest, ARunShowsItsTotalsAndALinePerFrame) {
             "  denoise: 1.50 s (7%), 750 ms a frame\n"
             "  write: 176 ms (1%), 88 ms a frame\n"
             "  slowest frame: 2, 12.00 s\n"
-            "  peak RSS: 542.0 MiB, coordinator, frame 1\n"
+            "  peak RSS: 542.0 MiB, coordinator node, frame 1\n"
             "  load IO: blocked 0 ms, 0 B read, 0 B written\n"
             "  write IO: 0 B read, 3.6 MiB written\n"
             "  films: 216.0 MiB received, 13.3 MB/s\n"

@@ -9,9 +9,9 @@
 // - A local render feeds it from its render buffers. The render merges the
 //   device films into them every few hundred milliseconds
 //   (src/delegate/render_pass.cc).
-// - The coordinator of a distributed render feeds it from the product film.
-//   The coordinator reads the product film between two folds
-//   (include/umbra/coordinator/coordinator.h).
+// - The coordinator node of a distributed render feeds it from the product
+//   film. The coordinator node reads the product film between two folds
+//   (include/umbra/coordinator/coordinator_node.h).
 //
 // Either way, the display shows the whole data window. Its noise clears as
 // the sample passes go.

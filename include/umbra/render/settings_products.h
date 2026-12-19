@@ -5,12 +5,12 @@
 // render writes, in one place. Two readers describe the prim:
 //
 // - the render delegate reads it through Hydra;
-// - the coordinator of a distributed render reads it through UsdRender,
+// - the coordinator node of a distributed render reads it through UsdRender,
 //   without Hydra (include/umbra/ext/usd/render_settings.h).
 //
 // Each reader only describes what it read as a SettingsDescription. So a
-// render node's partial film of a product and the coordinator's product film
-// agree plane for plane (docs/adr/0035-only-the-render-node-renders.md).
+// render node's partial film of a product and the coordinator node's product
+// film agree plane for plane (docs/adr/0035-only-the-render-node-renders.md).
 //
 // A RenderSettings prim names its camera and its products. Each product has
 // its file, camera, framing and render vars. A product inherits the framing
@@ -27,7 +27,7 @@
 // Some values only the camera model gives: a product's camera id,
 // worldToCamera, worldToNDC, and its file's pixel aspect ratio under its
 // conform policy. The render delegate evaluates the cameras and sets them.
-// The coordinator writes a product's file, and decides where it goes.
+// The coordinator node writes a product's file, and decides where it goes.
 
 #pragma once
 

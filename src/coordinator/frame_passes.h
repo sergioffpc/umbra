@@ -4,16 +4,16 @@
 // The sample passes of one frame of a run. This file follows each pass from
 // the block that hands it out to the partial film that folds it. The
 // frame's rounds, which act on the messages, are in frame_run.h. What the
-// coordinator measures of each render node is in frame_measures.h.
+// coordinator node measures of each render node is in frame_measures.h.
 //
-// A block is a range of passes that the coordinator hands one render node
-// at once (include/umbra/coordinator/coordinator.h). The coordinator
+// A block is a range of passes that the coordinator node hands one render node
+// at once (include/umbra/coordinator/coordinator_node.h). The coordinator node
 // answers a block request from the oldest product that has passes to hand
 // out. Returned passes go first. The render node's rate on the product and
 // its film interval T size the block
 // (include/umbra/coordinator/film_interval.h).
 //
-// The coordinator grants one partial film per product at a time
+// The coordinator node grants one partial film per product at a time
 // (include/umbra/coordinator/product_film.h). It grants none until the
 // write of the frame before has freed the product film (frame_write.h). A
 // granted film folds chunk by chunk as it arrives. A render node that is
@@ -51,11 +51,11 @@ namespace umbra::coordinator {
 
 // What was wrong with a message of an accepted render node, as the reason
 // its loss gives. A fault loses that render node, not the run. See Losses
-// and leaving in include/umbra/coordinator/coordinator.h.
+// and leaving in include/umbra/coordinator/coordinator_node.h.
 using Fault = std::string;
 
-// The passes of one frame of the run, as the coordinator hands them out and
-// folds them.
+// The passes of one frame of the run, as the coordinator node hands them out
+// and folds them.
 class FramePasses {
  public:
   // The passes of frame `frame`, whose product frames are `product_frames`:
@@ -66,7 +66,7 @@ class FramePasses {
   // - `pace` sizes the blocks;
   // - `control`, if any, stops the hand-out when the run is asked to stop;
   // - `display`, if any, shows the films;
-  // - `measures` receives what the coordinator measures of the frame.
+  // - `measures` receives what the coordinator node measures of the frame.
   // Every argument outlives the object.
   // NOLINTNEXTLINE(readability-function-size): the frame's inputs.
   FramePasses(
@@ -97,7 +97,7 @@ class FramePasses {
   [[nodiscard]] std::expected<void, core::Error> StartFree();
 
   // Returns every pass that `member`, now gone, held of each product frame.
-  // The coordinator also:
+  // The coordinator node also:
   // - drops the film `member` was sending, if any, and grants the next
   //   film that waits;
   // - takes the passes `member` had not sent off the progress;
@@ -117,7 +117,7 @@ class FramePasses {
 
   // Handles a film ready of `member`: a partial film of a product frame is
   // due.
-  // - When the product film is started, the coordinator grants the film at
+  // - When the product film is started, the coordinator node grants the film at
   //   once, or after the films before it have folded.
   // - When the write of the frame before still holds the product film, the
   //   film waits for it.
@@ -174,7 +174,7 @@ class FramePasses {
   void AnswerWaiting();
 
   // Answers a block request of `member`:
-  // 1. The coordinator tells `member` of each product that ended without
+  // 1. The coordinator node tells `member` of each product that ended without
   //    `member` hearing of it (TellEnded).
   // 2. It hands `member` a block of the oldest product with passes to hand
   //    out. Returned passes go first, as many as BlockSize gives.
@@ -222,10 +222,10 @@ class FramePasses {
             device::PassBatch passes);
 
   // Ends `product_frame`'s product frame, every pass of which is folded, so no
-  // pass can come back. The coordinator sends every render node an empty block
-  // of the product, which ends that product alone. Then it serves the requests
-  // that waited. A render node that has not committed the frame yet may
-  // drop that block, since its feeds have not begun. Serve tells it again
+  // pass can come back. The coordinator node sends every render node an empty
+  // block of the product, which ends that product alone. Then it serves the
+  // requests that waited. A render node that has not committed the frame yet
+  // may drop that block, since its feeds have not begun. Serve tells it again
   // when it asks.
   void End(ProductFrameState& product_frame);
 
@@ -251,7 +251,8 @@ class FramePasses {
   // `into`. The product film held `before` passes before this film. In
   // order:
   // 1. The ledger takes the film's passes from `member`: they are folded.
-  // 2. The coordinator measures the render node's rate and the film's cost.
+  // 2. The coordinator node measures the render node's rate and the film's
+  //    cost.
   // 3. It counts the film into the progress and the display.
   // 4. It grants the next film of the product, if one waits.
   // 5. It ends the product frame once every pass of it is folded.

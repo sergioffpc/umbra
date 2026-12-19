@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests how a coordinator chooses each render node's film interval T
+// Tests how a coordinator node chooses each render node's film interval T
 // (include/umbra/coordinator/film_interval.h). T is the shortest interval
 // that keeps the partial films of N render nodes within a share f of the
-// coordinator's time. Each partial film costs the coordinator C seconds:
+// coordinator node's time. Each partial film costs the coordinator node C
+// seconds:
 //
 //   T = N·C/f, from 1 s to 60 s
 //
 // For example, 4 render nodes of 0.3 s each within f = 0.1 give T = 12 s.
 //
 // The first test checks the rule alone, on figures given by hand. The later
-// tests check the coordinator's choice. The test plays render nodes by hand
-// over an InMemoryNetwork, with a clock that the test steps
+// tests check the coordinator node's choice. The test plays render nodes by
+// hand over an InMemoryNetwork, with a clock that the test steps
 // (tests/coordinator/fake_render_node.h).
 //
-// A partial film's cost is the time on the coordinator's clock from its
+// A partial film's cost is the time on the coordinator node's clock from its
 // grant to its fold. So the test moves the clock between the grant and the
 // partial film it sends. The test reads T in the next block, which carries
 // it. The tests show three properties:
@@ -36,7 +37,7 @@
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/cluster/message.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/render/hints.h"
@@ -47,7 +48,7 @@ namespace {
 using std::chrono::duration;
 using std::chrono::milliseconds;
 using ::umbra::cluster::MessageKind;
-using ::umbra::coordinator::scripted::CoordinatorRun;
+using ::umbra::coordinator::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::scripted::FakeRenderNode;
 using ::umbra::delegate::StageRender;
 
@@ -101,10 +102,10 @@ TEST_F(FilmIntervalTest, TheCostSumsTheSmoothedCostOfEachProduct) {
 }
 
 // A render node's T starts at 1 s and settles after its first partial film.
-// The render node is one of 4, and each partial film costs the coordinator
+// The render node is one of 4, and each partial film costs the coordinator node
 // 0.3 s from grant to fold. T settles at 12 s.
 TEST_F(FilmIntervalTest, FilmsOfAFewTenthsAmongFourRenderNodesSettleAtTwelve) {
-  CoordinatorRun run(1000, 1);
+  CoordinatorNodeRun run(1000, 1);
   FakeRenderNode first(run, 1, 0, "render-01");
   FakeRenderNode second(run, 1, 0, "render-02");
   FakeRenderNode third(run, 1, 0, "render-03");
@@ -127,7 +128,7 @@ TEST_F(FilmIntervalTest, FilmsOfAFewTenthsAmongFourRenderNodesSettleAtTwelve) {
 // T never falls below 1 s. Partial films of a few milliseconds want a T
 // of a fraction of a second, so the render node stays at 1 s.
 TEST_F(FilmIntervalTest, FilmsOfAFewMillisecondsStayAtOneSecond) {
-  CoordinatorRun run(1000, 1);
+  CoordinatorNodeRun run(1000, 1);
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
@@ -143,14 +144,14 @@ TEST_F(FilmIntervalTest, FilmsOfAFewMillisecondsStayAtOneSecond) {
 
 // T never rises above 60 s, and a held T ends the run with a hint. One
 // render node's partial films cost 7 s, so it needs T = 70 s. The
-// coordinator holds T at 60 s, and the frame's figures report it.
+// coordinator node holds T at 60 s, and the frame's figures report it.
 //
 // The run ends with the film-interval hint. The hint's finding is about
 // receiving the partial films. The clock moves while the partial film is
 // on its way, and does not move while it folds. The run has one frame, so
 // the remedy is fewer render nodes.
 TEST_F(FilmIntervalTest, FilmsBeyondTheBudgetAreHeldAtSixtyWithAHint) {
-  CoordinatorRun run(4, 1);
+  CoordinatorNodeRun run(4, 1);
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
@@ -190,10 +191,10 @@ TEST_F(FilmIntervalTest, FilmsBeyondTheBudgetAreHeldAtSixtyWithAHint) {
 
 // A last partial film beyond the budget still ends the run with the hint.
 // The render node's one partial film holds every pass of the frame, and
-// costs 7 s. The coordinator holds T at 60 s, though no block follows to
+// costs 7 s. The coordinator node holds T at 60 s, though no block follows to
 // carry it. The frame's figures still report the held T.
 TEST_F(FilmIntervalTest, ALastFilmBeyondTheBudgetStillEndsWithTheHint) {
-  CoordinatorRun run(2, 1);
+  CoordinatorNodeRun run(2, 1);
   FakeRenderNode node(run, 2);
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
@@ -219,12 +220,12 @@ TEST_F(FilmIntervalTest, ALastFilmBeyondTheBudgetStillEndsWithTheHint) {
       report.hints.end());
 }
 
-// The coordinator chooses T again as render nodes join and leave. A render
+// The coordinator node chooses T again as render nodes join and leave. A render
 // node alone, with 0.3 s partial films, takes T = 3 s. When a second render
 // node joins, N doubles, and so does T. When the second one leaves, T is
 // 3 s again.
 TEST_F(FilmIntervalTest, TIsChosenAgainAsRenderNodesJoinAndLeave) {
-  CoordinatorRun run(1000, 1);
+  CoordinatorNodeRun run(1000, 1);
   FakeRenderNode first(run, 1, 0, "render-01");
   ASSERT_TRUE(first.Join().has_value());
   ASSERT_EQ(first.AwaitFrame(), 0U);
@@ -241,7 +242,7 @@ TEST_F(FilmIntervalTest, TIsChosenAgainAsRenderNodesJoinAndLeave) {
   EXPECT_NEAR(first.AskProduct(0).film_interval.count(), 6.0, kNear);
 
   second.Leave("asked to stop");
-  // The coordinator closes the connection of a render node that left.
+  // The coordinator node closes the connection of a render node that left.
   EXPECT_EQ(second.Next().kind, MessageKind::kNone);
   EXPECT_NEAR(first.AskProduct(0).film_interval.count(), 3.0, kNear);
 }

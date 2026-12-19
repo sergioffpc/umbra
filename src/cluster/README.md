@@ -1,9 +1,9 @@
 # cluster
 
-The cluster module is the transport between a coordinator and its render
-nodes. It holds three things:
+The cluster module is the transport between a coordinator node and its
+render nodes. It holds three things:
 
-- the one connection that a render node opens to its coordinator;
+- the one connection that a render node opens to its coordinator node;
 - the framing of every message on that connection;
 - the handshake that opens the connection.
 
@@ -50,11 +50,11 @@ In `include/umbra/cluster/`:
   - how far this machine lets a connection's buffers grow.
 - `transport.h`: the handshake, and the `Build` of umbra that each greeting
   carries. It also declares a render node's `Link` of one connection, and
-  the interface of the coordinator's end, `Listener`.
+  the interface of the coordinator node's end, `Listener`.
 - `token.h`: the cluster token. It says how the token's text is checked and
   its bytes wiped. It owns the challenge and response with which both ends
   prove that they hold the token.
-- `tcp_transport.h`: the transport over TCP on IPv4. The coordinator's end is
+- `tcp_transport.h`: the transport over TCP on IPv4. The coordinator node's end is
   `TcpListener`, and the render node's end is `TcpDialer`. Their connections
   set `TCP_NODELAY` and keepalive. Their socket buffers are sized for the
   bandwidth times the round trip, for the films.

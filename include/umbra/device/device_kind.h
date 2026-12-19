@@ -7,10 +7,10 @@
 // theory of devices.
 //
 // This header is apart from the Device interface. A render node tells its
-// coordinator the name and the kind of each of its devices, and the
-// coordinator's report names each kind. A coordinator has no devices
+// coordinator node the name and the kind of each of its devices, and the
+// coordinator node's report names each kind. A coordinator node has no devices
 // (docs/adr/0035-only-the-render-node-renders.md). So the protocol and the
-// coordinator include the kinds without the interface.
+// coordinator node include the kinds without the interface.
 
 #pragma once
 

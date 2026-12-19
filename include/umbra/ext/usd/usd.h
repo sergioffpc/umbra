@@ -4,7 +4,7 @@
 // The bridge to OpenUSD. It initializes OpenUSD for the process and routes
 // OpenUSD's diagnostics into umbra's log, as the usd component. It opens
 // stages for the render delegate (include/umbra/ext/usd/stage.h) and for
-// the coordinator (include/umbra/ext/usd/scene.h).
+// the coordinator node (include/umbra/ext/usd/scene.h).
 
 #pragma once
 

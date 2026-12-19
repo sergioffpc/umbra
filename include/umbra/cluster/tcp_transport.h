@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The transport between machines, over TCP on IPv4: a coordinator's
+// The transport between machines, over TCP on IPv4: a coordinator node's
 // TcpListener and a render node's TcpDialer
 // (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). The
 // handshake and the one connection are in
@@ -39,7 +39,7 @@
 // - Otherwise, the connection leaves the buffer to Linux.
 //
 // Linux takes the window scale that a connection offers from those limits,
-// not from the socket's buffer. So the coordinator may size the buffers of
+// not from the socket's buffer. So the coordinator node may size the buffers of
 // a connection it accepted after reading its hello.
 //
 // Keepalive. The connection turns TCP keepalive on, as a backstop under the
@@ -110,7 +110,7 @@ static_assert(std::in_range<int>(kLinkBytesInFlight),
 inline constexpr int kBufferBytes = static_cast<int>(kLinkBytesInFlight);
 static_assert(kBufferBytes == 6'250'000);
 
-// The coordinator's side over TCP. A socket listens on one address of the
+// The coordinator node's side over TCP. A socket listens on one address of the
 // machine, or on every address. It accepts one connection per render node.
 class TcpListener final : public Listener {
   // A value that only Open can make, so that only Open calls the
@@ -126,7 +126,7 @@ class TcpListener final : public Listener {
   //
   // `where` may be one address of the machine other than the loopback's.
   // The listener then listens on the loopback too, at the same port. So a
-  // coordinator always accepts the render nodes of its own machine on the
+  // coordinator node always accepts the render nodes of its own machine on the
   // loopback. A port of 0 lets the system choose one, and port() says
   // which. Fails with kUnavailable when the address is not the machine's,
   // or the port is taken on either address.
@@ -188,12 +188,12 @@ class TcpListener final : public Listener {
 };
 
 // The render node's side over TCP. It holds no connection between
-// connects. So one dialer may connect to a coordinator again after a Link
+// connects. So one dialer may connect to a coordinator node again after a Link
 // closes.
 class TcpDialer final {
  public:
   // A dialer that holds `token`, or none. It waits at most `welcome_wait`
-  // for the coordinator's welcome. It is of `build`, which is ThisBuild
+  // for the coordinator node's welcome. It is of `build`, which is ThisBuild
   // except in a test of the refusal of another build.
   explicit TcpDialer(std::optional<ClusterToken> token = std::nullopt,
                      std::chrono::milliseconds welcome_wait = kHandshakeTimeout,
@@ -202,30 +202,30 @@ class TcpDialer final {
         token_(std::move(token)),
         welcome_wait_(welcome_wait) {}
 
-  // Opens the connection to the coordinator at `coordinator`, with its
-  // greetings, and gives the Link. The connection must connect within
+  // Opens the connection to the coordinator node at `coordinator_node`, with
+  // its greetings, and gives the Link. The connection must connect within
   // kHandshakeTimeout, and be welcomed within the dialer's wait. Fails as
   // follows:
   // - kFailedPrecondition when the render node would be refused on every
-  //   try. Either the coordinator is of another build, and the error names
+  //   try. Either the coordinator node is of another build, and the error names
   //   both builds. Or the two ends' cluster tokens do not prove each other,
   //   and the error says why.
-  // - kPeerGone when the coordinator is gone. Nothing listens at its
+  // - kPeerGone when the coordinator node is gone. Nothing listens at its
   //   endpoint, or it closed or reset the connection before the handshake
   //   was over.
-  // - kUnavailable when the coordinator cannot be reached otherwise, does
+  // - kUnavailable when the coordinator node cannot be reached otherwise, does
   //   not answer in time, or answers with what is not umbra's.
   [[nodiscard]] std::expected<Link, core::Error> Connect(
-      const Endpoint& coordinator);
+      const Endpoint& coordinator_node);
 
  private:
   // The dialer's build, which its hellos carry.
   Build build_ = ThisBuild();
-  // The cluster token that the dialer proves it holds. The coordinator
+  // The cluster token that the dialer proves it holds. The coordinator node
   // must prove that it holds the same token. None for a cluster open to
   // any machine.
   std::optional<ClusterToken> token_;
-  // The longest that the dialer waits for the coordinator's welcome.
+  // The longest that the dialer waits for the coordinator node's welcome.
   std::chrono::milliseconds welcome_wait_ = kHandshakeTimeout;
 };
 

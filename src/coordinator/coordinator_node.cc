@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator prepares a distributed render before its first frame,
-// and then runs it. include/umbra/coordinator/coordinator.h says what the
-// coordinator does. It also says why a fold of the partial films is the
-// image of every pass rendered.
+// How the coordinator node prepares a distributed render before its first
+// frame, and then runs it. include/umbra/coordinator/coordinator_node.h says
+// what the coordinator node does. It also says why a fold of the partial films
+// is the image of every pass rendered.
 //
 // 0. Start accepting render nodes (Members, members.h) before anything
-//    slow. The coordinator greets each render node that connects at once.
+//    slow. The coordinator node greets each render node that connects at once.
 //    The render node then waits for its run. No render node gives up on a
 //    welcome while the stage opens and is read.
 // 1. Open the stage, with every payload loaded as a render node loads it.
@@ -19,23 +19,23 @@
 //       its value clips name, and of the color configuration. The layers
 //       are read as the render delegate of a render node reads them
 //       (ext::usd::UsedLayersOf).
-//    Then close the stage. The coordinator holds no composed scene while its
-//    render nodes hold theirs, the one on its own machine among them.
+//    Then close the stage. The coordinator node holds no composed scene while
+//    its render nodes hold theirs, the one on its own machine among them.
 // 2. Reserve each product's product film (ProductFilm) for its largest
 //    frame, from the products read. A film holds the floats of the planes
 //    of the render vars a device renders. The render delegate lays them out
 //    (render::LayoutOf, device::PlanFilm; ProductFrameState,
 //    product_frame_state.h).
-// 3. Begin the run among the render nodes. The coordinator sends each
+// 3. Begin the run among the render nodes. The coordinator node sends each
 //    render node that connected, or connects later, the run, with the frame
 //    in progress. It accepts the render node's join when its identity is
-//    the coordinator's, and refuses it otherwise. A run without a cluster,
+//    the coordinator node's, and refuses it otherwise. A run without a cluster,
 //    with no render node in it or joining, fails once the render node it
 //    counts on has ended (RunRequest::awaited).
 //
 // Steps 4 to 7 run the render frame after frame: see src/coordinator/run.cc.
 
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -269,9 +269,9 @@ CheckpointsOf(const RunRequest& request, const std::string& settings,
 std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
                                             const RunRequest& request,
                                             const remote::Clock& clock) {
-  // The coordinator greets render nodes from now on, while the stage opens.
-  // Opening may take longer than a render node waits for its welcome. Each
-  // render node then waits for its run.
+  // The coordinator node greets render nodes from now on, while the stage
+  // opens. Opening may take longer than a render node waits for its welcome.
+  // Each render node then waits for its run.
   Members members(listener, clock);
   // ReadStage closes the stage once read, before the run begins.
   auto read = ReadStage(request);

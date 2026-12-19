@@ -8,7 +8,7 @@
 // Its layout is a count plane, then one float32 plane per render var
 // (include/umbra/device/film_layout.h). A render node merges its device
 // films into the render buffers of a partial film
-// (include/umbra/device/host_film.h). The coordinator folds the partial
+// (include/umbra/device/host_film.h). The coordinator node folds the partial
 // films into the product film (include/umbra/coordinator/product_film.h).
 //
 // A merge reads every film once. It reads and writes the buffers once per

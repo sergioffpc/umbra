@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render node's search for its coordinator over the network, declared
+// The render node's search for its coordinator node over the network, declared
 // in include/umbra/discovery/finder.h.
 //
 // How Next searches, until it is asked to stop:
 //
-// 1. It forgets the coordinator if its records expired. It sends the query
+// 1. It forgets the coordinator node if its records expired. It sends the query
 //    if one is due.
-// 2. It returns the coordinator if one is ready.
+// 2. It returns the coordinator node if one is ready.
 // 3. It waits for the browser's next deadline or a datagram. Then it hands
 //    the browser every message heard, and starts again at step 1.
 
@@ -50,7 +50,7 @@ Finder::Finder(std::vector<ext::mdns::Socket> sockets, std::string_view cluster,
       query_(std::move(query)),
       browser_(cluster, std::random_device{}(), Clock::now()) {}
 
-std::expected<std::optional<Coordinator>, core::Error> Finder::Next(
+std::expected<std::optional<CoordinatorNode>, core::Error> Finder::Next(
     const std::function<bool()>& should_stop) {
   while (!should_stop()) {
     Report(browser_.Poll(Clock::now()));
@@ -78,8 +78,8 @@ void Finder::Failed() { browser_.Failed(Clock::now()); }
 
 void Finder::Refused() { browser_.Refused(); }
 
-void Finder::Joined(const Coordinator& coordinator) {
-  browser_.Joined(coordinator);
+void Finder::Joined(const CoordinatorNode& coordinator_node) {
+  browser_.Joined(coordinator_node);
 }
 
 void Finder::Left() { browser_.Left(Clock::now()); }
@@ -105,23 +105,23 @@ void Finder::Report(const std::vector<BrowseEvent>& events) const {
 }
 
 void Finder::Report(const BrowseEvent& event) const {
-  const std::string coordinator = Describe(event.coordinator);
+  const std::string coordinator_node = Describe(event.coordinator_node);
   switch (event.kind) {
     case BrowseEventKind::kFound:
-      UMBRA_LOG_INFO(kCluster, "Found the coordinator of cluster '{}': {}",
-                     cluster_, coordinator);
+      UMBRA_LOG_INFO(kCluster, "Found the coordinator node of cluster '{}': {}",
+                     cluster_, coordinator_node);
       return;
     case BrowseEventKind::kWithdrawn:
       UMBRA_LOG_INFO(kCluster,
-                     "The coordinator of cluster '{}' on {} withdrew its "
+                     "The coordinator node of cluster '{}' on {} withdrew its "
                      "announcement",
-                     cluster_, coordinator);
+                     cluster_, coordinator_node);
       return;
     case BrowseEventKind::kExpired:
       UMBRA_LOG_INFO(kCluster,
-                     "The coordinator of cluster '{}' on {} stopped "
+                     "The coordinator node of cluster '{}' on {} stopped "
                      "answering; its announcement expired",
-                     cluster_, coordinator);
+                     cluster_, coordinator_node);
       return;
   }
 }

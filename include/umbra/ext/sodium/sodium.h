@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // The bridge to libsodium, the cryptography umbra does not write itself. A
-// coordinator and a render node prove to each other that they hold the same
-// cluster token (include/umbra/cluster/token.h). They prove it with three
+// coordinator node and a render node prove to each other that they hold the
+// same cluster token (include/umbra/cluster/token.h). They prove it with three
 // tools from this bridge:
 // - a message authentication code;
 // - the comparison of two codes in constant time;

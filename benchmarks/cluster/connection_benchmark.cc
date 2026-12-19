@@ -92,13 +92,13 @@ constexpr std::size_t kMaxTrips = std::size_t{1} << 20U;
 struct Ends {
   // The end that a case sends from: a render node's connection.
   std::unique_ptr<Connection> own;
-  // The end that drains or echoes: the coordinator's.
+  // The end that drains or echoes: the coordinator node's.
   std::unique_ptr<Connection> peer;
   // Over TCP, the listener and both Links. The Links no longer hold the
   // connection that the case uses.
   std::unique_ptr<TcpListener> listener;
   std::optional<Link> render_node;
-  std::optional<Link> coordinator;
+  std::optional<Link> coordinator_node;
 };
 
 // Opens a connection over `medium`. In memory, the connection is a bare
@@ -109,7 +109,7 @@ std::expected<Ends, Error> Open(Medium medium) {
   if (medium == Medium::kMemory) {
     ConnectionPair pair = MakeConnectionPair();
     ends.own = std::move(pair.render_node);
-    ends.peer = std::move(pair.coordinator);
+    ends.peer = std::move(pair.coordinator_node);
     return ends;
   }
   auto listener = TcpListener::Open({.address = kLoopbackAddress, .port = 0});
@@ -135,9 +135,9 @@ std::expected<Ends, Error> Open(Medium medium) {
         Error(ErrorCode::kUnavailable, "the loopback handshake timed out"));
   }
   ends.render_node = std::move(*render_node);
-  ends.coordinator = std::move(**accepted);
+  ends.coordinator_node = std::move(**accepted);
   ends.own = std::move(ends.render_node->control);
-  ends.peer = std::move(ends.coordinator->control);
+  ends.peer = std::move(ends.coordinator_node->control);
   return ends;
 }
 

@@ -1,32 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render nodes of a run, as the coordinator holds them. A joining render
-// node has been sent the run, and is opening the stage. An accepted render
-// node renders. include/umbra/coordinator/coordinator.h says what joining
-// is, and why the coordinator checks each render node's stage identity.
+// The render nodes of a run, as the coordinator node holds them. A joining
+// render node has been sent the run, and is opening the stage. An accepted
+// render node renders. include/umbra/coordinator/coordinator_node.h says what
+// joining is, and why the coordinator node checks each render node's stage
+// identity.
 //
-// One thread, the coordinator's, receives every render node's messages. The
-// run's state thus needs no lock. The thread goes round the connections in
-// turn, and takes at most one message from each per round. A render node
-// that sends a film's chunks thus keeps no other render node waiting. When
-// no connection has anything, the thread rests a moment. The listener
-// accepts on a thread of its own, since a handshake over TCP may take
-// seconds. A connection the listener opens waits for the next round, which
-// sends it the run.
+// One thread, the coordinator node's, receives every render node's messages.
+// The run's state thus needs no lock. The thread goes round the connections in
+// turn, and takes at most one message from each per round. A render node that
+// sends a film's chunks thus keeps no other render node waiting. When no
+// connection has anything, the thread rests a moment. The listener accepts on a
+// thread of its own, since a handshake over TCP may take seconds. A connection
+// the listener opens waits for the next round, which sends it the run.
 //
 // Liveness (include/umbra/remote/liveness.h). Four threads keep the render
-// nodes and the coordinator alive to each other:
+// nodes and the coordinator node alive to each other:
 //
-// - The coordinator's thread holds an accepted render node lost once it has
-//   heard nothing from it for kSilence. It judges this when the render
+// - The coordinator node's thread holds an accepted render node lost once it
+//   has heard nothing from it for kSilence. It judges this when the render
 //   node's connection has nothing waiting.
 // - A heartbeat thread sends every render node in the run a heartbeat every
-//   kHeartbeatInterval, whatever the coordinator's thread is doing. The
-//   coordinator's thread may spend longer than kSilence joining the last
+//   kHeartbeatInterval, whatever the coordinator node's thread is doing. The
+//   coordinator node's thread may spend longer than kSilence joining the last
 //   frame's write. Without the heartbeat thread, every render node would
-//   then hold the coordinator lost.
-// - The coordinator's thread and the heartbeat thread take turns to send,
+//   then hold the coordinator node lost.
+// - The coordinator node's thread and the heartbeat thread take turns to send,
 //   one whole message at a time. No two sends to a connection interleave,
 //   and at most one send is under way at a time.
 // - A watchdog thread looks at the send under way. It closes the connection
@@ -53,7 +53,7 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
-#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/coordinator_node.h"
 #include "umbra/coordinator/film_interval.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
@@ -79,7 +79,7 @@ struct Member {
   // The number of devices that fit the current frame, once the render node
   // has committed the frame.
   std::optional<std::uint32_t> fit;
-  // What the render node's films cost the coordinator, and the T chosen
+  // What the render node's films cost the coordinator node, and the T chosen
   // for the render node from that cost. The render node's next block
   // carries T (include/umbra/coordinator/film_interval.h).
   FilmCosts film_costs;
@@ -92,7 +92,7 @@ struct Member {
   // send to the render node failed, or made no progress.
   std::string closed UMBRA_GUARDED_BY(closed_mutex);
 
-  // How the coordinator's log lines name the render node: "render node 2
+  // How the coordinator node's log lines name the render node: "render node 2
   // (render-02)". Before it reports its host: "render node 2 (joining)".
   [[nodiscard]] std::string Name() const;
 
@@ -152,7 +152,7 @@ class Members {
   // identity is `identity`. Call Begin once, before the first Next.
   void Begin(remote::RunMessage run, render::StageIdentity identity) {
     UMBRA_ASSERT(begun_ == Begun::kNo,
-                 "the coordinator knows its run once, as it starts it");
+                 "the coordinator node knows its run once, as it starts it");
     run_ = std::move(run);
     identity_ = std::move(identity);
     begun_ = Begun::kYes;
@@ -241,7 +241,7 @@ class Members {
   [[nodiscard]] MemberEvent Joining(std::size_t index,
                                     const cluster::Received& received);
   // Accepts the joining render node at `index`, which sent `join`. Refuses
-  // it when its stage identity is not the coordinator's.
+  // it when its stage identity is not the coordinator node's.
   [[nodiscard]] MemberEvent Join(std::size_t index, remote::NodeJoin join)
       UMBRA_EXCLUDES(in_run_mutex_);
   // Refuses the joining render node at `index`, which joined, for `reason`.
@@ -299,10 +299,10 @@ class Members {
   // The render nodes the heartbeat thread beats for: accepted, and neither
   // removed nor closed since. An accepted Member lives as long as Members.
   // The heartbeat thread may thus send to a Member it copied from here,
-  // after the coordinator's thread removed it. The send then fails on its
+  // after the coordinator node's thread removed it. The send then fails on its
   // closed connection.
   std::vector<Member*> in_run_ UMBRA_GUARDED_BY(in_run_mutex_);
-  // Held through each whole send, the coordinator's and the heartbeat's,
+  // Held through each whole send, the coordinator node's and the heartbeat's,
   // so that the two take turns. See the file's description.
   std::mutex wire_mutex_;
   // Guards the send under way, which the watchdog looks at.

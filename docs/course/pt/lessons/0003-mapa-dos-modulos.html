@@ -44,12 +44,12 @@ cada passo das lições 1 e 2, e que regras do grafo de módulos o lint lhe vai 
 </div>
 
 <div class="q" data-correct="1">
-<div class="prompt">Numa só máquina, como chega o render node do fork ao seu coordinator?</div>
+<div class="prompt">Numa só máquina, como chega o render node do fork ao seu coordinator node?</div>
 <div class="opts">
 <button>Por memória partilhada, já que ambos correm numa máquina.</button>
 <button>Por TCP no loopback, como o render node de um cluster.</button>
 <button>Por um pipe que o fork abre entre os dois processos.</button>
-<button>Por Hydra, que o coordinator abre para o processo filho.</button>
+<button>Por Hydra, que o coordinator node abre para o processo filho.</button>
 </div>
 <div class="why">Da lição 1: uma render local e uma render de cluster correm o mesmo código sobre o mesmo transporte (ADR 0037).</div>
 </div>
@@ -74,7 +74,7 @@ Para um contribuidor, isto responde a duas perguntas: onde ponho este código, e
 <li><strong>Backends:</strong> <code>device/cpu</code> (Embree, oneTBB) e <code>device/gpu</code> (CUDA, OptiX).</li>
 <li><strong>Partilhados:</strong> <code>render</code> (products, vars, buffers, denoise, ficheiros) e <code>cluster</code> (a ligação TCP).</li>
 <li><strong>Render node:</strong> <code>delegate</code> (Hydra) e <code>remote</code> (o serviço do render node e o protocolo).</li>
-<li><strong>Coordinator:</strong> <code>coordinator</code>, <code>resume</code> (run directory e checkpoint), <code>discovery</code> (mDNS) e <code>movie</code>.</li>
+<li><strong>Coordinator node:</strong> <code>coordinator node</code>, <code>resume</code> (run directory e checkpoint), <code>discovery</code> (mDNS) e <code>movie</code>.</li>
 <li><strong>Aplicação:</strong> <code>apps/umbra</code>, a linha de comandos, que liga tudo.</li>
 </ol>
 
@@ -83,7 +83,7 @@ Para um contribuidor, isto responde a duas perguntas: onde ponho este código, e
 <li><strong>Sem ciclos.</strong> Nenhum módulo depende, por outros, de si próprio.</li>
 <li><strong>Sem OpenUSD abaixo do delegate.</strong> <code>core</code>, <code>device</code>, <code>render</code> e os backends não alcançam OpenUSD, <code>ext::usd</code> nem o delegate. Só o delegate fala Hydra
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0012-umbra-is-a-hydra-renderer.md">ADR 0012</a>).</li>
-<li><strong>O coordinator não renderiza.</strong> Não alcança Hydra, o delegate, os backends nem os módulos de rendering
+<li><strong>O coordinator node não renderiza.</strong> Não alcança Hydra, o delegate, os backends nem os módulos de rendering
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0035-only-the-render-node-renders.md">ADR 0035</a>).</li>
 <li><strong>O delegate e o remote não se conhecem.</strong> <code>apps/umbra</code> liga-os em <code>node_stage.h</code>: a sessão do delegate é o <code>NodeStage</code> por onde o remote renderiza.</li>
 <li><strong>O rendering fica longe das bridges.</strong> <code>device</code> e os módulos de rendering não alcançam nenhuma bridge, e os de rendering nenhum backend. O mesmo código tem de compilar com clang e com nvcc
@@ -99,10 +99,10 @@ Para um contribuidor, isto responde a duas perguntas: onde ponho este código, e
 <tr><th>Passo, das lições 1 e 2</th><th>Módulo</th></tr>
 <tr><td>Fork do render node, sinais, comandos</td><td><code>apps/umbra</code></td></tr>
 <tr><td>Ligação TCP, handshake, cluster token</td><td><code>cluster</code></td></tr>
-<tr><td>Encontrar o coordinator de um cluster</td><td><code>discovery</code></td></tr>
+<tr><td>Encontrar o coordinator node de um cluster</td><td><code>discovery</code></td></tr>
 <tr><td>Mensagens: pedir blocks, enviar partial films</td><td><code>remote</code></td></tr>
-<tr><td>Entregar blocks; fold no product film</td><td><code>coordinator</code></td></tr>
-<tr><td>Denoise e escrita dos EXR</td><td><code>render</code>, chamado pelo coordinator</td></tr>
+<tr><td>Entregar blocks; fold no product film</td><td><code>coordinator node</code></td></tr>
+<tr><td>Denoise e escrita dos EXR</td><td><code>render</code>, chamado pelo coordinator node</td></tr>
 <tr><td>Sync, host copies, ledger, change set</td><td><code>delegate</code></td></tr>
 <tr><td>Interface Device, pass counter, host films, partial films</td><td><code>device</code></td></tr>
 <tr><td>BVH do Embree, tiles</td><td><code>device/cpu</code></td></tr>
@@ -115,7 +115,7 @@ Para um contribuidor, isto responde a duas perguntas: onde ponho este código, e
 <div class="q" data-correct="1">
 <div class="prompt">Quer mudar como o render node pede o block seguinte.</div>
 <div class="opts">
-<button><code>coordinator</code></button>
+<button><code>coordinator node</code></button>
 <button><code>remote</code></button>
 <button><code>cluster</code></button>
 <button><code>delegate</code></button>
@@ -148,25 +148,25 @@ Para um contribuidor, isto responde a duas perguntas: onde ponho este código, e
 <div class="q" data-correct="2">
 <div class="prompt">Quer escrever um novo tipo de render var no ficheiro EXR.</div>
 <div class="opts">
-<button><code>coordinator</code></button>
+<button><code>coordinator node</code></button>
 <button><code>delegate</code></button>
 <button><code>render</code></button>
 <button><code>movie</code></button>
 </div>
-<div class="why">Render products, vars e a escrita dos ficheiros são do <code>render</code>, partilhado pelo delegate e pelo coordinator.</div>
+<div class="why">Render products, vars e a escrita dos ficheiros são do <code>render</code>, partilhado pelo delegate e pelo coordinator node.</div>
 </div>
 
 <h3>O que diz o lint?</h3>
 
 <div class="q" data-correct="1">
-<div class="prompt">O <code>coordinator</code> passa a incluir um header do <code>camera</code>, para calcular a vista. O que acontece?</div>
+<div class="prompt">O <code>coordinator node</code> passa a incluir um header do <code>camera</code>, para calcular a vista. O que acontece?</div>
 <div class="opts">
 <button>Passa, porque o <code>camera</code> é single-source e não tem bridges.</button>
-<button>Falha: o coordinator não pode alcançar módulos de rendering.</button>
+<button>Falha: o coordinator node não pode alcançar módulos de rendering.</button>
 <button>Passa, desde que o <code>camera</code> não dependa do delegate.</button>
 <button>Falha só se o <code>camera</code> depender de uma bridge.</button>
 </div>
-<div class="why">ADR 0035: o coordinator não renderiza. A vista de cada product chega-lhe do render node, no commit.</div>
+<div class="why">ADR 0035: o coordinator node não renderiza. A vista de cada product chega-lhe do render node, no commit.</div>
 </div>
 
 <div class="q" data-correct="3">
@@ -190,7 +190,7 @@ Para um contribuidor, isto responde a duas perguntas: onde ponho este código, e
 <code>apps/umbra</code>. Um passo do fluxo pertence ao módulo dono do seu conceito: blocks e partial films ao
 <code>remote</code>, o conteúdo da change set ao <code>delegate</code>, os tiles ao <code>device/cpu</code>. Um módulo só
 vê os seus headers e os dos módulos de que depende. <code>python3 -m forge lint --only modules</code> rejeita ciclos,
-OpenUSD abaixo do delegate, um coordinator que alcança o rendering, e rendering que alcança uma bridge.</p>
+OpenUSD abaixo do delegate, um coordinator node que alcança o rendering, e rendering que alcança uma bridge.</p>
 </div>
 </div>
 

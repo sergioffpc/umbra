@@ -11,13 +11,13 @@
 // - Both ends refuse a wrong token, a token on one end alone, and an answer
 //   replayed from an earlier connection. Each end says why, so a person knows
 //   which machine to fix.
-// - A render node never renders for a coordinator that cannot prove it holds
-//   the token.
+// - A render node never renders for a coordinator node that cannot prove it
+//   holds the token.
 //
 // Some tests run the steps of the exchange by hand
 // (src/cluster/authentication.h), over a pair of connections in memory. They
 // send what no end of umbra sends: an answer replayed from another
-// connection, and a coordinator's wrong proof.
+// connection, and a coordinator node's wrong proof.
 
 #include "umbra/cluster/token.h"
 
@@ -43,8 +43,8 @@ namespace {
 
 using core::ErrorCode;
 
-// The coordinator's endpoint, as a render node knows it.
-constexpr Endpoint kCoordinator{.address = {10, 0, 0, 1}, .port = 7300};
+// The coordinator node's endpoint, as a render node knows it.
+constexpr Endpoint kCoordinatorNode{.address = {10, 0, 0, 1}, .port = 7300};
 
 // The timeout of a Receive. The transport in memory never waits.
 constexpr std::chrono::milliseconds kNow{0};
@@ -71,7 +71,7 @@ Greeting ThisHello() {
   };
 }
 
-// Whether `network`'s coordinator holds no Link to give.
+// Whether `network`'s coordinator node holds no Link to give.
 bool HasNoLink(InMemoryNetwork& network) {
   const auto accepted = network.Accept(kNow);
   return accepted.has_value() && !accepted->has_value();
@@ -110,13 +110,13 @@ TEST(ClusterTokenTest, RefusesATokenThatIsNotOne) {
   }
 }
 
-// A render node that holds the coordinator's token joins, as every render
-// node of an open cluster does. The coordinator's Link has the render node's
-// session id.
+// A render node that holds the coordinator node's token joins, as every render
+// node of an open cluster does. The coordinator node's Link has the render
+// node's session id.
 TEST(ClusterTokenTest, JoinsWithTheRightToken) {
   InMemoryNetwork network(TokenOf(kTokenText));
   const auto render_node =
-      network.ConnectHolding(kCoordinator, TokenOf(kTokenText));
+      network.ConnectHolding(kCoordinatorNode, TokenOf(kTokenText));
   ASSERT_TRUE(render_node.has_value()) << render_node.error().message();
   const auto accepted = network.Accept(kNow);
   ASSERT_TRUE(accepted.has_value()) << accepted.error().message();
@@ -125,23 +125,24 @@ TEST(ClusterTokenTest, JoinsWithTheRightToken) {
 }
 
 // Two ends without a token connect, as in any open cluster. The coordinator
-// then holds a Link for the render node.
+// node then holds a Link for the render node.
 TEST(ClusterTokenTest, JoinsWithoutATokenOnEitherEnd) {
   InMemoryNetwork network;
-  const auto render_node = network.ConnectHolding(kCoordinator, std::nullopt);
+  const auto render_node =
+      network.ConnectHolding(kCoordinatorNode, std::nullopt);
   ASSERT_TRUE(render_node.has_value()) << render_node.error().message();
   EXPECT_FALSE(HasNoLink(network));
 }
 
 // Both ends refuse a render node of another token, with kFailedPrecondition,
 // since no retry changes it. The render node's Connect says that the two
-// tokens differ. The coordinator warns that the proof is wrong, and the
+// tokens differ. The coordinator node warns that the proof is wrong, and the
 // warning never shows the token.
 TEST(ClusterTokenTest, RefusesAWrongToken) {
   InMemoryNetwork network(TokenOf(kTokenText));
   const core::testing::LogCapture logged;
   const auto render_node =
-      network.ConnectHolding(kCoordinator, TokenOf(kOtherTokenText));
+      network.ConnectHolding(kCoordinatorNode, TokenOf(kOtherTokenText));
   const std::string warning = logged.Text();
 
   ASSERT_FALSE(render_node.has_value());
@@ -154,13 +155,14 @@ TEST(ClusterTokenTest, RefusesAWrongToken) {
   EXPECT_TRUE(HasNoLink(network));
 }
 
-// A coordinator with a token refuses a render node without one. The render
-// node's error says how to set the token. The coordinator warns that the
+// A coordinator node with a token refuses a render node without one. The render
+// node's error says how to set the token. The coordinator node warns that the
 // render node has no token.
 TEST(ClusterTokenTest, RefusesARenderNodeWithoutAToken) {
   InMemoryNetwork network(TokenOf(kTokenText));
   const core::testing::LogCapture logged;
-  const auto render_node = network.ConnectHolding(kCoordinator, std::nullopt);
+  const auto render_node =
+      network.ConnectHolding(kCoordinatorNode, std::nullopt);
   const std::string warning = logged.Text();
 
   ASSERT_FALSE(render_node.has_value());
@@ -175,20 +177,20 @@ TEST(ClusterTokenTest, RefusesARenderNodeWithoutAToken) {
   EXPECT_TRUE(HasNoLink(network));
 }
 
-// A render node with a token refuses a coordinator without one. The render
-// node never renders for a coordinator that cannot prove it belongs to the
-// cluster. The coordinator refuses the render node too, and says why.
-TEST(ClusterTokenTest, RefusesACoordinatorWithoutAToken) {
+// A render node with a token refuses a coordinator node without one. The render
+// node never renders for a coordinator node that cannot prove it belongs to the
+// cluster. The coordinator node refuses the render node too, and says why.
+TEST(ClusterTokenTest, RefusesACoordinatorNodeWithoutAToken) {
   InMemoryNetwork network;
   const core::testing::LogCapture logged;
   const auto render_node =
-      network.ConnectHolding(kCoordinator, TokenOf(kTokenText));
+      network.ConnectHolding(kCoordinatorNode, TokenOf(kTokenText));
   const std::string warning = logged.Text();
 
   ASSERT_FALSE(render_node.has_value());
   EXPECT_EQ(render_node.error().code(), ErrorCode::kFailedPrecondition);
   EXPECT_TRUE(render_node.error().message().contains(
-      "the coordinator has no cluster token"))
+      "the coordinator node has no cluster token"))
       << render_node.error().message();
   EXPECT_TRUE(warning.contains("the render node has a cluster token"))
       << warning;
@@ -196,33 +198,35 @@ TEST(ClusterTokenTest, RefusesACoordinatorWithoutAToken) {
 }
 
 // An answer seen on one connection proves nothing on the next, since the
-// coordinator draws a new nonce for each connection. A peer records a right
-// answer on one connection and replays it on another. The coordinator
-// refuses the replayed answer as a wrong proof.
+// coordinator node draws a new nonce for each connection. A peer records a
+// right answer on one connection and replays it on another. The coordinator
+// node refuses the replayed answer as a wrong proof.
 TEST(ClusterTokenTest, RefusesAnAnswerReplayedFromAnotherConnection) {
   const std::optional<ClusterToken> token = TokenOf(kTokenText);
   const Greeting hello = ThisHello();
 
-  // On the first connection, the coordinator challenges and the render node
-  // answers. A peer that watches the network records the answer.
+  // On the first connection, the coordinator node challenges and the render
+  // node answers. A peer that watches the network records the answer.
   ConnectionPair first = MakeConnectionPair();
-  const auto first_challenge = SendTokenChallenge(*first.coordinator, token);
+  const auto first_challenge =
+      SendTokenChallenge(*first.coordinator_node, token);
   ASSERT_TRUE(first_challenge.has_value());
   ASSERT_TRUE(
       AnswerTokenChallenge(*first.render_node, hello, token, kNow).has_value());
-  const auto recorded = AwaitAnswer(*first.coordinator, kNow);
+  const auto recorded = AwaitAnswer(*first.coordinator_node, kNow);
   ASSERT_TRUE(recorded.has_value()) << recorded.error().message();
 
   // On the second connection, the peer has no token. It sends the recorded
-  // answer to the coordinator's new challenge.
+  // answer to the coordinator node's new challenge.
   ConnectionPair second = MakeConnectionPair();
-  const auto second_challenge = SendTokenChallenge(*second.coordinator, token);
+  const auto second_challenge =
+      SendTokenChallenge(*second.coordinator_node, token);
   ASSERT_TRUE(second_challenge.has_value());
   EXPECT_NE(second_challenge->nonce, first_challenge->nonce);
   ASSERT_TRUE(AwaitChallenge(*second.render_node, kNow).has_value());
   ASSERT_TRUE(SendAnswer(*second.render_node, *recorded).has_value());
-  const auto judged = JudgeTokenAnswer(*second.coordinator, *second_challenge,
-                                       hello, token, kNow);
+  const auto judged = JudgeTokenAnswer(*second.coordinator_node,
+                                       *second_challenge, hello, token, kNow);
   ASSERT_FALSE(judged.has_value());
   EXPECT_EQ(judged.error().code(), ErrorCode::kFailedPrecondition);
   EXPECT_TRUE(judged.error().message().contains("replayed an old answer"))
@@ -232,19 +236,19 @@ TEST(ClusterTokenTest, RefusesAnAnswerReplayedFromAnotherConnection) {
   EXPECT_EQ(verdict->verdict, Verdict::kWrongProof);
 }
 
-// A render node checks the coordinator's proof. The coordinator here claims
-// to hold a token, and accepts the render node with an empty proof. The
-// render node refuses the coordinator, since the proof is wrong.
-TEST(ClusterTokenTest, RefusesACoordinatorWhoseProofIsWrong) {
+// A render node checks the coordinator node's proof. The coordinator node here
+// claims to hold a token, and accepts the render node with an empty proof. The
+// render node refuses the coordinator node, since the proof is wrong.
+TEST(ClusterTokenTest, RefusesACoordinatorNodeWhoseProofIsWrong) {
   const std::optional<ClusterToken> token = TokenOf(kTokenText);
   ConnectionPair pair = MakeConnectionPair();
-  ASSERT_TRUE(
-      SendChallenge(*pair.coordinator, {.token = TokenHeld::kYes, .nonce = {}})
-          .has_value());
+  ASSERT_TRUE(SendChallenge(*pair.coordinator_node,
+                            {.token = TokenHeld::kYes, .nonce = {}})
+                  .has_value());
   const auto exchange =
       AnswerTokenChallenge(*pair.render_node, ThisHello(), token, kNow);
   ASSERT_TRUE(exchange.has_value()) << exchange.error().message();
-  ASSERT_TRUE(SendVerdict(*pair.coordinator,
+  ASSERT_TRUE(SendVerdict(*pair.coordinator_node,
                           {.verdict = Verdict::kAccepted, .proof = {}})
                   .has_value());
   const auto verdict =
@@ -252,24 +256,24 @@ TEST(ClusterTokenTest, RefusesACoordinatorWhoseProofIsWrong) {
   ASSERT_FALSE(verdict.has_value());
   EXPECT_EQ(verdict.error().code(), ErrorCode::kFailedPrecondition);
   EXPECT_TRUE(verdict.error().message().contains(
-      "the coordinator's proof of the cluster token is wrong"))
+      "the coordinator node's proof of the cluster token is wrong"))
       << verdict.error().message();
 }
 
 // The render node's proof covers its hello, the identity that it claims. The
-// render node makes a proof for a hello of another commit. The coordinator
+// render node makes a proof for a hello of another commit. The coordinator node
 // judges it against this build's hello and refuses it.
 TEST(ClusterTokenTest, RefusesAProofOfAnotherHello) {
   const std::optional<ClusterToken> token = TokenOf(kTokenText);
   Greeting other = ThisHello();
   other.build.commit = "0123456789abcdef0123456789abcdef01234567";
   ConnectionPair pair = MakeConnectionPair();
-  const auto challenge = SendTokenChallenge(*pair.coordinator, token);
+  const auto challenge = SendTokenChallenge(*pair.coordinator_node, token);
   ASSERT_TRUE(challenge.has_value());
   ASSERT_TRUE(
       AnswerTokenChallenge(*pair.render_node, other, token, kNow).has_value());
-  const auto judged =
-      JudgeTokenAnswer(*pair.coordinator, *challenge, ThisHello(), token, kNow);
+  const auto judged = JudgeTokenAnswer(*pair.coordinator_node, *challenge,
+                                       ThisHello(), token, kNow);
   ASSERT_FALSE(judged.has_value());
   EXPECT_EQ(judged.error().code(), ErrorCode::kFailedPrecondition);
 }

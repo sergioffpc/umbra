@@ -537,12 +537,13 @@ TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheNetwork) {
   EXPECT_EQ(hint->figures.at(2).value, 80.0);
   EXPECT_EQ(hint->figures.at(3).name, "render_nodes");
   EXPECT_EQ(hint->figures.at(3).value, 4.0);
-  EXPECT_EQ(hint->finding,
-            "render-02's films took 2.00 s each from the coordinator's grant "
-            "to their fold, 95% of it receiving them: "
-            "keeping the films of 4 render nodes within 10% of the "
-            "coordinator's time needs a film interval of 80 s, beyond the "
-            "longest, 60 s, at which it was held.");
+  EXPECT_EQ(
+      hint->finding,
+      "render-02's films took 2.00 s each from the coordinator node's grant "
+      "to their fold, 95% of it receiving them: "
+      "keeping the films of 4 render nodes within 10% of the "
+      "coordinator node's time needs a film interval of 80 s, beyond the "
+      "longest, 60 s, at which it was held.");
   EXPECT_EQ(hint->remedy,
             "Render the frames as a render farm: split them across machines, "
             "or smaller clusters, each rendering frames of its own with "
@@ -565,15 +566,16 @@ TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheFold) {
       .frames = 1,
   });
   ASSERT_TRUE(hint.has_value());
-  EXPECT_EQ(hint->finding,
-            "render-02's films took 2.00 s each from the coordinator's grant "
-            "to their fold, 75% of it folding them: keeping the films of 4 "
-            "render nodes within 10% of the coordinator's time needs a film "
-            "interval of 80 s, beyond the longest, 60 s, at which it was "
-            "held.");
+  EXPECT_EQ(
+      hint->finding,
+      "render-02's films took 2.00 s each from the coordinator node's grant "
+      "to their fold, 75% of it folding them: keeping the films of 4 "
+      "render nodes within 10% of the coordinator node's time needs a film "
+      "interval of 80 s, beyond the longest, 60 s, at which it was "
+      "held.");
   EXPECT_EQ(hint->remedy,
             "Join fewer render nodes to --cluster: at most 3 keep the films "
-            "within 10% of the coordinator's time.");
+            "within 10% of the coordinator node's time.");
 }
 
 // film-interval stays quiet when the budget is kept, or no film was

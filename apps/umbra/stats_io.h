@@ -8,7 +8,7 @@
 //   on IO, and the bytes it read and wrote on the disk and over network
 //   mounts;
 // - each product's `write`, with the same figures;
-// - each render node's `received_bytes`: its films, as the coordinator
+// - each render node's `received_bytes`: its films, as the coordinator node
 //   received them.
 //
 // A frame's IO sums its loads, its writes and its films. A run's IO sums
@@ -57,7 +57,7 @@ struct FrameIo {
   PhaseIo load;
   // The products' writes, summed.
   PhaseIo write;
-  // The bytes the coordinator received from the render nodes.
+  // The bytes the coordinator node received from the render nodes.
   std::optional<std::uint64_t> received_bytes;
 };
 

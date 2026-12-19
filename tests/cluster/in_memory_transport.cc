@@ -161,35 +161,35 @@ struct Ends {
   Greeting hello;
   // The render node's token, if any.
   std::optional<ClusterToken> render_node_token;
-  // The coordinator's welcome, of its build.
+  // The coordinator node's welcome, of its build.
   Greeting welcome;
-  // The coordinator's token, if any.
-  std::optional<ClusterToken> coordinator_token;
+  // The coordinator node's token, if any.
+  std::optional<ClusterToken> coordinator_node_token;
 };
 
 // Runs the cluster token's exchange of `pair` from both ends, after the
 // welcome (include/umbra/cluster/token.h):
 //
-// 1. The coordinator challenges.
+// 1. The coordinator node challenges.
 // 2. The render node answers.
-// 3. The coordinator judges the answer. It warns about `peer` when it refuses
-//    the answer.
+// 3. The coordinator node judges the answer. It warns about `peer` when it
+//    refuses the answer.
 // 4. The render node checks the verdict.
 std::expected<void, Error> ProveTokens(ConnectionPair& pair, const Ends& ends,
                                        const Greeting& hello,
                                        const Endpoint& peer) {
   constexpr std::chrono::milliseconds kNow{0};
   const auto challenge =
-      SendTokenChallenge(*pair.coordinator, ends.coordinator_token);
+      SendTokenChallenge(*pair.coordinator_node, ends.coordinator_node_token);
   if (!challenge.has_value()) {
     return std::unexpected(challenge.error());
   }
   const auto exchange = AnswerTokenChallenge(*pair.render_node, ends.hello,
                                              ends.render_node_token, kNow);
-  // The coordinator judges the answer even when the render node gave up. So
-  // the coordinator's warning says why, as over TCP.
-  if (auto judged = JudgeTokenAnswer(*pair.coordinator, *challenge, hello,
-                                     ends.coordinator_token, kNow);
+  // The coordinator node judges the answer even when the render node gave up.
+  // So the coordinator node's warning says why, as over TCP.
+  if (auto judged = JudgeTokenAnswer(*pair.coordinator_node, *challenge, hello,
+                                     ends.coordinator_node_token, kNow);
       !judged.has_value()) {
     WarnRefused(peer, judged.error());
   }
@@ -204,11 +204,11 @@ std::expected<void, Error> ProveTokens(ConnectionPair& pair, const Ends& ends,
 // steps run in the order that two machines take them:
 //
 // 1. The render node sends its hello.
-// 2. The coordinator answers with its welcome, or refuses the hello.
+// 2. The coordinator node answers with its welcome, or refuses the hello.
 // 3. The render node checks the answer.
 // 4. Both ends prove their tokens (ProveTokens).
 //
-// A refusal warns about `peer`, as a coordinator over TCP does.
+// A refusal warns about `peer`, as a coordinator node over TCP does.
 std::expected<std::uint32_t, Error> Handshake(ConnectionPair& pair,
                                               const Ends& ends,
                                               const Endpoint& peer) {
@@ -218,13 +218,14 @@ std::expected<std::uint32_t, Error> Handshake(ConnectionPair& pair,
     return std::unexpected(sent.error());
   }
   constexpr std::chrono::milliseconds kNow{0};
-  const auto hello = AwaitHello(*pair.coordinator, ends.welcome.build, kNow);
+  const auto hello =
+      AwaitHello(*pair.coordinator_node, ends.welcome.build, kNow);
   if (!hello.has_value()) {
     WarnRefused(peer, hello.error());
     return AwaitWelcome(*pair.render_node, ends.hello, kNow);
   }
-  if (auto sent =
-          SendGreeting(*pair.coordinator, MessageKind::kWelcome, ends.welcome);
+  if (auto sent = SendGreeting(*pair.coordinator_node, MessageKind::kWelcome,
+                               ends.welcome);
       !sent.has_value()) {
     return std::unexpected(sent.error());
   }
@@ -246,38 +247,40 @@ ConnectionPair MakeConnectionPair() {
   const auto back = std::make_shared<Pipe>();
   return {
       .render_node = std::make_unique<InMemoryConnection>(there, back),
-      .coordinator = std::make_unique<InMemoryConnection>(back, there),
+      .coordinator_node = std::make_unique<InMemoryConnection>(back, there),
   };
 }
 
 std::expected<Link, Error> InMemoryNetwork::Connect(
-    const Endpoint& coordinator) {
-  return ConnectAs(coordinator, ThisBuild(), coordinator_token_);
+    const Endpoint& coordinator_node) {
+  return ConnectAs(coordinator_node, ThisBuild(), coordinator_node_token_);
 }
 
 std::expected<Link, Error> InMemoryNetwork::ConnectHolding(
-    const Endpoint& coordinator, const std::optional<ClusterToken>& token) {
-  return ConnectAs(coordinator, ThisBuild(), token);
+    const Endpoint& coordinator_node,
+    const std::optional<ClusterToken>& token) {
+  return ConnectAs(coordinator_node, ThisBuild(), token);
 }
 
 std::expected<Link, Error> InMemoryNetwork::ConnectAs(
-    const Endpoint& coordinator, const Build& build,
+    const Endpoint& coordinator_node, const Build& build,
     const std::optional<ClusterToken>& token) {
   const std::scoped_lock lock(mutex_);
   ++render_nodes_;
   const Endpoint peer{.address = peer_address_, .port = render_nodes_};
   const Greeting hello = MakeGreeting(kControlRole, 0, build);
   const Greeting welcome =
-      MakeGreeting(kControlRole, next_session_, coordinator_build_);
+      MakeGreeting(kControlRole, next_session_, coordinator_node_build_);
   ConnectionPair control = MakeConnectionPair();
-  const auto session = Handshake(control,
-                                 {
-                                     .hello = hello,
-                                     .render_node_token = token,
-                                     .welcome = welcome,
-                                     .coordinator_token = coordinator_token_,
-                                 },
-                                 peer);
+  const auto session =
+      Handshake(control,
+                {
+                    .hello = hello,
+                    .render_node_token = token,
+                    .welcome = welcome,
+                    .coordinator_node_token = coordinator_node_token_,
+                },
+                peer);
   if (!session.has_value()) {
     return std::unexpected(session.error());
   }
@@ -285,11 +288,11 @@ std::expected<Link, Error> InMemoryNetwork::ConnectAs(
   accepted_.push_back({
       .session = *session,
       .peer = peer,
-      .control = std::move(control.coordinator),
+      .control = std::move(control.coordinator_node),
   });
   return Link{
       .session = *session,
-      .peer = coordinator,
+      .peer = coordinator_node,
       .control = std::move(control.render_node),
   };
 }

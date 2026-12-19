@@ -9,7 +9,7 @@
 // 1. Describe the synced settings prim to the render module, which
 //    converts it into products. Each product's file is its productName,
 //    with the frame expanded. The file names the product in the render's
-//    lines. The coordinator writes the file, on its own machine.
+//    lines. The coordinator node writes the file, on its own machine.
 // 2. Tally the render vars the conversion left out. Also tally the lpe and
 //    primvar vars it kept, which every device renders as 0.
 // 3. Index each product's camera, so that the devices hold it. The

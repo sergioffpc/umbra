@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests how the coordinator sums up a frame
+// Tests how the coordinator node sums up a frame
 // (include/umbra/coordinator/frame_report.h). Each test builds a frame's
 // report by hand. The tests check three things:
 //
-// 1. The hints. The coordinator reads them from its own figures, from each
+// 1. The hints. The coordinator node reads them from its own figures, from each
 //    render node's figures, and from the frame's passes. Each hint names
 //    what it is about.
 // 2. The summary line.
@@ -86,7 +86,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
 
 // Returns the report of a frame of one product, at `samples` samples per
 // pixel. The render nodes `nodes` render the frame in 30 s, on a healthy
-// coordinator.
+// coordinator node.
 FrameReport ReportOf(std::uint32_t samples,
                      std::vector<RenderNodeFrame> nodes) {
   FrameReport report;
@@ -149,7 +149,7 @@ TEST(FrameReportTest, ARenderNodeStillCommittingCountsItsDevicesThatFit) {
 
 // Devices that wait on their partial films over a capped buffer fire
 // network-buffer, about their render node. The devices wait a tenth of
-// their render. The coordinator's kernel caps the connection's buffer.
+// their render. The coordinator node's kernel caps the connection's buffer.
 TEST(FrameReportTest, DevicesWaitingOnTheirFilmsOverACappedBufferFire) {
   RenderNodeFrame slow = NodeOf(2, "render-02", 2, 16, PhaseTime(3.0));
   slow.figures->film_wait = PhaseTime(9.0);
@@ -332,9 +332,9 @@ TEST(FrameReportTest, ADeviceSlowedDownFiresAboutItAndIsReported) {
   EXPECT_NE(line->find(R"("device":"cpu1")"), std::string::npos) << *line;
 }
 
-// The coordinator's checkpoints fire checkpoint-io as its writes fire
+// The coordinator node's checkpoints fire checkpoint-io as its writes fire
 // write-io. The frame's line holds each checkpoint written, and the
-// coordinator's own machine with its CPU figures. The case blocks 3 s of a
+// coordinator node's own machine with its CPU figures. The case blocks 3 s of a
 // 4 s checkpoint of 64 KiB on a local disk.
 TEST(FrameReportTest, ACheckpointBlockedOnIoFiresAndIsReported) {
   FrameReport report =

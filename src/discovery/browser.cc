@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render node's search for its coordinator, as a state machine.
-// include/umbra/discovery/browser.h explains querying, the coordinator's
+// The render node's search for its coordinator node, as a state machine.
+// include/umbra/discovery/browser.h explains querying, the coordinator node's
 // records, the build and the backoff.
 //
 // How the browser takes in a response:
 //
 // 1. A goodbye of the cluster's instance ends there. A goodbye is the
 //    instance's PTR, SRV or TXT record at a TTL of 0. The browser forgets the
-//    coordinator known when the goodbye is that coordinator's. It matches by
-//    the SRV record's host and port, or by the source without an SRV record.
+//    coordinator node known when the goodbye is that coordinator node's. It
+//    matches by the SRV record's host and port, or by the source without an SRV
+//    record.
 // 2. Otherwise the browser picks out the instance's SRV record. The TXT
 //    record says nothing that the render node reads.
-//    a. An SRV record that names another host or port than the coordinator
+//    a. An SRV record that names another host or port than the coordinator node
 //       known replaces what is known.
-//    b. An SRV record of the coordinator known refreshes it. The address
+//    b. An SRV record of the coordinator node known refreshes it. The address
 //       stays the first one heard.
-// 3. The browser reports a coordinator not known until then as found. That
-//    coordinator is ready at once, and the wait goes back to 1 s.
+// 3. The browser reports a coordinator node not known until then as found. That
+//    coordinator node is ready at once, and the wait goes back to 1 s.
 
 #include "umbra/discovery/browser.h"
 
@@ -127,7 +128,7 @@ Clock::time_point Browser::Deadline() const {
   if (known_.has_value()) {
     deadline = std::min(deadline, known_->heard + known_->ttl);
   }
-  if (const auto usable = UsableCoordinator();
+  if (const auto usable = UsableCoordinatorNode();
       usable.has_value() && joined_ != usable) {
     deadline = std::min(deadline, next_try_);
   }
@@ -157,7 +158,7 @@ std::vector<BrowseEvent> Browser::Poll(Clock::time_point now) {
     if (auto forgotten = Forget()) {
       events.push_back({
           .kind = BrowseEventKind::kExpired,
-          .coordinator = std::move(*forgotten),
+          .coordinator_node = std::move(*forgotten),
       });
     }
   }
@@ -172,14 +173,14 @@ std::vector<BrowseEvent> Browser::Receive(const Message& message,
     return events;
   }
   if (IsGoodbye(message, instance_name_)) {
-    // A goodbye withdraws only the coordinator that sends it.
+    // A goodbye withdraws only the coordinator node that sends it.
     if (!IsFromKnown(message, source)) {
       return events;
     }
     if (auto forgotten = Forget()) {
       events.push_back({
           .kind = BrowseEventKind::kWithdrawn,
-          .coordinator = std::move(*forgotten),
+          .coordinator_node = std::move(*forgotten),
       });
     }
     return events;
@@ -197,17 +198,17 @@ std::optional<BrowseEvent> Browser::Fold(const Message& message,
   if (!records.srv.has_value()) {
     return std::nullopt;
   }
-  Coordinator coordinator{
+  CoordinatorNode coordinator_node{
       .host = FirstLabel(records.srv->target),
       .address = source,
       .port = records.srv->port,
   };
-  // Another coordinator replaces what is known of the old one.
-  if (known_.has_value() && known_->coordinator != coordinator) {
+  // Another coordinator node replaces what is known of the old one.
+  if (known_.has_value() && known_->coordinator_node != coordinator_node) {
     Forget();
   }
-  // A record of the coordinator known refreshes it. The coordinator keeps
-  // the address that the browser first heard it from.
+  // A record of the coordinator node known refreshes it. The coordinator node
+  // keeps the address that the browser first heard it from.
   if (known_.has_value()) {
     known_->heard = now;
     known_->ttl = seconds(records.srv_ttl);
@@ -215,17 +216,17 @@ std::optional<BrowseEvent> Browser::Fold(const Message& message,
     return std::nullopt;
   }
   known_.emplace(Known{
-      .coordinator = std::move(coordinator),
+      .coordinator_node = std::move(coordinator_node),
       .heard = now,
       .ttl = seconds(records.srv_ttl),
       .refreshes = 0,
   });
-  // A new coordinator is tried at once.
+  // A new coordinator node is tried at once.
   next_try_ = now;
   backoff_ = kFirstBackoff;
   return BrowseEvent{
       .kind = BrowseEventKind::kFound,
-      .coordinator = known_->coordinator,
+      .coordinator_node = known_->coordinator_node,
   };
 }
 
@@ -234,7 +235,7 @@ bool Browser::IsFromKnown(const Message& message,
   if (!known_.has_value()) {
     return false;
   }
-  const Coordinator& known = known_->coordinator;
+  const CoordinatorNode& known = known_->coordinator_node;
   const InstanceRecords records = RecordsOf(message, instance_name_);
   if (!records.srv.has_value()) {
     return source == known.address;
@@ -243,12 +244,12 @@ bool Browser::IsFromKnown(const Message& message,
          records.srv->port == known.port;
 }
 
-std::optional<Coordinator> Browser::Forget() {
+std::optional<CoordinatorNode> Browser::Forget() {
   if (!known_.has_value()) {
     return std::nullopt;
   }
-  std::optional<Coordinator> forgotten = known_->coordinator;
-  if (joined_.has_value() && joined_ == known_->coordinator) {
+  std::optional<CoordinatorNode> forgotten = known_->coordinator_node;
+  if (joined_.has_value() && joined_ == known_->coordinator_node) {
     joined_.reset();
   }
   refused_.reset();
@@ -265,16 +266,16 @@ Clock::time_point Browser::RefreshDue() const {
   return known_->heard + (known_->ttl * percent / kPercent);
 }
 
-std::optional<Coordinator> Browser::UsableCoordinator() const {
+std::optional<CoordinatorNode> Browser::UsableCoordinatorNode() const {
   if (!known_.has_value() ||
-      (refused_.has_value() && refused_ == known_->coordinator)) {
+      (refused_.has_value() && refused_ == known_->coordinator_node)) {
     return std::nullopt;
   }
-  return known_->coordinator;
+  return known_->coordinator_node;
 }
 
-std::optional<Coordinator> Browser::Ready(Clock::time_point now) const {
-  std::optional<Coordinator> usable = UsableCoordinator();
+std::optional<CoordinatorNode> Browser::Ready(Clock::time_point now) const {
+  std::optional<CoordinatorNode> usable = UsableCoordinatorNode();
   if (!usable.has_value() || joined_ == usable || now < next_try_) {
     return std::nullopt;
   }
@@ -288,12 +289,12 @@ void Browser::Failed(Clock::time_point now) {
 
 void Browser::Refused() {
   if (known_.has_value()) {
-    refused_ = known_->coordinator;
+    refused_ = known_->coordinator_node;
   }
 }
 
-void Browser::Joined(const Coordinator& coordinator) {
-  joined_ = coordinator;
+void Browser::Joined(const CoordinatorNode& coordinator_node) {
+  joined_ = coordinator_node;
   backoff_ = kFirstBackoff;
 }
 

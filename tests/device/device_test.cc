@@ -702,8 +702,8 @@ double MeanOf(const PassRanges& ranges, std::size_t value) {
 // taken once a device hands its device film over. The case checks that:
 //
 // - each partial film holds the mean of SampleOf over exactly its passes;
-// - the coordinator's fold of them all, in the order they come, holds every
-//   pass once;
+// - the coordinator node's fold of them all, in the order they come, holds
+//   every pass once;
 // - the fold holds the mean of SampleOf over every pass, up to the rounding
 //   of the merges.
 TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {

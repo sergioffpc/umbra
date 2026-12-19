@@ -3,7 +3,7 @@
 The render node of a distributed render
 (`docs/adr/0035-only-the-render-node-renders.md`,
 `docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`). The
-module holds the render node's service of the coordinator of
+module holds the render node's service of the coordinator node of
 `include/umbra/coordinator/`, and the protocol between the two.
 
 The module runs over a render node's one connection of `cluster`. It
@@ -23,14 +23,14 @@ Public headers (`include/umbra/remote/`):
     timed with.
   - `SilenceWatch`: how long one end has heard nothing from the other.
   - `ProgressWatch`: how long a send has made no progress.
-- `blocks.h`: the blocks of passes. The coordinator cuts each block from a
-  product's counter, sized to the render node's T
+- `blocks.h`: the blocks of passes. The coordinator node cuts each block
+  from a product's counter, sized to the render node's T
   (`docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md`).
   - `BlockFeed`: how a render node hands the passes of its blocks to its
     devices, and stops handing them out when the render node leaves.
   - `FeedBoard`: the passes each feed of a frame holds. It tells a device
     whose feed holds nothing whether another feed holds passes.
-- `render_node.h`: the render node's service of the coordinator.
+- `render_node.h`: the render node's service of the coordinator node.
   - `ServeRun`: serves one run. Given the run, the render node opens the
     stage itself and joins with the stage identity. It leaves, saying why,
     when it cannot open the stage or read a layer. It renders each frame
@@ -42,12 +42,12 @@ Public headers (`include/umbra/remote/`):
     finishes each frame.
   - `RenderNode` and `RunEnd`: how the render node introduces itself, and
     how its run ended.
-  - **Level 2: a coordinator and its render nodes** of
+  - **Level 2: a coordinator node and its render nodes** of
     `docs/architecture.md` gives what the render node exchanges with the
-    coordinator, message by message, and when a partial film is due.
+    coordinator node, message by message, and when a partial film is due.
 - `render_node_figures.h`: `RenderNodeFigures`, what a render node measured
-  of one frame. `kFigures` carries the figures to the coordinator, which
-  alone sums them up. The figures hold:
+  of one frame. `kFigures` carries the figures to the coordinator node,
+  which alone sums them up. The figures hold:
   - the load, with the first frame;
   - the sync, which ran while the frame before rendered;
   - the commit;
@@ -71,8 +71,8 @@ Private headers (`src/remote/`):
 - `frame_feeds.h`: the feeds of the frames a render node renders, one per
   product frame. The feeds ask for passes and send the partial films.
 - `frame_service.h`: the service of a run's frames, once the render node
-  has joined. It receives the coordinator's messages. It goes through the
-  frames on a thread of its own, and runs the heartbeat.
+  has joined. It receives the coordinator node's messages. It goes through
+  the frames on a thread of its own, and runs the heartbeat.
 - `outbox.h`: what a render node sends on its one connection. Partial
   films go out one at a time. Small messages posted meanwhile, such as
   block requests and heartbeats, go out between two chunks. The outbox
@@ -83,7 +83,7 @@ Private headers (`src/remote/`):
   They view large arrays in place instead of copying them.
 
 The encoding does not depend on how a compiler lays out a struct. So a
-coordinator and its render nodes may be of different architectures, amd64
-and arm64. Every field is a number of fixed width, an enum, a string or an
-array. Every struct crosses member by member. The planes of a partial film
-cross where they lie, as their bytes.
+coordinator node and its render nodes may be of different architectures,
+amd64 and arm64. Every field is a number of fixed width, an enum, a string
+or an array. Every struct crosses member by member. The planes of a
+partial film cross where they lie, as their bytes.

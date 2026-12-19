@@ -86,7 +86,7 @@ class FeedIdle {
 };
 
 // Where a render node's devices take passes, in place of the counter's own
-// atomic (docs/adr/0035-only-the-render-node-renders.md). The coordinator
+// atomic (docs/adr/0035-only-the-render-node-renders.md). The coordinator node
 // counts the product's passes itself. It hands the render node blocks of
 // passes over the network. A block is a range of consecutive passes, and
 // blocks come in no order. So a feed hands its devices batches from the
@@ -157,18 +157,18 @@ class PassFeed {
 // that finds every pass taken is done with the product.
 //
 // On a render node, a PassFeed feeds the counter instead. The devices take
-// their batches from the blocks the coordinator hands out
+// their batches from the blocks the coordinator node hands out
 // (include/umbra/coordinator/pass_ledger.h).
 //
 // In a distributed render, the two halves of the counter serve two users:
 //
-// - The coordinator's ledger takes blocks from the count (Take). It never
+// - The coordinator node's ledger takes blocks from the count (Take). It never
 //   runs ForEachBatch.
 // - A render node's devices run ForEachBatch over a feed. They never touch
 //   the count.
 //
 // The halves stay one type for the devices' tests and benchmarks. These
-// render a product with no render node and no coordinator. Each device
+// render a product with no render node and no coordinator node. Each device
 // takes its batches from the count, through the same ForEachBatch that a
 // render node's devices run. So the tests check and measure the loop of a
 // real render. Split in two, each of them would need a feed in place of the
@@ -232,7 +232,7 @@ class PassCounter {
     // at once fit 32 bits, whatever their batches. A machine makes one call
     // at a time per device.
     UMBRA_DEBUG_ASSERT(count_ <= kMostSamplesCounted,
-                       "a device and the coordinator plan their films "
+                       "a device and the coordinator node plan their films "
                        "before any pass is taken, and PlanFilm refuses more "
                        "samples per pixel than a film counts");
     const std::uint32_t next = next_.load(std::memory_order_relaxed);
