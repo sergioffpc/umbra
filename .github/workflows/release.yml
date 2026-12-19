@@ -8,6 +8,8 @@ name: release
 # (docs/adr/0005-releases-are-a-chiseled-image.md,
 # docs/adr/0029-linux-arm64-is-a-native-target.md,
 # docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+# The workflow publishes only a commit whose ci run, for its push to main,
+# ended in success.
 on:
   push:
     tags: ['v*.*.*']
@@ -23,13 +25,18 @@ concurrency:
 # hang ends the job instead of holding the runner for six hours.
 jobs:
   # The tag must be vX.Y.Z, annotated and signed, on a commit of main whose
-  # CMake project version is X.Y.Z. Names the image and its tags: X.Y.Z,
-  # X.Y, X and latest, and the penumbra image and its tags alike. Runs
-  # directly on the runner: it needs only Python 3 and git.
+  # CMake project version is X.Y.Z. The ci run of that commit's push to main
+  # must end in success. The job reads the run with gh, which needs
+  # actions: read. Names the image and its tags: X.Y.Z, X.Y, X and latest,
+  # and the penumbra image and its tags alike. Runs directly on the runner:
+  # it needs only Python 3, git and gh.
+  # The job waits for a ci run in progress. So its timeout-minutes is the
+  # usual duration of a ci run on main, 18 to 27 minutes, with margin.
   tag:
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 60
     permissions:
+      actions: read
       contents: read
     outputs:
       version: ${{ steps.tag.outputs.version }}
@@ -47,6 +54,8 @@ jobs:
 
       - name: Release tag
         id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 -m forge release --tag
 
   # Builds the release image of each architecture natively, on a runner of

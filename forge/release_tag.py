@@ -2,16 +2,37 @@
 # Copyright The Umbra Authors
 """The release tag that publishes the release image, and the image's tags.
 
-The command checks four rules of the tag:
+The command checks five rules of the tag:
 
 - It is named vX.Y.Z.
 - It is annotated and signed. The command checks only that a signature is
   there, since no allowed-signers file is committed.
 - It points to a commit on main.
 - The CMakeLists.txt of that commit declares the version X.Y.Z.
+- The ci workflow's run for the push of that commit to main ended in success.
+
+The fifth rule reads the run from GitHub, through gh:
+
+- Only a run of the push event on main, for exactly the tagged commit, counts.
+  A dispatched run and a pull request's run do not.
+- A rerun is a new attempt of the same run. The latest attempt's conclusion
+  counts.
+- When that commit was pushed to main more than once, the newest run counts.
+- While the run is queued or in progress, the command looks again every
+  minute. It sets no limit of its own. In GitHub Actions, the job's timeout
+  ends the wait. By hand, the wait lasts until the run ends or someone
+  interrupts the command.
+- When the run failed or was cancelled, the command fails and names the run
+  by its URL. When there is no run, the command fails and names the commit.
+
+The command checks the fifth rule last, and only when the other four hold. It
+never waits for a tag that fails anyway.
 
 The tag is --tag, or in GitHub Actions the tag of the run. The command needs
-the whole history, the tags and origin/main.
+the whole history, the tags and origin/main. It also needs gh with a token,
+GH_TOKEN or gh's own login, and GITHUB_REPOSITORY, which names the repository.
+By hand, the command checks the fifth rule as in GitHub Actions. Without gh, a
+token or GITHUB_REPOSITORY the command fails: it never skips the rule.
 
 On success, the command writes these step outputs:
 
@@ -31,8 +52,12 @@ Usage: python3 -m forge release --tag [NAME]
 
 import argparse
 from collections.abc import Sequence
+import json
 import os
 import re
+import time
+from typing import Any
+import urllib.parse
 
 from checks import git
 from forge import github
@@ -43,8 +68,14 @@ RELEASE_TAG = re.compile(
     r"v(?P<major>0|[1-9][0-9]*)\.(?P<minor>0|[1-9][0-9]*)"
     r"\.(?P<patch>0|[1-9][0-9]*)"
 )
-MAIN = "refs/remotes/origin/main"
+# The branch that releases are tagged on, and its ref in the checkout.
+MAIN_BRANCH = "main"
+MAIN = f"refs/remotes/origin/{MAIN_BRANCH}"
 REGISTRY = "ghcr.io"
+# The workflow whose run on main a release needs, by its file's name.
+CI_WORKFLOW = "ci.yml"
+# The seconds between two looks at a ci run that has not ended.
+CI_POLL_SECONDS = 60
 
 
 def tag_of_run() -> str:
@@ -73,6 +104,15 @@ def image_tags(image: str, match: re.Match[str]) -> list[str]:
     return [f"{image}:{tag}" for tag in tags]
 
 
+def tagged_commit(tag: str) -> str:
+    """Returns the commit that a tag points to.
+
+    Args:
+        tag: The tag's name, which exists in the repository.
+    """
+    return git.run("rev-parse", f"refs/tags/{tag}^{{commit}}").strip()
+
+
 def commit_errors(tag: str, version: str) -> list[str]:
     """Returns the errors of the commit of a release tag.
 
@@ -81,7 +121,7 @@ def commit_errors(tag: str, version: str) -> list[str]:
         version: The tag's version, X.Y.Z.
     """
     errors = []
-    commit = git.run("rev-parse", f"refs/tags/{tag}^{{commit}}").strip()
+    commit = tagged_commit(tag)
     if git.call(
         ["git", "rev-parse", "-q", "--verify", MAIN], quiet=True
     ).returncode:
@@ -100,6 +140,106 @@ def commit_errors(tag: str, version: str) -> list[str]:
             f" '{cmake_version}', not {version}"
         )
     return errors
+
+
+def ci_run(repository: str, commit: str) -> dict[str, Any] | None:
+    """Returns the ci run of the push of a commit to main, or None.
+
+    GitHub gives each run with its latest attempt. The query asks for the
+    push runs of the commit on main. The function checks each run again, so
+    that a filter GitHub ignores cannot pass the rule. Of several such runs,
+    the newest counts.
+
+    Args:
+        repository: The repository, <owner>/<name>.
+        commit: The commit's full hash.
+
+    Returns:
+        The run as GitHub's REST API gives it, or None when there is none.
+
+    Raises:
+        github.StepError: gh cannot start or fails, for example without a
+            token.
+    """
+    query = urllib.parse.urlencode(
+        {
+            "head_sha": commit,
+            "event": "push",
+            "branch": MAIN_BRANCH,
+            "per_page": "100",
+        }
+    )
+    listed = json.loads(
+        github.gh(
+            "api",
+            f"repos/{repository}/actions/workflows/{CI_WORKFLOW}/runs?{query}",
+            "--jq",
+            ".workflow_runs",
+        )
+    )
+    runs = [
+        run
+        for run in listed
+        if run["event"] == "push"
+        and run["head_branch"] == MAIN_BRANCH
+        and run["head_sha"] == commit
+    ]
+    return max(runs, key=lambda run: run["run_number"], default=None)
+
+
+def ci_error(repository: str, commit: str) -> str:
+    """Returns why the ci run of a commit on main did not pass, or "".
+
+    Waits while the run is queued or in progress, a look every
+    CI_POLL_SECONDS, and prints the run's state at each look. The wait has no
+    limit of its own.
+
+    Args:
+        repository: The repository, <owner>/<name>.
+        commit: The commit's full hash.
+
+    Raises:
+        github.StepError: gh cannot start or fails, for example without a
+            token.
+    """
+    while True:
+        run = ci_run(repository, commit)
+        if run is None:
+            return (
+                f"the ci workflow has no run for the push of {commit} to"
+                f" {MAIN_BRANCH}"
+            )
+        url, attempt = run["html_url"], run["run_attempt"]
+        ended = run["status"] == "completed"
+        state = run["conclusion"] if ended else run["status"]
+        print(f"ci run {url}, attempt {attempt}: {state}", flush=True)
+        if ended:
+            break
+        time.sleep(CI_POLL_SECONDS)
+    if state == "success":
+        return ""
+    return (
+        f"the ci run of the push of {commit} to {MAIN_BRANCH} ended in"
+        f" {state}, not success: {url}"
+    )
+
+
+def write_outputs(repository: str, match: re.Match[str]) -> None:
+    """Writes the step outputs: the version, the images and their tags.
+
+    Args:
+        repository: The repository, <owner>/<name>.
+        match: The release tag, matched by RELEASE_TAG.
+    """
+    repository = repository.lower()
+    image = f"{REGISTRY}/{repository}"
+    github.set_output("version", match[0].removeprefix("v"))
+    github.set_output("image", image)
+    github.set_output("tags", ",".join(image_tags(image, match)))
+    owner = repository.partition("/")[0]
+    penumbra = f"{REGISTRY}/{owner}/penumbra"
+    github.set_output("penumbra", penumbra)
+    github.set_output("penumbra_tags", ",".join(image_tags(penumbra, match)))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -136,13 +276,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         github.error(message)
     if errors:
         return 1
-    repository = github.variable("GITHUB_REPOSITORY").lower()
-    image = f"{REGISTRY}/{repository}"
-    github.set_output("version", version)
-    github.set_output("image", image)
-    github.set_output("tags", ",".join(image_tags(image, match)))
-    owner = repository.partition("/")[0]
-    penumbra = f"{REGISTRY}/{owner}/penumbra"
-    github.set_output("penumbra", penumbra)
-    github.set_output("penumbra_tags", ",".join(image_tags(penumbra, match)))
+    repository = github.variable("GITHUB_REPOSITORY")
+    ci = ci_error(repository, tagged_commit(tag))
+    if ci:
+        github.error(ci)
+        return 1
+    write_outputs(repository, match)
     return 0
