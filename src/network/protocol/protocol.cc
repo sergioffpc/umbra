@@ -108,6 +108,8 @@ void PutTimeCode(WireWriter& out,
   }
 }
 
+// Reads an optional time code, as PutTimeCode writes one. A byte above 1
+// fails the read.
 std::optional<base::quantity::TimeCode> GetTimeCode(WireReader& wire) {
   const auto has = wire.Get<std::uint8_t>();
   if (has > 1) {
