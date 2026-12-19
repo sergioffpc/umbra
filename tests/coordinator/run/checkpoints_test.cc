@@ -74,8 +74,7 @@ Configure WithCheckpoints(const std::filesystem::path& directory,
     request.checkpoints = RunCheckpoints{
         .path = (directory / "checkpoint").string(),
         .interval = interval,
-        .version = "test",
-        .commit = "test",
+        .build = {.version = "test", .commit = "test"},
         .start = start,
     };
     request.control = control;
@@ -175,8 +174,7 @@ TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
                          [&](RunRequest& request) {
                            request.checkpoints = RunCheckpoints{
                                .path = checkpoint.string(),
-                               .version = "test",
-                               .commit = "test",
+                               .build = {.version = "test", .commit = "test"},
                            };
                            request.control = &control;
                          });
@@ -347,8 +345,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
   ASSERT_TRUE(
       checkpoint::WriteCheckpoint(
           (directory / "checkpoint").string(),
-          {.umbra = "another",
-           .commit = {},
+          {.build = {.version = "another", .commit = {}},
            .scene = "shot.usda",
            .settings = "/Render/final",
            .layers = {{.identifier = "shot.usda", .sha1 = "0"}}},

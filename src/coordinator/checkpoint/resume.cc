@@ -55,6 +55,7 @@
 #include <vector>
 
 #include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/film_value.h"
@@ -302,8 +303,12 @@ std::expected<StoredCheckpoint, std::string> RunOf(
   }
   StoredCheckpoint stored;
   stored.identity = {
-      .umbra = *std::move(version),
-      .commit = AttributeOf<std::string>(part, "umbra:commit").value_or(""),
+      .build =
+          {
+              .version = *std::move(version),
+              .commit =
+                  AttributeOf<std::string>(part, "umbra:commit").value_or(""),
+          },
       .scene = *std::move(scene),
       .settings = *std::move(settings),
       .layers = *std::move(layers),
@@ -422,12 +427,17 @@ std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
 std::expected<void, Error> CheckSameRun(const StoredCheckpoint& stored,
                                         const CheckpointIdentity& now) {
   const CheckpointIdentity& run = stored.identity;
-  if (run.umbra != now.umbra) {
-    return std::unexpected(Changed("umbra's version", run.umbra, now.umbra));
-  }
-  if (run.commit != now.commit) {
+  // A checkpoint holds its build's commit abbreviated, and this build holds
+  // its own in full. So both are compared abbreviated.
+  const base::core::Build run_build = base::core::Abbreviated(run.build);
+  const base::core::Build now_build = base::core::Abbreviated(now.build);
+  if (run_build.version != now_build.version) {
     return std::unexpected(
-        Changed("the commit umbra was built from", run.commit, now.commit));
+        Changed("umbra's version", run_build.version, now_build.version));
+  }
+  if (run_build.commit != now_build.commit) {
+    return std::unexpected(Changed("the commit umbra was built from",
+                                   run_build.commit, now_build.commit));
   }
   if (run.scene != now.scene) {
     return std::unexpected(Changed("the scene", run.scene, now.scene));

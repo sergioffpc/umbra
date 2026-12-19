@@ -40,8 +40,8 @@
 //   umbra:passRanges        those passes, as half-open ranges:
 //                           "[0,4) [12,16)"
 //   umbra:version           umbra's version
-//   umbra:commit            the commit umbra was built from (empty when
-//                           unknown)
+//   umbra:commit            the commit umbra was built from, abbreviated
+//                           (empty when unknown)
 //   umbra:scene             the scene's canonical path (CanonicalScenePath)
 //   umbra:settings          the render settings prim's path
 //   umbra:layers            one line per layer of the stage: its SHA-1, two
@@ -71,6 +71,7 @@
 #include <vector>
 
 #include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -83,10 +84,11 @@ namespace umbra::coordinator::checkpoint {
 // What a checkpoint says of its run, besides the frame. A resumed run must
 // match the identity to continue the run.
 struct CheckpointIdentity {
-  // umbra's version, and the abbreviated commit it was built from. The
-  // commit is empty when unknown.
-  std::string umbra;
-  std::string commit;
+  // The build of umbra that renders the run
+  // (include/umbra/base/core/build.h). The checkpoint records its version
+  // whole and its commit abbreviated, as base::core::Abbreviated gives it.
+  // An identity read back from a checkpoint holds the commit so.
+  base::core::Build build;
   // The scene's canonical path, as CanonicalScenePath gives it.
   std::string scene;
   // The render settings prim's path.

@@ -48,6 +48,7 @@
 
 #include "fake_render_node.h"
 #include "stage_render.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/network/protocol/protocol.h"
@@ -206,8 +207,10 @@ TEST_F(BlocksTest, AnyRenderNodeThatAsksGetsABlockWhileTheFrameHasPasses) {
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->render_nodes.size(), 2U);
-  EXPECT_EQ(figures->render_nodes.at(0).host, "render-01");
-  EXPECT_EQ(figures->render_nodes.at(1).host, "render-02");
+  EXPECT_EQ(figures->render_nodes.at(0).host,
+            base::quantity::HostName("render-01"));
+  EXPECT_EQ(figures->render_nodes.at(1).host,
+            base::quantity::HostName("render-02"));
   ASSERT_EQ(figures->products.size(), 1U);
   EXPECT_EQ(figures->products.front().passes_folded, 3U);
   EXPECT_EQ(figures->products.front().films, 2U);

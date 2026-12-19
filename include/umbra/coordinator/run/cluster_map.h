@@ -69,6 +69,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -107,7 +108,7 @@ struct RenderNodeRow {
   // The render node's number in the run, as the coordinator node names it.
   std::uint32_t number = 0;
   // The render node's host, as the coordinator node names it.
-  std::string host;
+  base::quantity::HostName host;
   // The passes folded from the render node's films, over every frame.
   std::uint64_t passes = 0;
   // Those passes as a whole percentage of the render's passes.

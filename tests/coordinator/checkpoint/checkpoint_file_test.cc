@@ -10,6 +10,12 @@
 // passes, and one product is not started. The file must read back equal,
 // field by field and mean by mean, with the run's identity.
 //
+// The file holds the build's commit abbreviated
+// (include/umbra/base/core/build.h), whatever length the run's build holds
+// it in. And the same run and frame write the same bytes. Every part's
+// header also records the second it is written, as OpenEXR's `capDate`,
+// which the comparison leaves out.
+//
 // A file that is not a checkpoint must be refused with an error, and never
 // read as one. The cases are a truncated file, another program's OpenEXR
 // file, and a file that is not OpenEXR at all.
@@ -24,6 +30,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -71,8 +79,7 @@ std::size_t PixelsOf(const std::array<std::int32_t, 2>& size) {
 // The identity of a run of two layers, one a file and one anonymous.
 CheckpointIdentity RunIdentity() {
   return {
-      .umbra = "1.4.0",
-      .commit = "8bf805a",
+      .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
       .layers =
@@ -175,8 +182,8 @@ void ExpectSameFrame(const CheckpointFrame& read,
 // Expects `read` to be the run `written`.
 void ExpectSameIdentity(const CheckpointIdentity& read,
                         const CheckpointIdentity& written) {
-  EXPECT_EQ(read.umbra, written.umbra);
-  EXPECT_EQ(read.commit, written.commit);
+  EXPECT_EQ(read.build.version, written.build.version);
+  EXPECT_EQ(read.build.commit, written.build.commit);
   EXPECT_EQ(read.scene, written.scene);
   EXPECT_EQ(read.settings, written.settings);
   ASSERT_EQ(read.layers.size(), written.layers.size());
@@ -203,6 +210,68 @@ TEST(CheckpointFileTest, ReadsBackTheFrameInProgressAsWritten) {
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
   ExpectSameIdentity(stored->identity, RunIdentity());
   ExpectSameFrame(stored->frame, frame);
+}
+
+// The bytes of the file at `path`, with the time of every header zeroed.
+// OpenImageIO writes the time as the `capDate` attribute of each part: a
+// string of 19 characters, "2026:12:19 14:13:09". Two writes of one
+// checkpoint differ there when a second passes between them.
+std::string BytesOf(const std::string& path) {
+  using std::string_view_literals::operator""sv;
+  // The attribute's name, its type and the length of its value.
+  constexpr std::string_view kCapDate = "capDate\0string\0\x13\0\0\0"sv;
+  constexpr std::size_t kDateLength = 19;
+  std::ifstream stream(path, std::ios::binary);
+  std::string bytes{std::istreambuf_iterator<char>(stream),
+                    std::istreambuf_iterator<char>()};
+  for (std::size_t at = bytes.find(kCapDate); at != std::string::npos;
+       at = bytes.find(kCapDate, at + kCapDate.size())) {
+    bytes.replace(at + kCapDate.size(), kDateLength, kDateLength, '0');
+  }
+  return bytes;
+}
+
+// The file holds the commit abbreviated: its first 12 digits, and its mark
+// of a tree with changes. A run whose build holds the whole hash reads back
+// with the abbreviated one, and with its version whole.
+TEST(CheckpointFileTest, HoldsTheCommitOfTheBuildAbbreviated) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  CheckpointIdentity identity = RunIdentity();
+  identity.build = {
+      .version = "1.4.0",
+      .commit = "0123456789abcdef0123456789abcdef01234567-dirty",
+  };
+
+  ASSERT_TRUE(WriteCheckpoint(path, identity, AFrame()).has_value());
+  const auto stored = ReadCheckpoint(path);
+
+  ASSERT_TRUE(stored.has_value()) << stored.error().message();
+  EXPECT_EQ(stored->identity.build.version, "1.4.0");
+  EXPECT_EQ(stored->identity.build.commit, "0123456789ab-dirty");
+}
+
+// The same run and frame write the same bytes, but for the time of the
+// write. The whole hash and its abbreviation name one commit, so they
+// write the same bytes too.
+TEST(CheckpointFileTest, WritesTheSameBytesForTheSameRunAndFrame) {
+  const ScratchDirectory scratch;
+  const std::string first = (scratch.path() / "first").string();
+  const std::string second = (scratch.path() / "second").string();
+  const std::string abbreviated = (scratch.path() / "abbreviated").string();
+  CheckpointIdentity whole = RunIdentity();
+  whole.build.commit = "0123456789abcdef0123456789abcdef01234567";
+  CheckpointIdentity cut = RunIdentity();
+  cut.build.commit = "0123456789ab";
+
+  ASSERT_TRUE(WriteCheckpoint(first, whole, AFrame()).has_value());
+  ASSERT_TRUE(WriteCheckpoint(second, whole, AFrame()).has_value());
+  ASSERT_TRUE(WriteCheckpoint(abbreviated, cut, AFrame()).has_value());
+
+  const std::string bytes = BytesOf(first);
+  EXPECT_EQ(bytes.size(), std::filesystem::file_size(first));
+  EXPECT_TRUE(bytes == BytesOf(second));
+  EXPECT_TRUE(bytes == BytesOf(abbreviated));
 }
 
 // A checkpoint of the default time reads back with no time code.

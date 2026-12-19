@@ -216,8 +216,7 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
   const checkpoint::CheckpointFrame frame{
       .time_code = 1001.0, .products = {product}, .files = {}};
   const checkpoint::CheckpointIdentity identity{
-      .umbra = "1.4.0",
-      .commit = "8bf805a",
+      .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
       .layers = {},
