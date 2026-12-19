@@ -15,7 +15,10 @@ name: fuzz
 # - after it, a run under UBSan fuzzes each target from that corpus, and
 #   keeps none;
 # - every week, a pruning run drops the inputs of the corpus that add no
-#   coverage.
+#   coverage;
+# - a release or hotfix pull request into main fuzzes each target under ASan
+#   and under UBSan, whatever it changes. The ci workflow calls this workflow
+#   for it, in its release profile.
 #
 # A crash fails the job, and its input is an artifact of the run.
 on:
@@ -85,11 +88,21 @@ on:
     # The pruning run, every Sunday.
     - cron: '47 5 * * 0'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        description: Fuzz for a release, each target under each sanitizer
+        type: boolean
+        default: false
 
 permissions: {}
 
+# The group names this workflow itself. In a called run, github.workflow is
+# the caller's name, and the group would be the caller's own. A called run
+# has a group of its own, so that no run of this workflow on the same pull
+# request cancels it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.schedule || github.ref }}
+  group: fuzz-${{ inputs.release && 'release-' || '' }}${{ github.event.pull_request.number || github.event.schedule || github.ref }}
   cancel-in-progress: true
 
 # Each job's timeout-minutes is its build and its fuzzing time with margin,
@@ -97,9 +110,10 @@ concurrency:
 jobs:
   # Whether the pull request changes C++ code, not only its comments
   # (forge/changes.py, which owns the rules). A change to comments alone
-  # cannot change what a fuzz target finds.
+  # cannot change what a fuzz target finds. A pull request into main is a
+  # release or a hotfix, which the release job fuzzes.
   changes:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.base_ref != 'main'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -153,12 +167,48 @@ jobs:
           mode: code-change
           sanitizer: address
 
+  # The run of a release: each target under each sanitizer, from the corpus
+  # that the batch runs keep. Only the ci workflow starts it, by calling this
+  # workflow from its release profile.
+  release:
+    name: release (${{ matrix.sanitizer }})
+    if: inputs.release
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, undefined]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      # Downloads the corpus that the batch runs keep as artifacts.
+      actions: read
+    steps:
+      # Every target is kept, as in the pull-request job.
+      - name: Build the fuzz targets
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: c++
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          keep-unaffected-fuzz-targets: true
+          sanitizer: ${{ matrix.sanitizer }}
+
+      # Ten minutes in all, shared by the targets.
+      - name: Fuzz
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          fuzz-seconds: 600
+          mode: code-change
+          sanitizer: ${{ matrix.sanitizer }}
+
   # The batch run, every day and when dispatched; the corpus it keeps is
   # that of the ASan build, which every run shares.
   batch:
     if: >-
-      github.event_name == 'workflow_dispatch'
-      || github.event.schedule == '17 3 * * *'
+      !inputs.release
+      && (github.event_name == 'workflow_dispatch'
+          || github.event.schedule == '17 3 * * *')
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:

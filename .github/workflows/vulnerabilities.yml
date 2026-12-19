@@ -3,9 +3,10 @@
 name: vulnerabilities
 
 # Checks umbra's dependencies against databases of known vulnerabilities,
-# every week and on demand. It gates no pull request: a pull request that
-# changes what is ignored, or this workflow, runs only the check of the
-# ignored vulnerabilities. What it scans:
+# every week and on demand. A pull request that changes what is ignored, or
+# this workflow, runs only the check of the ignored vulnerabilities. A
+# release or hotfix pull request into main runs the scans too: the ci
+# workflow calls this workflow for it, in its release profile. What it scans:
 #
 # - the submodules of third_party/, by OSV-Scanner, which finds each one's
 #   upstream repository and pinned commit in the repository's git data and
@@ -13,14 +14,17 @@ name: vulnerabilities
 # - the image of the latest release, by Grype, from the SPDX SBOM its
 #   GitHub Release carries: the Ubuntu packages Chisel cut into it, beside
 #   the submodules. Until the first release there is none, and the job says
-#   so and scans nothing.
+#   so and scans nothing. Called for a release, it scans the image that the
+#   caller's release-image job builds, from the SBOM that job keeps.
 #
 # The findings go to GitHub code scanning, one category per scanner and
 # architecture, which keeps one alert per finding across runs and closes it
-# once a run no longer reports it. A run does not fail on a finding: each is
-# an alert for the maintainer to fix, or to verify that umbra is not
+# once a run no longer reports it. A weekly run does not fail on a finding:
+# each is an alert for the maintainer to fix, or to verify that umbra is not
 # affected and ignore in .github/vulnerabilities/, with the reason and the
-# date of the check, which the ignores job requires. The NVIDIA downloads
+# date of the check, which the ignores job requires. Called for a release, a
+# finding fails its scan's job, after the upload of its alert: a release
+# ships no known vulnerability that is not ignored. The NVIDIA downloads
 # (CUDA, OptiX) are in no open vulnerability database, and are not scanned.
 on:
   schedule:
@@ -32,11 +36,21 @@ on:
       - .github/vulnerabilities/**
       - forge/vulnerability_ignores.py
       - forge/release_sbom.py
+  workflow_call:
+    inputs:
+      release:
+        description: Scan for a release, the image that the caller builds
+        type: boolean
+        default: false
 
 permissions: {}
 
+# The group names this workflow itself. In a called run, github.workflow is
+# the caller's name, and the group would be the caller's own. A called run
+# has a group of its own, so that no run of this workflow on the same pull
+# request cancels it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: vulnerabilities-${{ inputs.release && 'release-' || '' }}${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -65,7 +79,7 @@ jobs:
   # timeout-minutes: these are the exceptions docs/maintaining.md names.
   submodules:
     needs: ignores
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || inputs.release
     permissions:
       # The reusable workflow's upload reads the run's metadata.
       actions: read
@@ -81,14 +95,15 @@ jobs:
         --config=.github/vulnerabilities/osv-scanner.toml
         ./
       upload-sarif: true
-      fail-on-vuln: false
+      # Only a release fails on a finding.
+      fail-on-vuln: ${{ inputs.release == true }}
 
   # The image of each architecture has its own SBOM, and its findings their
   # own category.
   release-image:
     name: release-image (${{ matrix.arch }})
     needs: ignores
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || inputs.release
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     strategy:
@@ -108,24 +123,35 @@ jobs:
 
       - name: Release SBOM
         id: sbom
+        if: ${{ !inputs.release }}
         env:
           GH_TOKEN: ${{ github.token }}
           ARCH: ${{ matrix.arch }}
         run: python3 -m forge deps --release-sbom sbom.spdx.json --arch "${ARCH}"
 
+      # The SBOM that the caller's release-image job keeps, sbom.spdx.json.
+      - name: SBOM of the image the caller builds
+        if: inputs.release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-sbom-${{ matrix.arch }}
+
       - name: Scan
         id: scan
-        if: steps.sbom.outputs.found == 'true'
+        if: inputs.release || steps.sbom.outputs.found == 'true'
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           sbom: sbom.spdx.json
           grype-version: v0.122.1
           config: .github/vulnerabilities/grype.yaml
           output-format: sarif
-          fail-build: false
+          # Only a release fails on a finding, from Grype's lowest severity.
+          fail-build: ${{ inputs.release && 'true' || 'false' }}
+          severity-cutoff: ${{ inputs.release && 'negligible' || 'medium' }}
 
+      # The failed scan of a release has written its findings too.
       - name: Upload to code scanning
-        if: steps.sbom.outputs.found == 'true'
+        if: ${{ !cancelled() && (inputs.release || steps.sbom.outputs.found == 'true') }}
         uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}

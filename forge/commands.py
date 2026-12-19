@@ -2367,8 +2367,8 @@ AUDIT = Command(
                 " without ccache, in build/repeatable/first and"
                 " build/repeatable/second, installs each next to its tree and"
                 " compares the two installed trees path by path. It takes"
-                " two cold release builds, and CI does not run it: the"
-                " maintainer runs it before a release."
+                " two cold release builds. CI runs it on a release pull"
+                " request only, in its repeatable job."
             ),
         ),
         Flavor(
