@@ -61,6 +61,9 @@ The vulnerabilities workflow calls these:
 - ``vulnerability_ignores``: the vulnerabilities that its scans ignore;
 - ``release_sbom``: the SBOM of the latest release's image.
 
+The fuzz workflow calls ``fuzz_code_change``: the targets that
+ClusterFuzzLite built, fuzzed from the corpus that its batch runs keep.
+
 The maintainer runs this one by hand, before a release:
 
 - ``repeatable``: two installed trees of the release build, bit for bit.

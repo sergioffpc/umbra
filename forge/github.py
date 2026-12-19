@@ -14,6 +14,7 @@ summary is Markdown. It is appended to the file named by
 from collections.abc import Mapping
 import json
 import os
+import pathlib
 import subprocess
 import sys
 from typing import Any
@@ -194,3 +195,29 @@ def gh(*args: str, stdin: str | None = None) -> str:
         program = " ".join(command[:3])
         raise StepError(f"{program} exited with status {result.returncode}")
     return result.stdout
+
+
+def gh_download(path: pathlib.Path, *args: str) -> None:
+    """Runs the GitHub CLI and writes its standard output to a file.
+
+    The output is bytes, such as the archive of ``gh api .../zip``. Its
+    standard error passes through. gh authenticates with ``GH_TOKEN``.
+
+    Args:
+        path: The file to write.
+        *args: The gh arguments.
+
+    Raises:
+        StepError: gh cannot start or exits with a non-zero status.
+    """
+    command = ["gh", *args]
+    try:
+        with open(path, "wb") as output:
+            result = subprocess.run(
+                command, cwd=git.REPO_ROOT, stdout=output, check=False
+            )
+    except OSError as error_:
+        raise StepError(f"gh: {error_.strerror}") from error_
+    if result.returncode:
+        program = " ".join(command[:3])
+        raise StepError(f"{program} exited with status {result.returncode}")

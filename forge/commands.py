@@ -99,6 +99,9 @@ FUZZ_TARGETS = (
 )
 # How long fuzz runs each target by default, in seconds.
 FUZZ_SECONDS = 60
+# The sanitizers that ClusterFuzzLite builds the targets with for the fuzz
+# workflow.
+FUZZ_SANITIZERS = ("address", "undefined")
 # The variables that ClusterFuzzLite's compile sets for fuzz --oss-fuzz:
 # - the compiler and its sanitizer and coverage flags, which CMake takes from
 #   the environment;
@@ -190,6 +193,10 @@ class Options:
             file.
         fuzz_target: The fuzz target to run; None for every one.
         fuzz_seconds: How long fuzz runs each target, in seconds.
+        code_change: The sanitizer that fuzz --code-change runs the targets
+            of ClusterFuzzLite's build under; None for the other flavors.
+        total_seconds: How long fuzz --code-change fuzzes, in seconds,
+            shared by the targets.
         suite: The suite of bench: quick, full or smoke.
         bench_label: The label of the bench cases to run, gpu; None for the
             cases that need no GPU.
@@ -290,6 +297,8 @@ class Options:
     check: bool = False
     fuzz_target: str | None = None
     fuzz_seconds: int = FUZZ_SECONDS
+    code_change: str | None = None
+    total_seconds: int = 0
     suite: str = "quick"
     bench_label: str | None = None
     tier: str | None = None
@@ -1074,6 +1083,22 @@ def fuzz_oss_fuzz(options: Options) -> list[Step]:
             ),
         ]
     return steps
+
+
+def fuzz_code_change(options: Options) -> list[Step]:
+    """Returns the step that fuzzes the targets of ClusterFuzzLite's build."""
+    assert options.code_change is not None  # The flavor's flag gives it.
+    return [
+        Call(
+            "forge.fuzz_code_change",
+            [
+                "--sanitizer",
+                options.code_change,
+                "--total-seconds",
+                str(options.total_seconds),
+            ],
+        )
+    ]
 
 
 def format_sources(options: Options) -> list[Step]:
@@ -2096,6 +2121,40 @@ FUZZ = Command(
                 + ", ".join(OSS_FUZZ_VARIABLES)
                 + ", and fails when one is not set."
             ),
+        ),
+        Flavor(
+            "Fuzz the targets that ClusterFuzzLite built, from the corpus"
+            " that the batch runs keep, for a time that they share.",
+            fuzz_code_change,
+            "--code-change address --total-seconds 120",
+            flag=Arg(
+                ("--code-change",),
+                "code_change",
+                "fuzz the targets that ClusterFuzzLite built under"
+                " SANITIZER, address or undefined",
+                metavar="SANITIZER",
+                choices=FUZZ_SANITIZERS,
+            ),
+            args=(
+                Arg(
+                    ("--total-seconds",),
+                    "total_seconds",
+                    "how long to fuzz, shared by the targets",
+                    metavar="N",
+                    required=True,
+                    parse=int,
+                ),
+            ),
+            details=(
+                "The code-change jobs of the fuzz workflow run it after"
+                " ClusterFuzzLite's build_fuzzers, in place of its"
+                " run_fuzzers. It makes two requests to the GitHub API for"
+                " each target. A crash that reproduces fails it, and its"
+                " input goes to build/fuzz/crashes/ (see"
+                " forge/fuzz_code_change.py). gh authenticates with"
+                " GH_TOKEN, which needs actions: read."
+            ),
+            ci=True,
         ),
     ),
 )
