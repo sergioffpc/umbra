@@ -40,6 +40,13 @@
 //   A network file system never reaches the block layer, so getrusage misses
 //   them. They are the whole machine's, every process and every such mount
 //   summed. Without such a mount, they are absent.
+// - The time blocked on a FUSE mount comes from samples of umbra's own
+//   threads (include/umbra/base/machine/wait_sampler.h). PSI misses most of
+//   the wait on a FUSE server, virtiofs included. So the meter has the
+//   process's wait sampler sample every 10 ms while the meter lives. A
+//   sample counts toward the disk for a virtiofs mount, and toward the
+//   network for a FUSE network mount. Without a readable system call, the
+//   sampled times are absent.
 //
 // The two together tell two kinds of load apart. A load that waited on a
 // cold or throttled disk has blocked time near the phase's, and many bytes
@@ -58,7 +65,9 @@
 #include <string>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/network_mounts.h"
+#include "umbra/base/machine/wait_sampler.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -83,7 +92,28 @@ struct IoFigures {
   // The bytes the machine wrote to its NFS and SMB servers. None when the
   // machine has no such mount.
   std::optional<std::uint64_t> network_written_bytes;
+  // The time the wait sampler caught a thread of umbra waiting on a
+  // virtiofs mount. It is a wall time, in steps of 10 ms at most. None
+  // when the sampler has no source.
+  std::optional<std::chrono::duration<double>> sampled_disk_blocked;
+  // The same time for a FUSE network mount.
+  std::optional<std::chrono::duration<double>> sampled_network_blocked;
 };
+
+// Returns the sampled time of `figures` that belongs to a phase whose file
+// is on `file_system`: the time of the resource that a wait on the file
+// counts toward (WaitResourceOf). It is the disk's for virtiofs, and the
+// network's for a FUSE network mount. It returns none for a file on any
+// other file system, and when the sampler has no source.
+[[nodiscard]] std::optional<std::chrono::duration<double>> SampledBlockedOn(
+    const IoFigures& figures, const FileSystem& file_system);
+
+// Returns the time that a phase of `figures`, whose file is on
+// `file_system`, was blocked on IO. It is the larger of the PSI time,
+// `blocked`, and the sampled time (SampledBlockedOn). The two may overlap,
+// so they do not add up. It returns none when neither time has a source.
+[[nodiscard]] std::optional<std::chrono::duration<double>> BlockedOn(
+    const IoFigures& figures, const FileSystem& file_system);
 
 // Formats the figures of a phase's debug line. Without PSI the blocked time
 // reads "unknown". The network bytes follow when the machine has a network
@@ -95,12 +125,13 @@ struct IoFigures {
 
 // The IO counters of the kernel, read as a phase starts. Read() gives their
 // growth since then. Construction opens and parses a few small files, and
-// each Read() all but one. So a meter belongs where a phase is timed. It never
-// runs on a device's thread or the render's hot path
+// each Read() all but one. While it lives, the process's wait sampler
+// samples at the pace of a phase. So a meter belongs where a phase is timed.
+// It never runs on a device's thread or the render's hot path
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 class IoMeter {
  public:
-  // Reads the counters: the phase's start.
+  // Starts the sampling, and reads the counters: the phase's start.
   IoMeter();
 
   // Returns the figures from the meter's construction to now. It reads the
@@ -123,12 +154,18 @@ class IoMeter {
     // The bytes each NFS and SMB mount of the machine moved since it was
     // mounted.
     NetworkMountBytes network;
+    // The time the process's wait sampler has caught. None without a
+    // source.
+    std::optional<SampledWaits> sampled;
   };
 
   // Reads the counters now. The stall total comes from the file at
   // `pressure_path`.
   [[nodiscard]] static Sample Take(const std::string& pressure_path);
 
+  // Has the process's wait sampler sample while the meter lives. It is the
+  // first member, so the sampling starts before the counters are read.
+  WaitSampler::Span sampling_;
   // The cgroup's io.pressure file, found at construction. It is empty when
   // umbra's cgroup v2 is unknown.
   std::string pressure_path_;

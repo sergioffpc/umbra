@@ -14,7 +14,10 @@ umbra_add_module(
   network_mounts.cc
   node_figures.cc
   system_figures.cc
+  thread_wait.cc
+  wait_sampler.cc
   DEPENDS
   base::core
   base::diagnostic
-  base::quantity)
+  base::quantity
+  base::thread)

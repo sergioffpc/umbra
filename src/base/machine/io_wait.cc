@@ -15,13 +15,17 @@
 //    and ru_oublock sum every thread of the process, living or joined.
 // 4. A sample also reads the byte counters of the machine's NFS and SMB
 //    mounts (include/umbra/base/machine/network_mounts.h).
-// 5. Read() takes a second sample from the same file and subtracts. A
+// 5. A sample also reads the time the process's wait sampler has caught
+//    (include/umbra/base/machine/wait_sampler.h). The meter's span keeps the
+//    sampler sampling from before the first sample to after the last.
+// 6. Read() takes a second sample from the same file and subtracts. A
 //    counter never falls. So a fall can only be a misread, and gives 0.
 
 #include "umbra/base/machine/io_wait.h"
 
 #include <sys/resource.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <format>
@@ -30,7 +34,10 @@
 
 #include "cgroup.h"
 #include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/network_mounts.h"
+#include "umbra/base/machine/thread_wait.h"
+#include "umbra/base/machine/wait_sampler.h"
 
 namespace umbra::base::machine {
 namespace {
@@ -58,6 +65,29 @@ std::uint64_t NonNegative(std::int64_t count) {
 
 }  // namespace
 
+std::optional<std::chrono::duration<double>> SampledBlockedOn(
+    const IoFigures& figures, const FileSystem& file_system) {
+  switch (WaitResourceOf(file_system)) {
+    case WaitResource::kDisk:
+      return figures.sampled_disk_blocked;
+    case WaitResource::kNetwork:
+      return figures.sampled_network_blocked;
+    case WaitResource::kNone:
+      break;
+  }
+  return std::nullopt;
+}
+
+std::optional<std::chrono::duration<double>> BlockedOn(
+    const IoFigures& figures, const FileSystem& file_system) {
+  const std::optional<std::chrono::duration<double>> sampled =
+      SampledBlockedOn(figures, file_system);
+  if (!figures.blocked.has_value() || !sampled.has_value()) {
+    return figures.blocked.has_value() ? figures.blocked : sampled;
+  }
+  return std::max(*figures.blocked, *sampled);
+}
+
 std::string FormatIoFigures(const IoFigures& figures) {
   std::string line = std::format(
       "blocked on IO {}; {} major faults, {} read, {} written",
@@ -77,7 +107,9 @@ std::string FormatIoFigures(const IoFigures& figures) {
 }
 
 IoMeter::IoMeter()
-    : pressure_path_(PressurePath()), start_(Take(pressure_path_)) {}
+    : sampling_(ProcessWaitSampler(), SamplingPace::kPhase),
+      pressure_path_(PressurePath()),
+      start_(Take(pressure_path_)) {}
 
 IoFigures IoMeter::Read() const {
   const Sample end = Take(pressure_path_);
@@ -89,6 +121,8 @@ IoFigures IoMeter::Read() const {
           Growth(start_.written_blocks, end.written_blocks) * kBlockBytes,
       .network_read_bytes = std::nullopt,
       .network_written_bytes = std::nullopt,
+      .sampled_disk_blocked = std::nullopt,
+      .sampled_network_blocked = std::nullopt,
   };
   if (const auto network = NetworkGrowth(start_.network, end.network)) {
     figures.network_read_bytes = network->read.Value();
@@ -97,6 +131,13 @@ IoFigures IoMeter::Read() const {
   if (start_.stalled_us.has_value() && end.stalled_us.has_value()) {
     figures.blocked =
         std::chrono::microseconds(Growth(*start_.stalled_us, *end.stalled_us));
+  }
+  if (start_.sampled.has_value() && end.sampled.has_value()) {
+    figures.sampled_disk_blocked = std::max(
+        end.sampled->disk - start_.sampled->disk, std::chrono::microseconds(0));
+    figures.sampled_network_blocked =
+        std::max(end.sampled->network - start_.sampled->network,
+                 std::chrono::microseconds(0));
   }
   return figures;
 }
@@ -108,6 +149,7 @@ IoMeter::Sample IoMeter::Take(const std::string& pressure_path) {
       .read_blocks = 0,
       .written_blocks = 0,
       .network = ReadNetworkMounts(),
+      .sampled = ProcessWaitSampler().Read(),
   };
   // NOLINTNEXTLINE(misc-include-cleaner): <sys/resource.h> declares it.
   rusage usage{};
