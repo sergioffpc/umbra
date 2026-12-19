@@ -96,6 +96,21 @@ void PostOwnDevices(const RenderNode& node,
       std::chrono::steady_clock::now());
 }
 
+// The heartbeat of `sources` now. Until the render node is ready, it
+// holds nothing of a frame, a pass or a device. From then on it says how
+// far the feeds are and what each device says of itself, and the devices'
+// figures go on the process's board.
+protocol::NodeHeartbeat HeartbeatOf(const BeatSources& sources) {
+  const NodeStage* const stage = sources.stage.load();
+  if (stage == nullptr) {
+    return {};
+  }
+  protocol::NodeHeartbeat heartbeat = sources.feeds->Heartbeat();
+  heartbeat.devices = stage->LiveFigures();
+  PostOwnDevices(*sources.node, *sources.host, heartbeat.devices);
+  return heartbeat;
+}
+
 }  // namespace
 
 void Beat(const std::stop_token& stop, Outbox& outbox,
@@ -112,11 +127,8 @@ void Beat(const std::stop_token& stop, Outbox& outbox,
     if (clock() < next) {
       continue;
     }
-    protocol::NodeHeartbeat heartbeat = sources.feeds->Heartbeat();
-    heartbeat.devices = sources.stage->LiveFigures();
-    PostOwnDevices(*sources.node, *sources.host, heartbeat.devices);
     outbox.Post(
-        [heartbeat = std::move(heartbeat)](transport::Connection& connection) {
+        [heartbeat = HeartbeatOf(sources)](transport::Connection& connection) {
           return protocol::Send(connection, heartbeat);
         });
     next = clock() + protocol::kHeartbeatInterval;

@@ -169,8 +169,8 @@ class Members {
   //    call.
   // 2. Look at the next connection in turn that has a message, and give
   //    what it means for the run.
-  //    a. Deal with a joining render node's join or leave here. Give
-  //       kJoined when the render node is accepted.
+  //    a. Deal with a joining render node's join, heartbeat or leave
+  //       here. Give kJoined when the render node is accepted.
   //    b. Give an accepted render node silent for kSilence as lost.
   // 3. Wait a moment when no connection has anything.
   //
@@ -242,8 +242,9 @@ class Members {
   [[nodiscard]] MemberEvent Received(
       std::size_t position, const network::transport::Received& received);
   // Handles `received`, which the joining render node at `position` of
-  // members_ sent. Accepts or refuses its join. Turns it away for a leave
-  // or any other message. Gives kJoined when it accepts the render node.
+  // members_ sent. Accepts or refuses its join. Hears its heartbeat, which
+  // changes nothing of the run. Turns it away for a leave or any other
+  // message. Gives kJoined when it accepts the render node.
   [[nodiscard]] MemberEvent Joining(
       std::size_t position, const network::transport::Received& received);
   // Accepts the joining render node at `position`, which sent `ready`. Refuses

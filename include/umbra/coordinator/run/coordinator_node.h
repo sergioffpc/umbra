@@ -22,12 +22,12 @@
 //
 // 1. The render node connects. The coordinator node sends it the run (kRun),
 //    with the frame in progress.
-// 2. The render node opens the stage itself. This may take minutes, while
-//    the other render nodes render on.
+// 2. The render node opens the stage itself, which may take minutes. Its
+//    heartbeats come meanwhile, and keep it out of the run. Any other
+//    message but kReady and kBye turns it away.
 // 3. The render node joins (kReady) with the identity of the stage it opened.
-//    The stage identity is the digest of each layer the stage used, and of
-//    its color configuration
-//    (include/umbra/contract/provenance/stage_identity.h).
+//    The stage identity is the digest of each layer the stage used, and of its
+//    color configuration (include/umbra/contract/provenance/stage_identity.h).
 // 4. The coordinator node compares that identity with its own. It computed its
 //    own as it read the stage, with payloads loaded, before closing it.
 //    a. When the two are the same, the coordinator node accepts the render node

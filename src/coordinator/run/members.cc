@@ -13,9 +13,11 @@
 //       the run to deal with.
 //    b. A joining render node's join is checked against the coordinator node's
 //       stage identity, and accepted or refused.
-//    c. A joining render node's leave, or any other message of it, turns
+//    c. A joining render node's heartbeat is heard. It beats while it opens
+//       its stage, and stays out of the run.
+//    d. A joining render node's leave, or any other message of it, turns
 //       it away.
-//    d. A joining render node that is lost is forgotten.
+//    e. A joining render node that is lost is forgotten.
 // 4. When no connection has anything, Next rests kIdle, and then gives no
 //    event. It polls each connection in turn with a Receive that waits for
 //    nothing. A network::transport::Connection can wait only on itself. A wait
@@ -291,6 +293,10 @@ MemberEvent Members::Joining(std::size_t position,
     UMBRA_LOG_WARNING(kCluster, "{} cannot take part in the run: {}",
                       member.Name(), reason);
     TurnAway(position, std::move(reason));
+    return {};
+  }
+  if (received.kind == MessageKind::kHeartbeat) {
+    // A render node beats while it opens its stage. It stays out of the run.
     return {};
   }
   if (received.kind != MessageKind::kReady) {

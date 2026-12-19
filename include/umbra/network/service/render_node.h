@@ -152,8 +152,10 @@
 // (kCoordinatorNodeLost). Its caller destroys the stage and the devices, and
 // searches for a coordinator node again.
 //
-// Heartbeats. Every second, a heartbeat tells the coordinator node that the
-// render node is there. The heartbeat also counts the passes the devices
+// Heartbeats. Every second from the run on (kRun), a heartbeat tells the
+// coordinator node that the render node is there. So a render node whose
+// stage takes long to open is heard meanwhile. Once the render node is
+// ready (kReady), the heartbeat also counts the passes the devices
 // have finished, for each product frame of the current frame. It counts them
 // whether or not a partial film has carried them. So the coordinator node's
 // progress moves between two partial films

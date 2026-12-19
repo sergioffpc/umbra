@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -66,15 +67,17 @@ enum class FrameState : std::uint8_t { kRendering, kLeft, kFailed };
 // `host`.
 struct BeatSources {
   const FrameFeeds* feeds;
-  const NodeStage* stage;
+  // Null until the render node is ready (kReady). A heartbeat then holds
+  // nothing of a frame, a pass or a device.
+  std::atomic<const NodeStage * UMBRA_NULLABLE> stage;
   const RenderNode* node;
   const base::identity::HostName* host;
 };
 
 // Posts a heartbeat of `sources` through `outbox` every kHeartbeatInterval
-// of `clock`, until `stop` is requested. Each heartbeat puts the devices'
-// figures on the process's board too, under the id of no render node, so
-// that `umbra join` shows its own devices
+// of `clock`, until `stop` is requested. Once the render node is ready,
+// each heartbeat puts the devices' figures on the process's board too, under
+// the id of no render node, so that `umbra join` shows its own devices
 // (include/umbra/base/machine/live_devices.h). They go off the board as the
 // beat stops. The outbox logs a heartbeat not sent at
 // debug level only, since the thread that receives finds the connection closed.
