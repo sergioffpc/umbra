@@ -222,8 +222,9 @@ Value HintOf(const Hint& hint) {
         {.name = figure.name, .value = HintFigureOf(figure.value)});
   }
   Object members{{.name = "rule", .value = hint.rule}};
-  if (!hint.render_node.empty()) {
-    members.push_back({.name = "render_node", .value = hint.render_node});
+  if (!hint.render_node.IsEmpty()) {
+    members.push_back(
+        {.name = "render_node", .value = std::string(hint.render_node.Text())});
   }
   if (!hint.device.empty()) {
     members.push_back({.name = "device", .value = hint.device});
