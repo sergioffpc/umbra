@@ -21,9 +21,8 @@ steps:
 4. It writes its render products as OpenEXR files, denoised, with
    checkpoints to suspend and resume a run.
 
-umbra shades light on its CPU devices. A path tracer carries light from the
-lights to the camera, over any number of matte surfaces. Its GPU devices
-compute no light yet (see the README's *Status*). penumbra is umbra's render farm manager. It queues jobs across
+umbra shades light on its CPU and GPU devices. A path tracer carries light
+from the lights to the camera, over any number of matte surfaces. penumbra is umbra's render farm manager. It queues jobs across
 hosts, and runs each task of a job as a container of umbra's release image
 (see the README's *penumbra, umbra's render farm*).
 
