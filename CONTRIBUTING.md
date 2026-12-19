@@ -681,7 +681,13 @@ enforce these rules.
   - an index or a count is an `Index<Tag>` or a `Count<Tag>`
     (`include/umbra/base/quantity/index.h`);
   - a share is a `Fraction` (`include/umbra/base/quantity/fraction.h`);
-  - an identity is an `enum class`.
+  - an identity is an `enum class`;
+  - an exact ratio is a `Rational`
+    (`include/umbra/base/quantity/rational.h`);
+  - an IPv4 address, a port and a host's name are an `Ipv4Address`, a
+    `Port` and a `HostName` (`include/umbra/base/quantity/network.h`);
+  - a version and a commit travel together as a `Build`
+    (`include/umbra/base/core/build.h`).
 - A raw number or string stands only as a local, at a boundary, or where
   the value has no dimension by nature. A boundary is a dependency, or the
   encoders of the wire and of the files.

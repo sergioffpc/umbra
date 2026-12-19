@@ -42,11 +42,13 @@
 #include <expected>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/discovery/cluster.h"
 
 namespace umbra::network::discovery {
@@ -56,8 +58,10 @@ using std::chrono::hours;
 using std::chrono::milliseconds;
 using std::chrono::seconds;
 using ::umbra::base::bridge::mdns::Instance;
-using ::umbra::base::bridge::mdns::Ipv4Address;
 using ::umbra::base::bridge::mdns::Message;
+using ::umbra::base::quantity::HostName;
+using ::umbra::base::quantity::Ipv4Address;
+using ::umbra::base::quantity::Port;
 
 // The TTL of an announced SRV record (RFC 6762, section 10).
 constexpr seconds kSrvTtl{120};
@@ -74,6 +78,12 @@ constexpr Ipv4Address kSecondAddress{.octets = {10, 0, 0, 7}};
 // The address of another machine.
 constexpr Ipv4Address kOtherAddress{.octets = {192, 168, 1, 8}};
 
+// Returns the cluster named `text`, which is a valid name. When it is not,
+// the test aborts.
+ClusterName Cluster(std::string_view text) {
+  return ClusterName::FromText(text).value();
+}
+
 // Returns the instance of `cluster` that `host` serves on `port`. Its TXT
 // record gives umbra's version, as a coordinator node announces it.
 Instance MakeInstance(std::string cluster, std::string host,
@@ -81,8 +91,8 @@ Instance MakeInstance(std::string cluster, std::string host,
   return {
       .service_type = std::string(kServiceType),
       .name = std::move(cluster),
-      .host = std::move(host),
-      .port = port,
+      .host = HostName(std::move(host)),
+      .port = Port{port},
       .addresses = {kCoordinatorNodeAddress},
       .txt = {{.key = "version", .value = "0.1.0"}},
   };
@@ -122,16 +132,15 @@ Message Goodbye(const Instance& instance) {
 // render node finds it at kCoordinatorNodeAddress.
 CoordinatorNode ExpectedCoordinatorNode() {
   return {
-      .host = "render-01",
-      .address = kCoordinatorNodeAddress,
-      .port = 41234,
+      .host = HostName("render-01"),
+      .endpoint = {.address = kCoordinatorNodeAddress, .port = Port{41234}},
   };
 }
 
 // Returns a browser of the cluster `render` that finds its coordinator node at
 // `now`. The coordinator node is ready at once.
 Browser FoundAt(Clock::time_point now) {
-  Browser browser("render", 7, kStart);
+  Browser browser(Cluster("render"), 7, kStart);
   const std::vector<BrowseEvent> events = browser.Receive(
       Announcement(RenderCoordinatorNode()), kCoordinatorNodeAddress, now);
   EXPECT_EQ(events.size(), 1U);
@@ -151,7 +160,7 @@ CoordinatorNode ReadyAt(const Browser& browser, Clock::time_point now) {
 // up to an hour. Slow queries lose nothing, because a coordinator node that
 // starts later announces itself unasked.
 TEST(BrowserTest, QueriesBackOffFromOneSecondToAnHour) {
-  Browser browser("render", 7, kStart);
+  Browser browser(Cluster("render"), 7, kStart);
   Clock::time_point now = browser.Deadline();
   EXPECT_GE(now, kStart + milliseconds(20));
   EXPECT_LE(now, kStart + milliseconds(120));
@@ -181,7 +190,7 @@ TEST(BrowserTest, QueriesBackOffFromOneSecondToAnHour) {
 TEST(BrowserTest, FirstQueryWaitIsRandom) {
   std::vector<Clock::time_point> firsts;
   for (std::uint64_t seed = 0; seed < 16; ++seed) {
-    const Browser browser("render", seed, kStart);
+    const Browser browser(Cluster("render"), seed, kStart);
     firsts.push_back(browser.Deadline());
     EXPECT_GE(firsts.back(), kStart + milliseconds(20));
     EXPECT_LE(firsts.back(), kStart + milliseconds(120));
@@ -194,7 +203,7 @@ TEST(BrowserTest, FirstQueryWaitIsRandom) {
 // source of the message is the address to connect to. The coordinator node is
 // ready at once.
 TEST(BrowserTest, FindsTheCoordinatorNodeOfItsCluster) {
-  Browser browser("render", 7, kStart);
+  Browser browser(Cluster("render"), 7, kStart);
   const Clock::time_point heard = kStart + seconds(1);
 
   const std::vector<BrowseEvent> events = browser.Receive(
@@ -203,9 +212,10 @@ TEST(BrowserTest, FindsTheCoordinatorNodeOfItsCluster) {
   ASSERT_EQ(events.size(), 1U);
   EXPECT_EQ(events.at(0).kind, BrowseEventKind::kFound);
   EXPECT_EQ(events.at(0).coordinator_node, ExpectedCoordinatorNode());
-  EXPECT_EQ(events.at(0).coordinator_node.address, kCoordinatorNodeAddress);
+  EXPECT_EQ(events.at(0).coordinator_node.endpoint.address,
+            kCoordinatorNodeAddress);
   EXPECT_EQ(ReadyAt(browser, heard), ExpectedCoordinatorNode());
-  EXPECT_EQ(ReadyAt(browser, heard).address, kCoordinatorNodeAddress);
+  EXPECT_EQ(ReadyAt(browser, heard).endpoint.address, kCoordinatorNodeAddress);
   EXPECT_EQ(Describe(events.at(0).coordinator_node),
             "render-01 (192.168.1.7:41234)");
 }
@@ -214,7 +224,7 @@ TEST(BrowserTest, FindsTheCoordinatorNodeOfItsCluster) {
 // do (RFC 1034, section 3.1). A browser of the cluster `Render` finds the
 // coordinator node of `render`.
 TEST(BrowserTest, ClusterNamesIgnoreCase) {
-  Browser browser("Render", 7, kStart);
+  Browser browser(Cluster("Render"), 7, kStart);
 
   const std::vector<BrowseEvent> events = browser.Receive(
       Announcement(RenderCoordinatorNode()), kCoordinatorNodeAddress, kStart);
@@ -227,7 +237,7 @@ TEST(BrowserTest, ClusterNamesIgnoreCase) {
 // can share a network, and the render node hears every announcement of
 // `_umbra._tcp`. An announcement of the cluster `lighting` finds nothing.
 TEST(BrowserTest, IgnoresAnotherClustersCoordinatorNode) {
-  Browser browser("render", 7, kStart);
+  Browser browser(Cluster("render"), 7, kStart);
 
   EXPECT_TRUE(
       browser
@@ -241,7 +251,7 @@ TEST(BrowserTest, IgnoresAnotherClustersCoordinatorNode) {
 // The browser learns only from responses, and queries change nothing. A
 // coordinator node's probe finds nothing.
 TEST(BrowserTest, IgnoresQueries) {
-  Browser browser("render", 7, kStart);
+  Browser browser(Cluster("render"), 7, kStart);
 
   EXPECT_TRUE(browser
                   .Receive(Heard(base::bridge::mdns::EncodeProbe(
@@ -259,7 +269,7 @@ TEST(BrowserTest, IgnoresQueries) {
 // node does not read: `proto` and another umbra version. The browser finds
 // the coordinator node once and offers it at once.
 TEST(BrowserTest, OffersACoordinatorNodeWhateverItsTxtRecordHolds) {
-  Browser browser("render", 7, kStart);
+  Browser browser(Cluster("render"), 7, kStart);
   Instance instance = RenderCoordinatorNode();
   instance.txt = {
       {.key = "proto", .value = "3"},
@@ -360,7 +370,7 @@ Clock::time_point QueryUntilHourly(Browser& browser) {
 // until the continuous queries are an hour apart. So every query due within
 // the TTL is a refresh.
 TEST(BrowserTest, RefreshesTheCoordinatorNodeAt80To95PercentOfItsTtl) {
-  Browser browser("render", 7, kStart);
+  Browser browser(Cluster("render"), 7, kStart);
   const Clock::time_point heard = QueryUntilHourly(browser);
   ASSERT_EQ(browser
                 .Receive(Announcement(RenderCoordinatorNode()),
@@ -437,7 +447,7 @@ TEST(BrowserTest, ACoordinatorNodeThatRefusedIsNotOfferedAgain) {
   static_cast<void>(
       browser.Receive(Announcement(MakeInstance("render", "render-02", 5000)),
                       kOtherAddress, replaced));
-  EXPECT_EQ(ReadyAt(browser, replaced).host, "render-02");
+  EXPECT_EQ(ReadyAt(browser, replaced).host, HostName("render-02"));
 }
 
 // The browser offers a new coordinator node of the cluster at once. The new
@@ -460,13 +470,12 @@ TEST(BrowserTest, ANewCoordinatorNodeIsTriedAtOnce) {
   ASSERT_EQ(events.size(), 1U);
   EXPECT_EQ(events.at(0).kind, BrowseEventKind::kFound);
   const CoordinatorNode fresh{
-      .host = "render-02",
-      .address = kOtherAddress,
-      .port = 5000,
+      .host = HostName("render-02"),
+      .endpoint = {.address = kOtherAddress, .port = Port{5000}},
   };
   EXPECT_EQ(events.at(0).coordinator_node, fresh);
   EXPECT_EQ(ReadyAt(browser, now), fresh);
-  EXPECT_EQ(ReadyAt(browser, now).address, kOtherAddress);
+  EXPECT_EQ(ReadyAt(browser, now).endpoint.address, kOtherAddress);
   browser.Failed(now);
   EXPECT_FALSE(browser.Ready(now + milliseconds(999)).has_value());
   EXPECT_EQ(ReadyAt(browser, now + seconds(1)), fresh);
@@ -484,7 +493,7 @@ TEST(BrowserTest, ACoordinatorNodeHeardOnASecondAddressIsTheSame) {
                            kSecondAddress, kStart + seconds(1))
                   .empty());
 
-  EXPECT_EQ(ReadyAt(browser, kStart + seconds(1)).address,
+  EXPECT_EQ(ReadyAt(browser, kStart + seconds(1)).endpoint.address,
             kCoordinatorNodeAddress);
 }
 
@@ -525,7 +534,7 @@ TEST(BrowserTest, ServesTheNextCoordinatorNodeAfterAGoodbye) {
 
   ASSERT_EQ(events.size(), 1U);
   EXPECT_EQ(events.at(0).kind, BrowseEventKind::kFound);
-  EXPECT_EQ(ReadyAt(browser, next).port, 41300);
+  EXPECT_EQ(ReadyAt(browser, next).endpoint.port, Port{41300});
 }
 
 }  // namespace

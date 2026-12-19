@@ -27,8 +27,6 @@
 #include <expected>
 #include <functional>
 #include <optional>
-#include <string>
-#include <string_view>
 #include <vector>
 
 #include "umbra/base/bridge/mdns/socket.h"
@@ -46,12 +44,10 @@ namespace umbra::network::discovery {
 class Finder {
  public:
   // Searches for the coordinator node of `cluster` on `sockets`.
-  // CheckClusterName accepts the name `cluster`.
   // base::bridge::mdns::OpenSockets opened the sockets, and the Finder takes
   // them. Fails when the query cannot be encoded.
   [[nodiscard]] static std::expected<Finder, base::core::Error> Create(
-      std::vector<base::bridge::mdns::Socket> sockets,
-      std::string_view cluster);
+      std::vector<base::bridge::mdns::Socket> sockets, ClusterName cluster);
 
   // Queries and listens until a coordinator node is ready to be connected to,
   // and returns that coordinator node. Returns nullopt once `should_stop`
@@ -91,8 +87,8 @@ class Finder {
  private:
   // Takes the sockets, the cluster's name and the encoded query from
   // Create.
-  Finder(std::vector<base::bridge::mdns::Socket> sockets,
-         std::string_view cluster, std::vector<std::byte> query);
+  Finder(std::vector<base::bridge::mdns::Socket> sockets, ClusterName cluster,
+         std::vector<std::byte> query);
 
   // Sends the query on every socket when a query is due.
   void QueryIfDue();
@@ -105,7 +101,7 @@ class Finder {
   // The sockets, one per interface.
   std::vector<base::bridge::mdns::Socket> sockets_;
   // The cluster's name, for the log.
-  std::string cluster_;
+  ClusterName cluster_;
   // The query for the instances of `_umbra._tcp`, encoded once.
   std::vector<std::byte> query_;
   // The state machine of the search, which the Finder drives.

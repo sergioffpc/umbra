@@ -84,11 +84,11 @@
 #include <optional>
 #include <random>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/discovery/cluster.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -117,10 +117,11 @@ struct BrowseEvent {
 // thread-safe: one thread drives it.
 class Browser {
  public:
-  // Looks for the coordinator node of `cluster`, starting at `now`.
-  // CheckClusterName accepts the name `cluster`. `seed` draws the random
-  // delays. A test fixes the seed so that the delays repeat.
-  Browser(std::string_view cluster, std::uint64_t seed, Clock::time_point now);
+  // Looks for the coordinator node of `cluster`, starting at `now`. `seed`
+  // draws the random delays. A test fixes the seed so that the delays
+  // repeat.
+  Browser(const ClusterName& cluster, std::uint64_t seed,
+          Clock::time_point now);
 
   // When something is next due. It is a query, the expiry of the
   // coordinator node's records, or the next try to connect to the coordinator
@@ -143,7 +144,7 @@ class Browser {
   // records of other instances, change nothing.
   [[nodiscard]] std::vector<BrowseEvent> Receive(
       const base::bridge::mdns::Message& message,
-      base::bridge::mdns::Ipv4Address source, Clock::time_point now);
+      base::quantity::Ipv4Address source, Clock::time_point now);
 
   // The coordinator node to connect to at `now`, or nullopt when there is none.
   // That coordinator node has three properties:
@@ -197,12 +198,12 @@ class Browser {
   // then. That coordinator node is ready at once. Returns none otherwise.
   [[nodiscard]] std::optional<BrowseEvent> Fold(
       const base::bridge::mdns::Message& message,
-      base::bridge::mdns::Ipv4Address source, Clock::time_point now);
+      base::quantity::Ipv4Address source, Clock::time_point now);
   // Whether `message`, from `source`, comes from the coordinator node known. A
   // message with an SRV record must name the known host and port. A message
   // without one must come from the known address.
   [[nodiscard]] bool IsFromKnown(const base::bridge::mdns::Message& message,
-                                 base::bridge::mdns::Ipv4Address source) const;
+                                 base::quantity::Ipv4Address source) const;
   // Forgets the coordinator node known, the render node's hold on it, and its
   // refusal. Returns that coordinator node, or none when no coordinator node
   // was known. The browser reported every known coordinator node as found when

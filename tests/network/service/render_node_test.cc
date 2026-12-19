@@ -53,6 +53,7 @@
 #include "in_memory_transport.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -550,7 +551,8 @@ class RenderNodeRun {
     coordinator_node_ = std::move(pair.coordinator_node);
     link_.session = 1;
     link_.control = std::move(pair.render_node);
-    RenderNode node{.host = "render-01", .devices = {}};
+    RenderNode node{.host = base::quantity::HostName("render-01"),
+                    .devices = {}};
     for (std::uint32_t index = 0; index < devices; ++index) {
       node.devices.push_back(
           {.name = contract::metric::DeviceName(
@@ -1084,7 +1086,7 @@ class OpenedBy {
       : thread_([this, &link, open = std::move(open)] {
           end_ =
               ServeRun(link,
-                       {.host = "render-02",
+                       {.host = base::quantity::HostName("render-02"),
                         .devices = {{.name = "cpu0",
                                      .kind = contract::metric::DeviceKind::kCpu,
                                      .memory_bytes = 0}}},

@@ -48,6 +48,7 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::umbra {
@@ -461,7 +462,7 @@ base::machine::MachineSample WaitingDevice() {
   static std::atomic<std::int64_t> waited{0};
   base::machine::MachineSample sample = BusyDisk();
   sample.devices = {{
-      .node = "render-01",
+      .node = base::quantity::HostName("render-01"),
       .node_number = 1,
       .named = {.device = "cpu0",
                 .memory = base::machine::DeviceMemory::kRam,
@@ -483,9 +484,9 @@ base::machine::MachineSample WaitingDevice() {
 // quarter of its VRAM in use.
 base::machine::MachineSample HalfBusyGpu() {
   base::machine::MachineSample sample = BusyDisk();
-  sample.host = "render-01";
+  sample.host = base::quantity::HostName("render-01");
   sample.devices = {{
-      .node = "render-01",
+      .node = base::quantity::HostName("render-01"),
       .node_number = 0,
       .named = {.device = "gpu0",
                 .memory = base::machine::DeviceMemory::kVram,

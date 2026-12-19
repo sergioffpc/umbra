@@ -237,8 +237,10 @@
 #include <string>
 #include <vector>
 
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -313,11 +315,9 @@ struct RunCheckpoints {
   // How often the run writes a checkpoint while it renders, by the coordinator
   // node's clock. umbra always uses kCheckpointInterval. The tests shorten it.
   std::chrono::duration<double> interval = kCheckpointInterval;
-  // umbra's version and the commit it was built from, which the checkpoint
-  // records of its run. The coordinator node supplies the rest of the run's
-  // identity.
-  std::string version;
-  std::string commit;
+  // The build of umbra, which the checkpoint records of its run. The
+  // coordinator node supplies the rest of the run's identity.
+  base::core::Build build;
   // Whether the run resumes from the checkpoint at `path`.
   RunStart start = RunStart::kNew;
 };
@@ -385,7 +385,7 @@ struct RenderNodeRun {
   // node by it.
   std::uint32_t number = 0;
   // The render node's host and devices, as it reported them when it joined.
-  std::string host;
+  base::quantity::HostName host;
   std::vector<network::protocol::NodeDevice> devices;
   // How long the render node took to open the stage.
   std::chrono::nanoseconds load_time{};
@@ -404,7 +404,7 @@ struct TurnedAway {
   std::uint32_t number = 0;
   // The render node's host, once it reported it. Empty when it left before
   // joining.
-  std::string host;
+  base::quantity::HostName host;
   // Why it took no part, as both ends warned of it.
   std::string reason;
 };

@@ -16,6 +16,7 @@
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
 
@@ -80,7 +81,7 @@ TEST(ReportJsonTest, ACheckpointGivesItsIoAsAWriteDoes) {
 TEST(ReportJsonTest, AHintAboutADeviceNamesItAfterItsRenderNode) {
   const Hint hint{
       .rule = "device-throttled",
-      .render_node = "render-02",
+      .render_node = base::quantity::HostName("render-02"),
       .device = "gpu0",
       .figures = {{.name = "throttled_seconds", .value = 12.0}},
       .finding = "slowed down.",

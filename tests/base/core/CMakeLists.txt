@@ -4,6 +4,7 @@
 umbra_add_test(
   umbra_base_core_tests
   SOURCES
+  build_test.cc
   lazy_format_test.cc
   safety_test.cc
   version_test.cc

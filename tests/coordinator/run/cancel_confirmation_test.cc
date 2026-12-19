@@ -215,8 +215,7 @@ scripted::Configure CheckpointedBy(RunControl& control,
     request.checkpoints = RunCheckpoints{
         .path = (directory / "checkpoint").string(),
         .interval = std::chrono::hours(1),
-        .version = "test",
-        .commit = "test",
+        .build = {.version = "test", .commit = "test"},
         .start = RunStart::kNew,
     };
     request.control = &control;

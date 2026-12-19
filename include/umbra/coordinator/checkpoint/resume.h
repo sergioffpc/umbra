@@ -15,7 +15,8 @@
 // A film with samples from two versions of a scene is an image of neither,
 // and nothing in it says so. So before anything renders, umbra compares the
 // identity in the checkpoint with the run's identity now, part by part:
-// 1. umbra's version, and the commit it was built from;
+// 1. umbra's build: its version, and its commit, abbreviated as the
+//    checkpoint records it (include/umbra/base/core/build.h);
 // 2. the scene and the render settings prim;
 // 3. the digest of every layer of the stage;
 // 4. the size and modification time of every texture the devices held,

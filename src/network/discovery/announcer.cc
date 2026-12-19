@@ -30,7 +30,6 @@
 #include <span>
 #include <stop_token>
 #include <string>
-#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -38,8 +37,10 @@
 #include "exchange.h"
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/bridge/mdns/socket.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/network/discovery/cluster.h"
 #include "umbra/network/discovery/responder.h"
@@ -54,14 +55,15 @@ using ::umbra::base::core::ErrorCode;
 
 // The instance that a coordinator node on `host` claims for `service`. It holds
 // no address, since each socket gives its own.
-Instance InstanceOf(const Service& service, std::string_view host) {
+Instance InstanceOf(const Service& service,
+                    const base::quantity::HostName& host) {
   return {
       .service_type = std::string(kServiceType),
-      .name = std::string(service.cluster),
-      .host = std::string(host),
+      .name = std::string(service.cluster.Text()),
+      .host = host,
       .port = service.port,
       .addresses = {},
-      .txt = TxtOfThisBuild(),
+      .txt = TxtOf(base::core::ThisBuild()),
   };
 }
 
@@ -110,14 +112,14 @@ std::expected<std::unique_ptr<Announcer>, Error> Announcer::Start(
     return std::unexpected(probed.error());
   }
   announcer->thread_ = std::jthread(
-      [self = announcer.get(), cluster = std::string(service.cluster)](
+      [self = announcer.get(), cluster = service.cluster](
           const std::stop_token& stop) { self->Run(stop, cluster); });
   return announcer;
 }
 
 Announcer::Announcer(Key /*key*/, std::vector<Socket> sockets,
                      Responder responder, std::vector<Encoded> messages,
-                     std::string host)
+                     base::quantity::HostName host)
     : sockets_(std::move(sockets)),
       responder_(std::move(responder)),
       messages_(std::move(messages)),
@@ -171,7 +173,7 @@ std::expected<std::vector<Rival>, Error> Announcer::Exchange() {
   std::vector<Rival> rivals;
   auto received = internal::ReceiveAll(
       sockets_, [&](const base::bridge::mdns::Message& message,
-                    base::bridge::mdns::Ipv4Address source) {
+                    base::quantity::Ipv4Address source) {
         if (auto rival = responder_.Receive(message, source, Clock::now())) {
           rivals.push_back(std::move(*rival));
         }
@@ -182,7 +184,7 @@ std::expected<std::vector<Rival>, Error> Announcer::Exchange() {
   return rivals;
 }
 
-std::expected<void, Error> Announcer::Probe(std::string_view cluster) {
+std::expected<void, Error> Announcer::Probe(const ClusterName& cluster) {
   while (responder_.state() == ResponderState::kProbing) {
     if (auto exchanged = Exchange(); !exchanged.has_value()) {
       return std::unexpected(exchanged.error());
@@ -199,7 +201,7 @@ std::expected<void, Error> Announcer::Probe(std::string_view cluster) {
   return {};
 }
 
-void Announcer::Run(const std::stop_token& stop, const std::string& cluster) {
+void Announcer::Run(const std::stop_token& stop, const ClusterName& cluster) {
   base::thread::ConfigureThread("announcer");
   while (!stop.stop_requested()) {
     auto rivals = Exchange();

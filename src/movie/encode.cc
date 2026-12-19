@@ -49,16 +49,16 @@
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/rational.h"
 #include "umbra/movie/hdr10.h"
 
 namespace umbra::movie {
 namespace {
 
-using ::umbra::base::bridge::ffmpeg::Rational;
 using ::umbra::base::bridge::oiio::ExrHeader;
-using ::umbra::base::bridge::oiio::ExrRational;
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
+using ::umbra::base::quantity::Rational;
 
 // The greatest denominator of a ratio read from a float. The float is a
 // pixel aspect ratio, or the time codes between two frames. Authored values
@@ -164,10 +164,8 @@ std::optional<Rational> Reduced(Fraction fraction) {
   if (top > kMax || bottom > kMax) {
     return std::nullopt;
   }
-  return Rational{
-      .numerator = static_cast<std::int32_t>(top),
-      .denominator = static_cast<std::int32_t>(bottom),
-  };
+  return Rational(static_cast<std::int32_t>(top),
+                  static_cast<std::int32_t>(bottom));
 }
 
 // A usage error about `file`: "'<file>' <what>".
@@ -184,21 +182,19 @@ struct Frame {
   // Its time code, from its frame attribute.
   double time_code = 0.0;
   // Its framesPerSecond attribute.
-  ExrRational rate;
+  Rational rate;
 };
 
 // Checks that `frame` shares the rate, display window and pixel aspect
 // ratio of `first`.
 std::expected<void, Error> CheckLike(const Frame& frame, const Frame& first) {
-  if (static_cast<std::int64_t>(frame.rate.numerator) *
-          first.rate.denominator !=
-      static_cast<std::int64_t>(first.rate.numerator) *
-          frame.rate.denominator) {
-    return std::unexpected(Refused(
-        frame.file,
-        std::format("is at {}/{} frames per second, '{}' at {}/{}",
-                    frame.rate.numerator, frame.rate.denominator, first.file,
-                    first.rate.numerator, first.rate.denominator)));
+  if (frame.rate != first.rate) {
+    return std::unexpected(
+        Refused(frame.file,
+                std::format("is at {}/{} frames per second, '{}' at {}/{}",
+                            frame.rate.Numerator(), frame.rate.Denominator(),
+                            first.file, first.rate.Numerator(),
+                            first.rate.Denominator())));
   }
   const ExrHeader& header = frame.header;
   if (header.display_origin != first.header.display_origin ||
@@ -249,7 +245,7 @@ std::expected<Frame, Error> FrameOf(const std::string& file, ExrHeader header) {
                 "that encodes movies"));
   }
   const double time_code = *header.time_code;
-  const ExrRational rate = *header.frames_per_second;
+  const Rational rate = *header.frames_per_second;
   return Frame{
       .file = file,
       .header = std::move(header),
@@ -386,15 +382,15 @@ std::expected<double, Error> SpacingOf(std::span<const Frame> frames) {
 // time codes per second. With p/q the ratio of the spacing:
 //
 //   rate / (p / q) = rate·q / p
-std::expected<Rational, Error> FrameRateOf(ExrRational rate, double spacing) {
+std::expected<Rational, Error> FrameRateOf(Rational rate, double spacing) {
   const auto ratio = RatioOf(spacing);
   std::optional<Rational> reduced;
-  if (ratio.has_value() && rate.numerator > 0) {
+  if (ratio.has_value() && rate.Numerator() > 0) {
     reduced = Reduced({
         .numerator =
-            static_cast<std::int64_t>(rate.numerator) * ratio->denominator,
+            static_cast<std::int64_t>(rate.Numerator()) * ratio->denominator,
         .denominator =
-            static_cast<std::int64_t>(rate.denominator) * ratio->numerator,
+            static_cast<std::int64_t>(rate.Denominator()) * ratio->numerator,
     });
   }
   if (!reduced.has_value()) {
@@ -402,7 +398,7 @@ std::expected<Rational, Error> FrameRateOf(ExrRational rate, double spacing) {
         ErrorCode::kInvalidArgument,
         std::format("frames {} time codes apart at {}/{} time codes per "
                     "second make no frame rate a movie holds",
-                    FrameText(spacing), rate.numerator, rate.denominator)));
+                    FrameText(spacing), rate.Numerator(), rate.Denominator())));
   }
   return *reduced;
 }

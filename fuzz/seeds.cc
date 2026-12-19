@@ -68,9 +68,11 @@
 #include "memory_exr.h"
 #include "replay_connection.h"
 #include "umbra/base/bridge/mdns/records.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
@@ -119,16 +121,16 @@ void WriteMdnsSeeds(const std::filesystem::path& dir) {
   const Instance full{
       .service_type = std::string(kServiceType),
       .name = "render-01",
-      .host = "render-01",
-      .port = 7300,
+      .host = base::quantity::HostName("render-01"),
+      .port = base::quantity::Port{7300},
       .addresses = {{.octets = {10, 0, 0, 5}}, {.octets = {192, 168, 1, 7}}},
       .txt = {{.key = "version", .value = "2"}, {.key = "gpu", .value = ""}},
   };
   const Instance bare{
       .service_type = std::string(kServiceType),
       .name = "worker",
-      .host = "node",
-      .port = 1,
+      .host = base::quantity::HostName("node"),
+      .port = base::quantity::Port{1},
       .addresses = {},
       .txt = {},
   };
@@ -166,7 +168,7 @@ void WriteStream(const std::filesystem::path& dir, std::string_view name,
 
 // Writes the streams of a connection into `dir`.
 void WriteClusterSeeds(const std::filesystem::path& dir) {
-  const network::transport::Build build = RecordedBuild();
+  const base::core::Build build = RecordedBuild();
   const std::array<std::byte, 8> small{};
   struct Stream {
     std::string_view name;
@@ -302,7 +304,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
   WriteRemoteSeed(
       dir, "join", MessageKind::kJoin,
       network::protocol::NodeJoin{
-          .host = "render-01",
+          .host = base::quantity::HostName("render-01"),
           .devices = {{.name = "cpu0",
                        .kind = contract::metric::DeviceKind::kCpu,
                        .memory_bytes = 1024}},
@@ -454,8 +456,7 @@ void WriteCheckpointSeed(
     const std::filesystem::path& dir, std::string_view name,
     const coordinator::checkpoint::CheckpointFrame& frame) {
   const coordinator::checkpoint::CheckpointIdentity identity{
-      .umbra = "1.4.0",
-      .commit = "8bf805a",
+      .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
       .layers = {{.identifier = "/shots/shot010.usda",

@@ -10,8 +10,10 @@ umbra_add_test(
   apportion_test.cc
   fraction_test.cc
   index_test.cc
+  network_test.cc
   quantity_format_test.cc
   quantity_test.cc
+  rational_test.cc
   wrapping_test.cc
   DEPENDS
   base::quantity)

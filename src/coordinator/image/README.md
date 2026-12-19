@@ -9,8 +9,9 @@ The coordinator node of `run` denoises, writes and shows the products
 through `image`. `apps/umbra` implements the display with tev
 (`apps/umbra/tev.h`).
 
-The module depends on `core`, `diagnostic`, `math` and `colorimetry`, of
-`base`, and on `product`, of `contract`. It also depends on two bridges:
+The module depends on `core`, `quantity`, `diagnostic`, `math` and
+`colorimetry`, of `base`, and on `product`, of `contract`. It also depends
+on two bridges:
 
 - `umbra::base::bridge::oidn`, the OIDN bridge, which denoises;
 - `umbra::base::bridge::oiio`, the OpenImageIO bridge, which writes the
@@ -29,7 +30,7 @@ Public headers (`include/umbra/coordinator/image/`). The test of
 - `product_file.h`: a render product's OpenEXR file.
 - `channels.h`: the names of the channels of a var's layer.
 - `frame_rate.h`: the stage's frame rate, as the exact fraction the file
-  records.
+  records, a `quantity::Rational`.
 - `display.h`: `Display`, which shows the products while they render, one
   at a time. tev implements it. A local render feeds it from its render
   buffers. A distributed render feeds it the product film after each fold.

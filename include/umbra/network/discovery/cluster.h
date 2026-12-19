@@ -8,10 +8,11 @@
 // are explained in include/umbra/base/bridge/mdns/records.h.
 //
 // The cluster. A cluster is one coordinator node and the render nodes that
-// render for it. A string names the cluster, and both take it with
+// render for it. A ClusterName names the cluster, and both take it with
 // `--cluster` (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 // The name is also the label of the instance that the coordinator node
-// announces by mDNS.
+// announces by mDNS. So a ClusterName is text checked as such a label, and
+// no bare string (docs/adr/0069-quantities-carry-their-unit.md, rule 9).
 //
 // The instance. The coordinator node owns one DNS-SD instance of umbra's
 // service type, kServiceType: `<cluster>._umbra._tcp.local.`. The instance has
@@ -58,15 +59,18 @@
 #pragma once
 
 #include <chrono>
-#include <cstdint>
 #include <expected>
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "umbra/base/bridge/mdns/records.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
+#include "umbra/network/transport/transport.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -84,36 +88,61 @@ inline constexpr std::string_view kServiceType = "_umbra._tcp.local.";
 // the network, and no program reads them:
 //
 // - `version` holds umbra's version, such as "0.5.0".
-// - `commit` holds the commit of the build, as base::core::BuildInfo gives it.
+// - `commit` holds the commit of the build, as base::core::Build holds it.
 //   It is a full hash, then "-dirty" when tracked files had changes. It is
 //   "unknown" when the binary was built outside a git checkout.
 inline constexpr std::string_view kVersionKey = "version";
 inline constexpr std::string_view kCommitKey = "commit";
 
-// Checks `name` as the name of a cluster. The name is the instance label
-// that the coordinator node announces. So it holds 1 to 63 bytes, no dot, and
-// no control character (RFC 6763, section 4.1.1). Fails with kInvalidArgument,
-// saying why.
-[[nodiscard]] std::expected<void, base::core::Error> CheckClusterName(
-    std::string_view name);
+// The name of a cluster. It is the instance label that the coordinator node
+// announces. So it holds 1 to 63 bytes, no dot, and no control character
+// (RFC 6763, section 4.1.1). FromText alone makes one, so every ClusterName
+// is such a label.
+class ClusterName {
+ public:
+  // Checks `text` as the name of a cluster, and gives the name. Text at a
+  // boundary, such as `--cluster`, becomes a name here. Fails with
+  // kInvalidArgument, saying why.
+  [[nodiscard]] static std::expected<ClusterName, base::core::Error> FromText(
+      std::string_view text);
 
-// The strings of the TXT record that a coordinator node announces. They hold
-// this binary's version and commit, under kVersionKey and kCommitKey.
-[[nodiscard]] std::vector<base::bridge::mdns::TxtEntry> TxtOfThisBuild();
+  // The name's text, for a boundary to hand over.
+  [[nodiscard]] std::string_view Text() const UMBRA_LIFETIMEBOUND {
+    return text_;
+  }
+
+  // Two names are equal when their bytes are. DNS compares the instance
+  // labels without regard to case (see the file's description).
+  [[nodiscard]] friend bool operator==(const ClusterName&,
+                                       const ClusterName&) = default;
+
+ private:
+  // The name `text`, which FromText checked.
+  explicit ClusterName(std::string_view text) : text_(text) {}
+
+  // The name, a valid instance label.
+  std::string text_;
+};
+
+// The strings of the TXT record that a coordinator node of `build`
+// announces. They hold the build's version and commit, under kVersionKey
+// and kCommitKey. The commit is in full
+// (docs/adr/0070-the-txt-record-says-the-build.md).
+[[nodiscard]] std::vector<base::bridge::mdns::TxtEntry> TxtOf(
+    const base::core::Build& build);
 
 // The coordinator node of a cluster, as a render node finds it.
 struct CoordinatorNode {
   // The label of the machine that serves the coordinator node, from its SRV
   // record, such as "render-01" for `render-01.local.`. Only messages to
   // people use it.
-  std::string host;
-  // The address that a render node connects to. It is the source of the
-  // first announcement that the render node heard. So it is the
-  // coordinator node's address on the link that both share.
-  base::bridge::mdns::Ipv4Address address;
-  // The TCP port of the coordinator node's control connections, from its SRV
-  // record.
-  std::uint16_t port = 0;
+  base::quantity::HostName host;
+  // Where a render node connects to:
+  // - the address is the source of the first announcement that the render
+  //   node heard, so the coordinator node's address on the link both share;
+  // - the port is that of the coordinator node's control connections, from
+  //   its SRV record.
+  transport::Endpoint endpoint;
 
   // Two coordinator nodes are the same when their host and port are the same.
   // The address does not count. A coordinator node that starts again on another
@@ -121,7 +150,7 @@ struct CoordinatorNode {
   // two interfaces of one link, is one coordinator node.
   friend bool operator==(const CoordinatorNode& lhs,
                          const CoordinatorNode& rhs) {
-    return lhs.host == rhs.host && lhs.port == rhs.port;
+    return lhs.host == rhs.host && lhs.endpoint.port == rhs.endpoint.port;
   }
 };
 
@@ -130,12 +159,27 @@ struct CoordinatorNode {
 // render node gives this name to its coordinator node. Fails with kUnavailable
 // when the system cannot read the host name. Fails with kInvalidArgument
 // when the label is not 1 to 63 bytes.
-[[nodiscard]] std::expected<std::string, base::core::Error> HostLabel();
+[[nodiscard]] std::expected<base::quantity::HostName, base::core::Error>
+HostLabel();
 
 // Describes `coordinator_node` for messages to people, such as
 // "render-01 (192.168.1.7:41234)".
 [[nodiscard]] std::string Describe(const CoordinatorNode& coordinator_node);
 
 }  // namespace umbra::network::discovery
+
+// Writes a cluster's name as its text, with the options of a string.
+template <>
+struct std::formatter<umbra::network::discovery::ClusterName, char>
+    : std::formatter<std::string_view, char> {
+  // Writes `cluster` into the context's output.
+  template <typename Context>
+  Context::iterator format(
+      const umbra::network::discovery::ClusterName& cluster,
+      Context& context) const {
+    return std::formatter<std::string_view, char>::format(cluster.Text(),
+                                                          context);
+  }
+};
 
 UMBRA_ASSUME_NONNULL_END

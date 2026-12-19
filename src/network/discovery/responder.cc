@@ -49,6 +49,7 @@
 
 #include "names.h"
 #include "umbra/base/bridge/mdns/records.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/discovery/cluster.h"
 
 namespace umbra::network::discovery {
@@ -126,6 +127,8 @@ std::vector<std::byte> Counted(std::string_view text) {
 Proposed SrvRecord(const SrvData& srv) {
   constexpr unsigned kByteBits = 8;
   constexpr unsigned kByteMask = 0xffU;
+  // The port as the record's data holds it, a number.
+  const unsigned port = std::to_underlying(srv.port);
   Proposed record{
       .type = static_cast<std::uint16_t>(RecordType::kSrv),
       .data =
@@ -134,8 +137,8 @@ Proposed SrvRecord(const SrvData& srv) {
               std::byte{0},
               std::byte{0},
               std::byte{0},
-              static_cast<std::byte>(srv.port >> kByteBits),
-              static_cast<std::byte>(srv.port & kByteMask),
+              static_cast<std::byte>(port >> kByteBits),
+              static_cast<std::byte>(port & kByteMask),
           },
   };
   std::string_view name = srv.target;
@@ -204,7 +207,7 @@ struct Claim {
 // them. Nullopt when `message`, from `source`, holds none. A goodbye's
 // records, at a TTL of 0, claim nothing.
 std::optional<Claim> ClaimOf(const Message& message, std::string_view name,
-                             base::bridge::mdns::Ipv4Address source) {
+                             base::quantity::Ipv4Address source) {
   std::optional<Claim> claim;
   for (const auto& record : message.records) {
     if (record.ttl == 0 || !EqualsIgnoringCase(record.name, name)) {
@@ -214,7 +217,7 @@ std::optional<Claim> ClaimOf(const Message& message, std::string_view name,
       claim = Claim{.records = {}, .rival = {.host = {}, .address = source}};
     }
     if (const auto* const srv = std::get_if<SrvData>(&record.data)) {
-      claim->rival.host = FirstLabel(srv->target);
+      claim->rival.host = base::quantity::HostName(FirstLabel(srv->target));
       claim->records.push_back(SrvRecord(*srv));
     } else if (const auto* const txt = std::get_if<TxtData>(&record.data)) {
       claim->records.push_back(TxtRecord(txt->entries));
@@ -230,7 +233,10 @@ std::optional<Claim> ClaimOf(const Message& message, std::string_view name,
 // own, sorted for the tie-break.
 std::vector<Proposed> OwnRecords(const base::bridge::mdns::Instance& instance) {
   std::vector<Proposed> own = {
-      SrvRecord({.port = instance.port, .target = instance.host + ".local."}),
+      SrvRecord({
+          .port = instance.port,
+          .target = std::format("{}.local.", instance.host),
+      }),
       TxtRecord(instance.txt),
   };
   std::ranges::sort(own);
@@ -264,9 +270,9 @@ bool IsPointerQuestion(RecordType type) {
 }  // namespace
 
 std::string Describe(const Rival& rival) {
-  const std::string address = base::bridge::mdns::ToString(rival.address);
-  return rival.host.empty() ? address
-                            : std::format("{} ({})", rival.host, address);
+  return rival.host.IsEmpty()
+             ? std::format("{}", rival.address)
+             : std::format("{} ({})", rival.host, rival.address);
 }
 
 Responder::Responder(base::bridge::mdns::Instance instance, std::uint64_t seed,
@@ -337,7 +343,7 @@ std::optional<Outgoing> Responder::PollAnnouncements(Clock::time_point now) {
 }
 
 std::optional<Rival> Responder::Receive(const Message& message,
-                                        base::bridge::mdns::Ipv4Address source,
+                                        base::quantity::Ipv4Address source,
                                         Clock::time_point now) {
   if (state_ == ResponderState::kConflict) {
     return std::nullopt;
@@ -350,7 +356,7 @@ std::optional<Rival> Responder::Receive(const Message& message,
 }
 
 std::optional<Rival> Responder::ReceiveResponse(
-    const Message& message, base::bridge::mdns::Ipv4Address source,
+    const Message& message, base::quantity::Ipv4Address source,
     Clock::time_point now) {
   const std::optional<Claim> claim = ClaimOf(message, instance_name_, source);
   if (!claim.has_value()) {

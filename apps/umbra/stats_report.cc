@@ -74,6 +74,7 @@
 #include <utility>
 
 #include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/contract/metric/report_json.h"
 #include "umbra/contract/product/outputs.h"
@@ -99,9 +100,11 @@ Error CannotWrite(const std::filesystem::path& path, int number) {
 
 // The run's identity, as the `run` member of the file.
 Value RunOf(const RunIdentity& run) {
+  // The file holds the build as text, its commit abbreviated.
+  const base::core::Build build = base::core::Abbreviated(run.build);
   return Object{
-      {.name = "umbra", .value = run.umbra},
-      {.name = "commit", .value = contract::metric::TextOrNull(run.commit)},
+      {.name = "umbra", .value = build.version},
+      {.name = "commit", .value = contract::metric::TextOrNull(build.commit)},
       {.name = "scene", .value = run.scene},
       {.name = "settings", .value = run.settings},
   };

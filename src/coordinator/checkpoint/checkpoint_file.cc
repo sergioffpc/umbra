@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/contract/film/film_layout.h"
@@ -112,6 +113,9 @@ std::int32_t IntOf(std::uint64_t count) {
 // The texts of a checkpoint's headers that every part shares.
 struct RunTexts {
   std::string software;
+  // The commit of the run's build, abbreviated
+  // (include/umbra/base/core/build.h).
+  std::string commit;
   std::string layers;
   std::string files;
 };
@@ -167,8 +171,9 @@ std::vector<base::bridge::oiio::ExrAttribute> AttributesOf(
       {.name = "umbra:passes", .value = IntOf(product.ranges.passes())});
   attributes.push_back({.name = "umbra:passRanges", .value = part.ranges});
   attributes.push_back({.name = "software", .value = run.software});
-  attributes.push_back({.name = "umbra:version", .value = identity.umbra});
-  attributes.push_back({.name = "umbra:commit", .value = identity.commit});
+  attributes.push_back(
+      {.name = "umbra:version", .value = identity.build.version});
+  attributes.push_back({.name = "umbra:commit", .value = run.commit});
   attributes.push_back({.name = "umbra:scene", .value = identity.scene});
   attributes.push_back({.name = "umbra:settings", .value = identity.settings});
   attributes.push_back({.name = "umbra:layers", .value = run.layers});
@@ -235,7 +240,8 @@ std::expected<base::bridge::oiio::ExrWritten, Error> WriteCheckpoint(
     std::string_view path, const CheckpointIdentity& identity,
     const CheckpointFrame& frame) {
   const RunTexts run{
-      .software = std::format("umbra {}", identity.umbra),
+      .software = std::format("umbra {}", identity.build.version),
+      .commit = base::core::Abbreviated(identity.build).commit,
       .layers = LayersText(identity),
       .files = FilesText(frame),
   };

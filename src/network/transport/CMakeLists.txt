@@ -5,7 +5,6 @@ umbra_add_module(
   network/transport
   SOURCES
   authentication.cc
-  build.cc
   connection.cc
   frame.cc
   handshake.cc
@@ -17,4 +16,5 @@ umbra_add_module(
   DEPENDS
   base::bridge::sodium
   base::core
-  base::diagnostic)
+  base::diagnostic
+  base::quantity)

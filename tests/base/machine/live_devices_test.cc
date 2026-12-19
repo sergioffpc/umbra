@@ -17,6 +17,8 @@
 #include <optional>
 #include <vector>
 
+#include "umbra/base/quantity/network.h"
+
 namespace umbra::base::machine {
 namespace {
 
@@ -53,12 +55,12 @@ TEST(LiveDevicesTest, ASecondPostKeepsTheWaitOfTheFirst) {
   const std::vector<NamedFigures> before = {Cpu("cpu0", nanoseconds(10))};
   const std::vector<NamedFigures> after = {Cpu("cpu0", nanoseconds(30)),
                                            Cpu("cpu1", nanoseconds(5))};
-  PostLiveDevices(901, "render-01", before, first);
-  PostLiveDevices(901, "render-01", after, second);
+  PostLiveDevices(901, base::quantity::HostName("render-01"), before, first);
+  PostLiveDevices(901, base::quantity::HostName("render-01"), after, second);
 
   const std::vector<LiveDevice> devices = DevicesOf(901);
   ASSERT_EQ(devices.size(), 2U);
-  EXPECT_EQ(devices.at(0).node, "render-01");
+  EXPECT_EQ(devices.at(0).node, base::quantity::HostName("render-01"));
   EXPECT_EQ(devices.at(0).named.figures.waited, nanoseconds(30));
   EXPECT_EQ(devices.at(0).heard, second);
   ASSERT_TRUE(devices.at(0).before.has_value());
@@ -70,8 +72,10 @@ TEST(LiveDevicesTest, ASecondPostKeepsTheWaitOfTheFirst) {
 
 TEST(LiveDevicesTest, ForgettingARenderNodeLeavesTheOthers) {
   const std::vector<NamedFigures> devices = {Cpu("cpu0", nanoseconds(0))};
-  PostLiveDevices(902, "render-02", devices, Clock::now());
-  PostLiveDevices(903, "render-03", devices, Clock::now());
+  PostLiveDevices(902, base::quantity::HostName("render-02"), devices,
+                  Clock::now());
+  PostLiveDevices(903, base::quantity::HostName("render-03"), devices,
+                  Clock::now());
   ForgetLiveDevices(902);
 
   EXPECT_TRUE(DevicesOf(902).empty());
@@ -107,7 +111,7 @@ TEST(WaitClockTest, ADeviceStarvedAcrossHeartbeatsWaitedAllOfTheLastOne) {
   for (const int second : {3, 4, 5}) {
     const Clock::time_point heard = start + std::chrono::seconds(second);
     const std::vector<NamedFigures> devices = {Cpu("cpu0", clock.Total(heard))};
-    PostLiveDevices(904, "render-04", devices, heard);
+    PostLiveDevices(904, base::quantity::HostName("render-04"), devices, heard);
     if (second == 3) {
       continue;
     }

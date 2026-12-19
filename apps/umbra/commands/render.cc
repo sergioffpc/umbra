@@ -35,6 +35,7 @@
 // sigaction and its flags are POSIX's, which <csignal> does not declare.
 // NOLINTNEXTLINE(modernize-deprecated-headers): see above.
 #include <signal.h>
+#include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -66,6 +67,7 @@
 #include "stats_report.h"
 #include "tev.h"
 #include "umbra/base/bridge/mdns/socket.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/build_info.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
@@ -118,7 +120,7 @@ std::expected<Listening, Error> Listen(const ClusterOptions& options) {
   Listening listening;
   network::transport::Endpoint where{
       .address = network::transport::kLoopback,
-      .port = 0,
+      .port = network::transport::kAnyPort,
   };
   if (options.cluster.has_value()) {
     auto sockets = base::bridge::mdns::OpenSockets(options.interface);
@@ -128,9 +130,9 @@ std::expected<Listening, Error> Listen(const ClusterOptions& options) {
     listening.sockets = *std::move(sockets);
     // On the interface's address, or on every address (0.0.0.0).
     where.address = options.interface.has_value()
-                        ? listening.sockets.front().address().octets
-                        : network::transport::Endpoint().address;
-    where.port = options.port.value_or(0);
+                        ? listening.sockets.front().address()
+                        : network::transport::kEveryAddress;
+    where.port = options.port.value_or(network::transport::kAnyPort);
   }
   auto listener = network::transport::TcpListener::Open(where, options.token);
   if (!listener.has_value()) {
@@ -196,6 +198,7 @@ class ForkedRenderNode {
     if (child_ < 0) {
       return true;
     }
+    // NOLINTNEXTLINE(misc-include-cleaner): <sys/wait.h> defines WNOHANG.
     const pid_t ended = waitpid(child_, nullptr, WNOHANG);
     if (ended == child_ || (ended < 0 && errno != EINTR)) {
       child_ = -1;
@@ -218,22 +221,6 @@ class ForkedRenderNode {
   // The child's process id, or -1 for none.
   pid_t child_ = -1;
 };
-
-// What a render's checkpoint and report record of umbra's build.
-struct BuildIdentity {
-  // umbra's version, such as "0.1.0".
-  std::string version;
-  // The commit umbra is built from, shortened. Empty when unknown.
-  std::string commit;
-};
-
-// This build of umbra, as the checkpoint and the report record it.
-BuildIdentity ThisBuildIdentity() {
-  return {
-      .version = std::string(base::core::Version()),
-      .commit = ShortCommit(base::core::GetBuildInfo().commit),
-  };
-}
 
 // Starts the run of `plan` in its run directory, once only the frames can
 // still fail. Creates the run directory, if it is missing. Returns the
@@ -322,14 +309,12 @@ std::expected<void, Error> HandleRunSignals() {
 // one every coordinator::run::kCheckpointInterval, to `checkpoint` in the run
 // directory. The run resumes from it when the plan says so.
 coordinator::run::RunCheckpoints CheckpointsOf(const RunPlan& plan) {
-  BuildIdentity build = ThisBuildIdentity();
   return {
       .path = (std::filesystem::path(plan.directory) /
                coordinator::directory::kCheckpointFile)
                   .string(),
       .interval = coordinator::run::kCheckpointInterval,
-      .version = std::move(build.version),
-      .commit = std::move(build.commit),
+      .build = base::core::ThisBuild(),
       .start = plan.start,
   };
 }
@@ -503,10 +488,8 @@ int CoordinateRender(const RenderRequest& request, Listening& listening,
   if (auto handled = HandleRunSignals(); !handled.has_value()) {
     return Failure(handled.error());
   }
-  BuildIdentity build = ThisBuildIdentity();
   const umbra::RunIdentity identity{
-      .umbra = std::move(build.version),
-      .commit = std::move(build.commit),
+      .build = base::core::ThisBuild(),
       .scene = std::string(request.scene),
       .settings = plan->settings_path,
   };

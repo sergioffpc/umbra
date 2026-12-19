@@ -66,10 +66,12 @@
 #include "stage_render.h"
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/bridge/usd/scene.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -408,7 +410,8 @@ class TestRenderNode {
       ADD_FAILURE() << link.error().message();
       return;
     }
-    network::service::RenderNode node{.host = host_, .devices = {}};
+    network::service::RenderNode node{.host = base::quantity::HostName(host_),
+                                      .devices = {}};
     for (const device::pipeline::Device* const device : devices_) {
       node.devices.push_back({.name = std::string(device->name()),
                               .kind = contract::metric::DeviceKind::kCpu,
@@ -782,7 +785,7 @@ TEST_F(CoordinatorNodeTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
   for (const FrameReport& report : figures->frames) {
     ASSERT_EQ(report.render_nodes.size(), 1U);
     const RenderNodeFrame& part = report.render_nodes.front();
-    EXPECT_EQ(part.host, "render-01");
+    EXPECT_EQ(part.host, base::quantity::HostName("render-01"));
     EXPECT_EQ(part.lost, RenderNodeFrame::Lost::kNo);
     ASSERT_TRUE(part.figures.has_value()) << "frame " << report.frame;
     const network::protocol::RenderNodeFigures& own = *part.figures;
@@ -993,7 +996,7 @@ TEST_F(CoordinatorNodeTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
   ASSERT_EQ(figures->render_nodes.size(), 1U);
   const RenderNodeRun& joined = figures->render_nodes.front();
   EXPECT_EQ(joined.number, 1U);
-  EXPECT_EQ(joined.host, "render-01");
+  EXPECT_EQ(joined.host, base::quantity::HostName("render-01"));
   ASSERT_EQ(joined.devices.size(), 1U);
   EXPECT_EQ(joined.devices.front().name, "cpu0");
   // The clock steps once between the two reads that time the load.
@@ -1173,7 +1176,7 @@ TEST_F(CoordinatorNodeTest,
   ASSERT_TRUE(network::protocol::Send(
                   connection,
                   network::protocol::NodeJoin{
-                      .host = "scripted",
+                      .host = base::quantity::HostName("scripted"),
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
                                    .memory_bytes = 0}},
@@ -1295,7 +1298,7 @@ TEST_F(CoordinatorNodeTest,
   ASSERT_TRUE(network::protocol::Send(
                   connection,
                   network::protocol::NodeJoin{
-                      .host = "scripted",
+                      .host = base::quantity::HostName("scripted"),
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
                                    .memory_bytes = 0}},
@@ -1476,8 +1479,7 @@ RunCheckpoints CheckpointsIn(const std::filesystem::path& out, RunStart start) {
   return {
       .path = (out / "checkpoint").string(),
       .interval = std::chrono::hours(1),
-      .version = "test",
-      .commit = "test",
+      .build = {.version = "test", .commit = "test"},
       .start = start,
   };
 }
@@ -1932,7 +1934,7 @@ TEST_F(CoordinatorNodeTest,
 
   ASSERT_EQ(figures->render_nodes.size(), 2U);
   for (const RenderNodeRun& node : figures->render_nodes) {
-    if (node.host == "render-01") {
+    if (node.host == base::quantity::HostName("render-01")) {
       EXPECT_NE(node.gone.find("cpu1: an injected failure"), std::string::npos)
           << node.gone;
     } else {
@@ -2011,7 +2013,7 @@ void ExpectRefused(
   ASSERT_TRUE(network::protocol::Send(
                   connection,
                   network::protocol::NodeJoin{
-                      .host = "render-07",
+                      .host = base::quantity::HostName("render-07"),
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
                                    .memory_bytes = 0}},
@@ -2031,7 +2033,8 @@ void ExpectRefused(
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->turned_away.size(), 1U);
   EXPECT_EQ(figures->turned_away.front().number, 1U);
-  EXPECT_EQ(figures->turned_away.front().host, "render-07");
+  EXPECT_EQ(figures->turned_away.front().host,
+            base::quantity::HostName("render-07"));
   EXPECT_EQ(figures->turned_away.front().reason, refused_for);
   ASSERT_EQ(figures->render_nodes.size(), 1U);
   EXPECT_EQ(figures->render_nodes.front().number, 2U);
@@ -2078,8 +2081,8 @@ TEST_F(CoordinatorNodeTest, RefusesARenderNodeOfAnotherBuild) {
   network::transport::InMemoryNetwork network;
   CoordinatorNodeThread coordinating(network, **local, out);
 
-  const network::transport::Build build{.version = "0.0.1",
-                                        .commit = "0123456789abcdef"};
+  const base::core::Build build{.version = "0.0.1",
+                                .commit = "0123456789abcdef"};
   const base::diagnostic::testing::LogCapture capture;
   const auto older = network.ConnectAs(network::transport::Endpoint{}, build);
   const std::string build_warning = capture.Text();
@@ -2112,7 +2115,7 @@ TEST_F(CoordinatorNodeTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
   auto link = network.Connect(network::transport::Endpoint{});
   ASSERT_TRUE(link.has_value()) << link.error().message();
   const network::service::RunEnd end = network::service::ServeRun(
-      *link, {.host = "render-09", .devices = {}},
+      *link, {.host = base::quantity::HostName("render-09"), .devices = {}},
       [](std::string_view, std::string_view, contract::pass::ProductPasses&)
           -> std::expected<std::unique_ptr<network::service::NodeStage>,
                            base::core::Error> {

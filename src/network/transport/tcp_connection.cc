@@ -62,10 +62,12 @@
 #include <span>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/tcp_transport.h"
 #include "umbra/network/transport/transport.h"
@@ -75,6 +77,7 @@ namespace {
 
 using base::core::Error;
 using base::core::ErrorCode;
+using base::quantity::Port;
 
 // The connections a listening socket queues before it accepts them. All
 // the render nodes of a cluster may connect at once.
@@ -120,14 +123,26 @@ std::expected<void, Error> KeepAlive(int socket) {
       });
 }
 
-// Converts `endpoint` to the address type that the socket calls take.
+// Converts `endpoint` to the address type that the socket calls take. The
+// sockets API has no bridge, so umbra's endpoint becomes the system's here.
 sockaddr_in ToSockaddr(const Endpoint& endpoint) {
   sockaddr_in address{};
   address.sin_family = AF_INET;
-  address.sin_port = htons(endpoint.port);
-  // The bytes in the order written are the address in network byte order.
-  address.sin_addr.s_addr = std::bit_cast<in_addr_t>(endpoint.address);
+  address.sin_port = htons(std::to_underlying(endpoint.port));
+  // The octets in the order written are the address in network byte order.
+  address.sin_addr.s_addr = std::bit_cast<in_addr_t>(endpoint.address.octets);
   return address;
+}
+
+// Converts `address`, as a socket call gives it, to umbra's endpoint.
+Endpoint ToEndpoint(const sockaddr_in& address) {
+  // The address in network byte order is the octets in the order written.
+  const auto octets =
+      std::bit_cast<std::array<std::uint8_t, 4>>(address.sin_addr.s_addr);
+  return {
+      .address = {.octets = octets},
+      .port = Port{ntohs(address.sin_port)},
+  };
 }
 
 // The milliseconds poll waits for `wait`, rounded up. A wait of less than a
@@ -306,7 +321,7 @@ std::expected<int, Error> OpenSocket() {
   return socket;
 }
 
-std::expected<std::uint16_t, Error> Listen(int socket, const Endpoint& where) {
+std::expected<Port, Error> Listen(int socket, const Endpoint& where) {
   // SO_REUSEADDR lets a coordinator node that starts again at once take its
   // port back. The old coordinator node's connections still wait out TIME_WAIT.
   if (setsockopt(socket, SOL_SOCKET, SO_REUSEADDR, &kOn, sizeof(kOn)) != 0) {
@@ -328,7 +343,7 @@ std::expected<std::uint16_t, Error> Listen(int socket, const Endpoint& where) {
     return std::unexpected(SocketError("getsockname", errno));
   }
   // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
-  return ntohs(address.sin_port);
+  return ToEndpoint(address).port;
 }
 
 std::expected<bool, Error> IsReadableWithin(int socket,
@@ -405,11 +420,7 @@ std::expected<Endpoint, Error> PeerOf(int socket) {
   if (named != 0) {
     return std::unexpected(SocketError("getpeername", errno));
   }
-  return Endpoint{
-      .address =
-          std::bit_cast<std::array<std::uint8_t, 4>>(address.sin_addr.s_addr),
-      .port = ntohs(address.sin_port),
-  };
+  return ToEndpoint(address);
 }
 
 TcpConnection::~TcpConnection() { close(socket_); }

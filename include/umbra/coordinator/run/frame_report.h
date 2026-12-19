@@ -75,6 +75,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/coordinator/run/film_interval.h"
@@ -153,7 +154,7 @@ struct RenderNodeFrame {
   // The render node's number in the run, from its join.
   std::uint32_t number = 0;
   // The render node's host, from its join.
-  std::string host;
+  base::quantity::HostName host;
   // The render node's devices, from its join.
   std::vector<network::protocol::NodeDevice> devices;
   // The number of devices that the frame's render data fit, as the render

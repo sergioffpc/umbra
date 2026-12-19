@@ -61,6 +61,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -69,6 +70,8 @@ namespace {
 
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
+using ::umbra::base::quantity::Ipv4Address;
+using ::umbra::base::quantity::Port;
 
 // The size of a message's header, in bytes: an id, the flags and four
 // counts, 16 bits each (RFC 1035, section 4.1.1).
@@ -199,7 +202,7 @@ std::expected<Names, Error> NamesOf(const Instance& instance) {
   if (auto checked = CheckLabel(instance.name, "instance name"); !checked) {
     return std::unexpected(std::move(checked).error());
   }
-  if (auto checked = CheckLabel(instance.host, "host name"); !checked) {
+  if (auto checked = CheckLabel(instance.host.Text(), "host name"); !checked) {
     return std::unexpected(std::move(checked).error());
   }
   if (auto checked = CheckTxt(instance.txt); !checked) {
@@ -381,8 +384,8 @@ mdns_record_t PtrRecord(std::string_view service_type, const Names& names,
 
 // The SRV record of `names.instance`: `port` on `names.host`. Its priority
 // and weight are 0, since it is the only server of the name.
-mdns_record_t SrvRecord(const Names& names, std::uint16_t port,
-                        std::uint16_t rclass, std::uint32_t ttl) {
+mdns_record_t SrvRecord(const Names& names, Port port, std::uint16_t rclass,
+                        std::uint32_t ttl) {
   return {
       .name = StringOf(names.instance),
       .type = MDNS_RECORDTYPE_SRV,
@@ -392,7 +395,7 @@ mdns_record_t SrvRecord(const Names& names, std::uint16_t port,
                   {
                       .priority = 0,
                       .weight = 0,
-                      .port = port,
+                      .port = std::to_underlying(port),
                       .name = StringOf(names.host),
                   },
           },
@@ -595,7 +598,7 @@ std::optional<decltype(Record::data)> ReadData(std::span<const std::byte> bytes,
       const mdns_record_srv_t srv = mdns_record_parse_srv(
           bytes.data(), bytes.size(), offset, length, text.data(), text.size());
       return SrvData{
-          .port = srv.port,
+          .port = Port{srv.port},
           .target = std::string(text.data(), srv.name.length),
       };
     }
@@ -668,11 +671,6 @@ std::expected<void, Error> ReadRecords(Reader& reader, Section section,
 }
 
 }  // namespace
-
-std::string ToString(Ipv4Address address) {
-  const auto [first, second, third, fourth] = address.octets;
-  return std::format("{}.{}.{}.{}", first, second, third, fourth);
-}
 
 std::expected<std::vector<std::byte>, Error> EncodeQuery(
     std::string_view service_type) {

@@ -35,6 +35,7 @@
 
 #include "names.h"
 #include "umbra/base/bridge/mdns/records.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/discovery/cluster.h"
 
 namespace umbra::network::discovery {
@@ -110,9 +111,9 @@ InstanceRecords RecordsOf(const Message& message, std::string_view instance) {
 
 }  // namespace
 
-Browser::Browser(std::string_view cluster, std::uint64_t seed,
+Browser::Browser(const ClusterName& cluster, std::uint64_t seed,
                  Clock::time_point now)
-    : instance_name_(internal::InstanceName(cluster)),
+    : instance_name_(internal::InstanceName(cluster.Text())),
       random_(seed),
       query_interval_(kFirstQueryInterval),
       next_try_(now),
@@ -165,9 +166,9 @@ std::vector<BrowseEvent> Browser::Poll(Clock::time_point now) {
   return events;
 }
 
-std::vector<BrowseEvent> Browser::Receive(
-    const Message& message, base::bridge::mdns::Ipv4Address source,
-    Clock::time_point now) {
+std::vector<BrowseEvent> Browser::Receive(const Message& message,
+                                          base::quantity::Ipv4Address source,
+                                          Clock::time_point now) {
   std::vector<BrowseEvent> events;
   if (message.kind != base::bridge::mdns::MessageKind::kResponse) {
     return events;
@@ -192,16 +193,15 @@ std::vector<BrowseEvent> Browser::Receive(
 }
 
 std::optional<BrowseEvent> Browser::Fold(const Message& message,
-                                         base::bridge::mdns::Ipv4Address source,
+                                         base::quantity::Ipv4Address source,
                                          Clock::time_point now) {
   const InstanceRecords records = RecordsOf(message, instance_name_);
   if (!records.srv.has_value()) {
     return std::nullopt;
   }
   CoordinatorNode coordinator_node{
-      .host = FirstLabel(records.srv->target),
-      .address = source,
-      .port = records.srv->port,
+      .host = base::quantity::HostName(FirstLabel(records.srv->target)),
+      .endpoint = {.address = source, .port = records.srv->port},
   };
   // Another coordinator node replaces what is known of the old one.
   if (known_.has_value() && known_->coordinator_node != coordinator_node) {
@@ -231,17 +231,18 @@ std::optional<BrowseEvent> Browser::Fold(const Message& message,
 }
 
 bool Browser::IsFromKnown(const Message& message,
-                          base::bridge::mdns::Ipv4Address source) const {
+                          base::quantity::Ipv4Address source) const {
   if (!known_.has_value()) {
     return false;
   }
   const CoordinatorNode& known = known_->coordinator_node;
   const InstanceRecords records = RecordsOf(message, instance_name_);
   if (!records.srv.has_value()) {
-    return source == known.address;
+    return source == known.endpoint.address;
   }
-  return EqualsIgnoringCase(FirstLabel(records.srv->target), known.host) &&
-         records.srv->port == known.port;
+  return EqualsIgnoringCase(FirstLabel(records.srv->target),
+                            known.host.Text()) &&
+         records.srv->port == known.endpoint.port;
 }
 
 std::optional<CoordinatorNode> Browser::Forget() {

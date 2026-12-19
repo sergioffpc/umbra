@@ -30,6 +30,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/contract/metric/hints.h"
 
 namespace umbra::stats {
@@ -352,7 +353,8 @@ void AddRenderNode(Lines& lines, const Value& node,
 std::string HintText(const Value& hint) {
   return contract::metric::HintLine({
       .rule = std::string(Text(hint, "rule")),
-      .render_node = std::string(Text(hint, "render_node")),
+      .render_node =
+          base::quantity::HostName(std::string(Text(hint, "render_node"))),
       .device = std::string(Text(hint, "device")),
       .figures = {},
       .finding = std::string(Text(hint, "finding")),

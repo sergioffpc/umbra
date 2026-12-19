@@ -17,13 +17,15 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "names.h"
 #include "umbra/base/bridge/mdns/records.h"
-#include "umbra/base/core/build_info.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/core/version.h"
+#include "umbra/base/quantity/network.h"
+#include "umbra/network/transport/transport.h"
 
 namespace umbra::network::discovery {
 namespace {
@@ -48,49 +50,43 @@ constexpr std::size_t kHostNameBytes = 256;
 
 }  // namespace
 
-std::expected<void, Error> CheckClusterName(std::string_view name) {
-  if (name.empty()) {
+std::expected<ClusterName, Error> ClusterName::FromText(std::string_view text) {
+  if (text.empty()) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument, "the cluster's name is empty"));
   }
-  if (name.size() > kMaxLabel) {
+  if (text.size() > kMaxLabel) {
     return std::unexpected(Error(
         ErrorCode::kInvalidArgument,
         std::format("the cluster's name '{}' is {} bytes long; at most {}",
-                    name, name.size(), kMaxLabel)));
+                    text, text.size(), kMaxLabel)));
   }
-  if (name.contains('.')) {
+  if (text.contains('.')) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
-              std::format("the cluster's name '{}' has a dot", name)));
+              std::format("the cluster's name '{}' has a dot", text)));
   }
-  if (std::ranges::any_of(name, IsControl)) {
+  if (std::ranges::any_of(text, IsControl)) {
     return std::unexpected(Error(ErrorCode::kInvalidArgument,
                                  "the cluster's name has a control character"));
   }
-  return {};
+  return ClusterName(text);
 }
 
-std::vector<base::bridge::mdns::TxtEntry> TxtOfThisBuild() {
+std::vector<base::bridge::mdns::TxtEntry> TxtOf(
+    const base::core::Build& build) {
   return {
-      {
-          .key = std::string(kVersionKey),
-          .value = std::string(base::core::Version()),
-      },
-      {
-          .key = std::string(kCommitKey),
-          .value = std::string(base::core::GetBuildInfo().commit),
-      },
+      {.key = std::string(kVersionKey), .value = build.version},
+      {.key = std::string(kCommitKey), .value = build.commit},
   };
 }
 
 std::string Describe(const CoordinatorNode& coordinator_node) {
-  return std::format("{} ({}:{})", coordinator_node.host,
-                     base::bridge::mdns::ToString(coordinator_node.address),
-                     coordinator_node.port);
+  return std::format("{} ({})", coordinator_node.host,
+                     transport::FormatEndpoint(coordinator_node.endpoint));
 }
 
-std::expected<std::string, Error> HostLabel() {
+std::expected<base::quantity::HostName, Error> HostLabel() {
   // The buffer has one byte more than gethostname may fill. So the name
   // always ends in a NUL, even when the system cuts it.
   std::array<char, kHostNameBytes + 1> name{};
@@ -108,7 +104,7 @@ std::expected<std::string, Error> HostLabel() {
                     "1 to {} bytes",
                     std::string_view(name.data()), kMaxLabel)));
   }
-  return label;
+  return base::quantity::HostName(std::move(label));
 }
 
 }  // namespace umbra::network::discovery

@@ -35,17 +35,24 @@
 #include "diagnostics_capture.h"
 #include "handshake.h"
 #include "in_memory_transport.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
 
 namespace umbra::network::transport {
 namespace {
 
+using base::core::Build;
 using base::core::ErrorCode;
+using base::core::ThisBuild;
 
 // The coordinator node's endpoint, as a render node knows it.
-constexpr Endpoint kCoordinatorNode{.address = {10, 0, 0, 1}, .port = 7300};
+constexpr Endpoint kCoordinatorNode{
+    .address = {.octets = {10, 0, 0, 1}},
+    .port = base::quantity::Port{7300},
+};
 
 // The timeout of a Receive. The transport in memory never waits.
 constexpr std::chrono::milliseconds kNow{0};

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the running binary was built: the commit, build type, target
-// architecture and compiler. `umbra version` shows it, and a bug report
-// quotes it. cmake/GenerateBuildInfo.cmake writes the values into a copy of
-// src/base/core/build_info.cc.in on every build.
+// How the running binary was built: the build type, target architecture
+// and compiler. `umbra version` shows it, and a bug report quotes it.
+// cmake/GenerateBuildInfo.cmake writes the values into a copy of
+// src/base/core/build_info.cc.in on every build. The commit of the binary is
+// in its Build (include/umbra/base/core/build.h), which the same file gives.
 
 #pragma once
 
@@ -19,9 +20,6 @@ namespace umbra::base::core {
 // Says how this binary was built. The strings have static storage
 // duration.
 struct BuildInfo {
-  // The full hash of the commit built. "-dirty" follows it when tracked
-  // files had uncommitted changes. It is "unknown" outside a git checkout.
-  std::string_view commit;
   // The CMake build type, e.g. "Release".
   std::string_view build_type;
   // The target architecture, UMBRA_ARCH in cmake/UmbraCompiler.cmake. By

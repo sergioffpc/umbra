@@ -12,4 +12,5 @@ umbra_add_module(
   base::bridge::oiio
   base::core
   base::diagnostic
-  base::math)
+  base::math
+  base::quantity)

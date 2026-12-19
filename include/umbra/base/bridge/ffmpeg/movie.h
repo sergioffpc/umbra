@@ -135,6 +135,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/rational.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -221,22 +222,71 @@ struct ContentLightLevel {
   std::uint16_t max_frame_average_light_level = 0;
 };
 
-// A ratio of two integers, kept exact: a frame rate of 24000/1001 is not
-// 23.976.
-struct Rational {
-  // Positive.
-  std::int32_t numerator = 0;
-  // Positive.
-  std::int32_t denominator = 1;
+// libaom's cq-level: how coarsely the encoder quantizes, in constant-quality
+// mode. It goes from 0, the finest quantizer and the largest file, to 63.
+// The quality and the speed are two small integers that sit side by side.
+// As two types, one never passes for the other
+// (docs/adr/0069-quantities-carry-their-unit.md, rule 9). A default quality
+// is 0.
+class Quality {
+ public:
+  // libaom's greatest cq-level, as FFmpeg accepts it. The least is 0.
+  static constexpr std::int32_t kMaxLevel = 63;
+
+  constexpr Quality() = default;
+
+  // The cq-level `level`, within [0, kMaxLevel]. Any other level aborts, in
+  // every build
+  // (docs/adr/0059-invariants-no-type-expresses-are-asserted.md).
+  constexpr explicit Quality(std::int32_t level) : level_(level) {
+    UMBRA_ASSERT(level >= 0 && level <= kMaxLevel,
+                 "libaom's cq-level lies within [0, 63]");
+  }
+
+  // The raw cq-level, which the bridge hands FFmpeg as its crf.
+  [[nodiscard]] constexpr std::int32_t Level() const { return level_; }
+
+  // Two qualities are equal when their levels are.
+  [[nodiscard]] friend constexpr bool operator==(Quality, Quality) = default;
+
+ private:
+  // The cq-level, within [0, kMaxLevel].
+  std::int32_t level_ = 0;
+};
+
+// libaom's cpu-used: how much of its search the encoder skips. It goes from
+// 0, the slowest search and the smallest file, to 8. A default speed is 0.
+class Speed {
+ public:
+  // libaom's greatest cpu-used, as FFmpeg accepts it. The least is 0.
+  static constexpr std::int32_t kMaxLevel = 8;
+
+  constexpr Speed() = default;
+
+  // The cpu-used `level`, within [0, kMaxLevel]. Any other level aborts, in
+  // every build.
+  constexpr explicit Speed(std::int32_t level) : level_(level) {
+    UMBRA_ASSERT(level >= 0 && level <= kMaxLevel,
+                 "libaom's cpu-used lies within [0, 8]");
+  }
+
+  // The raw cpu-used, which the bridge hands FFmpeg.
+  [[nodiscard]] constexpr std::int32_t Level() const { return level_; }
+
+  // Two speeds are equal when their levels are.
+  [[nodiscard]] friend constexpr bool operator==(Speed, Speed) = default;
+
+ private:
+  // The cpu-used, within [0, kMaxLevel].
+  std::int32_t level_ = 0;
 };
 
 // How libaom encodes, in constant-quality mode. See the file's description.
 struct Encoding {
-  // libaom's cq-level, from 0 (the finest quantizer, the largest file) to
-  // 63.
-  std::int32_t quality = 0;
-  // libaom's cpu-used, from 0 (the slowest search, the smallest file) to 8.
-  std::int32_t speed = 0;
+  // libaom's cq-level.
+  Quality quality;
+  // libaom's cpu-used.
+  Speed speed;
   // The threads libaom encodes on, at least 1. FFmpeg caps them at 64.
   // libaom also encodes rows of blocks in parallel (row-mt).
   std::int32_t threads = 1;
@@ -251,10 +301,11 @@ struct MovieSpec {
   // even, as 4:2:0 needs.
   std::array<std::int32_t, 2> size{};
   // The width of a pixel over its height, as displayed. Square pixels have
-  // 1/1.
-  Rational sample_aspect_ratio{.numerator = 1, .denominator = 1};
-  // The pictures shown per second.
-  Rational frame_rate;
+  // 1/1. It is above 0. The bridge converts it to FFmpeg's own rational.
+  quantity::Rational sample_aspect_ratio{1, 1};
+  // The pictures shown per second, as an exact ratio: 24000/1001 is not
+  // 23.976. It is above 0.
+  quantity::Rational frame_rate;
   // How the samples map to color.
   ColorDescription color;
   // The display the pictures were made for.
@@ -294,7 +345,7 @@ struct MovieWritten {
 class UMBRA_OWNER Movie {
  public:
   // Opens the movie `spec` describes, and writes its header. It fails with:
-  // - kInvalidArgument on a size, a ratio, an encoding or static metadata
+  // - kInvalidArgument on a size, a ratio, a thread count or static metadata
   //   outside its range;
   // - kUnavailable, with FFmpeg's reason, when FFmpeg has no libaom AV1
   //   encoder or MP4 muxer, or cannot open or write the file.
