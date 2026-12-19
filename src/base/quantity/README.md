@@ -1,7 +1,8 @@
 # quantity
 
 The `quantity` module holds umbra's typed numbers: a quantity with its
-unit, an index, a count, a fraction and the times of a render
+unit, an index, a count, a fraction, an identity and the times of a
+render
 (`docs/adr/0069-quantities-carry-their-unit.md`). It also holds how each is
 written for a person. Two integer arithmetics go with them: the
 apportionment of shares and the wrapping multiply. It holds an exact ratio
@@ -28,6 +29,12 @@ Public headers (`include/umbra/base/quantity/`):
       exposure scales light by.
   - `index.h`: `Index<Tag>`, a position in a sequence, and `Count<Tag>`,
     how many of a thing there are. The tag says what they number.
+  - `numbered.h`: the tags of what a run numbers, and so the width of
+    each. They are a frame, a render product, a sample pass, a sample, and
+    a device of a render node. A total of passes over several products or
+    frames has a wider tag of its own. The file names each index and count:
+    `FrameIndex`, `FrameCount`, `ProductIndex`, `ProductCount`, `PassIndex`,
+    `PassCount`, `SampleCount`, `DeviceIndex`, `PassTotal`.
   - `fraction.h`: `Fraction`, a share of a whole. An assertion keeps it
     within [0, 1]. `ShareOf` makes the share a part is of its whole.
     `FromHundredths` makes the share of a whole percentage, and
@@ -52,6 +59,9 @@ Public headers (`include/umbra/base/quantity/`):
   - `network.h`: `Ipv4Address`, the one IPv4 address of umbra, `Port`, an
     identity, and `HostName`, the name of a machine. It also holds the
     `std::formatter` of each.
+- Identities, host-only:
+  - `identity.h`: `RenderNodeId`, `NumaNode` and `CudaOrdinal`. Each is an
+    `enum class` that only compares, and is written as its number.
 - Formatting, host-only:
   - `quantity_format.h`: the `std::formatter` of each typed number. A
     quantity shows its unit. It is scaled by SI or binary prefixes, by the
