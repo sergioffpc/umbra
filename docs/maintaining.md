@@ -49,22 +49,25 @@ of its architecture
 after its job and its architecture, such as `build-debug (amd64)` and
 `build-debug (arm64)`.
 
-A run takes one of three profiles. Each adds jobs to the one before:
+A run takes one of four profiles. Each adds jobs to the one before:
 
-| Profile | Build and sanitizer jobs, `lint` | `build-release` | `coverage` and `bench` |
-| --- | --- | --- | --- |
-| `pull-request` | amd64 only | not run | not run |
-| `builds` | both architectures | both architectures | not run |
-| `whole` | both architectures | both architectures | run |
+| Profile | Build and sanitizer jobs, `lint` | `build-release` | `coverage` and `bench` | The release jobs |
+| --- | --- | --- | --- | --- |
+| `pull-request` | amd64 only | not run | not run | not run |
+| `builds` | both architectures | both architectures | not run | not run |
+| `whole` | both architectures | both architectures | run | not run |
+| `release` | both architectures | both architectures | run | run |
 
 The event of the run decides its profile:
 
 | Event | Profile |
 | --- | --- |
-| A pull request | `pull-request` |
+| A pull request into `main` from a `release/` or a `hotfix/` branch | `release` |
+| Any other pull request | `pull-request` |
 | A push to `main` | `builds` |
 | A push to `develop` | `whole` |
-| A run dispatched on `develop`, `main`, a `release/` or a `hotfix/` branch | `whole` |
+| A run dispatched on a `release/` or a `hotfix/` branch | `release` |
+| A run dispatched on `develop` or `main` | `whole` |
 | A run dispatched on any other branch, such as a `feature/` or a `bugfix/` branch, or on a tag | `pull-request` |
 
 The deps workflow dispatches a run on a branch after each push that changes
@@ -76,9 +79,24 @@ One expression of `ci.yml` decides the profile: the `profile` output of the
 `changes` job. Each job that depends on the profile reads
 `needs.changes.outputs.profile`, and tests no event for it.
 
-`release-image` runs only for a release or hotfix branch: on its pull
-request into `main`, and on a run dispatched on it. It always runs on both
-architectures (see [Versioning and releases](#versioning-and-releases)).
+The `release` profile runs every check there is, whatever files the pull
+request changes: `python3 -m forge ci --changes` counts a release as a
+change to every kind. `lint` then analyzes every file. The release jobs are
+these (see [Versioning and releases](#versioning-and-releases)):
+
+- `release` checks the versions, the changelog and the tags.
+- `release-image` builds and checks the release image and the penumbra
+  image, on both architectures. It keeps each image's SBOM.
+- `repeatable` runs `python3 -m forge audit --repeatable`, on amd64. It
+  builds the release preset twice, cold, and compares the two installs.
+- `fuzz` calls the fuzz workflow. Its `release` job fuzzes every target,
+  under ASan and under UBSan. Each sanitizer has ten minutes in all.
+- `vulnerabilities` calls the vulnerabilities workflow. OSV-Scanner checks
+  the submodules. Grype checks the image that `release-image` builds,
+  through its SBOM.
+
+The pull request that carries a release branch back into `develop` takes
+the `pull-request` profile.
 
 A failure that only arm64 or the release build catches shows on `develop`.
 A `bugfix/` pull request fixes it. Such failures are rare, for two reasons.
@@ -97,8 +115,10 @@ with margin. The usual duration includes a cold compiler cache. A hang then
 ends the job, instead of holding the runner for GitHub's default of six
 hours. A hung test ends sooner, at its own time limit (see [Testing
 policy](../CONTRIBUTING.md#testing-policy)). A job that calls a reusable
-workflow cannot set a timeout. The OSV-Scanner job of the vulnerabilities
-workflow is that exception.
+workflow cannot set a timeout. Three jobs are that exception: the
+OSV-Scanner job of the vulnerabilities workflow, and the `fuzz` and
+`vulnerabilities` jobs of `ci.yml`. The jobs of the workflows they call set
+their own.
 
 The rulesets of `develop` and `main` require `gate` in place of the build
 and sanitizer jobs and of `lint`. GitHub reports a matrix job that a pull
@@ -108,8 +128,10 @@ request that changes only documentation. A ruleset that named
 `build-debug (amd64)` or `lint (amd64)` would then wait on it forever.
 `gate` runs on every pull request, whatever the jobs before it did. It runs
 after `changes`, `image`, the build and sanitizer jobs, `lint` and
-`penumbra`. `python3 -m forge ci --gate` passes when each of them passed or
-was skipped. It fails when one failed or was cancelled.
+`penumbra`. It also runs after `coverage`, `bench` and the release jobs,
+which only some profiles run. `python3 -m forge ci --gate` passes when each
+of them passed or was skipped. It fails when one failed or was cancelled.
+So the ruleset of `main` waits for every job of a release pull request.
 
 Each build job keeps its preset's ccache between runs, with
 `actions/cache`, under its architecture and the image it ran in:
@@ -160,21 +182,22 @@ changes (`forge/changes.py`):
 needs it. A C++ change may make a nonblocking function block at run time,
 and only this build sees that.
 
-Two jobs are not required checks:
+Two jobs run in the `whole` and `release` profiles only, so on no pull
+request into `develop`:
 
-- `coverage` runs in the `whole` profile only, so never on pull requests.
-  It fails only when the build or a test does. It writes the coverage per
-  module to the job's summary. It keeps the HTML report as the
+- `coverage` fails only when the build or a test does. It writes the
+  coverage per module to the job's summary. It keeps the HTML report as the
   `coverage-report` artifact of the run.
-- `bench` runs in the same profile (see
-  [Benchmarks](../benchmarks/README.md)).
+- `bench` fails only when a case or the build does, never on a slower
+  number (see [Benchmarks](../benchmarks/README.md)).
 
 A pull request that changes a fuzzed parser, its fuzz targets or their
 build also runs the `fuzz` workflow (see [Fuzz
 targets](../CONTRIBUTING.md#fuzz-targets)). The workflow fuzzes only when
 the pull request changes C++ code, not only comments. On a pull request,
 the workflow fuzzes under ASan. Every day, it fuzzes `develop` under ASan,
-then under UBSan.
+then under UBSan. A release pull request fuzzes under both, through the
+`fuzz` job of `ci.yml`.
 
 On a pull request, `lint` analyzes only what the pull request changes:
 
@@ -281,10 +304,12 @@ A push to `develop` or `main` runs every job over every file.
     requests".
 - The `vulnerabilities` workflow looks for known vulnerabilities, every
   week and on demand. A pull request that changes what it ignores runs only
-  the check of the ignores.
+  the check of the ignores. A release pull request runs the scans too,
+  through the `vulnerabilities` job of `ci.yml`.
   - OSV-Scanner checks each submodule's pinned commit against OSV.dev.
   - Grype checks the SBOM of the latest release's image of each
-    architecture, its Ubuntu packages included.
+    architecture, its Ubuntu packages included. For a release pull request,
+    it checks the SBOM of the image that the pull request builds.
   - The NVIDIA downloads are in no open database, and nothing scans them.
 
   A run does not fail on a finding. Each finding is a code scanning alert in
@@ -383,13 +408,17 @@ To cut a release:
    entries if they need it.
 5. Run `python3 -m forge audit --repeatable` on the branch. It builds the
    release binaries twice, cold, and checks that both installs are the same,
-   bit for bit. CI does not run it, since it takes two cold release builds.
-   A difference names the files that differ: find what the build put into
-   them, such as a date or a path, and fix it before the release.
+   bit for bit. CI's `repeatable` job runs it too, on the pull request into
+   `main`. A difference names the files that differ: find what the build
+   put into them, such as a date or a path, and fix it before the release.
 6. Change `examples/showcase.usda` to show what the release adds, and run
    `python3 -m forge release --showcase`. It renders the scene into
    `docs/images/showcase.png`, the README's image. Commit both.
-7. Open a pull request into `main`. CI checks it:
+7. Open a pull request into `main`. CI runs it in the `release` profile:
+   every job of the `whole` profile, on both architectures and whatever
+   files it changes, and the release jobs (see [Continuous
+   integration](#continuous-integration)). `gate` needs them all. The
+   release jobs check these:
    1. The CI `release` job checks that the branch version equals the CMake
       project version and git-cliff's bumped version. It checks that
       `vX.Y.Z` is not tagged yet, and that the changelog has a dated
@@ -415,6 +444,12 @@ To cut a release:
       in it.
    7. `python3 -m forge release --penumbra-sbom` writes the penumbra
       image's SBOM. The assets keep it with the wheel.
+   8. The CI `repeatable` job builds the release preset twice and compares
+      the installs, as step 5 does.
+   9. The CI `fuzz` job fuzzes every target under ASan and under UBSan.
+   10. The CI `vulnerabilities` job scans the submodules, and each image
+       through the SBOM that its `release-image` job keeps. A finding is a
+       code scanning alert, and fails no job.
 8. Once CI passes, merge the pull request with **Create a merge commit**.
    Then create the signed annotated tag `vX.Y.Z` on that merge commit of
    `main` (`git tag -s`), and push the tag.
@@ -423,8 +458,9 @@ To cut a release:
    deleted it when it merged the pull request. Open a pull request from it
    into `develop`, and merge it with **Create a merge commit** too.
    `develop` then holds the tip of `main`. The next release branch is then
-   up to date with `main`, as its ruleset requires. The `release` and
-   `release-image` jobs run only on the pull request into `main`.
+   up to date with `main`, as its ruleset requires. The pull request
+   into `develop` takes the `pull-request` profile, which runs no release
+   job.
 
    If `develop` moved meanwhile, bring the branch up to date by merging
    `develop` into it locally, with a signed merge commit. Never rebase it,

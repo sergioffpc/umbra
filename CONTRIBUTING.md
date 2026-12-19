@@ -1534,8 +1534,8 @@ and the same step, plain:
 
 The Google Benchmark cases of `benchmarks/` measure umbra's
 performance-critical paths. They are informative only, as coverage is: no
-threshold, no gate and no required check. A crash or an error fails a run,
-but a slower number never does. `python3 -m forge bench` runs them.
+number has a threshold. A crash or an error fails a run, but a slower
+number never does. `python3 -m forge bench` runs them.
 [benchmarks/README.md](benchmarks/README.md) says how they are laid out,
 run, compared and kept as a baseline.
 
@@ -1594,9 +1594,12 @@ limit it.
   - an hour every day on `develop`, under ASan, which keeps the corpus the
     next runs start from;
   - half an hour under UBSan, after that hour and from its corpus;
-  - a weekly pruning of that corpus.
+  - a weekly pruning of that corpus;
+  - ten minutes under ASan and ten under UBSan, on a release or hotfix pull
+    request into `main`, whatever it changes.
 
-  A crash that only UBSan finds fails the daily run, not the pull request.
+  A crash that only UBSan finds fails the daily run, or the release pull
+  request. It fails no pull request into `develop`.
 
   It builds them in its own image, `.clusterfuzzlite/Dockerfile`, on
   OSS-Fuzz's builder rather than umbra's toolchain image. It runs them in
@@ -1911,9 +1914,11 @@ image, third-party and `gate`. `gate` passes only when the jobs the pull
 request needs passed or were skipped (see
 [Continuous integration](docs/maintaining.md#continuous-integration)).
 These jobs are lint, which checks the formatting and the target graph too,
-penumbra's tests, and the build and sanitizer jobs. Release and hotfix pull
-requests into `main` must also pass release and release-image on both
-architectures.
+penumbra's tests, and the build and sanitizer jobs. A release or hotfix pull
+request into `main` needs every job of CI: `gate` then also waits for
+coverage, bench, release, release-image, repeatable, fuzz and
+vulnerabilities. Its ruleset requires release and release-image on both
+architectures by name too.
 
 ## Releases
 

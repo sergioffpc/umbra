@@ -2,7 +2,8 @@
 # Copyright The Umbra Authors
 """Whether the jobs that a pull request needs passed.
 
-The jobs are the build, sanitizer, lint and penumbra jobs. The rulesets of
+The jobs are the build, sanitizer, lint and penumbra jobs, and the jobs
+that only the whole and release profiles of ci.yml run. The rulesets of
 develop and main require one check, ``gate``, in place of each
 architecture's build and sanitizer job. A matrix job that its ``if`` skips
 is reported under its unexpanded name, such as
@@ -11,7 +12,9 @@ is reported under its unexpanded name, such as
 waits forever on a pull request that changes no C++.
 
 The gate job needs the build and sanitizer jobs, lint's jobs on both
-architectures, and penumbra's job. It runs whatever they did. It passes
+architectures, and penumbra's job. It also needs coverage, bench, release,
+release-image, repeatable, fuzz and vulnerabilities, so that a release pull
+request waits for them. It runs whatever they did. It passes
 when each job passed or was skipped. It fails when one failed or was
 cancelled.
 

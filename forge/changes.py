@@ -36,8 +36,8 @@ The step outputs:
   documentation, ``comments`` files included. The image job and lint run
   on it.
 - ``cpp``: ``true`` when the pull request changes a ``cpp`` file. The build
-  and sanitizer jobs run on it. So does the coverage job, which runs only
-  on pushes and dispatched runs.
+  and sanitizer jobs run on it. So do the coverage and bench jobs, in the
+  profiles of ci.yml that run them.
 - ``penumbra``: ``true`` when the pull request changes a ``penumbra`` file.
   The penumbra job runs on it.
 
@@ -46,7 +46,8 @@ whole pull request, a renamed file counted by both names. A file's content
 before the change is that of the first parent of the merge commit that the
 job checks out: the base branch's tip. So the checkout needs a depth of 2.
 Every event without a pull request, such as a push or a dispatched run,
-sets all three outputs to ``true``.
+sets all three outputs to ``true``. So does a pull request into main from a
+release or a hotfix branch: a release runs every job, whatever it changes.
 
 The command needs the GitHub Actions variables GITHUB_EVENT_PATH and
 GITHUB_REPOSITORY. It also needs gh, authenticated by GH_TOKEN.
@@ -56,11 +57,12 @@ Usage: python3 -m forge ci --changes
 
 import argparse
 import ast
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 import enum
 import functools
 import pathlib
 import subprocess
+from typing import Any
 
 from checks import comment_only
 from checks import git
@@ -250,6 +252,18 @@ def changed_files(number: int) -> list[tuple[str, str]]:
     return found
 
 
+def is_release(pull: Mapping[str, Any]) -> bool:
+    """Returns whether a pull request brings a release or a hotfix into main.
+
+    Args:
+        pull: The pull request of the event.
+    """
+    head = pull["head"]["ref"]
+    return pull["base"]["ref"] == "main" and head.startswith(
+        ("release/", "hotfix/")
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Writes which jobs the pull request needs to the outputs.
 
@@ -262,8 +276,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(
         argv
     )
-    number = github.event().get("pull_request", {}).get("number")
-    if not number:
+    pull = github.event().get("pull_request", {})
+    number = pull.get("number")
+    release = bool(number) and is_release(pull)
+    if release:
+        print("A release or a hotfix into main: every job runs.")
+    if not number or release:
         github.set_output("code", "true")
         github.set_output("cpp", "true")
         github.set_output("penumbra", "true")
