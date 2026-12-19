@@ -36,8 +36,8 @@ std::string FirstLabel(std::string_view name) {
   return std::string(name.substr(0, name.find('.')));
 }
 
-std::string InstanceName(std::string_view cluster) {
-  return std::format("{}.{}", cluster, kServiceType);
+std::string InstanceName(std::string_view label) {
+  return std::format("{}.{}", label, kServiceType);
 }
 
 }  // namespace umbra::network::discovery::internal

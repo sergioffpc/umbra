@@ -32,7 +32,9 @@
 #include <string_view>
 
 #include "diagnostics_capture.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
@@ -40,11 +42,16 @@
 namespace umbra::network::transport {
 namespace {
 
+using base::core::Build;
 using base::core::ErrorCode;
+using base::core::ThisBuild;
 
 // The coordinator node's endpoint, as a render node knows it. The transport in
 // memory has one coordinator node, whatever the endpoint says.
-constexpr Endpoint kCoordinatorNode{.address = {10, 0, 0, 1}, .port = 7300};
+constexpr Endpoint kCoordinatorNode{
+    .address = {.octets = {10, 0, 0, 1}},
+    .port = base::quantity::Port{7300},
+};
 
 // Gives a build other than this umbra's, with the same version and another
 // commit. A machine left on an earlier commit of a branch runs such a build.

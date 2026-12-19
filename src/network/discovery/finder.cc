@@ -20,7 +20,6 @@
 #include <optional>
 #include <random>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -29,26 +28,27 @@
 #include "umbra/base/bridge/mdns/socket.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/discovery/browser.h"
 #include "umbra/network/discovery/cluster.h"
 
 namespace umbra::network::discovery {
 
 std::expected<Finder, base::core::Error> Finder::Create(
-    std::vector<base::bridge::mdns::Socket> sockets, std::string_view cluster) {
+    std::vector<base::bridge::mdns::Socket> sockets, ClusterName cluster) {
   auto query = base::bridge::mdns::EncodeQuery(kServiceType);
   if (!query.has_value()) {
     return std::unexpected(query.error());
   }
-  return Finder(std::move(sockets), cluster, std::move(*query));
+  return Finder(std::move(sockets), std::move(cluster), std::move(*query));
 }
 
 Finder::Finder(std::vector<base::bridge::mdns::Socket> sockets,
-               std::string_view cluster, std::vector<std::byte> query)
+               ClusterName cluster, std::vector<std::byte> query)
     : sockets_(std::move(sockets)),
-      cluster_(cluster),
+      cluster_(std::move(cluster)),
       query_(std::move(query)),
-      browser_(cluster, std::random_device{}(), Clock::now()) {}
+      browser_(cluster_, std::random_device{}(), Clock::now()) {}
 
 std::expected<std::optional<CoordinatorNode>, base::core::Error> Finder::Next(
     const std::function<bool()>& should_stop) {
@@ -64,7 +64,7 @@ std::expected<std::optional<CoordinatorNode>, base::core::Error> Finder::Next(
     }
     auto received = internal::ReceiveAll(
         sockets_, [&](const base::bridge::mdns::Message& message,
-                      base::bridge::mdns::Ipv4Address source) {
+                      base::quantity::Ipv4Address source) {
           Report(browser_.Receive(message, source, Clock::now()));
         });
     if (!received.has_value()) {

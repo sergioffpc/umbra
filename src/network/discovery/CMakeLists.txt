@@ -15,4 +15,6 @@ umbra_add_module(
   base::bridge::mdns
   base::core
   base::diagnostic
-  base::thread)
+  base::quantity
+  base::thread
+  network::transport)

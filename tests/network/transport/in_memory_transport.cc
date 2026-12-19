@@ -23,7 +23,6 @@
 #include "in_memory_transport.h"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -37,8 +36,10 @@
 
 #include "authentication.h"
 #include "handshake.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -146,7 +147,7 @@ class InMemoryConnection final : public Connection {
 // Makes the greeting of an end of `build`, for a connection of `role` and
 // `session`.
 Greeting MakeGreeting(std::uint32_t role, std::uint32_t session,
-                      const Build& build) {
+                      const base::core::Build& build) {
   return {
       .role = role,
       .session = session,
@@ -253,21 +254,23 @@ ConnectionPair MakeConnectionPair() {
 
 std::expected<Link, Error> InMemoryNetwork::Connect(
     const Endpoint& coordinator_node) {
-  return ConnectAs(coordinator_node, ThisBuild(), coordinator_node_token_);
+  return ConnectAs(coordinator_node, base::core::ThisBuild(),
+                   coordinator_node_token_);
 }
 
 std::expected<Link, Error> InMemoryNetwork::ConnectHolding(
     const Endpoint& coordinator_node,
     const std::optional<ClusterToken>& token) {
-  return ConnectAs(coordinator_node, ThisBuild(), token);
+  return ConnectAs(coordinator_node, base::core::ThisBuild(), token);
 }
 
 std::expected<Link, Error> InMemoryNetwork::ConnectAs(
-    const Endpoint& coordinator_node, const Build& build,
+    const Endpoint& coordinator_node, const base::core::Build& build,
     const std::optional<ClusterToken>& token) {
   const std::scoped_lock lock(mutex_);
   ++render_nodes_;
-  const Endpoint peer{.address = peer_address_, .port = render_nodes_};
+  const Endpoint peer{.address = peer_address_,
+                      .port = base::quantity::Port{render_nodes_}};
   const Greeting hello = MakeGreeting(kControlRole, 0, build);
   const Greeting welcome =
       MakeGreeting(kControlRole, next_session_, coordinator_node_build_);
@@ -298,7 +301,7 @@ std::expected<Link, Error> InMemoryNetwork::ConnectAs(
 }
 
 void InMemoryNetwork::SetPeerAddress(
-    const std::array<std::uint8_t, 4>& address) {
+    const base::quantity::Ipv4Address& address) {
   const std::scoped_lock lock(mutex_);
   peer_address_ = address;
 }

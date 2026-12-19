@@ -46,6 +46,7 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -242,7 +243,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
 std::expected<void, Error> Send(transport::Connection& connection,
                                 const NodeJoin& join) {
   WireWriter out;
-  out.PutString(join.host);
+  out.PutString(join.host.Text());
   out.Put<std::uint64_t>(join.devices.size());
   for (const NodeDevice& device : join.devices) {
     out.PutString(device.name);
@@ -451,7 +452,7 @@ std::expected<RunMessage, Error> ReadRun(std::span<const std::byte> payload) {
 std::expected<NodeJoin, Error> ReadJoin(std::span<const std::byte> payload) {
   WireReader wire(payload);
   NodeJoin join;
-  join.host = wire.GetString();
+  join.host = base::quantity::HostName(wire.GetString());
   const std::uint64_t devices = wire.GetCount(kDeviceBytes);
   for (std::uint64_t index = 0; index < devices && !wire.HasFailed(); ++index) {
     NodeDevice& device = join.devices.emplace_back();

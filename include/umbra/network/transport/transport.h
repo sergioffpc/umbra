@@ -24,7 +24,7 @@
 // - the magic "UMBR";
 // - the connection's role;
 // - a session id;
-// - the Build of umbra that sends it.
+// - the Build of umbra that sends it (include/umbra/base/core/build.h).
 //
 // The exchange:
 //
@@ -63,7 +63,6 @@
 
 #pragma once
 
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -73,6 +72,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/connection.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -85,16 +85,17 @@ namespace umbra::network::transport {
 // waits to see an error.
 inline constexpr std::chrono::milliseconds kHandshakeTimeout{5000};
 
-// An IPv4 address and a TCP port. umbra speaks IPv4 only
-// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+// An IPv4 address and a TCP port: where one end of a connection is. umbra
+// speaks IPv4 only (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+// It is umbra's one endpoint
+// (docs/adr/0069-quantities-carry-their-unit.md, rule 9).
 struct Endpoint {
-  // The address's four bytes in the order they are written: 10.0.0.5 is
-  // {10, 0, 0, 5}. For a listener, 0.0.0.0 means every address of the
+  // The address. For a listener, kEveryAddress means every address of the
   // machine.
-  std::array<std::uint8_t, 4> address{};
-  // The port, from 1 to 65535. For a listener, 0 lets the system choose a
-  // free port.
-  std::uint16_t port = 0;
+  base::quantity::Ipv4Address address;
+  // The port, from 1 to 65535. For a listener, kAnyPort lets the system
+  // choose a free port.
+  base::quantity::Port port{};
 
   // Whether both the address and the port are equal. A listener's 0.0.0.0
   // equals no other address.
@@ -103,7 +104,17 @@ struct Endpoint {
 
 // The loopback's address, 127.0.0.1. A coordinator node always listens on it,
 // so a render node on the same machine connects without leaving it.
-inline constexpr std::array<std::uint8_t, 4> kLoopback = {127, 0, 0, 1};
+inline constexpr base::quantity::Ipv4Address kLoopback{
+    .octets = {127, 0, 0, 1},
+};
+
+// The address 0.0.0.0. A listener given it listens on every address of the
+// machine.
+inline constexpr base::quantity::Ipv4Address kEveryAddress{};
+
+// The port 0. A listener given it listens on a free port, which the system
+// chooses.
+inline constexpr base::quantity::Port kAnyPort{0};
 
 // Whether `endpoint` is on the loopback, 127.0.0.0/8: a peer on the same
 // machine. Only the address's first byte decides it (R. Braden (ed.),
@@ -113,31 +124,6 @@ inline constexpr std::array<std::uint8_t, 4> kLoopback = {127, 0, 0, 1};
 
 // `endpoint` as people write it: "10.0.0.5:7300".
 [[nodiscard]] std::string FormatEndpoint(const Endpoint& endpoint);
-
-// A build of umbra (GLOSSARY.md, "Build"): one version of umbra, built from
-// one commit. Each greeting carries one, so that two builds refuse each
-// other. The commit is all that a Build knows of the sources. Two builds of
-// one commit with uncommitted changes are the same Build: each commit ends
-// in "-dirty". So are two builds outside a git checkout, each "unknown".
-struct Build {
-  // The version of umbra, "MAJOR.MINOR.PATCH"
-  // (include/umbra/base/core/version.h).
-  std::string version;
-  // The commit the build comes from, as include/umbra/base/core/build_info.h
-  // gives it: a full hash. "-dirty" follows the hash when tracked files
-  // had changes.
-  std::string commit;
-
-  // Whether both the version and the commit are equal: the same build.
-  [[nodiscard]] bool operator==(const Build&) const = default;
-};
-
-// The build of this umbra, from base::core::Version and
-// base::core::GetBuildInfo.
-[[nodiscard]] Build ThisBuild();
-
-// `build` as people read it: "umbra 0.4.0 built from 1a2b3c...".
-[[nodiscard]] std::string FormatBuild(const Build& build);
 
 // A render node's connection to its coordinator node once the handshake is
 // over. Both ends hold a Link. Destroying the Link closes the connection.

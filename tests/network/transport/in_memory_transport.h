@@ -38,7 +38,6 @@
 
 #pragma once
 
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -48,8 +47,10 @@
 #include <optional>
 #include <utility>
 
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -77,7 +78,8 @@ class InMemoryNetwork final : public Listener {
  public:
   // Makes a network whose coordinator node is of `coordinator_node_build`. The
   // build is ThisBuild, except in a test that refuses another build.
-  explicit InMemoryNetwork(Build coordinator_node_build = ThisBuild())
+  explicit InMemoryNetwork(
+      base::core::Build coordinator_node_build = base::core::ThisBuild())
       : coordinator_node_build_(std::move(coordinator_node_build)) {}
 
   // Makes a network whose coordinator node holds `coordinator_node_token`
@@ -113,13 +115,13 @@ class InMemoryNetwork final : public Listener {
   //
   // On a failure, the coordinator node warns as Listener::Accept does.
   [[nodiscard]] std::expected<Link, base::core::Error> ConnectAs(
-      const Endpoint& coordinator_node, const Build& build,
+      const Endpoint& coordinator_node, const base::core::Build& build,
       const std::optional<ClusterToken>& token = std::nullopt);
 
   // Makes later render nodes seem to connect from `address`. Until the first
   // call, they connect from 127.0.0.1. A test uses it to play a machine
   // beyond the loopback.
-  void SetPeerAddress(const std::array<std::uint8_t, 4>& address);
+  void SetPeerAddress(const base::quantity::Ipv4Address& address);
 
   // Gives the next render node that connected, in the order of connection.
   // It gives none at once, whatever `timeout`, when no render node waits.
@@ -132,14 +134,14 @@ class InMemoryNetwork final : public Listener {
   // wait for Accept.
   std::mutex mutex_;
   // The build of the coordinator node, as the constructor gives it.
-  Build coordinator_node_build_ = ThisBuild();
+  base::core::Build coordinator_node_build_ = base::core::ThisBuild();
   // The cluster token the coordinator node holds, if any.
   std::optional<ClusterToken> coordinator_node_token_;
   // The session id of the next render node, counting from 1. The id 0 means
   // no session.
   std::uint32_t next_session_ UMBRA_GUARDED_BY(mutex_) = 1;
   // The address that the coordinator node sees for the next render node.
-  std::array<std::uint8_t, 4> peer_address_ UMBRA_GUARDED_BY(mutex_) =
+  base::quantity::Ipv4Address peer_address_ UMBRA_GUARDED_BY(mutex_) =
       kLoopback;
   // The count of render nodes that tried to connect. It is also the port that
   // the coordinator node sees for the latest one.

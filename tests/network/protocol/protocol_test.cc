@@ -30,6 +30,7 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -88,7 +89,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   ASSERT_TRUE(
       Send(*pair.render_node,
            NodeJoin{
-               .host = "render-02",
+               .host = base::quantity::HostName("render-02"),
                .devices = {{.name = "cpu0",
                             .kind = contract::metric::DeviceKind::kCpu,
                             .memory_bytes = 64},
@@ -106,7 +107,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
 
   const auto join = ReadJoin(Next(*pair.coordinator_node, MessageKind::kJoin));
   ASSERT_TRUE(join.has_value()) << join.error().message();
-  EXPECT_EQ(join->host, "render-02");
+  EXPECT_EQ(join->host, base::quantity::HostName("render-02"));
   ASSERT_EQ(join->devices.size(), 2U);
   EXPECT_EQ(join->devices.at(1).name, "gpu0");
   EXPECT_EQ(join->devices.at(1).kind, contract::metric::DeviceKind::kGpu);
