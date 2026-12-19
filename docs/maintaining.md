@@ -324,15 +324,17 @@ the run under UBSan.
 - The first crash that reproduces fails the job. Its input and the
   target's log are the artifact `fuzz-crash-<sanitizer>` of the run.
 
-`run_fuzzers` has a code-change mode, which no job uses. That mode asks of
-each crash whether a build of one of the commits before the base has it
-too. To find that build, it lists the repository's artifacts, and no job
-uploads one. Its listing may request pages until the API's rate limit. The
-limit of `GITHUB_TOKEN` is shared by every workflow of the repository, so
-`caches`, `deps-manifest`, `title-and-description` and CodeQL then fail
-until it resets. For the same reason, the `build_fuzzers` of a pull request
-keeps every target (`keep-unaffected-fuzz-targets`): to drop some, it would
-search the artifacts for a coverage report.
+No job fuzzes in `run_fuzzers`' code-change mode. That mode asks of each
+crash whether a build of a commit before the base has it too. It lists the
+repository's artifacts to find that build, which no job uploads. The
+listing may request pages until the API's rate limit. Every workflow of the
+repository shares the limit of `GITHUB_TOKEN`. So `caches`, `deps-manifest`,
+`title-and-description` and CodeQL then fail until it resets.
+`forge/fuzz_code_change.py` describes the listing.
+
+The `build_fuzzers` of a pull request keeps every target, for the same
+reason (`keep-unaffected-fuzz-targets`). To drop some, it would search the
+artifacts for a coverage report.
 
 On a pull request, `lint` analyzes only what the pull request changes:
 

@@ -7,8 +7,8 @@
 #
 # It is OSS-Fuzz's base-builder, not umbra's toolchain image. The batch and
 # pruning runs fuzz the targets in ClusterFuzzLite's runner image, OSS-Fuzz's
-# base-runner (Ubuntu 20.04), and the other runs on the CI runner, whose C
-# library is newer. So they must link against base-runner's C library; the
+# base-runner (Ubuntu 20.04). The other jobs fuzz them on the CI runner,
+# whose C library is newer. So the targets link against base-runner's; the
 # builder's clang, libc++ and libFuzzer are built for it. umbra's toolchain
 # image is Ubuntu 26.04, whose C library is newer than base-runner's, and a
 # private package. The targets need only Imath, mjansson/mdns and the

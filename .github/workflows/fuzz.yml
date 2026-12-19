@@ -26,11 +26,10 @@ name: fuzz
 #
 # ClusterFuzzLite's build_fuzzers builds the targets in every job. The batch
 # and pruning runs fuzz them with its run_fuzzers, which keeps the corpus.
-# The other jobs fuzz in place of its code-change mode, with
-# python3 -m forge fuzz --code-change (forge/fuzz_code_change.py). That
-# mode asks of each crash whether it is new, by a search of the
-# repository's artifacts that may not end before the API's rate limit,
-# which every workflow shares. forge makes two requests for each target.
+# The other jobs fuzz with python3 -m forge fuzz --code-change, in place of
+# run_fuzzers' code-change mode. That mode's search for an earlier build can
+# exhaust the API's rate limit, which every workflow shares. forge makes two
+# requests for each target (forge/fuzz_code_change.py).
 on:
   pull_request:
     # What the fuzz targets are built from: the parsers, the headers they

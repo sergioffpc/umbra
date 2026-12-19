@@ -4,9 +4,10 @@
 
 The fuzz workflow's code-change jobs run this command in place of
 ClusterFuzzLite's run_fuzzers. They are the pull-request job, the release
-job and the run under UBSan after the batch run. ClusterFuzzLite's
-build_fuzzers builds the targets first, in GITHUB_WORKSPACE/build-out, with
-each target's seed corpus beside it. The command then:
+job and the run under UBSan after the batch run. The nightly run and a
+release call the release job. ClusterFuzzLite's build_fuzzers builds the
+targets first, in GITHUB_WORKSPACE/build-out, with each target's seed
+corpus beside it. The command then:
 
 1. downloads each target's kept corpus to build/fuzz/corpus/<target>. That
    corpus is the newest artifact named ``cifuzz-corpus-<target>``, which
@@ -40,8 +41,11 @@ The command keeps the rest of run_fuzzers' code-change mode:
 - a part of the sanitizers' options that ClusterFuzz sets, with the
   symbolizer that the build puts beside the targets;
 - what fails: a crash, a leak or an input out of memory, once it
-  reproduces in one of 10 runs. An input that times out, or does not
-  reproduce, is a warning and fails nothing.
+  reproduces in one of 10 runs of 100 executions each. An input that times
+  out, or does not reproduce, is a warning and fails nothing.
+
+A target that exits with an error and writes no input also fails the job,
+with its log. Such a target cannot start, or its run cannot be judged.
 
 The command needs the GitHub Actions variables GITHUB_REPOSITORY and
 GITHUB_WORKSPACE. It needs gh, authenticated by GH_TOKEN with
@@ -84,9 +88,11 @@ INPUT_OPTIONS = ("-timeout=25", "-rss_limit_mb=2560")
 FUZZ_OPTIONS = ("-len_control=0", "-seed=1337", *INPUT_OPTIONS)
 # How long a fuzzing run may last past its own time before it is stopped.
 STOP_MARGIN_SECONDS = 120
-# How many times, and for how long each, an input runs to reproduce.
+# How many times, and for how long each, an input runs to reproduce. Each
+# run executes the input REPRODUCE_RUNS times, as ClusterFuzz does.
 REPRODUCE_ATTEMPTS = 10
 REPRODUCE_SECONDS = 30
+REPRODUCE_RUNS = 100
 # The prefixes libFuzzer names an input with: of what fails the job, and of
 # an input that times out.
 FAILING = ("crash-", "leak-", "oom-")
@@ -250,7 +256,12 @@ def reproduces(
     for _ in range(REPRODUCE_ATTEMPTS):
         try:
             result = subprocess.run(
-                [str(binary), *INPUT_OPTIONS, str(testcase)],
+                [
+                    str(binary),
+                    *INPUT_OPTIONS,
+                    f"-runs={REPRODUCE_RUNS}",
+                    str(testcase),
+                ],
                 env=env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -262,6 +273,11 @@ def reproduces(
         if result.returncode:
             return True
     return False
+
+
+def log_of(target: str) -> pathlib.Path:
+    """Returns the file of a target's fuzzing log."""
+    return WORK / "logs" / f"{target}.log"
 
 
 def keep_crash(
@@ -307,7 +323,7 @@ def fuzz(run: Run, target: str, seconds: int) -> Outcome:
     inputs = WORK / "inputs" / target
     shutil.rmtree(inputs, ignore_errors=True)
     inputs.mkdir(parents=True)
-    log = WORK / "logs" / f"{target}.log"
+    log = log_of(target)
     log.parent.mkdir(parents=True, exist_ok=True)
     command = [
         str(binary),
@@ -358,8 +374,7 @@ def judge(
         if not reproduces(run.out / target, testcase, run.env):
             github.warning(f"{target}: {testcase.name} does not reproduce")
             return Outcome.PASSED
-        log = WORK / "logs" / f"{target}.log"
-        copy = keep_crash(target, run.sanitizer, testcase, log)
+        copy = keep_crash(target, run.sanitizer, testcase, log_of(target))
         github.error(
             f"{target} fails under {run.sanitizer}, on the input {copy}."
             " The input and the run's log are an artifact of the run.",
