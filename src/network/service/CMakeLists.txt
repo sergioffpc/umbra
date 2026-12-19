@@ -16,6 +16,7 @@ umbra_add_module(
   contract::film
   contract::metric
   contract::pass
+  contract::product
   contract::provenance
   network::protocol
   network::transport)

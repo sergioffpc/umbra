@@ -99,6 +99,10 @@ BELOW: dict[str, tuple[str, ...]] = {
     "movie": ("base",),
 }
 
+# What a module of base other than a bridge must not reach: OpenUSD and
+# every bridge. It holds of each such module of the graph, whatever its name.
+BASE_APART = OPENUSD + BRIDGES
+
 # The targets that modules must not reach, directly or through others,
 # beyond the order of the groups. A key and a value are each a name or an
 # fnmatch pattern. A rule holds of every module that its key matches.
@@ -108,21 +112,11 @@ APART: dict[str, tuple[str, ...]] = {
     "umbra_render_frontend_ies": HYDRA,
     "umbra_render_frontend_scene": HYDRA,
     "umbra_render_frontend_subdivision": HYDRA,
+    # No bridge holds Hydra: the bridge to OpenUSD reads the stage without it.
+    "umbra_base_bridge_*": HYDRA,
     # OpenUSD is under the render frontend, the bridge to it, and the run of
-    # a coordinator node, which reads the stage's render settings. The
-    # modules of base other than the bridges stand on no bridge.
-    **{
-        f"umbra_base_{module}": OPENUSD + BRIDGES
-        for module in (
-            "colorimetry",
-            "core",
-            "diagnostic",
-            "machine",
-            "math",
-            "quantity",
-            "thread",
-        )
-    },
+    # a coordinator node, which reads the stage's render settings. BASE_APART
+    # holds what the other modules of base stay apart from.
     "umbra_contract_*": OPENUSD,
     "umbra_network_*": OPENUSD,
     "umbra_coordinator_checkpoint": OPENUSD,
@@ -305,7 +299,12 @@ def group_of(target: str) -> str | None:
     return None
 
 
-def above(group: str) -> tuple[str, ...]:
+def is_bridge(target: str) -> bool:
+    """Says whether a target is a bridge to a dependency."""
+    return any(fnmatch.fnmatchcase(target, bridge) for bridge in BRIDGES)
+
+
+def groups_apart(group: str) -> tuple[str, ...]:
     """Returns the patterns of the groups that `group` does not stand on."""
     return tuple(
         pattern
@@ -323,13 +322,17 @@ def rules(targets: Iterable[str]) -> dict[str, tuple[str, ...]]:
     Returns:
         Each module target that a group or a key of APART matches, with the
         names and patterns of the targets it must stay apart from: the
-        groups its own does not stand on, and what APART adds.
+        groups its own does not stand on, what BASE_APART adds to a module
+        of base that is no bridge, and what APART adds.
     """
     names = sorted(set(targets))
     found: dict[str, tuple[str, ...]] = {}
     for group, pattern in GROUPS.items():
         for module in modules_of(names, pattern):
-            found[module] = above(group)
+            found[module] = groups_apart(group)
+    for module in modules_of(names, GROUPS["base"]):
+        if not is_bridge(module):
+            found[module] += BASE_APART
     for key, apart in APART.items():
         for module in modules_of(names, key):
             found[module] = found.get(module, ()) + apart
