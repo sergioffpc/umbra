@@ -11,9 +11,13 @@ Public headers (`include/umbra/base/core/`):
 
 - Identity of the binary:
   - `version.h`: the umbra version, from the CMake project.
-  - `build_info.h`: the commit of the binary, with `-dirty` when the source
-    tree has uncommitted changes. It also gives the build type, the target
-    architecture and the compiler. Every build generates it.
+  - `build.h`: `Build`, one version of umbra built from one commit. A
+    version and a commit travel together as a `Build`. `ThisBuild` is the
+    binary's own, whose commit ends with `-dirty` when the source tree has
+    uncommitted changes. `Abbreviated` cuts the commit as a checkpoint and
+    a report record it.
+  - `build_info.h`: the build type, the target architecture and the
+    compiler. Every build generates it, with `ThisBuild`.
 - Errors and handles:
   - `error.h`: `Error`, the error type, marked `[[nodiscard]]`. Functions
     return it as `std::expected<T, Error>`.
