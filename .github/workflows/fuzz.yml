@@ -7,11 +7,13 @@ name: fuzz
 # .clusterfuzzlite/:
 #
 # - a pull request that changes a parser, its targets or their build fuzzes
-#   each target for a short while, under ASan and under UBSan, starting from
-#   the corpus that the batch runs keep;
+#   each target for a short while, under ASan, starting from the corpus
+#   that the batch runs keep;
 # - every day, a batch run on develop fuzzes each target at length, under
 #   ASan, and keeps the corpus it grows as an artifact of the run, which the
 #   next runs start from;
+# - after it, a run under UBSan fuzzes each target from that corpus, and
+#   keeps none;
 # - every week, a pruning run drops the inputs of the corpus that add no
 #   coverage.
 #
@@ -129,10 +131,6 @@ jobs:
       contents: read
       # Downloads the corpus that the batch runs keep as artifacts.
       actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        sanitizer: [address, undefined]
     steps:
       # Every target is kept. To drop the targets a pull request does not
       # affect, ClusterFuzzLite reads a coverage report, which no job here
@@ -144,7 +142,7 @@ jobs:
           language: c++
           github-token: ${{ secrets.GITHUB_TOKEN }}
           keep-unaffected-fuzz-targets: true
-          sanitizer: ${{ matrix.sanitizer }}
+          sanitizer: address
 
       # Two minutes in all, shared by the targets.
       - name: Fuzz
@@ -153,7 +151,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           fuzz-seconds: 120
           mode: code-change
-          sanitizer: ${{ matrix.sanitizer }}
+          sanitizer: address
 
   # The batch run, every day and when dispatched; the corpus it keeps is
   # that of the ASan build, which every run shares.
@@ -181,6 +179,43 @@ jobs:
           fuzz-seconds: 3600
           mode: batch
           sanitizer: address
+
+  # The run under UBSan, after the batch run, whether that run passes or
+  # fails. Each target starts from the newest corpus kept for it, which is
+  # the batch run's.
+  #
+  # This run keeps no corpus. ClusterFuzzLite names a target's corpus without
+  # its sanitizer, and its batch mode always uploads one. So this run fuzzes
+  # in code-change mode, which uploads a crash's input and no corpus. That
+  # mode fixes libFuzzer's seed, and stops at the first crash. On a crash, it
+  # also reads the repository's whole list of artifacts, in search of an
+  # earlier build to run the input on.
+  batch-undefined:
+    needs: batch
+    if: ${{ !cancelled() && needs.batch.result != 'skipped' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      # Downloads the corpus that the batch run keeps as artifacts.
+      actions: read
+    steps:
+      - name: Build the fuzz targets
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: c++
+          sanitizer: undefined
+
+      # Half an hour in all, shared by the targets. That is half the batch
+      # run's time, since this run keeps only a crash's input. Every other
+      # input it finds is lost.
+      - name: Fuzz
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          fuzz-seconds: 1800
+          mode: code-change
+          sanitizer: undefined
 
   prune:
     if: github.event.schedule == '47 5 * * 0'

@@ -150,7 +150,9 @@ Two jobs are not required checks:
 A pull request that changes a fuzzed parser, its fuzz targets or their
 build also runs the `fuzz` workflow (see [Fuzz
 targets](../CONTRIBUTING.md#fuzz-targets)). The workflow fuzzes only when
-the pull request changes C++ code, not only comments.
+the pull request changes C++ code, not only comments. On a pull request,
+the workflow fuzzes under ASan. Every day, it fuzzes `develop` under ASan,
+then under UBSan.
 
 On a pull request, `lint` analyzes only what the pull request changes:
 
