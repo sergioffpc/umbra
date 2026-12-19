@@ -679,7 +679,9 @@ enforce these rules.
   - a quantity is a `quantity::Quantity<Unit, Rep>`
     (`include/umbra/base/quantity/quantity.h`);
   - an index or a count is an `Index<Tag>` or a `Count<Tag>`
-    (`include/umbra/base/quantity/index.h`);
+    (`include/umbra/base/quantity/index.h`). The tags of a run's frames,
+    products, passes and samples, and of a render node's devices, are in
+    `include/umbra/base/quantity/numbered.h`;
   - a share is a `Fraction` (`include/umbra/base/quantity/fraction.h`);
   - a duration of the host is a `std::chrono` duration. `.count()` appears
     only at a boundary;
@@ -687,13 +689,16 @@ enforce these rules.
     (`include/umbra/base/quantity/shutter_time.h`);
   - a USD time code is a `TimeCode`
     (`include/umbra/base/quantity/time_code.h`);
-  - an identity is an `enum class`;
+  - an identity is an `enum class`. A render node's id, a NUMA node and a
+    CUDA ordinal are in `include/umbra/base/quantity/identity.h`;
   - an exact ratio is a `Rational`
     (`include/umbra/base/quantity/rational.h`);
   - an IPv4 address, a port and a host's name are an `Ipv4Address`, a
     `Port` and a `HostName` (`include/umbra/base/quantity/network.h`);
   - a version and a commit travel together as a `Build`
     (`include/umbra/base/core/build.h`).
+- A raw integer that subscripts a container is a position, as
+  `Index::Position` gives it, and is named so.
 - A raw number or string stands only as a local, at a boundary, or where
   the value has no dimension by nature. A boundary is a dependency, or the
   encoders of the wire and of the files.
@@ -704,10 +709,17 @@ enforce these rules.
   or a length. `umbra-unit-time` warns of a duration or a time.
   `umbra-unit-field`, `umbra-unit-parameter` and `umbra-unit-return` warn
   of the others. They exempt the bridges and the encoders. They do not fail
-  `forge lint`, with two exceptions. `umbra-unit-geometry` fails in `math`,
-  the render backend but `material`, the render frontend, and the frame
-  render of `pipeline`. `umbra-unit-time` fails in `src/`, `include/umbra/`
-  and `apps/`. An exception is a `NOLINT` with its reason.
+  `forge lint`, with three exceptions:
+  - `umbra-unit-geometry` fails in `math`, the render backend but
+    `material`, the render frontend, and the frame render of `pipeline`;
+  - `umbra-unit-time` fails in `src/`, `include/umbra/` and `apps/`;
+  - `umbra-unit-identity` fails on a raw integer named for a frame, a pass,
+    a product, the samples per pixel, an index, an ordinal, a session, a
+    render node or a NUMA node. It does so in the `contract` modules but
+    `provenance`, the `coordinator` modules, the devices, and the `network`
+    modules but `discovery`.
+
+  An exception is a `NOLINT` with its reason.
 
 #### Shadowed names
 

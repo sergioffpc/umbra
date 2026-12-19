@@ -313,8 +313,10 @@ coordinator node hands it, and sends back partial films. A render node is
 either `umbra join` or the child that `umbra render` forks. `umbra join` lives
 on from one coordinator node of its cluster to the next. The forked child
 serves its parent's run alone (docs/adr/0035-only-the-render-node-renders.md,
-docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). "Node" is
-never written alone.
+docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). A
+coordinator node numbers its render nodes from 1, in the order they connect.
+That number is the render node's id, which names it on the wire, in the log
+and in the reports. "Node" is never written alone.
 _Avoid:_ worker, node, server
 
 **Stage identity**:
