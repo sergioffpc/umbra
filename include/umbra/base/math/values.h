@@ -394,6 +394,13 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsFinite(const Pointf<Space>& point)
   return IsFinite(point.x()) && IsFinite(point.y()) && IsFinite(point.z());
 }
 
+// Whether `vector` has a length: none of its components is infinite or NaN.
+template <typename Space>
+UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsFinite(
+    const Vectorf<Space>& vector) UMBRA_NONBLOCKING {
+  return IsFinite(vector.x()) && IsFinite(vector.y()) && IsFinite(vector.z());
+}
+
 // The point `fraction` of the way from `start` to `end`, along the line
 // between them, as Imath's lerp gives it:
 //

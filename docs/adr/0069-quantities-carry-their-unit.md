@@ -125,9 +125,10 @@ None of this is a bug today. Every one of them compiles when it becomes one.
    sentinel. A quantity that may be absent is an `std::optional` on the
    host. In a record a GPU reads, it sits beside an `enum class` that says
    whether it is there. A color is a `device::Color`, whose three floats are
-   the only raw ones. A normal is a `math::Normal<World>`, also in a pixel's
-   value. A parameter without unit and within [0, 1], such as a roughness,
-   is a `Fraction`.
+   the only raw ones. A normal is a `math::Normal<World>`. A pixel's value
+   holds the mean of its samples' normals. That mean is shorter than 1, so
+   it is a `math::Vector<World>`, as a sum of normals is. A parameter
+   without unit and within [0, 1], such as a roughness, is a `Fraction`.
 9. **The network, builds and rationals.**
    - There is one IPv4 address and one `cluster::Endpoint`. mDNS's own
      address stands at its bridge. A port is an identity.

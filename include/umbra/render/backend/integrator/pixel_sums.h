@@ -65,8 +65,8 @@ struct FirstSurface {
   // The surface's geometric normal, which faces the ray. It is 0 for a miss,
   // so that a miss adds nothing to the pixel's sum of normals.
   base::math::Vectorf<base::math::World> normal;
-  // The surface's base color, linear RGB in ACEScg.
-  std::array<float, 3> base_color{};
+  // The surface's base color. It is black for a miss.
+  base::colorimetry::Color base_color;
 };
 
 // What one path gives its pixel.
@@ -79,7 +79,7 @@ struct PathSample {
 
 namespace pixel_sums_internal {
 
-// Whether each of `numbers` is finite.
+// Whether each of `numbers`, the channels of a color, is finite.
 UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsFinite(
     const std::array<float, 3>& numbers) UMBRA_NONBLOCKING {
   return base::math::IsFinite(std::get<0>(numbers)) &&
@@ -91,9 +91,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsFinite(
 // +∞ distance of a ray that meets nothing.
 UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsSummable(const PathSample& sample)
     UMBRA_NONBLOCKING {
-  const base::math::Vectorf<base::math::World>& normal = sample.first.normal;
-  return IsFinite(sample.seen.xyz) && IsFinite(sample.first.base_color) &&
-         IsFinite({normal.x(), normal.y(), normal.z()}) &&
+  return IsFinite(sample.seen.xyz) && IsFinite(sample.first.base_color.rgb) &&
+         base::math::IsFinite(sample.first.normal) &&
          (base::math::IsFinite(sample.first.distance.Value()) ||
           sample.first.distance == kNoHitDistance);
 }
@@ -117,8 +116,8 @@ class PixelSums {
     // distance is added to it. So the mean stays infinite too.
     depth_ += sample.first.distance;
     normal_ = normal_ + sample.first.normal;
-    Add(sample.first.base_color, albedo_);
-    Add(sample.seen.xyz, seen_);
+    Add(sample.first.base_color.rgb, albedo_.rgb);
+    Add(sample.seen.xyz, seen_.xyz);
   }
 
   // The mean over the samples kept. Alpha is always 1. When none was kept,
@@ -128,16 +127,11 @@ class PixelSums {
     const float scale =
         samples_ > 0 ? 1.0F / static_cast<float>(samples_) : 0.0F;
     return {
-        .color = {.xyz = Scaled(seen_, scale)},
+        .color = {.xyz = Scaled(seen_.xyz, scale)},
         .alpha = 1.0F,
-        .albedo = Scaled(albedo_, scale),
+        .albedo = {.rgb = Scaled(albedo_.rgb, scale)},
         .depth = scale * depth_,
-        .normal =
-            {
-                scale * normal_.x(),
-                scale * normal_.y(),
-                scale * normal_.z(),
-            },
+        .normal = scale * normal_,
     };
   }
 
@@ -154,7 +148,7 @@ class PixelSums {
   }
 
  private:
-  // Adds `values` to `sums`, channel by channel.
+  // Adds `values`, the channels of a color, to `sums`, channel by channel.
   UMBRA_HOST_DEVICE static void Add(const std::array<float, 3>& values,
                                     std::array<float, 3>& sums)
       UMBRA_NONBLOCKING {
@@ -163,7 +157,7 @@ class PixelSums {
     std::get<2>(sums) += std::get<2>(values);
   }
 
-  // `sums`, each times `scale`.
+  // `sums`, the channels of a color, each times `scale`.
   UMBRA_HOST_DEVICE [[nodiscard]] static std::array<float, 3> Scaled(
       const std::array<float, 3>& sums, float scale) UMBRA_NONBLOCKING {
     return {
@@ -173,10 +167,10 @@ class PixelSums {
     };
   }
 
-  // The sum of the light seen, in CIE XYZ.
-  std::array<float, 3> seen_{};
-  // The sum of the base colors, in ACEScg.
-  std::array<float, 3> albedo_{};
+  // The sum of the light seen.
+  base::colorimetry::Xyz seen_;
+  // The sum of the base colors.
+  base::colorimetry::Color albedo_;
   // The sum of the normals. A sum of normals is a vector, and not a normal.
   base::math::Vectorf<base::math::World> normal_;
   // The sum of the distances, in meters.
