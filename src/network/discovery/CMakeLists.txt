@@ -16,4 +16,5 @@ umbra_add_module(
   base::core
   base::diagnostic
   base::quantity
-  base::thread)
+  base::thread
+  network::transport)

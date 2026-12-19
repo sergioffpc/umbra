@@ -39,11 +39,11 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -162,7 +162,7 @@ struct HeardWait {
 struct LiveDevice {
   // The render node's host name, and its number in the run. A render node
   // that posts its own devices has number 0.
-  std::string node;
+  quantity::HostName node;
   std::uint32_t node_number = 0;
   // The device and its figures.
   NamedFigures named;
@@ -176,7 +176,7 @@ struct LiveDevice {
 // Puts `devices` on the board as the devices of render node `node_number`,
 // on host `node`, heard at `heard`. They replace the render node's devices
 // heard before, and keep each device's wait of then as its `before`.
-void PostLiveDevices(std::uint32_t node_number, std::string_view node,
+void PostLiveDevices(std::uint32_t node_number, const quantity::HostName& node,
                      std::span<const NamedFigures> devices,
                      std::chrono::steady_clock::time_point heard);
 

@@ -30,6 +30,7 @@
 #include <string_view>
 #include <vector>
 
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/network/transport/connection.h"
@@ -61,10 +62,11 @@ struct Greeting {
   // The render node's session id. A hello holds 0 to ask for one. A
   // welcome holds the id it gives, or 0 when it refuses.
   std::uint32_t session = 0;
-  // The build of the end that sends the greeting. It is ThisBuild, except
+  // The build of the end that sends the greeting. It is ThisBuild
+  // (include/umbra/base/core/build.h), except
   // in a test that another build is refused. Each of its strings is
   // printable ASCII of at most kMaxBuildFieldBytes.
-  Build build;
+  base::core::Build build;
 };
 
 // A nonce of the token's challenge or answer: random bytes drawn for one
@@ -162,7 +164,7 @@ EncodeGreeting(const Greeting& greeting);
 // connection closes or resets first. It fails with kUnavailable when no hello
 // comes in time, or the message is not a hello of kControlRole.
 [[nodiscard]] std::expected<Greeting, base::core::Error> AwaitHello(
-    Connection& connection, const Build& build,
+    Connection& connection, const base::core::Build& build,
     std::chrono::milliseconds timeout);
 
 // Sends `challenge` as a kChallenge message of kChallengeBytes.

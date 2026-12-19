@@ -10,7 +10,6 @@
 
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <optional>
 #include <span>
@@ -18,6 +17,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/transport.h"
 
@@ -35,8 +35,8 @@ namespace umbra::network::transport {
 [[nodiscard]] std::expected<int, base::core::Error> OpenSocket();
 
 // Binds `socket` to `where`, listens on it, and returns the bound port.
-// When the port of `where` is 0, the system chooses the port.
-[[nodiscard]] std::expected<std::uint16_t, base::core::Error> Listen(
+// When the port of `where` is kAnyPort, the system chooses the port.
+[[nodiscard]] std::expected<base::quantity::Port, base::core::Error> Listen(
     int socket, const Endpoint& where);
 
 // Waits at most `wait` for `socket` to have something to read. For a

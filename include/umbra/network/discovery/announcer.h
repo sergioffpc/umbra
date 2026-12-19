@@ -22,18 +22,17 @@
 #pragma once
 
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <memory>
 #include <stop_token>
-#include <string>
-#include <string_view>
 #include <thread>
 #include <vector>
 
 #include "umbra/base/bridge/mdns/socket.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
+#include "umbra/network/discovery/cluster.h"
 #include "umbra/network/discovery/responder.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -42,11 +41,11 @@ namespace umbra::network::discovery {
 
 // What a coordinator node announces of its cluster.
 struct Service {
-  // The cluster's name, which CheckClusterName accepts.
-  std::string_view cluster;
+  // The cluster's name.
+  ClusterName cluster;
   // The TCP port where the coordinator node listens for its render nodes'
   // control connections, from 1 to 65535.
-  std::uint16_t port = 0;
+  base::quantity::Port port{};
 };
 
 // A coordinator node's claim to its cluster's name. A thread of its own
@@ -95,7 +94,7 @@ class Announcer {
   // `responder` claims the instance on `host`. See Start.
   Announcer(Key key, std::vector<base::bridge::mdns::Socket> sockets,
             Responder responder, std::vector<Encoded> messages,
-            std::string host);
+            base::quantity::HostName host);
   Announcer(const Announcer&) = delete;
   Announcer& operator=(const Announcer&) = delete;
   Announcer(Announcer&&) = delete;
@@ -107,7 +106,8 @@ class Announcer {
   ~Announcer();
 
   // The label of the host that the SRV record names, such as "render-01".
-  [[nodiscard]] std::string_view host() const UMBRA_LIFETIMEBOUND {
+  [[nodiscard]] const base::quantity::HostName& host() const
+      UMBRA_LIFETIMEBOUND {
     return host_;
   }
 
@@ -127,10 +127,10 @@ class Announcer {
   // Probes until the name is the coordinator node's or another machine's. Fails
   // when it is another machine's, and names that machine.
   [[nodiscard]] std::expected<void, base::core::Error> Probe(
-      std::string_view cluster);
+      const ClusterName& cluster);
   // Runs the thread's loop. It announces and answers until `stop` is
   // requested. It warns of every rival once.
-  void Run(const std::stop_token& stop, const std::string& cluster);
+  void Run(const std::stop_token& stop, const ClusterName& cluster);
 
   // The sockets, one per interface. The thread uses them, and then the
   // destructor does once the thread ends.
@@ -141,7 +141,7 @@ class Announcer {
   // Each socket's messages, indexed as sockets_.
   std::vector<Encoded> messages_;
   // See host().
-  std::string host_;
+  base::quantity::HostName host_;
   // Announces and answers while the coordinator node renders. It is declared
   // last, so it ends before the members that it uses are destroyed.
   std::jthread thread_;

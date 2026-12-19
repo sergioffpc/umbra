@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "fuzz.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/network/transport/connection.h"
@@ -37,9 +38,9 @@ namespace umbra::fuzz {
 
 // The build of umbra of every recorded stream. The seeds' greetings carry
 // it, and the fuzz target reads them as an end of that build. It is fixed,
-// not network::transport::ThisBuild. So the corpus does not change with each
+// not base::core::ThisBuild. So the corpus does not change with each
 // commit, and its greetings get past the check of the build to what follows.
-[[nodiscard]] inline network::transport::Build RecordedBuild() {
+[[nodiscard]] inline base::core::Build RecordedBuild() {
   return {.version = "0.0.0", .commit = "recorded"};
 }
 

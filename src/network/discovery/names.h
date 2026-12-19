@@ -32,8 +32,9 @@ inline constexpr std::size_t kMaxLabel = 63;
 // names a machine to people. It is `name` whole when `name` has no dot.
 [[nodiscard]] std::string FirstLabel(std::string_view name);
 
-// The instance name of `cluster`: `<cluster>._umbra._tcp.local.`.
-[[nodiscard]] std::string InstanceName(std::string_view cluster);
+// The instance name of the cluster whose name's text is `label`:
+// `<label>._umbra._tcp.local.`.
+[[nodiscard]] std::string InstanceName(std::string_view label);
 
 }  // namespace umbra::network::discovery::internal
 

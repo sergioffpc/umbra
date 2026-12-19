@@ -24,6 +24,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep
+#include "umbra/base/quantity/rational.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/movie/encode.h"
 #include "umbra/render/frontend/session/session.h"
@@ -76,10 +77,10 @@ std::expected<EncodeRequest, Error> ParseEncode(
 }
 
 // A frame rate as a movie's summary shows it: "24", or "24000/1001".
-std::string RateText(base::bridge::ffmpeg::Rational rate) {
-  return rate.denominator == 1
-             ? std::format("{}", rate.numerator)
-             : std::format("{}/{}", rate.numerator, rate.denominator);
+std::string RateText(base::quantity::Rational rate) {
+  return rate.Denominator() == 1
+             ? std::format("{}", rate.Numerator())
+             : std::format("{}/{}", rate.Numerator(), rate.Denominator());
 }
 
 // Logs the line that ends the encoding of `sequence` into `file`.

@@ -7,8 +7,9 @@
 //
 // Movie::Open opens a movie in five steps:
 // 1. Check the spec. The size is even and positive, and the ratios are
-//    positive. The encoding lies in libaom's ranges. The metadata lies in
-//    PQ's and xy's ranges.
+//    positive. The encoder has at least one thread. Its quality and speed
+//    lie in libaom's ranges by their types. The metadata lies in PQ's and
+//    xy's ranges.
 // 2. Find FFmpeg's libaom AV1 encoder. Create an MP4 output, with one
 //    stream, on the movie's file name with .tmp appended. Creating the
 //    output also finds the MP4 muxer.
@@ -84,6 +85,7 @@ extern "C" {
 #include "umbra/base/core/handle_owner.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/rational.h"
 
 namespace umbra::base::bridge::ffmpeg {
 namespace {
@@ -111,11 +113,6 @@ constexpr int kLuminanceDenominator = 10000;
 
 // The greatest luminance a PQ signal encodes.
 constexpr quantity::Nits<double> kPqPeak(10000.0);
-
-// libaom's greatest cq-level, as FFmpeg accepts it. The least is 0.
-constexpr std::int32_t kMaxQuality = 63;
-// libaom's greatest cpu-used, as FFmpeg accepts it. The least is 0.
-constexpr std::int32_t kMaxSpeed = 8;
 
 // FFmpeg's reason for its error `code`, a negative AVERROR. When FFmpeg
 // knows no reason, it names the code.
@@ -162,9 +159,10 @@ void FreeFormat(AVFormatContext* const format) {
   avformat_free_context(format);
 }
 
-// `ratio` as FFmpeg's rational, still exact.
-AVRational RationalOf(Rational ratio) {
-  return av_make_q(ratio.numerator, ratio.denominator);
+// `ratio` as FFmpeg's rational, still exact. Both hold two signed 32-bit
+// integers.
+AVRational RationalOf(quantity::Rational ratio) {
+  return av_make_q(ratio.Numerator(), ratio.Denominator());
 }
 
 // `value` as a fraction over `denominator`. StepsOf rounds the numerator to
@@ -214,9 +212,11 @@ int WithFlag(int flags, int flag) {
 // not yet open. The options are cq-level, cpu-used and row-mt. On failure it
 // returns FFmpeg's negative code.
 int SetEncoderOptions(const AVCodecContext& context, const Encoding& encoding) {
-  int result = av_opt_set_int(context.priv_data, "crf", encoding.quality, 0);
+  int result =
+      av_opt_set_int(context.priv_data, "crf", encoding.quality.Level(), 0);
   if (result >= 0) {
-    result = av_opt_set_int(context.priv_data, "cpu-used", encoding.speed, 0);
+    result = av_opt_set_int(context.priv_data, "cpu-used",
+                            encoding.speed.Level(), 0);
   }
   if (result >= 0) {
     result = av_opt_set_int(context.priv_data, "row-mt", 1, 0);
@@ -224,10 +224,9 @@ int SetEncoderOptions(const AVCodecContext& context, const Encoding& encoding) {
   return result;
 }
 
-// Whether `ratio` is positive, numerator and denominator both.
-bool IsPositive(Rational ratio) {
-  return ratio.numerator > 0 && ratio.denominator > 0;
-}
+// Whether `ratio` is positive. Its denominator always is, so its numerator
+// decides.
+bool IsPositive(quantity::Rational ratio) { return ratio.Numerator() > 0; }
 
 // Whether `chromaticity` is a valid one: both xy coordinates lie in
 // [0, 1].
@@ -236,7 +235,7 @@ bool IsChromaticity(const Chromaticity& chromaticity) {
          chromaticity.y >= 0.0 && chromaticity.y <= 1.0;
 }
 
-// Checks the size, ratios and encoding of `spec`. It fails with
+// Checks the size, ratios and thread count of `spec`. It fails with
 // kInvalidArgument, and names the first group of values out of range.
 std::expected<void, Error> CheckPictures(const MovieSpec& spec) {
   const auto [width, height] = spec.size;
@@ -252,16 +251,10 @@ std::expected<void, Error> CheckPictures(const MovieSpec& spec) {
                 "the frame rate and the sample aspect ratio must "
                 "be positive"));
   }
-  const Encoding& encoding = spec.encoding;
-  if (encoding.quality < 0 || encoding.quality > kMaxQuality ||
-      encoding.speed < 0 || encoding.speed > kMaxSpeed ||
-      encoding.threads < 1) {
+  if (spec.encoding.threads < 1) {
     return std::unexpected(Invalid(
         spec.file,
-        std::format("quality {}, speed {} and {} threads are not in [0, {}], "
-                    "[0, {}] and at least 1",
-                    encoding.quality, encoding.speed, encoding.threads,
-                    kMaxQuality, kMaxSpeed)));
+        std::format("{} threads are not at least 1", spec.encoding.threads)));
   }
   return {};
 }

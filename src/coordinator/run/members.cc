@@ -126,8 +126,9 @@ std::string JoinOf(const Member& member) {
 }  // namespace
 
 std::string Member::Name() const {
-  return std::format("render node {} ({})", figures.number,
-                     figures.host.empty() ? "joining" : figures.host);
+  return figures.host.IsEmpty()
+             ? std::format("render node {} (joining)", figures.number)
+             : std::format("render node {} ({})", figures.number, figures.host);
 }
 
 Members::Members(network::transport::Listener& listener,

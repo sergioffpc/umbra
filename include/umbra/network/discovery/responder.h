@@ -89,6 +89,7 @@
 
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/discovery/cluster.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -123,9 +124,9 @@ struct Rival {
   // The label of the host that the rival's SRV record names, such as
   // "render-02". Empty when the rival's response held no SRV record of the
   // name.
-  std::string host;
+  base::quantity::HostName host;
   // The address that the rival's response came from.
-  base::bridge::mdns::Ipv4Address address;
+  base::quantity::Ipv4Address address;
 
   // Two rivals are the same machine when their host and address are the
   // same.
@@ -183,14 +184,14 @@ class Responder {
   // responder hears it.
   [[nodiscard]] std::optional<Rival> Receive(
       const base::bridge::mdns::Message& message,
-      base::bridge::mdns::Ipv4Address source, Clock::time_point now);
+      base::quantity::Ipv4Address source, Clock::time_point now);
 
  private:
   // Takes a response. It is a conflict while probing, and a rival once
   // announced.
   std::optional<Rival> ReceiveResponse(
       const base::bridge::mdns::Message& message,
-      base::bridge::mdns::Ipv4Address source, Clock::time_point now);
+      base::quantity::Ipv4Address source, Clock::time_point now);
   // Takes a query. While probing, it breaks the tie with a rival's probe.
   // Once announced, it schedules the answer that the query is owed.
   void ReceiveQuery(const base::bridge::mdns::Message& message,

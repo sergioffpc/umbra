@@ -430,7 +430,7 @@ bool IsNameBefore(std::string_view name, std::string_view other) {
 bool IsShownBefore(const base::machine::LiveDevice& first,
                    const base::machine::LiveDevice& second) {
   if (first.node != second.node) {
-    return IsNameBefore(first.node, second.node);
+    return IsNameBefore(first.node.Text(), second.node.Text());
   }
   if (first.node_number != second.node_number) {
     return first.node_number < second.node_number;
@@ -448,7 +448,7 @@ std::string NodeLabel(const base::machine::LiveDevice& device,
                other.node_number != device.node_number;
       });
   return has_twin ? std::format("{}#{}", device.node, device.node_number)
-                  : device.node;
+                  : std::format("{}", device.node);
 }
 
 // The share of the time between `device`'s last two heartbeats that it

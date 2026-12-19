@@ -84,6 +84,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -199,7 +200,7 @@ struct MachineSample {
   std::vector<LiveDevice> devices;
   // The machine's host name, as its render nodes name it on the board, as
   // the app adds it. The board's devices of this host are the machine's.
-  std::string host;
+  quantity::HostName host;
 };
 
 // Reads the machine's counters. It finds the files once, at construction:

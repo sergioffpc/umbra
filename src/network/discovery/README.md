@@ -20,6 +20,7 @@ holds what the bridge leaves out:
 - when to try a coordinator node again.
 
 It depends on `core`, `quantity`, `diagnostic`, `thread` and `bridge::mdns`.
+It depends on `transport` too, for the endpoint a render node connects to.
 
 Each half of discovery has two parts. A state machine takes the time and the
 messages heard as arguments, and says what to send and when. So it runs
@@ -29,11 +30,12 @@ without a network.
 
 Public headers (`include/umbra/network/discovery/`):
 
-- `cluster.h`: the service type, the cluster's name and its check, and the
-  TXT record of the coordinator node's build. It also holds the coordinator
-  node as a render node finds it, the clock of every deadline, and the
-  machine's host label. A coordinator node announces that label, and a
-  render node joins with it.
+- `cluster.h`: the service type, and `ClusterName`, a cluster's name, which
+  only its check makes. It holds the TXT record of a coordinator node's
+  build. It also holds the coordinator node as a render node finds it, with
+  its host's name and its endpoint. It holds the clock of every deadline,
+  and the machine's host label. A coordinator node announces that label,
+  and a render node joins with it.
 - `responder.h`: the coordinator node's state machine. It covers probing,
   the tie-break of simultaneous probes, announcing, and answering queries
   and conflicts.

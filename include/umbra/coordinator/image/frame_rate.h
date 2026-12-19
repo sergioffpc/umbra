@@ -5,28 +5,22 @@
 // records (include/umbra/coordinator/image/product_file.h). USD gives a stage's
 // timeCodesPerSecond as a double. OpenEXR's framesPerSecond is a rational:
 // frames over seconds.
+//
+// A frame rate is a base::quantity::Rational
+// (include/umbra/base/quantity/rational.h): its numerator counts frames, and
+// its denominator the seconds they take. That file says why an NTSC rate
+// needs one.
 
 #pragma once
 
-#include <cstdint>
 #include <optional>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/rational.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::image {
-
-// A frame rate as an exact fraction: `frames` frames every `seconds`
-// seconds. An NTSC rate is no decimal. 23.976 frames per second is 24
-// slowed by 1000/1001: 24000 frames every 1001 seconds, which no float
-// holds exactly.
-struct FrameRate {
-  // Above 0.
-  std::int32_t frames = 24;
-  // Above 0.
-  std::uint32_t seconds = 1;
-};
 
 // Returns the exact rate of `time_codes_per_second`, a stage's
 // timeCodesPerSecond:
@@ -39,11 +33,11 @@ struct FrameRate {
 //   exact too: 12.5 is 25/2. Any other rate is within 0.0005 frames per
 //   second, since a fraction over 1000 lies that close to every rate. That
 //   is finer than a rate is authored.
-// None when the rate:
+// The rate is above 0: both its terms are. None when the rate:
 // - is not finite or not above 0, which maps no time code to a second;
 // - is below 1/2000 frames per second, whose closest fraction is 0;
 // - is above 10⁶ frames per second, whose fraction would not fit.
-[[nodiscard]] std::optional<FrameRate> FrameRateOf(
+[[nodiscard]] std::optional<base::quantity::Rational> FrameRateOf(
     double time_codes_per_second);
 
 }  // namespace umbra::coordinator::image

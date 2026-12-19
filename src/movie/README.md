@@ -20,11 +20,12 @@ Public headers (`include/umbra/movie/`):
     The frames are evenly spaced, and the error lists any missing ones.
     Every frame has the layer the movie shows. The movie's rate is
     `framesPerSecond` over the time codes between two frames, an exact
-    fraction.
+    fraction: a `quantity::Rational`.
   - `Encode` reads each frame twice, through OpenColorIO's display
     `Rec.2100-PQ - Display` and view `ACES 2.0 - HDR 1000 nits (P3 D65)`.
     The first pass measures MaxCLL and MaxFALL. The second encodes the
-    frames, with libaom's fixed cq-level and cpu-used.
+    frames, with libaom's fixed cq-level and cpu-used: `kQuality` and
+    `kSpeed`, each of its own type.
 - `hdr10.h`: the movie's signal. It holds the decode of the PQ curve, and
   the conversion of a picture's PQ-encoded BT.2020 R′G′B′ into 10-bit
   Y′CbCr 4:2:0 in limited range. It measures MaxCLL and MaxFALL.

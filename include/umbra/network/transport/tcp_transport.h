@@ -74,9 +74,11 @@
 #include <utility>
 #include <vector>
 
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/byte_rate.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -120,21 +122,21 @@ class TcpListener final : public Listener {
   // `where` may be one address of the machine other than the loopback's.
   // The listener then listens on the loopback too, at the same port. So a
   // coordinator node always accepts the render nodes of its own machine on the
-  // loopback. A port of 0 lets the system choose one, and port() says
+  // loopback. The port kAnyPort lets the system choose one, and port() says
   // which. Fails with kUnavailable when the address is not the machine's,
   // or the port is taken on either address.
   [[nodiscard]] static std::expected<std::unique_ptr<TcpListener>,
                                      base::core::Error>
   Open(const Endpoint& where, std::optional<ClusterToken> token = std::nullopt,
-       Build build = ThisBuild());
+       base::core::Build build = base::core::ThisBuild());
 
   // The port that the listener listens on, which render nodes connect to.
-  // It is the port that the system chose when Open was given 0.
-  [[nodiscard]] std::uint16_t port() const { return port_; }
+  // It is the port that the system chose when Open was given kAnyPort.
+  [[nodiscard]] base::quantity::Port port() const { return port_; }
 
   // Takes over the listening `sockets`, each bound to `port`. See Open.
-  TcpListener(Key key, std::vector<int> sockets, std::uint16_t port,
-              std::optional<ClusterToken> token, Build build);
+  TcpListener(Key key, std::vector<int> sockets, base::quantity::Port port,
+              std::optional<ClusterToken> token, base::core::Build build);
   TcpListener(const TcpListener&) = delete;
   TcpListener& operator=(const TcpListener&) = delete;
   TcpListener(TcpListener&&) = delete;
@@ -169,10 +171,10 @@ class TcpListener final : public Listener {
   // loopback. The destructor closes them.
   std::vector<int> sockets_;
   // See port().
-  std::uint16_t port_ = 0;
+  base::quantity::Port port_{};
   // The listener's build. Its welcomes carry it, and it checks each hello
   // against it. ThisBuild, except in a test of the refusal of another.
-  Build build_ = ThisBuild();
+  base::core::Build build_ = base::core::ThisBuild();
   // The cluster token that each render node must prove it holds. None for
   // a cluster open to any machine.
   std::optional<ClusterToken> token_;
@@ -191,7 +193,7 @@ class TcpDialer final {
   // except in a test of the refusal of another build.
   explicit TcpDialer(std::optional<ClusterToken> token = std::nullopt,
                      std::chrono::milliseconds welcome_wait = kHandshakeTimeout,
-                     Build build = ThisBuild())
+                     base::core::Build build = base::core::ThisBuild())
       : build_(std::move(build)),
         token_(std::move(token)),
         welcome_wait_(welcome_wait) {}
@@ -214,7 +216,7 @@ class TcpDialer final {
 
  private:
   // The dialer's build, which its hellos carry.
-  Build build_ = ThisBuild();
+  base::core::Build build_ = base::core::ThisBuild();
   // The cluster token that the dialer proves it holds. The coordinator node
   // must prove that it holds the same token. None for a cluster open to
   // any machine.

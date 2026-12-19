@@ -48,6 +48,7 @@
 
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/discovery/cluster.h"
 
 namespace umbra::network::discovery {
@@ -56,12 +57,14 @@ namespace {
 using std::chrono::milliseconds;
 using std::chrono::seconds;
 using ::umbra::base::bridge::mdns::Instance;
-using ::umbra::base::bridge::mdns::Ipv4Address;
 using ::umbra::base::bridge::mdns::Message;
 using ::umbra::base::bridge::mdns::MessageKind;
 using ::umbra::base::bridge::mdns::PtrData;
 using ::umbra::base::bridge::mdns::RecordType;
 using ::umbra::base::bridge::mdns::Section;
+using ::umbra::base::quantity::HostName;
+using ::umbra::base::quantity::Ipv4Address;
+using ::umbra::base::quantity::Port;
 
 // The name every instance of the tests claims: the cluster `render`.
 constexpr std::string_view kInstanceName = "render._umbra._tcp.local.";
@@ -81,8 +84,8 @@ Instance RenderInstance(std::string host, std::uint16_t port) {
   return {
       .service_type = std::string(kServiceType),
       .name = "render",
-      .host = std::move(host),
-      .port = port,
+      .host = HostName(std::move(host)),
+      .port = Port{port},
       .addresses = {},
       .txt = {{.key = "version", .value = "0.1.0"}},
   };
@@ -254,7 +257,7 @@ TEST(ResponderTest, RefusesANameAlreadyTaken) {
                         kRivalAddress, first + milliseconds(10));
 
   ASSERT_TRUE(rival.has_value());
-  EXPECT_EQ(rival.value_or(Rival{}).host, "render-02");
+  EXPECT_EQ(rival.value_or(Rival{}).host, HostName("render-02"));
   EXPECT_EQ(rival.value_or(Rival{}).address, kRivalAddress);
   EXPECT_EQ(responder.state(), ResponderState::kConflict);
   EXPECT_EQ(responder.conflict(), rival);
@@ -497,7 +500,7 @@ TEST(ResponderTest, DefendsAgainstARivalAnnouncementOnce) {
       announced.responder.Receive(rival_announcement, kRivalAddress, heard);
 
   ASSERT_TRUE(rival.has_value());
-  EXPECT_EQ(rival.value_or(Rival{}).host, "render-02");
+  EXPECT_EQ(rival.value_or(Rival{}).host, HostName("render-02"));
   EXPECT_EQ(announced.responder.state(), ResponderState::kAnnounced);
   EXPECT_EQ(announced.responder.Poll(heard), Outgoing::kAnnouncement);
 

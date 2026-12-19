@@ -8,6 +8,8 @@
 // of the identity changes alone, with an error that names the part. The parts
 // are umbra's version, the commit, the scene, the render settings prim, a
 // layer's contents, a layer gone or added, and a texture's size or time.
+// The checkpoint holds the commit abbreviated, so the check compares it
+// abbreviated.
 //
 // The resumed run starts at the checkpoint's frame among the frames to
 // render. The tests check that start, and the refusal when the frame in
@@ -44,8 +46,7 @@ using ::umbra::base::core::ErrorCode;
 // The identity of a run of two layers.
 CheckpointIdentity RunIdentity() {
   return {
-      .umbra = "1.4.0",
-      .commit = "8bf805a",
+      .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
       .layers =
@@ -112,17 +113,47 @@ TEST(CheckSameRunTest, AcceptsTheRunAsItWas) {
 // is.
 TEST(CheckSameRunTest, RefusesAnotherVersionOfUmbra) {
   CheckpointIdentity now = RunIdentity();
-  now.umbra = "1.5.0";
+  now.build.version = "1.5.0";
 
   ExpectRefused(CheckpointOf(RunIdentity(), {1001.0}, {}), now,
                 "umbra's version changed: the checkpoint's run had 1.4.0, "
                 "this one has 1.5.0");
 }
 
+// The checkpoint holds the commit abbreviated, and the run's build holds
+// the whole hash. The check accepts the run when the hash starts with the
+// checkpoint's 12 digits, and both have the same mark of changes.
+TEST(CheckSameRunTest, AcceptsTheWholeHashOfTheCheckpointsCommit) {
+  CheckpointIdentity then = RunIdentity();
+  then.build.commit = "0123456789ab-dirty";
+  CheckpointIdentity now = RunIdentity();
+  now.build.commit = "0123456789abcdef0123456789abcdef01234567-dirty";
+
+  const auto same = CheckSameRun(CheckpointOf(then, {1001.0}, {}), now);
+
+  EXPECT_TRUE(same.has_value()) << same.error().message();
+}
+
+// A hash that differs within its first 12 digits is another commit. So is
+// the same hash without the mark of changes.
+TEST(CheckSameRunTest, RefusesAnotherCommitByItsAbbreviation) {
+  CheckpointIdentity then = RunIdentity();
+  then.build.commit = "0123456789ab-dirty";
+  CheckpointIdentity other = RunIdentity();
+  other.build.commit = "0123456789a0cdef0123456789abcdef01234567-dirty";
+  CheckpointIdentity clean = RunIdentity();
+  clean.build.commit = "0123456789abcdef0123456789abcdef01234567";
+
+  ExpectRefused(CheckpointOf(then, {1001.0}, {}), other,
+                "the commit umbra was built from changed");
+  ExpectRefused(CheckpointOf(then, {1001.0}, {}), clean,
+                "the commit umbra was built from changed");
+}
+
 // The check refuses another commit of the same version.
 TEST(CheckSameRunTest, RefusesAnotherCommit) {
   CheckpointIdentity now = RunIdentity();
-  now.commit = "a3d21a9";
+  now.build.commit = "a3d21a9";
 
   ExpectRefused(CheckpointOf(RunIdentity(), {1001.0}, {}), now,
                 "the commit umbra was built from changed");

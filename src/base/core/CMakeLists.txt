@@ -4,6 +4,7 @@
 umbra_add_module(
   base/core
   SOURCES
+  build.cc
   error.cc
   version.cc)
 

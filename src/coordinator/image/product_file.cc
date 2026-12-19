@@ -37,21 +37,6 @@
 #include "umbra/coordinator/image/frame_rate.h"
 
 namespace umbra::coordinator::image {
-namespace {
-
-// The stage's `time_codes_per_second` as the file's framesPerSecond. None
-// when it is no rate (see FrameRateOf).
-std::optional<base::bridge::oiio::ExrRational> RationalOf(
-    double time_codes_per_second) {
-  return FrameRateOf(time_codes_per_second).transform([](FrameRate rate) {
-    return base::bridge::oiio::ExrRational{
-        .numerator = rate.frames,
-        .denominator = rate.seconds,
-    };
-  });
-}
-
-}  // namespace
 
 std::expected<base::bridge::oiio::ExrWritten, base::core::Error> WriteProduct(
     const contract::product::RenderedProduct& rendered,
@@ -86,7 +71,7 @@ std::expected<base::bridge::oiio::ExrWritten, base::core::Error> WriteProduct(
       .software = software,
       .time_code = time_code,
       .frames_per_second = time_code.has_value()
-                               ? RationalOf(time_codes_per_second)
+                               ? FrameRateOf(time_codes_per_second)
                                : std::nullopt,
   });
 }

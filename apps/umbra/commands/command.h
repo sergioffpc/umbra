@@ -21,12 +21,13 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
-#include <string>
 #include <string_view>
 
 #include "command_line.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
+#include "umbra/network/discovery/cluster.h"
 #include "umbra/network/transport/token.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -84,10 +85,6 @@ int Refused(const base::core::Error& error);
 // umbra's log (docs/adr/0002-cli-diagnostics-on-stderr.md).
 [[nodiscard]] std::expected<void, base::core::Error> InitializeLibraries();
 
-// Shortens the commit that umbra is built from to 12 hex digits. A
-// "-dirty" suffix stays. The result is empty when the commit is unknown.
-[[nodiscard]] std::string ShortCommit(std::string_view commit);
-
 // The scene that `command` works on, which is its one argument. The
 // command is `render` or `encode`. Fails with kInvalidArgument when the
 // command has no argument, or more than one.
@@ -97,15 +94,15 @@ int Refused(const base::core::Error& error);
 // The cluster that a coordinator node orchestrates, or that a render node
 // renders for, and where on the network it is.
 struct ClusterOptions {
-  // The cluster's name, from --cluster. CheckClusterName accepts it. It is
-  // none for a render on the machine's own devices alone. It views argv.
-  std::optional<std::string_view> cluster;
+  // The cluster's name, from --cluster. It is none for a render on the
+  // machine's own devices alone.
+  std::optional<network::discovery::ClusterName> cluster;
   // The network interface, from --interface. It is none for every
   // interface with multicast. It views argv.
   std::optional<std::string_view> interface;
   // The TCP port that the coordinator node listens on, from --port, in
   // [1, 65535]. It is none when the system chooses the port.
-  std::optional<std::uint16_t> port;
+  std::optional<base::quantity::Port> port;
   // The cluster token (include/umbra/network/transport/token.h), from
   // --cluster-token-file or UMBRA_CLUSTER_TOKEN. It is none for a cluster
   // open to any machine. The child that `umbra render` forks holds its

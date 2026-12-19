@@ -4,7 +4,8 @@ The `quantity` module holds umbra's typed numbers: a quantity with its
 unit, an index, a count and a fraction
 (`docs/adr/0069-quantities-carry-their-unit.md`). It also holds how each is
 written for a person. Two integer arithmetics go with them: the
-apportionment of shares and the wrapping multiply.
+apportionment of shares and the wrapping multiply. It holds an exact ratio
+too, and what names a machine on a network.
 
 The module depends on `core`. `math`, `prim`, `product` and the render
 backend type their numbers with it, and so do most other modules.
@@ -33,9 +34,16 @@ Public headers (`include/umbra/base/quantity/`):
     `RoundToHundredths` rounds a share to one. `kHundredths` is the one
     conversion between a share and a percentage, and `HundredthsOf` the
     one place it turns a share into its percentage's number.
+  - `rational.h`: `Rational`, an exact ratio of two signed integers, such
+    as a frame rate of 24000/1001. An assertion keeps its denominator above
+    0. The bridges of OpenEXR and FFmpeg convert it to their own.
 - Rates, host-only:
   - `byte_rate.h`: `BytesPerSecond`, a rate of bytes, and `BytesIn`, the
     bytes a rate carries in a `std::chrono` duration.
+- Network, host-only:
+  - `network.h`: `Ipv4Address`, the one IPv4 address of umbra, `Port`, an
+    identity, and `HostName`, the name of a machine. It also holds the
+    `std::formatter` of each.
 - Formatting, host-only:
   - `quantity_format.h`: the `std::formatter` of each typed number. A
     quantity shows its unit. It is scaled by SI or binary prefixes, by the

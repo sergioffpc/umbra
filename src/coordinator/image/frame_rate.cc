@@ -22,26 +22,27 @@
 #include <cstdint>
 #include <optional>
 
+#include "umbra/base/quantity/rational.h"
+
 namespace umbra::coordinator::image {
 namespace {
+
+using ::umbra::base::quantity::Rational;
 
 // Returns the NTSC rate within 0.002 of `rate`, if any. An NTSC rate is a
 // film or television rate of k frames per second, slowed by 1000/1001.
 // Color NTSC broadcast needed that slowdown.
-std::optional<FrameRate> NtscRateOf(double rate) {
+std::optional<Rational> NtscRateOf(double rate) {
   constexpr std::array<std::int32_t, 5> kBases{24, 30, 48, 60, 120};
   constexpr double kTolerance = 0.002;
   // The slowdown, 1000/1001, as its numerator and denominator.
   constexpr std::int32_t kSlowdownNumerator = 1000;
-  constexpr std::uint32_t kSlowdownDenominator = 1001;
+  constexpr std::int32_t kSlowdownDenominator = 1001;
   for (const std::int32_t base : kBases) {
     const double ntsc = static_cast<double>(base * kSlowdownNumerator) /
                         static_cast<double>(kSlowdownDenominator);
     if (std::abs(rate - ntsc) < kTolerance) {
-      return FrameRate{
-          .frames = base * kSlowdownNumerator,
-          .seconds = kSlowdownDenominator,
-      };
+      return Rational(base * kSlowdownNumerator, kSlowdownDenominator);
     }
   }
   return std::nullopt;
@@ -106,14 +107,14 @@ Fraction ClosestFractionOf(double value) {
 
 }  // namespace
 
-std::optional<FrameRate> FrameRateOf(double time_codes_per_second) {
+std::optional<Rational> FrameRateOf(double time_codes_per_second) {
   // Above this rate, frames = rate × seconds could pass 2³¹.
   constexpr double kMaxRate = 1e6;
   if (!std::isfinite(time_codes_per_second) || time_codes_per_second <= 0.0 ||
       time_codes_per_second > kMaxRate) {
     return std::nullopt;
   }
-  if (const std::optional<FrameRate> ntsc = NtscRateOf(time_codes_per_second);
+  if (const std::optional<Rational> ntsc = NtscRateOf(time_codes_per_second);
       ntsc.has_value()) {
     return ntsc;
   }
@@ -121,10 +122,8 @@ std::optional<FrameRate> FrameRateOf(double time_codes_per_second) {
   if (closest.numerator <= 0.0) {
     return std::nullopt;
   }
-  return FrameRate{
-      .frames = static_cast<std::int32_t>(closest.numerator),
-      .seconds = static_cast<std::uint32_t>(closest.denominator),
-  };
+  return Rational(static_cast<std::int32_t>(closest.numerator),
+                  static_cast<std::int32_t>(closest.denominator));
 }
 
 }  // namespace umbra::coordinator::image

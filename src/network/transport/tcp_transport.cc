@@ -44,8 +44,10 @@
 #include "authentication.h"
 #include "handshake.h"
 #include "tcp_connection.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -55,6 +57,7 @@ namespace umbra::network::transport {
 namespace {
 
 using base::core::Error;
+using base::quantity::Port;
 using Clock = std::chrono::steady_clock;
 
 // Whether an accept that failed with `error` ran out of descriptors or
@@ -131,7 +134,8 @@ OpenGreeted(const Endpoint& coordinator_node, const Greeting& hello,
 }  // namespace
 
 std::expected<std::unique_ptr<TcpListener>, Error> TcpListener::Open(
-    const Endpoint& where, std::optional<ClusterToken> token, Build build) {
+    const Endpoint& where, std::optional<ClusterToken> token,
+    base::core::Build build) {
   // The sockets opened so far. They all close when one step fails.
   std::vector<int> sockets;
   const auto fail = [&sockets](Error error) {
@@ -139,8 +143,7 @@ std::expected<std::unique_ptr<TcpListener>, Error> TcpListener::Open(
     return std::unexpected(std::move(error));
   };
   const auto listen_at =
-      [&sockets](
-          const Endpoint& address) -> std::expected<std::uint16_t, Error> {
+      [&sockets](const Endpoint& address) -> std::expected<Port, Error> {
     const auto socket = OpenSocket();
     if (!socket.has_value()) {
       return std::unexpected(socket.error());
@@ -154,7 +157,7 @@ std::expected<std::unique_ptr<TcpListener>, Error> TcpListener::Open(
   }
   // The wildcard address 0.0.0.0 covers the loopback already.
   const Endpoint loopback{.address = kLoopback, .port = *port};
-  if (where.address != Endpoint{}.address && !IsLoopback(where)) {
+  if (where.address != kEveryAddress && !IsLoopback(where)) {
     if (auto also = listen_at(loopback); !also.has_value()) {
       return fail(also.error());
     }
@@ -167,9 +170,9 @@ std::expected<std::unique_ptr<TcpListener>, Error> TcpListener::Open(
                                        std::move(token), std::move(build));
 }
 
-TcpListener::TcpListener(Key /*key*/, std::vector<int> sockets,
-                         std::uint16_t port, std::optional<ClusterToken> token,
-                         Build build)
+TcpListener::TcpListener(Key /*key*/, std::vector<int> sockets, Port port,
+                         std::optional<ClusterToken> token,
+                         base::core::Build build)
     : sockets_(std::move(sockets)),
       port_(port),
       build_(std::move(build)),

@@ -417,7 +417,7 @@ Object MeasuresOf(const RenderNodeFrame& node) {
   const NodeMeasures& measures = node.measures;
   return Object{
       {.name = "number", .value = node.number},
-      {.name = "host", .value = node.host},
+      {.name = "host", .value = std::string(node.host.Text())},
       {.name = "passes", .value = measures.passes},
       {.name = "films", .value = measures.films},
       {.name = "received_bytes", .value = measures.received_bytes},

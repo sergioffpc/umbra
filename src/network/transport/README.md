@@ -21,6 +21,9 @@ benchmark.
 
 The module depends on `core`, `quantity` and `diagnostic`. It depends on
 `bridge::sodium` too, for the token's HMAC-SHA-256 and its random nonces.
+An endpoint's address and port are `quantity`'s
+(`include/umbra/base/quantity/network.h`). The build that a greeting
+carries is `core`'s `Build` (`include/umbra/base/core/build.h`).
 
 The decisions behind it:
 
@@ -50,8 +53,8 @@ In `include/umbra/network/transport/`:
   - the segments sent, and those sent again;
   - the round trip;
   - how far this machine lets a connection's buffers grow.
-- `transport.h`: the handshake, and the `Build` of umbra that each greeting
-  carries. It also declares a render node's `Link` of one connection, and
+- `transport.h`: the handshake, and `Endpoint`, the address and port of a
+  machine. It also declares a render node's `Link` of one connection, and
   the interface of the coordinator node's end, `Listener`.
 - `token.h`: the cluster token. It says how the token's text is checked and
   its bytes wiped. It owns the challenge and response with which both ends

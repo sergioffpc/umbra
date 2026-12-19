@@ -5,7 +5,6 @@ umbra_add_module(
   network/transport
   SOURCES
   authentication.cc
-  build.cc
   connection.cc
   frame.cc
   handshake.cc

@@ -100,8 +100,9 @@ function(umbra_apply_fuzz_settings target)
   endif()
 endfunction()
 
-# The parts of base the parsers use: errors and the log.
+# The parts of base the parsers use: errors, a build's text and the log.
 add_library(umbra_fuzz_core STATIC
+  "${PROJECT_SOURCE_DIR}/src/base/core/build.cc"
   "${PROJECT_SOURCE_DIR}/src/base/core/error.cc"
   "${PROJECT_SOURCE_DIR}/src/base/diagnostic/log.cc")
 umbra_apply_fuzz_settings(umbra_fuzz_core)

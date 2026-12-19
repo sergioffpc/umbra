@@ -48,7 +48,9 @@
 #include <vector>
 
 #include "diagnostics_capture.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -57,6 +59,11 @@
 
 namespace umbra::network::transport {
 namespace {
+
+using base::core::Build;
+using base::core::ThisBuild;
+using base::quantity::Ipv4Address;
+using base::quantity::Port;
 
 using base::core::Error;
 using base::core::ErrorCode;
@@ -68,9 +75,6 @@ constexpr std::chrono::milliseconds kStep = 2 * kHandshakeTimeout;
 
 // How long one Accept waits while a test watches a render node's Connect.
 constexpr std::chrono::milliseconds kPoll{20};
-
-// The loopback address, where the listener listens.
-constexpr std::array<std::uint8_t, 4> kLoopback = {127, 0, 0, 1};
 
 // Gives a build other than this umbra's, with the same version and another
 // commit. A machine left on an earlier commit of a branch runs such a build.
@@ -125,17 +129,17 @@ class RawSocket {
 };
 
 // Gives the loopback address at `port`, for the socket calls.
-sockaddr_in LoopbackAddress(std::uint16_t port) {
+sockaddr_in LoopbackAddress(Port port) {
   sockaddr_in address{};
   address.sin_family = AF_INET;
-  address.sin_port = htons(port);
+  address.sin_port = htons(std::to_underlying(port));
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   return address;
 }
 
 // Gives a blocking socket connected to the loopback at `port`. It gives no
 // socket on a failure.
-RawSocket ConnectRaw(std::uint16_t port) {
+RawSocket ConnectRaw(Port port) {
   RawSocket socket(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
   const sockaddr_in address = LoopbackAddress(port);
   // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): POSIX API.
@@ -152,9 +156,9 @@ RawSocket ConnectRaw(std::uint16_t port) {
 
 // Gives a socket that listens on the loopback, and the port that the system
 // picks for it. The socket plays a coordinator node that is not umbra.
-std::pair<RawSocket, std::uint16_t> ListenRaw() {
+std::pair<RawSocket, Port> ListenRaw() {
   RawSocket socket(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
-  sockaddr_in address = LoopbackAddress(0);
+  sockaddr_in address = LoopbackAddress(kAnyPort);
   socklen_t length = sizeof(address);
   // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): POSIX API.
   const bool is_listening =
@@ -168,7 +172,7 @@ std::pair<RawSocket, std::uint16_t> ListenRaw() {
   if (!is_listening) {
     socket.Close();
   }
-  return {std::move(socket), ntohs(address.sin_port)};
+  return {std::move(socket), Port{ntohs(address.sin_port)}};
 }
 
 // Gives the next connection to `listening`, after a wait of at most kStep.
@@ -194,7 +198,7 @@ void Drain(const RawSocket& socket) {
 // Opens a listener of `build` on the loopback, at a port that the system
 // picks.
 std::unique_ptr<TcpListener> OpenListener(Build build = ThisBuild()) {
-  auto listener = TcpListener::Open({.address = kLoopback, .port = 0},
+  auto listener = TcpListener::Open({.address = kLoopback, .port = kAnyPort},
                                     std::nullopt, std::move(build));
   EXPECT_TRUE(listener.has_value()) << listener.error().message();
   return listener.has_value() ? std::move(*listener) : nullptr;
@@ -204,7 +208,7 @@ std::unique_ptr<TcpListener> OpenListener(Build build = ThisBuild()) {
 // of its own. The render node holds `token`, or none. The future gives the
 // render node's Link or its error.
 std::future<std::expected<Link, Error>> Dial(
-    std::uint16_t port, Build build = ThisBuild(),
+    Port port, Build build = ThisBuild(),
     std::optional<ClusterToken> token = std::nullopt) {
   return std::async(std::launch::async, [port, build = std::move(build),
                                          token = std::move(token)] {
@@ -313,7 +317,7 @@ TEST(TcpTransportTest, AcceptsARenderNodeOfItsBuild) {
 TEST(TcpTransportTest, ARenderNodeThatWaitsLongerIsWelcomedLate) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
-  const std::uint16_t port = listener->port();
+  const Port port = listener->port();
   auto render_node = std::async(std::launch::async, [port] {
     TcpDialer dialer(std::nullopt, 4 * kHandshakeTimeout);
     return dialer.Connect({.address = kLoopback, .port = port});
@@ -329,7 +333,7 @@ TEST(TcpTransportTest, ARenderNodeThatWaitsLongerIsWelcomedLate) {
 
   auto closed = OpenListener();
   ASSERT_NE(closed, nullptr);
-  const std::uint16_t closed_port = closed->port();
+  const Port closed_port = closed->port();
   auto refused = std::async(std::launch::async, [closed_port] {
     TcpDialer dialer(std::nullopt, 4 * kHandshakeTimeout);
     return dialer.Connect({.address = kLoopback, .port = closed_port});
@@ -345,12 +349,12 @@ TEST(TcpTransportTest, ARenderNodeThatWaitsLongerIsWelcomedLate) {
 
 // Gives an IPv4 address of this machine, other than a loopback address, of
 // an interface that is up. It gives none when the machine has none.
-std::optional<std::array<std::uint8_t, 4>> OtherAddress() {
+std::optional<Ipv4Address> OtherAddress() {
   ifaddrs* interfaces = nullptr;
   if (getifaddrs(&interfaces) != 0) {
     return std::nullopt;
   }
-  std::optional<std::array<std::uint8_t, 4>> found;
+  std::optional<Ipv4Address> found;
   for (const ifaddrs* entry = interfaces; entry != nullptr && !found;
        entry = entry->ifa_next) {
     if (entry->ifa_addr == nullptr || entry->ifa_addr->sa_family != AF_INET ||
@@ -360,13 +364,13 @@ std::optional<std::array<std::uint8_t, 4>> OtherAddress() {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): POSIX API.
     const auto* address = reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
     const std::uint32_t host = ntohl(address->sin_addr.s_addr);
-    const std::array<std::uint8_t, 4> bytes = {
-        static_cast<std::uint8_t>(host >> 24U),
-        static_cast<std::uint8_t>(host >> 16U),
-        static_cast<std::uint8_t>(host >> 8U),
-        static_cast<std::uint8_t>(host),
-    };
-    if (!IsLoopback({.address = bytes, .port = 0})) {
+    const Ipv4Address bytes{.octets = {
+                                static_cast<std::uint8_t>(host >> 24U),
+                                static_cast<std::uint8_t>(host >> 16U),
+                                static_cast<std::uint8_t>(host >> 8U),
+                                static_cast<std::uint8_t>(host),
+                            }};
+    if (!IsLoopback({.address = bytes, .port = kAnyPort})) {
       found = bytes;
     }
   }
@@ -377,10 +381,12 @@ std::optional<std::array<std::uint8_t, 4>> OtherAddress() {
 // IsLoopback holds for every address of 127.0.0.0/8, and for no other. The
 // cases are 127.0.0.1, 127.1.2.3, 10.0.0.5 and 0.0.0.0.
 TEST(TcpTransportTest, TellsTheLoopbackFromOtherAddresses) {
-  EXPECT_TRUE(IsLoopback({.address = kLoopback, .port = 7300}));
-  EXPECT_TRUE(IsLoopback({.address = {127, 1, 2, 3}, .port = 0}));
-  EXPECT_FALSE(IsLoopback({.address = {10, 0, 0, 5}, .port = 7300}));
-  EXPECT_FALSE(IsLoopback({.address = {0, 0, 0, 0}, .port = 0}));
+  EXPECT_TRUE(IsLoopback({.address = kLoopback, .port = Port{7300}}));
+  EXPECT_TRUE(
+      IsLoopback({.address = {.octets = {127, 1, 2, 3}}, .port = kAnyPort}));
+  EXPECT_FALSE(
+      IsLoopback({.address = {.octets = {10, 0, 0, 5}}, .port = Port{7300}}));
+  EXPECT_FALSE(IsLoopback({.address = kEveryAddress, .port = kAnyPort}));
 }
 
 // A coordinator node that listens on an interface's address also listens on the
@@ -391,7 +397,7 @@ TEST(TcpTransportTest, ListensOnTheLoopbackTooWhenGivenAnotherAddress) {
   if (!other.has_value()) {
     GTEST_SKIP() << "this machine has no address but the loopback";
   }
-  auto listener = TcpListener::Open({.address = *other, .port = 0});
+  auto listener = TcpListener::Open({.address = *other, .port = kAnyPort});
   ASSERT_TRUE(listener.has_value()) << listener.error().message();
   auto render_node = Dial((*listener)->port());
   const auto accepted = (*listener)->Accept(kStep);
@@ -587,8 +593,8 @@ TEST(TcpTransportTest, GivesUpOnACoordinatorNodeThatNeverAnswers) {
 //    joins.
 TEST(TcpTransportTest, ProvesTheClusterToken) {
   constexpr std::string_view kToken = "3f6c1a9e0b7d4e2f8a5c6b1d9e0f7a3c";
-  auto listener =
-      TcpListener::Open({.address = kLoopback, .port = 0}, TokenOf(kToken));
+  auto listener = TcpListener::Open({.address = kLoopback, .port = kAnyPort},
+                                    TokenOf(kToken));
   ASSERT_TRUE(listener.has_value()) << listener.error().message();
 
   const base::diagnostic::testing::LogCapture logged;
