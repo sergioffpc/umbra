@@ -296,6 +296,11 @@ struct EmitterArrays {
 // Adds none for a portal, which emits nothing. Host code.
 void AddEmitters(const contract::prim::Light& light, EmitterArrays& arrays);
 
+// Appends the emitters of `from` to those of `into`, as if AddEmitters had
+// added the lights of `from` after those of `into`. A device that keeps
+// each light's emitters apart joins them so. Host code.
+void AppendEmitters(const EmitterArrays& from, EmitterArrays& into);
+
 // Scales the power of the infinite emitters of `arrays` to `scene`. Then
 // computes how likely each emitter is to be chosen, in proportion to its
 // power. Host code calls it once every light is added.

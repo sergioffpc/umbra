@@ -38,6 +38,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/prim/render_data.h"
+#include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
 
 namespace umbra::device::gpu::backend {
@@ -108,6 +109,13 @@ Result<void> BuildShape(const contract::prim::Light& light, GpuLight& held,
     return {};
   }
   const OrderedInstances<base::math::Light> ordered = Order(light.instances);
+  held.record_instances.clear();
+  for (const auto& instances : {ordered.still, ordered.moving}) {
+    for (const contract::prim::LightInstance* const instance : instances) {
+      held.record_instances.push_back(
+          static_cast<std::uint32_t>(instance - light.instances.data()));
+    }
+  }
   const RecordKind kind{
       .prim = std::to_underlying(light.id),
       .sbt_offset = kLightHitGroup,
@@ -137,6 +145,7 @@ Result<GpuLight> UploadLight(const contract::prim::Light& light,
   held.path = light.path;
   held.shape = render::backend::light::ShapeOf(light.shape);
   held.color = light.color;
+  render::backend::light::AddEmitters(light, held.emitters);
   return Replace(held.record, std::span<const LightRecord>(records), gpu.stream)
       .and_then([&] {
         return UploadPlacements<base::math::Light>(light.instances, gpu.stream);
@@ -163,6 +172,42 @@ Result<void> CopyInstances(const GpuLight& held, DeviceBuffer& input,
     return {};
   }
   return CopyRecords(held.instances, input, first, stream);
+}
+
+Result<void> UploadEmitters(const render::backend::light::EmitterArrays& arrays,
+                            HeldEmitters& held, cudaStream_t stream) {
+  using render::backend::light::Emitter;
+  using render::backend::light::Placement;
+  return Replace(held.emitters, std::span<const Emitter>(arrays.emitters),
+                 stream)
+      .and_then([&] {
+        return Replace(held.placements,
+                       std::span<const Placement>(arrays.placements), stream);
+      })
+      .and_then([&] {
+        return Replace(held.cumulative,
+                       std::span<const float>(arrays.cumulative), stream);
+      })
+      .and_then([&] {
+        return Replace(held.infinite,
+                       std::span<const std::uint32_t>(arrays.infinite), stream);
+      })
+      .transform([&] {
+        held.table = {
+            .emitters = held.emitters.address(),
+            .emitter_count = static_cast<std::uint32_t>(arrays.emitters.size()),
+            .placements = held.placements.address(),
+            .placement_count =
+                static_cast<std::uint32_t>(arrays.placements.size()),
+            .cumulative = held.cumulative.address(),
+            .cumulative_count =
+                static_cast<std::uint32_t>(arrays.cumulative.size()),
+            .infinite = held.infinite.address(),
+            .infinite_count =
+                static_cast<std::uint32_t>(arrays.infinite.size()),
+            .scene = arrays.scene,
+        };
+      });
 }
 
 Result<GpuCamera> UploadCamera(const contract::prim::Camera& camera,

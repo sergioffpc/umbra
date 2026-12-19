@@ -2,11 +2,11 @@
 // Copyright The Umbra Authors
 //
 // How a GPU renders a product's sample passes. See render.h for what the
-// renderer keeps.
+// renderer keeps, and paths.h for the stages of a wave.
 //
 // 1. At the first render, make the pipeline. Upload the sampler's cache,
-//    computed on the host, and the spectral tables. Allocate the count of
-//    the samples dropped.
+//    computed on the host, and the spectral tables. Allocate the paths and
+//    their queues, and the counts the stages share.
 // 2. Prepare a product:
 //    a. Lay out the device film for the product's vars.
 //    b. Grow the device film and the parameters' buffer when they are too
@@ -14,9 +14,13 @@
 //    c. Fill the launch's parameters for the product.
 // 3. Render a batch:
 //    a. Write the parameters, with the batch's passes and the passes the
-//       device film holds. Zero the count of the samples dropped.
-//    b. Launch one thread per pixel of the data window.
-//    c. Copy the count back, and wait for the launch and the copy.
+//       device film holds. Zero the counts the stages share.
+//    b. Queue the launches of each wave: the wave, the camera rays,
+//       kWavefrontBounces bounces of intersect, shade and shadow, the
+//       finish and the gather, which folds the wave's samples into the
+//       device film. The host knows each wave's samples from the batch
+//       alone (WaveSamples), so it waits for none.
+//    c. Copy the count of the samples dropped back, and wait, once.
 // 4. Copy the device film. Copy each plane's rows into host memory, at the
 //    same offsets, then wait for the copies.
 
@@ -25,6 +29,7 @@
 #include <driver_types.h>
 #include <optix_types.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -34,10 +39,12 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "launch.h"
+#include "paths.h"
 #include "pipeline.h"
 #include "support.h"
 #include "umbra/base/bridge/cuda/conversions.h"
@@ -48,12 +55,18 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/render/backend/integrator/path_throughput.h"
+#include "umbra/render/backend/integrator/pixel_sums.h"
 #include "umbra/render/backend/sampler/sampler.h"
+#include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
+#include "umbra/render/backend/spectrum/wavelengths.h"
 
 namespace umbra::device::gpu::backend {
 
 using base::bridge::cuda::DeviceBuffer;
+namespace integrator = render::backend::integrator;
+namespace spectrum = render::backend::spectrum;
 
 namespace {
 
@@ -121,23 +134,53 @@ Result<void> CopyPlane(const contract::film::FilmPlane& plane,
       stream, "cannot copy a film's plane into host memory");
 }
 
-// Copies `count`, a count in the GPU's memory, into `into` on `stream`.
-Result<void> CopyCount(const DeviceBuffer& count,
-                       std::array<std::uint64_t, 1>& into,
-                       cudaStream_t stream) {
-  constexpr base::quantity::Bytes kSize =
-      base::quantity::BytesOf<std::uint64_t>(1);
-  return base::bridge::cuda::Copy2DAsync(
-      {
-          .to = into.data(),
-          .to_pitch = kSize,
-          .from = base::bridge::cuda::PointerOf(count.address()),
-          .from_pitch = kSize,
-          .row_bytes = kSize,
-          .rows = 1,
-          .kind = cudaMemcpyDeviceToHost,
-      },
-      stream, "cannot copy the count of the samples dropped");
+// The bytes of an array of kPathCapacity values of T.
+template <typename T>
+constexpr std::uint64_t kArrayBytes = std::uint64_t{kPathCapacity} * sizeof(T);
+
+// Where each array of the paths lies in `paths`, one after another. Each
+// array's bytes are a multiple of kPathCapacity, so each array starts as
+// aligned as any value needs.
+PathArrays LayOutPaths(const DeviceBuffer& paths, const DeviceBuffer& control) {
+  CUdeviceptr next = paths.address();
+  const auto take = [&next]<typename T>(std::type_identity<T> /*type*/) {
+    T* const array = static_cast<T*>(base::bridge::cuda::PointerOf(next));
+    next += kArrayBytes<T>;
+    return array;
+  };
+  using integrator::FirstSurface;
+  using integrator::Scattering;
+  using spectrum::PathWavelengths;
+  using spectrum::SampledSpectrum;
+  return {
+      .samplers = take(std::type_identity<render::backend::sampler::Sampler>()),
+      .rays = take(std::type_identity<PathRay>()),
+      .wavelengths = take(std::type_identity<PathWavelengths>()),
+      .light = take(std::type_identity<SampledSpectrum>()),
+      .first = take(std::type_identity<FirstSurface>()),
+      .throughputs = take(std::type_identity<SampledSpectrum>()),
+      .scatterings = take(std::type_identity<Scattering>()),
+      .hits = take(std::type_identity<PathHit>()),
+      .pending = take(std::type_identity<PendingLight>()),
+      .going =
+          {
+              take(std::type_identity<std::uint32_t>()),
+              take(std::type_identity<std::uint32_t>()),
+          },
+      .hit_queue = take(std::type_identity<std::uint32_t>()),
+      .shadow_queue = take(std::type_identity<std::uint32_t>()),
+      .control = static_cast<WaveControl*>(
+          base::bridge::cuda::PointerOf(control.address())),
+  };
+}
+
+// Allocates `buffer` of `size`, unless it holds memory already.
+Result<void> AllocateOnce(DeviceBuffer& buffer, base::quantity::Bytes size) {
+  if (buffer.size() != base::quantity::Bytes()) {
+    return {};
+  }
+  return DeviceBuffer::Allocate(size).transform(
+      [&](DeviceBuffer allocated) { buffer = std::move(allocated); });
 }
 
 }  // namespace
@@ -165,15 +208,10 @@ Result<void> Renderer::Initialize(OptixDeviceContext context,
     }
     spectral_tables_ = *std::move(uploaded);
   }
-  if (dropped_.size() == base::quantity::Bytes()) {
-    auto allocated =
-        DeviceBuffer::Allocate(base::quantity::BytesOf<std::uint64_t>(1));
-    if (!allocated.has_value()) {
-      return std::unexpected(allocated.error());
-    }
-    dropped_ = *std::move(allocated);
-  }
-  return {};
+  return AllocateOnce(paths_, base::quantity::Bytes(kPathCapacity * kPathBytes))
+      .and_then([&] {
+        return AllocateOnce(control_, base::quantity::BytesOf<WaveControl>(1));
+      });
 }
 
 Result<void> Renderer::Prepare(const contract::product::FrameParameters& frame,
@@ -194,27 +232,54 @@ Result<void> Renderer::Prepare(const contract::product::FrameParameters& frame,
       .and_then([&] {
         return Reserve(params_, base::quantity::BytesOf<LaunchParams>(1));
       })
-      .transform([&] {
-        launch_ = {
-            .camera = scene.camera,
-            .top = scene.top,
-            .sampler_cache = sampler_cache_.address(),
-            .spectral_tables = spectral_tables_.address(),
-            .light_shapes = scene.light_shapes,
-            .light_colors = scene.light_colors,
-            .prototype_materials = scene.prototype_materials,
-            .prototype_count = scene.prototype_count,
-            .base_colors = scene.base_colors,
-            .base_color_count = scene.base_color_count,
-            .film = film_.address(),
-            .layout = *layout,
-            .window = frame.image.window,
-            .frame = frame.number,
-            .passes = {},
-            .rendered = {},
-            .dropped = dropped_.address(),
-        };
-      });
+      .transform([&] { launch_ = ParamsOf(frame, scene, *layout); });
+}
+
+LaunchParams Renderer::ParamsOf(
+    const contract::product::FrameParameters& frame, const Scene& scene,
+    const contract::film::FilmLayout& layout) const {
+  return {
+      .camera = scene.camera,
+      .top = scene.top,
+      .sampler_cache = sampler_cache_.address(),
+      .spectral_tables = spectral_tables_.address(),
+      .light_shapes = scene.light_shapes,
+      .light_colors = scene.light_colors,
+      .prototype_materials = scene.prototype_materials,
+      .prototype_boxes = scene.prototype_boxes,
+      .prototype_count = scene.prototype_count,
+      .base_colors = scene.base_colors,
+      .base_color_count = scene.base_color_count,
+      .instance_emitters = scene.instance_emitters,
+      .emitters = scene.emitters,
+      .film = film_.address(),
+      .layout = layout,
+      .window = frame.image.window,
+      .frame = frame.number,
+      .passes = {},
+      .rendered = {},
+      .paths = LayOutPaths(paths_, control_),
+  };
+}
+
+Result<void> Renderer::LaunchWave(std::uint32_t samples, std::uint64_t pixels,
+                                  cudaStream_t stream) const {
+  const auto launch = [&](Stage stage, std::uint32_t width) {
+    return pipeline_->Launch(stage, params_.address(), width, 1, stream);
+  };
+  Result<void> launched = launch(Stage::kWave, 1).and_then([&] {
+    return launch(Stage::kCamera, samples);
+  });
+  for (std::uint32_t bounce = 0; bounce < kWavefrontBounces; ++bounce) {
+    launched =
+        launched.and_then([&] { return launch(Stage::kIntersect, samples); })
+            .and_then([&] { return launch(Stage::kShade, samples); })
+            .and_then([&] { return launch(Stage::kShadow, samples); });
+  }
+  const auto leads =
+      static_cast<std::uint32_t>(std::min<std::uint64_t>(samples, pixels));
+  return launched.and_then([&] { return launch(Stage::kFinish, samples); })
+      .and_then([&] { return launch(Stage::kGather, leads); });
 }
 
 Result<std::uint64_t> Renderer::RenderPasses(
@@ -231,19 +296,27 @@ Result<std::uint64_t> Renderer::RenderPasses(
   launch_.passes = batch;
   launch_.rendered = rendered;
   const std::array params = {launch_};
-  // The stream runs the writes and the copy in order. Both arrays live until
-  // it has run them.
+  const auto pixels = static_cast<std::uint64_t>(window.width()) *
+                      static_cast<std::uint64_t>(window.height());
+  const std::uint64_t total = pixels * batch.size().Value();
+  // The stream runs the writes, the launches and the copy in order. Both
+  // arrays live until it has run them.
   std::array<std::uint64_t, 1> dropped{};
-  return params_.Write(std::as_bytes(std::span(params)), {}, stream)
+  Result<void> queued =
+      params_.Write(std::as_bytes(std::span(params)), {}, stream).and_then([&] {
+        return control_.Zero(stream);
+      });
+  for (std::uint64_t first = 0; queued.has_value() && first < total;) {
+    const std::uint32_t samples = WaveSamples(first, pixels, total);
+    queued = LaunchWave(samples, pixels, stream);
+    first += samples;
+  }
+  return queued
       .and_then([&] {
-        return dropped_.Write(std::as_bytes(std::span(dropped)), {}, stream);
+        return control_.Read(
+            std::as_writable_bytes(std::span(dropped)),
+            base::quantity::Bytes(offsetof(WaveControl, dropped)), stream);
       })
-      .and_then([&] {
-        return pipeline_->Launch(
-            params_.address(), static_cast<std::uint32_t>(window.width()),
-            static_cast<std::uint32_t>(window.height()), 1, stream);
-      })
-      .and_then([&] { return CopyCount(dropped_, dropped, stream); })
       .and_then([&] {
         return base::bridge::cuda::Synchronize(stream,
                                                "cannot render the passes");

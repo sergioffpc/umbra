@@ -347,6 +347,23 @@ void AddEmitters(const contract::prim::Light& light, EmitterArrays& arrays) {
   }
 }
 
+void AppendEmitters(const EmitterArrays& from, EmitterArrays& into) {
+  // Each emitter of `from` moves behind the emitters of `into`, and its
+  // placements behind those of `into`.
+  const auto emitters = static_cast<std::uint32_t>(into.emitters.size());
+  const auto placements = static_cast<std::uint32_t>(into.placements.size());
+  for (Emitter emitter : from.emitters) {
+    emitter.first_placement += placements;
+    into.emitters.push_back(emitter);
+  }
+  into.placements.insert(into.placements.end(), from.placements.begin(),
+                         from.placements.end());
+  into.powers.insert(into.powers.end(), from.powers.begin(), from.powers.end());
+  for (const std::uint32_t index : from.infinite) {
+    into.infinite.push_back(emitters + index);
+  }
+}
+
 void FinishEmitters(EmitterArrays& arrays, const SceneSphere& scene) {
   arrays.scene = scene;
   const auto radius = static_cast<double>(scene.radius.Value());

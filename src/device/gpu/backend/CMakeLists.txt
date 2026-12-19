@@ -17,7 +17,9 @@ umbra_add_loadable_module(umbra_device_gpu_backend
           light_record.cc nvml.cc pipeline.cc prototype.cc render.cc rows.cc
           support.cc
           # The decision to refit or rebuild a prototype's GAS, the base
-          # color of each material, resolved as it is committed, the camera
+          # color of each material, resolved as it is committed, the
+          # emitters of each light and the tint of their color temperature,
+          # made as it is committed, the camera
           # model, which the host makes for each render product, the film's
           # layout, which it plans for it, the copy of the spectral tables,
           # which it uploads, and the words of the messages every device
@@ -27,7 +29,9 @@ umbra_add_loadable_module(umbra_device_gpu_backend
           "${PROJECT_SOURCE_DIR}/src/contract/film/film_layout.cc"
           "${PROJECT_SOURCE_DIR}/src/device/memory/held_prims.cc"
           "${PROJECT_SOURCE_DIR}/src/contract/product/image.cc"
+          "${PROJECT_SOURCE_DIR}/src/render/backend/light/emitter.cc"
           "${PROJECT_SOURCE_DIR}/src/render/backend/material/base_color.cc"
+          "${PROJECT_SOURCE_DIR}/src/render/backend/spectrum/blackbody.cc"
           "${PROJECT_SOURCE_DIR}/src/render/backend/spectrum/spectral_tables.cc"
   HEADERS base/colorimetry base/core base/diagnostic base/identity
           base/machine base/math base/quantity contract/film contract/metric
@@ -45,13 +49,13 @@ set_target_properties(umbra_device_gpu_backend PROPERTIES
 # Needs a GPU to run: reported apart from the rest (UmbraCoverage.cmake).
 umbra_add_coverage_object(umbra_device_gpu_backend GPU)
 
-# The placeholder integrator's programs, which run the single-source code:
+# The wavefront's programs, which run the single-source code:
 # std::array's members are constexpr host functions, which device code calls
 # under --expt-relaxed-constexpr.
-umbra_add_optix_programs(umbra_device_gpu_backend SOURCES placeholder.cu
-                         FUNCTION PlaceholderPrograms
+umbra_add_optix_programs(umbra_device_gpu_backend SOURCES wavefront.cu
+                         FUNCTION WavefrontPrograms
                          NAMESPACE umbra::device::gpu::backend)
-target_link_libraries(umbra_device_gpu_backend_PlaceholderPrograms_ptx PRIVATE
+target_link_libraries(umbra_device_gpu_backend_WavefrontPrograms_ptx PRIVATE
                       Imath::Imath OpenQMC::OpenQMC)
-target_compile_options(umbra_device_gpu_backend_PlaceholderPrograms_ptx PRIVATE
+target_compile_options(umbra_device_gpu_backend_WavefrontPrograms_ptx PRIVATE
                        --expt-relaxed-constexpr -Werror=all-warnings)

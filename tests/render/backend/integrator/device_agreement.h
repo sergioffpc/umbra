@@ -32,6 +32,13 @@
 // agrees only with the same infinity. A pixel agrees when all its channels
 // agree. The films agree when at most the stated number of pixels
 // disagree.
+//
+// The light. A path bounces many times, so it grazes more edges than a
+// camera ray. A path that goes another way on one device gives its pixel
+// another sample of the same light. Such a pixel differs by noise, not by
+// rounding. So the light of two films agrees when most pixels agree to
+// rounding, relative to their own value. The mean of each channel over the
+// image must also agree within a share of itself.
 
 #pragma once
 
@@ -74,6 +81,40 @@ inline constexpr std::size_t kPixelsPerEdgeMismatch = 200;
       .most_mismatches = pixels / kPixelsPerEdgeMismatch,
   };
 }
+
+// How closely the light of two device films must agree.
+struct LightAgreement {
+  // The relative difference a pixel's value may take, of its larger value.
+  float tolerance = kRoundingAgreement;
+  // The most pixels that may differ by more, whose paths went another way.
+  std::size_t most_diverged = 0;
+  // The relative difference the mean of a channel over the image may take.
+  float mean_tolerance = 0.0F;
+};
+
+// One over the share of a film's pixels whose paths may go another way on
+// each device: one pixel in 50, two percent.
+inline constexpr std::size_t kPixelsPerDivergedPath = 50;
+
+// The share of itself by which the mean light of an image may differ: two
+// percent. A few pixels of other samples move it by far less.
+inline constexpr float kMeanLightAgreement = 0.02F;
+
+// The agreement of the light of two renders of `pixels` pixels.
+[[nodiscard]] constexpr LightAgreement PathAgreement(std::size_t pixels) {
+  return {
+      .tolerance = kRoundingAgreement,
+      .most_diverged = pixels / kPixelsPerDivergedPath,
+      .mean_tolerance = kMeanLightAgreement,
+  };
+}
+
+// Whether the light of the films `cpu` and `gpu` agrees within `agreement`.
+// Each pixel has `channels` channels. A failure says how many pixels differ,
+// or which channel's mean.
+[[nodiscard]] ::testing::AssertionResult LightAgrees(
+    std::span<const float> cpu, std::span<const float> gpu,
+    std::size_t channels, const LightAgreement& agreement);
 
 // Whether the films `cpu` and `gpu` agree within `agreement`. Each pixel
 // has `channels` channels. A failure says how many pixels differ, and gives

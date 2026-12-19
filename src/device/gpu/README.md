@@ -15,8 +15,8 @@ Public headers (`include/umbra/device/gpu/`):
     The device commits and renders through the module.
   - The device's host thread takes a product's sample passes from the
     counter, in batches of about `kBatchTarget`. The module renders each
-    batch in one launch over the whole data window. The host thread waits
-    for the launch before it takes the next batch. So the host records each
+    batch in waves of launches on the device's stream. The host thread waits
+    once for the batch before it takes the next one. So the host records each
     batch into the device's `BatchLog`.
   - The module copies the film into host memory once after the last batch.
     It also copies the film after a batch when a `CopyRequest` asks.
@@ -128,24 +128,56 @@ of its own. Of each material, a device holds its base color
 only the id. It applies the ids as every device does. So a texture id that
 does not apply fails the GPU device's commit as it fails a CPU device's.
 
-A device renders with the OptiX pipeline of the placeholder integrator
-(`placeholder.cu`). The pipeline has these programs:
+A device renders the path tracer of `umbra/render/backend/integrator` as a
+wavefront (`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`).
+`backend/paths.h` owns the paths and their queues, and `wavefront.cu` the
+programs:
 
-- A ray generation program, one thread per pixel of the data window. It runs
-  the single-source placeholder pixel of
-  `umbra/render/backend/integrator/placeholder.h`, and the film's
-  accumulation of `umbra/render/backend/pixel/accumulation.h`. It uses the
-  camera model, the pixel filter, the sampler and the spectral tables. Each
-  thread draws the batch's samples of its pixel. It takes their mean into
-  the film's running mean.
-- A closest-hit program for triangles. It finds the base color of the
-  triangle's material by the prototype's id and the triangle's index.
-- An intersection program and a closest-hit program for the lights' shapes.
-  They read each light's shape and color by its id.
+- The paths live in arrays of a fixed capacity, `kPathCapacity`, 2²⁰ paths.
+  The arrays take `kPathBytes` per path, 276 bytes, so 276 MiB in all. They
+  are allocated at the device's first render, and kept for every product.
+- A batch's samples are numbered pass after pass. A wave takes as many of
+  them as the paths hold: whole passes when a pass fits, or a part of one
+  pass (`WaveSamples`). So a larger product renders in more waves, over the
+  same memory.
+- Each stage is a ray generation program, launched on the device's stream:
+  the wave's counters, the camera rays, then for each of
+  `kWavefrontBounces` bounces the intersection, the shading and the shadow
+  rays. A last stage carries each path still going to its end. A stage
+  takes only the paths still going, from a queue that the stage before
+  filled. The queues' lengths stay in the GPU's memory, so the host never
+  reads them.
+- The shading calls the integrator's `ShadeVertex`: it adds the light of a
+  light that the path drew, and draws the direction the path goes on. A
+  path that meets a light adds its `EmitterLight`; one that leaves the
+  scene adds the `EscapedLight` of the infinite lights.
+- The gathering sums each pixel's samples of the wave in one thread, and
+  takes their mean into the film's running mean, as
+  `umbra/render/backend/pixel/accumulation.h` does on every device. A wave
+  holds each pixel the same number of times, so no two threads update a
+  pixel at once. The host waits once per batch, for its last wave.
+- A closest-hit program for triangles writes what the path met: the
+  point's distance, its normal, the instance's reach and the triangle's
+  index. The shading finds the base color of the triangle's material by the
+  prototype's id and the triangle's index.
+- An intersection program and a closest-hit program for the lights' shapes
+  meet each light's exact shape, as `light_shapes.h` defines it.
+- A shadow ray stops at the first thing it meets, and runs no closest-hit
+  program.
+
+Each light's emitters come from the single-source `AddEmitters` at the
+light's upload. A commit joins them, in the order of the lights' ids, into
+one table that the device holds (`AppendEmitters`). The scene's bounding
+sphere, which a distant light and the dome need, comes from the IAS's
+bounds, which its build emits. Each record of a light's instance in the
+IAS names the emitter of that instance, so a path that meets a light's
+shape finds its emitter.
 
 The pipeline traces graphs of any kind, with motion blur, up to three levels
 deep. It writes the color, depth, normal and albedo that the CPU devices
-write.
+write. A CPU device and a GPU device draw the same samples and call the same
+math, so their images agree within noise. The tests of
+`tests/device/gpu/module_test.cc` compare them.
 
 The module makes each product's camera model on the host, from the device's
 copy of the camera. It uses the camera code of `src/render/backend/camera`,

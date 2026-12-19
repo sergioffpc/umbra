@@ -84,6 +84,18 @@ class UMBRA_OWNER DeviceBuffer {
   [[nodiscard]] Result<void> Write(std::span<const std::byte> bytes,
                                    quantity::Bytes offset, cudaStream_t stream);
 
+  // Downloads `bytes.size()` bytes on `stream` from the buffer, `offset`
+  // from its start, into `bytes`. Fails and reads nothing when the bytes
+  // would overrun the buffer. The copy is queued, so `bytes` must live until
+  // the stream has run it.
+  [[nodiscard]] Result<void> Read(std::span<std::byte> bytes,
+                                  quantity::Bytes offset,
+                                  cudaStream_t stream) const;
+
+  // Sets every byte of the buffer to 0 on `stream`. The write is queued.
+  // NOLINTNEXTLINE(readability-make-member-function-const): writes its memory.
+  [[nodiscard]] Result<void> Zero(cudaStream_t stream);
+
   // Copies `source` on `stream` into the buffer, `offset` from its start,
   // from GPU memory to GPU memory. Fails and copies nothing when `source`
   // would overrun the buffer.

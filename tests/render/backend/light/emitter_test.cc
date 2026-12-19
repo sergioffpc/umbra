@@ -279,6 +279,36 @@ TEST(EmitterTest, ListsTheInfiniteEmittersThatRaysSee) {
   EXPECT_EQ(arrays.infinite, (std::vector<std::uint32_t>{1, 2}));
 }
 
+// Emitters made light by light and appended are the emitters made of all the
+// lights at once: each keeps its placements, and the infinite ones their
+// places in the list.
+TEST(EmitterTest, AppendsTheEmittersOfAnotherLight) {
+  const PlacedLight moving(kRect, {ToWorld::Translation(0.0, 0.0, 0.0),
+                                   ToWorld::Translation(4.0, 0.0, 0.0)});
+  const PlacedLight sky(contract::prim::Light::Dome{}, {ToWorld()});
+  const PlacedLight sphere(kSphere, {ToWorld::Translation(0.0, 2.0, 0.0)});
+  EmitterArrays first;
+  AddEmitters(moving.light, first);
+  EmitterArrays second;
+  AddEmitters(sky.light, second);
+  AddEmitters(sphere.light, second);
+  AppendEmitters(second, first);
+  FinishEmitters(first, {});
+  const EmitterArrays all =
+      ArraysOf({&moving.light, &sky.light, &sphere.light});
+  ASSERT_EQ(first.emitters.size(), all.emitters.size());
+  for (std::size_t index = 0; index < all.emitters.size(); ++index) {
+    EXPECT_EQ(first.emitters.at(index).first_placement,
+              all.emitters.at(index).first_placement);
+    EXPECT_EQ(first.emitters.at(index).placements,
+              all.emitters.at(index).placements);
+  }
+  EXPECT_EQ(first.placements, all.placements);
+  EXPECT_EQ(first.powers, all.powers);
+  EXPECT_EQ(first.cumulative, all.cumulative);
+  EXPECT_EQ(first.infinite, (std::vector<std::uint32_t>{1}));
+}
+
 // A sphere treated as a point, or of radius 0, is a point. Its intensity is
 // the sphere's, J = L π r², with r its radius in the world: a sphere of
 // 0.5 m scaled twice has r = 1 m. Normalized, J = L / 4 whatever r is. A
