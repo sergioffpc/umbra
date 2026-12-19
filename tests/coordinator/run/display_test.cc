@@ -36,7 +36,7 @@
 #include "stage_render.h"
 #include "umbra/base/colorimetry/colorimetry.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -243,7 +243,7 @@ TEST_F(CoordinatorNodeDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
   ASSERT_TRUE(network::protocol::Send(
                   connection,
                   network::protocol::NodeJoin{
-                      .host = base::quantity::HostName("scripted"),
+                      .host = base::identity::HostName("scripted"),
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},

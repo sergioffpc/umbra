@@ -22,11 +22,11 @@
 #include <string_view>
 #include <vector>
 
+#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/io_wait.h"
 #include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/fraction.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -64,7 +64,7 @@ FrameStatistics HealthyFrame() {
 // almost no segment was sent again.
 NodeLink HealthyLink() {
   return {
-      .render_node = base::quantity::HostName("render02"),
+      .render_node = base::identity::HostName("render02"),
       .rendering = duration<double>(40.0),
       .film_wait = duration<double>(0.5),
       .received_bytes = base::quantity::Bytes(905'969'664),
@@ -535,7 +535,7 @@ TEST(HintsTest, DevicesWaitingForTheirFilmsOnACappedBufferFire) {
   const std::vector<Hint> hints = LinkHintsOf(link);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.at(0).rule, "network-buffer");
-  EXPECT_EQ(hints.at(0).render_node, base::quantity::HostName("render02"));
+  EXPECT_EQ(hints.at(0).render_node, base::identity::HostName("render02"));
   EXPECT_EQ(hints.at(0).finding,
             "the devices of render02 waited 6.00 s of their 40.00 s of render "
             "(15%) for a film still being sent, 864 MiB received from it "
@@ -652,7 +652,7 @@ TEST(HintsTest, EnoughPassesOrAShortRenderAreQuiet) {
 // render farm.
 TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheNetwork) {
   const std::optional<Hint> hint = FilmIntervalHint({
-      .render_node = base::quantity::HostName("render-02"),
+      .render_node = base::identity::HostName("render-02"),
       .film = duration<double>(2.0),
       .fold = duration<double>(0.1),
       .wanted = duration<double>(80.0),
@@ -663,7 +663,7 @@ TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheNetwork) {
   });
   ASSERT_TRUE(hint.has_value());
   EXPECT_EQ(hint->rule, "film-interval");
-  EXPECT_EQ(hint->render_node, base::quantity::HostName("render-02"));
+  EXPECT_EQ(hint->render_node, base::identity::HostName("render-02"));
   ASSERT_EQ(hint->figures.size(), 4U);
   EXPECT_EQ(hint->figures.at(0).name, "film_seconds");
   EXPECT_EQ(hint->figures.at(0).value, 2.0);
@@ -692,7 +692,7 @@ TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheNetwork) {
 // render nodes.
 TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheFold) {
   const std::optional<Hint> hint = FilmIntervalHint({
-      .render_node = base::quantity::HostName("render-02"),
+      .render_node = base::identity::HostName("render-02"),
       .film = duration<double>(2.0),
       .fold = duration<double>(1.5),
       .wanted = duration<double>(80.0),
@@ -719,7 +719,7 @@ TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheFold) {
 // films of 0 s.
 TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
   EXPECT_FALSE(
-      FilmIntervalHint({.render_node = base::quantity::HostName("render-02"),
+      FilmIntervalHint({.render_node = base::identity::HostName("render-02"),
                         .film = duration<double>(0.3),
                         .fold = duration<double>(0.0),
                         .wanted = duration<double>(12.0),
@@ -729,7 +729,7 @@ TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
                         .frames = base::quantity::FrameCount(1)})
           .has_value());
   EXPECT_FALSE(
-      FilmIntervalHint({.render_node = base::quantity::HostName("render-02"),
+      FilmIntervalHint({.render_node = base::identity::HostName("render-02"),
                         .film = duration<double>(0.0),
                         .fold = duration<double>(0.0),
                         .wanted = duration<double>(80.0),
@@ -747,7 +747,7 @@ TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
 // power cap.
 TEST(HintsTest, ADeviceSlowedDownByItsPowerCapFires) {
   const std::optional<Hint> hint = DeviceThrottledHint({
-      .render_node = base::quantity::HostName("render-02"),
+      .render_node = base::identity::HostName("render-02"),
       .device = "gpu0",
       .rendering = duration<double>(40.0),
       .thermal = duration<double>(2.0),
@@ -755,7 +755,7 @@ TEST(HintsTest, ADeviceSlowedDownByItsPowerCapFires) {
   });
   ASSERT_TRUE(hint.has_value());
   EXPECT_EQ(hint->rule, "device-throttled");
-  EXPECT_EQ(hint->render_node, base::quantity::HostName("render-02"));
+  EXPECT_EQ(hint->render_node, base::identity::HostName("render-02"));
   EXPECT_EQ(hint->device, "gpu0");
   EXPECT_EQ(hint->finding,
             "gpu0 of render-02 ran slowed down 14.00 s of its 40.00 s of "
@@ -769,7 +769,7 @@ TEST(HintsTest, ADeviceSlowedDownByItsPowerCapFires) {
 // A device seldom slowed down, or for a short render, is quiet.
 TEST(HintsTest, ADeviceSlowedDownByHeatFiresAndASeldomOneIsQuiet) {
   const DeviceThrottle hot{
-      .render_node = base::quantity::HostName("render-01"),
+      .render_node = base::identity::HostName("render-01"),
       .device = "cpu0",
       .rendering = duration<double>(40.0),
       .thermal = duration<double>(4.0),
@@ -811,11 +811,11 @@ TEST(HintsTest, ALineIndentsItsRemedyUnderItsFinding) {
 TEST(HintsTest, AFindingIsTheSameForTheSameRuleRenderNodeAndDevice) {
   Hint first;
   first.rule = "network-buffer";
-  first.render_node = base::quantity::HostName("render02");
+  first.render_node = base::identity::HostName("render02");
   Hint again = first;
   again.figures = {{.name = "film_wait_seconds", .value = 3.0}};
   Hint other = first;
-  other.render_node = base::quantity::HostName("render03");
+  other.render_node = base::identity::HostName("render03");
   Hint device = first;
   device.device = "gpu1";
   EXPECT_TRUE(IsSameFinding(first, again));

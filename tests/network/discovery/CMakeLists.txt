@@ -11,4 +11,5 @@ umbra_add_test(
   DEPENDS
   base::bridge::mdns
   base::core
+  base::identity
   network::discovery)

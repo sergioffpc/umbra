@@ -24,8 +24,8 @@
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/file_system.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -51,7 +51,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
                        PhaseTime sync) {
   RenderNodeFrame node;
   node.number = base::identity::RenderNodeId{number};
-  node.host = base::quantity::HostName(std::move(host));
+  node.host = base::identity::HostName(std::move(host));
   node.fit = devices;
   network::protocol::RenderNodeFigures figures;
   figures.sync.time = sync;
@@ -165,7 +165,7 @@ TEST(FrameReportTest, DevicesWaitingOnTheirFilmsOverACappedBufferFire) {
   const std::vector<contract::metric::Hint> hints = ReportHints(report);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.front().rule, "network-buffer");
-  EXPECT_EQ(hints.front().render_node, base::quantity::HostName("render-02"));
+  EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-02"));
 }
 
 // A render node whose machine reaches its container's memory limit fires
@@ -179,7 +179,7 @@ TEST(FrameReportTest, ARenderNodesMemoryLimitFiresAboutIt) {
       ReportHints(ReportOf(64, {tight}));
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.front().rule, "memory-limit");
-  EXPECT_EQ(hints.front().render_node, base::quantity::HostName("render-01"));
+  EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-01"));
 }
 
 // The summary line names the slowest sync and every render node lost. Of
@@ -308,7 +308,7 @@ TEST(FrameReportTest, AFilmIntervalHeldAtTheLongestFires) {
   const std::vector<contract::metric::Hint> hints = ReportHints(report);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.front().rule, "film-interval");
-  EXPECT_EQ(hints.front().render_node, base::quantity::HostName("render-01"));
+  EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-01"));
   EXPECT_TRUE(hints.front().remedy.contains("render farm"))
       << hints.front().remedy;
 }
@@ -326,7 +326,7 @@ TEST(FrameReportTest, ADeviceSlowedDownFiresAboutItAndIsReported) {
   const std::vector<contract::metric::Hint>& hints = report.hints;
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.front().rule, "device-throttled");
-  EXPECT_EQ(hints.front().render_node, base::quantity::HostName("render-01"));
+  EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-01"));
   EXPECT_EQ(hints.front().device, "cpu1");
   const auto line = base::bridge::json::Serialize(FrameLineOf(report));
   ASSERT_TRUE(line.has_value());

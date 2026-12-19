@@ -75,9 +75,9 @@
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -159,7 +159,7 @@ struct RenderNodeFrame {
   // The render node's number in the run, from its join.
   base::identity::RenderNodeId number = base::identity::kNoRenderNode;
   // The render node's host, from its join.
-  base::quantity::HostName host;
+  base::identity::HostName host;
   // The render node's devices, from its join.
   std::vector<network::protocol::NodeDevice> devices;
   // The number of devices that the frame's render data fit, as the render

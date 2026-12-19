@@ -38,7 +38,7 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
 
@@ -52,7 +52,7 @@ using base::core::ThisBuild;
 // The coordinator node's endpoint, as a render node knows it.
 constexpr Endpoint kCoordinatorNode{
     .address = {.octets = {10, 0, 0, 1}},
-    .port = base::quantity::Port{7300},
+    .port = base::identity::Port{7300},
 };
 
 // The timeout of a Receive. The transport in memory never waits.

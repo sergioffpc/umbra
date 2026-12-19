@@ -49,7 +49,7 @@
 #include "command_line.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/image/channels.h"
@@ -288,7 +288,7 @@ std::expected<TevAddress, Error> ParseDisplay(std::string_view text) {
   if (!parts.has_value()) {
     return std::unexpected(parts.error());
   }
-  address.host = base::quantity::HostName(std::string(parts->host));
+  address.host = base::identity::HostName(std::string(parts->host));
   if (parts->port.has_value()) {
     const auto port = cli::ParsePort(*parts->port, "--display");
     if (!port.has_value()) {

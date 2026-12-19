@@ -19,6 +19,6 @@ umbra_add_bridge(
   socket.cc
   DEPENDS
   base::core
-  base::quantity)
+  base::identity)
 target_include_directories(umbra_base_bridge_mdns SYSTEM PRIVATE
                            "${UMBRA_MDNS_INCLUDE_DIR}")

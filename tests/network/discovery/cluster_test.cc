@@ -31,7 +31,7 @@
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 
 namespace umbra::network::discovery {
 namespace {
@@ -76,8 +76,8 @@ TEST(ClusterTest, TxtOfThisBuildIsARecordTheBridgeAnnounces) {
   const Instance instance{
       .service_type = std::string(kServiceType),
       .name = "render",
-      .host = base::quantity::HostName("render-01"),
-      .port = base::quantity::Port{41234},
+      .host = base::identity::HostName("render-01"),
+      .port = base::identity::Port{41234},
       .addresses = {{.octets = {192, 168, 1, 7}}},
       .txt = TxtOf(base::core::ThisBuild()),
   };

@@ -45,7 +45,7 @@
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -55,11 +55,11 @@ namespace umbra::base::bridge::mdns {
 struct Datagram {
   // The address that sent the datagram. For the machine's own messages, it
   // is the machine's own address.
-  quantity::Ipv4Address source;
+  identity::Ipv4Address source;
   // The UDP port the datagram came from. A responder sends from 5353. A
   // client that is not a responder sends its queries from another port.
   // RFC 6762 (section 6) asks a receiver to tell the two apart.
-  quantity::Port source_port{};
+  identity::Port source_port{};
   // The UDP payload, at most kMaxMessageSize bytes: an mDNS message for
   // Decode, or any bytes a peer sent. A longer datagram arrives cut to that
   // size.
@@ -85,7 +85,7 @@ class UMBRA_OWNER Socket {
     return interface_;
   }
   // See address_.
-  [[nodiscard]] quantity::Ipv4Address address() const { return address_; }
+  [[nodiscard]] identity::Ipv4Address address() const { return address_; }
   // See descriptor_. Lets poll(2) wait on the socket alongside other
   // descriptors. The socket keeps owning the descriptor.
   [[nodiscard]] int descriptor() const { return descriptor_; }
@@ -112,7 +112,7 @@ class UMBRA_OWNER Socket {
   // Takes ownership of `descriptor`, a socket set up on `interface_name` at
   // `address`.
   Socket(int descriptor, std::string interface_name,
-         quantity::Ipv4Address address);
+         identity::Ipv4Address address);
 
   // The socket's file descriptor, or -1 once moved from or closed.
   int descriptor_;
@@ -120,7 +120,7 @@ class UMBRA_OWNER Socket {
   std::string interface_;
   // The interface's IPv4 address, the first the system lists for it. An A
   // record gives this address for this link.
-  quantity::Ipv4Address address_;
+  identity::Ipv4Address address_;
 };
 
 // Opens one socket per interface that is up, has multicast and an IPv4
@@ -135,7 +135,7 @@ class UMBRA_OWNER Socket {
 // included. A coordinator node found at such an address runs on this machine.
 // Fails with kUnavailable when the system cannot list the interfaces.
 [[nodiscard]] std::expected<bool, core::Error> IsOwnAddress(
-    quantity::Ipv4Address address);
+    identity::Ipv4Address address);
 
 // Waits until a datagram arrives on any of `sockets`, `timeout` passes, or
 // a signal interrupts the wait. Each socket's Receive then returns what it

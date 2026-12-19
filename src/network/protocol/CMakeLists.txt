@@ -8,6 +8,7 @@ umbra_add_module(
   protocol.cc
   DEPENDS
   base::core
+  base::identity
   base::machine
   base::math
   base::quantity

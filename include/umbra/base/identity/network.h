@@ -13,7 +13,7 @@
 // - Ipv4Address is the one IPv4 address of umbra. A dependency's own
 //   address, such as a socket's sockaddr_in, is converted at its call.
 // - Port is an identity: it only compares. So it is an enum class
-//   (include/umbra/base/quantity/index.h). Port{7300} makes one from a raw
+//   (include/umbra/base/identity/identity.h). Port{7300} makes one from a raw
 //   number at a boundary, and std::to_underlying reads the number back.
 // - HostName is the name of a machine. The explicit constructor makes one
 //   from text at a boundary, and Text() reads the text back.
@@ -41,7 +41,7 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::base::quantity {
+namespace umbra::base::identity {
 
 // An IPv4 address. A default address is 0.0.0.0, which names no machine.
 struct Ipv4Address {
@@ -91,11 +91,11 @@ class HostName {
   std::string text_;
 };
 
-}  // namespace umbra::base::quantity
+}  // namespace umbra::base::identity
 
 // Writes an address in dotted decimal: "192.168.1.7".
 template <>
-struct std::formatter<umbra::base::quantity::Ipv4Address, char> {
+struct std::formatter<umbra::base::identity::Ipv4Address, char> {
   // Takes no option.
   static constexpr std::format_parse_context::iterator parse(
       std::format_parse_context& context) {
@@ -104,7 +104,7 @@ struct std::formatter<umbra::base::quantity::Ipv4Address, char> {
 
   // Writes `address` into the context's output.
   template <typename Context>
-  Context::iterator format(umbra::base::quantity::Ipv4Address address,
+  Context::iterator format(umbra::base::identity::Ipv4Address address,
                            Context& context) const {
     const auto [first, second, third, fourth] = address.octets;
     return std::format_to(context.out(), "{}.{}.{}.{}", first, second, third,
@@ -114,11 +114,11 @@ struct std::formatter<umbra::base::quantity::Ipv4Address, char> {
 
 // Writes a port as its number, with the options of an integer.
 template <>
-struct std::formatter<umbra::base::quantity::Port, char>
+struct std::formatter<umbra::base::identity::Port, char>
     : std::formatter<std::uint16_t, char> {
   // Writes `port` into the context's output.
   template <typename Context>
-  Context::iterator format(umbra::base::quantity::Port port,
+  Context::iterator format(umbra::base::identity::Port port,
                            Context& context) const {
     return std::formatter<std::uint16_t, char>::format(std::to_underlying(port),
                                                        context);
@@ -127,11 +127,11 @@ struct std::formatter<umbra::base::quantity::Port, char>
 
 // Writes a host's name as its text, with the options of a string.
 template <>
-struct std::formatter<umbra::base::quantity::HostName, char>
+struct std::formatter<umbra::base::identity::HostName, char>
     : std::formatter<std::string_view, char> {
   // Writes `host` into the context's output.
   template <typename Context>
-  Context::iterator format(const umbra::base::quantity::HostName& host,
+  Context::iterator format(const umbra::base::identity::HostName& host,
                            Context& context) const {
     return std::formatter<std::string_view, char>::format(host.Text(), context);
   }

@@ -12,7 +12,7 @@ use the module: the render node's `service`, and the coordinator node of
 
 - `transport`, of `network`;
 - `film`, `product`, `metric` and `provenance`, of `contract`;
-- `core`, `quantity`, `machine` and `math`, of `base`.
+- `core`, `quantity`, `identity`, `machine` and `math`, of `base`.
 
 A render node joins with the stage identity of `provenance`. The module
 holds no Hydra, and includes nothing of `render` or `device`.

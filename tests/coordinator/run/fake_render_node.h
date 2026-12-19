@@ -39,8 +39,8 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/live_devices.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -241,7 +241,7 @@ class FakeRenderNode {
       ADD_FAILURE() << identity_.error().message();
       return std::nullopt;
     }
-    network::protocol::NodeJoin join{.host = base::quantity::HostName(host_),
+    network::protocol::NodeJoin join{.host = base::identity::HostName(host_),
                                      .devices = {},
                                      .identity = *identity_,
                                      .load_time = {}};

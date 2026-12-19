@@ -48,7 +48,7 @@
 
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/discovery/cluster.h"
 
 namespace umbra::network::discovery {
@@ -59,9 +59,9 @@ using std::chrono::milliseconds;
 using std::chrono::seconds;
 using ::umbra::base::bridge::mdns::Instance;
 using ::umbra::base::bridge::mdns::Message;
-using ::umbra::base::quantity::HostName;
-using ::umbra::base::quantity::Ipv4Address;
-using ::umbra::base::quantity::Port;
+using ::umbra::base::identity::HostName;
+using ::umbra::base::identity::Ipv4Address;
+using ::umbra::base::identity::Port;
 
 // The TTL of an announced SRV record (RFC 6762, section 10).
 constexpr seconds kSrvTtl{120};

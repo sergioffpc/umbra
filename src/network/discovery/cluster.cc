@@ -24,7 +24,7 @@
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/transport/transport.h"
 
 namespace umbra::network::discovery {
@@ -86,7 +86,7 @@ std::string Describe(const CoordinatorNode& coordinator_node) {
                      transport::FormatEndpoint(coordinator_node.endpoint));
 }
 
-std::expected<base::quantity::HostName, Error> HostLabel() {
+std::expected<base::identity::HostName, Error> HostLabel() {
   // The buffer has one byte more than gethostname may fill. So the name
   // always ends in a NUL, even when the system cuts it.
   std::array<char, kHostNameBytes + 1> name{};
@@ -104,7 +104,7 @@ std::expected<base::quantity::HostName, Error> HostLabel() {
                     "1 to {} bytes",
                     std::string_view(name.data()), kMaxLabel)));
   }
-  return base::quantity::HostName(std::move(label));
+  return base::identity::HostName(std::move(label));
 }
 
 }  // namespace umbra::network::discovery

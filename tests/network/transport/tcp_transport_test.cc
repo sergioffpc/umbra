@@ -51,7 +51,7 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -63,8 +63,8 @@ namespace {
 
 using base::core::Build;
 using base::core::ThisBuild;
-using base::quantity::Ipv4Address;
-using base::quantity::Port;
+using base::identity::Ipv4Address;
+using base::identity::Port;
 
 using base::core::Error;
 using base::core::ErrorCode;

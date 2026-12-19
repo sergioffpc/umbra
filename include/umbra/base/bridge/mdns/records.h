@@ -6,7 +6,7 @@
 // encodes the query that looks for the instances of a service type. It
 // decodes any mDNS message into umbra's plain types. The caller chooses the
 // service type. An address, a port and a host's name cross the bridge as
-// umbra's types (include/umbra/base/quantity/network.h). The bridge converts
+// umbra's types (include/umbra/base/identity/network.h). The bridge converts
 // them to the library's own inside: a sockaddr_in, a 16-bit integer and
 // text. Nothing here touches the network:
 // include/umbra/base/bridge/mdns/socket.h sends and receives the bytes. This
@@ -109,7 +109,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -140,12 +140,12 @@ struct Instance {
   // The label of the machine that serves the instance: 1 to 63 bytes, no
   // dot. The host name is `<host>.local.`. The SRV record names it, and the
   // A records resolve it.
-  quantity::HostName host;
+  identity::HostName host;
   // The TCP port of the service, which the SRV record gives.
-  quantity::Port port{};
+  identity::Port port{};
   // The IPv4 addresses of the host, one A record each in an announcement.
   // With none, the announcement holds no A record.
-  std::vector<quantity::Ipv4Address> addresses;
+  std::vector<identity::Ipv4Address> addresses;
   // The strings of the TXT record, in order. With none, the TXT record
   // holds one empty string. RFC 6763 (section 6.1) requires that of an
   // instance with nothing to say.
@@ -247,7 +247,7 @@ struct PtrData {
 // choose among several servers of one name, since an instance has one.
 struct SrvData {
   // The TCP port of the service.
-  quantity::Port port{};
+  identity::Port port{};
   // The DNS name of the host that serves the instance, `<host>.local.`,
   // as the message spells it.
   std::string target;
@@ -256,7 +256,7 @@ struct SrvData {
 // The data of an A record.
 struct AData {
   // The address of the record's host name.
-  quantity::Ipv4Address address;
+  identity::Ipv4Address address;
 };
 
 // The data of a TXT record.

@@ -39,7 +39,7 @@
 #include "fuzz.h"
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 
 namespace umbra::fuzz {
 namespace {
@@ -115,9 +115,9 @@ const T* UMBRA_NULLABLE FirstOf(const Message& message, std::string_view name) {
 }
 
 // The addresses of the A records of `message` named `host`, in order.
-std::vector<base::quantity::Ipv4Address> AddressesOf(const Message& message,
+std::vector<base::identity::Ipv4Address> AddressesOf(const Message& message,
                                                      std::string_view host) {
-  std::vector<base::quantity::Ipv4Address> addresses;
+  std::vector<base::identity::Ipv4Address> addresses;
   for (const Record& record : message.records) {
     if (const auto* address = std::get_if<AData>(&record.data);
         address != nullptr && record.name == host) {
@@ -145,7 +145,7 @@ std::optional<Instance> FirstInstance(const Message& message) {
     return Instance{
         .service_type = std::string(kServiceType),
         .name = *std::move(name),
-        .host = base::quantity::HostName(*std::move(host)),
+        .host = base::identity::HostName(*std::move(host)),
         .port = srv->port,
         .addresses = AddressesOf(message, srv->target),
         .txt = txt != nullptr ? txt->entries : std::vector<TxtEntry>{},

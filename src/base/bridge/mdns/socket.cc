@@ -57,7 +57,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/handle_owner.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -66,8 +66,8 @@ namespace {
 
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
-using ::umbra::base::quantity::Ipv4Address;
-using ::umbra::base::quantity::Port;
+using ::umbra::base::identity::Ipv4Address;
+using ::umbra::base::identity::Port;
 
 // The IP TTL of every message sent (RFC 6762, section 11).
 constexpr unsigned char kMulticastTtl = 255;

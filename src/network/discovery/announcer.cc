@@ -40,7 +40,7 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/network/discovery/cluster.h"
 #include "umbra/network/discovery/responder.h"
@@ -56,7 +56,7 @@ using ::umbra::base::core::ErrorCode;
 // The instance that a coordinator node on `host` claims for `service`. It holds
 // no address, since each socket gives its own.
 Instance InstanceOf(const Service& service,
-                    const base::quantity::HostName& host) {
+                    const base::identity::HostName& host) {
   return {
       .service_type = std::string(kServiceType),
       .name = std::string(service.cluster.Text()),
@@ -119,7 +119,7 @@ std::expected<std::unique_ptr<Announcer>, Error> Announcer::Start(
 
 Announcer::Announcer(Key /*key*/, std::vector<Socket> sockets,
                      Responder responder, std::vector<Encoded> messages,
-                     base::quantity::HostName host)
+                     base::identity::HostName host)
     : sockets_(std::move(sockets)),
       responder_(std::move(responder)),
       messages_(std::move(messages)),
@@ -173,7 +173,7 @@ std::expected<std::vector<Rival>, Error> Announcer::Exchange() {
   std::vector<Rival> rivals;
   auto received = internal::ReceiveAll(
       sockets_, [&](const base::bridge::mdns::Message& message,
-                    base::quantity::Ipv4Address source) {
+                    base::identity::Ipv4Address source) {
         if (auto rival = responder_.Receive(message, source, Clock::now())) {
           rivals.push_back(std::move(*rival));
         }

@@ -55,8 +55,8 @@
 #include "umbra/base/core/version.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/cpu_topology.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/pass/product_passes.h"
@@ -213,7 +213,7 @@ base::quantity::Bytes MemoryOf(const devices::Hardware& hardware,
 // The render node that `node` is, on `host`, as it joins. It holds each
 // device's name, kind and memory.
 network::service::RenderNode RenderNodeOf(const NodeDevices& node,
-                                          base::quantity::HostName host) {
+                                          base::identity::HostName host) {
   network::service::RenderNode joined{.host = std::move(host), .devices = {}};
   for (const devices::RenderDevice& chosen : node.chosen) {
     joined.devices.push_back({
@@ -234,7 +234,7 @@ network::service::RenderNode RenderNodeOf(const NodeDevices& node,
 // ended. Fails only when the devices cannot be created.
 std::expected<network::service::RunEnd, Error> ServeOneRun(
     network::transport::Link& link, const NodeDevices& node,
-    const base::quantity::HostName& host, std::stop_token leave) {
+    const base::identity::HostName& host, std::stop_token leave) {
   const auto created = devices::CreateDevices(node.chosen);
   if (!created.has_value()) {
     return std::unexpected(created.error());
@@ -335,7 +335,7 @@ std::optional<network::transport::Link> ConnectToCoordinatorNode(
 // node. Fails only when the devices cannot be created.
 std::expected<void, Error> ServeCoordinatorNode(
     const network::discovery::CoordinatorNode& coordinator_node,
-    const NodeDevices& node, const base::quantity::HostName& host,
+    const NodeDevices& node, const base::identity::HostName& host,
     network::discovery::Finder& finder,
     const std::optional<network::transport::ClusterToken>& token) {
   auto link = ConnectToCoordinatorNode(coordinator_node, finder, token);
@@ -376,7 +376,7 @@ std::expected<void, Error> ServeCoordinatorNode(
 // be created.
 std::expected<void, Error> ServeCoordinatorNodes(
     network::discovery::Finder& finder, const NodeDevices& node,
-    const base::quantity::HostName& host,
+    const base::identity::HostName& host,
     const std::optional<network::transport::ClusterToken>& token) {
   while (!stop_requested.load()) {
     const auto found = finder.Next([] { return stop_requested.load(); });

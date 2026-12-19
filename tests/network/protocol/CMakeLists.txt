@@ -21,6 +21,7 @@ umbra_add_test(
   protocol_test.cc
   DEPENDS
   base::core
+  base::identity
   base::machine
   base::math
   base::quantity

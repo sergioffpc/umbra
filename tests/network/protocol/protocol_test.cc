@@ -33,13 +33,13 @@
 #include "in_memory_transport.h"
 #include "send_film.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/fraction.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -148,7 +148,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   ASSERT_TRUE(
       Send(*pair.render_node,
            NodeJoin{
-               .host = base::quantity::HostName("render-02"),
+               .host = base::identity::HostName("render-02"),
                .devices = {{.name = "cpu0",
                             .kind = contract::metric::DeviceKind::kCpu,
                             .memory_bytes = base::quantity::Bytes(64)},
@@ -166,7 +166,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
 
   const auto join = ReadJoin(Next(*pair.coordinator_node, MessageKind::kJoin));
   ASSERT_TRUE(join.has_value()) << join.error().message();
-  EXPECT_EQ(join->host, base::quantity::HostName("render-02"));
+  EXPECT_EQ(join->host, base::identity::HostName("render-02"));
   ASSERT_EQ(join->devices.size(), 2U);
   EXPECT_EQ(join->devices.at(1).name, "gpu0");
   EXPECT_EQ(join->devices.at(1).kind, contract::metric::DeviceKind::kGpu);

@@ -69,7 +69,7 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/transport/transport.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -136,7 +136,7 @@ struct CoordinatorNode {
   // The label of the machine that serves the coordinator node, from its SRV
   // record, such as "render-01" for `render-01.local.`. Only messages to
   // people use it.
-  base::quantity::HostName host;
+  base::identity::HostName host;
   // Where a render node connects to:
   // - the address is the source of the first announcement that the render
   //   node heard, so the coordinator node's address on the link both share;
@@ -159,7 +159,7 @@ struct CoordinatorNode {
 // render node gives this name to its coordinator node. Fails with kUnavailable
 // when the system cannot read the host name. Fails with kInvalidArgument
 // when the label is not 1 to 63 bytes.
-[[nodiscard]] std::expected<base::quantity::HostName, base::core::Error>
+[[nodiscard]] std::expected<base::identity::HostName, base::core::Error>
 HostLabel();
 
 // Describes `coordinator_node` for messages to people, such as

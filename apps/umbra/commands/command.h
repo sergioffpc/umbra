@@ -26,7 +26,7 @@
 #include "command_line.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/discovery/cluster.h"
 #include "umbra/network/transport/token.h"
 
@@ -102,7 +102,7 @@ struct ClusterOptions {
   std::optional<std::string_view> interface;
   // The TCP port that the coordinator node listens on, from --port, in
   // [1, 65535]. It is none when the system chooses the port.
-  std::optional<base::quantity::Port> port;
+  std::optional<base::identity::Port> port;
   // The cluster token (include/umbra/network/transport/token.h), from
   // --cluster-token-file or UMBRA_CLUSTER_TOKEN. It is none for a cluster
   // open to any machine. The child that `umbra render` forks holds its

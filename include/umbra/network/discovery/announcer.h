@@ -31,7 +31,7 @@
 #include "umbra/base/bridge/mdns/socket.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/discovery/cluster.h"
 #include "umbra/network/discovery/responder.h"
 
@@ -45,7 +45,7 @@ struct Service {
   ClusterName cluster;
   // The TCP port where the coordinator node listens for its render nodes'
   // control connections, from 1 to 65535.
-  base::quantity::Port port{};
+  base::identity::Port port{};
 };
 
 // A coordinator node's claim to its cluster's name. A thread of its own
@@ -94,7 +94,7 @@ class Announcer {
   // `responder` claims the instance on `host`. See Start.
   Announcer(Key key, std::vector<base::bridge::mdns::Socket> sockets,
             Responder responder, std::vector<Encoded> messages,
-            base::quantity::HostName host);
+            base::identity::HostName host);
   Announcer(const Announcer&) = delete;
   Announcer& operator=(const Announcer&) = delete;
   Announcer(Announcer&&) = delete;
@@ -106,7 +106,7 @@ class Announcer {
   ~Announcer();
 
   // The label of the host that the SRV record names, such as "render-01".
-  [[nodiscard]] const base::quantity::HostName& host() const
+  [[nodiscard]] const base::identity::HostName& host() const
       UMBRA_LIFETIMEBOUND {
     return host_;
   }
@@ -141,7 +141,7 @@ class Announcer {
   // Each socket's messages, indexed as sockets_.
   std::vector<Encoded> messages_;
   // See host().
-  base::quantity::HostName host_;
+  base::identity::HostName host_;
   // Announces and answers while the coordinator node renders. It is declared
   // last, so it ends before the members that it uses are destroyed.
   std::jthread thread_;

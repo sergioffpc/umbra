@@ -49,7 +49,7 @@
 
 #include "names.h"
 #include "umbra/base/bridge/mdns/records.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/discovery/cluster.h"
 
 namespace umbra::network::discovery {
@@ -207,7 +207,7 @@ struct Claim {
 // them. Nullopt when `message`, from `source`, holds none. A goodbye's
 // records, at a TTL of 0, claim nothing.
 std::optional<Claim> ClaimOf(const Message& message, std::string_view name,
-                             base::quantity::Ipv4Address source) {
+                             base::identity::Ipv4Address source) {
   std::optional<Claim> claim;
   for (const auto& record : message.records) {
     if (record.ttl == seconds::zero() ||
@@ -218,7 +218,7 @@ std::optional<Claim> ClaimOf(const Message& message, std::string_view name,
       claim = Claim{.records = {}, .rival = {.host = {}, .address = source}};
     }
     if (const auto* const srv = std::get_if<SrvData>(&record.data)) {
-      claim->rival.host = base::quantity::HostName(FirstLabel(srv->target));
+      claim->rival.host = base::identity::HostName(FirstLabel(srv->target));
       claim->records.push_back(SrvRecord(*srv));
     } else if (const auto* const txt = std::get_if<TxtData>(&record.data)) {
       claim->records.push_back(TxtRecord(txt->entries));
@@ -344,7 +344,7 @@ std::optional<Outgoing> Responder::PollAnnouncements(Clock::time_point now) {
 }
 
 std::optional<Rival> Responder::Receive(const Message& message,
-                                        base::quantity::Ipv4Address source,
+                                        base::identity::Ipv4Address source,
                                         Clock::time_point now) {
   if (state_ == ResponderState::kConflict) {
     return std::nullopt;
@@ -357,7 +357,7 @@ std::optional<Rival> Responder::Receive(const Message& message,
 }
 
 std::optional<Rival> Responder::ReceiveResponse(
-    const Message& message, base::quantity::Ipv4Address source,
+    const Message& message, base::identity::Ipv4Address source,
     Clock::time_point now) {
   const std::optional<Claim> claim = ClaimOf(message, instance_name_, source);
   if (!claim.has_value()) {

@@ -31,7 +31,7 @@
 #include "in_memory_transport.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -172,7 +172,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   std::thread serving([&] {
     end = ServeRun(
         link,
-        {.host = base::quantity::HostName("render-01"),
+        {.host = base::identity::HostName("render-01"),
          .devices = {{.name = "cpu0",
                       .kind = contract::metric::DeviceKind::kCpu,
                       .memory_bytes = base::quantity::Bytes()}}},

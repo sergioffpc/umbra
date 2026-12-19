@@ -15,7 +15,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 
 namespace umbra::base::machine {
 namespace {
@@ -35,7 +35,7 @@ Board& TheBoard() {
 }  // namespace
 
 void PostLiveDevices(identity::RenderNodeId render_node,
-                     const quantity::HostName& node,
+                     const identity::HostName& node,
                      std::span<const NamedFigures> devices,
                      std::chrono::steady_clock::time_point heard) {
   Board& board = TheBoard();

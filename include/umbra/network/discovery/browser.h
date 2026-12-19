@@ -88,7 +88,7 @@
 
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/discovery/cluster.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -144,7 +144,7 @@ class Browser {
   // records of other instances, change nothing.
   [[nodiscard]] std::vector<BrowseEvent> Receive(
       const base::bridge::mdns::Message& message,
-      base::quantity::Ipv4Address source, Clock::time_point now);
+      base::identity::Ipv4Address source, Clock::time_point now);
 
   // The coordinator node to connect to at `now`, or nullopt when there is none.
   // That coordinator node has three properties:
@@ -198,12 +198,12 @@ class Browser {
   // then. That coordinator node is ready at once. Returns none otherwise.
   [[nodiscard]] std::optional<BrowseEvent> Fold(
       const base::bridge::mdns::Message& message,
-      base::quantity::Ipv4Address source, Clock::time_point now);
+      base::identity::Ipv4Address source, Clock::time_point now);
   // Whether `message`, from `source`, comes from the coordinator node known. A
   // message with an SRV record must name the known host and port. A message
   // without one must come from the known address.
   [[nodiscard]] bool IsFromKnown(const base::bridge::mdns::Message& message,
-                                 base::quantity::Ipv4Address source) const;
+                                 base::identity::Ipv4Address source) const;
   // Forgets the coordinator node known, the render node's hold on it, and its
   // refusal. Returns that coordinator node, or none when no coordinator node
   // was known. The browser reported every known coordinator node as found when

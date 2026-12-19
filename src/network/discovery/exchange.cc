@@ -15,14 +15,14 @@
 #include "umbra/base/bridge/mdns/socket.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/discovery/cluster.h"
 
 namespace umbra::network::discovery::internal {
 namespace {
 
 // The port of every mDNS responder (RFC 6762, section 6).
-constexpr base::quantity::Port kMdnsPort{5353};
+constexpr base::identity::Port kMdnsPort{5353};
 
 // Hands `datagram` to `sink` as a message, if the datagram is a
 // responder's and decodes. Drops it otherwise.

@@ -78,8 +78,8 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/byte_rate.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -133,10 +133,10 @@ class TcpListener final : public Listener {
 
   // The port that the listener listens on, which render nodes connect to.
   // It is the port that the system chose when Open was given kAnyPort.
-  [[nodiscard]] base::quantity::Port port() const { return port_; }
+  [[nodiscard]] base::identity::Port port() const { return port_; }
 
   // Takes over the listening `sockets`, each bound to `port`. See Open.
-  TcpListener(Key key, std::vector<int> sockets, base::quantity::Port port,
+  TcpListener(Key key, std::vector<int> sockets, base::identity::Port port,
               std::optional<ClusterToken> token, base::core::Build build);
   TcpListener(const TcpListener&) = delete;
   TcpListener& operator=(const TcpListener&) = delete;
@@ -172,7 +172,7 @@ class TcpListener final : public Listener {
   // loopback. The destructor closes them.
   std::vector<int> sockets_;
   // See port().
-  base::quantity::Port port_{};
+  base::identity::Port port_{};
   // The listener's build. Its welcomes carry it, and it checks each hello
   // against it. ThisBuild, except in a test of the refusal of another.
   base::core::Build build_ = base::core::ThisBuild();

@@ -5,7 +5,7 @@ unit, an index, a count, a fraction and the times of a render
 (`docs/adr/0069-quantities-carry-their-unit.md`). It also holds how each is
 written for a person. Two integer arithmetics go with them: the
 apportionment of shares and the wrapping multiply. It holds an exact ratio
-too, and what names a machine on a network.
+too. What only identifies a thing is `identity`'s.
 
 The module depends on `core`. `math`, `prim`, `product` and the render
 backend type their numbers with it, and so do most other modules.
@@ -54,10 +54,6 @@ Public headers (`include/umbra/base/quantity/`):
 - Rates, host-only:
   - `byte_rate.h`: `BytesPerSecond`, a rate of bytes, and `BytesIn`, the
     bytes a rate carries in a `std::chrono` duration.
-- Network, host-only:
-  - `network.h`: `Ipv4Address`, the one IPv4 address of umbra, `Port`, an
-    identity, and `HostName`, the name of a machine. It also holds the
-    `std::formatter` of each.
 - Formatting, host-only:
   - `quantity_format.h`: the `std::formatter` of each typed number. A
     quantity shows its unit. It is scaled by SI or binary prefixes, by the

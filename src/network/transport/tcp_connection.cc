@@ -67,7 +67,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/network/transport/connection.h"
@@ -79,7 +79,7 @@ namespace {
 
 using base::core::Error;
 using base::core::ErrorCode;
-using base::quantity::Port;
+using base::identity::Port;
 
 // The connections a listening socket queues before it accepts them. All
 // the render nodes of a cluster may connect at once.

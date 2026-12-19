@@ -40,8 +40,8 @@
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/fraction.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"
@@ -90,7 +90,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
                        Bytes held = Bytes()) {
   RenderNodeFrame node;
   node.number = base::identity::RenderNodeId{number};
-  node.host = base::quantity::HostName(std::move(host));
+  node.host = base::identity::HostName(std::move(host));
   node.fit = static_cast<std::uint32_t>(did.size());
   network::protocol::RenderNodeFigures figures;
   figures.sync.time = PhaseTime(sync);
@@ -377,7 +377,7 @@ TEST_F(ClusterMapRunTest, ARenderNodeLostMidFrameKeepsThePassesOfItsFilms) {
   EXPECT_EQ(map.passes.Value(), 3U);
   ASSERT_EQ(map.render_nodes.size(), 2U);
   const RenderNodeRow& gone = map.render_nodes.at(0);
-  EXPECT_EQ(gone.host, base::quantity::HostName("render-01"));
+  EXPECT_EQ(gone.host, base::identity::HostName("render-01"));
   EXPECT_EQ(gone.lost, RenderNodeRow::Lost::kYes);
   EXPECT_EQ(gone.passes.Value(), 1U);
   EXPECT_EQ(gone.share, FromHundredths(33));
