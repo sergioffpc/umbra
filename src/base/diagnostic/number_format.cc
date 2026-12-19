@@ -7,7 +7,9 @@
 //
 // 1. A duration is rounded in the unit of each form, finest first. It takes
 //    the first form whose rounded value stays below the next unit. 999.6 ms
-//    rounds to 1000 ms, so it is shown as "1.00 s", never "1000 ms".
+//    rounds to 1000 ms, so it is shown as "1.00 s", never "1000 ms". From
+//    a minute on, quantity::FormatMinutesAndHours writes it
+//    (include/umbra/base/quantity/quantity_format.h).
 // 2. A rate is divided by 1000, and a size by 1024, while it would round
 //    to four digits before the decimal point. The shown value thus never
 //    reads "1000.0 k" where "1.0 M" is meant.
@@ -27,6 +29,8 @@
 #include <format>
 #include <string>
 #include <string_view>
+
+#include "umbra/base/quantity/quantity_format.h"
 
 namespace umbra::base::diagnostic {
 namespace {
@@ -95,9 +99,6 @@ std::string FormatDuration(std::chrono::duration<double> time) {
   constexpr std::int64_t kMillisecondsPerSecond = 1000;
   constexpr std::int64_t kHundredthsPerMinute = 6000;
   constexpr std::int64_t kHundredthsPerSecond = 100;
-  constexpr std::int64_t kSecondsPerMinute = 60;
-  constexpr std::int64_t kSecondsPerHour = 3600;
-  constexpr std::int64_t kMinutesPerHour = 60;
   const double seconds = std::max(time.count(), 0.0);
   const std::int64_t milliseconds =
       std::llround(seconds * static_cast<double>(kMillisecondsPerSecond));
@@ -110,15 +111,8 @@ std::string FormatDuration(std::chrono::duration<double> time) {
     return std::format("{}.{:02} s", hundredths / kHundredthsPerSecond,
                        hundredths % kHundredthsPerSecond);
   }
-  const std::int64_t whole = std::llround(seconds);
-  if (whole < kSecondsPerHour) {
-    return std::format("{} min {} s", whole / kSecondsPerMinute,
-                       whole % kSecondsPerMinute);
-  }
-  const std::int64_t minutes =
-      std::llround(seconds / static_cast<double>(kSecondsPerMinute));
-  return std::format("{} h {} min", minutes / kMinutesPerHour,
-                     minutes % kMinutesPerHour);
+  return quantity::FormatMinutesAndHours(
+      std::chrono::duration<double>(seconds));
 }
 
 std::string FormatRate(double per_second, std::string_view unit) {

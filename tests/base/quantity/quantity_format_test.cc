@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdint>
 #include <format>
 #include <numbers>
@@ -83,6 +84,18 @@ TEST(QuantityFormatTest, ScalesDurationsByTheDivisionsOfTime) {
   EXPECT_EQ(std::format("{}", Seconds(2.5e-8)), "25 ns");
   EXPECT_EQ(std::format("{}", Seconds(2.346)), "2.35 s");
   EXPECT_EQ(std::format("{}", Seconds(7500.0)), "2 h 5 min");
+}
+
+// A duration of a minute or more is whole minutes and seconds, "1 min 12 s",
+// and from an hour whole hours and minutes, "2 h 5 min". 3599.6 s rounds
+// to a whole hour. A negative duration keeps its sign.
+TEST(QuantityFormatTest, WritesMinutesAndHours) {
+  using std::chrono::duration;
+  EXPECT_EQ(FormatMinutesAndHours(duration<double>(72.4)), "1 min 12 s");
+  EXPECT_EQ(FormatMinutesAndHours(std::chrono::minutes(1)), "1 min 0 s");
+  EXPECT_EQ(FormatMinutesAndHours(duration<double>(3599.6)), "1 h 0 min");
+  EXPECT_EQ(FormatMinutesAndHours(duration<double>(7500.0)), "2 h 5 min");
+  EXPECT_EQ(FormatMinutesAndHours(duration<double>(-90.0)), "-1 min 30 s");
 }
 
 // A fixed unit takes no prefix: 6500 K stays "6500 K", not "6.5 kK".

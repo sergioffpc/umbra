@@ -7,8 +7,8 @@ the sinks, and decides how the user sees each report
 (`docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md`). The
 module also formats the numbers and the plurals that the reports show.
 
-The module depends on `core`. Every module that logs or times a phase
-depends on it.
+The module depends on `core` and `quantity`. Every module that logs or
+times a phase depends on it.
 
 Public headers (`include/umbra/base/diagnostic/`):
 
@@ -32,7 +32,8 @@ Public headers (`include/umbra/base/diagnostic/`):
     the same sink.
 - Formatting, host-only:
   - `number_format.h`: the durations, rates, sizes and counts umbra shows
-    on stderr. The output is the same in every locale.
+    on stderr. The output is the same in every locale. From a minute on,
+    `quantity` writes a duration.
   - `plural.h`: the words of a count in the logged messages: "1 mesh",
     "3 meshes".
 

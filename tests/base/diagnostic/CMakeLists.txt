@@ -17,9 +17,11 @@ umbra_add_test(
   umbra_base_diagnostic_tests
   SOURCES
   log_test.cc
+  number_format_test.cc
   progress_test.cc
   DEPENDS
   base::core
-  base::diagnostic)
+  base::diagnostic
+  base::quantity)
 target_link_libraries(umbra_base_diagnostic_tests PRIVATE
                       umbra_base_diagnostic_test_support)
