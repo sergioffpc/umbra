@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // Conversions between Embree's types and umbra's. They cover matrices, the
-// range of t a ray is traced over, and the bounds and rays of a user
-// geometry's callbacks. They also cover the hits those callbacks report.
+// range of t a ray is traced over, and the bounds and ray packets of a user
+// geometry's callbacks.
 //
 // The ray parameter t says where along a ray something lies. Embree holds it
 // as a float, in tnear and tfar. Both count lengths of the ray's direction,
@@ -13,15 +13,15 @@
 //
 // A user geometry is how the CPU device's shaped lights enter Embree's BVHs.
 // Embree asks the user geometry for its primitive's bounds. Embree then calls
-// it with packets of rays, in light space, the light's own frame. The user
-// geometry intersects them with the analytic shapes of
-// include/umbra/light/light_shapes.h. See src/device/cpu/trace.h for how a
-// ray is traced. Every function here converts a layout, and none computes.
+// it with packets of rays, in light space, the light's own frame. The CPU
+// device intersects them with the lights' analytic shapes. It converts the
+// shapes' rays and hits itself, in src/device/cpu/bvh.cc. See
+// src/device/cpu/trace.h for how a ray is traced. Every function here
+// converts a layout, and none computes.
 
 #pragma once
 
 #include <embree4/rtcore_common.h>
-#include <embree4/rtcore_geometry.h>
 #include <embree4/rtcore_ray.h>
 
 #include <array>
@@ -29,7 +29,6 @@
 #include <span>
 
 #include "umbra/core/safety.h"
-#include "umbra/light/light_shapes.h"
 #include "umbra/math/box.h"
 #include "umbra/math/ray.h"
 #include "umbra/math/spaces.h"
@@ -104,29 +103,6 @@ inline void SetOccluded(RTCRayN* rays, unsigned int count, unsigned int lane)
 // valid.
 [[nodiscard]] std::span<const int> Lanes(const int* valid UMBRA_LIFETIMEBOUND,
                                          unsigned int count)
-    [[clang::nonblocking]];
-
-// The ray Embree passes a user geometry's callbacks, in the geometry's own
-// space. Embree has carried the ray through the instance's inverse
-// transform. Its direction may thus not be of unit length. Its
-// [tnear, tfar] is the range of t still open, and tfar is the nearest hit so
-// far.
-[[nodiscard]] inline light::ShapeRay ShapeRayOf(const RTCRay& ray)
-    [[clang::nonblocking]] {
-  return {
-      .origin = {ray.org_x, ray.org_y, ray.org_z},
-      .direction = {ray.dir_x, ray.dir_y, ray.dir_z},
-      .t_min = math::RayParameter<float>(ray.tnear),
-      .t_max = math::RayParameter<float>(ray.tfar),
-  };
-}
-
-// The hit `shape_hit` on the user primitive that `args` intersects, for
-// Embree to record. It holds the shape's normal, in light space, as the
-// geometric normal. It holds the primitive, geometry and instance ids of
-// `args`. The hit's t goes to the ray's tfar, which SetHitParameter sets.
-[[nodiscard]] RTCHit HitOf(const light::ShapeHit& shape_hit,
-                           const RTCIntersectFunctionNArguments& args)
     [[clang::nonblocking]];
 
 }  // namespace umbra::ext::embree

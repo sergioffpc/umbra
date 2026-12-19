@@ -29,7 +29,6 @@ umbra_add_ext_module(
   embree.cc
   DEPENDS
   core
-  device
-  light
+  math
   LINK
   embree)

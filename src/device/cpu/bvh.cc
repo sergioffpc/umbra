@@ -31,7 +31,9 @@
 //    again. Embree recomputes the boxes of the tree it has.
 // 3. A light: a scene with one user geometry of one primitive. Its bounds,
 //    intersect and occluded functions call the single-source light shapes.
-//    They act on the shape that the geometry's user data points to.
+//    They act on the shape that the geometry's user data points to. They
+//    convert Embree's ray into the shape's, and the shape's hit into
+//    Embree's.
 // 4. The TLAS: a scene with one instance geometry per placement.
 //    a. Each instance has one transform per motion sample.
 //    b. Each is attached under the id of its placement's index.
@@ -69,9 +71,11 @@
 #include "umbra/ext/embree/owners.h"
 #include "umbra/light/light_shapes.h"
 #include "umbra/math/box.h"
+#include "umbra/math/ray.h"
 #include "umbra/math/reach.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -82,11 +86,9 @@ using ::umbra::ext::embree::CheckBuild;
 using ::umbra::ext::embree::EmbreeBounds;
 using ::umbra::ext::embree::EmbreeMatrix;
 using ::umbra::ext::embree::Geometry;
-using ::umbra::ext::embree::HitOf;
 using ::umbra::ext::embree::Lanes;
 using ::umbra::ext::embree::SetHitParameter;
 using ::umbra::ext::embree::SetOccluded;
-using ::umbra::ext::embree::ShapeRayOf;
 
 // Gives the points of each motion sample of `prototype` to `geometry`. The
 // geometry reads them in place: slot i is time step i. Float3's 16-byte
@@ -133,6 +135,41 @@ void AttachTriangles(RTCDevice device, RTCScene scene,
 const light::LightShape& ShapeOf(void* UMBRA_NULLABLE user)
     [[clang::nonblocking]] {
   return *static_cast<const light::LightShape*>(user);
+}
+
+// The ray Embree passes a user geometry's callbacks, in the geometry's own
+// space. Embree has carried the ray through the instance's inverse
+// transform. Its direction may thus not be of unit length. Its
+// [tnear, tfar] is the range of t still open, and tfar is the nearest hit so
+// far.
+[[nodiscard]] light::ShapeRay ShapeRayOf(const RTCRay& ray)
+    [[clang::nonblocking]] {
+  return {
+      .origin = {ray.org_x, ray.org_y, ray.org_z},
+      .direction = {ray.dir_x, ray.dir_y, ray.dir_z},
+      .t_min = math::RayParameter<float>(ray.tnear),
+      .t_max = math::RayParameter<float>(ray.tfar),
+  };
+}
+
+// The hit `shape_hit` on the user primitive that `args` intersects, for
+// Embree to record. It holds the shape's normal, in light space, as the
+// geometric normal. It holds the primitive, geometry and instance ids of
+// `args`. The hit's t goes to the ray's tfar, which SetHitParameter sets.
+[[nodiscard]] RTCHit HitOf(const light::ShapeHit& shape_hit,
+                           const RTCIntersectFunctionNArguments& args)
+    [[clang::nonblocking]] {
+  RTCHit hit{};
+  const math::Vectorf<math::Light> normal = shape_hit.normal.AsVector();
+  hit.Ng_x = normal.x();
+  hit.Ng_y = normal.y();
+  hit.Ng_z = normal.z();
+  hit.primID = args.primID;
+  hit.geomID = args.geomID;
+  // The instance the ray is in, from Embree's instancing stack. The stack is
+  // one level deep in the CPU device's two-level BVH.
+  hit.instID[0] = args.context->instID[0];
+  return hit;
 }
 
 // Embree's bounds function of a light geometry. It gives the box of the one

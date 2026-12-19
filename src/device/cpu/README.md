@@ -39,7 +39,9 @@ Sources (`src/device/cpu/`):
   Each such group lives in a monotonic arena of its own.
 - `bvh.h`: the device's BVHs. Each prototype has one, and so does each light
   with a shape. The TLAS instances them. Each placement says which light it
-  is. It also says how far a point on it may round off its surface.
+  is. It also says how far a point on it may round off its surface. `bvh.cc`
+  converts Embree's ray into a light shape's (`ShapeRayOf`), and the shape's
+  hit into Embree's (`HitOf`).
 - `trace.h`: the rays, on the hot path. It finds what a ray meets first,
   whether anything blocks a shadow ray, and the base color of a hit.
 - `paths.h`: the paths a thread has under way, and the rays they wait for.

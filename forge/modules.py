@@ -117,6 +117,9 @@ APART: dict[str, tuple[str, ...]] = {
     },
     "umbra_device_cpu": BELOW_DELEGATE,
     "umbra_device_gpu": BELOW_DELEGATE,
+    # The Embree bridge stands on core and math alone. The CPU device
+    # converts the light shapes' rays and hits itself.
+    "umbra_ext_embree": ("umbra_device*",) + RENDERING,
 }
 
 

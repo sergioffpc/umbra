@@ -197,11 +197,11 @@ own, and other operating systems or GPU vendors.
        │                 │  │ node, Embree, │   │ libumbra-gpu.so    │ │
        │                 │  │ oneTBB        │   │ CUDA, OptiX        │ │
        │                 │  └───────────────┘   └────────────────────┘ │
-       │                 └──────────┬───────────────────────▲──────────┘
-       │                            │ device/cpu and the    │ ext::embree, for
-       │                            │ GPU module: their     │ the light shapes
-       ▼                            ▼ bridges               │ it converts
-┌───────────────────────────────────────────────────────────┴──────────┐
+       │                 └──────────┬──────────────────────────────────┘
+       │                            │ device/cpu and the
+       │                            │ GPU module: their
+       ▼                            ▼ bridges
+┌──────────────────────────────────────────────────────────────────────┐
 │ ext   one bridge per library: usd, embree, cuda, optix, oidn, oiio,  │
 │       ocio, osl, opensubdiv, openvdb, json, mdns, ffmpeg, sodium     │
 └──────────────────────────────────────────────────────────────────────┘
@@ -267,10 +267,9 @@ depends on, and review checks it. `forge lint --only modules`
   `render`, the coordinator and `math` reach none of them. They reach no
   bridge and no backend
   ([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)).
-- The bridges depend on `core`. `ext::embree` also depends on `device` and
-  `light`, for the light shapes it converts into Embree's user geometry.
-  `device` itself depends on no bridge. So `device/cpu`, which depends on
-  both, closes no cycle.
+- The bridges depend on `core`. `ext::embree` also depends on `math`, whose
+  typed values it converts. It reaches no rendering module and no device.
+  `device` depends on no bridge, and `device/cpu` depends on both.
 - `math` is header-only, an interface library that compiles nothing of its
   own. It depends on Imath and `core` alone, and reaches no bridge and no
   other module. Every module may depend on it
