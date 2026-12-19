@@ -184,20 +184,21 @@ summary. The command exits 0 whatever the verdicts, and 1 only when a run
 cannot be read. `forge clean` keeps the results. `forge clean --all`
 removes them with the build trees.
 
-CI's `bench` job runs in the `whole` and `release` profiles (see
+CI's `bench` job runs in the `nightly` and `release` profiles (see
 [Continuous integration](../docs/maintaining.md#continuous-integration)).
-Those are every push to `develop`, a release or hotfix pull request into
-`main`, and the dispatched runs of both profiles. It runs on no pull
-request into `develop`. The job runs these steps:
+Those are the nightly run on `develop`, a release or hotfix pull request
+into `main`, and the dispatched runs of both profiles. It runs on no pull
+request into `develop` and on no push. So the history of `develop` holds
+at most one point a day. The job runs these steps:
 
 1. It runs the smoke suite, which catches a case that crashes.
 2. It runs the quick suite.
 3. It keeps `build/bench/results/` as the `bench-results` artifact of the
    run for 90 days. That artifact is the history.
 4. `forge bench --baseline` downloads the results of the last successful
-   `develop` runs, newest first. It stops at one that ran on the same
-   machine and suite, since GitHub's runners are not all one. Else it takes
-   the newest.
+   nightly runs on `develop`, newest first. It stops at one that ran on the
+   same machine and suite, since GitHub's runners are not all one. Else it
+   takes the newest.
 5. `forge bench --compare` writes the table against that baseline to the
    job's summary.
 

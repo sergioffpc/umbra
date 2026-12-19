@@ -1422,7 +1422,7 @@ and the same step, plain:
     out. The GPU module, which needs a GPU, is reported apart
     (`gpu-summary.txt`).
   - `python3 -m forge coverage --summary` prints the coverage per module.
-  - CI's `coverage` job runs both on every push to `develop`, for
+  - CI's `coverage` job runs both in the nightly run on `develop`, for
     information only.
 - A tested source file gets one test file under `tests/<group>/<module>/`,
   mirroring the module tree. A module's tests build into one executable,
@@ -1534,7 +1534,7 @@ and the same step, plain:
   `apps/penumbra/tests/`. `python3 -m forge check --penumbra` runs them
   against penumbra's pinned dependencies, installed in
   `build/penumbra/site-packages`. CI's `penumbra` job runs them on every
-  pull request that changes penumbra.
+  pull request that changes penumbra, and in the nightly run.
 - Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
   no tests: use validates it. The validators of `checks/` are infrastructure
   too.
@@ -1645,11 +1645,12 @@ limit it.
     next runs start from;
   - half an hour under UBSan, after that hour and from its corpus;
   - a weekly pruning of that corpus;
-  - ten minutes under ASan and ten under UBSan, on a release or hotfix pull
-    request into `main`, whatever it changes.
+  - ten minutes under ASan and ten under UBSan, in the nightly run on
+    `develop` and on a release or hotfix pull request into `main`, whatever
+    changed.
 
-  A crash that only UBSan finds fails the daily run, or the release pull
-  request. It fails no pull request into `develop`.
+  A crash that only UBSan finds fails the daily run, the nightly run or the
+  release pull request. It fails no pull request into `develop`.
 
   It builds them in its own image, `.clusterfuzzlite/Dockerfile`, on
   OSS-Fuzz's builder rather than umbra's toolchain image. It runs them in
@@ -1709,8 +1710,9 @@ Umbra follows git flow:
   before it merges. That of `develop` does not, so that a merge does not
   send every other open pull request through a rebase and its CI again.
   The squash merge keeps `develop` linear. The CI of the push to `develop`
-  checks what the merges made. When it fails, fix or revert the merge that
-  broke it at once.
+  checks what the merges made, in the debug build on both architectures.
+  The nightly run checks the rest. When either fails, fix or revert the
+  merge that broke it at once.
 - Features and bugfixes are **squash-merged** into `develop`.
   - The ruleset of `main` allows only merge commits.
   - The ruleset of `develop` allows both squash and merge commits, since a
@@ -1911,7 +1913,9 @@ rule. A developer may widen the list in their own
 3. Keep commits small, themed and signed. Major new functionality comes
    with its tests; see [Testing policy](#testing-policy).
 4. Run `python3 -m forge check --all` inside the devcontainer: lint, the
-   description check, every test preset and penumbra's tests.
+   description check, every test preset and penumbra's tests. CI runs no
+   sanitizer on a pull request into `develop`, so this run is the one that
+   does before the merge.
 5. Open the pull request against `develop` and fill in the template. Its title
    is a Conventional Commit.
 
@@ -1966,12 +1970,25 @@ title-and-description, image, third-party and `gate`. conventions checks
 the branch name, the commits and the image pin. `gate` passes only when the
 jobs the pull request needs passed or were skipped (see
 [Continuous integration](docs/maintaining.md#continuous-integration)).
-These jobs are lint, which checks the formatting and the target graph too,
-penumbra's tests, and the build and sanitizer jobs. A release or hotfix pull
-request into `main` needs every job of CI: `gate` then also waits for
-coverage, bench, release, release-image, repeatable, fuzz and
-vulnerabilities. Its ruleset requires release and release-image on both
-architectures by name too.
+CI runs these checks, by event:
+
+- **A pull request into `develop`** needs lint, which checks the formatting
+  and the target graph too, penumbra's tests, and the debug build with
+  every test. They run on amd64, on what the pull request changes. No
+  sanitizer runs.
+- **A push to `develop` or `main`** runs the debug build with every test,
+  on amd64 and arm64.
+- **The nightly run on `develop`** runs every check. On both
+  architectures, it runs every test in the debug build, in the release
+  build and under ASan, TSan and RTSan. It lints every file on both too,
+  and builds the release image. It also runs penumbra's tests, coverage,
+  bench, repeatable, fuzz and vulnerabilities. A night that fails opens an
+  issue labelled `nightly`. The issue names the failed jobs and the commits
+  since the last night that passed.
+- **A release or hotfix pull request into `main`** needs every job of CI:
+  `gate` then waits for the checks of the nightly run and for release. Its
+  ruleset requires release and release-image on both architectures by name
+  too.
 
 ## Releases
 
