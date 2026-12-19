@@ -140,6 +140,9 @@ It writes and reads OpenEXR files of two kinds:
   back its header and the RGB of a layer.
 - A run's checkpoint, as a multipart file, part by part.
 
+A file's frame rate is a `quantity::Rational`, which the bridge converts to
+OpenEXR's own rational.
+
 The bridge writes every file to a temporary file, and renames it over the
 target. It also digests bytes and files with OpenImageIO's SHA-1 (`oiio.h`).
 `umbra::coordinator::image` writes the render products with the bridge.
@@ -160,9 +163,12 @@ and configuration (`ffmpeg.h`). It writes a movie (`movie.h`) in three steps:
 
 1. It opens an MP4 file with one AV1 stream. The caller gives the size, the
    sample aspect ratio, the frame rate, the color description and the HDR10
-   static metadata.
+   static metadata. Both ratios are a `quantity::Rational`, which the
+   bridge converts to FFmpeg's own.
 2. It encodes each 10-bit Y′CbCr 4:2:0 picture appended to the movie, with
-   libaom at constant quality.
+   libaom at constant quality. The encoder's `Quality` and `Speed` are two
+   types, each asserted within libaom's range, so neither passes for the
+   other.
 3. It finishes the movie into a temporary file, and renames it over the
    movie's file.
 
@@ -192,10 +198,12 @@ and DNS-SD for one service instance. The caller names the service type, and
   announcement and the goodbye of an instance. An instance is given as a
   service type, an instance name, a host, a port, IPv4 addresses and TXT
   key/value pairs. It decodes any mDNS message into questions and PTR, SRV,
-  A and TXT records.
+  A and TXT records. The host, the port and the addresses are `quantity`'s
+  types (`include/umbra/base/quantity/network.h`).
 - `socket.h` works on the network. It opens one socket per interface with
   multicast, or on one named interface. The sockets share port 5353 with
-  `SO_REUSEPORT`. It sends, receives and waits on them.
+  `SO_REUSEPORT`. It sends, receives and waits on them. It converts the
+  system's socket addresses to umbra's address and port.
 
 mjansson/mdns is a C header, so the bridge is compiled into umbra and links no
 library. `umbra::network::discovery` (`src/network/discovery/`) finds a
