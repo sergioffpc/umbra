@@ -41,7 +41,14 @@
 // umbra throws no exception.
 //
 // A fraction (include/umbra/base/quantity/fraction.h) is written as a
-// percentage with three significant digits ("12.5 %"). An index and a count
+// percentage with three significant digits, and no space before its sign:
+// "12.5%". Its format may fix the decimals and the width:
+//
+//   {:.0}    "15%"     no decimal: the percentage is rounded to a whole
+//   {:.1}    "2.0%"    one decimal, kept when it is a zero
+//   {:4.0}   "  5%"    at least four columns, aligned to the right
+//
+// A half rounds away from zero. An index and a count
 // (include/umbra/base/quantity/index.h) are written as their numbers, with the
 // format options of an integer.
 //
@@ -54,7 +61,9 @@
 #include <algorithm>
 #include <array>
 #include <concepts>
+#include <cstddef>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -133,7 +142,8 @@ template <std::size_t N>
     case UnitScaling::kSi:
       return PrefixedFactor(unit, symbol, kSiPrefixes, kSiUnprefixed, 1000.0);
     case UnitScaling::kBinary:
-      return PrefixedFactor(unit, symbol, kBinaryPrefixes, 0, 1024.0);
+      return PrefixedFactor(unit, symbol, kBinaryPrefixes, 0,
+                            static_cast<double>(kKiB.Value()));
     case UnitScaling::kTime: {
       const auto* const found =
           std::ranges::find(kTimeUnits, unit, &TimeUnit::symbol);
@@ -154,9 +164,55 @@ template <std::size_t N>
 [[nodiscard]] std::string FormatIn(double value, double factor,
                                    std::string_view unit);
 
-// `share` as a percentage: "12.5 %".
-// NOLINTNEXTLINE(umbra-unit-return): the text a fraction is written as.
-[[nodiscard]] std::string FormatPercentage(float share);
+// How a format writes a percentage.
+struct PercentageFormat {
+  // The decimals the format fixes. Without them, the percentage has three
+  // significant digits.
+  std::optional<int> decimals;
+  // The least columns the text takes. A shorter text is aligned to the
+  // right.
+  std::size_t width = 0;
+};
+
+// The number that the digits of `text` write, or none when `text` holds
+// anything else. No digit writes 0.
+[[nodiscard]] constexpr std::optional<std::size_t> ParseDigits(
+    std::string_view text) {
+  constexpr std::size_t kBase = 10;
+  std::size_t number = 0;
+  for (const char digit : text) {
+    if (digit < '0' || digit > '9') {
+      return std::nullopt;
+    }
+    number = (number * kBase) + static_cast<std::size_t>(digit - '0');
+  }
+  return number;
+}
+
+// The format that `text` asks for: "[width][.decimals]". None when `text`
+// is no such format.
+[[nodiscard]] constexpr std::optional<PercentageFormat> ParsePercentageFormat(
+    std::string_view text) {
+  const std::size_t dot = text.find('.');
+  const std::optional<std::size_t> width = ParseDigits(text.substr(0, dot));
+  if (!width.has_value()) {
+    return std::nullopt;
+  }
+  PercentageFormat format{.decimals = std::nullopt, .width = *width};
+  if (dot != std::string_view::npos) {
+    const std::string_view digits = text.substr(dot + 1);
+    const std::optional<std::size_t> decimals = ParseDigits(digits);
+    if (digits.empty() || !decimals.has_value()) {
+      return std::nullopt;
+    }
+    format.decimals = static_cast<int>(*decimals);
+  }
+  return format;
+}
+
+// `fraction` as a percentage, as `format` says: "12.5%".
+[[nodiscard]] std::string FormatPercentage(Fraction fraction,
+                                           PercentageFormat format);
 
 }  // namespace umbra::base::quantity::quantity_format_internal
 
@@ -212,13 +268,20 @@ struct std::formatter<umbra::base::quantity::Radians<Rep>, char>
   }
 };
 
-// Writes a fraction as a percentage.
+// Writes a fraction as a percentage. The format is "[width][.decimals]".
 template <>
 struct std::formatter<umbra::base::quantity::Fraction, char> {
-  // Takes no option.
-  static constexpr std::format_parse_context::iterator parse(
+  // Reads the width and the decimals the format fixes, if any.
+  constexpr std::format_parse_context::iterator parse(
       std::format_parse_context& context) {
-    return context.begin();
+    namespace internal = umbra::base::quantity::quantity_format_internal;
+    const auto* const end = std::ranges::find(context, '}');
+    const std::optional<internal::PercentageFormat> format =
+        internal::ParsePercentageFormat(std::string_view(context.begin(), end));
+    UMBRA_ASSERT(format.has_value(),
+                 "a fraction's format is a width, then a dot and decimals");
+    format_ = *format;
+    return end;
   }
 
   // Writes `fraction` into the context's output.
@@ -227,9 +290,13 @@ struct std::formatter<umbra::base::quantity::Fraction, char> {
                            Context& context) const {
     const std::string text =
         umbra::base::quantity::quantity_format_internal::FormatPercentage(
-            fraction.Value());
+            fraction, format_);
     return std::ranges::copy(text, context.out()).out;
   }
+
+ private:
+  // The decimals and the width the format fixes.
+  umbra::base::quantity::quantity_format_internal::PercentageFormat format_;
 };
 
 // Writes an index as its number, with the options of an integer.

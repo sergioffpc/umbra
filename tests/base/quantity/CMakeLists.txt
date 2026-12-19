@@ -8,6 +8,7 @@ umbra_add_test(
   FUZZTEST
   SOURCES
   apportion_test.cc
+  byte_rate_test.cc
   fraction_test.cc
   index_test.cc
   quantity_format_test.cc

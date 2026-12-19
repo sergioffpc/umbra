@@ -15,19 +15,29 @@ Public headers (`include/umbra/base/quantity/`):
   and the GPU.
   - `quantity.h`: `Quantity<Unit, Rep>`, a number typed by its unit, and
     what a unit is. It defines:
-    - `Bytes`, with `kKiB`, `kMiB` and `kGiB`;
+    - `Bytes`, with `kKiB`, `kMiB` and `kGiB`, and `BytesOf`, the size of
+      a count of elements;
     - `Meters`;
     - `Radians` and `Degrees`, with `ToRadians` and `ToDegrees` between
       them.
   - `index.h`: `Index<Tag>`, a position in a sequence, and `Count<Tag>`,
     how many of a thing there are. The tag says what they number.
   - `fraction.h`: `Fraction`, a share of a whole. An assertion keeps it
-    within [0, 1].
+    within [0, 1]. `ShareOf` makes the share a part is of its whole.
+    `FromHundredths` makes the share of a whole percentage, and
+    `RoundToHundredths` rounds a share to one. `kHundredths` is the one
+    conversion between a share and a percentage, and `HundredthsOf` the
+    one place it turns a share into its percentage's number.
+- Rates, host-only:
+  - `byte_rate.h`: `BytesPerSecond`, a rate of bytes, and `BytesIn`, the
+    bytes a rate carries in a `std::chrono` duration.
 - Formatting, host-only:
   - `quantity_format.h`: the `std::formatter` of each typed number. A
     quantity shows its unit. It is scaled by SI or binary prefixes, by the
-    divisions of time, or to the unit its format names. A fraction shows
-    as a percentage. An index and a count show as numbers.
+    divisions of time, or to the unit its format names. It is the one way a
+    size in bytes is written: "512 MiB". A fraction shows as a percentage,
+    "12.5%", and its format fixes its decimals and its width. An index and
+    a count show as numbers.
 - Arithmetic:
   - `apportion.h`: shares of a whole, rounded to whole numbers that add up
     to the whole. It uses Hamilton's method. The devices' percentages of a
