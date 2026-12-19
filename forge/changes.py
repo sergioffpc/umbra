@@ -13,8 +13,9 @@ A path is one of four patterns:
 - a path with a slash names that file;
 - a name without a slash names every file of that name, in any directory.
 
-A file takes the checks of every component that names it. A document is the
-exception: a Markdown file, or a file of docs/, needs lint-docs alone,
+A file takes the checks of every component that names it, and lint-docs,
+whose validators read every file. A component may claim its files alone: a
+document, a Markdown file or a file of docs/, needs lint-docs alone,
 wherever it lives. A file that no component names needs every check, so a
 mistake in the table costs minutes, never a missing check.
 
@@ -73,7 +74,8 @@ Some runs need every check, on every file, whatever they change:
   dispatched on such a branch: a release runs every job;
 - a run dispatched with the ``nightly`` input, and a scheduled run;
 - a run dispatched on develop or on main;
-- a change that GitHub lists in full no longer, over MAX_FILES files;
+- a change that GitHub may list in part: MAX_FILES files or more for a
+  comparison, MAX_PULL_FILES or more for a pull request;
 - a push that creates a branch, or that GitHub cannot compare.
 
 The command needs the GitHub Actions variables GITHUB_EVENT_NAME,
@@ -102,7 +104,7 @@ from forge import pull_request
 
 
 class Check(enum.Enum):
-    """A check that a change may need, by the name of the job that runs it."""
+    """A check that a change may need, named after the job or workflow."""
 
     LINT_CPP = "lint-cpp"
     LINT_PYTHON = "lint-python"
@@ -185,6 +187,8 @@ BUILD_ENTRIES = (
 )
 # The scripts that choose the files lint-cpp analyzes, and run its linters.
 LINT_ENTRIES = ("checks/lint.py", "checks/affected.py")
+# The check of the third-party versions manifest and licenses.
+THIRD_PARTY_ENTRIES = ("forge/third_party.py",)
 # The branches whose dispatched runs need every check.
 FULL_BRANCHES = ("develop", "main")
 # The branches of a release or a hotfix, which needs every check.
@@ -193,6 +197,8 @@ RELEASE_PREFIXES = ("release/", "hotfix/")
 BASE_BRANCH = "develop"
 # The most files that GitHub's comparison of two commits lists.
 MAX_FILES = 300
+# The most files that GitHub lists of a pull request.
+MAX_PULL_FILES = 3000
 # The repository's Python packages, which import one another.
 PACKAGES = ("forge", "checks")
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -225,6 +231,12 @@ class Component:
 
 
 COMPONENTS = (
+    Component(
+        "versions manifest",
+        {Check.DEPS: Scope.EVERY, Check.DEPS_THIRD_PARTY: Scope.EVERY},
+        ("third_party/versions.md",),
+        alone=True,
+    ),
     Component("documents", DOCS_ONLY, ("*.md", "docs/"), alone=True),
     Component(
         "C++ code",
@@ -259,9 +271,9 @@ COMPONENTS = (
         {
             Check.CHECK_UMBRA_DEBUG: Scope.EVERY,
             Check.CI_TITLE_AND_DESCRIPTION: Scope.EVERY,
-            Check.LINT_DOCS: Scope.EVERY,
         },
-        ("tests/references/",),
+        ("*.exr",),
+        alone=True,
     ),
     Component(
         "example scenes",
@@ -288,6 +300,11 @@ COMPONENTS = (
             Check.FUZZ: Scope.EVERY,
         },
         entries=BUILD_ENTRIES,
+    ),
+    Component(
+        "third-party check",
+        {Check.LINT_PYTHON: Scope.EVERY, Check.DEPS_THIRD_PARTY: Scope.EVERY},
+        entries=THIRD_PARTY_ENTRIES,
     ),
     Component(
         "lint scripts",
@@ -427,11 +444,15 @@ def components_of(path: str) -> list[Component]:
 
 
 def needs_of_path(path: str) -> dict[Check, Scope]:
-    """Returns the checks that a change to a file needs, by its path alone."""
+    """Returns the checks that a change to a file needs, by its path alone.
+
+    lint-docs is one of them, whatever the file: its validators read every
+    file.
+    """
     named = components_of(path)
     if not named:
         return dict(EVERY_CHECK)
-    return merge(component.checks for component in named)
+    return merge([DOCS_ONLY, *(component.checks for component in named)])
 
 
 def is_comment_change(path: str, base: str) -> bool:
@@ -525,7 +546,7 @@ def parse_files(text: str) -> list[tuple[str, str]]:
     return found
 
 
-def changed_files(number: int) -> list[tuple[str, str]]:
+def changed_files(number: int) -> list[tuple[str, str]] | None:
     """Returns the files a pull request changes, with their status.
 
     Args:
@@ -533,10 +554,11 @@ def changed_files(number: int) -> list[tuple[str, str]]:
 
     Returns:
         Each file's path and GitHub's status of it. A renamed file is
-        listed by both names, each with the status ``renamed``.
+        listed by both names, each with the status ``renamed``. None when
+        GitHub lists MAX_PULL_FILES files or more, and so maybe not all.
     """
     repository = github.variable("GITHUB_REPOSITORY")
-    return parse_files(
+    files = parse_files(
         github.gh(
             "api",
             "--paginate",
@@ -545,6 +567,10 @@ def changed_files(number: int) -> list[tuple[str, str]]:
             f".[] | {FILES_JQ}",
         )
     )
+    if len({path for path, _ in files}) >= MAX_PULL_FILES:
+        print(f"GitHub lists {MAX_PULL_FILES} files or more: every check runs.")
+        return None
+    return files
 
 
 def compared_files(base: str, head: str) -> list[tuple[str, str]] | None:
@@ -588,7 +614,8 @@ def pull_request_change(event: Mapping[str, Any]) -> Change | None:
     if is_release(pull["base"]["ref"], pull["head"]["ref"]):
         print("A release or a hotfix into main: every check runs.")
         return None
-    return Change(changed_files(pull["number"]), "HEAD^1", merged=True)
+    files = changed_files(pull["number"])
+    return None if files is None else Change(files, "HEAD^1", merged=True)
 
 
 def dispatched_change(event: Mapping[str, Any]) -> Change | None:
@@ -609,7 +636,8 @@ def dispatched_change(event: Mapping[str, Any]) -> Change | None:
         print(f"#{pull.number} is a release or a hotfix: every check runs.")
         return None
     print(f"The files of pull request #{pull.number}.")
-    return Change(changed_files(pull.number))
+    files = changed_files(pull.number)
+    return None if files is None else Change(files)
 
 
 def pushed_change(event: Mapping[str, Any]) -> Change | None:

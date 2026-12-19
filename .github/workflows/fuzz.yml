@@ -117,9 +117,9 @@ concurrency:
 # Each job's timeout-minutes is its build and its fuzzing time with margin,
 # so that a hang ends the job instead of holding the runner for six hours.
 jobs:
-  # Whether the pull request changes a component that fuzz checks, and not
-  # only its comments (forge/changes.py, which owns the table). A change to
-  # comments alone cannot change what a fuzz target finds. A pull request into main is a
+  # Whether the pull request changes a component that fuzz checks, and not only
+  # its comments (forge/changes.py, which owns the table). A change to comments
+  # alone cannot change what a fuzz target finds. A pull request into main is a
   # release or a hotfix, which fuzz-release fuzzes.
   ci-changes:
     if: github.event_name == 'pull_request' && github.base_ref != 'main'

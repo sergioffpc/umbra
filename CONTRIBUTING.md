@@ -1849,13 +1849,13 @@ share their validators (in `checks/`) with CI, so local feedback matches CI:
     `check-umbra-debug`.
 
   The build is skipped when no changed file needs it, such as documents,
-  most of `forge/` and `checks/`, or workflows other than `ci.yml`. It is also skipped when the tree of every pushed commit
-  passed it already. A build and test that pass on a clean working tree
-  record the tree of HEAD in `.git/umbra-checked-trees`. A clean tree has
-  nothing changed, staged or untracked. Pushing the same tree again then
-  builds nothing. A rebase changes the tree, even when it keeps the patch,
-  so a rebased branch is built again. Each check skipped is printed with
-  why.
+  most of `forge/` and `checks/`, or workflows other than `ci.yml`. It is
+  also skipped when the tree of every pushed commit passed it already. A
+  build and test that pass on a clean working tree record the tree of HEAD
+  in `.git/umbra-checked-trees`. A clean tree has nothing changed, staged or
+  untracked. Pushing the same tree again then builds nothing. A rebase
+  changes the tree, even when it keeps the patch, so a rebased branch is
+  built again. Each check skipped is printed with why.
 
 The hooks use LLVM's own tools (git-clang-format, run-clang-tidy,
 clang-query) rather than reimplementations.
@@ -1971,11 +1971,29 @@ A pull request keeps the documents in step with the code it changes:
 
 Every pull request must pass the checks the rulesets require: `ci-gate`
 and `ci-title-and-description`. `ci-gate` passes only when the jobs the
-pull request needs passed or were skipped, `ci-conventions` among them,
-which checks the branch name, the commits and the image pin (see
-[Continuous integration](docs/maintaining.md#continuous-integration)). A
-change runs only the checks of the components it touches: a change of
-documents runs `lint-docs` alone. CI runs these checks, by event:
+pull request needs passed or were skipped. `ci-conventions` is one of them,
+and checks the branch name, the commits and the image pin (see
+[Continuous integration](docs/maintaining.md#continuous-integration)).
+
+A change runs only the checks of the components it touches, and
+`lint-docs` (`forge/changes.py` holds the table, and
+[Continuous integration](docs/maintaining.md#continuous-integration) shows
+it):
+
+- documents, and comments alone: `lint-docs` only;
+- C++ code and fuzz targets: `lint-cpp` on what changes,
+  `check-umbra-debug` and `fuzz`;
+- the build, the submodules and the C++ lint rules: `lint-cpp` on every
+  file, and the build and `fuzz` for the first two;
+- reference images: `check-umbra-debug` and `ci-title-and-description`;
+- example scenes: `check-umbra-debug`;
+- Python: `lint-python`, and `check-umbra-debug` for the Python the build
+  runs;
+- penumbra: `lint-python` and `check-penumbra`;
+- workflows: `lint-workflows`, and `check-umbra-debug` for `ci.yml`;
+- the image inputs, and any file no component names: every check.
+
+CI runs these checks, by event:
 
 - **A pull request into `develop`** needs the lint jobs of the kinds of
   file it changes (`lint-cpp`, `lint-python`, `lint-workflows` and

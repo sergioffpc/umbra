@@ -281,7 +281,10 @@ def build_and_test_if_needed(push: Push, needs: changes.Needs) -> int:
     """
     check = "debug build and tests"
     if changes.Check.CHECK_UMBRA_DEBUG not in needs:
-        skip(check, "the commits change no C++" if needs else "no new commit")
+        skip(
+            check,
+            "no changed file needs it" if needs else "no new commit",
+        )
         return 0
     checked = checked_trees()
     if all(tree in checked for tree in push.trees):

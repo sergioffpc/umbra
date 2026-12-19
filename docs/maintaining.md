@@ -139,9 +139,9 @@ The event of the run decides its profile:
 | A run dispatched without the input on any other branch, such as a `feature/` or a `bugfix/` branch, or on a tag | `pull-request` |
 
 The deps workflow dispatches a run on a branch when CI has something new to
-check there: a new pin, a newly published image, or a head whose last run
-failed for want of the image (see [Third-party
-dependencies](#third-party-dependencies)). On a `feature/` or a `bugfix/`
+check there (see [Third-party dependencies](#third-party-dependencies)).
+That is a new pin, a newly published image, or a head whose last run failed
+for want of the image. On a `feature/` or a `bugfix/`
 branch, that run reports on the head of the branch's pull request. So it
 runs what the pull request runs. On `develop` or `main`, it runs what a push
 runs.
@@ -151,10 +151,14 @@ One expression of `ci.yml` decides the profile: the `profile` output of the
 `needs.ci-changes.outputs.profile`, and tests no event for it.
 
 The `nightly` and `release` profiles run every check, whatever files
-changed. `python3 -m forge ci --changes` counts a scheduled run, a run
-dispatched with the `nightly` input or on `develop`, `main` or a release
-branch, and a release pull request as a change to every component. The
-lint jobs then read every file.
+changed. `python3 -m forge ci --changes` counts these runs as a change to
+every component:
+
+- a scheduled run, and a run dispatched with the `nightly` input;
+- a run dispatched on `develop`, `main` or a release branch;
+- a release pull request.
+
+The lint jobs then read every file.
 
 The pull request that carries a release branch back into `develop` takes
 the `pull-request` profile.
@@ -328,20 +332,23 @@ nightly run saves those of `develop`, which the pull requests start from.
 
 A change runs only the checks of the components it touches
 (`forge/changes.py`, which holds the table). A file takes the checks of
-every component that names it:
+every component that names it, and `lint-docs`, whose validators read every
+file:
 
 | Component | Paths | Checks |
 | --- | --- | --- |
+| Versions manifest | `third_party/versions.md` | `deps`, `deps-third-party` |
 | Documents | `*.md`, `docs/` | `lint-docs` |
 | C++ code | `src/`, `include/`, `apps/umbra/`, `tests/`, `benchmarks/` | `lint-cpp` on what changes, `check-umbra-debug`, `fuzz` |
 | Build | `CMakeLists.txt`, `cmake/`, `CMakePresets.json`, `sanitizers/` | `lint-cpp` on every file, `check-umbra-debug`, `fuzz` |
 | C++ lint rules | `.clang-tidy`, `.clang-format`, `checks/queries/` | `lint-cpp` on every file |
 | Fuzz targets | `fuzz/`, `.clusterfuzzlite/` | `lint-cpp` on what changes, `fuzz` |
-| Reference images | `tests/references/` | `check-umbra-debug`, `ci-title-and-description`, `lint-docs` |
+| Reference images | `*.exr` | `check-umbra-debug`, `ci-title-and-description` |
 | Example scenes | `examples/` | `check-umbra-debug` |
 | Image inputs | `docker/`, `.devcontainer/` | every check |
 | Submodules | `third_party/`, `.gitmodules` | `deps`, `deps-third-party`, `lint-cpp` on every file, `check-umbra-debug`, `fuzz` |
 | Python that the builds run | forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import | `lint-python`, `check-umbra-debug`, `fuzz` |
+| Third-party check | `forge/third_party.py`, with every module it imports | `lint-python`, `deps-third-party` |
 | Lint scripts | `checks/lint.py`, `checks/affected.py`, with every module they import | `lint-python`, `lint-cpp` on every file |
 | The rest of forge and checks | `forge/`, `checks/`, `.githooks/` | `lint-python` |
 | penumbra | `apps/penumbra/`, `forge/penumbra.py` | `lint-python`, `check-penumbra` |
@@ -349,8 +356,9 @@ every component that names it:
 | Other workflows | `.github/workflows/`, `.github/vulnerabilities/` | `lint-workflows`, `vulnerabilities` |
 | Other text files | `LICENSE`, `AUTHORS`, `NOTICE`, `DCO`, `.github/CODEOWNERS`, `.github/ISSUE_TEMPLATE/`, `.vscode/`, `.claude/`, `.editorconfig`, `cliff.toml`, `.out-of-scope/` | `lint-docs` |
 
-- A document needs `lint-docs` alone, wherever it lives, even under a
-  directory of another component.
+- Three components claim their files alone, even under a directory of
+  another component: the versions manifest, the documents and the
+  reference images. A document needs `lint-docs` alone, wherever it lives.
 - A file that no component names needs every check, so a gap in the table
   costs minutes, never a missing check.
 - A change of comments only needs `lint-docs` alone. That is a modified C++
@@ -377,8 +385,8 @@ A run tells its change from its event:
   request, or without one, those of the branch since `develop`. Its
   checkout holds no merge commit, so it tells no comments from code, and
   `lint-cpp` reads every file.
-- A change of more than 300 files, which GitHub lists in full no longer,
-  needs every check.
+- A change that GitHub may list in part needs every check. That is a
+  comparison of 300 files or more, or a pull request of 3000 or more.
 
 The `codeql` workflow analyzes a push only in the languages it changes: a
 C++ or a Python file, or a workflow, that changes more than comments. The
@@ -401,7 +409,8 @@ Two of the nightly jobs inform, and fail on no number:
 A pull request that changes a fuzzed parser, its fuzz targets or their
 build also runs the `fuzz` workflow (see [Fuzz
 targets](../CONTRIBUTING.md#fuzz-targets)). The workflow fuzzes only when
-the pull request changes C++ code, not only comments. On a pull request,
+the pull request needs `fuzz` by the table above, and so not for comments
+alone. On a pull request,
 `fuzz-pull-request` fuzzes under ASan. Every day, `fuzz-daily` fuzzes
 `develop` under ASan, then under UBSan, and keeps the corpus. The nightly
 run and a release pull request fuzz under both, through the `fuzz` job of
@@ -444,9 +453,9 @@ change touches a component it reads:
   blocks, then checks the target graph. On a pull request whose components
   allow it, clang-tidy and the clang-query rules analyze only the
   translation units that its files affect. It analyzes every one when the
-  pull request changes what they all depend on: the build, the image, the
-  submodules, a linter's configuration or rules, or the scripts that select
-  the files and run the linters.
+  pull request changes what they all depend on. That is the build, the
+  image, the submodules, a linter's configuration or rules, or the scripts
+  that select the files and run the linters.
 - `lint-python` runs the file validators, pyink, isort and pylint on every
   Python file.
 - `lint-workflows` runs the file validators, actionlint and the checks of

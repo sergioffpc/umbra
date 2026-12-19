@@ -15,8 +15,8 @@ name: scorecard
 #
 # Publishing restricts this workflow: no top-level env or defaults, no
 # workflow-level write permission, and the analyze-scorecard job runs on a
-# hosted Ubuntu runner, with no env, defaults, containers, services or run steps,
-# and only actions/checkout, actions/upload-artifact,
+# hosted Ubuntu runner, with no env, defaults, containers, services or run
+# steps, and only actions/checkout, actions/upload-artifact,
 # github/codeql-action/upload-sarif, ossf/scorecard-action and
 # step-security/harden-runner. See
 # https://github.com/ossf/scorecard-action#workflow-restrictions.

@@ -22,15 +22,16 @@ name: vulnerabilities
 #   the job says so and scans nothing.
 #
 # The findings go to GitHub code scanning, one category per scanner and
-# architecture, which keeps one alert per finding across runs and closes it
-# once a run no longer reports it. A dispatched run does not fail on a
-# finding. Each is an alert for the maintainer to fix, or to verify that
-# umbra is not affected and ignore in .github/vulnerabilities/, with the
-# reason and the date of the check, which deps-vulnerability-ignores
-# requires. Called by the ci workflow, a finding fails its scan's job, after
-# the upload of its alert: neither develop nor a release holds a known vulnerability that
-# is not ignored. The NVIDIA downloads (CUDA, OptiX) are in no open
-# vulnerability database, and are not scanned.
+# image, umbra's of each architecture and penumbra's, which keeps one alert
+# per finding across runs and closes it once a run no longer reports it. A
+# dispatched run does not fail on a finding. Each is an alert for the
+# maintainer to fix, or to verify that umbra is not affected and ignore in
+# .github/vulnerabilities/, with the reason and the date of the check, which
+# deps-vulnerability-ignores requires. Called by the ci workflow, a finding
+# fails its scan's job, after the upload of its alert: neither develop nor a
+# release holds a known vulnerability that is not ignored. The NVIDIA
+# downloads (CUDA, OptiX) are in no open vulnerability database, and are not
+# scanned.
 on:
   workflow_dispatch:
   pull_request:

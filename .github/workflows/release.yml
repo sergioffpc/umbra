@@ -426,9 +426,10 @@ jobs:
       - name: Verify the tags
         run: python3 -m forge image --verify "${TAGS}"
 
-  # The GitHub Release of the tag, from the assets and notes of index and
-  # penumbra: the only job that may write the repository's contents. Runs
-  # directly on the runner: it needs only Python 3 and gh.
+  # The GitHub Release of the tag, from the assets and notes of
+  # release-umbra-index and release-penumbra-image: the only job that may write
+  # the repository's contents. Runs directly on the runner: it needs only
+  # Python 3 and gh.
   release-github:
     needs: [release-umbra-index, release-penumbra-image]
     runs-on: ubuntu-26.04

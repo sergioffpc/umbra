@@ -316,9 +316,8 @@ jobs:
         id: pin
         run: python3 -m forge image --resolve
 
-  # The pull request profile runs check-umbra-debug and lint-cpp on amd64
-  # only. The other profiles run check-umbra-debug on arm64 too. ci-changes
-  # decides
+  # The pull request profile runs check-umbra-debug and lint-cpp on amd64 only.
+  # The other profiles run check-umbra-debug on arm64 too. ci-changes decides
   # the profile.
   check-umbra-debug:
     name: check-umbra-debug (${{ matrix.arch }})
@@ -1081,10 +1080,10 @@ jobs:
       release: true
 
   # The scans of vulnerabilities.yml: the submodules, and the images that
-  # release-umbra-image and release-penumbra-image build, through the SBOMs
-  # they keep. In the nightly and release profiles only. A finding fails its
-  # scan's job, and so ci-gate: fix
-  # it, or ignore it with its reason in .github/vulnerabilities/.
+  # release-umbra-image and release-penumbra-image build, through the SBOMs they
+  # keep. In the nightly and release profiles only. A finding fails its scan's
+  # job, and so ci-gate: fix it, or ignore it with its reason in
+  # .github/vulnerabilities/.
   vulnerabilities:
     needs: [ci-changes, release-umbra-image, release-penumbra-image]
     if: contains(fromJSON('["nightly", "release"]'), needs.ci-changes.outputs.profile)
@@ -1141,19 +1140,18 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: python3 -m forge ci --prune-caches
 
-  # The one check the rulesets of develop and main require for the build
-  # jobs, whichever architectures the profile runs. It needs the lint jobs
-  # and check-penumbra too, and the jobs that only the nightly and release
-  # profiles run, the sanitizer jobs among them. A matrix job that its if
-  # skips is reported under its unexpanded name, never as
-  # check-umbra-debug (amd64), so the rulesets cannot name those jobs: a pull
-  # request that changes no C++ would wait on them forever. It runs whatever
-  # they did, and passes when each passed or was skipped (see forge/gate.py).
-  # It also needs ci-changes and image-deps, so that their failure, which
-  # skips the builds, fails it, and ci-conventions and deps-third-party, so
-  # that the rulesets require it alone of this workflow. A
-  # nightly run waits for every check through it. Only the idle profile
-  # skips it.
+  # The one check the rulesets of develop and main require for the build jobs,
+  # whichever architectures the profile runs. It needs the lint jobs and
+  # check-penumbra too, and the jobs that only the nightly and release profiles
+  # run, the sanitizer jobs among them. A matrix job that its if skips is
+  # reported under its unexpanded name, never as check-umbra-debug (amd64), so
+  # the rulesets cannot name those jobs: a pull request that changes no C++
+  # would wait on them forever. It runs whatever they did, and passes when each
+  # passed or was skipped (see forge/gate.py). It also needs ci-changes and
+  # image-deps, so that their failure, which skips the builds, fails it. It
+  # needs ci-conventions and deps-third-party too, so that the rulesets require
+  # it alone of this workflow. A nightly run waits for every check through it.
+  # Only the idle profile skips it.
   ci-gate:
     needs:
       - ci-changes

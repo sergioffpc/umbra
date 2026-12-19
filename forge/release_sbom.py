@@ -4,9 +4,10 @@
 
 The vulnerabilities workflow scans what the latest release ships: the
 packages of its images. It scans them through the SPDX SBOMs that the GitHub
-Release carries, ``umbra-X.Y.Z-ARCH.spdx.json`` for umbra's image of an
-architecture and ``penumbra-X.Y.Z.spdx.json`` for the penumbra image (see
-forge/release_assets.py), rather than the images themselves. An SBOM is
+Release carries, rather than the images themselves (see
+forge/release_assets.py). ``umbra-X.Y.Z-ARCH.spdx.json`` describes umbra's
+image of an architecture, and ``penumbra-X.Y.Z.spdx.json`` the penumbra
+image. An SBOM is
 what the release attested. umbra's holds the Ubuntu packages that Chisel
 cut into the image, beside umbra's submodules; penumbra's holds its Python
 and Ubuntu packages. Pre-releases and drafts are not releases.

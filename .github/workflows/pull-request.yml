@@ -8,8 +8,8 @@
 # ci-conventions job of the ci workflow checks the branch name and the
 # commits.
 #
-# The rulesets of develop and main require the ci-title-and-description
-# check, so a run reports it on every head of a pull request. A commit made with a
+# The rulesets of develop and main require the ci-title-and-description check,
+# so a run reports it on every head of a pull request. A commit made with a
 # workflow's token starts no run. The deps workflow dispatches this workflow
 # after its pin commit, as it dispatches the ci workflow.
 #
