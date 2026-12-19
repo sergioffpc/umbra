@@ -34,7 +34,7 @@
 #include "umbra/core/apportion.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/plural.h"
-#include "umbra/device/device.h"
+#include "umbra/device/device_kind.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/frame_statistics.h"

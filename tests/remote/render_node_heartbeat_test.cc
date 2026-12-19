@@ -34,7 +34,7 @@
 #include "umbra/core/error.h"
 #include "umbra/device/batch_log.h"
 #include "umbra/device/batch_size.h"
-#include "umbra/device/device.h"
+#include "umbra/device/device_kind.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/product_passes.h"

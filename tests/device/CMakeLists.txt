@@ -15,6 +15,7 @@ umbra_add_test(
   cpu_copies_test.cc
   cpu_device_test.cc
   cpu_path_tracer_test.cc
+  device_kind_test.cc
   device_test.cc
   device_threads_test.cc
   embree_memory_test.cc

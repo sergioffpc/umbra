@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the shared parts of the devices: device names, the batch log, the
-// pass counter, the merge of films and the hand-off of each device film. See
+// Tests of the shared parts of the devices: the batch log, the pass counter,
+// the merge of films and the hand-off of each device film. See
 // include/umbra/device/device.h, include/umbra/device/pass_counter.h and
 // include/umbra/device/host_film.h. Each part is right when it has these
 // properties:
@@ -194,16 +194,6 @@ TEST(BatchLogTest, CountsNoWaitWithoutAFeed) {
   ASSERT_TRUE(rendered.has_value());
   EXPECT_EQ(unrecorded.passes(), 5U);
   EXPECT_EQ(unrecorded.waited(), std::chrono::steady_clock::duration{});
-}
-
-// A CPU device is named by its NUMA node: node 1 is "cpu1".
-TEST(DeviceNameTest, NamesACpuDeviceByItsNumaNode) {
-  EXPECT_EQ(DeviceName(DeviceKind::kCpu, 1), "cpu1");
-}
-
-// A GPU device is named by its ordinal: ordinal 0 is "gpu0".
-TEST(DeviceNameTest, NamesAGpuDeviceByItsOrdinal) {
-  EXPECT_EQ(DeviceName(DeviceKind::kGpu, 0), "gpu0");
 }
 
 // The counter cuts the last batch at the samples per pixel, and takes each

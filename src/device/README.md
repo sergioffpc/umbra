@@ -85,9 +85,16 @@ Public headers (`include/umbra/device/`):
 - `device.h`: the `Device` interface. A device commits a change set into its
   own memory, and renders a render product from it. A commit that runs out
   of memory fails with `kResourceExhausted`. The device then sits out the
-  rest of the run. `DeviceName` names every device: `cpu<node>` and
-  `gpu<ordinal>`. `Device::last_commit` gives the figures a device counted
+  rest of the run. `Device::last_commit` gives the figures a device counted
   of its last commit.
+- `device_kind.h`: `DeviceKind`, the two kinds of device, a NUMA node's
+  cores and a GPU. `DeviceKindName` names a kind, `cpu` or `gpu`, as the
+  reports write it. `DeviceName` names every device: `cpu<node>` and
+  `gpu<ordinal>`.
+
+  The header is apart from `device.h`, so that the protocol and the
+  coordinator include the kinds without the `Device` interface. A
+  coordinator has no devices.
 - `frame_parameters.h`: the frame parameters a device receives for each
   render product, besides render data. They hold:
   - the frame's number in the run, which draws its samples;

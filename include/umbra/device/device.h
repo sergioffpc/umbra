@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The interface every device implements, and the name each device goes by
+// The interface every device implements
 // (docs/adr/0013-devices-render-from-their-own-memory.md). This file owns
 // the theory of devices and frames. Other files hold the details:
+// - include/umbra/device/device_kind.h: the kinds of device, and the name
+//   each device goes by;
 // - include/umbra/device/frame_parameters.h: what a device renders each
 //   render product with;
 // - include/umbra/device/pass_counter.h: the sample passes a device renders,
@@ -45,10 +47,7 @@
 
 #pragma once
 
-#include <cstdint>
 #include <expected>
-#include <format>
-#include <string>
 #include <string_view>
 #include <vector>
 
@@ -58,6 +57,7 @@
 #include "umbra/device/batch_log.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
+#include "umbra/device/device_kind.h"  // IWYU pragma: export
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_counter.h"
@@ -65,28 +65,6 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
-
-// What a device runs on. A device's name starts with its kind.
-enum class DeviceKind : std::uint8_t {
-  // A NUMA node's cores, rendering from that node's memory (see
-  // include/umbra/core/cpu_topology.h).
-  kCpu,
-  // A GPU, rendering from its own memory.
-  kGpu,
-};
-
-// The name of `kind`: "cpu" or "gpu". The names of its devices start with
-// it, and the reports name the kind by it.
-[[nodiscard]] constexpr std::string_view DeviceKindName(DeviceKind kind) {
-  return kind == DeviceKind::kCpu ? "cpu" : "gpu";
-}
-
-// The name of a device. It is "cpu<index>" for the CPU device of NUMA node
-// `index`, and "gpu<index>" for the device of the GPU of CUDA ordinal
-// `index`.
-[[nodiscard]] inline std::string DeviceName(DeviceKind kind, int index) {
-  return std::format("{}{}", DeviceKindName(kind), index);
-}
 
 // A device: what a render runs on. It renders from its own memory only.
 // The render calls Commit, then Render for each render product of the
@@ -103,8 +81,9 @@ class Device {
   Device& operator=(Device&&) = delete;
   virtual ~Device();
 
-  // The device's name ("cpu0", "gpu0"), as DeviceName makes it. Messages
-  // and logs name the device by it. It never changes.
+  // The device's name ("cpu0", "gpu0"), as DeviceName makes it (see
+  // include/umbra/device/device_kind.h). Messages and logs name the device
+  // by it. It never changes.
   [[nodiscard]] virtual std::string_view name() const UMBRA_LIFETIMEBOUND = 0;
 
   // Copies what `changes` gives into the device's own memory. Builds or
