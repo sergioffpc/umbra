@@ -205,7 +205,7 @@ class Run {
   [[nodiscard]] std::expected<void, base::core::Error> AwaitLastFigures();
 
   // Keeps the figures that `received` carries from `member`, when it carries
-  // any. They come in kFigures, or in a clean kLeave, after which `member`
+  // any. They come in kFigures, or in a clean kBye, after which `member`
   // is gone.
   void KeepFigures(Member& member,
                    const network::transport::Received& received);

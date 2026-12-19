@@ -205,7 +205,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
     if (received.kind == MessageKind::kNone) {
       break;
     }
-    if (received.kind == MessageKind::kJoin && !joined) {
+    if (received.kind == MessageKind::kReady && !joined) {
       joined = true;
       ASSERT_TRUE(
           coordinator_node.Send(MessageKind::kAccepted, {}).has_value());

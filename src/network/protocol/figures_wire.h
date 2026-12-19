@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How a render node's figures of a frame are laid out in a payload. Two
-// messages carry the figures, kFigures and kLeave
+// messages carry the figures, kFigures and kBye
 // (include/umbra/network/protocol/protocol.h).
 // src/network/protocol/figures_wire.cc gives the layout.
 

@@ -106,9 +106,10 @@ enum class MessageKind : std::uint32_t {
   // differ, the id is that of no render node, 0, and the coordinator node
   // closes the connection after the welcome.
   kWelcome = 2,
-  // A render node's first message once it has the run. It names the render
-  // node's machine, its devices, and the identity of the stage it opened.
-  kJoin = 3,
+  // A render node has opened the stage, and is ready to render. The message
+  // names the render node's machine, its devices, and the identity of the
+  // stage it opened.
+  kReady = 3,
   // A sign of life that both ends send every second. The coordinator node's has
   // no payload. A render node's carries the passes its devices have
   // finished (include/umbra/network/protocol/protocol.h).
@@ -127,7 +128,8 @@ enum class MessageKind : std::uint32_t {
   kEnd = 12,
   // A render node leaves the run, once it has sent the films of the passes
   // it rendered. The message says why, and holds the render node's figures.
-  kLeave = 13,
+  // It closes the dialog that kHello and kWelcome open.
+  kBye = 13,
   // The coordinator node's run, sent to a render node it has welcomed: the
   // scene, the settings, the frames and the frame in progress.
   kRun = 16,
@@ -155,7 +157,7 @@ enum class MessageKind : std::uint32_t {
   // it.
   kFilmSend = 23,
   // The coordinator node asks a render node to leave the run cleanly. The
-  // render node sends the films of what it rendered, then leaves (kLeave).
+  // render node sends the films of what it rendered, then leaves (kBye).
   kStop = 24,
   // A render node's figures of a frame, once the frame is over. The render
   // node sends them when the next frame is announced, or the run ends.
@@ -180,7 +182,9 @@ enum class MessageKind : std::uint32_t {
 [[nodiscard]] std::optional<std::uint64_t> MaxPayload(MessageKind kind);
 
 // The name of `kind` for diagnostics, such as "hello". "unknown" for a
-// value that is not a kind. The view is of a string literal.
+// value that is not a kind. The view is of a string literal. A diagnostic
+// names what the render node does: kReady is its "join", and kBye its
+// "leave".
 [[nodiscard]] std::string_view MessageKindName(MessageKind kind);
 
 }  // namespace umbra::network::transport

@@ -21,7 +21,7 @@
 // 3. A reader fails the whole message as soon as one field does not read.
 //    It also fails when bytes are left over.
 // 4. A render node's figures are laid out as
-//    src/network/protocol/figures_wire.cc says. kLeave carries them after its
+//    src/network/protocol/figures_wire.cc says. kBye carries them after its
 //    message, as an optional.
 
 #include "umbra/network/protocol/protocol.h"
@@ -244,24 +244,24 @@ std::expected<void, Error> Send(transport::Connection& connection,
 }
 
 std::expected<void, Error> Send(transport::Connection& connection,
-                                const NodeJoin& join) {
+                                const NodeReady& ready) {
   WireWriter out;
-  out.PutString(join.host.Text());
-  out.Put<std::uint64_t>(join.devices.size());
-  for (const NodeDevice& device : join.devices) {
+  out.PutString(ready.host.Text());
+  out.Put<std::uint64_t>(ready.devices.size());
+  for (const NodeDevice& device : ready.devices) {
     out.PutString(device.name);
     out.Put(device.kind);
     PutBytes(out, device.memory_bytes);
   }
-  out.Put<std::uint64_t>(join.identity.layers.size());
-  for (const contract::provenance::LayerDigest& layer : join.identity.layers) {
+  out.Put<std::uint64_t>(ready.identity.layers.size());
+  for (const contract::provenance::LayerDigest& layer : ready.identity.layers) {
     out.PutString(layer.identifier);
     out.PutString(layer.sha1);
   }
-  out.PutString(join.identity.color_config.source);
-  out.PutString(join.identity.color_config.sha1);
-  PutDuration(out, join.load_time);
-  return SendWritten(connection, MessageKind::kJoin, out);
+  out.PutString(ready.identity.color_config.source);
+  out.PutString(ready.identity.color_config.sha1);
+  PutDuration(out, ready.load_time);
+  return SendWritten(connection, MessageKind::kReady, out);
 }
 
 std::expected<void, Error> Send(transport::Connection& connection,
@@ -333,15 +333,15 @@ std::expected<void, Error> Send(transport::Connection& connection,
 }
 
 std::expected<void, Error> Send(transport::Connection& connection,
-                                const NodeLeave& leave) {
+                                const NodeBye& bye) {
   WireWriter out;
-  out.PutString(leave.reason);
-  out.PutString(leave.message);
-  out.Put<std::uint8_t>(leave.figures.has_value() ? 1 : 0);
-  if (leave.figures.has_value()) {
-    PutFigures(out, *leave.figures);
+  out.PutString(bye.reason);
+  out.PutString(bye.message);
+  out.Put<std::uint8_t>(bye.figures.has_value() ? 1 : 0);
+  if (bye.figures.has_value()) {
+    PutFigures(out, *bye.figures);
   }
-  return SendWritten(connection, MessageKind::kLeave, out);
+  return SendWritten(connection, MessageKind::kBye, out);
 }
 
 std::expected<void, Error> Send(transport::Connection& connection,
@@ -452,13 +452,13 @@ std::expected<RunMessage, Error> ReadRun(std::span<const std::byte> payload) {
   return Whole(wire, std::move(run), MessageKind::kRun);
 }
 
-std::expected<NodeJoin, Error> ReadJoin(std::span<const std::byte> payload) {
+std::expected<NodeReady, Error> ReadReady(std::span<const std::byte> payload) {
   WireReader wire(payload);
-  NodeJoin join;
-  join.host = base::identity::HostName(wire.GetString());
+  NodeReady ready;
+  ready.host = base::identity::HostName(wire.GetString());
   const std::uint64_t devices = wire.GetCount(kDeviceBytes);
   for (std::uint64_t index = 0; index < devices && !wire.HasFailed(); ++index) {
-    NodeDevice& device = join.devices.emplace_back();
+    NodeDevice& device = ready.devices.emplace_back();
     device.name = wire.GetString();
     device.kind = wire.GetEnum(contract::metric::DeviceKind::kGpu);
     device.memory_bytes = GetBytes(wire);
@@ -466,14 +466,14 @@ std::expected<NodeJoin, Error> ReadJoin(std::span<const std::byte> payload) {
   const std::uint64_t layers = wire.GetCount(kLayerBytes);
   for (std::uint64_t index = 0; index < layers && !wire.HasFailed(); ++index) {
     contract::provenance::LayerDigest& layer =
-        join.identity.layers.emplace_back();
+        ready.identity.layers.emplace_back();
     layer.identifier = wire.GetString();
     layer.sha1 = wire.GetString();
   }
-  join.identity.color_config.source = wire.GetString();
-  join.identity.color_config.sha1 = wire.GetString();
-  join.load_time = GetDuration(wire);
-  return Whole(wire, std::move(join), MessageKind::kJoin);
+  ready.identity.color_config.source = wire.GetString();
+  ready.identity.color_config.sha1 = wire.GetString();
+  ready.load_time = GetDuration(wire);
+  return Whole(wire, std::move(ready), MessageKind::kReady);
 }
 
 std::expected<Refusal, Error> ReadRefusal(std::span<const std::byte> payload) {
@@ -561,18 +561,18 @@ std::expected<FilmGrant, Error> ReadFilmGrant(
   return Whole(wire, grant, MessageKind::kFilmSend);
 }
 
-std::expected<NodeLeave, Error> ReadLeave(std::span<const std::byte> payload) {
+std::expected<NodeBye, Error> ReadBye(std::span<const std::byte> payload) {
   WireReader wire(payload);
-  NodeLeave leave;
-  leave.reason = wire.GetString();
-  leave.message = wire.GetString();
+  NodeBye bye;
+  bye.reason = wire.GetString();
+  bye.message = wire.GetString();
   const auto has_figures = wire.Get<std::uint8_t>();
   if (has_figures > 1) {
     wire.Fail();
   } else if (has_figures == 1) {
-    leave.figures = GetFigures(wire);
+    bye.figures = GetFigures(wire);
   }
-  return Whole(wire, std::move(leave), MessageKind::kLeave);
+  return Whole(wire, std::move(bye), MessageKind::kBye);
 }
 
 std::expected<RenderNodeFigures, Error> ReadFigures(

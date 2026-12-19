@@ -1201,7 +1201,7 @@ TEST_F(CoordinatorNodeTest,
   Expect(connection, network::transport::MessageKind::kRun);
   ASSERT_TRUE(network::protocol::Send(
                   connection,
-                  network::protocol::NodeJoin{
+                  network::protocol::NodeReady{
                       .host = base::identity::HostName("scripted"),
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
@@ -1328,7 +1328,7 @@ TEST_F(CoordinatorNodeTest,
   Expect(connection, network::transport::MessageKind::kRun);
   ASSERT_TRUE(network::protocol::Send(
                   connection,
-                  network::protocol::NodeJoin{
+                  network::protocol::NodeReady{
                       .host = base::identity::HostName("scripted"),
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
@@ -2048,7 +2048,7 @@ void ExpectRefused(
   change(*identity);
   ASSERT_TRUE(network::protocol::Send(
                   connection,
-                  network::protocol::NodeJoin{
+                  network::protocol::NodeReady{
                       .host = base::identity::HostName("render-07"),
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,

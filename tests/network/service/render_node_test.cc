@@ -655,7 +655,7 @@ class RenderNodeRun {
                 .current_frame = base::quantity::FrameIndex(0),
             })
             .has_value());
-    ASSERT_EQ(Next(kPatience).kind, MessageKind::kJoin);
+    ASSERT_EQ(Next(kPatience).kind, MessageKind::kReady);
     ASSERT_TRUE(
         coordinator_node_->Send(MessageKind::kAccepted, {}).has_value());
     ASSERT_TRUE(protocol::Send(*coordinator_node_,
@@ -1211,8 +1211,8 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
       protocol::Send(*pair.coordinator_node, OneFrameRun()).has_value());
 
   const Message join = FirstOf(*pair.coordinator_node);
-  ASSERT_EQ(join.kind, MessageKind::kJoin);
-  const auto read = protocol::ReadJoin(join.payload);
+  ASSERT_EQ(join.kind, MessageKind::kReady);
+  const auto read = protocol::ReadReady(join.payload);
   ASSERT_TRUE(read.has_value()) << read.error().message();
   EXPECT_EQ(read->identity, identity);
 
@@ -1243,8 +1243,8 @@ TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
       protocol::Send(*pair.coordinator_node, OneFrameRun()).has_value());
 
   const Message leave = FirstOf(*pair.coordinator_node);
-  ASSERT_EQ(leave.kind, MessageKind::kLeave);
-  const auto read = protocol::ReadLeave(leave.payload);
+  ASSERT_EQ(leave.kind, MessageKind::kBye);
+  const auto read = protocol::ReadBye(leave.payload);
   ASSERT_TRUE(read.has_value()) << read.error().message();
   EXPECT_EQ(read->reason, "cannot open /scene.usda: no such file");
   EXPECT_EQ(node.End(), RunEnd::kFailed);
@@ -1355,8 +1355,8 @@ TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
          leave.kind == MessageKind::kBlockRequest) {
     leave = run.Next(kPatience);
   }
-  ASSERT_EQ(leave.kind, MessageKind::kLeave);
-  const auto left = protocol::ReadLeave(leave.payload);
+  ASSERT_EQ(leave.kind, MessageKind::kBye);
+  const auto left = protocol::ReadBye(leave.payload);
   ASSERT_TRUE(left.has_value());
   EXPECT_EQ(left->reason, "the coordinator node asked it to stop");
   EXPECT_TRUE(left->message.empty());

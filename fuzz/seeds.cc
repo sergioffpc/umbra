@@ -31,11 +31,11 @@
 //      messages of a run.
 // 3. remote_protocol_fuzzer: each message of a run, as protocol.h encodes
 //    it, behind the number of its kind:
-//    - the run, a join, a refusal and a frame;
+//    - the run, a kReady, a refusal and a frame;
 //    - a commit with a product's view, a request and a block;
 //    - a film's readiness and grant, its header and a chunk;
 //    - a heartbeat and the figures of a frame;
-//    - a leave with those figures, and a leave without them.
+//    - a kBye with those figures, and a kBye without them.
 // 4. ies_profile_fuzzer: an IES profile of each photometric type that umbra
 //    reads, and of each symmetry. One more profile includes TILT data.
 // 5. ies_tilt_fuzzer: a profile of each form of the TILT line, and a TILT
@@ -248,12 +248,12 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   Greet(run, MessageKind::kHello,
         {.role = kControlRole, .render_node = kNoRenderNode, .build = build});
   sent(network::transport::SendAnswer(run, answer));
-  Send(run, MessageKind::kJoin, small);
+  Send(run, MessageKind::kReady, small);
   Send(run, MessageKind::kHeartbeat);
   Send(run, MessageKind::kBlockRequest, small);
   Send(run, MessageKind::kCommitted, small);
   Send(run, MessageKind::kFilmHeader, small);
-  Send(run, MessageKind::kLeave, small);
+  Send(run, MessageKind::kBye, small);
   Send(run, MessageKind::kEnd);
   WriteStream(dir, "control-run", run);
 }
@@ -325,8 +325,8 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
           .time_codes = {base::quantity::TimeCode(1.0), std::nullopt},
           .current_frame = FrameIndex(1)});
   WriteRemoteSeed(
-      dir, "join", MessageKind::kJoin,
-      network::protocol::NodeJoin{
+      dir, "ready", MessageKind::kReady,
+      network::protocol::NodeReady{
           .host = base::identity::HostName("render-01"),
           .devices = {{.name = "cpu0",
                        .kind = contract::metric::DeviceKind::kCpu,
@@ -368,13 +368,13 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                   });
   WriteRemoteSeed(dir, "figures", MessageKind::kFigures, FiguresOfAFrame());
   WriteRemoteSeed(
-      dir, "leave", MessageKind::kLeave,
-      network::protocol::NodeLeave{
+      dir, "bye", MessageKind::kBye,
+      network::protocol::NodeBye{
           .reason = "suspended", .message = "", .figures = FiguresOfAFrame()});
-  WriteRemoteSeed(dir, "leave-failed", MessageKind::kLeave,
-                  network::protocol::NodeLeave{.reason = "a device failed",
-                                               .message = "out of memory",
-                                               .figures = std::nullopt});
+  WriteRemoteSeed(dir, "bye-failed", MessageKind::kBye,
+                  network::protocol::NodeBye{.reason = "a device failed",
+                                             .message = "out of memory",
+                                             .figures = std::nullopt});
   const std::vector<float> counts(2, 4.0F);
   std::vector<float> means(8, 0.5F);
   const std::array planes = {contract::product::FilmVar{

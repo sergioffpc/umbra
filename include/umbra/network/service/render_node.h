@@ -13,8 +13,8 @@
 //    and the frame in progress.
 // 2. The render node opens the scene's file by that path, from the same
 //    file system. A render node that cannot open the stage, or cannot digest
-//    its layers, leaves (kLeave) and says why.
-// 3. The render node joins (kJoin). The join holds its host, its devices,
+//    its layers, leaves (kBye) and says why.
+// 3. The render node joins (kReady). The join holds its host, its devices,
 //    the identity of the stage it opened, and how long the load took.
 // 4. The coordinator node accepts the render node (kAccepted) when the stage
 //    identity is its own. Otherwise the coordinator node refuses it (kRefused)
@@ -71,7 +71,7 @@
 // Products. The coordinator node announces each frame's products by path. They
 // must be the products the render node's own sync evaluated, path by path,
 // in order. Otherwise the two ends read different settings. The render node
-// then leaves (kLeave) and names both lists.
+// then leaves (kBye) and names both lists.
 //
 // Asking for passes. The passes a render node holds are those it received
 // and no device has taken yet. The render node asks for passes while it
@@ -136,7 +136,7 @@
 // 2. The devices finish the batch each holds.
 // 3. The partial film of every product frame in progress goes out, as at the
 //    product frame's end.
-// 4. The render node leaves (kLeave). It says why, and gives the error of a
+// 4. The render node leaves (kBye). It says why, and gives the error of a
 //    failure.
 //
 // So no pass the render node rendered is lost. The coordinator node hands out

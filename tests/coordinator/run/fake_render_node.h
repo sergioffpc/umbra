@@ -241,10 +241,10 @@ class FakeRenderNode {
       ADD_FAILURE() << identity_.error().message();
       return std::nullopt;
     }
-    network::protocol::NodeJoin join{.host = base::identity::HostName(host_),
-                                     .devices = {},
-                                     .identity = *identity_,
-                                     .load_time = {}};
+    network::protocol::NodeReady join{.host = base::identity::HostName(host_),
+                                      .devices = {},
+                                      .identity = *identity_,
+                                      .load_time = {}};
     for (std::uint32_t index = 0; index < devices_; ++index) {
       join.devices.push_back({.name = CpuName(index),
                               .kind = contract::metric::DeviceKind::kCpu,
@@ -484,7 +484,7 @@ class FakeRenderNode {
   void Leave(const std::string& reason, const std::string& message = {}) {
     EXPECT_TRUE(network::protocol::Send(
                     *control(),
-                    network::protocol::NodeLeave{
+                    network::protocol::NodeBye{
                         .reason = reason, .message = message, .figures = {}})
                     .has_value());
   }

@@ -15,14 +15,14 @@
 // 1. Wait for the run. Open the stage, with the feeds of FrameFeeds as its
 //    products' passes, and time the load. Join with the stage identity, and
 //    wait to be accepted. A stage that does not open, or whose layers cannot
-//    be digested, leaves the run instead (kLeave). The first frame announced
+//    be digested, leaves the run instead (kBye). The first frame announced
 //    is the run's frame in progress, which syncs straight from the load.
 // 2. Go through the frames on a thread of their own, the frame's thread.
 //    The calling thread hands it each frame announced.
 //    a. Prepare the feeds of the first frame announced, and sync it. The
 //       stage's products take their feeds as they sync.
 //    b. Check the frame's products against those the sync gave. A mismatch
-//       sends kLeave and ends the run.
+//       sends kBye and ends the run.
 //    c. Begin the frame's feeds, and commit the frame on the stage. Say so,
 //       with each device's fit.
 //    d. Sync the run's next frame, if any, while the devices render this
@@ -100,7 +100,7 @@
 //    out since is its film wait. As the run ends (kEnd), the last frame's
 //    figures go the same way. The render node then waits for the
 //    coordinator node to close. A clean leave carries the figures in its
-//    kLeave.
+//    kBye.
 
 #include "umbra/network/service/render_node.h"
 
@@ -206,14 +206,14 @@ std::optional<RunEnd> AwaitAcceptance(transport::Connection& connection) {
 }
 
 // Leaves the run of the coordinator node on `connection` before joining it, for
-// `reason`. Warns of the reason, says it (kLeave), and closes the
+// `reason`. Warns of the reason, says it (kBye), and closes the
 // connection.
 RunEnd LeaveBeforeJoining(transport::Connection& connection,
                           const std::string& reason) {
   UMBRA_LOG_WARNING(kCluster, "Cannot take part in the run: {}", reason);
   if (auto sent = protocol::Send(
           connection,
-          protocol::NodeLeave{.reason = reason, .message = {}, .figures = {}});
+          protocol::NodeBye{.reason = reason, .message = {}, .figures = {}});
       !sent.has_value()) {
     UMBRA_LOG_DEBUG(kCluster, "the leave not sent: {}", sent.error().message());
   }
@@ -230,13 +230,13 @@ std::optional<RunEnd> Join(transport::Link& link, const RenderNode& node,
                            contract::provenance::StageIdentity identity,
                            std::chrono::nanoseconds load_time) {
   transport::Connection& connection = *link.control;
-  const protocol::NodeJoin join{
+  const protocol::NodeReady ready{
       .host = node.host,
       .devices = node.devices,
       .identity = std::move(identity),
       .load_time = load_time,
   };
-  if (!protocol::Send(connection, join).has_value()) {
+  if (!protocol::Send(connection, ready).has_value()) {
     return RunEnd::kCoordinatorNodeLost;
   }
   if (const auto refused = AwaitAcceptance(connection)) {

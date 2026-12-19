@@ -298,7 +298,7 @@ TEST(TcpTransportTest, AcceptsARenderNodeOfItsBuild) {
             (Endpoint{.address = kLoopback, .port = listener->port()}));
   EXPECT_EQ(coordinator_node.peer.address, kLoopback);
 
-  ExpectCarried(*link->control, *coordinator_node.control, MessageKind::kJoin);
+  ExpectCarried(*link->control, *coordinator_node.control, MessageKind::kReady);
   ExpectCarried(*coordinator_node.control, *link->control, MessageKind::kFrame);
   ExpectCarried(*coordinator_node.control, *link->control, MessageKind::kRun);
   ExpectCarried(*link->control, *coordinator_node.control,
@@ -651,7 +651,7 @@ TEST(TcpTransportTest, TheProcessSumsTheBytesOfItsConnections) {
       render_node->control->figures().sent_bytes;
 
   ExpectCarried(*render_node->control, *coordinator_node->control,
-                MessageKind::kJoin);
+                MessageKind::kReady);
 
   // A frame's header and its 5 bytes of payload, sent by one end and
   // received by the other, both of this process.

@@ -246,10 +246,10 @@ class Members {
   // or any other message. Gives kJoined when it accepts the render node.
   [[nodiscard]] MemberEvent Joining(
       std::size_t position, const network::transport::Received& received);
-  // Accepts the joining render node at `position`, which sent `join`. Refuses
+  // Accepts the joining render node at `position`, which sent `ready`. Refuses
   // it when its stage identity is not the coordinator node's.
   [[nodiscard]] MemberEvent Join(std::size_t position,
-                                 network::protocol::NodeJoin join)
+                                 network::protocol::NodeReady ready)
       UMBRA_EXCLUDES(in_run_mutex_);
   // Refuses the joining render node at `position`, which joined, for `reason`.
   // Warns of it, tells the render node (kRefused), and turns it away.

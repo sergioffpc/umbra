@@ -147,7 +147,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(
       Send(*pair.render_node,
-           NodeJoin{
+           NodeReady{
                .host = base::identity::HostName("render-02"),
                .devices = {{.name = "cpu0",
                             .kind = contract::metric::DeviceKind::kCpu,
@@ -164,7 +164,8 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
            })
           .has_value());
 
-  const auto join = ReadJoin(Next(*pair.coordinator_node, MessageKind::kJoin));
+  const auto join =
+      ReadReady(Next(*pair.coordinator_node, MessageKind::kReady));
   ASSERT_TRUE(join.has_value()) << join.error().message();
   EXPECT_EQ(join->host, base::identity::HostName("render-02"));
   ASSERT_EQ(join->devices.size(), 2U);
@@ -327,12 +328,11 @@ TEST(ProtocolTest, AHeartbeatWithAShareOutOfRangeIsMalformed) {
 TEST(ProtocolTest, ALeaveCarriesItsReasonAndTheError) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.render_node,
-                   NodeLeave{.reason = "it failed to render frame 2",
-                             .message = "gpu0: an illegal memory access",
-                             .figures = {}})
+                   NodeBye{.reason = "it failed to render frame 2",
+                           .message = "gpu0: an illegal memory access",
+                           .figures = {}})
                   .has_value());
-  const auto left =
-      ReadLeave(Next(*pair.coordinator_node, MessageKind::kLeave));
+  const auto left = ReadBye(Next(*pair.coordinator_node, MessageKind::kBye));
   ASSERT_TRUE(left.has_value()) << left.error().message();
   EXPECT_EQ(left->reason, "it failed to render frame 2");
   EXPECT_EQ(left->message, "gpu0: an illegal memory access");
@@ -474,12 +474,11 @@ TEST(ProtocolTest, FiguresReadBackAsSent) {
 TEST(ProtocolTest, ACleanLeaveCarriesItsFigures) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.render_node,
-                   NodeLeave{.reason = "the coordinator node asked it to stop",
-                             .message = {},
-                             .figures = SomeFigures()})
+                   NodeBye{.reason = "the coordinator node asked it to stop",
+                           .message = {},
+                           .figures = SomeFigures()})
                   .has_value());
-  const auto left =
-      ReadLeave(Next(*pair.coordinator_node, MessageKind::kLeave));
+  const auto left = ReadBye(Next(*pair.coordinator_node, MessageKind::kBye));
   ASSERT_TRUE(left.has_value()) << left.error().message();
   ASSERT_TRUE(left->figures.has_value());
   ExpectSomeFigures(*left->figures);

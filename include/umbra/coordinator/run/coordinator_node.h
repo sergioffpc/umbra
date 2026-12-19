@@ -24,7 +24,7 @@
 //    with the frame in progress.
 // 2. The render node opens the stage itself. This may take minutes, while
 //    the other render nodes render on.
-// 3. The render node joins (kJoin) with the identity of the stage it opened.
+// 3. The render node joins (kReady) with the identity of the stage it opened.
 //    The stage identity is the digest of each layer the stage used, and of
 //    its color configuration
 //    (include/umbra/contract/provenance/stage_identity.h).
@@ -40,7 +40,7 @@
 //       another scene. A film of its passes, folded with the others', would
 //       be an image of neither scene.
 //
-// A render node that cannot open the stage leaves (kLeave), and says why.
+// A render node that cannot open the stage leaves (kBye), and says why.
 // The coordinator node warns of it as of a refusal. The greetings refuse a
 // render node of another build before any of this
 // (include/umbra/network/transport/transport.h). The coordinator node's log
@@ -188,7 +188,7 @@
 // of that render node that arrives is discarded, and the product film stays
 // intact. The render node's finished, unsent passes leave the progress.
 //
-// A render node leaves (kLeave) when it is asked to stop, or when its device
+// A render node leaves (kBye) when it is asked to stop, or when its device
 // fails. It sends its films first, so only the passes that no film holds
 // return. The run goes on, and the coordinator node warns of a failure. When no
 // render node is left, a run with a cluster waits for another to join. A run
@@ -207,7 +207,7 @@
 //
 // - Suspend. A suspend (RunControl) stops the handing out of blocks, and asks
 //   every render node to stop (kStop). Each render node sends its films and
-//   leaves (kLeave). Once every film is folded, or its render node lost, the
+//   leaves (kBye). Once every film is folded, or its render node lost, the
 //   coordinator node writes the checkpoint. The run ends suspended, and says
 //   that the same command resumes it.
 // - Cancel. A first interrupt only asks for a second, which confirms the

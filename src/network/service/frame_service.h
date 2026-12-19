@@ -56,7 +56,7 @@ inline constexpr std::chrono::milliseconds kPoll{250};
 // How the frames have gone so far:
 // - kRendering: they still render;
 // - kLeft: the render node left the run cleanly, its films sent;
-// - kFailed: the frames failed. The render node has said kLeave, unless
+// - kFailed: the frames failed. The render node has said kBye, unless
 //   the failure was a frame announced out of order.
 enum class FrameState : std::uint8_t { kRendering, kLeft, kFailed };
 
@@ -141,7 +141,7 @@ class FrameService {
   // 1. Its feeds hand out no more passes.
   // 2. Its devices finish their batches.
   // 3. The films of what they rendered go.
-  // 4. The frame's thread then says the render node leaves (kLeave).
+  // 4. The frame's thread then says the render node leaves (kBye).
   void StartLeaving(std::string reason) UMBRA_EXCLUDES(mutex_);
 
   // Acts on a message of `kind` whose payload is `payload`. Gives how the
@@ -224,7 +224,7 @@ class FrameService {
   [[nodiscard]] std::expected<void, base::core::Error> Render(
       base::quantity::FrameIndex number, base::quantity::ProductCount products);
 
-  // Leaves the run for `reason`. Says why (kLeave), and has the calling
+  // Leaves the run for `reason`. Says why (kBye), and has the calling
   // thread end the run.
   void Leave(const std::string& reason);
 
@@ -239,21 +239,21 @@ class FrameService {
   // ended.
   [[nodiscard]] bool IsLeaving() const UMBRA_EXCLUDES(mutex_);
 
-  // Says why the render node leaves cleanly (kLeave), once the frames are
+  // Says why the render node leaves cleanly (kBye), once the frames are
   // done with and its films sent. The leave carries `figures`, those of the
   // frame it leaves, if any. The calling thread then ends the run. Does
   // nothing when the render node does not leave.
   void SayLeaving(std::optional<protocol::RenderNodeFigures> figures)
       UMBRA_EXCLUDES(mutex_);
 
-  // Sends `leave` through the outbox, after what the outbox holds. The
+  // Sends `bye` through the outbox, after what the outbox holds. The
   // state says the render node has left before the leave is posted. The
   // coordinator node closes the connection once it reads the leave. The calling
   // thread then finds the connection closed. It must take that close for
   // the end of a leave, not for a lost coordinator node. Its kSilence wait for
   // the close thus starts as the leave is posted, not as it is sent. An
   // outbox that takes longer than kSilence to send it is stalled already.
-  void PostLeave(protocol::NodeLeave leave);
+  void PostLeave(protocol::NodeBye bye);
 
   // Records that the frames failed, as `message` says. Logs the message
   // and has the calling thread end the run. Once the run has ended, a frame

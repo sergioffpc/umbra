@@ -284,15 +284,15 @@ void Members::Admit(network::transport::Link link) {
 MemberEvent Members::Joining(std::size_t position,
                              const network::transport::Received& received) {
   const Member& member = *members_.at(position);
-  if (received.kind == MessageKind::kLeave) {
-    const auto left = network::protocol::ReadLeave(received.payload);
+  if (received.kind == MessageKind::kBye) {
+    const auto left = network::protocol::ReadBye(received.payload);
     std::string reason = left.has_value() ? left->reason : "no reason";
     UMBRA_LOG_WARNING(kCluster, "{} cannot take part in the run: {}",
                       member.Name(), reason);
     TurnAway(position, std::move(reason));
     return {};
   }
-  if (received.kind != MessageKind::kJoin) {
+  if (received.kind != MessageKind::kReady) {
     std::string reason =
         std::format("a {} message instead of joining",
                     network::transport::MessageKindName(received.kind));
@@ -300,27 +300,27 @@ MemberEvent Members::Joining(std::size_t position,
     TurnAway(position, std::move(reason));
     return {};
   }
-  auto join = network::protocol::ReadJoin(received.payload);
-  if (!join.has_value()) {
+  auto ready = network::protocol::ReadReady(received.payload);
+  if (!ready.has_value()) {
     UMBRA_LOG_WARNING(kCluster, "Turned {} away: {}", member.Name(),
-                      join.error().message());
-    TurnAway(position, std::string(join.error().message()));
+                      ready.error().message());
+    TurnAway(position, std::string(ready.error().message()));
     return {};
   }
-  return Join(position, *std::move(join));
+  return Join(position, *std::move(ready));
 }
 
 MemberEvent Members::Join(std::size_t position,
-                          network::protocol::NodeJoin join) {
+                          network::protocol::NodeReady ready) {
   Member& member = *members_.at(position);
   UMBRA_ASSERT(member.state == Member::State::kJoining,
                "Received hands Joining only the messages of a render node "
                "not accepted yet, and Look skips one gone");
-  member.figures.host = std::move(join.host);
-  member.figures.devices = std::move(join.devices);
-  member.figures.load_time = join.load_time;
+  member.figures.host = std::move(ready.host);
+  member.figures.devices = std::move(ready.devices);
+  member.figures.load_time = ready.load_time;
   if (auto differs =
-          contract::provenance::IdentityDifference(identity_, join.identity)) {
+          contract::provenance::IdentityDifference(identity_, ready.identity)) {
     Refuse(position, *std::move(differs));
     return {};
   }

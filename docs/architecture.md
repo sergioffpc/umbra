@@ -466,10 +466,10 @@ million paths.
         │                                            renders, commits it on kFrame;
         │                                            one BlockFeed per
         │                                            product frame; devices take
-        │ ◄────────────── kJoin (identity),          batches as from a counter
+        │ ◄────────────── kReady (identity),         batches as from a counter
         │ kAccepted or kRefused ─────────────────►
         │ ◄────────────── kCommitted,
-        │                 kLeave,
+        │                 kBye,
         │                 kBlockRequest,           delegate: the devices swap
         │                 kFilmReady              and zero their films; a
         │ kFilmSend ─────────────────────────────►  partial film every T
@@ -477,7 +477,7 @@ million paths.
         │ ◄────────────── kHeartbeat, every second:  no denoise, no write
         │                 passes finished per product frame (PassFeed::Rendered)
         │ kHeartbeat, every second; kStop ───────►  leaves: films first, then
-        │ ◄────────────── kLeave: reason, error,     kLeave
+        │ ◄────────────── kBye: reason, error,       kBye
         │                 figures of a clean leave
         │ ◄────────────── kFigures, on kFrame N+1    the frame's raw figures
         │                 or kEnd: N's figures       (RenderNodeFigures)
@@ -517,7 +517,7 @@ million paths.
      frame in progress.
   4. The render node opens the stage itself. That may take minutes, while
      the other render nodes render on.
-  5. The render node joins (`kJoin`) with the identity of the stage it
+  5. The render node joins (`kReady`) with the identity of the stage it
      opened (`include/umbra/contract/provenance/stage_identity.h`).
   6. The coordinator node accepts the render node (`kAccepted`) only when
      the two identities are the same, the order of the layers aside.
@@ -537,7 +537,7 @@ million paths.
   missing, or both configs. The coordinator node warns, naming the render
   node, and closes its connection. The render node warns of the reason once.
   A render node that cannot open the stage, or read a layer, leaves
-  (`kLeave`) instead of joining, and says why. The coordinator node warns of
+  (`kBye`) instead of joining, and says why. The coordinator node warns of
   it as of a refusal. The greetings refuse a render node of another build
   before any of this.
 
@@ -692,7 +692,7 @@ million paths.
   2. Its devices finish their batches.
   3. The film of every product frame in progress goes, as at the product
      frame's end.
-  4. The render node sends `kLeave`, with the reason and, for a failure,
+  4. The render node sends `kBye`, with the reason and, for a failure,
      the error.
   5. The render node waits for the coordinator node to close the connection.
 
@@ -757,7 +757,7 @@ million paths.
   holds the frame from the devices (`session::Session::CommitFrame`). The
   render node commits N+1 on every device only on N+1's announcement.
   First it checks the products announced against its own sync's. On a
-  mismatch it leaves (`kLeave`).
+  mismatch it leaves (`kBye`).
 
   A device that runs out of memory at its commit sits the frame out, and
   every frame after it. Out of memory is `kResourceExhausted`: Embree's or
@@ -825,7 +825,7 @@ million paths.
   - its machine's state over the frame, and the scene's file system;
   - the load, with its first frame.
 
-  A clean leave carries the figures with `kLeave`. After `kEnd`, the render
+  A clean leave carries the figures with `kBye`. After `kEnd`, the render
   node waits for the coordinator node to close the connection. The
   coordinator node waits at most 5 s for the last frame's figures.
 
@@ -898,7 +898,7 @@ umbra render scene.usda                                     apps/umbra
   Coordinate: open the stage, read the settings ◄──────────────── kRun ─────────────┤
     through UsdRender, reserve the films                   │  open the stage [load],  │
                                                            │    sync the first frame  │
-    accept it when its stage is the coordinator node's ◄──── kJoin: identity ───────┤
+    accept it when its stage is the coordinator node's ◄──── kReady: identity ──────┤
     for each frame, one after another:                     │                         │
       announce it ─────────────────────── kFrame ─────────────► commit it on each     │
                                                            │    device [commit];      │
@@ -1151,7 +1151,7 @@ no render node for one. What the user sends and sees is in
    RunControl: cancel ─► kEnd, close ─► delete `checkpoint`
                suspend ─► no block from now on; kStop to every render
                  node, and to each that joins ─► each sends its films,
-                 which fold, and leaves (kLeave), or is lost ─► none left:
+                 which fold, and leaves (kBye), or is lost ─► none left:
                  the frame before written ─► write `checkpoint`
    last render node gone, no cluster ─► the frame before written
      ─► write `checkpoint` ─► the run fails, resumable
@@ -1194,7 +1194,7 @@ A suspended run and a cancelled run end differently:
 From the moment a suspend is requested, no block goes out. That holds
 even for a block that the fold ending a product would answer. Render nodes
 stop on what they hold, and each device finishes the batch it renders.
-They leave once their films have gone (`kStop`, then `kLeave`).
+They leave once their films have gone (`kStop`, then `kBye`).
 
 A checkpoint holds each product film's current buffer (`ProductFilm`): the
 passes folded into it, with their ranges. The film's count plane is a part
@@ -1494,7 +1494,7 @@ buffers. They are created for it and destroyed once it is finished
    Nr ‖ Nc); or refused, saying why
  kRun: scene, settings, frames,     ─────────────► open the stage by the same path [load]
    the frame in progress
- accept when its stage is the       ◄─kJoin─────── host, devices, the stage's identity
+ accept when its stage is the       ◄─kReady────── host, devices, the stage's identity
    coordinator node's (kAccepted), refuse
    saying what differs (kRefused)
  kFrame N, its products' paths      ─────────────► commit N, synced ahead, on each device
@@ -1512,7 +1512,7 @@ buffers. They are created for it and destroyed once it is finished
  kEnd, after the last frame         ─────────────► its last figures; destroy the devices;
                                                      search for the next coordinator node
  SIGINT or SIGTERM on the render node: its devices finish their batches, its
-   films go out, then kLeave with its figures; it exits
+   films go out, then kBye with its figures; it exits
 ```
 
 A distributed render is one coordinator node and the render nodes that join

@@ -519,9 +519,9 @@ void FrameService::SayLeaving(
   });
 }
 
-void FrameService::PostLeave(protocol::NodeLeave leave) {
-  outbox_->Post([leave = std::move(leave)](transport::Connection& connection) {
-    return protocol::Send(connection, leave);
+void FrameService::PostLeave(protocol::NodeBye bye) {
+  outbox_->Post([bye = std::move(bye)](transport::Connection& connection) {
+    return protocol::Send(connection, bye);
   });
 }
 

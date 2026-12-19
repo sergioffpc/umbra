@@ -108,7 +108,7 @@ TEST(InMemoryTransportTest, AcceptsARenderNodeOfItsBuild) {
   EXPECT_EQ(render_node->peer, kCoordinatorNode);
 
   ExpectCarried(*render_node->control, *coordinator_node.control,
-                MessageKind::kJoin);
+                MessageKind::kReady);
   ExpectCarried(*coordinator_node.control, *render_node->control,
                 MessageKind::kFrame);
   ExpectCarried(*coordinator_node.control, *render_node->control,
