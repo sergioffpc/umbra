@@ -103,7 +103,7 @@ somam-se, como os lobos de uma mistura: 0,25 × 2 + 0,75 × 4 = 3,5 por esterrad
 <h2>2 · Quantidades com unidade</h2>
 <p>
 Um número cru não diz o que é. O tamanho de uma luz em metros e o ângulo de um cone em graus são ambos <code>float</code>.
-<code>core::Quantity&lt;Unit, Rep&gt;</code> guarda um número e põe a unidade no tipo, sem custo em tempo de execução
+<code>base::quantity::Quantity&lt;Unit, Rep&gt;</code> guarda um número e põe a unidade no tipo, sem custo em tempo de execução
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/base/quantity/quantity.h"><code>quantity.h</code></a>,
 <a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0069-quantities-carry-their-unit.md">ADR 0069</a>):
 </p>
@@ -121,7 +121,7 @@ fronteira, à entrada de uma dependência ou num encoder, lido por <code>.Value(
 <h2>3 · Contratos e asserts</h2>
 <p>
 Um tipo diz a medida de um número, não que ele é finito. Uma direção que devia ter comprimento 1, ou uma densidade 0, não
-falha onde nasce. Por isso uma função pública de um módulo de rendering declara o seu contrato
+falha onde nasce. Por isso uma função pública de um módulo do render backend declara o seu contrato
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0059-invariants-no-type-expresses-are-asserted.md">ADR 0059</a>):
 </p>
 <table>

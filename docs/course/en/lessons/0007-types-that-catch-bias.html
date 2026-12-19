@@ -103,7 +103,7 @@ add up, like the lobes of a mixture: 0.25 × 2 + 0.75 × 4 = 3.5 per steradian.<
 <h2>2 · Quantities with a unit</h2>
 <p>
 A raw number does not say what it is. A light's size in meters and a cone's angle in degrees are both <code>float</code>.
-<code>core::Quantity&lt;Unit, Rep&gt;</code> holds a number and puts the unit in the type, at no runtime cost
+<code>base::quantity::Quantity&lt;Unit, Rep&gt;</code> holds a number and puts the unit in the type, at no runtime cost
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/base/quantity/quantity.h"><code>quantity.h</code></a>,
 <a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0069-quantities-carry-their-unit.md">ADR 0069</a>):
 </p>
@@ -121,7 +121,7 @@ boundary, at the entry to a dependency or in an encoder, read through <code>.Val
 <h2>3 · Contracts and asserts</h2>
 <p>
 A type states a number's measure, not that it is finite. A direction that should have length 1, or a density of 0, does not
-fail where it is born. So a public function of a rendering module declares its contract
+fail where it is born. So a public function of a module of the render backend declares its contract
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0059-invariants-no-type-expresses-are-asserted.md">ADR 0059</a>):
 </p>
 <table>

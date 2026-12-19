@@ -22,25 +22,25 @@ que continua, o peso do MIS e a Russian roulette. E fazer as contas de cada pass
 <p class="score"></p>
 
 <div class="q" data-correct="1">
-<div class="prompt">Em que camada de módulos vive o <code>integrator</code>?</div>
+<div class="prompt">Em que grupo de módulos vive o <code>integrator</code>?</div>
 <div class="opts">
-<button>Nos backends, ao lado do Embree e do OptiX.</button>
-<button>No rendering single-source, compilado por clang e nvcc.</button>
-<button>No contrato dos devices, com o pass counter e os films.</button>
-<button>No render node, ao lado do delegate e do remote.</button>
+<button>Nos device backends, ao lado do Embree e do OptiX.</button>
+<button>No render backend, compilado por clang e nvcc.</button>
+<button>No contract, com o pass counter e os films.</button>
+<button>No render frontend, ao lado do delegate e da session.</button>
 </div>
-<div class="why">O <code>integrator</code> é o único módulo de rendering que depende dos outros seis. Os backends dependem dele.</div>
+<div class="why">O <code>integrator</code> é o único módulo do render backend que depende dos outros sete. Os devices correm-no.</div>
 </div>
 
 <div class="q" data-correct="3">
 <div class="prompt">Quem dá ao <code>integrator</code> o trace de um ray no CPU?</div>
 <div class="opts">
 <button>O <code>light</code>, que conhece a posição das luzes.</button>
-<button>O <code>delegate</code>, que tem a geometria da cena.</button>
+<button>O <code>scene</code>, que tem a geometria dos prims.</button>
 <button>O <code>camera</code>, que gera os rays da câmara.</button>
-<button>O <code>device/cpu</code>, que chama a BVH do Embree.</button>
+<button>O <code>cpu</code>, que chama a BVH do Embree.</button>
 </div>
-<div class="why">O código single-source não alcança bridges. O backend traz o Embree (CPU) ou o OptiX (GPU).</div>
+<div class="why">O render backend não alcança bridges. O device backend traz o Embree (CPU) ou o OptiX (GPU).</div>
 </div>
 
 <div class="q" data-correct="0">

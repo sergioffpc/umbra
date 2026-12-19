@@ -47,11 +47,11 @@ each one divides its light, and why a path carries ratios. It takes about 25 min
 <div class="prompt">Why can the <code>spectrum</code> code not call a bridge?</div>
 <div class="opts">
 <button>Because the coordinator node also links <code>spectrum</code>.</button>
-<button>Because <code>spectrum</code> lives on the delegate's side.</button>
+<button>Because <code>spectrum</code> lives in the render frontend.</button>
 <button>Because bridges exist only in the integration tests.</button>
 <button>Because nvcc compiles it too, and does not see the bridges.</button>
 </div>
-<div class="why">From lesson 3: the rendering modules are single-source, and stay away from the bridges (ADR 0066).</div>
+<div class="why">From lesson 3: the render backend is single-source, and reaches no bridge (ADR 0066).</div>
 </div>
 
 <h2>The central idea: one path, four points of the spectrum</h2>

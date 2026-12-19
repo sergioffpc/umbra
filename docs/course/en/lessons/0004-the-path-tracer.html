@@ -22,25 +22,25 @@ that continues, the MIS weight and the Russian roulette. You can also work out e
 <p class="score"></p>
 
 <div class="q" data-correct="1">
-<div class="prompt">In which layer of modules does <code>integrator</code> live?</div>
+<div class="prompt">In which group of modules does <code>integrator</code> live?</div>
 <div class="opts">
-<button>In the backends, next to Embree and OptiX.</button>
-<button>In single-source rendering, compiled by clang and nvcc.</button>
-<button>In the device contract, with the pass counter and films.</button>
-<button>In the render node, next to delegate and remote.</button>
+<button>In the device backends, next to Embree and OptiX.</button>
+<button>In the render backend, compiled by clang and nvcc.</button>
+<button>In the contract, with the pass counter and films.</button>
+<button>In the render frontend, next to delegate and session.</button>
 </div>
-<div class="why"><code>integrator</code> is the only rendering module that depends on the other six. The backends depend on it.</div>
+<div class="why"><code>integrator</code> is the one module of the render backend that depends on the other seven. The devices run it.</div>
 </div>
 
 <div class="q" data-correct="3">
 <div class="prompt">Who gives <code>integrator</code> the trace of a ray on the CPU?</div>
 <div class="opts">
 <button><code>light</code>, which knows where the lights are.</button>
-<button><code>delegate</code>, which holds the scene's geometry.</button>
+<button><code>scene</code>, which holds the prims' geometry.</button>
 <button><code>camera</code>, which generates the camera rays.</button>
-<button><code>device/cpu</code>, which calls Embree's BVH.</button>
+<button><code>cpu</code>, which calls Embree's BVH.</button>
 </div>
-<div class="why">Single-source code reaches no bridge. The backend brings Embree (CPU) or OptiX (GPU).</div>
+<div class="why">The render backend reaches no bridge. The device backend brings Embree (CPU) or OptiX (GPU).</div>
 </div>
 
 <div class="q" data-correct="0">
