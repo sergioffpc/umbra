@@ -101,9 +101,10 @@ void PostOwnDevices(const RenderNode& node,
 // sampler has caught so far. Until the render node is ready, it holds
 // nothing else. From then on it says how far the feeds are and what each
 // device says of itself, and the devices' figures go on the process's board.
-protocol::NodeHeartbeat HeartbeatOf(const BeatSources& sources) {
+protocol::NodeHeartbeat HeartbeatOf(const BeatSources& sources)
+    UMBRA_REQUIRES(sources.ready) {
   protocol::NodeHeartbeat heartbeat;
-  if (const NodeStage* const stage = sources.stage.load(); stage != nullptr) {
+  if (const NodeStage* const stage = sources.stage; stage != nullptr) {
     heartbeat = sources.feeds->Heartbeat();
     heartbeat.devices = stage->LiveFigures();
     PostOwnDevices(*sources.node, *sources.host, heartbeat.devices);
@@ -115,6 +116,18 @@ protocol::NodeHeartbeat HeartbeatOf(const BeatSources& sources) {
     heartbeat.sampled_network = waits->network;
   }
   return heartbeat;
+}
+
+// Posts the heartbeat of `sources` now through `outbox`. It builds and
+// posts the heartbeat in one hold of `sources.ready`, so that kReady never
+// passes a heartbeat built before it.
+void PostHeartbeat(Outbox& outbox, const BeatSources& sources)
+    UMBRA_EXCLUDES(sources.ready) {
+  const std::scoped_lock lock(sources.ready);
+  outbox.Post(
+      [heartbeat = HeartbeatOf(sources)](transport::Connection& connection) {
+        return protocol::Send(connection, heartbeat);
+      });
 }
 
 }  // namespace
@@ -133,10 +146,7 @@ void Beat(const std::stop_token& stop, Outbox& outbox,
     if (clock() < next) {
       continue;
     }
-    outbox.Post(
-        [heartbeat = HeartbeatOf(sources)](transport::Connection& connection) {
-          return protocol::Send(connection, heartbeat);
-        });
+    PostHeartbeat(outbox, sources);
     next = clock() + protocol::kHeartbeatInterval;
   }
   // The run's devices render no more.

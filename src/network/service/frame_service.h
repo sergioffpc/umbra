@@ -17,7 +17,6 @@
 
 #pragma once
 
-#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -66,11 +65,18 @@ enum class FrameState : std::uint8_t { kRendering, kLeft, kFailed };
 // the live figures of the devices of `stage`, which render for `node` on
 // `host`.
 struct BeatSources {
+  // The feeds of the frames, which say how far each product frame is.
   const FrameFeeds* feeds;
+  // Held while a heartbeat is built and posted, and while kReady is posted
+  // and the stage stored. The outbox sends in the order of posting. So every
+  // heartbeat before kReady holds nothing of the stage, and none after it.
+  mutable std::mutex ready;
   // Null until the render node is ready (kReady). A heartbeat then holds
   // nothing of a frame, a pass or a device.
-  std::atomic<const NodeStage * UMBRA_NULLABLE> stage;
+  const NodeStage* UMBRA_NULLABLE stage UMBRA_GUARDED_BY(ready);
+  // The render node, whose devices the board names.
   const RenderNode* node;
+  // The host name of the render node's machine, which the board names too.
   const base::identity::HostName* host;
 };
 

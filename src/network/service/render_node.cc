@@ -113,6 +113,7 @@
 #include <format>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <stop_token>
@@ -228,9 +229,9 @@ RunEnd LeaveBeforeJoining(transport::Connection& connection,
 
 // A stage that opened, and what its join says of it.
 struct OpenedStage {
-  // The stage.
+  // The stage the caller opened, which renders the run's frames.
   std::unique_ptr<NodeStage> stage;
-  // The identity of the stage.
+  // The digest of each layer the stage used, which kReady carries.
   contract::provenance::StageIdentity identity;
   // How long the stage took to open, by the run's clock.
   std::chrono::nanoseconds load_time{};
@@ -262,25 +263,28 @@ std::expected<OpenedStage, std::string> OpenStage(
   };
 }
 
-// Joins the run `run` of the coordinator node of `link`, as `node`, with
-// `opened`, and waits to be accepted. The link's control connection is open.
-// Once the render node is ready, the heartbeats of `sources` hold the
-// stage's frames and devices. Gives how the run ends when the render node is
-// not accepted.
-std::optional<RunEnd> Join(transport::Link& link, const RenderNode& node,
+// Joins the run `run` of the coordinator node of `link`, as the render node
+// of `sources`, with `opened`, and waits to be accepted. The link's control
+// connection is open. kReady goes out through `outbox`, after every
+// heartbeat posted before it. From then on, the heartbeats of `sources` hold
+// the stage's frames and devices. Gives how the run ends when the render
+// node is not accepted.
+std::optional<RunEnd> Join(transport::Link& link, Outbox& outbox,
                            const protocol::RunMessage& run, OpenedStage& opened,
-                           BeatSources& sources) {
+                           BeatSources& sources) UMBRA_EXCLUDES(sources.ready) {
   transport::Connection& connection = *link.control;
-  const protocol::NodeReady ready{
-      .devices = node.devices,
-      .identity = std::move(opened.identity),
-      .load_time = opened.load_time,
-  };
-  if (!protocol::Send(connection, ready).has_value()) {
-    return RunEnd::kCoordinatorNodeLost;
+  {
+    const std::scoped_lock lock(sources.ready);
+    outbox.Post([ready = protocol::NodeReady{
+                     .devices = sources.node->devices,
+                     .identity = std::move(opened.identity),
+                     .load_time = opened.load_time,
+                 }](transport::Connection& sending) {
+      return protocol::Send(sending, ready);
+    });
+    sources.stage = opened.stage.get();
   }
-  // After kReady, so that no heartbeat before it holds a frame or a device.
-  sources.stage.store(opened.stage.get());
+  // A kReady not sent leaves the connection closed, which the wait finds.
   if (const auto refused = AwaitAcceptance(connection)) {
     return refused;
   }
@@ -311,6 +315,7 @@ RunEnd ServeRun(transport::Link& link, const RenderNode& node,
   // the stage, the feeds and the outbox it reads are destroyed.
   BeatSources sources{
       .feeds = &feeds,
+      .ready = {},
       .stage = nullptr,
       .node = &node,
       .host = &link.host,
@@ -321,7 +326,7 @@ RunEnd ServeRun(transport::Link& link, const RenderNode& node,
   if (!opened.has_value()) {
     return LeaveBeforeJoining(connection, opened.error());
   }
-  if (const auto refused = Join(link, node, *run, *opened, sources);
+  if (const auto refused = Join(link, outbox, *run, *opened, sources);
       refused.has_value()) {
     return *refused;
   }

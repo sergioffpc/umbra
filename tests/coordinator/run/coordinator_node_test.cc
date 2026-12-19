@@ -2084,8 +2084,9 @@ void ExpectRefused(
 // The coordinator node hears the heartbeats of a render node that is not
 // ready, and keeps it as joining. The render node sends three heartbeats
 // while its stage opens, then says it is ready, and is accepted. It takes
-// no part in the run before that. Another render node renders the run, and
-// the first one then closes its connection.
+// no part in the run before that: no message but heartbeats comes between
+// kRun and kAccepted. Another render node renders the run, and the first
+// one then closes its connection.
 TEST_F(CoordinatorNodeTest, HearsTheHeartbeatsOfARenderNodeThatIsNotReady) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
@@ -2138,7 +2139,7 @@ std::optional<base::machine::LiveWaits> AwaitWaits(
   while (std::chrono::steady_clock::now() < until) {
     for (const base::machine::LiveWaits& waits :
          base::machine::ReadLiveWaits()) {
-      if (waits.node == host && waits.latest.waits.disk == disk) {
+      if (waits.host == host && waits.latest.waits.disk == disk) {
         return waits;
       }
     }
@@ -2217,7 +2218,7 @@ TEST_F(CoordinatorNodeTest, PostsTheSampledWaitsOfARenderNodeFromItsRunOn) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_TRUE(std::ranges::none_of(base::machine::ReadLiveWaits(),
                                    [&](const base::machine::LiveWaits& waits) {
-                                     return waits.node == host;
+                                     return waits.host == host;
                                    }));
 }
 
