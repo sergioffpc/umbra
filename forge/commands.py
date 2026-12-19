@@ -1283,9 +1283,21 @@ def changes(options: Options) -> list[Step]:
 
 
 def gate(options: Options) -> list[Step]:
-    """Returns the step that checks the build and sanitizer jobs passed."""
+    """Returns the step that checks the jobs the run needed passed."""
     del options  # Unused: --gate takes no options.
     return [Call("forge.gate")]
+
+
+def nightly_start(options: Options) -> list[Step]:
+    """Returns the step that decides whether the nightly run starts."""
+    del options  # Unused: --nightly-start takes no options.
+    return [Call("forge.nightly", ["--start"])]
+
+
+def nightly_report(options: Options) -> list[Step]:
+    """Returns the step that keeps the issue of the failed nights."""
+    del options  # Unused: --nightly-report takes no options.
+    return [Call("forge.nightly", ["--report"])]
 
 
 def trim_ccache(options: Options) -> list[Step]:
@@ -2010,8 +2022,8 @@ COVERAGE = Command(
                 "Clang source-based coverage of every umbra source file, those"
                 " no test reaches at 0%; the tests and the bridges to the"
                 " dependencies are left out, and the GPU module is reported"
-                " apart. It informs and has no minimum: CI runs it on every"
-                " push to develop."
+                " apart. It informs and has no minimum: CI runs it in its"
+                " nightly run."
             ),
         ),
         Flavor(
@@ -2273,8 +2285,8 @@ BENCH = Command(
             ),
         ),
         Flavor(
-            "Fetch the benchmark results of the last successful develop run,"
-            " the base of the bench job's comparison.",
+            "Fetch the benchmark results of the last successful nightly run"
+            " on develop, the base of the bench job's comparison.",
             bench_baseline,
             "--baseline",
             flag=switch("--baseline", "", "fetch the results of develop"),
@@ -2367,8 +2379,8 @@ AUDIT = Command(
                 " without ccache, in build/repeatable/first and"
                 " build/repeatable/second, installs each next to its tree and"
                 " compares the two installed trees path by path. It takes"
-                " two cold release builds. CI runs it on a release pull"
-                " request only, in its repeatable job."
+                " two cold release builds. CI runs it in its nightly run and"
+                " on a release pull request, in its repeatable job."
             ),
         ),
         Flavor(
@@ -2423,7 +2435,8 @@ AUDIT = Command(
 CI = Command(
     "ci",
     "Check what CI checks of its run: the pull request, the jobs it needs"
-    " and their results; dispatch a run; keep its compiler caches.",
+    " and their results; dispatch a run; keep its compiler caches; decide"
+    " and report the nightly run.",
     (
         Flavor(
             "Check the branch name and the commits of the run's pull"
@@ -2482,11 +2495,40 @@ CI = Command(
             ci=True,
         ),
         Flavor(
-            "Pass when every build and sanitizer job the run needed passed"
-            " or was skipped.",
+            "Pass when every job the run needed passed or was skipped.",
             gate,
             "--gate",
             flag=switch("--gate", "", "check the jobs the run needed"),
+            ci=True,
+        ),
+        Flavor(
+            "Tell whether a scheduled nightly run starts: not when develop"
+            " holds no commit newer than the last nightly run that passed.",
+            nightly_start,
+            "--nightly-start",
+            flag=switch(
+                "--nightly-start", "", "tell whether the nightly run starts"
+            ),
+            details=(
+                "The answer is the step output starts (see forge/nightly.py);"
+                " gh authenticates with GH_TOKEN, which needs actions: read."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Open or update the issue of a failed nightly run, with its"
+            " failed jobs and the commits since the last one that passed;"
+            " close the issue when the run passed.",
+            nightly_report,
+            "--nightly-report",
+            flag=switch(
+                "--nightly-report", "", "keep the issue of the failed nights"
+            ),
+            details=(
+                "It reads the run's jobs from the GitHub API; gh"
+                " authenticates with GH_TOKEN, which needs actions: read and"
+                " issues: write."
+            ),
             ci=True,
         ),
         Flavor(
