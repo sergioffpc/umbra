@@ -83,6 +83,7 @@
 #include "umbra/base/math/reach.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/sampled_density.h"
 #include "umbra/render/backend/density/spectral_density.h"
@@ -185,8 +186,8 @@ struct ShadedPoint {
   base::math::Directionf<base::math::World> outgoing;
   // The albedo of the surface, linear RGB in ACEScg.
   base::colorimetry::Color base_color;
-  // The time of the path, from 0 when the shutter opens to 1 when it closes.
-  float time = 0.0F;
+  // The time of the path, within the shutter.
+  base::quantity::ShutterFraction time{0.0F};
 };
 
 // The light of one sample, and the shadow ray it waits for.

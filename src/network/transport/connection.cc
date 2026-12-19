@@ -62,11 +62,12 @@ void Count(std::atomic<T>& counter, T value) {
   counter.fetch_add(value, std::memory_order_relaxed);
 }
 
-// The nanoseconds from `start` to now, for a time figure.
-std::int64_t NanosecondsSince(Clock::time_point start) {
-  return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() -
-                                                              start)
-      .count();
+// Adds the time from `start` to now to the time figure `counter`, which
+// counts nanoseconds.
+void CountSince(std::atomic<std::int64_t>& counter, Clock::time_point start) {
+  const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+      Clock::now() - start);
+  Count<std::int64_t>(counter, elapsed.count());
 }
 
 // Adds to a time figure how long a message arrives within one Receive. The
@@ -84,7 +85,7 @@ class TransferClock {
   // Adds the time since Start to the figure, when Start has run.
   ~TransferClock() {
     if (start_.has_value()) {
-      Count(figure_, NanosecondsSince(*start_));
+      CountSince(figure_, *start_);
     }
   }
 
@@ -116,6 +117,7 @@ struct ProcessSums {
   // See ProcessLinkFigures.
   std::atomic<std::uint64_t> received_bytes{0};
   // See ProcessLinkFigures, in nanoseconds.
+  // NOLINTNEXTLINE(umbra-unit-time): std::atomic sums a count.
   std::atomic<std::int64_t> stalled_nanoseconds{0};
 };
 
@@ -148,7 +150,7 @@ std::expected<void, Error> Connection::SendParts(
   const std::scoped_lock lock(send_mutex_);
   const Clock::time_point start = Clock::now();
   auto written = WriteMessage(kind, length, parts);
-  Count(send_nanoseconds_, NanosecondsSince(start));
+  CountSince(send_nanoseconds_, start);
   if (!written.has_value()) {
     Close();
     return written;

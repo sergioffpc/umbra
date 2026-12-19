@@ -5,7 +5,7 @@
 //
 // 1. At the first Begin, the display resolves tev's host. It tries each of
 //    the host's addresses with a nonblocking connect, and waits at most
-//    kTevTimeoutMs for each.
+//    kTevTimeout for each.
 // 2. At each Begin, the display names the product's channels
 //    "<var>.<channel>". It sends a create-image packet sized to the data
 //    window.
@@ -18,7 +18,7 @@
 //       all channels of a pixel together.
 //    The display sizes the packet once for all the values. It rounds half
 //    vars to half first, a block at a time.
-// 4. Every send waits at most kTevTimeoutMs for room. A timeout or an error
+// 4. Every send waits at most kTevTimeout for room. A timeout or an error
 //    warns once, and closes the connection for the rest of the render. So a
 //    slow or closed tev never holds the render back.
 
@@ -138,14 +138,16 @@ std::expected<HostPort, Error> SplitHostPort(std::string_view text,
   return parts;
 }
 
-// Waits at most kTevTimeoutMs until `descriptor` can be written to. Returns
+// Waits at most kTevTimeout until `descriptor` can be written to. Returns
 // 0, or the errno of why it cannot. A signal that interrupts the wait starts
 // it again for the whole time, so a signal may lengthen the wait.
 int AwaitWritable(int descriptor) {
   pollfd writable{.fd = descriptor, .events = POLLOUT, .revents = 0};
-  int ready = poll(&writable, 1, kTevTimeoutMs);
+  // poll takes its timeout as a count of milliseconds.
+  const int timeout = static_cast<int>(kTevTimeout.count());
+  int ready = poll(&writable, 1, timeout);
   while (ready < 0 && errno == EINTR) {
-    ready = poll(&writable, 1, kTevTimeoutMs);
+    ready = poll(&writable, 1, timeout);
   }
   if (ready == 0) {
     return ETIMEDOUT;
@@ -154,7 +156,7 @@ int AwaitWritable(int descriptor) {
 }
 
 // Sends what `descriptor` takes of `bytes` once it has room, within
-// kTevTimeoutMs. Returns how many bytes it took, which is 0 when a signal
+// kTevTimeout. Returns how many bytes it took, which is 0 when a signal
 // interrupts the send. Otherwise returns the errno of why it cannot.
 // MSG_NOSIGNAL keeps a closed tev from raising SIGPIPE, which ends umbra.
 std::expected<std::size_t, int> SendSome(int descriptor,
@@ -176,7 +178,7 @@ std::expected<std::size_t, int> SendSome(int descriptor,
 }
 
 // Connects the nonblocking socket `descriptor` to `info`'s address within
-// kTevTimeoutMs. Returns 0, or the errno of the failure.
+// kTevTimeout. Returns 0, or the errno of the failure.
 int ConnectWithin(int descriptor, const addrinfo& info) {
   if (connect(descriptor, info.ai_addr, info.ai_addrlen) == 0) {
     return 0;

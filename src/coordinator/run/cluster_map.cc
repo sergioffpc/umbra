@@ -34,6 +34,7 @@
 #include "umbra/base/quantity/apportion.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -209,7 +210,7 @@ RenderNodeRow Finished(NodeSums sums) {
 
 // The time code of a frame as the map names it, such as "1001", or
 // "default".
-std::string FrameName(std::optional<double> time_code) {
+std::string FrameName(std::optional<base::quantity::TimeCode> time_code) {
   return time_code.has_value() ? std::format("{}", *time_code)
                                : std::string("default");
 }
@@ -221,7 +222,7 @@ std::string SatOutText(const RenderNodeRow& row) {
     return {};
   }
   std::string frames;
-  for (const std::optional<double>& time_code : row.sat_out) {
+  for (const std::optional<base::quantity::TimeCode>& time_code : row.sat_out) {
     frames += (frames.empty() ? "" : ", ") + FrameName(time_code);
   }
   return std::format(

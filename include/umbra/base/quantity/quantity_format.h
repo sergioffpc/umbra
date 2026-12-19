@@ -23,7 +23,10 @@
 //
 // A duration's unit holds seconds. Below a minute, a duration takes an SI
 // prefix of the second. From a minute, it is written in whole seconds. From
-// an hour, it is written in whole minutes.
+// an hour, it is written in whole minutes. FormatMinutesAndHours writes
+// those last two forms. It also writes them for the durations of the
+// diagnostics (include/umbra/base/diagnostic/number_format.h), so a duration
+// of a minute or more reads the same everywhere.
 //
 // An angle is written in degrees, whatever unit holds it, since few people
 // read radians. The degree sign follows the number with no space.
@@ -60,6 +63,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <concepts>
 #include <cstddef>
 #include <format>
@@ -73,6 +77,20 @@
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::base::quantity {
+
+// Writes `time`, a duration of a minute or more, in minutes and hours:
+//
+// - below an hour, whole minutes and seconds ("1 min 12 s");
+// - from an hour, whole hours and minutes ("2 h 5 min").
+//
+// The time is rounded to the last unit shown. 3599.6 s thus reads
+// "1 h 0 min", never "60 min 0 s". A negative time keeps its sign.
+[[nodiscard]] std::string FormatMinutesAndHours(
+    std::chrono::duration<double> time);
+
+}  // namespace umbra::base::quantity
 
 namespace umbra::base::quantity::quantity_format_internal {
 
@@ -95,7 +113,7 @@ struct TimeUnit {
   std::string_view symbol;
   // The unit's length in seconds. This table belongs to the formatter,
   // where time becomes text.
-  // NOLINTNEXTLINE(umbra-unit-field): the formatter's table of time.
+  // NOLINTNEXTLINE(umbra-unit-field,umbra-unit-time): the formatter's table.
   double seconds;
 };
 

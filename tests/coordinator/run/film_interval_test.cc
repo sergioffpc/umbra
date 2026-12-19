@@ -174,10 +174,10 @@ TEST_F(FilmIntervalTest, FilmsBeyondTheBudgetAreHeldAtSixtyWithAHint) {
   const FrameReport& report = figures->frames.front();
   ASSERT_EQ(report.render_nodes.size(), 1U);
   const NodeMeasures& measures = report.render_nodes.front().measures;
-  ASSERT_TRUE(measures.film_interval_seconds.has_value());
-  EXPECT_NEAR(*measures.film_interval_seconds, (1.0 + 60.0) / 2.0, kNear);
-  ASSERT_TRUE(measures.film_seconds.has_value());
-  EXPECT_NEAR(*measures.film_seconds, 7.0, kNear);
+  ASSERT_TRUE(measures.film_interval.has_value());
+  EXPECT_NEAR(measures.film_interval->count(), (1.0 + 60.0) / 2.0, kNear);
+  ASSERT_TRUE(measures.film_cost.has_value());
+  EXPECT_NEAR(measures.film_cost->count(), 7.0, kNear);
   ASSERT_TRUE(measures.film_interval_held.has_value());
   EXPECT_NEAR(measures.film_interval_held->wanted.count(), 70.0, kNear);
 

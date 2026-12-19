@@ -59,6 +59,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/rational.h"
+#include "umbra/base/quantity/time_code.h"
 
 namespace umbra::movie {
 namespace {
@@ -84,7 +85,7 @@ constexpr Rational kFilm{24, 1};
 struct FrameSpec {
   // Its time code, written as its frame attribute. None writes no frame
   // attribute.
-  std::optional<double> time_code;
+  std::optional<base::quantity::TimeCode> time_code;
   // Its framesPerSecond attribute. None writes no such attribute.
   std::optional<Rational> rate = kFilm;
   // Its display window, from (0, 0).
@@ -181,7 +182,7 @@ class EncodeTest : public ::testing::Test {
       const std::vector<double>& time_codes, FrameSpec spec = {}) const {
     std::vector<std::string> files;
     for (const double time_code : time_codes) {
-      spec.time_code = time_code;
+      spec.time_code = base::quantity::TimeCode(time_code);
       files.push_back(Write(std::format("beauty.{}.exr", time_code), spec));
     }
     return files;
@@ -334,8 +335,9 @@ TEST_F(EncodeTest, RefusesAFileWithNoFrame) {
 // Every file must have a framesPerSecond attribute. A frame with none
 // fails.
 TEST_F(EncodeTest, RefusesAFileWithNoRate) {
-  const std::vector<std::string> files = {
-      Write("frame.exr", {.time_code = 1.0, .rate = std::nullopt})};
+  const std::vector<std::string> files = {Write(
+      "frame.exr",
+      {.time_code = base::quantity::TimeCode(1.0), .rate = std::nullopt})};
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
                 "has no framesPerSecond attribute");
@@ -345,8 +347,9 @@ TEST_F(EncodeTest, RefusesAFileWithNoRate) {
 // after one at 24 fails.
 TEST_F(EncodeTest, RefusesFramesAtAnotherRate) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.time_code = 1.0}),
-      Write("b.exr", {.time_code = 2.0, .rate = Rational(25, 1)}),
+      Write("a.exr", {.time_code = base::quantity::TimeCode(1.0)}),
+      Write("b.exr", {.time_code = base::quantity::TimeCode(2.0),
+                      .rate = Rational(25, 1)}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -357,9 +360,10 @@ TEST_F(EncodeTest, RefusesFramesAtAnotherRate) {
 // after an 8 × 6 one fails.
 TEST_F(EncodeTest, RefusesFramesOfAnotherDisplayWindow) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.time_code = 1.0}),
-      Write("b.exr",
-            {.time_code = 2.0, .resolution = {10, 6}, .data_size = {10, 6}}),
+      Write("a.exr", {.time_code = base::quantity::TimeCode(1.0)}),
+      Write("b.exr", {.time_code = base::quantity::TimeCode(2.0),
+                      .resolution = {10, 6},
+                      .data_size = {10, 6}}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -370,8 +374,9 @@ TEST_F(EncodeTest, RefusesFramesOfAnotherDisplayWindow) {
 // ratio 2 after one of ratio 1 fails.
 TEST_F(EncodeTest, RefusesFramesOfAnotherPixelAspectRatio) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.time_code = 1.0}),
-      Write("b.exr", {.time_code = 2.0, .pixel_aspect_ratio = 2.0F}),
+      Write("a.exr", {.time_code = base::quantity::TimeCode(1.0)}),
+      Write("b.exr", {.time_code = base::quantity::TimeCode(2.0),
+                      .pixel_aspect_ratio = 2.0F}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -381,8 +386,9 @@ TEST_F(EncodeTest, RefusesFramesOfAnotherPixelAspectRatio) {
 // 4:2:0 needs an even width and height. A 7 × 6 frame fails.
 TEST_F(EncodeTest, RefusesAnOddWidthOrHeight) {
   const std::vector<std::string> files = {
-      Write("odd.exr",
-            {.time_code = 1.0, .resolution = {7, 6}, .data_size = {7, 6}}),
+      Write("odd.exr", {.time_code = base::quantity::TimeCode(1.0),
+                        .resolution = {7, 6},
+                        .data_size = {7, 6}}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -394,7 +400,8 @@ TEST_F(EncodeTest, RefusesAnOddWidthOrHeight) {
 // and fails.
 TEST_F(EncodeTest, RefusesAPixelAspectRatioNoMovieHolds) {
   const std::vector<std::string> files = {
-      Write("odd.exr", {.time_code = 1.0, .pixel_aspect_ratio = 0.0001234567F}),
+      Write("odd.exr", {.time_code = base::quantity::TimeCode(1.0),
+                        .pixel_aspect_ratio = 0.0001234567F}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -405,8 +412,9 @@ TEST_F(EncodeTest, RefusesAPixelAspectRatioNoMovieHolds) {
 // is albedo fails.
 TEST_F(EncodeTest, RefusesAFrameWithoutTheLayer) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.time_code = 1.0}),
-      Write("b.exr", {.time_code = 2.0, .layer = "albedo"}),
+      Write("a.exr", {.time_code = base::quantity::TimeCode(1.0)}),
+      Write("b.exr",
+            {.time_code = base::quantity::TimeCode(2.0), .layer = "albedo"}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -416,8 +424,8 @@ TEST_F(EncodeTest, RefusesAFrameWithoutTheLayer) {
 // Every frame must be distinct. Two files of frame 1 fail.
 TEST_F(EncodeTest, RefusesTwoFilesOfOneFrame) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.time_code = 1.0}),
-      Write("b.exr", {.time_code = 1.0}),
+      Write("a.exr", {.time_code = base::quantity::TimeCode(1.0)}),
+      Write("b.exr", {.time_code = base::quantity::TimeCode(1.0)}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,

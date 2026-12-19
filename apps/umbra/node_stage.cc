@@ -34,6 +34,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/render_product.h"
@@ -65,7 +66,8 @@ class SessionStage final : public network::service::NodeStage {
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
-      std::uint32_t number, std::optional<double> time_code) override {
+      std::uint32_t number,
+      std::optional<base::quantity::TimeCode> time_code) override {
     if (auto started = session_->StartFrame(number, time_code); !started) {
       return std::unexpected(started.error());
     }

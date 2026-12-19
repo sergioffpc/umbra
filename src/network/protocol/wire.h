@@ -28,6 +28,11 @@
 // Optionals. An optional is a byte, then the value when the byte is 1. The
 // byte is 0 for an optional with no value.
 //
+// Durations. A duration is its nanoseconds, a signed 64-bit count, whatever
+// type holds it in memory
+// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md). So no time
+// crosses as a float of seconds, and every time has one unit on the wire.
+//
 // Strings and arrays. A string is its length in bytes, a 64-bit count, then
 // its bytes. An array is its count of elements, then its elements one after
 // another. A reader checks every count against the bytes left before it
@@ -45,10 +50,13 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -317,6 +325,60 @@ inline void PutOptionalBytes(WireWriter& out,
 inline std::optional<base::quantity::Bytes> GetOptionalBytes(WireReader& wire) {
   return GetOptional<std::uint64_t>(wire).transform(
       [](std::uint64_t count) { return base::quantity::Bytes(count); });
+}
+
+// The nanoseconds of `time`, as a duration crosses. A time finer than a
+// nanosecond rounds to the nearest one. A time past what the count holds,
+// 292 years, is the largest count, or the smallest below zero. NaN is 0.
+[[nodiscard]] inline std::int64_t NanosecondsOf(
+    std::chrono::duration<double> time) {
+  constexpr double kNanosecondsPerSecond = 1e9;
+  // 2⁶³, the first double past the largest count.
+  constexpr double kLimit = 9223372036854775808.0;
+  const double nanoseconds = std::round(time.count() * kNanosecondsPerSecond);
+  if (std::isnan(nanoseconds)) {
+    return 0;
+  }
+  if (nanoseconds >= kLimit) {
+    return std::numeric_limits<std::int64_t>::max();
+  }
+  if (nanoseconds < -kLimit) {
+    return std::numeric_limits<std::int64_t>::min();
+  }
+  return static_cast<std::int64_t>(nanoseconds);
+}
+
+// Writes `time`, a duration of fractional seconds: its nanoseconds, in 64
+// bits. NanosecondsOf rounds it.
+inline void PutDuration(WireWriter& out, std::chrono::duration<double> time) {
+  out.Put(NanosecondsOf(time));
+}
+
+// Writes `time`, a duration of whole nanoseconds: its count, in 64 bits.
+inline void PutDuration(WireWriter& out, std::chrono::nanoseconds time) {
+  out.Put(std::int64_t{time.count()});
+}
+
+// Reads a duration: 64 bits, its nanoseconds.
+inline std::chrono::nanoseconds GetDuration(WireReader& wire) {
+  return std::chrono::nanoseconds(wire.Get<std::int64_t>());
+}
+
+// Writes an optional duration: a byte, 1 when `time` holds a duration, then
+// the duration.
+template <typename Duration>
+void PutOptionalDuration(WireWriter& out, const std::optional<Duration>& time) {
+  out.Put<std::uint8_t>(time.has_value() ? 1 : 0);
+  if (time.has_value()) {
+    PutDuration(out, *time);
+  }
+}
+
+// Reads an optional duration, as PutOptionalDuration writes one.
+inline std::optional<std::chrono::nanoseconds> GetOptionalDuration(
+    WireReader& wire) {
+  return GetOptional<std::int64_t>(wire).transform(
+      [](std::int64_t count) { return std::chrono::nanoseconds(count); });
 }
 
 }  // namespace umbra::network::protocol::internal

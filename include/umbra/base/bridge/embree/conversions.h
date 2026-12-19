@@ -2,14 +2,19 @@
 // Copyright The Umbra Authors
 //
 // Conversions between Embree's types and umbra's. They cover matrices, the
-// range of t a ray is traced over, and the bounds and ray packets of a user
-// geometry's callbacks.
+// range of t a ray is traced over, the time a ray is cast at, and the bounds
+// and ray packets of a user geometry's callbacks.
 //
 // The ray parameter t says where along a ray something lies. Embree holds it
 // as a float, in tnear and tfar. Both count lengths of the ray's direction,
 // whatever that length is. The functions here take and give umbra's type for
 // t, a math::RayParameter (include/umbra/base/math/ray.h). No caller thus reads
 // or writes the raw number. The functions that every ray calls are inline.
+//
+// Embree takes the time of a ray as a float: 0 when the shutter opens, 1
+// when it closes. It interpolates the motion steps of what moves at that
+// time. The functions here take umbra's type for it, a
+// quantity::ShutterFraction (include/umbra/base/quantity/shutter_time.h).
 //
 // A user geometry is how the CPU device's shaped lights enter Embree's BVHs.
 // Embree asks the user geometry for its primitive's bounds. Embree then calls
@@ -23,16 +28,19 @@
 
 #include <embree4/rtcore_common.h>
 #include <embree4/rtcore_ray.h>
+#include <embree4/rtcore_scene.h>
 
 #include <array>
 #include <limits>
 #include <span>
 
+#include "umbra/base/bridge/embree/nonblocking.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/ray.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/shutter_time.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -65,6 +73,32 @@ inline void SetRange(RTCRay& ray, math::RayParameter<float> t_min,
                      math::RayParameter<float> t_max) [[clang::nonblocking]] {
   ray.tnear = t_min.Value();
   ray.tfar = t_max.Value();
+}
+
+// Sets when `ray` is cast. Embree takes the time as the fraction of the
+// shutter: 0 at its open, 1 at its close.
+inline void SetTime(RTCRay& ray, quantity::ShutterFraction time)
+    [[clang::nonblocking]] {
+  ray.time = time.Value();
+}
+
+// The transform to the world of the instance `instance` of `scene`, a
+// committed scene of instances, at `time`. Embree takes the time as the
+// fraction of the shutter, and interpolates the instance's motion steps at
+// it. `Space` is the space the instance places: object space for a
+// prototype, light space for a light.
+//
+// Embree's column-major 4×4 matrix for column vectors equals, number for
+// number, umbra's row-vector matrix row by row. A Transform holds that
+// matrix as its bytes (include/umbra/base/math/transform.h).
+template <typename Space>
+[[nodiscard]] inline math::Transformf<Space, math::World> InstanceToWorld(
+    RTCScene scene, unsigned int instance, quantity::ShutterFraction time)
+    [[clang::nonblocking]] {
+  math::Transformf<Space, math::World> to_world;
+  rtcGetGeometryTransformFromScene(scene, instance, time.Value(),
+                                   RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR, &to_world);
+  return to_world;
 }
 
 // Where along `ray` its nearest hit so far lies: the ray's tfar. Embree

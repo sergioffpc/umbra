@@ -28,6 +28,7 @@
 
 #include "umbra/base/bridge/usd/settings_prim.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 
 // Defined when ThreadSanitizer instruments the build. OpenUSD registers its
 // plugins on oneTBB, through synchronization that TSan cannot see in the
@@ -133,7 +134,7 @@ pxr::UsdStageRefPtr StageOf(std::string_view usda) {
 
 // The render settings of kStage at `time_code`. Fails the test when they
 // cannot be read.
-SettingsPrim SettingsAt(std::optional<double> time_code) {
+SettingsPrim SettingsAt(std::optional<base::quantity::TimeCode> time_code) {
   const pxr::UsdStageRefPtr stage = StageOf(kStage);
   auto settings =
       ReadRenderSettings(*stage, "/Render/final", time_code, kSamples);
@@ -146,7 +147,7 @@ SettingsPrim SettingsAt(std::optional<double> time_code) {
 // resolution, pixel aspect ratio, motion blur and samples. Its conform policy
 // and depth of field are the fallbacks.
 TEST(RenderSettingsTest, ReadsTheSettingsOwnAttributes) {
-  const SettingsPrim settings = SettingsAt(1.0);
+  const SettingsPrim settings = SettingsAt(base::quantity::TimeCode(1.0));
   EXPECT_EQ(settings.path, "/Render/final");
   EXPECT_EQ(settings.camera, "/Main");
   EXPECT_EQ(settings.framing.resolution,
@@ -163,7 +164,7 @@ TEST(RenderSettingsTest, ReadsTheSettingsOwnAttributes) {
 // the order of the rest. The target /NotAProduct is dropped from the products
 // and from beauty's vars.
 TEST(RenderSettingsTest, LeavesOutTargetsThatAreNotProductsOrVars) {
-  const SettingsPrim settings = SettingsAt(1.0);
+  const SettingsPrim settings = SettingsAt(base::quantity::TimeCode(1.0));
   ASSERT_EQ(settings.products.size(), 2U);
   EXPECT_EQ(settings.products.at(0).path, "/Render/beauty");
   EXPECT_EQ(settings.products.at(1).path, "/Render/aux");
@@ -175,7 +176,8 @@ TEST(RenderSettingsTest, LeavesOutTargetsThatAreNotProductsOrVars) {
 // A render product's own values win over the render settings'. beauty
 // keeps its name, camera, resolution, policy and samples.
 TEST(RenderSettingsTest, ProductKeepsWhatItAuthors) {
-  const SettingsProduct beauty = SettingsAt(1.0).products.at(0);
+  const SettingsProduct beauty =
+      SettingsAt(base::quantity::TimeCode(1.0)).products.at(0);
   EXPECT_EQ(beauty.name, "beauty.####.exr");
   EXPECT_EQ(beauty.camera, "/Side");
   EXPECT_EQ(beauty.framing.resolution, (std::array<std::int32_t, 2>{320, 240}));
@@ -188,7 +190,8 @@ TEST(RenderSettingsTest, ProductKeepsWhatItAuthors) {
 // settings. aux keeps its data window and takes the settings' camera,
 // resolution, pixel aspect ratio and motion blur.
 TEST(RenderSettingsTest, ProductInheritsWhatItDoesNotAuthor) {
-  const SettingsProduct aux = SettingsAt(1.0).products.at(1);
+  const SettingsProduct aux =
+      SettingsAt(base::quantity::TimeCode(1.0)).products.at(1);
   EXPECT_EQ(aux.name, "");
   EXPECT_EQ(aux.camera, "/Main");
   EXPECT_EQ(aux.framing.resolution, (std::array<std::int32_t, 2>{640, 480}));
@@ -202,14 +205,16 @@ TEST(RenderSettingsTest, ProductInheritsWhatItDoesNotAuthor) {
 // Samples of a type other than int are reported as kOtherType, not read.
 // aux authors its samples as a float.
 TEST(RenderSettingsTest, SamplesOfAnotherTypeAreAuthoredAsSuch) {
-  const SettingsProduct aux = SettingsAt(1.0).products.at(1);
+  const SettingsProduct aux =
+      SettingsAt(base::quantity::TimeCode(1.0)).products.at(1);
   EXPECT_EQ(aux.samples_per_pixel.authored, Authored::kOtherType);
 }
 
 // A render var gives its source and data type, with the schema's fallbacks.
 // color takes the fallbacks raw and color3f. depth authors float.
 TEST(RenderSettingsTest, VarsGiveTheirSourceAndDataType) {
-  const SettingsProduct beauty = SettingsAt(1.0).products.at(0);
+  const SettingsProduct beauty =
+      SettingsAt(base::quantity::TimeCode(1.0)).products.at(0);
   const SettingsVar& color = beauty.vars.at(0);
   EXPECT_EQ(color.name, "color");
   EXPECT_EQ(color.source_type, "raw");
@@ -226,9 +231,13 @@ TEST(RenderSettingsTest, VarsGiveTheirSourceAndDataType) {
 TEST(RenderSettingsTest, AttributesAreEvaluatedAtTheTimeCode) {
   // OpenUSD holds an integer from one sample to the next, and does not
   // interpolate it.
-  EXPECT_EQ(SettingsAt(2.0).products.at(0).framing.resolution,
+  EXPECT_EQ(SettingsAt(base::quantity::TimeCode(2.0))
+                .products.at(0)
+                .framing.resolution,
             (std::array<std::int32_t, 2>{320, 240}));
-  EXPECT_EQ(SettingsAt(3.0).products.at(0).framing.resolution,
+  EXPECT_EQ(SettingsAt(base::quantity::TimeCode(3.0))
+                .products.at(0)
+                .framing.resolution,
             (std::array<std::int32_t, 2>{160, 120}));
 }
 
@@ -263,14 +272,20 @@ def RenderSettings "settings" {}
 // missing prim's path are not found. "Render" is invalid.
 TEST(RenderSettingsTest, NoRenderSettingsPrimIsNotFound) {
   const pxr::UsdStageRefPtr stage = StageOf(kStage);
-  EXPECT_EQ(ReadRenderSettings(*stage, "/Render/beauty", 1.0, kSamples)
+  EXPECT_EQ(ReadRenderSettings(*stage, "/Render/beauty",
+                               base::quantity::TimeCode(1.0), kSamples)
                 .error()
                 .code(),
             ErrorCode::kNotFound);
-  EXPECT_EQ(
-      ReadRenderSettings(*stage, "/Render/none", 1.0, kSamples).error().code(),
-      ErrorCode::kNotFound);
-  EXPECT_EQ(ReadRenderSettings(*stage, "Render", 1.0, kSamples).error().code(),
+  EXPECT_EQ(ReadRenderSettings(*stage, "/Render/none",
+                               base::quantity::TimeCode(1.0), kSamples)
+                .error()
+                .code(),
+            ErrorCode::kNotFound);
+  EXPECT_EQ(ReadRenderSettings(*stage, "Render", base::quantity::TimeCode(1.0),
+                               kSamples)
+                .error()
+                .code(),
             ErrorCode::kInvalidArgument);
 }
 
@@ -296,8 +311,8 @@ def RenderSettings "settings"
 TEST(RenderSettingsTest, TimeCodesAreTheStagesStartAndEnd) {
   const auto time_codes = TimeCodesOf(*StageOf(kStage));
   ASSERT_TRUE(time_codes.has_value());
-  EXPECT_EQ(time_codes->start, 1.0);
-  EXPECT_EQ(time_codes->end, 3.0);
+  EXPECT_EQ(time_codes->start, base::quantity::TimeCode(1.0));
+  EXPECT_EQ(time_codes->end, base::quantity::TimeCode(3.0));
 }
 
 // A stage that authors one time code uses it as both ends, and a stage
@@ -306,8 +321,8 @@ TEST(RenderSettingsTest, OneAuthoredTimeCodeIsBoth) {
   const auto time_codes =
       TimeCodesOf(*StageOf("#usda 1.0\n(endTimeCode = 5)\n"));
   ASSERT_TRUE(time_codes.has_value());
-  EXPECT_EQ(time_codes->start, 5.0);
-  EXPECT_EQ(time_codes->end, 5.0);
+  EXPECT_EQ(time_codes->start, base::quantity::TimeCode(5.0));
+  EXPECT_EQ(time_codes->end, base::quantity::TimeCode(5.0));
   EXPECT_FALSE(TimeCodesOf(*StageOf("#usda 1.0\n")).has_value());
 }
 

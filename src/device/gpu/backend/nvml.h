@@ -74,9 +74,9 @@ struct NvmlUtilization {
 // nvmlViolationTime_t: when NVML read the counter, in microseconds, and the
 // time a limit held the GPU, in nanoseconds.
 struct NvmlViolationTime {
-  // NOLINTNEXTLINE(google-runtime-int): NVML's type.
+  // NOLINTNEXTLINE(google-runtime-int,umbra-unit-time): NVML's type.
   unsigned long long reference_time = 0;
-  // NOLINTNEXTLINE(google-runtime-int): NVML's type.
+  // NOLINTNEXTLINE(google-runtime-int,umbra-unit-time): NVML's type.
   unsigned long long violation_time = 0;
 };
 
@@ -86,7 +86,7 @@ struct NvmlProcessSample {
   // The process, by its PID in NVML's namespace.
   unsigned int pid = 0;
   // When the sample was taken, in microseconds of the wall clock.
-  // NOLINTNEXTLINE(google-runtime-int): NVML's type.
+  // NOLINTNEXTLINE(google-runtime-int,umbra-unit-time): NVML's type.
   unsigned long long time_stamp = 0;
   // The percent of the period the process ran kernels on the SMs.
   unsigned int sm = 0;

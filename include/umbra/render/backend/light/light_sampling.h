@@ -84,6 +84,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/discrete_choice.h"
 #include "umbra/render/backend/density/sampled_density.h"
@@ -111,8 +112,8 @@ struct LightUniforms {
 struct LitPoint {
   // The shaded point, in the world.
   base::math::Pointf<base::math::World> point;
-  // The time of the path, from 0 when the shutter opens to 1 when it closes.
-  float time = 0.0F;
+  // The time of the path, within the shutter.
+  base::quantity::ShutterFraction time{0.0F};
 };
 
 // A point drawn on one of the lights, as the shaded point sees it.
@@ -410,7 +411,8 @@ DensityOf(const EmitterTable& table, const LitPoint& lit, std::uint32_t emitter,
 // and outside a distant light's cone.
 UMBRA_HOST_DEVICE [[nodiscard]] inline density::SpectralDensity<
     density::SolidAngleDensity<base::math::World>>
-DensityToward(const EmitterTable& table, std::uint32_t emitter, float time,
+DensityToward(const EmitterTable& table, std::uint32_t emitter,
+              base::quantity::ShutterFraction time,
               const base::math::Directionf<base::math::World>& direction)
     UMBRA_NONBLOCKING {
   const Emitter& chosen = EmitterAt(table, emitter);
@@ -426,8 +428,8 @@ DensityToward(const EmitterTable& table, std::uint32_t emitter, float time,
 struct Escape {
   // Where it goes.
   base::math::Directionf<base::math::World> direction;
-  // Its time, from 0 when the shutter opens to 1 when it closes.
-  float time = 0.0F;
+  // Its time, within the shutter.
+  base::quantity::ShutterFraction time{0.0F};
 };
 
 // Returns the radiance that the infinite emitter `emitter` of `table` sends

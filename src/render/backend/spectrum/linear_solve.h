@@ -30,6 +30,7 @@ using Matrix = std::array<Triple, 3>;
 }
 
 // `matrix` times the column `vector`.
+// NOLINTNEXTLINE(umbra-unit-time): a product of a matrix, not a time.
 [[nodiscard]] constexpr Triple Times(const Matrix& matrix,
                                      const Triple& vector) {
   return {

@@ -681,6 +681,12 @@ enforce these rules.
   - an index or a count is an `Index<Tag>` or a `Count<Tag>`
     (`include/umbra/base/quantity/index.h`);
   - a share is a `Fraction` (`include/umbra/base/quantity/fraction.h`);
+  - a duration of the host is a `std::chrono` duration. `.count()` appears
+    only at a boundary;
+  - a time of the devices' code is a `ShutterFraction` or a `FrameOffset`
+    (`include/umbra/base/quantity/shutter_time.h`);
+  - a USD time code is a `TimeCode`
+    (`include/umbra/base/quantity/time_code.h`);
   - an identity is an `enum class`;
   - an exact ratio is a `Rational`
     (`include/umbra/base/quantity/rational.h`);
@@ -695,12 +701,13 @@ enforce these rules.
   converts. No module but the bridges calls `.Value()` for it.
 - The clang-query rules warn of a raw member, parameter or return type
   whose name says a unit or a role. `umbra-unit-geometry` warns of an angle
-  or a length. `umbra-unit-field`, `umbra-unit-parameter` and
-  `umbra-unit-return` warn of the others. They exempt the bridges and the
-  encoders. They do not fail `forge lint`, except `umbra-unit-geometry` in
-  `math`, the render backend but `material`, the render frontend, and the
-  frame render of `pipeline`. An
-  exception is a `NOLINT` with its reason.
+  or a length. `umbra-unit-time` warns of a duration or a time.
+  `umbra-unit-field`, `umbra-unit-parameter` and `umbra-unit-return` warn
+  of the others. They exempt the bridges and the encoders. They do not fail
+  `forge lint`, with two exceptions. `umbra-unit-geometry` fails in `math`,
+  the render backend but `material`, the render frontend, and the frame
+  render of `pipeline`. `umbra-unit-time` fails in `src/`, `include/umbra/`
+  and `apps/`. An exception is a `NOLINT` with its reason.
 
 #### Shadowed names
 

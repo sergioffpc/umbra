@@ -42,6 +42,10 @@
 //
 // A value whose resampled samples are all equal does not move. It keeps one
 // sample, so devices treat it as still and build no motion for it.
+//
+// Every time here is a quantity::FrameOffset, in frames relative to the frame
+// (include/umbra/base/quantity/shutter_time.h). Hydra holds its times as
+// floats. HydraTimeOf and FrameOffsetOf convert between the two.
 
 #pragma once
 
@@ -55,6 +59,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -87,13 +92,28 @@ enum class MotionOutcome : std::uint8_t {
   kTopologyChanges,
 };
 
+// `offset` as Hydra holds a time: a float, in frames relative to the frame.
+// Hydra takes the ends it samples between as such floats.
+// NOLINTNEXTLINE(umbra-unit-time): Hydra's own time, a float.
+[[nodiscard]] inline float HydraTimeOf(base::quantity::FrameOffset offset) {
+  return static_cast<float>(offset.Value());
+}
+
+// The frame offset of `hydra_time`, a sample time as Hydra gives it: a
+// float, in frames relative to the frame.
+[[nodiscard]] inline base::quantity::FrameOffset FrameOffsetOf(
+    // NOLINTNEXTLINE(umbra-unit-time): Hydra's own time, a float.
+    float hydra_time) {
+  return base::quantity::FrameOffset(static_cast<double>(hydra_time));
+}
+
 // A value sampled at times relative to the frame, as Hydra gives it. It
 // holds the samples within the shutter and the two that bracket it.
 template <typename T>
 struct TimedSamples {
-  // In frames relative to the frame, strictly ascending. They are floats,
-  // as Hydra gives them.
-  std::vector<float> times;
+  // When each sample is, strictly ascending. Each is one of Hydra's float
+  // times, widened.
+  std::vector<base::quantity::FrameOffset> times;
   // The value at each of `times`, as many as there are times.
   std::vector<T> values;
 };
@@ -113,7 +133,8 @@ struct MotionSampleCount {
 // at the center of the shutter, the middle sample is the value at that time.
 // The count is 1 without motion blur, or with a single sample.
 [[nodiscard]] MotionSampleCount CountMotionSamples(
-    std::span<const float> times, const scene::Shutter& shutter);
+    std::span<const base::quantity::FrameOffset> times,
+    const scene::Shutter& shutter);
 
 // The count for two values sampled together, such as a prim's points and
 // its transform. It takes the larger count, so neither value loses detail,
@@ -121,22 +142,21 @@ struct MotionSampleCount {
 [[nodiscard]] MotionSampleCount Merge(const MotionSampleCount& lhs,
                                       const MotionSampleCount& rhs);
 
-// The time of sample `index` of `count` equally spaced over `shutter`, in
-// frames relative to the frame: tᵢ = t₀ + i·(t₁ − t₀) / (count − 1). Index 0
-// is the shutter's open, and index count − 1 its close. When count is below
-// 2, the time is the frame itself, 0.
-[[nodiscard]] double UniformTime(const scene::Shutter& shutter,
-                                 std::size_t index, std::size_t count);
+// The time of sample `index` of `count` equally spaced over `shutter`:
+// tᵢ = t₀ + i·(t₁ − t₀) / (count − 1). Index 0 is the shutter's open, and
+// index count − 1 its close. When count is below 2, the time is the frame
+// itself, at no offset.
+[[nodiscard]] base::quantity::FrameOffset UniformTime(
+    const scene::Shutter& shutter, std::size_t index, std::size_t count);
 
 // The value of `samples` at `time`. `blend` mixes the two samples that
 // bracket `time`, at the weight w of the file's description. Outside the
 // samples, the first or last value holds, without extrapolation. `samples`
 // is not empty. `blend(start, end, w)` returns T.
 template <typename T, typename Blend>
-T ValueAt(const TimedSamples<T>& samples, double time, const Blend& blend) {
-  const auto after = std::ranges::upper_bound(
-      samples.times, time, std::ranges::less{},
-      [](float sample_time) { return static_cast<double>(sample_time); });
+T ValueAt(const TimedSamples<T>& samples, base::quantity::FrameOffset time,
+          const Blend& blend) {
+  const auto after = std::ranges::upper_bound(samples.times, time);
   // The index of the first sample strictly after `time`.
   const auto next =
       static_cast<std::size_t>(std::distance(samples.times.begin(), after));
@@ -146,8 +166,8 @@ T ValueAt(const TimedSamples<T>& samples, double time, const Blend& blend) {
   if (next == samples.times.size()) {
     return samples.values.back();
   }
-  const auto start = static_cast<double>(samples.times.at(next - 1));
-  const auto end = static_cast<double>(samples.times.at(next));
+  const base::quantity::FrameOffset start = samples.times.at(next - 1);
+  const base::quantity::FrameOffset end = samples.times.at(next);
   // A time exactly on a sample takes that sample's value, without a blend.
   if (time <= start) {
     return samples.values.at(next - 1);

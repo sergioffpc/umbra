@@ -54,14 +54,29 @@ std::uint64_t MajorFaults() {
   return faults < 0 ? 0 : static_cast<std::uint64_t>(faults);
 }
 
-// Returns the growth from `start` to `end` as a duration, from counts of
-// µs. None when either is.
+// Returns `end` − `start`, or no time when the counter fell.
+std::chrono::microseconds Growth(std::chrono::microseconds start,
+                                 std::chrono::microseconds end) {
+  return end >= start ? end - start : std::chrono::microseconds::zero();
+}
+
+// Returns the growth from `start` to `end`. None when either is.
 std::optional<std::chrono::duration<double>> GrowthOf(
-    std::optional<std::uint64_t> start, std::optional<std::uint64_t> end) {
+    std::optional<std::chrono::microseconds> start,
+    std::optional<std::chrono::microseconds> end) {
   if (!start.has_value() || !end.has_value()) {
     return std::nullopt;
   }
-  return std::chrono::microseconds(Growth(*start, *end));
+  return Growth(*start, *end);
+}
+
+// Returns `count` µs, as the kernel's files count time. None without it.
+std::optional<std::chrono::microseconds> Microseconds(
+    std::optional<std::uint64_t> count) {
+  if (!count.has_value()) {
+    return std::nullopt;
+  }
+  return std::chrono::microseconds(*count);
 }
 
 // Returns the path of file `name` of the cgroup at `directory`. It returns
@@ -97,32 +112,30 @@ SystemFigures SystemMeter::Read() const {
       .memory_limit_reached =
           Growth(start_.memory_limit_reached, end.memory_limit_reached),
       .cpu_limit = CpuLimit(directory_),
-      .throttled = std::chrono::microseconds(
-          Growth(start_.throttled_us, end.throttled_us)),
+      .throttled = Growth(start_.throttled, end.throttled),
       .cpus = internal::AffinityCpus(),
-      .cpu_pressure = GrowthOf(start_.cpu_pressure_us, end.cpu_pressure_us),
-      .cpu_usage = GrowthOf(start_.cpu_usage_us, end.cpu_usage_us),
+      .cpu_pressure = GrowthOf(start_.cpu_pressure, end.cpu_pressure),
+      .cpu_usage = GrowthOf(start_.cpu_usage, end.cpu_usage),
   };
-  figures.memory_stalled =
-      GrowthOf(start_.memory_stalled_us, end.memory_stalled_us);
+  figures.memory_stalled = GrowthOf(start_.memory_stalled, end.memory_stalled);
   return figures;
 }
 
 SystemMeter::Sample SystemMeter::Take(const std::string& directory) {
   return {
       .major_faults = MajorFaults(),
-      .memory_stalled_us =
+      .memory_stalled =
           internal::PsiSomeTotal(FileOf(directory, "memory.pressure")),
       .memory_limit_reached =
           internal::KeyedValue(FileOf(directory, "memory.events"), "max")
               .value_or(0),
-      .throttled_us =
-          internal::KeyedValue(FileOf(directory, "cpu.stat"), "throttled_usec")
-              .value_or(0),
-      .cpu_pressure_us =
-          internal::PsiSomeTotal(FileOf(directory, "cpu.pressure")),
-      .cpu_usage_us =
-          internal::KeyedValue(FileOf(directory, "cpu.stat"), "usage_usec"),
+      .throttled =
+          Microseconds(internal::KeyedValue(FileOf(directory, "cpu.stat"),
+                                            "throttled_usec"))
+              .value_or(std::chrono::microseconds::zero()),
+      .cpu_pressure = internal::PsiSomeTotal(FileOf(directory, "cpu.pressure")),
+      .cpu_usage = Microseconds(
+          internal::KeyedValue(FileOf(directory, "cpu.stat"), "usage_usec")),
   };
 }
 

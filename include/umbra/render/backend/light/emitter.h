@@ -152,6 +152,7 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/prim/light.h"
 #include "umbra/render/backend/light/light_shapes.h"
 #include "umbra/render/backend/spectrum/blackbody.h"
@@ -309,21 +310,20 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline const Emitter& EmitterAt(
   return table.emitters.subspan(index, 1).front();
 }
 
-// Returns where `emitter`, of `table`, is at `time`. The time runs from 0 when
-// the shutter opens to 1 when it closes. Each number of the matrix is linear
-// between the two motion samples around `time`. The device's acceleration
-// structures place the shape the same way (src/device/cpu/trace.h).
+// Returns where `emitter`, of `table`, is at `time`, a fraction of the
+// shutter. Each number of the matrix is linear between the two motion samples
+// around `time`. The device's acceleration structures place the shape the
+// same way (src/device/cpu/trace.h).
 UMBRA_HOST_DEVICE [[nodiscard]] inline Placement PlacementAt(
     const EmitterTable& table, const Emitter& emitter,
-    float time) UMBRA_NONBLOCKING {
-  UMBRA_EXPECTS(base::math::IsWithinUnit(time),
-                "a ray is cast within the shutter");
+    base::quantity::ShutterFraction time) UMBRA_NONBLOCKING {
   const std::span<const Placement> placements =
       table.placements.subspan(emitter.first_placement, emitter.placements);
   if (placements.size() == 1) {
     return placements.front();
   }
-  const float position = time * static_cast<float>(placements.size() - 1);
+  const float position =
+      time.Value() * static_cast<float>(placements.size() - 1);
   const auto floor = static_cast<std::size_t>(position);
   const std::size_t last = placements.size() - 2;
   const std::size_t before = floor < last ? floor : last;
@@ -401,8 +401,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum RadianceOf(
 struct EmitterHit {
   // The emitter, by its index in the table.
   std::uint32_t emitter = 0;
-  // When the ray met it, from 0 when the shutter opens to 1 when it closes.
-  float time = 0.0F;
+  // When the ray met it, within the shutter.
+  base::quantity::ShutterFraction time{0.0F};
   // How the light leaves that point, toward where the ray came from.
   Departure departure;
 };

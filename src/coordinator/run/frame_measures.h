@@ -81,18 +81,18 @@ class FrameMeasures {
     // started for the render node.
     base::quantity::Bytes received{0};
     std::optional<network::transport::LinkFigures> link;
-    // The measures so far, and the passes and seconds that the rate is
+    // The measures so far, and the passes and the time that the rate is
     // measured over.
     NodeMeasures measures;
     std::uint64_t rated_passes = 0;
-    double rated_seconds = 0.0;
-    // The T of each block handed to the render node, in seconds, summed,
-    // and the number of those blocks. Then the costs of its films folded
-    // and of their folds, in seconds, summed, and the number of those films.
-    double interval_seconds = 0.0;
+    std::chrono::duration<double> rated{};
+    // The T of each block handed to the render node, summed, and the number
+    // of those blocks. Then the costs of its films folded and of their
+    // folds, summed, and the number of those films.
+    std::chrono::duration<double> intervals{};
     std::uint64_t blocks = 0;
-    double film_seconds = 0.0;
-    double fold_seconds = 0.0;
+    std::chrono::duration<double> film_costs{};
+    std::chrono::duration<double> fold_costs{};
     std::uint64_t films_timed = 0;
     // When the render node's heartbeat before was heard, or when its
     // measures started.

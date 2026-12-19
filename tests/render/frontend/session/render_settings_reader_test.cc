@@ -29,6 +29,7 @@
 #include "stage_render.h"
 #include "umbra/base/bridge/usd/render_settings.h"
 #include "umbra/base/bridge/usd/stage.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/outputs.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/run/products.h"
@@ -39,8 +40,8 @@ namespace umbra::render::frontend::session {
 namespace {
 
 // The time codes the stage animates over, each rendered as a frame.
-constexpr double kFirst = 1.0;
-constexpr double kLast = 3.0;
+constexpr base::quantity::TimeCode kFirst(1.0);
+constexpr base::quantity::TimeCode kLast(3.0);
 
 // An empty scene seen by one camera, through settings of two products:
 // - beauty animates its resolution, an integer held from sample to sample,
@@ -193,8 +194,9 @@ void ExpectConvertedAlike(std::string_view usda) {
   ASSERT_TRUE(stage.has_value()) << stage.error().message();
   const std::string scene = (*render)->scene().string();
   const std::string directory = (*render)->directory().string();
-  for (double time_code = kFirst; time_code <= kLast; time_code += 1.0) {
-    SCOPED_TRACE(time_code);
+  for (base::quantity::TimeCode time_code = kFirst; time_code <= kLast;
+       time_code = time_code + base::quantity::TimeCodeInterval(1.0)) {
+    SCOPED_TRACE(time_code.Value());
     const auto frame = (*render)->RenderFrame(time_code);
     ASSERT_TRUE(frame.has_value()) << frame.error().message();
     const auto read = base::bridge::usd::ReadRenderSettings(

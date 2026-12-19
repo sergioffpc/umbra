@@ -64,6 +64,7 @@
 #include "umbra/base/diagnostic/plural.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/render/frontend/delegate/gf.h"
 #include "umbra/render/frontend/delegate/motion.h"
@@ -222,7 +223,10 @@ TimedSamples<PartTransforms> SamplePart(pxr::HdSceneDelegate& delegate,
     values = SamplePrimvar(delegate, prim_id, NameOf(part), shutter);
   }
   if (values.values.empty()) {
-    values = {.times = {0.0F}, .values = {delegate.Get(prim_id, NameOf(part))}};
+    values = {
+        .times = {base::quantity::FrameOffset()},
+        .values = {delegate.Get(prim_id, NameOf(part))},
+    };
   }
   TimedSamples<PartTransforms> samples{
       .times = std::move(values.times),
@@ -274,11 +278,12 @@ PartTransforms InstanceTransforms(
   return transforms;
 }
 
-// The transform of each instance at `time`, in frames relative to the
-// frame. Each part blends between its bracketing samples, and then the parts
-// compose. Each part blends on its own, rather than the composed transform,
-// so that a rotation part turns along its arc.
-PartTransforms InstanceTransformsAt(const PartSamples& samples, double time) {
+// The transform of each instance at `time`. Each part blends between its
+// bracketing samples, and then the parts compose. Each part blends on its
+// own, rather than the composed transform, so that a rotation part turns
+// along its arc.
+PartTransforms InstanceTransformsAt(const PartSamples& samples,
+                                    base::quantity::FrameOffset time) {
   std::array<PartTransforms, kParts.size()> parts;
   for (std::size_t part = 0; part < kParts.size(); ++part) {
     parts.at(part) =

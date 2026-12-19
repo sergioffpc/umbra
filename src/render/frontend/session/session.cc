@@ -116,6 +116,7 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/machine/io_wait.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/pipeline/device.h"
@@ -205,8 +206,8 @@ using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 
 // `time_code` as OpenUSD takes it. No time code gives the default time.
-pxr::UsdTimeCode TimeOf(std::optional<double> time_code) {
-  return time_code.has_value() ? pxr::UsdTimeCode(*time_code)
+pxr::UsdTimeCode TimeOf(std::optional<base::quantity::TimeCode> time_code) {
+  return time_code.has_value() ? pxr::UsdTimeCode(time_code->Value())
                                : pxr::UsdTimeCode::Default();
 }
 
@@ -446,9 +447,9 @@ std::expected<std::string, Error> Execute(Session::State& state) {
 
 // Syncs the stage at `time_code` through Hydra, in `phase`. Builds the change
 // set of what changed, and hands it and the products to the devices.
-std::expected<std::string, Error> Sync(Session::State& state,
-                                       std::optional<double> time_code,
-                                       base::diagnostic::ProgressPhase& phase) {
+std::expected<std::string, Error> Sync(
+    Session::State& state, std::optional<base::quantity::TimeCode> time_code,
+    base::diagnostic::ProgressPhase& phase) {
   const pxr::UsdTimeCode time = TimeOf(time_code);
   state.inputs.time_code = time_code;
   if (state.index == nullptr) {
@@ -571,8 +572,8 @@ namespace {
 // The sync is the phase "Syncing scene" or "Syncing frame <frame>". Builds
 // the change set, and hands it and the products to the devices. Returns
 // what the debug line says was committed.
-std::expected<std::string, Error> SyncPhase(Session::State& state,
-                                            std::optional<double> time_code) {
+std::expected<std::string, Error> SyncPhase(
+    Session::State& state, std::optional<base::quantity::TimeCode> time_code) {
   const pxr::UsdTimeCode time = TimeOf(time_code);
   std::expected<std::string, Error> committed;
   // The phase ends as the commit starts. On an error, it ends failed before
@@ -597,9 +598,9 @@ std::expected<std::string, Error> SyncPhase(Session::State& state,
 }
 
 // See Session::StartFrame.
-std::expected<void, Error> StartFrameOf(Session::State& state,
-                                        std::uint32_t number,
-                                        std::optional<double> time_code) {
+std::expected<void, Error> StartFrameOf(
+    Session::State& state, std::uint32_t number,
+    std::optional<base::quantity::TimeCode> time_code) {
   state.inputs.number = number;
   if (const auto begun = state.in_progress.Begin(time_code);
       !begun.has_value()) {
@@ -692,7 +693,7 @@ std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
 // (include/umbra/render/frontend/delegate/edge.h).
 
 std::expected<void, Error> Session::StartFrame(
-    std::uint32_t number, std::optional<double> time_code) {
+    std::uint32_t number, std::optional<base::quantity::TimeCode> time_code) {
   return delegate::AtEdge(
       "Hydra", [&] { return StartFrameOf(*state_, number, time_code); });
 }

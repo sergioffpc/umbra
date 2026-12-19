@@ -28,6 +28,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -52,11 +53,11 @@ namespace umbra::base::machine::internal {
 // is empty or the file cannot be read.
 [[nodiscard]] std::optional<std::string> FileText(const std::string& path);
 
-// Returns the total of the `some` line of the PSI file at `path`, in µs. It
-// returns none when `path` is empty, or the file cannot be read or has no
-// such line. The root cgroup has no PSI files. A kernel booted with psi=0
-// refuses the read.
-[[nodiscard]] std::optional<std::uint64_t> PsiSomeTotal(
+// Returns the total of the `some` line of the PSI file at `path`. It returns
+// none when `path` is empty, or the file cannot be read or has no such line.
+// The root cgroup has no PSI files. A kernel booted with psi=0 refuses the
+// read.
+[[nodiscard]] std::optional<std::chrono::microseconds> PsiSomeTotal(
     const std::string& path);
 
 // Returns the value of `key` in the counter file at `path`. It returns none

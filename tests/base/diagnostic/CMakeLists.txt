@@ -18,6 +18,7 @@ umbra_add_test(
   umbra_base_diagnostic_tests
   SOURCES
   log_test.cc
+  number_format_test.cc
   progress_test.cc
   DEPENDS
   base::core

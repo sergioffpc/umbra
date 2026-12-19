@@ -128,9 +128,10 @@ IoFigures IoMeter::Read() const {
     figures.network_read_bytes = network->read;
     figures.network_written_bytes = network->written;
   }
-  if (start_.stalled_us.has_value() && end.stalled_us.has_value()) {
-    figures.blocked =
-        std::chrono::microseconds(Growth(*start_.stalled_us, *end.stalled_us));
+  if (start_.stalled.has_value() && end.stalled.has_value()) {
+    // A counter that fell gives no time.
+    figures.blocked = std::max(*end.stalled - *start_.stalled,
+                               std::chrono::microseconds::zero());
   }
   if (start_.sampled.has_value() && end.sampled.has_value()) {
     figures.sampled_disk_blocked = std::max(
@@ -144,7 +145,7 @@ IoFigures IoMeter::Read() const {
 
 IoMeter::Sample IoMeter::Take(const std::string& pressure_path) {
   Sample sample{
-      .stalled_us = internal::PsiSomeTotal(pressure_path),
+      .stalled = internal::PsiSomeTotal(pressure_path),
       .major_faults = 0,
       .read_blocks = 0,
       .written_blocks = 0,

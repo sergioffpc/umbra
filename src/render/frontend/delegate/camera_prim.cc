@@ -36,6 +36,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/render/frontend/delegate/gf.h"
 #include "umbra/render/frontend/delegate/meters.h"
@@ -65,16 +66,19 @@ void CameraPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
             ->GetCameraParamValue(GetId(), pxr::HdCameraTokens->exposureFStop)
             .GetWithDefault<float>(1.0F);
   }
-  const scene::Shutter shutter{
-      .open = GetShutterOpen(),
-      .close = GetShutterClose(),
-  };
   // A fallback camera has no path, so it has no samples to give.
   transform_samples_ =
       SampleTransform(*scene_delegate, GetId(), CameraToWorld(),
-                      GetId().IsEmpty() ? scene::Shutter{} : shutter);
+                      GetId().IsEmpty() ? scene::Shutter{} : OwnShutter());
   changed_ = Changed::kYes;
   CountSync(counter_, GetId());
+}
+
+scene::Shutter CameraPrim::OwnShutter() const {
+  return {
+      .open = base::quantity::FrameOffset(GetShutterOpen()),
+      .close = base::quantity::FrameOffset(GetShutterClose()),
+  };
 }
 
 base::math::Transformd<base::math::Camera, base::math::World>

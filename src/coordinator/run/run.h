@@ -27,6 +27,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/contract/product/render_product.h"
@@ -53,7 +54,7 @@ struct StageRead {
   // The products of each frame of the request, by the frame's index.
   std::vector<std::vector<contract::product::RenderProduct>> products;
   // The stage's timeCodesPerSecond, which each frame's files record.
-  double time_codes_per_second = 0.0;
+  base::quantity::TimeCodesPerSecond time_codes_per_second{0.0};
   // The stage identity, which a render node's stage identity must match.
   contract::provenance::StageIdentity identity;
 };

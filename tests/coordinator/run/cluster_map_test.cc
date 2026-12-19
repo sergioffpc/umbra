@@ -43,6 +43,7 @@
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -119,8 +120,8 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
 
 // Returns the report of frame `frame` at time code `time_code`. The render
 // nodes `nodes` render it in `seconds`.
-FrameReport FrameOf(std::uint32_t frame, double time_code, double seconds,
-                    std::vector<RenderNodeFrame> nodes) {
+FrameReport FrameOf(std::uint32_t frame, base::quantity::TimeCode time_code,
+                    double seconds, std::vector<RenderNodeFrame> nodes) {
   FrameReport report;
   report.frame = frame;
   report.time_code = time_code;
@@ -150,7 +151,7 @@ std::uint64_t SumOf(const Rows& rows, Share share) {
 // pass each get 34%, 33% and 33%, not 33% three times.
 TEST(ClusterMapTest, TheRenderNodesPercentagesAddUpTo100) {
   const std::vector<FrameReport> frames{
-      FrameOf(0, 1001.0, 10.0,
+      FrameOf(0, base::quantity::TimeCode(1001.0), 10.0,
               {NodeOf(1, "render-01", {{.passes = 1, .seconds = 10.0}}),
                NodeOf(2, "render-02", {{.passes = 1, .seconds = 10.0}}),
                NodeOf(3, "render-03", {{.passes = 1, .seconds = 10.0}})})};
@@ -171,7 +172,7 @@ TEST(ClusterMapTest, TheRenderNodesPercentagesAddUpTo100) {
 // up to 75%.
 TEST(ClusterMapTest, EachRenderNodesDevicesPercentagesAddUpToItsOwn) {
   const std::vector<FrameReport> frames{
-      FrameOf(0, 1001.0, 10.0,
+      FrameOf(0, base::quantity::TimeCode(1001.0), 10.0,
               {NodeOf(1, "render-01",
                       {{.passes = 4, .seconds = 10.0},
                        {.passes = 1, .seconds = 10.0},
@@ -206,13 +207,13 @@ TEST(ClusterMapTest, ARenderNodeLostMidFrameKeepsThePassesFoldedFromItsFilms) {
   lost.lost = RenderNodeFrame::Lost::kYes;
   lost.gone = "its connection closed";
   const std::vector<FrameReport> frames{
-      FrameOf(0, 1001.0, 10.0,
+      FrameOf(0, base::quantity::TimeCode(1001.0), 10.0,
               {NodeOf(1, "render-01",
                       {{.passes = 6, .seconds = 10.0},
                        {.passes = 2, .seconds = 10.0}}),
                NodeOf(2, "render-02", {{.passes = 8, .seconds = 10.0}})}),
       FrameOf(
-          1, 1002.0, 10.0,
+          1, base::quantity::TimeCode(1002.0), 10.0,
           {lost, NodeOf(2, "render-02", {{.passes = 12, .seconds = 10.0}})}),
   };
   const ClusterMap map = ClusterMapOf(frames);
@@ -249,8 +250,8 @@ TEST(ClusterMapTest, RatesAndWaitsAreOverTheTimeEachTookPart) {
              2.0, 1.0, Bytes(1000), Bytes(300));
   first.figures->devices.at(0).waiting = PhaseTime(3.0);
   const std::vector<FrameReport> frames{
-      FrameOf(0, 1001.0, 10.0, {first}),
-      FrameOf(1, 1002.0, 10.0,
+      FrameOf(0, base::quantity::TimeCode(1001.0), 10.0, {first}),
+      FrameOf(1, base::quantity::TimeCode(1002.0), 10.0,
               {NodeOf(1, "render-01",
                       {{.passes = 20, .seconds = 13.0, .waiting = 1.0}}, 4.0,
                       3.0, Bytes(2000), Bytes(200))}),
@@ -288,16 +289,17 @@ TEST(ClusterMapTest, NamesTheFramesInWhichADeviceSatOut) {
   tight.figures->devices.at(1).fit = contract::metric::CommitFit::kSatOut;
   tight.figures->devices.at(1).products.clear();
   const std::vector<FrameReport> frames{
-      FrameOf(0, 1001.0, 10.0,
+      FrameOf(0, base::quantity::TimeCode(1001.0), 10.0,
               {NodeOf(1, "render-01",
                       {{.passes = 2, .seconds = 10.0},
                        {.passes = 2, .seconds = 10.0}})}),
-      FrameOf(1, 1002.0, 10.0, {tight}),
+      FrameOf(1, base::quantity::TimeCode(1002.0), 10.0, {tight}),
   };
   const ClusterMap map = ClusterMapOf(frames);
   ASSERT_EQ(map.render_nodes.size(), 1U);
   EXPECT_EQ(map.render_nodes.at(0).sat_out,
-            (std::vector<std::optional<double>>{1002.0}));
+            (std::vector<std::optional<base::quantity::TimeCode>>{
+                base::quantity::TimeCode(1002.0)}));
 }
 
 // The map's lines start with a heading. Then each render node has a
@@ -307,7 +309,7 @@ TEST(ClusterMapTest, ItsLinesShowEachRenderNodeAndItsDevicesUnderIt) {
       NodeOf(2, "render-02", {{.passes = 1, .seconds = 10.0}});
   lost.lost = RenderNodeFrame::Lost::kYes;
   const std::vector<FrameReport> frames{FrameOf(
-      0, 1001.0, 10.0,
+      0, base::quantity::TimeCode(1001.0), 10.0,
       {NodeOf(1, "render-01",
               {{.passes = 2, .seconds = 10.0, .waiting = 1.0},
                {.passes = 1, .seconds = 10.0}},

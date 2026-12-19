@@ -168,6 +168,7 @@
 #include "umbra/base/math/trigonometry.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/image.h"
 
@@ -219,9 +220,9 @@ struct CameraModel {
   // frame.
   contract::product::MotionBlur motion_blur =
       contract::product::MotionBlur::kEnabled;
-  // When the frame is, from 0 when the shutter opens to 1 when it closes.
-  // Every ray is cast at this time without motion blur.
-  float frame_time = 0.0F;
+  // When the frame is within the shutter. Every ray is cast at this time
+  // without motion blur.
+  base::quantity::ShutterFraction frame_time{0.0F};
   // The linear scale of the camera's physical exposure, finite and positive.
   // The film scales the light of every sample by it. The rays ignore it.
   // NOLINTNEXTLINE(umbra-unit-field): a linear scale has no unit.
@@ -260,9 +261,9 @@ struct CameraSamples {
   // Where the ray leaves the lens: two uniforms in [0, 1)². The concentric
   // mapping turns them into a point of the lens.
   base::math::Point2f<base::math::UnitSquare> lens;
-  // When the ray is cast: a uniform in [0, 1), the fraction of the
-  // shutter.
-  float time = 0.0F;
+  // When the ray is cast: a uniform in [0, 1), taken as the fraction of
+  // the shutter.
+  base::quantity::ShutterFraction time{0.0F};
 };
 
 // A ray in world space, in meters.
@@ -280,9 +281,8 @@ struct CameraRay {
   base::math::RayParameter<float> t_min{0.0F};
   // The t at which the ray crosses the far clipping plane. See t_min.
   base::math::RayParameter<float> t_max{0.0F};
-  // When the ray is cast, from 0 when the shutter opens to 1 when it
-  // closes.
-  float time = 0.0F;
+  // When the ray is cast, within the shutter.
+  base::quantity::ShutterFraction time{0.0F};
 };
 
 namespace camera_rays_internal {
@@ -317,17 +317,18 @@ UMBRA_HOST_DEVICE inline base::math::Point2f<base::math::Lens> ConcentricDisk(
   return {radius * base::math::Cos(angle), radius * base::math::Sin(angle)};
 }
 
-// The camera-to-world transform of `model` at `time`, from 0 when the
-// shutter opens to 1 when it closes. The function interpolates linearly,
-// entry by entry, between the two motion samples that bracket `time`.
+// The camera-to-world transform of `model` at `time`, a fraction τ of the
+// shutter. The function interpolates linearly, entry by entry, between the
+// two motion samples that bracket `time`.
 UMBRA_HOST_DEVICE inline base::math::Transformf<base::math::Camera,
                                                 base::math::World>
-CameraToWorld(const CameraModel& model, float time) UMBRA_NONBLOCKING {
+CameraToWorld(const CameraModel& model,
+              base::quantity::ShutterFraction time) UMBRA_NONBLOCKING {
   if (model.samples <= 1) {
     return model.camera_to_world.front();
   }
   // τ (K − 1): where the time falls among the samples, which lie 1 apart.
-  const float position = time * static_cast<float>(model.samples - 1);
+  const float position = time.Value() * static_cast<float>(model.samples - 1);
   // The first sample of the last pair. At τ = 1, the interpolation runs
   // from this sample with λ = 1, rather than past the end.
   const std::uint32_t last = model.samples - 2;
@@ -406,9 +407,9 @@ UMBRA_HOST_DEVICE inline LocalRay CameraSpaceRay(
 
 // `local`, cast at `time`, carried into world space. The transform is the
 // one the camera of `model` has at `time`.
-UMBRA_HOST_DEVICE inline CameraRay WorldRay(const CameraModel& model,
-                                            const LocalRay& local,
-                                            float time) UMBRA_NONBLOCKING {
+UMBRA_HOST_DEVICE inline CameraRay WorldRay(
+    const CameraModel& model, const LocalRay& local,
+    base::quantity::ShutterFraction time) UMBRA_NONBLOCKING {
   // The direction, normalized in camera space. Its z then gives the
   // clipping distances.
   const base::math::Directionf<base::math::Camera> direction =
@@ -464,12 +465,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline CameraRay GenerateRay(
                 "a point of the lens is mapped from one of the unit square");
   const LocalRay local = CameraSpaceRay(
       model, ScreenPoint(model, column, row, samples.filter), samples.lens);
-  const float time =
+  const base::quantity::ShutterFraction time =
       model.motion_blur == contract::product::MotionBlur::kEnabled
           ? samples.time
           : model.frame_time;
-  UMBRA_EXPECTS(base::math::IsWithinUnit(time),
-                "a ray is cast while the shutter is open");
   const CameraRay ray = WorldRay(model, local, time);
   UMBRA_ENSURES(base::math::IsFinite(ray.origin) &&
                     base::math::IsUnitLength(ray.direction),

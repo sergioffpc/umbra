@@ -25,6 +25,7 @@
 #include <span>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/film_schedule.h"
 #include "umbra/contract/product/image.h"
@@ -34,18 +35,19 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::contract::product {
 
 // The interval a frame integrates: when the shutter opens and when it
-// closes, in frames relative to the frame. Both are 0 when there is no
+// closes, in frames relative to the frame
+// (include/umbra/base/quantity/shutter_time.h). Both are 0 when there is no
 // motion blur. The motion samples of a prim that moves are equally spaced
 // over the shutter. The first is at the open, and the last at the close. A
 // prim that does not move has one sample, at the frame. Each camera ray
 // samples a time within the shutter, and that blurs what moves (see
 // include/umbra/render/frontend/delegate/motion.h).
 struct Shutter {
-  // When the shutter opens, in frames relative to the frame: -0.25 opens a
-  // quarter of a frame before it.
-  double open = 0.0;
-  // When the shutter closes, in frames relative to the frame.
-  double close = 0.0;
+  // When the shutter opens: -0.25 opens a quarter of a frame before the
+  // frame.
+  base::quantity::FrameOffset open{0.0};
+  // When the shutter closes.
+  base::quantity::FrameOffset close{0.0};
 
   friend bool operator==(const Shutter&, const Shutter&) = default;
 };

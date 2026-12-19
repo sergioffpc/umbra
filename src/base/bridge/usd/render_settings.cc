@@ -57,6 +57,7 @@
 
 #include "umbra/base/bridge/usd/settings_prim.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 
 namespace umbra::base::bridge::usd {
 
@@ -236,7 +237,10 @@ std::optional<TimeCodes> TimeCodesOf(const pxr::UsdStage& stage) {
   const double start =
       has_start ? stage.GetStartTimeCode() : stage.GetEndTimeCode();
   const double end = has_end ? stage.GetEndTimeCode() : start;
-  return TimeCodes{.start = start, .end = end};
+  return TimeCodes{
+      .start = quantity::TimeCode(start),
+      .end = quantity::TimeCode(end),
+  };
 }
 
 std::expected<std::optional<std::string>, Error> SettingsPathOf(
@@ -261,7 +265,8 @@ std::expected<std::optional<std::string>, Error> SettingsPathOf(
 
 std::expected<SettingsPrim, Error> ReadRenderSettings(
     const pxr::UsdStage& stage, std::string_view path,
-    std::optional<double> time_code, std::string_view samples_name) {
+    std::optional<quantity::TimeCode> time_code,
+    std::string_view samples_name) {
   const pxr::SdfPath prim_path = PrimPathOf(path);
   if (prim_path.IsEmpty()) {
     return std::unexpected(Error(
@@ -276,8 +281,10 @@ std::expected<SettingsPrim, Error> ReadRenderSettings(
         ErrorCode::kNotFound,
         std::format("no RenderSettings prim at {}", prim_path.GetString())));
   }
+  // OpenUSD takes a time code as a double, and no time code as its default
+  // time.
   const pxr::UsdTimeCode time = time_code.has_value()
-                                    ? pxr::UsdTimeCode(*time_code)
+                                    ? pxr::UsdTimeCode(time_code->Value())
                                     : pxr::UsdTimeCode::Default();
   const pxr::UsdRenderSettings settings(prim);
   const pxr::TfToken samples{std::string(samples_name)};

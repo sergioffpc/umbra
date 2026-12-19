@@ -82,16 +82,9 @@ std::optional<std::string> FileText(const std::string& path) {
   return std::move(text).str();
 }
 
-std::optional<std::uint64_t> PsiSomeTotal(const std::string& path) {
+std::optional<std::chrono::microseconds> PsiSomeTotal(const std::string& path) {
   const std::optional<std::string> text = FileText(path);
-  if (!text.has_value()) {
-    return std::nullopt;
-  }
-  const std::optional<std::chrono::microseconds> total =
-      ParsePsiSomeTotal(*text);
-  return total.has_value()
-             ? std::optional(static_cast<std::uint64_t>(total->count()))
-             : std::nullopt;
+  return text.has_value() ? ParsePsiSomeTotal(*text) : std::nullopt;
 }
 
 std::optional<std::uint64_t> KeyedValue(const std::string& path,

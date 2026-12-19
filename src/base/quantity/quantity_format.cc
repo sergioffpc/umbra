@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -96,25 +97,16 @@ std::string WritePrefixed(double value, std::string_view symbol,
                      symbol);
 }
 
-// `seconds` in the divisions of time. Below a minute, it takes an SI
-// prefix of the second. Below an hour, it is whole minutes and seconds.
-// From an hour, it is whole hours and minutes.
-// NOLINTNEXTLINE(umbra-unit-return,umbra-unit-parameter): time becomes text.
-std::string WriteDuration(double seconds) {
+// `time` in the divisions of time. Below a minute, it takes an SI prefix of
+// the second. From a minute, FormatMinutesAndHours writes it.
+std::string WriteDuration(std::chrono::duration<double> time) {
   constexpr double kMinute = 60.0;
-  constexpr double kHour = 3600.0;
+  // Time becomes text here, from its count of seconds.
+  const double seconds = time.count();
   if (!std::isfinite(seconds) || std::fabs(Rounded(seconds)) < kMinute) {
     return WritePrefixed(seconds, "s", kSiPrefixes, kSiUnprefixed, 1000.0);
   }
-  const std::string_view sign = seconds < 0.0 ? "-" : "";
-  const double magnitude = std::fabs(seconds);
-  if (std::round(magnitude) < kHour) {
-    const auto whole = static_cast<std::uint64_t>(std::round(magnitude));
-    return std::format("{}{} min {} s", sign, whole / 60U, whole % 60U);
-  }
-  const auto minutes =
-      static_cast<std::uint64_t>(std::round(magnitude / kMinute));
-  return std::format("{}{} h {} min", sign, minutes / 60U, minutes % 60U);
+  return FormatMinutesAndHours(time);
 }
 
 // `value` followed by `unit`, with a space between them. The degree sign
@@ -135,7 +127,8 @@ std::string FormatScaled(double value, UnitScaling scaling,
       return WritePrefixed(value, symbol, kBinaryPrefixes, 0,
                            static_cast<double>(kKiB.Value()));
     case UnitScaling::kTime:
-      return WriteDuration(value);
+      // A quantity of time counts seconds.
+      return WriteDuration(std::chrono::duration<double>(value));
     case UnitScaling::kFixed:
       return WriteIn(value, symbol);
   }
@@ -162,3 +155,22 @@ std::string FormatPercentage(Fraction fraction, PercentageFormat format) {
 }
 
 }  // namespace umbra::base::quantity::quantity_format_internal
+
+namespace umbra::base::quantity {
+
+std::string FormatMinutesAndHours(std::chrono::duration<double> time) {
+  constexpr double kSecondsPerMinute = 60.0;
+  constexpr double kSecondsPerHour = 3600.0;
+  constexpr std::uint64_t kSixty = 60;
+  const std::string_view sign = time.count() < 0.0 ? "-" : "";
+  const double seconds = std::fabs(time.count());
+  if (std::round(seconds) < kSecondsPerHour) {
+    const auto whole = static_cast<std::uint64_t>(std::round(seconds));
+    return std::format("{}{} min {} s", sign, whole / kSixty, whole % kSixty);
+  }
+  const auto minutes =
+      static_cast<std::uint64_t>(std::round(seconds / kSecondsPerMinute));
+  return std::format("{}{} h {} min", sign, minutes / kSixty, minutes % kSixty);
+}
+
+}  // namespace umbra::base::quantity

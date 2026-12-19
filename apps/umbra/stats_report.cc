@@ -76,6 +76,7 @@
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/report_json.h"
 #include "umbra/contract/product/outputs.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -164,7 +165,7 @@ std::expected<void, Error> WriteFile(const std::filesystem::path& path,
 
 }  // namespace
 
-std::string StatsFileName(std::optional<double> time_code) {
+std::string StatsFileName(std::optional<base::quantity::TimeCode> time_code) {
   if (!time_code.has_value()) {
     return "stats.json";
   }

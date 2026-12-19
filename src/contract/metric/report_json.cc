@@ -19,6 +19,7 @@
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/machine/io_wait.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
@@ -146,18 +147,19 @@ Value BlockedOf(const base::machine::IoFigures& figures) {
   return figures.blocked.has_value() ? SecondsOf(*figures.blocked) : Value();
 }
 
-Value TimeCodeOf(std::optional<double> time_code) {
+Value TimeCodeOf(std::optional<base::quantity::TimeCode> time_code) {
   if (!time_code.has_value()) {
     return {};
   }
   // Up to 2⁵³ in magnitude, a whole double is an exact integer. A larger
   // value stays a number.
   constexpr double kLargestExact = 9007199254740992.0;
-  if (std::trunc(*time_code) == *time_code &&
-      std::abs(*time_code) <= kLargestExact) {
-    return static_cast<std::int64_t>(*time_code);
+  // The report holds a time code as its number.
+  const double value = time_code->Value();
+  if (std::trunc(value) == value && std::abs(value) <= kLargestExact) {
+    return static_cast<std::int64_t>(value);
   }
-  return *time_code;
+  return value;
 }
 
 Value LoadOf(const LoadStatistics& load) {

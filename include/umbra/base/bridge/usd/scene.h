@@ -21,6 +21,7 @@
 #include "umbra/base/bridge/usd/settings_prim.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -64,11 +65,11 @@ class Scene {
 
   // See ReadRenderSettings.
   [[nodiscard]] std::expected<SettingsPrim, core::Error> ReadSettings(
-      std::string_view path, std::optional<double> time_code,
+      std::string_view path, std::optional<quantity::TimeCode> time_code,
       std::string_view samples_name) const;
 
   // The stage's timeCodesPerSecond: how many time codes make one second.
-  [[nodiscard]] double time_codes_per_second() const;
+  [[nodiscard]] quantity::TimeCodesPerSecond time_codes_per_second() const;
 
   // See UsedLayersOf.
   [[nodiscard]] std::vector<UsedLayer> UsedLayers() const;

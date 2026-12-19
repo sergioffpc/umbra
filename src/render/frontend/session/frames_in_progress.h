@@ -68,6 +68,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -116,7 +117,7 @@ class FrameInProgress final : public device::pipeline::ProductEvents {
   // The frame of `owner` at `time_code`, starting now. An empty `time_code`
   // is the default time.
   FrameInProgress(FramesInProgress& owner UMBRA_LIFETIMEBOUND,
-                  std::optional<double> time_code);
+                  std::optional<base::quantity::TimeCode> time_code);
   FrameInProgress(const FrameInProgress&) = delete;
   FrameInProgress& operator=(const FrameInProgress&) = delete;
   FrameInProgress(FrameInProgress&&) = delete;
@@ -300,7 +301,7 @@ class FramesInProgress {
   //   until the oldest has ended (End);
   // - the frame begun last is held from the devices.
   [[nodiscard]] std::expected<FrameInProgress*, base::core::Error> Begin(
-      std::optional<double> time_code) UMBRA_EXCLUDES(mutex_);
+      std::optional<base::quantity::TimeCode> time_code) UMBRA_EXCLUDES(mutex_);
 
   // The frame begun last. It is null when no frame is in progress.
   [[nodiscard]] FrameInProgress* UMBRA_NULLABLE Newest() UMBRA_EXCLUDES(mutex_);

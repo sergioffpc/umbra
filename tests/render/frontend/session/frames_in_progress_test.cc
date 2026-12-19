@@ -30,6 +30,7 @@
 
 #include "stage_render.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
@@ -47,7 +48,7 @@ TEST(FramesInProgressTest, HostCopiesLiveUntilEveryDeviceHasCommitted) {
   // What the prims' host copies hold, until the frames free them.
   std::optional<std::vector<float>> host_copies(std::in_place, 3, 1.0F);
   FramesInProgress frames(devices, [&host_copies] { host_copies.reset(); });
-  const auto frame = frames.Begin(1.0);
+  const auto frame = frames.Begin(base::quantity::TimeCode(1.0));
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   (*frame)->StartCommit(nullptr);
   (*frame)->Adopt({}, {}, std::make_shared<const contract::prim::ChangeSet>());
@@ -65,9 +66,9 @@ TEST(FramesInProgressTest, AFrameNoDeviceCommitsFreesItsHostCopiesAtTheNext) {
   int freed = 0;
   FramesInProgress frames({}, [&freed] { ++freed; });
 
-  ASSERT_TRUE(frames.Begin(1.0).has_value());
+  ASSERT_TRUE(frames.Begin(base::quantity::TimeCode(1.0)).has_value());
   EXPECT_EQ(freed, 0);
-  ASSERT_TRUE(frames.Begin(2.0).has_value());
+  ASSERT_TRUE(frames.Begin(base::quantity::TimeCode(2.0)).has_value());
   EXPECT_EQ(freed, 1);
 }
 
@@ -75,20 +76,20 @@ TEST(FramesInProgressTest, AFrameNoDeviceCommitsFreesItsHostCopiesAtTheNext) {
 // the oldest is finished, until the oldest has ended.
 TEST(FramesInProgressTest, AThirdFrameWaitsUntilTheOldestHasEnded) {
   FramesInProgress frames({}, [] {});
-  ASSERT_TRUE(frames.Begin(1.0).has_value());
-  ASSERT_TRUE(frames.Begin(2.0).has_value());
+  ASSERT_TRUE(frames.Begin(base::quantity::TimeCode(1.0)).has_value());
+  ASSERT_TRUE(frames.Begin(base::quantity::TimeCode(2.0)).has_value());
 
-  const auto third = frames.Begin(3.0);
+  const auto third = frames.Begin(base::quantity::TimeCode(3.0));
   ASSERT_FALSE(third.has_value());
   EXPECT_EQ(third.error().code(), base::core::ErrorCode::kInternal);
 
   // Frame 1 is finished, but it is still in progress until it has ended.
   FrameInProgress* const oldest = frames.FinishNext();
   ASSERT_NE(oldest, nullptr);
-  EXPECT_EQ(oldest->statistics().time_code, 1.0);
-  EXPECT_FALSE(frames.Begin(3.0).has_value());
+  EXPECT_EQ(oldest->statistics().time_code, base::quantity::TimeCode(1.0));
+  EXPECT_FALSE(frames.Begin(base::quantity::TimeCode(3.0)).has_value());
   frames.End();
-  EXPECT_TRUE(frames.Begin(3.0).has_value());
+  EXPECT_TRUE(frames.Begin(base::quantity::TimeCode(3.0)).has_value());
 }
 
 }  // namespace
