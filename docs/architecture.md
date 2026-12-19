@@ -322,7 +322,7 @@ holds of nothing.
 | `base/core` | What every other module includes first. It holds version and build information, and errors. It holds the safety macros, and the macros that mark single-source code. It holds the owner of a library's handle, and a message formatted only when asked. | [src/base/core/README.md](../src/base/core/README.md) |
 | `base/quantity` | The numbers that carry their unit or their role: quantities, indices, counts and fractions, and how they are written ([0069](adr/0069-quantities-carry-their-unit.md)). It holds the wrapping arithmetic, and the apportioning of a total into whole parts. | [src/base/quantity/README.md](../src/base/quantity/README.md) |
 | `base/diagnostic` | The log and the progress of each phase, timed once. It reports them to sinks the app installs, and never writes them itself ([0061](adr/0061-core-reports-diagnostics-the-app-presents-them.md)). It holds the hook the GPU module logs through, and the number formats and plurals the app shows them with. | [src/base/diagnostic/README.md](../src/base/diagnostic/README.md) |
-| `base/machine` | What umbra reads of the machine. It holds CPU topology and NUMA memory policy. It holds the IO figures of a phase, the system figures that a run's hints read, the kind of file system a file is on, and the machine's counters that the live progress samples ([0074](adr/0074-the-progress-shows-the-machines-io.md)). It holds the board of the render devices' live figures, which the app's progress draws (`live_devices.h`). | [src/base/machine/README.md](../src/base/machine/README.md) |
+| `base/machine` | What umbra reads of the machine. It holds CPU topology and NUMA memory policy. It holds the IO figures of a phase, the system figures that a run's hints read, the kind of file system a file is on, and the machine's counters that the live progress samples ([0074](adr/0074-the-progress-shows-the-machines-io.md)). It holds the wait sampler, whose thread counts the process's waits on FUSE mounts ([0076](adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md)). It holds the board of the render devices' live figures, which the app's progress draws (`live_devices.h`). | [src/base/machine/README.md](../src/base/machine/README.md) |
 | `base/thread` | What every thread sets up first: its floating-point configuration, its signal stack and its name. | [src/base/thread/README.md](../src/base/thread/README.md) |
 | `base/math` | umbra's math types ([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)). The coordinate spaces are tags: `World`, `Object`, `Camera`, `Light` and `Dome`, `Ndc`, and the planes `Screen`, `Raster`, `Lens` and `UnitSquare`. A `Point`, a `Vector`, a `Direction` (of unit length) and a `Normal` are typed by their space and scalar. They have the algebra that has a meaning, and none that has not. So three mistakes do not compile: a value in the wrong space, a normal transformed as a vector, and a cosine taken with a vector of any length. A `Transform<From, To>` carries each kind as it transforms it, a normal by the cofactor matrix. The module also holds 2D points and vectors of a plane, a `Projection<From>` into NDC, a `Box<Space>` and a `Rotation<From, To>`. It holds the polar decomposition of a transform, and the scalar helpers ([0067](adr/0067-the-rest-of-imath-carries-its-space.md)). Every operation forwards to Imath's. Only `umbra::base::math` converts to and from Imath. No other module but the bridges names Imath, which `checks/imath.py` checks. Header-only and single-source, compiled by clang and nvcc. The rules are in [Math](../CONTRIBUTING.md#math). | [src/base/math/README.md](../src/base/math/README.md) |
 | `base/colorimetry` | A color as three values, in ACEScg and in CIE XYZ, and the step from one to the other ([0007](adr/0007-spectral-rendering-from-acescg.md)). A color as a spectrum is `spectrum`'s. Header-only, single-source. | [src/base/colorimetry/README.md](../src/base/colorimetry/README.md) |
@@ -1107,6 +1107,12 @@ node. Two kinds of rule read more than these figures:
   an other mount, from the type of its mount in `/proc/self/mountinfo`.
   The render node reads the scene's, and sends its kind and type with its
   figures. The coordinator node reads each product's, and the checkpoint's.
+  They read the larger of two times blocked: the cgroup's IO pressure, and
+  the sampled time of the resource the file is on. The pressure misses a
+  wait on a FUSE or virtiofs mount. So each process samples its own threads
+  for a sleep in a read, a write or a sync on such a mount
+  (`include/umbra/base/machine/wait_sampler.h`,
+  [0076](adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md)).
 - `device-throttled` sets each device's render time against the time its
   render node's heartbeats said it was slowed down.
 - `checkpoint-io` reads the IO of each checkpoint the coordinator node wrote
@@ -2277,6 +2283,12 @@ The coordinator node's threads are these:
 
 Each phase whose progress line is shown has a timer thread of the app's
 sink that writes the line (`progress`).
+
+Each process has one more thread while it meters a phase's IO, and while a
+render node's devices render: `wait sampler`. It samples the other threads'
+waits on FUSE mounts, every 10 ms in a metered phase and every 100 ms in a
+render
+([0076](adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md)).
 
 Every thread first configures itself (`thread`'s `thread_setup.h`). So does
 every oneTBB pool thread as it enters a device's arena. A thread

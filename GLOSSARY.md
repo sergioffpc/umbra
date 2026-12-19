@@ -613,6 +613,16 @@ setting that would lift the wait, as a value or as the commands that measure
 one (docs/adr/0025-a-run-ends-with-measured-hints.md).
 _Avoid:_ suggestion, tip, recommendation
 
+**Wait sampler**:
+The wait sampler is what counts a process's waits on FUSE and virtiofs
+mounts, which PSI misses. A thread of its own looks at every other thread of
+the process, every 10 ms in a phase that reads or writes a file, and every
+100 ms in a render. A look that finds a thread asleep in a read, a write or
+a sync on such a mount counts one interval. A wait on virtiofs counts
+toward the disk, and a wait on a FUSE network mount toward the network
+(docs/adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md).
+_Avoid:_ profiler, tracer
+
 **Movie**:
 A movie is one HDR10 AV1 file in MP4, for people to play. `umbra encode`
 makes it from a sequence of render products
@@ -977,6 +987,12 @@ thread's rounding and its FTZ mode (include/umbra/base/thread/floating_point.h).
 **FTZ**:
 Flush to zero: a floating-point mode that writes subnormal results as zero
 (include/umbra/base/thread/floating_point.h).
+
+**FUSE**:
+Filesystem in userspace: a Linux file system whose reads and writes a
+server outside the kernel answers. sshfs is one. virtiofs works the same
+way, with the host of a virtual machine as its server
+(include/umbra/base/machine/thread_wait.h).
 
 **GAS**:
 Geometry acceleration structure: OptiX's BLAS, a BVH over the triangles of a
