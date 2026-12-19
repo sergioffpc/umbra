@@ -52,6 +52,8 @@ Public headers (`include/umbra/render/`). The tests of `render_vars.h`,
 - `buffer_layout.h`: the render buffers a product renders into. There is one
   per var, plus the denoise inputs. The render delegate creates them. The
   coordinator folds films into them.
+- `film_value.h`: what a render var's plane of a film holds. It is the var's
+  own channels, or light in CIE XYZ.
 - `film_color.h`: where a film's light, in CIE XYZ, becomes ACEScg. The
   change comes before the denoise, the display and the product's file.
 - `product_file.h`: a render product's OpenEXR file.

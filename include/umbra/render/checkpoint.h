@@ -52,7 +52,7 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/device/pass_ranges.h"
-#include "umbra/render/film_color.h"
+#include "umbra/render/film_value.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

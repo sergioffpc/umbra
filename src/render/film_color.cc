@@ -19,6 +19,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/color.h"
 #include "umbra/device/colorimetry.h"
+#include "umbra/render/film_value.h"
 
 namespace umbra::render {
 namespace {
