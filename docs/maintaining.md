@@ -114,7 +114,7 @@ One expression of `ci.yml` decides the profile: the `profile` output of the
 `needs.changes.outputs.profile`, and tests no event for it.
 
 The `nightly` and `release` profiles run every check, whatever files
-changed: `python3 -m forge ci --changes` counts a scheduled run, a
+changed. `python3 -m forge ci --changes` counts a scheduled run, a
 dispatched run, a push and a release as a change to every kind. `lint` then
 analyzes every file.
 

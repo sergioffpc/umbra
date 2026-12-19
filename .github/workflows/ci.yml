@@ -1177,7 +1177,7 @@ jobs:
   lint:
     name: lint (${{ matrix.arch }})
     needs: [changes, image]
-    if: needs.changes.outputs.profile != 'push'
+    if: contains(fromJSON('["pull-request", "nightly", "release"]'), needs.changes.outputs.profile)
     # amd64 only in the pull request profile, and both architectures in the
     # nightly and release profiles.
     strategy:
@@ -1259,7 +1259,7 @@ jobs:
     needs: [changes, image]
     if: >-
       needs.changes.outputs.penumbra == 'true'
-      && needs.changes.outputs.profile != 'push'
+      && contains(fromJSON('["pull-request", "nightly", "release"]'), needs.changes.outputs.profile)
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:

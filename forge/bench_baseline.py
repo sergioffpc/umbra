@@ -20,9 +20,9 @@ base of a run's comparison among them:
    machine and suite.
 
 GitHub's runners are not all one machine, and cases are only compared on
-the same machine. When none of the last MAX_RUNS runs ran on it, the
-newest results found are the base. The comparison then says that the
-machines differ.
+the same machine. When none of the last MAX_RUNS runs that kept results
+ran on it, the newest results found are the base. The comparison then
+says that the machines differ.
 
 The step output ``results`` is the path of the base's results file. It is
 empty when no run has kept results: on the first run, or when every
@@ -60,7 +60,8 @@ BASELINE_DIR = git.REPO_ROOT / "build" / "bench" / "baseline"
 ARTIFACT = "bench-results"
 # The branch whose runs are the base.
 BRANCH = "develop"
-# How many successful runs are searched for one of the new run's machine.
+# How many successful runs that kept results are searched for one of the
+# new run's machine.
 MAX_RUNS = 20
 # Seconds before a request to GitHub gives up.
 TIMEOUT = 60
@@ -129,7 +130,8 @@ class Api:
 def successful_runs(api: Api, run_id: str) -> list[int]:
     """Returns the ids of the last successful nightly runs, newest first.
 
-    The runs are those of develop, MAX_RUNS at most.
+    The runs are those of develop. A night that did not start is among
+    them, though it kept no results.
 
     Args:
         api: The API.
@@ -154,7 +156,7 @@ def successful_runs(api: Api, run_id: str) -> list[int]:
             if run["display_title"] == nightly.RUN_NAME
             and str(run["id"]) != run_id
         ]
-    return sorted(found, reverse=True)[:MAX_RUNS]
+    return sorted(found, reverse=True)
 
 
 def results_artifact(api: Api, run: int) -> str | None:
@@ -206,6 +208,43 @@ def same_machine(
     return None
 
 
+def search(
+    api: Api, new: Mapping[str, Any]
+) -> tuple[pathlib.Path | None, pathlib.Path | None]:
+    """Downloads the results of the last nightly runs, to find the base.
+
+    It walks the successful nightly runs, newest first, and passes over a
+    run that kept no results. It stops at the first run that holds results
+    of the new run's machine and suite, or after MAX_RUNS runs with results.
+
+    Args:
+        api: The API.
+        new: The new run's results.
+
+    Returns:
+        The results of the new run's machine, or None when no run searched
+        holds them. Then the newest results found, or None when no run kept
+        any.
+
+    Raises:
+        UnreadableError: A results file cannot be read.
+    """
+    shutil.rmtree(BASELINE_DIR, ignore_errors=True)
+    fallback = None
+    searched = 0
+    for run in successful_runs(api, github.variable("GITHUB_RUN_ID")):
+        url = results_artifact(api, run)
+        if url is None:
+            continue
+        paths = extract(api.download(url), BASELINE_DIR / str(run))
+        fallback = fallback or newest_run(paths)
+        found = same_machine(paths, new)
+        searched += 1
+        if found is not None or searched == MAX_RUNS:
+            return found, fallback
+    return None, fallback
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Fetches the base of the comparison and sets the step output.
 
@@ -228,35 +267,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 1
         new = bench_compare.load(new_path)
-        api = Api()
-        shutil.rmtree(BASELINE_DIR, ignore_errors=True)
-        fallback = None
-        found = None
-        for run in successful_runs(api, github.variable("GITHUB_RUN_ID")):
-            url = results_artifact(api, run)
-            if url is None:
-                continue
-            paths = extract(api.download(url), BASELINE_DIR / str(run))
-            fallback = fallback or newest_run(paths)
-            found = same_machine(paths, new)
-            if found is not None:
-                break
+        found, fallback = search(Api(), new)
     except bench_compare.UnreadableError as error:
         github.error(str(error))
         return 1
     base = found or fallback
     if base is None:
         github.notice(
-            f"No successful {BRANCH} run of the last {MAX_RUNS} kept"
-            " benchmark results: nothing to compare with.",
+            f"No successful nightly run on {BRANCH} kept benchmark"
+            " results: nothing to compare with.",
             title="Benchmarks",
         )
         github.set_output("results", "")
         return 0
     if found is None:
         github.notice(
-            f"No successful {BRANCH} run of the last {MAX_RUNS} ran on this"
-            f" machine: the base, {base.name}, is of another one.",
+            f"None of the last {MAX_RUNS} successful nightly runs on"
+            f" {BRANCH} that kept results ran on this machine: the base,"
+            f" {base.name}, is of another one.",
             title="Benchmarks",
         )
     print(f"Base: {base.relative_to(git.REPO_ROOT)}")
