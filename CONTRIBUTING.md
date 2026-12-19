@@ -1589,11 +1589,14 @@ limit it.
   since umbra writes none. When an encoder changes, rewrite the corpora
   with `cmake --build --preset fuzz-seeds` and commit them.
 - ClusterFuzzLite runs the targets in CI (`.github/workflows/fuzz.yml`):
-  - two minutes in all under ASan and two under UBSan, on a pull request
-    that changes a parser, its targets or their build;
+  - two minutes in all under ASan, on a pull request that changes a
+    parser, its targets or their build;
   - an hour every day on `develop`, under ASan, which keeps the corpus the
-    pull requests start from;
+    next runs start from;
+  - half an hour under UBSan, after that hour and from its corpus;
   - a weekly pruning of that corpus.
+
+  A crash that only UBSan finds fails the daily run, not the pull request.
 
   It builds them in its own image, `.clusterfuzzlite/Dockerfile`, on
   OSS-Fuzz's builder rather than umbra's toolchain image. It runs them in
