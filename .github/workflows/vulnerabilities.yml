@@ -13,20 +13,22 @@ name: vulnerabilities
 #   upstream repository and pinned commit in the repository's git data and
 #   asks OSV.dev for the vulnerabilities that commit carries;
 # - an image, by Grype, from its SPDX SBOM: the Ubuntu packages Chisel cut
-#   into it, beside the submodules. Called by the ci workflow, it scans the
-#   image that the caller's release-image job builds, from the SBOM that
-#   job keeps. Dispatched, it scans the image of the latest release, from
-#   the SBOM its GitHub Release carries. Until the first release there is
-#   none, and the job says so and scans nothing.
+#   into it, beside the submodules. scan-umbra-image scans umbra's image,
+#   and scan-penumbra-image penumbra's. Called by the ci workflow, each
+#   scans the image that the caller's release-umbra-image or
+#   release-penumbra-image job builds, from the SBOM that job keeps.
+#   Dispatched, each scans the image of the latest release, from the SBOM
+#   its GitHub Release carries. Until the first release there is none, and
+#   the job says so and scans nothing.
 #
 # The findings go to GitHub code scanning, one category per scanner and
 # architecture, which keeps one alert per finding across runs and closes it
 # once a run no longer reports it. A dispatched run does not fail on a
 # finding. Each is an alert for the maintainer to fix, or to verify that
 # umbra is not affected and ignore in .github/vulnerabilities/, with the
-# reason and the date of the check, which the ignores job requires. Called
-# by the ci workflow, a finding fails its scan's job, after the upload of
-# its alert: neither develop nor a release holds a known vulnerability that
+# reason and the date of the check, which deps-vulnerability-ignores
+# requires. Called by the ci workflow, a finding fails its scan's job, after
+# the upload of its alert: neither develop nor a release holds a known vulnerability that
 # is not ignored. The NVIDIA downloads (CUDA, OptiX) are in no open
 # vulnerability database, and are not scanned.
 on:
@@ -56,7 +58,7 @@ concurrency:
 
 jobs:
   # Every vulnerability ignored names its reason and when it was checked.
-  ignores:
+  deps-vulnerability-ignores:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -78,8 +80,8 @@ jobs:
   # submodule only by hashing the files of its checkout. Its steps are its own,
   # not forge commands, and a job that calls a reusable workflow cannot set
   # timeout-minutes: these are the exceptions docs/maintaining.md names.
-  submodules:
-    needs: ignores
+  scan-submodules:
+    needs: deps-vulnerability-ignores
     if: github.event_name != 'pull_request' || inputs.release
     permissions:
       # The reusable workflow's upload reads the run's metadata.
@@ -101,9 +103,9 @@ jobs:
 
   # The image of each architecture has its own SBOM, and its findings their
   # own category.
-  release-image:
-    name: release-image (${{ matrix.arch }})
-    needs: ignores
+  scan-umbra-image:
+    name: scan-umbra-image (${{ matrix.arch }})
+    needs: deps-vulnerability-ignores
     if: github.event_name != 'pull_request' || inputs.release
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -130,7 +132,8 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: python3 -m forge deps --release-sbom sbom.spdx.json --arch "${ARCH}"
 
-      # The SBOM that the caller's release-image job keeps, sbom.spdx.json.
+      # The SBOM that the caller's release-umbra-image job keeps,
+      # sbom.spdx.json.
       - name: SBOM of the image the caller builds
         if: inputs.release
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -158,3 +161,59 @@ jobs:
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
           category: grype-${{ matrix.arch }}
+
+  # The penumbra image has one SBOM: the release describes its two platform
+  # images, which hold the same packages, by that of amd64. Its findings
+  # have their own category.
+  scan-penumbra-image:
+    needs: deps-vulnerability-ignores
+    if: github.event_name != 'pull_request' || inputs.release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      # Reads the checkout and the latest release's assets.
+      contents: read
+      # Uploads the SARIF results to code scanning.
+      security-events: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Release SBOM
+        id: sbom
+        if: ${{ !inputs.release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m forge deps --release-sbom penumbra.spdx.json --penumbra
+
+      # The SBOM that the caller's release-penumbra-image job keeps,
+      # penumbra.spdx.json.
+      - name: SBOM of the image the caller builds
+        if: inputs.release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-penumbra-sbom
+
+      - name: Scan
+        id: scan
+        if: inputs.release || steps.sbom.outputs.found == 'true'
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: penumbra.spdx.json
+          grype-version: v0.122.1
+          config: .github/vulnerabilities/grype.yaml
+          output-format: sarif
+          # Only a run that the ci workflow calls fails on a finding, from
+          # Grype's lowest severity.
+          fail-build: ${{ inputs.release && 'true' || 'false' }}
+          severity-cutoff: ${{ inputs.release && 'negligible' || 'medium' }}
+
+      # A scan that fails on a finding has written its findings too.
+      - name: Upload to code scanning
+        if: ${{ !cancelled() && (inputs.release || steps.sbom.outputs.found == 'true') }}
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ steps.scan.outputs.sarif }}
+          category: grype-penumbra

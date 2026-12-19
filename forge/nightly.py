@@ -25,7 +25,7 @@ night runs, with or without a new commit. A night that does not start runs
 no job but ci-night and changes, and ends in success. It then counts as a
 night that passed, on its own head.
 
-``--report`` keeps one issue for the failed nights. The nightly-report job
+``--report`` keeps one issue for the failed nights. The ci-night-report job
 of the workflow runs it, after every other job of the run. It reads the
 run's jobs from the GitHub API. A night fails when one of its jobs fails or
 is cancelled.
@@ -80,7 +80,7 @@ LABEL_DESCRIPTION = "The nightly run of CI on develop"
 LABELS = ("bug", "needs-triage", NIGHTLY_LABEL)
 # The job whose result is the result of the jobs it needs. It fails with
 # them, so the report names it only when no other job failed.
-GATE = "gate"
+GATE = "ci-gate"
 # The conclusions of a job that do not fail a night. A job that still runs
 # has none: the job that reports is one.
 PASSING = frozenset({"success", "skipped", "neutral", None})
@@ -236,7 +236,7 @@ def run_jobs(repository: str, run: int, attempt: int) -> list[dict[str, Any]]:
 def failed_jobs(jobs: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """Returns the jobs that fail a night, sorted by name.
 
-    The gate job is left out when another job failed, since it only repeats
+    The ci-gate job is left out when another job failed, since it only repeats
     their failure.
     """
     failed = [job for job in jobs if job["conclusion"] not in PASSING]

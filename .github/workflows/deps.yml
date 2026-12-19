@@ -96,8 +96,8 @@ jobs:
 
   # One job per architecture, each on a native runner: the hosted arm64
   # runners are the ubuntu-*-arm images.
-  toolchain:
-    name: toolchain (${{ matrix.arch }})
+  build-toolchain-image:
+    name: build-toolchain-image (${{ matrix.arch }})
     needs: image-published
     if: needs.image-published.outputs.toolchain == 'true'
     strategy:
@@ -258,8 +258,8 @@ jobs:
   # Joins the platform images into the manifest list that the deps image
   # builds on, and gives its digest. It runs when the toolchain was built,
   # and when deps is to be built on the published toolchain.
-  toolchain-manifest:
-    needs: [image-published, toolchain]
+  image-toolchain-manifest:
+    needs: [image-published, build-toolchain-image]
     if: >-
       !cancelled() && !failure()
       && (needs.image-published.outputs.toolchain == 'true'
@@ -328,13 +328,13 @@ jobs:
   # deps misses no image, and when the list has no digest: a read-only token
   # built the toolchain without publishing it, so there is no image to build
   # on.
-  deps:
-    name: deps (${{ matrix.arch }})
-    needs: [image-published, toolchain-manifest]
+  build-deps-image:
+    name: build-deps-image (${{ matrix.arch }})
+    needs: [image-published, image-toolchain-manifest]
     if: >-
       !cancelled() && !failure()
       && needs.image-published.outputs.deps == 'true'
-      && needs.toolchain-manifest.outputs.sha256 != ''
+      && needs.image-toolchain-manifest.outputs.sha256 != ''
     strategy:
       fail-fast: false
       matrix:
@@ -418,8 +418,8 @@ jobs:
           file: docker/deps.Dockerfile
           target: deps
           build-args: |
-            TOOLCHAIN_IMAGE=${{ needs.toolchain-manifest.outputs.ref }}
-            TOOLCHAIN_SHA256=${{ needs.toolchain-manifest.outputs.sha256 }}
+            TOOLCHAIN_IMAGE=${{ needs.image-toolchain-manifest.outputs.ref }}
+            TOOLCHAIN_SHA256=${{ needs.image-toolchain-manifest.outputs.sha256 }}
           builder: ${{ steps.buildx.outputs.name }}
           load: true
           push: false
@@ -502,8 +502,8 @@ jobs:
 
   # Joins the platform images into the manifest list that the devcontainer
   # pins.
-  deps-manifest:
-    needs: deps
+  image-deps-manifest:
+    needs: build-deps-image
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -556,7 +556,7 @@ jobs:
   # a job before it failed. A read-only token, Dependabot's, can neither pin
   # nor dispatch: the job is skipped there.
   deps-pin-devcontainer:
-    needs: [image-published, deps-manifest]
+    needs: [image-published, image-deps-manifest]
     if: >-
       !cancelled() && !failure()
       && github.ref_type == 'branch'

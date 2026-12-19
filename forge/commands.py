@@ -236,6 +236,8 @@ class Options:
             the vulnerabilities the scanners ignore.
         release_sbom: The file that deps --release-sbom writes the latest
             release's SBOM to.
+        release_sbom_penumbra: Whether deps --release-sbom writes the SBOM of
+            the penumbra image, rather than umbra's.
         layer: The image layer whose reference image --layer computes.
         arch: The architecture whose platform image image --layer also
             names. For release --assets, the architecture of the platform
@@ -323,6 +325,7 @@ class Options:
     touch: bool = False
     vulnerability_ignores: bool = False
     release_sbom: str = ""
+    release_sbom_penumbra: bool = False
     layer: str = ""
     arch: str | None = None
     manifest_list: str = ""
@@ -1458,11 +1461,13 @@ def vulnerability_ignores(options: Options) -> list[Step]:
 
 def release_sbom(options: Options) -> list[Step]:
     """Returns the step that writes the latest release's image SBOM."""
+    image = (
+        ["--penumbra"]
+        if options.release_sbom_penumbra
+        else ["--arch", options.arch or ""]
+    )
     return [
-        Call(
-            "forge.release_sbom",
-            ["--output", options.release_sbom, "--arch", options.arch or ""],
-        )
+        Call("forge.release_sbom", ["--output", options.release_sbom, *image])
     ]
 
 
@@ -2859,7 +2864,7 @@ DEPS = Command(
         ),
         Flavor(
             "Write the SBOM of the latest release's image of an architecture,"
-            " for the vulnerability scan.",
+            " or of its penumbra image, for the vulnerability scan.",
             release_sbom,
             "--release-sbom sbom.spdx.json --arch amd64",
             flag=value(
@@ -2869,15 +2874,21 @@ DEPS = Command(
                 Arg(
                     ("--arch",),
                     "arch",
-                    "the architecture of the platform image",
+                    "the architecture of umbra's platform image",
                     choices=tuple(layer_image_module.ARCHES),
-                    required=True,
+                ),
+                switch(
+                    "--penumbra",
+                    "release_sbom_penumbra",
+                    "the SBOM of the penumbra image",
                 ),
             ),
             details=(
                 "Sets the step output found: false, with a notice, until the"
-                " first release, whose scan is then skipped."
+                " first release, whose scan is then skipped. The penumbra"
+                " image has one SBOM, of its image index."
             ),
+            one_of=("--arch", "--penumbra"),
             ci=True,
         ),
         Flavor(

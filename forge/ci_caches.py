@@ -74,12 +74,12 @@ KEY = re.compile(
 )
 # The jobs of ci.yml that save a ccache, and their presets.
 JOB_PRESETS = {
-    "build-debug": "debug",
-    "build-release": "release",
-    "sanitize-address": "asan",
-    "sanitize-thread": "tsan",
-    "sanitize-realtime": "rtsan",
-    "coverage": "coverage",
+    "check-umbra-debug": "debug",
+    "check-umbra-release": "release",
+    "check-umbra-asan": "asan",
+    "check-umbra-tsan": "tsan",
+    "check-umbra-rtsan": "rtsan",
+    "coverage-umbra": "coverage",
 }
 
 

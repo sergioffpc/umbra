@@ -36,7 +36,7 @@ from forge import image
 
 # The job of the ci workflow that resolves the pinned image, and fails when
 # it is not published.
-IMAGE_JOB = "image"
+IMAGE_JOB = "image-deps"
 
 # The "image" line, matched one line at a time: its start, the image and its
 # end.
