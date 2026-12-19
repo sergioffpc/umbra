@@ -135,8 +135,12 @@ Sources (`src/delegate/`):
   - `commit_warnings.h`: the warnings of the commits, each logged once.
   - `commit_description.h`: the debug description of a commit.
 - Lights, motion and subdivision:
-  - `ies_profile.h`, `ies_photometry.h`, `ies_tilt.h`: IES profiles, the
-    parse of their photometry, and the parse of their TILT data.
+  - `ies_profile.h`: IES profiles. It reads a profile's file through Ar, and
+    fills the light's host copy from what the two parsers give.
+  - `ies_photometry.h`, `ies_tilt.h`: the LM-63 format, parsed from a file's
+    text. The first parses a profile's photometry into its own type,
+    `IesPhotometry`, through OpenUSD's pxrIES. The second parses its TILT
+    data. Neither names a host copy or another file of the render delegate.
   - `motion.h`, `motion_samples.h`: motion within the shutter.
   - `subdivision.h`, `dicing.h`: the refinement of subdivision surfaces
     through OpenSubdiv. A surface is diced to the dicing rate, for the view

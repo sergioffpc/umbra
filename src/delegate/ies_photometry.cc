@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // Parses an IES profile's photometry through pxrIES, and checks it into the
-// candela table a light holds. src/delegate/ies_profile.h explains what a
-// profile is, its type C angles and its power.
+// candela table of an IesPhotometry. src/delegate/ies_profile.h explains
+// what a profile is, its type C angles and its power.
 //
 // How the photometry is parsed:
 //
@@ -42,7 +42,6 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -50,7 +49,6 @@
 #include <utility>
 #include <vector>
 
-#include "host_copy.h"
 #include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 
@@ -193,9 +191,9 @@ std::expected<void, std::string> CheckCounts(std::string_view text) {
 
 // Converts `values`, angles in radians as pxrIES gives them, into typed
 // angles.
-host::HostBuffer<core::Radians<float>> AnglesOfRadians(
+std::vector<core::Radians<float>> AnglesOfRadians(
     std::span<const float> values) {
-  host::HostBuffer<core::Radians<float>> angles;
+  std::vector<core::Radians<float>> angles;
   angles.reserve(values.size());
   for (const float value : values) {
     angles.emplace_back(value);
@@ -254,45 +252,43 @@ class Profile final : public pxr::PxrIESFile {
 
   // Returns the loaded table, checked. pxrIES forgives files outside the
   // standard, so this checks what the devices rely on.
-  [[nodiscard]] std::expected<host::IesProfile, std::string> Table() const {
+  [[nodiscard]] std::expected<IesPhotometry, std::string> Table() const {
     constexpr core::Radians<float> kHalfTurn(std::numbers::pi_v<float>);
-    host::HostBuffer<core::Radians<float>> vertical = AnglesOfRadians(v_angles);
+    std::vector<core::Radians<float>> vertical = AnglesOfRadians(v_angles);
     if (!IsAscendingWithin(vertical, kHalfTurn)) {
       return Failure("its vertical angles do not ascend within 0 and 180");
     }
-    host::HostBuffer<core::Radians<float>> horizontal =
-        AnglesOfRadians(h_angles);
+    std::vector<core::Radians<float>> horizontal = AnglesOfRadians(h_angles);
     if (!IsAscendingWithin(horizontal, 2.0F * kHalfTurn)) {
       return Failure("its horizontal angles do not ascend within 0 and 360");
     }
-    host::IesProfile profile{
+    IesPhotometry photometry{
         .vertical_angles = std::move(vertical),
         .horizontal_angles = std::move(horizontal),
         .candelas = {},
         .power = power(),
-        .normalization = host::Normalization::kUnnormalized,
-        .tilt = std::nullopt,
     };
     // pxrIES holds one row of vertical angles per horizontal angle. The
     // table keeps that order, flattened.
-    profile.candelas.reserve(v_angles.size() * h_angles.size());
+    photometry.candelas.reserve(v_angles.size() * h_angles.size());
     for (const std::vector<float>& row : intensity) {
-      profile.candelas.insert(profile.candelas.end(), row.begin(), row.end());
+      photometry.candelas.insert(photometry.candelas.end(), row.begin(),
+                                 row.end());
     }
-    if (profile.candelas.size() != v_angles.size() * h_angles.size() ||
-        !IsIntensityTable(profile.candelas)) {
+    if (photometry.candelas.size() != v_angles.size() * h_angles.size() ||
+        !IsIntensityTable(photometry.candelas)) {
       return Failure("its intensities are missing, negative or not finite");
     }
-    if (!std::isfinite(profile.power) || profile.power <= 0.0F) {
+    if (!std::isfinite(photometry.power) || photometry.power <= 0.0F) {
       return Failure("it emits nothing");
     }
-    return profile;
+    return photometry;
   }
 };
 
 }  // namespace
 
-std::expected<host::IesProfile, std::string> ParseIesPhotometry(
+std::expected<IesPhotometry, std::string> ParseIesPhotometry(
     const std::string& text) {
   try {
     Profile profile;

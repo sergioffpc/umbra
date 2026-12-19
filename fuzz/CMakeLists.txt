@@ -183,8 +183,7 @@ target_link_libraries(remote_protocol_fuzzer PRIVATE OpenQMC::OpenQMC)
 umbra_add_fuzz_executable(ies_profile_fuzzer
   SOURCES ies_profile_fuzzer.cc ${umbra_fuzz_ies_profile_sources}
   LINK ${UMBRA_FUZZ_ENGINE})
-target_link_libraries(ies_profile_fuzzer PRIVATE umbra_fuzz_pxr_ies
-                      OpenQMC::OpenQMC)
+target_link_libraries(ies_profile_fuzzer PRIVATE umbra_fuzz_pxr_ies)
 # What pxrIES throws, the parser catches: it is built as the delegate is.
 target_compile_options(ies_profile_fuzzer PRIVATE -fexceptions -frtti)
 umbra_add_fuzz_executable(ies_tilt_fuzzer

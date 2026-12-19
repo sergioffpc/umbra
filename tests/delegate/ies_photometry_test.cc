@@ -6,15 +6,19 @@
 // pxrIES reads into. So the parse must refuse a profile by its counts alone
 // when its text has too few values for them. The refusal comes before
 // anything is read into memory. A profile with as many values as it counts
-// must still read, whatever separates them.
+// must still read, whatever separates them. What reads is a photometry with
+// one candela for each pair of angles.
 
 #include "ies_photometry.h"
 
 #include <gtest/gtest.h>
 
+#include <expected>
 #include <format>
 #include <string>
 #include <string_view>
+
+#include "umbra/core/quantity.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -42,6 +46,20 @@ TEST(ParseIesPhotometryTest, ReadsAsManyValuesAsItCounts) {
     EXPECT_EQ(profile->candelas.front(), 100.0F) << tilt;
     EXPECT_EQ(profile->candelas.at(1), 50.0F) << tilt;
   }
+}
+
+// The photometry holds what the file's photometry gives, and nothing else.
+// It has one candela for each pair of angles. Its vertical angles start at
+// the nadir, and its power is above 0.
+TEST(ParseIesPhotometryTest, GivesACandelaForEachPairOfAngles) {
+  const std::expected<IesPhotometry, std::string> photometry =
+      ParseIesPhotometry(ProfileOf("NONE", "2", "1", "1"));
+  ASSERT_TRUE(photometry.has_value()) << photometry.error();
+  EXPECT_EQ(photometry->candelas.size(),
+            photometry->vertical_angles.size() *
+                photometry->horizontal_angles.size());
+  EXPECT_EQ(photometry->vertical_angles.front(), core::Radians<float>(0.0F));
+  EXPECT_GT(photometry->power, 0.0F);
 }
 
 // A negative count of TILT angles spoils only the TILT data, which the TILT

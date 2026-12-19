@@ -63,7 +63,6 @@ on:
       - src/core/error.cc
       - src/core/log.cc
       - src/core/stderr_output.*
-      - src/delegate/host_copy.h
       - src/delegate/ies_photometry.*
       - src/delegate/ies_tilt.*
       - src/device/pass_ranges.cc

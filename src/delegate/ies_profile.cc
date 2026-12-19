@@ -8,7 +8,8 @@
 // How a profile is read:
 //
 // 1. Open the resolved asset through Ar and read all its text.
-// 2. Parse the photometry from the text (src/delegate/ies_photometry.h).
+// 2. Parse the photometry from the text (src/delegate/ies_photometry.h),
+//    and fill the profile's host copy from it.
 // 3. Read the TILT line from the same text. It gives no TILT data, the
 //    included data, or a TILT file that Ar resolves next to the profile.
 //    TILT data that does not read is reported, and the profile is kept
@@ -33,6 +34,7 @@
 #include <utility>
 #include <variant>
 
+#include "host_copy.h"
 #include "ies_photometry.h"
 #include "ies_tilt.h"
 
@@ -119,6 +121,19 @@ std::string ReadTiltInto(const std::string& text, const std::string& resolved,
   }
 }
 
+// Returns the host copy of `photometry`, with the same angles, candelas and
+// power. It is unnormalized and holds no TILT data.
+host::IesProfile HostCopyOf(IesPhotometry photometry) {
+  return {
+      .vertical_angles = std::move(photometry.vertical_angles),
+      .horizontal_angles = std::move(photometry.horizontal_angles),
+      .candelas = std::move(photometry.candelas),
+      .power = photometry.power,
+      .normalization = host::Normalization::kUnnormalized,
+      .tilt = std::nullopt,
+  };
+}
+
 }  // namespace
 
 std::expected<ReadProfile, std::string> ReadIesProfile(
@@ -132,7 +147,10 @@ std::expected<ReadProfile, std::string> ReadIesProfile(
     if (!photometry.has_value()) {
       return Failure(std::move(photometry.error()));
     }
-    ReadProfile read{.profile = std::move(*photometry), .tilt_not_read = {}};
+    ReadProfile read{
+        .profile = HostCopyOf(std::move(*photometry)),
+        .tilt_not_read = {},
+    };
     read.tilt_not_read = ReadTiltInto(*text, resolved, read.profile.tilt);
     return read;
   } catch (const std::exception& error) {
