@@ -66,7 +66,7 @@ struct Sample {
 // them, which is the order its join gives
 // (include/umbra/network/protocol/protocol.h). Device 0 is the first. What
 // a device runs on is an identity instead: a NUMA node or a CUDA ordinal
-// (include/umbra/base/quantity/identity.h).
+// (include/umbra/base/identity/identity.h).
 struct Device {
   using Rep = std::uint32_t;
 };

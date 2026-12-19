@@ -65,7 +65,7 @@
 #include "umbra/base/bridge/optix/owners.h"
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
@@ -92,7 +92,7 @@ using memory::PrimKind;
 
 // Fails when the GPU of CUDA ordinal `ordinal` is older than sm_120, or when
 // the runtime cannot read its compute capability.
-Result<void> CheckArchitecture(base::quantity::CudaOrdinal ordinal) {
+Result<void> CheckArchitecture(base::identity::CudaOrdinal ordinal) {
   const auto major = base::bridge::cuda::ComputeCapabilityMajor(
       ordinal, "cannot describe device {}", ordinal);
   if (!major.has_value()) {
@@ -287,7 +287,7 @@ Result<DeviceBuffer> GatherInstances(const Prototypes& prototypes,
 }  // namespace
 
 Result<std::unique_ptr<ModuleDevice>> ModuleDevice::Create(
-    base::quantity::CudaOrdinal ordinal) {
+    base::identity::CudaOrdinal ordinal) {
   if (auto usable = base::bridge::optix::Initialize()
                         .and_then([&] { return CheckArchitecture(ordinal); })
                         .and_then([&] {
@@ -310,7 +310,7 @@ Result<std::unique_ptr<ModuleDevice>> ModuleDevice::Create(
                                         *std::move(context));
 }
 
-ModuleDevice::ModuleDevice(base::quantity::CudaOrdinal ordinal,
+ModuleDevice::ModuleDevice(base::identity::CudaOrdinal ordinal,
                            base::bridge::cuda::Stream stream,
                            base::bridge::optix::DeviceContext context)
     : ordinal_(ordinal),

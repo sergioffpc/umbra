@@ -60,10 +60,10 @@
 #include "device_agreement.h"
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/colorimetry/color.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
@@ -592,7 +592,7 @@ TEST(GpuRenderTest, RendersTheFirstHitsOfTheCpuDevice) {
   }
   const auto embree = base::bridge::embree::Initialize();
   ASSERT_TRUE(embree.has_value()) << embree.error().message();
-  cpu::CpuDevice cpu(base::quantity::NumaNode{0});
+  cpu::CpuDevice cpu(base::identity::NumaNode{0});
   Scene scene;
   const contract::prim::ChangeSet changes = scene.Changes();
   const auto cpu_committed = cpu.Commit(changes);
@@ -633,7 +633,7 @@ TEST(GpuRenderTest, CastsTheCameraRaysOfTheCpuDevice) {
   }
   const auto embree = base::bridge::embree::Initialize();
   ASSERT_TRUE(embree.has_value()) << embree.error().message();
-  cpu::CpuDevice cpu(base::quantity::NumaNode{0});
+  cpu::CpuDevice cpu(base::identity::NumaNode{0});
   Scene scene;
   const contract::prim::ChangeSet changes = scene.LensChanges();
   const auto cpu_committed = cpu.Commit(changes);

@@ -51,8 +51,11 @@ on:
       - include/umbra/base/core/safety.h
       - include/umbra/base/core/single_source.h
       - include/umbra/base/diagnostic/log.h
+      - include/umbra/base/identity/**
       - include/umbra/base/machine/**
       - include/umbra/base/math/**
+      - include/umbra/base/quantity/index.h
+      - include/umbra/base/quantity/numbered.h
       - include/umbra/base/quantity/quantity.h
       - include/umbra/contract/**
       - include/umbra/coordinator/checkpoint/**

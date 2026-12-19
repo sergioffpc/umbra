@@ -69,8 +69,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/plural.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
@@ -376,7 +376,7 @@ void Members::TurnAway(std::size_t position, std::string reason) {
 }
 
 Member* UMBRA_NULLABLE
-Members::Find(base::quantity::RenderNodeId number) const {
+Members::Find(base::identity::RenderNodeId number) const {
   for (Member* const member : accepted_) {
     if (member->IsLive() && member->figures.number == number) {
       return member;

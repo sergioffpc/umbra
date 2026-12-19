@@ -53,7 +53,7 @@
 #include "in_memory_transport.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -88,7 +88,7 @@ concept SyncsFrame = requires(NodeStage& stage, Number number) {
   stage.SyncFrame(number, std::optional<base::quantity::TimeCode>());
 };
 static_assert(SyncsFrame<base::quantity::FrameIndex>);
-static_assert(!SyncsFrame<base::quantity::RenderNodeId>);
+static_assert(!SyncsFrame<base::identity::RenderNodeId>);
 static_assert(!SyncsFrame<base::quantity::PassIndex>);
 static_assert(!SyncsFrame<std::uint32_t>);
 
@@ -593,14 +593,14 @@ class RenderNodeRun {
       transport::ConnectionPair pair = transport::MakeConnectionPair())
       : gate_(!gated), film_interval_(film_interval), frames_(frames) {
     coordinator_node_ = std::move(pair.coordinator_node);
-    link_.render_node = base::quantity::RenderNodeId{1};
+    link_.render_node = base::identity::RenderNodeId{1};
     link_.control = std::move(pair.render_node);
     RenderNode node{.host = base::quantity::HostName("render-01"),
                     .devices = {}};
     for (std::uint32_t index = 0; index < devices; ++index) {
       node.devices.push_back(
           {.name = contract::metric::DeviceName(
-               base::quantity::NumaNode{static_cast<std::int32_t>(index)}),
+               base::identity::NumaNode{static_cast<std::int32_t>(index)}),
            .kind = contract::metric::DeviceKind::kCpu,
            .memory_bytes = base::quantity::Bytes()});
     }
@@ -1192,7 +1192,7 @@ class IdentifiedStage final : public NodeStage {
 TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
   transport::ConnectionPair pair = transport::MakeConnectionPair();
   transport::Link link{
-      .render_node = base::quantity::RenderNodeId{2},
+      .render_node = base::identity::RenderNodeId{2},
       .peer = {},
       .control = std::move(pair.render_node),
   };
@@ -1228,7 +1228,7 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
 TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   transport::ConnectionPair pair = transport::MakeConnectionPair();
   transport::Link link{
-      .render_node = base::quantity::RenderNodeId{2},
+      .render_node = base::identity::RenderNodeId{2},
       .peer = {},
       .control = std::move(pair.render_node),
   };

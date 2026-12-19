@@ -13,6 +13,6 @@ umbra_add_test(umbra_app_tests SOURCES figure_marks_test.cc log_output_test.cc
                progress_output_test.cc stats_files_test.cc
                stats_view_test.cc stats_compare_test.cc
                DEPENDS base::bridge::json base::core base::diagnostic
-                       base::machine base::quantity)
+                       base::identity base::machine base::quantity)
 target_link_libraries(umbra_app_tests PRIVATE umbra_app_diagnostics
                                               umbra_app_stats)

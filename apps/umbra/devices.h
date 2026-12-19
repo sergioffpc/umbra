@@ -28,8 +28,8 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/cpu_topology.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/coordinator/image/denoiser.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/pipeline/device.h"
@@ -69,20 +69,20 @@ enum class DeviceKind : std::uint8_t {
 
 // The name of a render device: "cpu0" for NUMA node 0, "gpu0" for CUDA
 // ordinal 0.
-[[nodiscard]] std::string DeviceName(base::quantity::NumaNode node);
-[[nodiscard]] std::string DeviceName(base::quantity::CudaOrdinal ordinal);
+[[nodiscard]] std::string DeviceName(base::identity::NumaNode node);
+[[nodiscard]] std::string DeviceName(base::identity::CudaOrdinal ordinal);
 
 // A device of the machine as --devices names it, before it is created.
 struct RenderDevice {
   // What the device runs on: the NUMA node of a CPU device, or the CUDA
   // ordinal of a GPU device.
-  std::variant<base::quantity::NumaNode, base::quantity::CudaOrdinal> id;
+  std::variant<base::identity::NumaNode, base::identity::CudaOrdinal> id;
   // The device's DeviceName.
   std::string name;
 
   // The device's kind, which `id` decides.
   [[nodiscard]] DeviceKind kind() const {
-    return std::holds_alternative<base::quantity::NumaNode>(id)
+    return std::holds_alternative<base::identity::NumaNode>(id)
                ? DeviceKind::kCpu
                : DeviceKind::kGpu;
   }

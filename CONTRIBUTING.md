@@ -690,7 +690,7 @@ enforce these rules.
   - a USD time code is a `TimeCode`
     (`include/umbra/base/quantity/time_code.h`);
   - an identity is an `enum class`. A render node's id, a NUMA node and a
-    CUDA ordinal are in `include/umbra/base/quantity/identity.h`;
+    CUDA ordinal are in `include/umbra/base/identity/identity.h`;
   - an exact ratio is a `Rational`
     (`include/umbra/base/quantity/rational.h`);
   - an IPv4 address, a port and a host's name are an `Ipv4Address`, a

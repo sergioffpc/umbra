@@ -36,8 +36,8 @@
 #include <vector>
 
 #include "devices.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/cpu_topology.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/device/gpu/module.h"
@@ -281,7 +281,7 @@ void AppendGpus(const Hardware& hardware, std::string& text) {
 std::string DeviceSummary(const Hardware& hardware,
                           const RenderDevice& device) {
   if (const auto* const numa =
-          std::get_if<base::quantity::NumaNode>(&device.id)) {
+          std::get_if<base::identity::NumaNode>(&device.id)) {
     const auto node = std::ranges::find(hardware.cpus, *numa, &CpuNode::node);
     return node == hardware.cpus.end()
                ? std::string()
@@ -291,7 +291,7 @@ std::string DeviceSummary(const Hardware& hardware,
     return {};
   }
   const auto gpu = std::ranges::find(
-      hardware.gpus->gpus, std::get<base::quantity::CudaOrdinal>(device.id),
+      hardware.gpus->gpus, std::get<base::identity::CudaOrdinal>(device.id),
       &GpuDevice::ordinal);
   return gpu == hardware.gpus->gpus.end()
              ? std::string()

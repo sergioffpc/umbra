@@ -17,4 +17,5 @@ umbra_add_module(
   base::bridge::sodium
   base::core
   base::diagnostic
+  base::identity
   base::quantity)

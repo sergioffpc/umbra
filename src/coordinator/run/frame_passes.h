@@ -39,7 +39,7 @@
 #include "product_frame_state.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/product_film.h"
@@ -271,7 +271,7 @@ class FramePasses {
   // A film ready whose product film the write of the frame before still
   // held: the render node that sent it, by its id, and its product frame.
   struct WaitingFilm {
-    base::quantity::RenderNodeId sender = base::quantity::kNoRenderNode;
+    base::identity::RenderNodeId sender = base::identity::kNoRenderNode;
     network::protocol::ProductFrame product;
   };
 
@@ -290,11 +290,11 @@ class FramePasses {
   std::vector<WaitingFilm> waiting_;
   // The render nodes whose block request waits, by their ids, in the order
   // they asked.
-  std::vector<base::quantity::RenderNodeId> waiting_requests_;
+  std::vector<base::identity::RenderNodeId> waiting_requests_;
   // The pairs (render node id, product index) where the render node heard
   // of the product's end after its feeds of the frame had begun.
   std::set<
-      std::pair<base::quantity::RenderNodeId, base::quantity::ProductIndex>>
+      std::pair<base::identity::RenderNodeId, base::quantity::ProductIndex>>
       told_ended_;
   // The index of the product frame shown: its progress line, and its film
   // on the display, if any.

@@ -37,7 +37,7 @@
 #include "in_memory_transport.h"
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
@@ -75,7 +75,7 @@ ClusterToken TokenOf(std::string_view text) {
 Greeting ThisHello() {
   return {
       .role = kControlRole,
-      .render_node = base::quantity::kNoRenderNode,
+      .render_node = base::identity::kNoRenderNode,
       .build = ThisBuild(),
   };
 }

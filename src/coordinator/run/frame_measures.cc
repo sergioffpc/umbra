@@ -37,7 +37,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/coordinator_node.h"

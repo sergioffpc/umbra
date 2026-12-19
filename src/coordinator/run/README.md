@@ -15,8 +15,8 @@ depends on these modules:
 - `transport` and `protocol`, of `network`;
 - `checkpoint` and `image`, of `coordinator`;
 - `film`, `pass`, `product`, `metric` and `provenance`, of `contract`;
-- `core`, `quantity`, `diagnostic`, `machine`, `thread` and `math`, of
-  `base`;
+- `core`, `quantity`, `identity`, `diagnostic`, `machine`, `thread` and
+  `math`, of `base`;
 - `bridge::usd`, for the stage;
 - `bridge::json`, for the report's line;
 - `bridge::oiio`, for the compression its writes report.

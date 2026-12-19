@@ -26,8 +26,8 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -56,7 +56,7 @@ struct NodeMemory {
 class NodeMeter {
  public:
   // Finds the files of node `node` under `root`.
-  explicit NodeMeter(quantity::NumaNode node,
+  explicit NodeMeter(identity::NumaNode node,
                      const std::filesystem::path& root = "/");
 
   // The node's memory, and whether its cores slowed down from heat since

@@ -36,6 +36,7 @@ if(UMBRA_GPU_ENABLED)
     base::bridge::embree
     base::colorimetry
     base::core
+    base::identity
     base::math
     base::quantity
     contract::film

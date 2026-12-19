@@ -19,5 +19,6 @@ umbra_add_module(
   DEPENDS
   base::core
   base::diagnostic
+  base::identity
   base::quantity
   base::thread)

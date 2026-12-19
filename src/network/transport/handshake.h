@@ -33,7 +33,7 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
@@ -62,7 +62,7 @@ struct Greeting {
   std::uint32_t role = kControlRole;
   // The render node's id. A hello holds the id of no render node, 0, to
   // ask for one. A welcome holds the id it gives, or 0 when it refuses.
-  base::quantity::RenderNodeId render_node = base::quantity::kNoRenderNode;
+  base::identity::RenderNodeId render_node = base::identity::kNoRenderNode;
   // The build of the end that sends the greeting. It is ThisBuild
   // (include/umbra/base/core/build.h), except
   // in a test that another build is refused. Each of its strings is
@@ -153,7 +153,7 @@ EncodeGreeting(const Greeting& greeting);
 // - kPeerGone when the connection closes or resets first;
 // - kUnavailable when no welcome comes in time, the message is not a
 //   welcome, or its role or its id do not answer the hello.
-[[nodiscard]] std::expected<base::quantity::RenderNodeId, base::core::Error>
+[[nodiscard]] std::expected<base::identity::RenderNodeId, base::core::Error>
 AwaitWelcome(Connection& connection, const Greeting& hello,
              std::chrono::milliseconds timeout);
 

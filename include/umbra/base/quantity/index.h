@@ -7,7 +7,8 @@
 // what an index and a count are.
 //
 // An identity only compares, such as a render node, a port or a prim. An
-// identity is an enum class with an explicit underlying type instead.
+// identity is an enum class with an explicit underlying type instead
+// (include/umbra/base/identity/identity.h).
 //
 // A frame, a pass and a render node's number are all unsigned integers. A
 // function may take a frame and a pass in one order, and another function

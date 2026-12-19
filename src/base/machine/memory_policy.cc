@@ -34,7 +34,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 
 namespace umbra::base::machine {
 namespace {
@@ -81,7 +81,7 @@ std::expected<void, core::Error> SetMempolicy(
 }  // namespace
 
 std::expected<MemoryPolicy, core::Error> BindThreadMemory(
-    quantity::NumaNode node) {
+    identity::NumaNode node) {
   // The kernel's mask names a node by its bit.
   const std::int32_t number = std::to_underlying(node);
   if (number < 0 || std::cmp_greater_equal(number, kMaskBits)) {
@@ -108,12 +108,12 @@ void RestoreThreadMemory(const MemoryPolicy& policy) {
       policy.mode, policy.mode == MPOL_DEFAULT ? nullptr : policy.nodes.data());
 }
 
-std::expected<quantity::NumaNode, core::Error> NodeOfPage(const void* address) {
+std::expected<identity::NumaNode, core::Error> NodeOfPage(const void* address) {
   // With MPOL_F_NODE, the kernel writes the node's number where it would
   // write the mode.
   int node = 0;
   return GetMempolicy(&node, nullptr, address, MPOL_F_NODE | MPOL_F_ADDR)
-      .transform([&] { return quantity::NumaNode{node}; });
+      .transform([&] { return identity::NumaNode{node}; });
 }
 
 }  // namespace umbra::base::machine

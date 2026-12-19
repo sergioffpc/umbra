@@ -50,7 +50,7 @@
 #include "handshake.h"
 #include "replay_connection.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/frame.h"
 #include "umbra/network/transport/message.h"
@@ -183,7 +183,7 @@ void ReadAsRenderNode(std::span<const std::byte> stream,
             "kFailedPrecondition");
     return;
   }
-  Require(*render_node != base::quantity::kNoRenderNode,
+  Require(*render_node != base::identity::kNoRenderNode,
           "a welcome gives a render node its id");
   const std::size_t welcome_end = connection.consumed();
   const auto challenge = network::transport::AwaitChallenge(connection, kNow);
@@ -212,7 +212,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   umbra::fuzz::ReadAsCoordinatorNode(stream);
   umbra::fuzz::ReadAsRenderNode(
       stream, {.role = kControlRole,
-               .render_node = umbra::base::quantity::kNoRenderNode,
+               .render_node = umbra::base::identity::kNoRenderNode,
                .build = umbra::fuzz::RecordedBuild()});
   return 0;
 }

@@ -11,9 +11,10 @@ of passes, and the render node's feeds hand them to its devices. A pass is
 the same computation on any device. So a block changes where a pass
 renders, not what it computes.
 
-The module depends on `core`, `quantity`, `diagnostic`, `machine`, `product`
-and `film`. The devices take their batches through it. `service` holds a
-render node's feeds, and `run` holds the coordinator node's ledgers.
+The module depends on `core`, `quantity`, `identity`, `diagnostic`,
+`machine`, `product` and `film`. The devices take their batches through it.
+`service` holds a render node's feeds, and `run` holds the coordinator
+node's ledgers.
 
 Public headers (`include/umbra/contract/pass/`):
 

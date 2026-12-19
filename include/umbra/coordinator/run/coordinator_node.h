@@ -240,7 +240,7 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -387,7 +387,7 @@ struct ProductFrameFigures {
 struct RenderNodeRun {
   // The render node's number in the run, from 1. The log names the render
   // node by it.
-  base::quantity::RenderNodeId number = base::quantity::kNoRenderNode;
+  base::identity::RenderNodeId number = base::identity::kNoRenderNode;
   // The render node's host and devices, as it reported them when it joined.
   base::quantity::HostName host;
   std::vector<network::protocol::NodeDevice> devices;
@@ -405,7 +405,7 @@ struct RenderNodeRun {
 // open the stage.
 struct TurnedAway {
   // The render node's number in the run.
-  base::quantity::RenderNodeId number = base::quantity::kNoRenderNode;
+  base::identity::RenderNodeId number = base::identity::kNoRenderNode;
   // The render node's host, once it reported it. Empty when it left before
   // joining.
   base::quantity::HostName host;

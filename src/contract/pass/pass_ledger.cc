@@ -26,7 +26,7 @@
 #include <utility>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -70,7 +70,7 @@ film::PassRanges Without(const film::PassRanges& from,
   return left;
 }
 
-film::PassBatch PassLedger::Take(base::quantity::RenderNodeId render_node,
+film::PassBatch PassLedger::Take(base::identity::RenderNodeId render_node,
                                  base::quantity::PassCount size) {
   // A block holds at least one pass.
   const base::quantity::PassCount asked =
@@ -98,7 +98,7 @@ film::PassBatch PassLedger::Take(base::quantity::RenderNodeId render_node,
   return block;
 }
 
-void PassLedger::Folded(base::quantity::RenderNodeId render_node,
+void PassLedger::Folded(base::identity::RenderNodeId render_node,
                         const film::PassRanges& ranges) {
   const auto found = held_.find(render_node);
   if (found == held_.end()) {
@@ -110,7 +110,7 @@ void PassLedger::Folded(base::quantity::RenderNodeId render_node,
   }
 }
 
-film::PassRanges PassLedger::Return(base::quantity::RenderNodeId render_node) {
+film::PassRanges PassLedger::Return(base::identity::RenderNodeId render_node) {
   const auto found = held_.find(render_node);
   if (found == held_.end()) {
     return {};

@@ -36,9 +36,9 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/fraction.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
@@ -118,7 +118,7 @@ enum class GpuUsability : std::uint8_t {
 // One GPU, as the CUDA runtime describes it.
 struct GpuDescription {
   // The CUDA ordinal.
-  base::quantity::CudaOrdinal ordinal{};
+  base::identity::CudaOrdinal ordinal{};
   // Whether the module can run on it, or why not.
   GpuUsability usability = GpuUsability::kUsable;
   // Its compute capability, sm_<major><minor>.
@@ -206,7 +206,7 @@ class ModuleDevice;
 // Creates a device on the GPU of a CUDA ordinal. When it cannot, it returns
 // null and sets a failed *status.
 using CreateDeviceFunction = ModuleDevice* UMBRA_NULLABLE (*)(
-    base::quantity::CudaOrdinal ordinal, ModuleStatus* status);
+    base::identity::CudaOrdinal ordinal, ModuleStatus* status);
 
 // The functions of the module.
 struct ModuleApi {

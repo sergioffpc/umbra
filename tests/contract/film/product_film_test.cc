@@ -29,7 +29,7 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
@@ -48,8 +48,8 @@ constexpr std::uint32_t kChannels = 3;
 constexpr std::size_t kFloats = kPixels + (kPixels * kChannels);
 
 // The render node of id `id`.
-base::quantity::RenderNodeId RenderNode(std::uint32_t id) {
-  return base::quantity::RenderNodeId{id};
+base::identity::RenderNodeId RenderNode(std::uint32_t id) {
+  return base::identity::RenderNodeId{id};
 }
 
 // The passes [first, end).
@@ -99,7 +99,7 @@ TestFilm FilmOf(const PassRanges& ranges, float base) {
 // Sends `film` from render node `sender` into `fold`, once granted. Each
 // chunk ends at the next float index of `ends`, and the last is the film's
 // end. Expects every step to succeed.
-void SendWhole(ProductFilm& fold, base::quantity::RenderNodeId sender,
+void SendWhole(ProductFilm& fold, base::identity::RenderNodeId sender,
                const TestFilm& film, std::span<const std::size_t> ends) {
   ASSERT_TRUE(fold.Begin(sender, film.ranges, film.floats.size()).has_value());
   const std::span<const float> floats(film.floats);
@@ -114,7 +114,7 @@ void SendWhole(ProductFilm& fold, base::quantity::RenderNodeId sender,
 }
 
 // Sends `film` whole, in one chunk.
-void SendWhole(ProductFilm& fold, base::quantity::RenderNodeId sender,
+void SendWhole(ProductFilm& fold, base::identity::RenderNodeId sender,
                const TestFilm& film) {
   const std::vector<std::size_t> ends = {kFloats};
   SendWhole(fold, sender, film, ends);

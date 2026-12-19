@@ -38,8 +38,8 @@
 #include "embree_memory.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/memory_policy.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/thread/thread_setup.h"
 
 namespace umbra::device::cpu::internal {
@@ -56,7 +56,7 @@ std::optional<base::machine::MemoryPolicy>& SavedPolicy() {
 // Returns the constraints of the arena of NUMA node `node`. They bind the
 // arena to the node when oneTBB knows of it, and are automatic otherwise.
 // oneTBB names a node by the number that the kernel gives it.
-tbb::task_arena::constraints ConstraintsOf(base::quantity::NumaNode node) {
+tbb::task_arena::constraints ConstraintsOf(base::identity::NumaNode node) {
   const tbb::numa_node_id number = std::to_underlying(node);
   const std::vector<tbb::numa_node_id> nodes = tbb::info::numa_nodes();
   if (std::ranges::contains(nodes, number)) {
@@ -68,7 +68,7 @@ tbb::task_arena::constraints ConstraintsOf(base::quantity::NumaNode node) {
 }  // namespace
 
 ArenaObserver::ArenaObserver(tbb::task_arena& arena,
-                             base::quantity::NumaNode node,
+                             base::identity::NumaNode node,
                              std::string_view name, EmbreeMemory& embree)
     : tbb::task_scheduler_observer(arena),
       node_(node),
@@ -107,7 +107,7 @@ void ArenaObserver::on_scheduler_exit(bool /*is_worker*/) {
   }
 }
 
-Arena::Arena(base::quantity::NumaNode node, std::string_view name,
+Arena::Arena(base::identity::NumaNode node, std::string_view name,
              EmbreeMemory& embree)
     : constraints_(ConstraintsOf(node)),
       arena_(constraints_),

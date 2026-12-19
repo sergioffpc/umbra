@@ -42,10 +42,10 @@
 #include "spectral_noise.h"
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/colorimetry/color.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
@@ -198,7 +198,7 @@ class Stage {
     changes.lights.added = lights_;
     changes.materials.added = kMaterials;
     changes.cameras.added = cameras;
-    CpuDevice device(base::quantity::NumaNode{0}, tile_size);
+    CpuDevice device(base::identity::NumaNode{0}, tile_size);
     const auto committed = device.Commit(changes);
     EXPECT_TRUE(committed.has_value()) << committed.error().message();
     return RenderFilm(device, side, samples);

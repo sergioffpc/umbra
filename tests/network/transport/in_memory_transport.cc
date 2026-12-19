@@ -39,7 +39,7 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -148,7 +148,7 @@ class InMemoryConnection final : public Connection {
 // Makes the greeting of an end of `build`, for a connection of `role` and
 // the render node `render_node`.
 Greeting MakeGreeting(std::uint32_t role,
-                      base::quantity::RenderNodeId render_node,
+                      base::identity::RenderNodeId render_node,
                       const base::core::Build& build) {
   return {
       .role = role,
@@ -212,7 +212,7 @@ std::expected<void, Error> ProveTokens(ConnectionPair& pair, const Ends& ends,
 // 4. Both ends prove their tokens (ProveTokens).
 //
 // A refusal warns about `peer`, as a coordinator node over TCP does.
-std::expected<base::quantity::RenderNodeId, Error> Handshake(
+std::expected<base::identity::RenderNodeId, Error> Handshake(
     ConnectionPair& pair, const Ends& ends, const Endpoint& peer) {
   if (auto sent =
           SendGreeting(*pair.render_node, MessageKind::kHello, ends.hello);
@@ -273,7 +273,7 @@ std::expected<Link, Error> InMemoryNetwork::ConnectAs(
   const Endpoint peer{.address = peer_address_,
                       .port = base::quantity::Port{render_nodes_}};
   const Greeting hello =
-      MakeGreeting(kControlRole, base::quantity::kNoRenderNode, build);
+      MakeGreeting(kControlRole, base::identity::kNoRenderNode, build);
   const Greeting welcome =
       MakeGreeting(kControlRole, next_render_node_, coordinator_node_build_);
   ConnectionPair control = MakeConnectionPair();
@@ -290,7 +290,7 @@ std::expected<Link, Error> InMemoryNetwork::ConnectAs(
     return std::unexpected(render_node.error());
   }
   next_render_node_ =
-      base::quantity::RenderNodeId{std::to_underlying(next_render_node_) + 1};
+      base::identity::RenderNodeId{std::to_underlying(next_render_node_) + 1};
   accepted_.push_back({
       .render_node = *render_node,
       .peer = peer,

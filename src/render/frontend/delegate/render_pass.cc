@@ -74,7 +74,6 @@
 #include "umbra/base/quantity/apportion.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"

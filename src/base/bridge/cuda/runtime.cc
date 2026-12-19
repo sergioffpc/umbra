@@ -19,7 +19,7 @@
 
 #include "umbra/base/bridge/cuda/errors.h"
 #include "umbra/base/core/lazy_format.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 
 namespace umbra::base::bridge::cuda {
 
@@ -30,7 +30,7 @@ Result<int> DeviceCount(const core::LazyFormat& what) {
   });
 }
 
-Result<cudaDeviceProp> DeviceProperties(quantity::CudaOrdinal ordinal,
+Result<cudaDeviceProp> DeviceProperties(identity::CudaOrdinal ordinal,
                                         const core::LazyFormat& what) {
   cudaDeviceProp properties{};
   if (auto read = Check(
@@ -43,7 +43,7 @@ Result<cudaDeviceProp> DeviceProperties(quantity::CudaOrdinal ordinal,
   return properties;
 }
 
-Result<int> ComputeCapabilityMajor(quantity::CudaOrdinal ordinal,
+Result<int> ComputeCapabilityMajor(identity::CudaOrdinal ordinal,
                                    const core::LazyFormat& what) {
   int major = 0;
   return Check(cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor,
@@ -52,7 +52,7 @@ Result<int> ComputeCapabilityMajor(quantity::CudaOrdinal ordinal,
       .transform([&] { return major; });
 }
 
-Result<void> PciBusId(quantity::CudaOrdinal ordinal, std::span<char> bus_id,
+Result<void> PciBusId(identity::CudaOrdinal ordinal, std::span<char> bus_id,
                       const core::LazyFormat& what) {
   return Check(
       cudaDeviceGetPCIBusId(bus_id.data(), static_cast<int>(bus_id.size()),
@@ -67,7 +67,7 @@ Result<int> DriverVersion(const core::LazyFormat& what) {
   });
 }
 
-Result<void> SetDevice(quantity::CudaOrdinal ordinal,
+Result<void> SetDevice(identity::CudaOrdinal ordinal,
                        const core::LazyFormat& what) {
   return Check(cudaSetDevice(std::to_underlying(ordinal)), what);
 }

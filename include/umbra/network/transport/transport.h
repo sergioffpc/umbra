@@ -72,7 +72,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/connection.h"
 
@@ -131,7 +131,7 @@ inline constexpr base::quantity::Port kAnyPort{0};
 struct Link {
   // The render node's id. The coordinator node gives the ids from 1 up, in
   // the order the render nodes' connections opened.
-  base::quantity::RenderNodeId render_node = base::quantity::kNoRenderNode;
+  base::identity::RenderNodeId render_node = base::identity::kNoRenderNode;
   // The other end. On a render node, the peer is the coordinator node's
   // endpoint. On the coordinator node, it is the render node's address and
   // port.

@@ -58,9 +58,9 @@
 #include "umbra/base/bridge/embree/owners.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/node_figures.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
@@ -102,7 +102,7 @@ base::quantity::Bytes WorkingBytes(const internal::RenderState& render) {
 // arena then makes the render state. The rest is made on the thread that
 // makes the device, and no batch reads it.
 struct CpuDevice::State {
-  State(base::quantity::NumaNode node, std::int32_t tile_size)
+  State(base::identity::NumaNode node, std::int32_t tile_size)
       : name(contract::metric::DeviceName(node)),
         arena(node, name, embree_memory),
         meter(node) {
@@ -132,7 +132,7 @@ struct CpuDevice::State {
   base::machine::NodeMeter meter;
 };
 
-CpuDevice::CpuDevice(base::quantity::NumaNode node, std::int32_t tile_size)
+CpuDevice::CpuDevice(base::identity::NumaNode node, std::int32_t tile_size)
     : state_(std::make_unique<State>(node, tile_size)) {}
 
 CpuDevice::~CpuDevice() = default;

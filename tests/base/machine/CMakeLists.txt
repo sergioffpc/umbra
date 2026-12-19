@@ -15,5 +15,6 @@ umbra_add_test(
   wait_sampler_test.cc
   DEPENDS
   base::core
+  base::identity
   base::machine
   base::quantity)

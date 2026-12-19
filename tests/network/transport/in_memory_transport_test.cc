@@ -34,7 +34,7 @@
 #include "diagnostics_capture.h"
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -103,7 +103,7 @@ TEST(InMemoryTransportTest, AcceptsARenderNodeOfItsBuild) {
   }
   Link& coordinator_node = **accepted;
 
-  EXPECT_EQ(render_node->render_node, base::quantity::RenderNodeId{1});
+  EXPECT_EQ(render_node->render_node, base::identity::RenderNodeId{1});
   EXPECT_EQ(coordinator_node.render_node, render_node->render_node);
   EXPECT_EQ(render_node->peer, kCoordinatorNode);
 
@@ -125,8 +125,8 @@ TEST(InMemoryTransportTest, GivesEachRenderNodeItsOwnId) {
   const auto second = network.Connect(kCoordinatorNode);
   ASSERT_TRUE(first.has_value()) << first.error().message();
   ASSERT_TRUE(second.has_value()) << second.error().message();
-  EXPECT_EQ(first->render_node, base::quantity::RenderNodeId{1});
-  EXPECT_EQ(second->render_node, base::quantity::RenderNodeId{2});
+  EXPECT_EQ(first->render_node, base::identity::RenderNodeId{1});
+  EXPECT_EQ(second->render_node, base::identity::RenderNodeId{2});
 }
 
 // A refusal costs the coordinator node one render node, and the coordinator
@@ -141,7 +141,7 @@ TEST(InMemoryTransportTest, AcceptsARenderNodeAfterRefusingOne) {
 
   const auto render_node = network.Connect(kCoordinatorNode);
   ASSERT_TRUE(render_node.has_value()) << render_node.error().message();
-  EXPECT_EQ(render_node->render_node, base::quantity::RenderNodeId{1});
+  EXPECT_EQ(render_node->render_node, base::identity::RenderNodeId{1});
   const auto accepted = network.Accept(kNow);
   if (!accepted.has_value() || !accepted->has_value()) {
     FAIL() << "the render node's connections were not accepted";

@@ -77,8 +77,8 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/byte_rate.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/message.h"
@@ -181,7 +181,7 @@ class TcpListener final : public Listener {
   std::optional<ClusterToken> token_;
   // The id that the next render node gets, from 1 up. 0 is the id of no
   // render node.
-  base::quantity::RenderNodeId next_render_node_{1};
+  base::identity::RenderNodeId next_render_node_{1};
 };
 
 // The render node's side over TCP. It holds no connection between

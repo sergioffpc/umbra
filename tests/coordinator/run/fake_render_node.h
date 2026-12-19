@@ -38,8 +38,8 @@
 #include "stage_render.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -194,7 +194,7 @@ inline network::protocol::ProductFrame ProductFrameOf(
 // The name of the render node's device number `index`, a CPU device.
 inline std::string CpuName(std::uint32_t index) {
   return contract::metric::DeviceName(
-      base::quantity::NumaNode{static_cast<std::int32_t>(index)});
+      base::identity::NumaNode{static_cast<std::int32_t>(index)});
 }
 
 // A message the render node receives. It holds the message's kind, kNone

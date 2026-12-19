@@ -48,7 +48,7 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -106,7 +106,7 @@ std::expected<std::unique_ptr<Connection>, Error> Dial(
 // coordinator node. Returns the connection and the welcome's render node
 // id.
 std::expected<
-    std::pair<std::unique_ptr<Connection>, base::quantity::RenderNodeId>, Error>
+    std::pair<std::unique_ptr<Connection>, base::identity::RenderNodeId>, Error>
 OpenGreeted(const Endpoint& coordinator_node, const Greeting& hello,
             const std::optional<ClusterToken>& token,
             std::chrono::milliseconds welcome_wait) {
@@ -244,7 +244,7 @@ std::expected<std::optional<Link>, Error> TcpListener::Admit(
   if (auto set = SetLinkOptions(socket); !set.has_value()) {
     return std::unexpected(set.error());
   }
-  const base::quantity::RenderNodeId render_node = next_render_node_;
+  const base::identity::RenderNodeId render_node = next_render_node_;
   const Greeting welcome{
       .role = kControlRole,
       .render_node = render_node,
@@ -266,7 +266,7 @@ std::expected<std::optional<Link>, Error> TcpListener::Admit(
   // A refused render node leaves its id to the next render node. The ids
   // count up by one.
   next_render_node_ =
-      base::quantity::RenderNodeId{std::to_underlying(render_node) + 1};
+      base::identity::RenderNodeId{std::to_underlying(render_node) + 1};
   UMBRA_LOG_DEBUG(kCluster, "render node {} connected from {}", render_node,
                   FormatEndpoint(peer));
   return Link{
@@ -287,7 +287,7 @@ std::expected<Link, Error> TcpDialer::Connect(
   auto control = OpenGreeted(coordinator_node,
                              {
                                  .role = kControlRole,
-                                 .render_node = base::quantity::kNoRenderNode,
+                                 .render_node = base::identity::kNoRenderNode,
                                  .build = build_,
                              },
                              token_, welcome_wait_);

@@ -4,7 +4,8 @@
 // The identities of what renders: a render node of a run, and the NUMA node
 // or the GPU behind a device
 // (docs/adr/0069-quantities-carry-their-unit.md, rule 3). This file owns
-// them. A prim's ids are in include/umbra/contract/prim/prim_id.h.
+// them, and what an identity is. A prim's ids are in
+// include/umbra/contract/prim/prim_id.h.
 //
 // An identity names one thing among its kind, and only compares. It has no
 // arithmetic, where an index steps (include/umbra/base/quantity/index.h).
@@ -36,7 +37,7 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::base::quantity {
+namespace umbra::base::identity {
 
 // Is a render node of a run, by its number in the run. The coordinator node
 // numbers the render nodes from 1 up, in the order their connections open
@@ -65,10 +66,10 @@ template <typename T>
 concept Identity = std::same_as<T, RenderNodeId> || std::same_as<T, NumaNode> ||
                    std::same_as<T, CudaOrdinal>;
 
-}  // namespace umbra::base::quantity
+}  // namespace umbra::base::identity
 
 // Writes an identity as its number, with the options of an integer.
-template <umbra::base::quantity::Identity Id>
+template <umbra::base::identity::Identity Id>
 struct std::formatter<Id, char>
     : std::formatter<std::underlying_type_t<Id>, char> {
   // Writes `identity` into the context's output.

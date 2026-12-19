@@ -13,6 +13,7 @@ umbra_add_benchmark(
   DEPENDS
   base::bridge::embree
   base::core
+  base::identity
   base::math
   base::quantity
   contract::metric

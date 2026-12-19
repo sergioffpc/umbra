@@ -70,10 +70,10 @@
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/fraction.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -92,12 +92,12 @@
 namespace umbra::fuzz {
 namespace {
 
+using base::identity::kNoRenderNode;
+using base::identity::RenderNodeId;
 using base::quantity::FrameIndex;
-using base::quantity::kNoRenderNode;
 using base::quantity::PassCount;
 using base::quantity::PassIndex;
 using base::quantity::ProductIndex;
-using base::quantity::RenderNodeId;
 using base::quantity::SampleCount;
 using network::transport::Greeting;
 using network::transport::kControlRole;

@@ -15,7 +15,7 @@
 #include <cstdint>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -23,7 +23,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::coordinator::run {
 
 template <typename Change>
-void ProductProgress::Update(base::quantity::RenderNodeId render_node,
+void ProductProgress::Update(base::identity::RenderNodeId render_node,
                              const Change& change) {
   Sender& sender = senders_[render_node];
   // The sum is in 64 bits. A heartbeat may report any 32-bit count, and the
@@ -43,7 +43,7 @@ void ProductProgress::Update(base::quantity::RenderNodeId render_node,
   }
 }
 
-void ProductProgress::Heard(base::quantity::RenderNodeId render_node,
+void ProductProgress::Heard(base::identity::RenderNodeId render_node,
                             base::quantity::PassCount finished) {
   Update(render_node, [finished](Sender& sender) {
     // The count only grows. An older heartbeat that arrives late takes
@@ -52,7 +52,7 @@ void ProductProgress::Heard(base::quantity::RenderNodeId render_node,
   });
 }
 
-void ProductProgress::Folded(base::quantity::RenderNodeId render_node,
+void ProductProgress::Folded(base::identity::RenderNodeId render_node,
                              base::quantity::PassCount passes) {
   Update(render_node, [this, passes](Sender& sender) {
     sender.folded += passes;
@@ -60,7 +60,7 @@ void ProductProgress::Folded(base::quantity::RenderNodeId render_node,
   });
 }
 
-void ProductProgress::Lost(base::quantity::RenderNodeId render_node) {
+void ProductProgress::Lost(base::identity::RenderNodeId render_node) {
   Update(render_node,
          [](Sender& sender) { sender.state = Sender::State::kLost; });
 }

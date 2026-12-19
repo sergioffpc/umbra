@@ -16,6 +16,7 @@ umbra_add_module(
   base::colorimetry
   base::core
   base::diagnostic
+  base::identity
   base::math
   base::quantity
   contract::product)

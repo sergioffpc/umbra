@@ -36,7 +36,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
@@ -95,7 +95,7 @@ struct ProductFrameState {
   // the render node's id. It is the time of the render node's first block,
   // then of its last film folded whole. No entry exists before the first
   // block.
-  std::map<base::quantity::RenderNodeId, std::chrono::steady_clock::time_point>
+  std::map<base::identity::RenderNodeId, std::chrono::steady_clock::time_point>
       since;
   // The "Rendering <file>" phase, and the progress that counts into it,
   // from the frame's start.

@@ -53,10 +53,10 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
@@ -159,7 +159,7 @@ void FramePasses::AnswerWaiting() {
 }
 
 base::quantity::PassTotal FramePasses::ReturnHeld(const Member& member) {
-  const base::quantity::RenderNodeId number = member.figures.number;
+  const base::identity::RenderNodeId number = member.figures.number;
   base::quantity::PassTotal passes;
   for (const std::unique_ptr<ProductFrameState>& product_frame :
        *product_frames_) {
@@ -203,7 +203,7 @@ void FramePasses::Serve(Member& member) {
   if (HandBlock(member) != nullptr) {
     return;
   }
-  const base::quantity::RenderNodeId number = member.figures.number;
+  const base::identity::RenderNodeId number = member.figures.number;
   UMBRA_LOG_DEBUG(kCluster,
                   "assign: {}, frame {}, no pass left; the request waits",
                   member.Name(), frame_);
@@ -254,9 +254,9 @@ void FramePasses::SendEnd(Member& member,
 }
 
 void FramePasses::AnswerWaitingRequests() {
-  const std::vector<base::quantity::RenderNodeId> waiting =
+  const std::vector<base::identity::RenderNodeId> waiting =
       std::exchange(waiting_requests_, {});
-  for (const base::quantity::RenderNodeId number : waiting) {
+  for (const base::identity::RenderNodeId number : waiting) {
     if (Member* const member = members_->Find(number); member != nullptr) {
       Serve(*member);
     }
@@ -283,7 +283,7 @@ base::quantity::PassCount FramePasses::BlockSize(
 
 void FramePasses::Hand(Member& member, ProductFrameState& product_frame,
                        contract::film::PassBatch passes) {
-  const base::quantity::RenderNodeId number = member.figures.number;
+  const base::identity::RenderNodeId number = member.figures.number;
   const auto now = (*pace_->clock)();
   product_frame.since.try_emplace(number, now);
   const auto rate = pace_->rates.find({number, product_frame.figures.product});
@@ -381,7 +381,7 @@ void FramePasses::Grant(Member& member,
 }
 
 void FramePasses::GrantNext(const ProductFrameState& product_frame) {
-  const std::optional<base::quantity::RenderNodeId> next =
+  const std::optional<base::identity::RenderNodeId> next =
       product_frame.product_film->GrantNext();
   if (!next.has_value()) {
     return;
@@ -462,7 +462,7 @@ std::expected<void, Fault> FramePasses::Take(
 void FramePasses::Folded(Member& member, ProductFrameState& into,
                          network::protocol::ProductFrame product,
                          base::quantity::PassCount before) {
-  const base::quantity::RenderNodeId number = member.figures.number;
+  const base::identity::RenderNodeId number = member.figures.number;
   UMBRA_LOG_DEBUG(kCluster, "fold: {}, {} of {} passes, {} films, from {}",
                   into.product.file, into.product_film->folded().passes(),
                   into.product.samples_per_pixel, into.product_film->films(),

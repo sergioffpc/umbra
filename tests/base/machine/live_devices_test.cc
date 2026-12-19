@@ -17,7 +17,7 @@
 #include <optional>
 #include <vector>
 
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 
 namespace umbra::base::machine {
@@ -40,12 +40,12 @@ NamedFigures Cpu(const char* device, nanoseconds waited) {
 }
 
 // The render node of id `id`.
-quantity::RenderNodeId RenderNode(std::uint32_t id) {
-  return quantity::RenderNodeId{id};
+identity::RenderNodeId RenderNode(std::uint32_t id) {
+  return identity::RenderNodeId{id};
 }
 
 // The devices of render node `render_node` on the board.
-std::vector<LiveDevice> DevicesOf(quantity::RenderNodeId render_node) {
+std::vector<LiveDevice> DevicesOf(identity::RenderNodeId render_node) {
   std::vector<LiveDevice> devices;
   for (const LiveDevice& device : ReadLiveDevices()) {
     if (device.render_node == render_node) {

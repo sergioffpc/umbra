@@ -37,8 +37,8 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/cpu_topology.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/gpu/module.h"
@@ -113,11 +113,11 @@ std::expected<std::unique_ptr<device::pipeline::Device>, Error> Create(
     const RenderDevice& device,
     std::optional<device::gpu::Module>& module UMBRA_LIFETIMEBOUND) {
   if (const auto* const node =
-          std::get_if<base::quantity::NumaNode>(&device.id)) {
+          std::get_if<base::identity::NumaNode>(&device.id)) {
     return std::make_unique<device::cpu::CpuDevice>(*node);
   }
-  const base::quantity::CudaOrdinal ordinal =
-      std::get<base::quantity::CudaOrdinal>(device.id);
+  const base::identity::CudaOrdinal ordinal =
+      std::get<base::identity::CudaOrdinal>(device.id);
   return LoadOnce(module)
       .and_then([&](device::gpu::Module* loaded) {
         return loaded->CreateDevice(ordinal);
@@ -138,11 +138,11 @@ void Own(std::unique_ptr<device::pipeline::Device> device,
 
 }  // namespace
 
-std::string DeviceName(base::quantity::NumaNode node) {
+std::string DeviceName(base::identity::NumaNode node) {
   return contract::metric::DeviceName(node);
 }
 
-std::string DeviceName(base::quantity::CudaOrdinal ordinal) {
+std::string DeviceName(base::identity::CudaOrdinal ordinal) {
   return contract::metric::DeviceName(ordinal);
 }
 
@@ -253,7 +253,7 @@ std::expected<CreatedDevices, Error> CreateDevices(
     Own(*std::move(made), created);
     // The denoiser may run on any GPU the render chose.
     if (const auto* const ordinal =
-            std::get_if<base::quantity::CudaOrdinal>(&device.id)) {
+            std::get_if<base::identity::CudaOrdinal>(&device.id)) {
       created.gpus.push_back({.cuda_ordinal = *ordinal, .name = device.name});
     }
   }

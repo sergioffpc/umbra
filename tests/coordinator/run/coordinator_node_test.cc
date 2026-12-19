@@ -68,10 +68,10 @@
 #include "umbra/base/bridge/usd/scene.h"
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -444,7 +444,7 @@ class TestRenderNode {
 
   std::string host_;
   std::filesystem::path directory_;
-  device::cpu::CpuDevice device_{base::quantity::NumaNode{0}};
+  device::cpu::CpuDevice device_{base::identity::NumaNode{0}};
   std::vector<device::pipeline::Device*> devices_;
   network::service::RunEnd end_ =
       network::service::RunEnd::kCoordinatorNodeLost;
@@ -868,7 +868,7 @@ class TightDevice final : public device::pipeline::Device {
   [[nodiscard]] const std::vector<int>& renders() const { return renders_; }
 
  private:
-  device::cpu::CpuDevice inner_{base::quantity::NumaNode{0}};
+  device::cpu::CpuDevice inner_{base::identity::NumaNode{0}};
   std::uint32_t runs_out_;
   // See renders().
   std::vector<int> renders_;
@@ -887,7 +887,7 @@ TEST_F(CoordinatorNodeTest, ADeviceThatRunsOutOfMemorySitsOutTheRestOfTheRun) {
 
   network::transport::InMemoryNetwork network;
   SteppedClock clock;
-  device::cpu::CpuDevice first(base::quantity::NumaNode{0});
+  device::cpu::CpuDevice first(base::identity::NumaNode{0});
   TightDevice tight(1);
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock(),
                       {&first, &tight});
@@ -1014,7 +1014,7 @@ TEST_F(CoordinatorNodeTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
 
   ASSERT_EQ(figures->render_nodes.size(), 1U);
   const RenderNodeRun& joined = figures->render_nodes.front();
-  EXPECT_EQ(joined.number, base::quantity::RenderNodeId{1});
+  EXPECT_EQ(joined.number, base::identity::RenderNodeId{1});
   EXPECT_EQ(joined.host, base::quantity::HostName("render-01"));
   ASSERT_EQ(joined.devices.size(), 1U);
   EXPECT_EQ(joined.devices.front().name, "cpu0");
@@ -1499,7 +1499,7 @@ class SuspendingDevice final : public device::pipeline::Device {
   // The control of the run that the device asks to suspend.
   checkpoint::RunControl* control_;
   // The device that renders, cpu0.
-  device::cpu::CpuDevice inner_{base::quantity::NumaNode{0}};
+  device::cpu::CpuDevice inner_{base::identity::NumaNode{0}};
   // The count of frames committed so far.
   std::atomic<int> commits_{0};
 };
@@ -1926,7 +1926,7 @@ class FailingDevice final : public device::pipeline::Device {
   }
 
  private:
-  device::cpu::CpuDevice inner_{base::quantity::NumaNode{1}};
+  device::cpu::CpuDevice inner_{base::identity::NumaNode{1}};
 };
 
 // A render node whose device fails leaves the run and says why. The other
@@ -2069,13 +2069,13 @@ void ExpectRefused(
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->turned_away.size(), 1U);
   EXPECT_EQ(figures->turned_away.front().number,
-            base::quantity::RenderNodeId{1});
+            base::identity::RenderNodeId{1});
   EXPECT_EQ(figures->turned_away.front().host,
             base::quantity::HostName("render-07"));
   EXPECT_EQ(figures->turned_away.front().reason, refused_for);
   ASSERT_EQ(figures->render_nodes.size(), 1U);
   EXPECT_EQ(figures->render_nodes.front().number,
-            base::quantity::RenderNodeId{2});
+            base::identity::RenderNodeId{2});
 }
 
 // The coordinator node refuses a render node whose stage has a layer of another

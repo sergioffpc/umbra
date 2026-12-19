@@ -14,6 +14,7 @@ umbra_add_test(
   render_node_test.cc
   DEPENDS
   base::core
+  base::identity
   base::quantity
   contract::film
   contract::metric

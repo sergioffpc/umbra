@@ -30,7 +30,7 @@
 
 #include "in_memory_transport.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -163,7 +163,7 @@ transport::Received Next(transport::Connection& connection) {
 TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   transport::ConnectionPair pair = transport::MakeConnectionPair();
   transport::Link link{
-      .render_node = base::quantity::RenderNodeId{1},
+      .render_node = base::identity::RenderNodeId{1},
       .peer = {},
       .control = std::move(pair.render_node),
   };

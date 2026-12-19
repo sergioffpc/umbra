@@ -50,7 +50,7 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -140,7 +140,7 @@ class InMemoryNetwork final : public Listener {
   std::optional<ClusterToken> coordinator_node_token_;
   // The id of the next render node, counting from 1. kNoRenderNode, 0, is
   // no render node's.
-  base::quantity::RenderNodeId next_render_node_ UMBRA_GUARDED_BY(mutex_){1};
+  base::identity::RenderNodeId next_render_node_ UMBRA_GUARDED_BY(mutex_){1};
   // The address that the coordinator node sees for the next render node.
   base::quantity::Ipv4Address peer_address_ UMBRA_GUARDED_BY(mutex_) =
       kLoopback;

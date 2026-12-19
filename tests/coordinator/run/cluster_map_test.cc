@@ -39,8 +39,8 @@
 #include "diagnostics_capture.h"
 #include "fake_render_node.h"
 #include "stage_render.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/fraction.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -89,7 +89,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
                        double commit = 0.5, Bytes rss = Bytes(),
                        Bytes held = Bytes()) {
   RenderNodeFrame node;
-  node.number = base::quantity::RenderNodeId{number};
+  node.number = base::identity::RenderNodeId{number};
   node.host = base::quantity::HostName(std::move(host));
   node.fit = static_cast<std::uint32_t>(did.size());
   network::protocol::RenderNodeFigures figures;
@@ -99,7 +99,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
   for (std::size_t index = 0; index < did.size(); ++index) {
     const Did& one = did.at(index);
     const std::string name = contract::metric::DeviceName(
-        base::quantity::NumaNode{static_cast<std::int32_t>(index)});
+        base::identity::NumaNode{static_cast<std::int32_t>(index)});
     node.devices.push_back(
         {.name = name, .kind = DeviceKind::kCpu, .memory_bytes = Bytes()});
     figures.devices.push_back({

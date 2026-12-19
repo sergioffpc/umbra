@@ -29,7 +29,7 @@
 #include "umbra/base/core/handle_owner.h"
 #include "umbra/base/core/lazy_format.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -50,7 +50,7 @@ inline constexpr int kMaxCountedGpus = 64;
 
 // What the buffers on the GPU of CUDA ordinal `ordinal` counted. Zeros for
 // an ordinal that is not counted. Any thread may call it.
-[[nodiscard]] BufferCounts CountsOf(quantity::CudaOrdinal ordinal);
+[[nodiscard]] BufferCounts CountsOf(identity::CudaOrdinal ordinal);
 
 // Bytes in the memory of the current GPU, freed with the buffer. The GPU
 // the buffer was allocated on must be current when the buffer is freed. An
@@ -111,7 +111,7 @@ class UMBRA_OWNER DeviceBuffer {
     quantity::Bytes size{0};
     // The CUDA ordinal of the GPU the memory lies on. That GPU's counts
     // include the memory.
-    quantity::CudaOrdinal ordinal{};
+    identity::CudaOrdinal ordinal{};
 
     bool operator==(const Memory&) const = default;
   };

@@ -50,7 +50,7 @@
 #include "diagnostics_capture.h"
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/connection.h"
@@ -292,7 +292,7 @@ TEST(TcpTransportTest, AcceptsARenderNodeOfItsBuild) {
   }
   Link& coordinator_node = **accepted;
 
-  EXPECT_EQ(link->render_node, base::quantity::RenderNodeId{1});
+  EXPECT_EQ(link->render_node, base::identity::RenderNodeId{1});
   EXPECT_EQ(coordinator_node.render_node, link->render_node);
   EXPECT_EQ(link->peer,
             (Endpoint{.address = kLoopback, .port = listener->port()}));

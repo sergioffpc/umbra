@@ -7,7 +7,8 @@ cgroup, and the IO of the disks and of the network mounts. It samples the
 process's threads for their waits on FUSE mounts. It also holds the live
 figures of the render devices.
 
-The module depends on `core`, `quantity`, `diagnostic` and `thread`. The
+The module depends on `core`, `quantity`, `identity`, `diagnostic` and
+`thread`. The
 devices read the topology and bind their memory through it. `metric` reads
 the state of the system for the hints, and `apps/umbra` samples the machine
 for the live progress. `pipeline` has the wait sampler sample while its

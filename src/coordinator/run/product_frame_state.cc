@@ -37,7 +37,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/pass_ledger.h"

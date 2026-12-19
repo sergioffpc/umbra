@@ -42,9 +42,9 @@
 #include "umbra/base/bridge/optix/optix.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/fraction.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
@@ -98,7 +98,7 @@ void LogDevice(const GpuDescription& gpu) {
 
 // The GPU at `ordinal`, as the CUDA runtime describes it. The GPU is
 // kUnreadable when the runtime cannot describe it.
-GpuDescription Describe(base::quantity::CudaOrdinal ordinal) {
+GpuDescription Describe(base::identity::CudaOrdinal ordinal) {
   const auto read =
       base::bridge::cuda::DeviceProperties(ordinal, "cannot describe it");
   if (!read.has_value()) {
@@ -187,7 +187,7 @@ ModuleStatus DescribeDevices(GpuInventory* const inventory) {
   // ordinal.
   for (std::int32_t number = 0; number < count; ++number) {
     inventory->gpus.at(static_cast<std::size_t>(number)) =
-        Describe(base::quantity::CudaOrdinal{number});
+        Describe(base::identity::CudaOrdinal{number});
   }
   inventory->count = count;
   CheckOptix(*inventory);
@@ -203,7 +203,7 @@ ModuleStatus DescribeDevices(GpuInventory* const inventory) {
 
 // A device on the GPU of `ordinal`, owned by the caller until DestroyDevice.
 // When it cannot be made, it is null, with the reason in `status`.
-ModuleDevice* UMBRA_NULLABLE CreateDevice(base::quantity::CudaOrdinal ordinal,
+ModuleDevice* UMBRA_NULLABLE CreateDevice(base::identity::CudaOrdinal ordinal,
                                           ModuleStatus* const status) {
   auto made = ModuleDevice::Create(ordinal);
   if (!made.has_value()) {

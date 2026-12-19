@@ -23,8 +23,8 @@
 #include <vector>
 
 #include "umbra/base/bridge/json/json.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/file_system.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -50,7 +50,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
                        std::uint32_t devices, std::uint32_t passes,
                        PhaseTime sync) {
   RenderNodeFrame node;
-  node.number = base::quantity::RenderNodeId{number};
+  node.number = base::identity::RenderNodeId{number};
   node.host = base::quantity::HostName(std::move(host));
   node.fit = devices;
   network::protocol::RenderNodeFigures figures;
@@ -61,7 +61,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
   figures.system.cpus = 32;
   for (std::uint32_t index = 0; index < devices; ++index) {
     const std::string name = contract::metric::DeviceName(
-        base::quantity::NumaNode{static_cast<std::int32_t>(index)});
+        base::identity::NumaNode{static_cast<std::int32_t>(index)});
     node.devices.push_back({.name = name,
                             .kind = contract::metric::DeviceKind::kCpu,
                             .memory_bytes = base::quantity::Bytes()});

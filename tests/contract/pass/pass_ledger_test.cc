@@ -24,7 +24,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -32,9 +32,9 @@
 namespace umbra::contract::pass {
 namespace {
 
+using ::umbra::base::identity::RenderNodeId;
 using ::umbra::base::quantity::PassCount;
 using ::umbra::base::quantity::PassIndex;
-using ::umbra::base::quantity::RenderNodeId;
 using ::umbra::base::quantity::SampleCount;
 using ::umbra::contract::film::PassBatch;
 using ::umbra::contract::film::PassRanges;

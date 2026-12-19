@@ -31,7 +31,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/handle_owner.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::bridge::oidn {
@@ -156,7 +156,7 @@ std::expected<Device, Error> Device::CreateCpu() {
   });
 }
 
-std::expected<Device, Error> Device::CreateCuda(quantity::CudaOrdinal ordinal) {
+std::expected<Device, Error> Device::CreateCuda(identity::CudaOrdinal ordinal) {
   // OIDN reads the ordinal as an int, through a pointer.
   const int device_id = std::to_underlying(ordinal);
   // The default stream.

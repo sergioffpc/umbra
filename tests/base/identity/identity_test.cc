@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests the identities of include/umbra/base/quantity/identity.h.
+// Tests the identities of include/umbra/base/identity/identity.h.
 //
 // At compile time, the tests check that an identity is neither another
 // kind's identity nor a raw number, and that each has the width its
 // boundary holds. At run time, they check that an identity is written as
 // its number.
 
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 
 #include <gtest/gtest.h>
 
@@ -16,9 +16,7 @@
 #include <format>
 #include <type_traits>
 
-#include "umbra/base/quantity/numbered.h"
-
-namespace umbra::base::quantity {
+namespace umbra::base::identity {
 namespace {
 
 // Holds when `left == right` compiles.
@@ -26,21 +24,16 @@ template <typename Left, typename Right>
 concept Comparable =
     requires(const Left& left, const Right& right) { left == right; };
 
-// Takes a frame, then a render node. A call with the two swapped must not
-// compile.
-void TakeFrameThenRenderNode(FrameIndex /*frame*/,
-                             RenderNodeId /*render_node*/) {}
+// Takes a render node.
+void TakeRenderNode(RenderNodeId /*render_node*/) {}
 
 // Takes a NUMA node.
 void TakeNumaNode(NumaNode /*node*/) {}
 
-// A frame and a render node do not swap, and neither is a raw number.
-static_assert(std::is_invocable_v<decltype(&TakeFrameThenRenderNode),
-                                  FrameIndex, RenderNodeId>);
-static_assert(!std::is_invocable_v<decltype(&TakeFrameThenRenderNode),
-                                   RenderNodeId, FrameIndex>);
-static_assert(!std::is_invocable_v<decltype(&TakeFrameThenRenderNode),
-                                   std::uint32_t, std::uint32_t>);
+// A NUMA node is no render node, and neither is a raw number.
+static_assert(std::is_invocable_v<decltype(&TakeRenderNode), RenderNodeId>);
+static_assert(!std::is_invocable_v<decltype(&TakeRenderNode), NumaNode>);
+static_assert(!std::is_invocable_v<decltype(&TakeRenderNode), std::uint32_t>);
 
 // A CUDA ordinal is no NUMA node, and a raw number is neither.
 static_assert(std::is_invocable_v<decltype(&TakeNumaNode), NumaNode>);
@@ -74,9 +67,9 @@ TEST(IdentityTest, IsWrittenAsItsNumber) {
 // Calls the functions the static assertions only name, so that each is
 // used.
 TEST(IdentityTest, TakesEachKindInItsPlace) {
-  TakeFrameThenRenderNode(FrameIndex(4), RenderNodeId{2});
+  TakeRenderNode(RenderNodeId{2});
   TakeNumaNode(NumaNode{0});
 }
 
 }  // namespace
-}  // namespace umbra::base::quantity
+}  // namespace umbra::base::identity

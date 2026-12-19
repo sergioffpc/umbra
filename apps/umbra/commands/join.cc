@@ -54,8 +54,8 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/version.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/cpu_topology.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/thread/thread_setup.h"
@@ -194,7 +194,7 @@ void PrintDevices(const cli::ParsedCommand& global, const NodeDevices& node) {
 base::quantity::Bytes MemoryOf(const devices::Hardware& hardware,
                                const devices::RenderDevice& chosen) {
   if (const auto* const node =
-          std::get_if<base::quantity::NumaNode>(&chosen.id)) {
+          std::get_if<base::identity::NumaNode>(&chosen.id)) {
     const auto cpus =
         std::ranges::find(hardware.cpus, *node, &base::machine::CpuNode::node);
     return cpus == hardware.cpus.end() ? base::quantity::Bytes()
@@ -204,7 +204,7 @@ base::quantity::Bytes MemoryOf(const devices::Hardware& hardware,
     return {};
   }
   const auto gpu = std::ranges::find(
-      hardware.gpus->gpus, std::get<base::quantity::CudaOrdinal>(chosen.id),
+      hardware.gpus->gpus, std::get<base::identity::CudaOrdinal>(chosen.id),
       &device::gpu::GpuDevice::ordinal);
   return gpu == hardware.gpus->gpus.end() ? base::quantity::Bytes()
                                           : gpu->memory_bytes;

@@ -33,7 +33,7 @@
 
 #include "in_memory_transport.h"
 #include "umbra/base/core/build.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
@@ -41,7 +41,7 @@
 namespace umbra::network::transport {
 namespace {
 
-using base::quantity::RenderNodeId;
+using base::identity::RenderNodeId;
 
 // A render node's id is no raw number, and a raw number is no id.
 static_assert(std::is_same_v<decltype(Greeting::render_node), RenderNodeId>);
@@ -121,7 +121,7 @@ TEST(GreetingTest, WritesTheRenderNodeIdInBytes8To11) {
 // here is kGreetingBytes, written by hand.
 TEST(GreetingTest, ReadsTheRenderNodeIdFromBytes8To11) {
   const Greeting hello{.role = kControlRole,
-                       .render_node = base::quantity::kNoRenderNode,
+                       .render_node = base::identity::kNoRenderNode,
                        .build = SmallBuild()};
   const ConnectionPair pair = MakeConnectionPair();
   ASSERT_TRUE(pair.coordinator_node->Send(MessageKind::kWelcome, kGreetingBytes)
@@ -143,7 +143,7 @@ TEST(GreetingTest, ReadsAHelloThatAsksForAnId) {
   const auto hello = AwaitHello(*pair.coordinator_node, SmallBuild(), kNow);
   ASSERT_TRUE(hello.has_value()) << hello.error().message();
   EXPECT_EQ(hello->role, kControlRole);
-  EXPECT_EQ(hello->render_node, base::quantity::kNoRenderNode);
+  EXPECT_EQ(hello->render_node, base::identity::kNoRenderNode);
   EXPECT_EQ(hello->build, SmallBuild());
 }
 
@@ -151,7 +151,7 @@ TEST(GreetingTest, ReadsAHelloThatAsksForAnId) {
 // refusal names the render node id of both greetings.
 TEST(GreetingTest, RefusesAWelcomeThatGivesNoId) {
   const Greeting hello{.role = kControlRole,
-                       .render_node = base::quantity::kNoRenderNode,
+                       .render_node = base::identity::kNoRenderNode,
                        .build = SmallBuild()};
   const ConnectionPair pair = MakeConnectionPair();
   ASSERT_TRUE(SendGreeting(*pair.coordinator_node, MessageKind::kWelcome, hello)

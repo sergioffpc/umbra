@@ -53,7 +53,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
@@ -171,7 +171,7 @@ std::expected<void, Error> ProductFilm::Resume(const PassRanges& folded,
   return {};
 }
 
-ProductFilm::Answer ProductFilm::Ready(base::quantity::RenderNodeId sender) {
+ProductFilm::Answer ProductFilm::Ready(base::identity::RenderNodeId sender) {
   if (!granted_.has_value() && waiting_.empty()) {
     granted_ = sender;
     return Answer::kSend;
@@ -180,7 +180,7 @@ ProductFilm::Answer ProductFilm::Ready(base::quantity::RenderNodeId sender) {
   return Answer::kWait;
 }
 
-std::optional<base::quantity::RenderNodeId> ProductFilm::GrantNext() {
+std::optional<base::identity::RenderNodeId> ProductFilm::GrantNext() {
   if (granted_.has_value() || waiting_.empty()) {
     return std::nullopt;
   }
@@ -190,7 +190,7 @@ std::optional<base::quantity::RenderNodeId> ProductFilm::GrantNext() {
 }
 
 std::expected<void, Error> ProductFilm::Begin(
-    base::quantity::RenderNodeId sender, const PassRanges& ranges,
+    base::identity::RenderNodeId sender, const PassRanges& ranges,
     std::uint64_t floats) {
   if (granted_ != sender || arriving_.has_value()) {
     return std::unexpected(Refused(
@@ -214,7 +214,7 @@ std::expected<void, Error> ProductFilm::Begin(
 }
 
 std::expected<bool, Error> ProductFilm::Fold(
-    base::quantity::RenderNodeId sender, std::span<const std::byte> bytes) {
+    base::identity::RenderNodeId sender, std::span<const std::byte> bytes) {
   if (!arriving_.has_value() || arriving_->sender != sender) {
     return std::unexpected(Refused(
         std::format("a chunk from render node {}, with no film", sender)));
@@ -243,7 +243,7 @@ std::expected<bool, Error> ProductFilm::Fold(
   return true;
 }
 
-PassRanges ProductFilm::Drop(base::quantity::RenderNodeId sender) {
+PassRanges ProductFilm::Drop(base::identity::RenderNodeId sender) {
   std::erase(waiting_, sender);
   if (granted_ != sender) {
     return {};

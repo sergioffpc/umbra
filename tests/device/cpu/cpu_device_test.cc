@@ -33,10 +33,10 @@
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/bridge/embree/errors.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
@@ -141,7 +141,7 @@ DepthFilm RenderDepth(std::int32_t tile_size) {
   DepthFilm film{.depth = std::vector<float>(pixels),
                  .counts = std::vector<float>(pixels)};
   const LeaningTriangle scene;
-  CpuDevice device(base::quantity::NumaNode{0}, tile_size);
+  CpuDevice device(base::identity::NumaNode{0}, tile_size);
   const auto committed = device.Commit(scene.changes());
   EXPECT_TRUE(committed.has_value()) << committed.error().message();
 

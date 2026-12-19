@@ -81,7 +81,8 @@ None of this is a bug today. Every one of them compiles when it becomes one.
 3. **Identities, indices and counts.**
    - An identity only compares: a render node, a CUDA ordinal, a NUMA node,
      a port, a prim. It is an `enum class` with an explicit underlying type,
-     as `device`'s prim ids are.
+     as `device`'s prim ids are. A render node's id, a NUMA node and a CUDA
+     ordinal live in `identity`, apart from the numbers of `quantity`.
    - An index orders and steps: a frame, a pass, a render product. It is an
      `Index<Tag>`. The difference of two indices is a `Count<Tag>`. An index
      plus a count is an index. Two indices do not add. An index's position

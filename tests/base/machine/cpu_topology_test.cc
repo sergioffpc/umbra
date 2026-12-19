@@ -29,7 +29,7 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::machine {
@@ -38,8 +38,8 @@ namespace {
 // A non-negative decimal is that node. The case gives "0", and "1" with the
 // newline the kernel ends the file with.
 TEST(ParseNumaNodeTest, IsTheNodeOfANonNegativeDecimal) {
-  EXPECT_EQ(ParseNumaNode("0"), std::optional(base::quantity::NumaNode{0}));
-  EXPECT_EQ(ParseNumaNode("1\n"), std::optional(base::quantity::NumaNode{1}));
+  EXPECT_EQ(ParseNumaNode("0"), std::optional(base::identity::NumaNode{0}));
+  EXPECT_EQ(ParseNumaNode("1\n"), std::optional(base::identity::NumaNode{1}));
 }
 
 // A negative value is no node. The kernel writes -1 for a device attached

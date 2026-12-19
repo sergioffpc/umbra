@@ -38,11 +38,11 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/peak_rss.h"
@@ -88,7 +88,7 @@ protocol::DeviceProductFigures ProductFiguresOf(
 void PostOwnDevices(const RenderNode& node,
                     std::span<const base::machine::LiveFigures> figures) {
   base::machine::PostLiveDevices(
-      base::quantity::kNoRenderNode, node.host,
+      base::identity::kNoRenderNode, node.host,
       protocol::NamedFiguresOf(node.devices, figures),
       std::chrono::steady_clock::now());
 }
@@ -119,7 +119,7 @@ void Beat(const std::stop_token& stop, Outbox& outbox,
     next = clock() + protocol::kHeartbeatInterval;
   }
   // The run's devices render no more.
-  base::machine::ForgetLiveDevices(base::quantity::kNoRenderNode);
+  base::machine::ForgetLiveDevices(base::identity::kNoRenderNode);
 }
 
 RunEnd FrameService::Run() {

@@ -9,6 +9,7 @@ umbra_add_test(
   pass_ledger_test.cc
   DEPENDS
   base::core
+  base::identity
   base::quantity
   contract::film
   contract::pass)

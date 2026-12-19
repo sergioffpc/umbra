@@ -74,9 +74,9 @@
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -157,7 +157,7 @@ struct NodeMeasures {
 // One render node's part of a frame.
 struct RenderNodeFrame {
   // The render node's number in the run, from its join.
-  base::quantity::RenderNodeId number = base::quantity::kNoRenderNode;
+  base::identity::RenderNodeId number = base::identity::kNoRenderNode;
   // The render node's host, from its join.
   base::quantity::HostName host;
   // The render node's devices, from its join.

@@ -28,15 +28,15 @@
 #include <type_traits>
 
 #include "umbra/base/diagnostic/progress.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 
 namespace umbra::coordinator::run {
 namespace {
 
+using ::umbra::base::identity::RenderNodeId;
 using ::umbra::base::quantity::PassCount;
 using ::umbra::base::quantity::PassIndex;
-using ::umbra::base::quantity::RenderNodeId;
 
 // Two render nodes of a run, by their ids.
 constexpr RenderNodeId kNode1{1};
@@ -56,6 +56,8 @@ static_assert(HearsWith<RenderNodeId, PassCount>);
 static_assert(!HearsWith<PassCount, RenderNodeId>);
 // A pass's index is not a count of passes.
 static_assert(!HearsWith<RenderNodeId, PassIndex>);
+// A frame is no render node.
+static_assert(!HearsWith<base::quantity::FrameIndex, PassCount>);
 // Raw numbers are neither.
 static_assert(!HearsWith<std::uint32_t, std::uint32_t>);
 // A checkpoint's passes come with no render node.
@@ -148,7 +150,7 @@ TEST(ProductProgressTest, CountsACheckpointsPassesAsNoRenderNodes) {
   EXPECT_EQ(phase.Work(), 7U);
   // The id of no render node holds none of the checkpoint's passes: a
   // heartbeat under it counts whole.
-  progress.Heard(base::quantity::kNoRenderNode, Passes(1));
+  progress.Heard(base::identity::kNoRenderNode, Passes(1));
   EXPECT_EQ(phase.Work(), 8U);
   static_cast<void>(phase.Finish());
 }

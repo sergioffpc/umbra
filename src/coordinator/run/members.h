@@ -52,7 +52,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -199,7 +199,7 @@ class Members {
   // The accepted render node of number `number`, or null when there is
   // none.
   [[nodiscard]] Member* UMBRA_NULLABLE
-  Find(base::quantity::RenderNodeId number) const;
+  Find(base::identity::RenderNodeId number) const;
 
   // The render nodes accepted, in the order they joined, those gone since
   // included.

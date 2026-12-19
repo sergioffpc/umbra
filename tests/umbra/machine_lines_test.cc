@@ -35,10 +35,10 @@
 #include <vector>
 
 #include "figure_marks.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/machine_sample.h"
 #include "umbra/base/quantity/fraction.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 
@@ -475,7 +475,7 @@ LiveDevice Device(std::string_view node, std::uint32_t number,
                   std::string_view device, milliseconds heard,
                   milliseconds waited) {
   return {.node = base::quantity::HostName(std::string(node)),
-          .render_node = base::quantity::RenderNodeId{number},
+          .render_node = base::identity::RenderNodeId{number},
           .named = {.device = std::string(device),
                     .memory = device.starts_with("gpu") ? DeviceMemory::kVram
                                                         : DeviceMemory::kRam,

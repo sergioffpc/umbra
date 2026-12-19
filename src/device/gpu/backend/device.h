@@ -33,7 +33,7 @@
 #include "umbra/base/bridge/optix/owners.h"
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -54,11 +54,11 @@ class ModuleDevice {
   // Makes a device on the GPU of CUDA ordinal `ordinal`. Fails when the GPU
   // is older than sm_120, or when CUDA or OptiX cannot be used on it.
   [[nodiscard]] static backend::Result<std::unique_ptr<ModuleDevice>> Create(
-      base::quantity::CudaOrdinal ordinal);
+      base::identity::CudaOrdinal ordinal);
 
   // Takes `stream` and `context`, and destroys them at the end. Create makes
   // them on the GPU of `ordinal`, which must be current.
-  ModuleDevice(base::quantity::CudaOrdinal ordinal,
+  ModuleDevice(base::identity::CudaOrdinal ordinal,
                base::bridge::cuda::Stream stream,
                base::bridge::optix::DeviceContext context);
   ModuleDevice(const ModuleDevice&) = delete;
@@ -92,7 +92,7 @@ class ModuleDevice {
       const contract::prim::ChangeSet& changes);
 
   // The GPU's CUDA ordinal.
-  [[nodiscard]] base::quantity::CudaOrdinal ordinal() const { return ordinal_; }
+  [[nodiscard]] base::identity::CudaOrdinal ordinal() const { return ordinal_; }
 
   // What reads the GPU's live figures from NVML, for this process.
   [[nodiscard]] const backend::NvmlMeter& meter() const UMBRA_LIFETIMEBOUND {
@@ -171,7 +171,7 @@ class ModuleDevice {
   [[nodiscard]] backend::Result<void> MakeCurrent() const;
 
   // The GPU's CUDA ordinal.
-  base::quantity::CudaOrdinal ordinal_;
+  base::identity::CudaOrdinal ordinal_;
   // The device's name in messages, such as "gpu0".
   std::string name_;
   // The stream that queues every upload, build, launch and copy of the

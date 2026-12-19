@@ -18,7 +18,7 @@
 #include "umbra/base/bridge/cuda/errors.h"
 #include "umbra/base/core/lazy_format.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -42,11 +42,11 @@ template <typename... Args>
 // The properties of the GPU of ordinal `ordinal`. A failure clears the
 // runtime's last error, so the calls after it do not report it again.
 [[nodiscard]] Result<cudaDeviceProp> DeviceProperties(
-    quantity::CudaOrdinal ordinal, const core::LazyFormat& what);
+    identity::CudaOrdinal ordinal, const core::LazyFormat& what);
 
 template <typename... Args>
 [[nodiscard]] Result<cudaDeviceProp> DeviceProperties(
-    quantity::CudaOrdinal ordinal, std::format_string<Args...> what,
+    identity::CudaOrdinal ordinal, std::format_string<Args...> what,
     const Args&... args) {
   return DeviceProperties(
       ordinal, core::LazyFormat(what.get(), std::make_format_args(args...)));
@@ -54,12 +54,12 @@ template <typename... Args>
 
 // The major version of the compute capability of the GPU of ordinal
 // `ordinal`.
-[[nodiscard]] Result<int> ComputeCapabilityMajor(quantity::CudaOrdinal ordinal,
+[[nodiscard]] Result<int> ComputeCapabilityMajor(identity::CudaOrdinal ordinal,
                                                  const core::LazyFormat& what);
 
 template <typename... Args>
 [[nodiscard]] Result<int> ComputeCapabilityMajor(
-    quantity::CudaOrdinal ordinal, std::format_string<Args...> what,
+    identity::CudaOrdinal ordinal, std::format_string<Args...> what,
     const Args&... args) {
   return ComputeCapabilityMajor(
       ordinal, core::LazyFormat(what.get(), std::make_format_args(args...)));
@@ -67,12 +67,12 @@ template <typename... Args>
 
 // Writes the PCI bus id of the GPU of ordinal `ordinal` into `bus_id`,
 // NUL-terminated.
-[[nodiscard]] Result<void> PciBusId(quantity::CudaOrdinal ordinal,
+[[nodiscard]] Result<void> PciBusId(identity::CudaOrdinal ordinal,
                                     std::span<char> bus_id,
                                     const core::LazyFormat& what);
 
 template <typename... Args>
-[[nodiscard]] Result<void> PciBusId(quantity::CudaOrdinal ordinal,
+[[nodiscard]] Result<void> PciBusId(identity::CudaOrdinal ordinal,
                                     std::span<char> bus_id,
                                     std::format_string<Args...> what,
                                     const Args&... args) {
@@ -91,11 +91,11 @@ template <typename... Args>
 }
 
 // Makes the GPU of ordinal `ordinal` current on the calling thread.
-[[nodiscard]] Result<void> SetDevice(quantity::CudaOrdinal ordinal,
+[[nodiscard]] Result<void> SetDevice(identity::CudaOrdinal ordinal,
                                      const core::LazyFormat& what);
 
 template <typename... Args>
-[[nodiscard]] Result<void> SetDevice(quantity::CudaOrdinal ordinal,
+[[nodiscard]] Result<void> SetDevice(identity::CudaOrdinal ordinal,
                                      std::format_string<Args...> what,
                                      const Args&... args) {
   return SetDevice(

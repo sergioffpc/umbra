@@ -37,7 +37,7 @@
 #include "product_frame_state.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -59,7 +59,7 @@ class FrameBook {
  public:
   // Keeps `figures` of render node `render_node`, under the frame they name.
   void Keep(network::protocol::RenderNodeFigures figures,
-            base::quantity::RenderNodeId render_node) {
+            base::identity::RenderNodeId render_node) {
     const base::quantity::FrameIndex frame = figures.frame;
     figures_.insert_or_assign({frame, render_node}, std::move(figures));
   }
@@ -67,7 +67,7 @@ class FrameBook {
   // Whether the book holds the figures of frame `frame` of render node
   // `render_node`.
   [[nodiscard]] bool Has(base::quantity::FrameIndex frame,
-                         base::quantity::RenderNodeId render_node) const {
+                         base::identity::RenderNodeId render_node) const {
     return figures_.contains({frame, render_node});
   }
 
@@ -75,7 +75,7 @@ class FrameBook {
   // the book. None when the render node sent none.
   [[nodiscard]] std::optional<network::protocol::RenderNodeFigures> Take(
       base::quantity::FrameIndex frame,
-      base::quantity::RenderNodeId render_node) {
+      base::identity::RenderNodeId render_node) {
     const auto found = figures_.find({frame, render_node});
     if (found == figures_.end()) {
       return std::nullopt;
@@ -86,7 +86,7 @@ class FrameBook {
   }
 
  private:
-  std::map<std::pair<base::quantity::FrameIndex, base::quantity::RenderNodeId>,
+  std::map<std::pair<base::quantity::FrameIndex, base::identity::RenderNodeId>,
            network::protocol::RenderNodeFigures>
       figures_;
 };

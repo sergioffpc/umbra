@@ -47,7 +47,7 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
@@ -75,7 +75,7 @@ constexpr std::size_t kRenderNodeOffset = 8;
 // Where the build starts in a greeting's payload, after the fixed fields.
 constexpr std::size_t kBuildOffset = 12;
 
-static_assert(kRenderNodeOffset + sizeof(base::quantity::RenderNodeId) ==
+static_assert(kRenderNodeOffset + sizeof(base::identity::RenderNodeId) ==
               kBuildOffset);
 static_assert(kBuildOffset +
                   (2 * (sizeof(std::uint32_t) + kMaxBuildFieldBytes)) ==
@@ -186,7 +186,7 @@ std::optional<Greeting> DecodeGreeting(std::span<const std::byte> payload) {
   };
   return Greeting{
       .role = field(kRoleOffset),
-      .render_node = base::quantity::RenderNodeId{field(kRenderNodeOffset)},
+      .render_node = base::identity::RenderNodeId{field(kRenderNodeOffset)},
       .build =
           {
               .version = std::move(*build_version),
@@ -422,7 +422,7 @@ std::expected<TokenVerdict, Error> AwaitVerdict(
                       DecodeVerdict);
 }
 
-std::expected<base::quantity::RenderNodeId, Error> AwaitWelcome(
+std::expected<base::identity::RenderNodeId, Error> AwaitWelcome(
     Connection& connection, const Greeting& hello,
     std::chrono::milliseconds timeout) {
   const auto welcome =
@@ -435,8 +435,8 @@ std::expected<base::quantity::RenderNodeId, Error> AwaitWelcome(
   }
   const bool is_answer =
       welcome->role == hello.role &&
-      welcome->render_node != base::quantity::kNoRenderNode &&
-      (hello.render_node == base::quantity::kNoRenderNode ||
+      welcome->render_node != base::identity::kNoRenderNode &&
+      (hello.render_node == base::identity::kNoRenderNode ||
        welcome->render_node == hello.render_node);
   if (!is_answer) {
     return std::unexpected(Failed(std::format(
@@ -461,7 +461,7 @@ std::expected<Greeting, Error> AwaitHello(Connection& connection,
     // or not the welcome arrives.
     const Greeting refusal{
         .role = hello->role,
-        .render_node = base::quantity::kNoRenderNode,
+        .render_node = base::identity::kNoRenderNode,
         .build = build,
     };
     if (const auto told =

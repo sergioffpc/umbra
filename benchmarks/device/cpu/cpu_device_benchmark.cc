@@ -52,7 +52,7 @@
 #include "micro.h"
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
 
@@ -73,7 +73,7 @@ void BM_CommitPlane(benchmark::State& state) {
     // region. A second commit of the same additions would fail, since the
     // device already holds their ids.
     state.PauseTiming();
-    device.emplace(base::quantity::NumaNode{0});
+    device.emplace(base::identity::NumaNode{0});
     state.ResumeTiming();
     const std::expected<void, base::core::Error> committed =
         device->Commit(scene.changes());
@@ -102,7 +102,7 @@ MadeDevice MakeCommitted(pipeline::RenderedScene scene,
     return std::unexpected(initialized.error());
   }
   auto device =
-      std::make_unique<CpuDevice>(base::quantity::NumaNode{0}, tile_size);
+      std::make_unique<CpuDevice>(base::identity::NumaNode{0}, tile_size);
   if (auto committed = pipeline::CommitScene(*device, scene);
       !committed.has_value()) {
     return std::unexpected(committed.error());
@@ -182,7 +182,7 @@ MakeCpuDevice() {
       !initialized.has_value()) {
     return std::unexpected(initialized.error());
   }
-  return std::make_unique<CpuDevice>(base::quantity::NumaNode{0});
+  return std::make_unique<CpuDevice>(base::identity::NumaNode{0});
 }
 
 [[maybe_unused]] const bool kCommitCasesRegistered =

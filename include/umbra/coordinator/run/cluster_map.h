@@ -69,8 +69,8 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/fraction.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -111,7 +111,7 @@ struct DeviceRow {
 // One render node over the run.
 struct RenderNodeRow {
   // The render node's number in the run, as the coordinator node names it.
-  base::quantity::RenderNodeId number = base::quantity::kNoRenderNode;
+  base::identity::RenderNodeId number = base::identity::kNoRenderNode;
   // The render node's host, as the coordinator node names it.
   base::quantity::HostName host;
   // The passes folded from the render node's films, over every frame.

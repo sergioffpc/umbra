@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 
 namespace umbra::base::machine {
@@ -34,7 +34,7 @@ Board& TheBoard() {
 
 }  // namespace
 
-void PostLiveDevices(quantity::RenderNodeId render_node,
+void PostLiveDevices(identity::RenderNodeId render_node,
                      const quantity::HostName& node,
                      std::span<const NamedFigures> devices,
                      std::chrono::steady_clock::time_point heard) {
@@ -67,7 +67,7 @@ void PostLiveDevices(quantity::RenderNodeId render_node,
                        heard_devices.end());
 }
 
-void ForgetLiveDevices(quantity::RenderNodeId render_node) {
+void ForgetLiveDevices(identity::RenderNodeId render_node) {
   Board& board = TheBoard();
   const std::scoped_lock lock(board.mutex);
   std::erase_if(board.devices, [render_node](const LiveDevice& device) {

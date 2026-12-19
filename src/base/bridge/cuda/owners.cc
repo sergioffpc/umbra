@@ -43,7 +43,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/log_hook.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::bridge::cuda {
@@ -77,7 +77,7 @@ struct AtomicCounts {
 
 // The counts of the GPU of CUDA ordinal `ordinal`, or null for an ordinal
 // that is not counted.
-AtomicCounts* UMBRA_NULLABLE CountsAt(quantity::CudaOrdinal ordinal) {
+AtomicCounts* UMBRA_NULLABLE CountsAt(identity::CudaOrdinal ordinal) {
   static std::array<AtomicCounts, kMaxCountedGpus> counts;
   // The ordinal's number is the GPU's position among the counts.
   const std::int32_t number = std::to_underlying(ordinal);
@@ -93,7 +93,7 @@ AtomicCounts* UMBRA_NULLABLE CountsAt(quantity::CudaOrdinal ordinal) {
 
 }  // namespace
 
-BufferCounts CountsOf(quantity::CudaOrdinal ordinal) {
+BufferCounts CountsOf(identity::CudaOrdinal ordinal) {
   const AtomicCounts* UMBRA_NULLABLE const counts = CountsAt(ordinal);
   if (counts == nullptr) {
     return {};
@@ -142,7 +142,7 @@ Result<DeviceBuffer> DeviceBuffer::Allocate(quantity::Bytes size) {
       !allocated.has_value()) {
     return std::unexpected(allocated.error());
   }
-  const quantity::CudaOrdinal ordinal{current};
+  const identity::CudaOrdinal ordinal{current};
   if (AtomicCounts* UMBRA_NULLABLE const counts = CountsAt(ordinal);
       counts != nullptr) {
     counts->held_bytes.fetch_add(bytes, std::memory_order_relaxed);

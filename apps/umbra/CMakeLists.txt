@@ -61,8 +61,9 @@ umbra_add_executable(umbra
                              base::bridge::oiio base::bridge::opensubdiv
                              base::bridge::openvdb base::bridge::osl
                              base::bridge::sodium base::bridge::usd base::core
-                             base::diagnostic base::machine base::quantity
-                             base::thread contract::metric contract::pass
+                             base::diagnostic base::identity base::machine
+                             base::quantity base::thread contract::metric
+                             contract::pass
                              contract::product contract::provenance
                              coordinator::checkpoint coordinator::directory
                              coordinator::image coordinator::run device::cpu

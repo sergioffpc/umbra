@@ -32,8 +32,8 @@
 #include "members.h"
 #include "product_frame_state.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
-#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/coordinator/run/film_interval.h"
@@ -50,7 +50,7 @@ namespace umbra::coordinator::run {
 // render settings. Rates carry from frame to frame. So a product frame
 // starts from the rate of the same product in the frame before.
 using Rates = std::map<
-    std::pair<base::quantity::RenderNodeId, base::quantity::ProductIndex>,
+    std::pair<base::identity::RenderNodeId, base::quantity::ProductIndex>,
     double>;
 
 // What sizes the render nodes' blocks: their rates, and the clock that
@@ -190,7 +190,7 @@ class FrameMeasures {
   Pace* pace_;
   // What the coordinator node measures of each render node in the frame, by
   // render node number.
-  std::map<base::quantity::RenderNodeId, Taking> taking_;
+  std::map<base::identity::RenderNodeId, Taking> taking_;
 };
 
 }  // namespace umbra::coordinator::run

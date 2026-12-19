@@ -53,7 +53,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -75,17 +75,17 @@ class ProductProgress {
   // Records a heartbeat: `render_node` has finished `finished` passes of
   // the product frame so far. A heartbeat of a lost render node counts
   // nothing.
-  void Heard(base::quantity::RenderNodeId render_node,
+  void Heard(base::identity::RenderNodeId render_node,
              base::quantity::PassCount finished);
 
   // Records that a partial film of `passes` passes from `render_node` is
   // folded.
-  void Folded(base::quantity::RenderNodeId render_node,
+  void Folded(base::identity::RenderNodeId render_node,
               base::quantity::PassCount passes);
 
   // Records that `render_node` is lost. Its finished passes that no folded
   // film holds no longer count. Its later heartbeats count nothing.
-  void Lost(base::quantity::RenderNodeId render_node);
+  void Lost(base::identity::RenderNodeId render_node);
 
   // Records that the product frame resumes from a checkpoint whose film
   // holds `passes` passes. They count as folded, and belong to no render
@@ -115,12 +115,12 @@ class ProductProgress {
   // Applies `change` to the sender of `render_node`. Then moves the phase by
   // the change in progress.
   template <typename Change>
-  void Update(base::quantity::RenderNodeId render_node, const Change& change);
+  void Update(base::identity::RenderNodeId render_node, const Change& change);
 
   // The phase the progress counts into, or null for none.
   base::diagnostic::ProgressPhase* UMBRA_NULLABLE phase_;
   // Each render node's sender, by the render node's id.
-  std::map<base::quantity::RenderNodeId, Sender> senders_;
+  std::map<base::identity::RenderNodeId, Sender> senders_;
   // The passes of every folded film, and of the checkpoint resumed from.
   base::quantity::PassCount folded_;
 };

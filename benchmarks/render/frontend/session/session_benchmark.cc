@@ -52,7 +52,7 @@
 #include "umbra/base/bridge/usd/usd.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/base/quantity/identity.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
@@ -138,7 +138,7 @@ void BM_SessionOpen(benchmark::State& state, const std::string& scene) {
   for (auto _ : state) {
     // Each session takes a fresh device. A device that holds a scene's
     // prims refuses them again.
-    device::cpu::CpuDevice device(base::quantity::NumaNode{0});
+    device::cpu::CpuDevice device(base::identity::NumaNode{0});
     device::pipeline::Device* const devices[] = {&device};
     auto session = OpenSession(path.string(), options, devices);
     if (!session.has_value()) {
