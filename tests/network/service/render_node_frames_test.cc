@@ -35,6 +35,7 @@
 
 #include "in_memory_transport.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -125,8 +126,10 @@ class LoggedStage final : public NodeStage {
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
-      std::uint32_t /*number*/, std::optional<double> time_code) override {
-    synced_ = static_cast<std::uint32_t>(time_code.value_or(0.0));
+      std::uint32_t /*number*/,
+      std::optional<base::quantity::TimeCode> time_code) override {
+    synced_ = static_cast<std::uint32_t>(
+        time_code.value_or(base::quantity::TimeCode()).Value());
     log_->Add(std::format("sync {}", synced_));
     // The figures name the frame they are of. A sync of frame N counts
     // 100 + N prims.
@@ -311,7 +314,7 @@ void Announce(transport::Connection& connection, std::uint32_t frame,
   ASSERT_TRUE(protocol::Send(connection,
                              protocol::FrameAnnouncement{
                                  .frame = frame,
-                                 .time_code = frame,
+                                 .time_code = base::quantity::TimeCode(frame),
                                  .products = std::move(products),
                              })
                   .has_value());

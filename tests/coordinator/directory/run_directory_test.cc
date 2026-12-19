@@ -25,6 +25,7 @@
 
 #include "../checkpoint/scratch_directory.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
@@ -44,14 +45,27 @@ void WriteFile(const std::filesystem::path& path) {
 // step is not 1. The cases cover a range, a step, a single frame and
 // negative time codes.
 TEST(FramesNameTest, IsTheRangeAndTheStepWhenItIsNotOne) {
-  EXPECT_EQ(FramesName(RunFrames{.first = 1, .last = 24, .step = 1}), "1-24");
-  EXPECT_EQ(FramesName(RunFrames{.first = 1, .last = 24, .step = 2}), "1-24x2");
-  EXPECT_EQ(FramesName(RunFrames{.first = 1001, .last = 1001, .step = 1}),
+  EXPECT_EQ(FramesName(RunFrames{.first = base::quantity::TimeCode(1),
+                                 .last = base::quantity::TimeCode(24),
+                                 .step = base::quantity::TimeCodeInterval(1)}),
+            "1-24");
+  EXPECT_EQ(FramesName(RunFrames{.first = base::quantity::TimeCode(1),
+                                 .last = base::quantity::TimeCode(24),
+                                 .step = base::quantity::TimeCodeInterval(2)}),
+            "1-24x2");
+  EXPECT_EQ(FramesName(RunFrames{.first = base::quantity::TimeCode(1001),
+                                 .last = base::quantity::TimeCode(1001),
+                                 .step = base::quantity::TimeCodeInterval(1)}),
             "1001-1001");
-  EXPECT_EQ(FramesName(RunFrames{.first = -5, .last = -1, .step = 0.5}),
-            "-5--1x0.5");
   EXPECT_EQ(
-      FramesName(RunFrames{.first = 12.5, .last = 100000000, .step = 0.25}),
+      FramesName(RunFrames{.first = base::quantity::TimeCode(-5),
+                           .last = base::quantity::TimeCode(-1),
+                           .step = base::quantity::TimeCodeInterval(0.5)}),
+      "-5--1x0.5");
+  EXPECT_EQ(
+      FramesName(RunFrames{.first = base::quantity::TimeCode(12.5),
+                           .last = base::quantity::TimeCode(100000000),
+                           .step = base::quantity::TimeCodeInterval(0.25)}),
       "12.5-100000000x0.25");
   EXPECT_EQ(FramesName(std::nullopt), "default");
 }
@@ -60,11 +74,21 @@ TEST(FramesNameTest, IsTheRangeAndTheStepWhenItIsNotOne) {
 // frames. The cases include negative and fractional time codes.
 TEST(FramesNameTest, ParsesBackToTheSameFrames) {
   for (const RunFrames frames : {
-           RunFrames{.first = 1, .last = 24, .step = 1},
-           RunFrames{.first = 25, .last = 48, .step = 2},
-           RunFrames{.first = -5, .last = -1, .step = 0.5},
-           RunFrames{.first = -3, .last = 4, .step = 1},
-           RunFrames{.first = 0.1, .last = 0.3, .step = 0.1},
+           RunFrames{.first = base::quantity::TimeCode(1),
+                     .last = base::quantity::TimeCode(24),
+                     .step = base::quantity::TimeCodeInterval(1)},
+           RunFrames{.first = base::quantity::TimeCode(25),
+                     .last = base::quantity::TimeCode(48),
+                     .step = base::quantity::TimeCodeInterval(2)},
+           RunFrames{.first = base::quantity::TimeCode(-5),
+                     .last = base::quantity::TimeCode(-1),
+                     .step = base::quantity::TimeCodeInterval(0.5)},
+           RunFrames{.first = base::quantity::TimeCode(-3),
+                     .last = base::quantity::TimeCode(4),
+                     .step = base::quantity::TimeCodeInterval(1)},
+           RunFrames{.first = base::quantity::TimeCode(0.1),
+                     .last = base::quantity::TimeCode(0.3),
+                     .step = base::quantity::TimeCodeInterval(0.1)},
        }) {
     const auto parsed = ParseFramesName(FramesName(frames));
     ASSERT_TRUE(parsed.has_value()) << FramesName(frames);
@@ -89,12 +113,18 @@ TEST(FramesNameTest, TakesOnlyTheNameItWouldGive) {
 TEST(RunDirectoryTest, IsTheRootTheSceneTheSettingsAndTheFrames) {
   EXPECT_EQ(SettingsDirectory("renders", "shots/shot010.usda", "final"),
             std::filesystem::path("renders/shot010/final"));
-  EXPECT_EQ(RunDirectory("renders", "shots/shot010.usda", "final",
-                         RunFrames{.first = 1, .last = 24, .step = 1}),
-            std::filesystem::path("renders/shot010/final/1-24"));
-  EXPECT_EQ(RunDirectory("/mnt/renders", "/shots/shot010.usdz", "default",
-                         RunFrames{.first = 1, .last = 240, .step = 2}),
-            std::filesystem::path("/mnt/renders/shot010/default/1-240x2"));
+  EXPECT_EQ(
+      RunDirectory("renders", "shots/shot010.usda", "final",
+                   RunFrames{.first = base::quantity::TimeCode(1),
+                             .last = base::quantity::TimeCode(24),
+                             .step = base::quantity::TimeCodeInterval(1)}),
+      std::filesystem::path("renders/shot010/final/1-24"));
+  EXPECT_EQ(
+      RunDirectory("/mnt/renders", "/shots/shot010.usdz", "default",
+                   RunFrames{.first = base::quantity::TimeCode(1),
+                             .last = base::quantity::TimeCode(240),
+                             .step = base::quantity::TimeCodeInterval(2)}),
+      std::filesystem::path("/mnt/renders/shot010/default/1-240x2"));
   EXPECT_EQ(RunDirectory("renders", "still.usda", "final", std::nullopt),
             std::filesystem::path("renders/still/final/default"));
 }
@@ -214,7 +244,9 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
       .vars = {{.name = "color", .channels = 1, .means = {0.5F}}},
   };
   const checkpoint::CheckpointFrame frame{
-      .time_code = 1001.0, .products = {product}, .files = {}};
+      .time_code = base::quantity::TimeCode(1001.0),
+      .products = {product},
+      .files = {}};
   const checkpoint::CheckpointIdentity identity{
       .umbra = "1.4.0",
       .commit = "8bf805a",

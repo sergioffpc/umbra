@@ -148,7 +148,7 @@ std::vector<base::bridge::oiio::ExrAttribute> AttributesOf(
   std::vector<base::bridge::oiio::ExrAttribute> attributes;
   if (part.frame->time_code.has_value()) {
     attributes.push_back(
-        {.name = "umbra:frame", .value = *part.frame->time_code});
+        {.name = "umbra:frame", .value = part.frame->time_code->Value()});
   }
   attributes.push_back({.name = "umbra:product", .value = IntOf(part.index)});
   if (!product.file.empty()) {

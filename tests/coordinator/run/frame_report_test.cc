@@ -24,6 +24,7 @@
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/machine/file_system.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
@@ -92,7 +93,7 @@ FrameReport ReportOf(std::uint32_t samples,
                      std::vector<RenderNodeFrame> nodes) {
   FrameReport report;
   report.frame = 0;
-  report.time_code = 1001.0;
+  report.time_code = base::quantity::TimeCode(1001.0);
   report.render = PhaseTime(30.0);
   report.time = PhaseTime(31.0);
   report.end = PhaseTime(40.0);

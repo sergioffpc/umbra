@@ -38,6 +38,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/device/cpu/cpu_device.h"
@@ -91,7 +92,8 @@ class StageRender {
   // frame is in progress. The steps are Session::StartFrame, every pass of
   // each product handed out, Session::CommitFrame and Session::FinishFrame.
   [[nodiscard]] std::expected<void, base::core::Error> RenderFrame(
-      std::optional<double> time_code = std::nullopt, std::uint32_t number = 0);
+      std::optional<base::quantity::TimeCode> time_code = std::nullopt,
+      std::uint32_t number = 0);
 
   // Returns the pixels of the var named `var` of product `product`, in the
   // product's order. They are the means of every pass the devices rendered

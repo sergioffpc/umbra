@@ -36,6 +36,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
@@ -115,7 +116,7 @@ ProductFramesOf(std::vector<contract::product::RenderProduct> products,
 // The checkpoint's frame at `time_code`, whose product frames are
 // `product_frames`. CheckpointProductOf takes each product.
 checkpoint::CheckpointFrame CheckpointOf(
-    std::optional<double> time_code,
+    std::optional<base::quantity::TimeCode> time_code,
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
 
 // A refusal to resume, for `why`. Its code is kFailedPrecondition, which

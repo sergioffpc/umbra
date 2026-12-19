@@ -32,6 +32,7 @@
 #include "umbra/base/core/version.h"
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/image/channels.h"
 #include "umbra/coordinator/image/frame_rate.h"
@@ -42,7 +43,7 @@ namespace {
 // The stage's `time_codes_per_second` as the file's framesPerSecond. None
 // when it is no rate (see FrameRateOf).
 std::optional<base::bridge::oiio::ExrRational> RationalOf(
-    double time_codes_per_second) {
+    base::quantity::TimeCodesPerSecond time_codes_per_second) {
   return FrameRateOf(time_codes_per_second).transform([](FrameRate rate) {
     return base::bridge::oiio::ExrRational{
         .numerator = rate.frames,
@@ -55,7 +56,8 @@ std::optional<base::bridge::oiio::ExrRational> RationalOf(
 
 std::expected<base::bridge::oiio::ExrWritten, base::core::Error> WriteProduct(
     const contract::product::RenderedProduct& rendered,
-    std::optional<double> time_code, double time_codes_per_second) {
+    std::optional<base::quantity::TimeCode> time_code,
+    base::quantity::TimeCodesPerSecond time_codes_per_second) {
   using base::bridge::oiio::ChannelFormat;
   const contract::product::RenderProduct& product = *rendered.product;
   std::vector<base::bridge::oiio::ExrLayer> layers;

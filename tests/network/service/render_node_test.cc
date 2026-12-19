@@ -53,6 +53,7 @@
 #include "in_memory_transport.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -244,7 +245,8 @@ class FakeStage final : public NodeStage {
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
-      std::uint32_t /*number*/, std::optional<double> /*time_code*/) override {
+      std::uint32_t /*number*/,
+      std::optional<base::quantity::TimeCode> /*time_code*/) override {
     synced_.feed = passes_->FeedOf(0);
     synced_.render = std::make_unique<ProductRender>();
     synced_.schedule = &passes_->Rendering(0, synced_.render->partial);
@@ -598,14 +600,16 @@ class RenderNodeRun {
   // product. Then waits for the frame's commit.
   void Start() {
     ASSERT_TRUE(
-        protocol::Send(*coordinator_node_,
-                       protocol::RunMessage{
-                           .scene = "/scene.usda",
-                           .settings = "/Render/final",
-                           .time_codes = std::vector<std::optional<double>>(
-                               frames_, std::nullopt),
-                           .current_frame = 0,
-                       })
+        protocol::Send(
+            *coordinator_node_,
+            protocol::RunMessage{
+                .scene = "/scene.usda",
+                .settings = "/Render/final",
+                .time_codes =
+                    std::vector<std::optional<base::quantity::TimeCode>>(
+                        frames_, std::nullopt),
+                .current_frame = 0,
+            })
             .has_value());
     ASSERT_EQ(Next(kPatience).kind, MessageKind::kJoin);
     ASSERT_TRUE(
@@ -1123,7 +1127,8 @@ class IdentifiedStage final : public NodeStage {
     return identity_;
   }
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
-      std::uint32_t /*number*/, std::optional<double> /*time_code*/) override {
+      std::uint32_t /*number*/,
+      std::optional<base::quantity::TimeCode> /*time_code*/) override {
     return std::vector<std::string>{};
   }
   std::expected<std::vector<protocol::DeviceCommit>, base::core::Error>

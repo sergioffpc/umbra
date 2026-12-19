@@ -70,6 +70,7 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -286,7 +287,8 @@ class SessionStage final : public network::service::NodeStage {
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
-      std::uint32_t number, std::optional<double> time_code) override {
+      std::uint32_t number,
+      std::optional<base::quantity::TimeCode> time_code) override {
     const std::scoped_lock lock(OpenUsdWork());
     if (auto started = session_->StartFrame(number, time_code); !started) {
       return std::unexpected(started.error());
@@ -597,17 +599,18 @@ TEST_F(CoordinatorNodeTest, FoldsEveryPassOfEveryProductFrameOnce) {
   network::transport::InMemoryNetwork network;
   SteppedClock clock;
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
-  const auto figures = Coordinate(network,
-                                  {
-                                      .scene = (*local)->scene().string(),
-                                      .settings = {},
-                                      .directory = out.string(),
-                                      .time_codes = {std::nullopt, 1.0},
-                                      .display = nullptr,
-                                      .writing = {},
-                                      .frame_ended = {},
-                                  },
-                                  StillClock());
+  const auto figures = Coordinate(
+      network,
+      {
+          .scene = (*local)->scene().string(),
+          .settings = {},
+          .directory = out.string(),
+          .time_codes = {std::nullopt, base::quantity::TimeCode(1.0)},
+          .display = nullptr,
+          .writing = {},
+          .frame_ended = {},
+      },
+      StillClock());
   EXPECT_EQ(node.Join(), network::service::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
@@ -681,7 +684,8 @@ std::string MovingStage() {
 // the local render takes the same samples as the run's frame.
 std::expected<void, base::core::Error> RenderAsInRun(StageRender& local,
                                                      int frame) {
-  return local.RenderFrame(frame, static_cast<std::uint32_t>(frame - 1));
+  return local.RenderFrame(base::quantity::TimeCode(frame),
+                           static_cast<std::uint32_t>(frame - 1));
 }
 
 // Expects the beauty's and the aux's files of frame `frame`, which the
@@ -717,17 +721,20 @@ TEST_F(CoordinatorNodeTest, RendersEachOfSeveralFramesAsALocalRenderDoes) {
   network::transport::InMemoryNetwork network;
   SteppedClock clock;
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
-  const auto figures = Coordinate(network,
-                                  {
-                                      .scene = (*local)->scene().string(),
-                                      .settings = {},
-                                      .directory = out.string(),
-                                      .time_codes = {1.0, 2.0, 3.0},
-                                      .display = nullptr,
-                                      .writing = {},
-                                      .frame_ended = {},
-                                  },
-                                  StillClock());
+  const auto figures =
+      Coordinate(network,
+                 {
+                     .scene = (*local)->scene().string(),
+                     .settings = {},
+                     .directory = out.string(),
+                     .time_codes = {base::quantity::TimeCode(1.0),
+                                    base::quantity::TimeCode(2.0),
+                                    base::quantity::TimeCode(3.0)},
+                     .display = nullptr,
+                     .writing = {},
+                     .frame_ended = {},
+                 },
+                 StillClock());
   EXPECT_EQ(node.Join(), network::service::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 6U);
@@ -759,20 +766,22 @@ TEST_F(CoordinatorNodeTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
   SteppedClock clock;
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
   std::vector<std::uint32_t> ended;
-  const auto figures = Coordinate(network,
-                                  {
-                                      .scene = (*local)->scene().string(),
-                                      .settings = {},
-                                      .directory = out.string(),
-                                      .time_codes = {1.0, 2.0},
-                                      .display = nullptr,
-                                      .writing = {},
-                                      .frame_ended =
-                                          [&ended](const FrameReport& report) {
-                                            ended.push_back(report.frame);
-                                          },
-                                  },
-                                  StillClock());
+  const auto figures =
+      Coordinate(network,
+                 {
+                     .scene = (*local)->scene().string(),
+                     .settings = {},
+                     .directory = out.string(),
+                     .time_codes = {base::quantity::TimeCode(1.0),
+                                    base::quantity::TimeCode(2.0)},
+                     .display = nullptr,
+                     .writing = {},
+                     .frame_ended =
+                         [&ended](const FrameReport& report) {
+                           ended.push_back(report.frame);
+                         },
+                 },
+                 StillClock());
   EXPECT_EQ(node.Join(), network::service::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(ended, (std::vector<std::uint32_t>{0, 1}));
@@ -875,17 +884,20 @@ TEST_F(CoordinatorNodeTest, ADeviceThatRunsOutOfMemorySitsOutTheRestOfTheRun) {
   TightDevice tight(1);
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock(),
                       {&first, &tight});
-  const auto figures = Coordinate(network,
-                                  {
-                                      .scene = (*local)->scene().string(),
-                                      .settings = {},
-                                      .directory = out.string(),
-                                      .time_codes = {1.0, 2.0, 3.0},
-                                      .display = nullptr,
-                                      .writing = {},
-                                      .frame_ended = {},
-                                  },
-                                  StillClock());
+  const auto figures =
+      Coordinate(network,
+                 {
+                     .scene = (*local)->scene().string(),
+                     .settings = {},
+                     .directory = out.string(),
+                     .time_codes = {base::quantity::TimeCode(1.0),
+                                    base::quantity::TimeCode(2.0),
+                                    base::quantity::TimeCode(3.0)},
+                     .display = nullptr,
+                     .writing = {},
+                     .frame_ended = {},
+                 },
+                 StillClock());
   EXPECT_EQ(node.Join(), network::service::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
@@ -938,17 +950,20 @@ TEST_F(CoordinatorNodeTest, AFrameThatFitsNoDeviceOfAnyRenderNodeFailsTheRun) {
                      {&first}, "render-01", &meeting);
   TestRenderNode two(network, (*local)->directory() / "two", clock.AsClock(),
                      {&second}, "render-02", &meeting);
-  const auto figures = Coordinate(network,
-                                  {
-                                      .scene = (*local)->scene().string(),
-                                      .settings = {},
-                                      .directory = out.string(),
-                                      .time_codes = {1.0, 2.0, 3.0},
-                                      .display = nullptr,
-                                      .writing = {},
-                                      .frame_ended = {},
-                                  },
-                                  StillClock());
+  const auto figures =
+      Coordinate(network,
+                 {
+                     .scene = (*local)->scene().string(),
+                     .settings = {},
+                     .directory = out.string(),
+                     .time_codes = {base::quantity::TimeCode(1.0),
+                                    base::quantity::TimeCode(2.0),
+                                    base::quantity::TimeCode(3.0)},
+                     .display = nullptr,
+                     .writing = {},
+                     .frame_ended = {},
+                 },
+                 StillClock());
   EXPECT_NE(one.Join(), network::service::RunEnd::kRunEnded);
   EXPECT_NE(two.Join(), network::service::RunEnd::kRunEnded);
   ASSERT_FALSE(figures.has_value());
@@ -1017,17 +1032,19 @@ TEST_F(CoordinatorNodeTest, ReservesTwoFilmsOfEachProductsLargestFrame) {
   network::transport::InMemoryNetwork network;
   SteppedClock clock;
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
-  const auto figures = Coordinate(network,
-                                  {
-                                      .scene = (*local)->scene().string(),
-                                      .settings = {},
-                                      .directory = out.string(),
-                                      .time_codes = {1.0, 2.0},
-                                      .display = nullptr,
-                                      .writing = {},
-                                      .frame_ended = {},
-                                  },
-                                  StillClock());
+  const auto figures =
+      Coordinate(network,
+                 {
+                     .scene = (*local)->scene().string(),
+                     .settings = {},
+                     .directory = out.string(),
+                     .time_codes = {base::quantity::TimeCode(1.0),
+                                    base::quantity::TimeCode(2.0)},
+                     .display = nullptr,
+                     .writing = {},
+                     .frame_ended = {},
+                 },
+                 StillClock());
   EXPECT_EQ(node.Join(), network::service::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
@@ -1280,7 +1297,8 @@ TEST_F(CoordinatorNodeTest,
                              .scene = (*local)->scene().string(),
                              .settings = {},
                              .directory = out.string(),
-                             .time_codes = {1.0, 2.0},
+                             .time_codes = {base::quantity::TimeCode(1.0),
+                                            base::quantity::TimeCode(2.0)},
                              .display = nullptr,
                              .writing = hold,
                              .frame_ended = {},
@@ -1384,17 +1402,19 @@ TEST_F(CoordinatorNodeTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
                        clock.AsClock(), {}, "render-01", &meeting);
   TestRenderNode second(network, (*local)->directory() / "second",
                         clock.AsClock(), {}, "render-02", &meeting);
-  const auto figures = Coordinate(network,
-                                  {
-                                      .scene = (*local)->scene().string(),
-                                      .settings = {},
-                                      .directory = out.string(),
-                                      .time_codes = {1.0, 2.0},
-                                      .display = nullptr,
-                                      .writing = {},
-                                      .frame_ended = {},
-                                  },
-                                  StillClock());
+  const auto figures =
+      Coordinate(network,
+                 {
+                     .scene = (*local)->scene().string(),
+                     .settings = {},
+                     .directory = out.string(),
+                     .time_codes = {base::quantity::TimeCode(1.0),
+                                    base::quantity::TimeCode(2.0)},
+                     .display = nullptr,
+                     .writing = {},
+                     .frame_ended = {},
+                 },
+                 StillClock());
   EXPECT_EQ(first.Join(), network::service::RunEnd::kRunEnded);
   EXPECT_EQ(second.Join(), network::service::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -1505,7 +1525,8 @@ TEST_F(CoordinatorNodeTest,
                        .scene = (*local)->scene().string(),
                        .settings = {},
                        .directory = out.string(),
-                       .time_codes = {1.0, 2.0},
+                       .time_codes = {base::quantity::TimeCode(1.0),
+                                      base::quantity::TimeCode(2.0)},
                        .display = nullptr,
                        .writing = {},
                        .frame_ended = {},
@@ -1522,7 +1543,7 @@ TEST_F(CoordinatorNodeTest,
     const auto stored =
         checkpoint::ReadCheckpoint((out / "checkpoint").string());
     ASSERT_TRUE(stored.has_value()) << stored.error().message();
-    EXPECT_EQ(stored->frame.time_code, 2.0);
+    EXPECT_EQ(stored->frame.time_code, base::quantity::TimeCode(2.0));
     std::uint64_t held = 0;
     for (const checkpoint::CheckpointProduct& product :
          stored->frame.products) {
@@ -1559,7 +1580,8 @@ TEST_F(CoordinatorNodeTest,
                      .scene = (*local)->scene().string(),
                      .settings = {},
                      .directory = out.string(),
-                     .time_codes = {1.0, 2.0},
+                     .time_codes = {base::quantity::TimeCode(1.0),
+                                    base::quantity::TimeCode(2.0)},
                      .display = nullptr,
                      .writing = {},
                      .frame_ended = {},
@@ -1619,7 +1641,9 @@ TEST_F(CoordinatorNodeTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
                        .scene = (*local)->scene().string(),
                        .settings = {},
                        .directory = out.string(),
-                       .time_codes = {1.0, 2.0, 3.0},
+                       .time_codes = {base::quantity::TimeCode(1.0),
+                                      base::quantity::TimeCode(2.0),
+                                      base::quantity::TimeCode(3.0)},
                        .display = nullptr,
                        .writing =
                            [&blocked](std::uint32_t frame) {
@@ -1650,7 +1674,7 @@ TEST_F(CoordinatorNodeTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
     const auto stored =
         checkpoint::ReadCheckpoint((out / "checkpoint").string());
     ASSERT_TRUE(stored.has_value()) << stored.error().message();
-    EXPECT_EQ(stored->frame.time_code, 1.0);
+    EXPECT_EQ(stored->frame.time_code, base::quantity::TimeCode(1.0));
     ASSERT_EQ(stored->frame.products.size(), 2U);
     EXPECT_EQ(stored->frame.products.front().ranges.passes(), 0U);
     EXPECT_EQ(stored->frame.products.back().ranges.passes(), 3U);
@@ -1667,7 +1691,9 @@ TEST_F(CoordinatorNodeTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
                      .scene = (*local)->scene().string(),
                      .settings = {},
                      .directory = out.string(),
-                     .time_codes = {1.0, 2.0, 3.0},
+                     .time_codes = {base::quantity::TimeCode(1.0),
+                                    base::quantity::TimeCode(2.0),
+                                    base::quantity::TimeCode(3.0)},
                      .display = nullptr,
                      .writing = {},
                      .frame_ended = {},

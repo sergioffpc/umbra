@@ -72,6 +72,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -97,11 +98,11 @@ inline constexpr std::string_view kDefaultTimeName = "default";
 // renders 1, 5 and 9, and its name is `1-10x4`.
 struct RunFrames {
   // The first time code. It is never after `last`.
-  double first = 0.0;
+  base::quantity::TimeCode first{0.0};
   // The last time code.
-  double last = 0.0;
+  base::quantity::TimeCode last{0.0};
   // The time codes between two frames. The step is above 0.
-  double step = 1.0;
+  base::quantity::TimeCodeInterval step{1.0};
 
   // Whether two runs have the same frames. Runs of the same frames have the
   // same name.

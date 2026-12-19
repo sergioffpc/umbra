@@ -22,6 +22,8 @@
 #include <cstdint>
 #include <optional>
 
+#include "umbra/base/quantity/time_code.h"
+
 namespace umbra::coordinator::image {
 namespace {
 
@@ -106,18 +108,20 @@ Fraction ClosestFractionOf(double value) {
 
 }  // namespace
 
-std::optional<FrameRate> FrameRateOf(double time_codes_per_second) {
+std::optional<FrameRate> FrameRateOf(
+    base::quantity::TimeCodesPerSecond time_codes_per_second) {
   // Above this rate, frames = rate × seconds could pass 2³¹.
   constexpr double kMaxRate = 1e6;
-  if (!std::isfinite(time_codes_per_second) || time_codes_per_second <= 0.0 ||
-      time_codes_per_second > kMaxRate) {
+  // The rate as a number, which the fraction is fitted to.
+  const double rate = time_codes_per_second.Value();
+  if (!std::isfinite(rate) || rate <= 0.0 || rate > kMaxRate) {
     return std::nullopt;
   }
-  if (const std::optional<FrameRate> ntsc = NtscRateOf(time_codes_per_second);
+  if (const std::optional<FrameRate> ntsc = NtscRateOf(rate);
       ntsc.has_value()) {
     return ntsc;
   }
-  const Fraction closest = ClosestFractionOf(time_codes_per_second);
+  const Fraction closest = ClosestFractionOf(rate);
   if (closest.numerator <= 0.0) {
     return std::nullopt;
   }

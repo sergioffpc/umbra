@@ -35,6 +35,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/delegate/hydra.h"
 
@@ -51,7 +52,7 @@ struct CommitInputs {
   std::string scene_path;
   // The frame's time code, or none for the default time. It fills the frame
   // number in the products' file names.
-  std::optional<double> time_code;
+  std::optional<base::quantity::TimeCode> time_code;
   // The frame's number in the run. The devices draw the frame's samples by
   // it (contract::product::FrameParameters).
   std::uint32_t number = 0;

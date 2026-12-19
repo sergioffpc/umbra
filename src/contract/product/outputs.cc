@@ -35,6 +35,7 @@
 #include <system_error>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 
 namespace umbra::contract::product {
 namespace {
@@ -42,13 +43,16 @@ namespace {
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 
-// The whole part of `time_code`, toward zero: 12 for 12.5.
-std::int64_t WholeFrame(double time_code) {
-  return static_cast<std::int64_t>(std::trunc(time_code));
+// The whole part of `time_code`, toward zero: 12 for 12.5. A file's name
+// holds it as a bare number.
+std::int64_t WholeFrame(base::quantity::TimeCode time_code) {
+  return static_cast<std::int64_t>(std::trunc(time_code.Value()));
 }
 
 // `time_code` as given, in its shortest form: "12", "12.5".
-std::string FrameText(double time_code) { return std::format("{}", time_code); }
+std::string FrameText(base::quantity::TimeCode time_code) {
+  return std::format("{}", time_code);
+}
 
 // The error for a file that cannot be written: kUnavailable, with the
 // message "cannot write '<file>': <reason>".
@@ -80,8 +84,9 @@ std::expected<void, std::string> Accessible(const std::filesystem::path& path,
 }  // namespace
 
 std::string ExpandFrame(std::string_view product_name,
-                        std::optional<double> time_code) {
-  const double value = time_code.value_or(0.0);
+                        std::optional<base::quantity::TimeCode> time_code) {
+  const base::quantity::TimeCode value =
+      time_code.value_or(base::quantity::TimeCode());
   std::string expanded;
   for (std::size_t index = 0; index < product_name.size(); ++index) {
     const std::string_view rest = product_name.substr(index);
@@ -101,7 +106,7 @@ std::string ExpandFrame(std::string_view product_name,
   return expanded;
 }
 
-std::string FrameNumber(double time_code) {
+std::string FrameNumber(base::quantity::TimeCode time_code) {
   const std::string text = FrameText(time_code);
   const std::size_t point = text.find('.');
   const std::string fraction =
@@ -109,8 +114,9 @@ std::string FrameNumber(double time_code) {
   return std::format("{:04}{}", WholeFrame(time_code), fraction);
 }
 
-std::string ImplicitProductFile(std::string_view scene_path,
-                                std::optional<double> time_code) {
+std::string ImplicitProductFile(
+    std::string_view scene_path,
+    std::optional<base::quantity::TimeCode> time_code) {
   const std::string stem = std::filesystem::path(scene_path).stem().string();
   if (!time_code.has_value()) {
     return stem + ".exr";

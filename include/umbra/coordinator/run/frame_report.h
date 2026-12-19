@@ -75,6 +75,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/coordinator/run/film_interval.h"
@@ -199,7 +200,7 @@ struct FrameReport {
   // The frame's number in the run.
   std::uint32_t frame = 0;
   // The frame's time code. None for the default time.
-  std::optional<double> time_code;
+  std::optional<base::quantity::TimeCode> time_code;
   // The frame's render, from its announcement to its last folded film.
   contract::metric::PhaseTime render{};
   // The frame's whole time on the coordinator node, from its announcement to

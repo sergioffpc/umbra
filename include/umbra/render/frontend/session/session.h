@@ -43,6 +43,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/render_product.h"
@@ -69,10 +70,10 @@ struct LoadOptions {
 
 // The time codes a stage's animation spans, both included.
 struct TimeCodes {
-  // The first time code, in the stage's time codes; at most end.
-  double start = 0.0;
+  // The first time code; at most end.
+  base::quantity::TimeCode start{0.0};
   // The last time code.
-  double end = 0.0;
+  base::quantity::TimeCode end{0.0};
 };
 
 // A render var and a render product as authored. `product` owns the types;
@@ -280,7 +281,7 @@ class Session {
   // with the errors of the sync and of the commit's build. FinishFrame fails
   // with the others.
   [[nodiscard]] std::expected<void, base::core::Error> StartFrame(
-      std::uint32_t number, std::optional<double> time_code);
+      std::uint32_t number, std::optional<base::quantity::TimeCode> time_code);
 
   // Hands the frame started last to the devices. Waits until every device
   // has committed the frame or sat it out. Returns the commit's figures:

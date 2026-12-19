@@ -18,6 +18,7 @@
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -47,7 +48,8 @@ namespace umbra::coordinator::image {
 // it was.
 [[nodiscard]] std::expected<base::bridge::oiio::ExrWritten, base::core::Error>
 WriteProduct(const contract::product::RenderedProduct& rendered,
-             std::optional<double> time_code, double time_codes_per_second);
+             std::optional<base::quantity::TimeCode> time_code,
+             base::quantity::TimeCodesPerSecond time_codes_per_second);
 
 }  // namespace umbra::coordinator::image
 

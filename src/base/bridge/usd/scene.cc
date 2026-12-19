@@ -23,6 +23,7 @@
 #include "umbra/base/bridge/usd/settings_prim.h"
 #include "umbra/base/bridge/usd/stage.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 
 namespace umbra::base::bridge::usd {
 
@@ -52,13 +53,13 @@ std::expected<std::optional<std::string>, core::Error> Scene::SettingsPath(
 }
 
 std::expected<SettingsPrim, core::Error> Scene::ReadSettings(
-    std::string_view path, std::optional<double> time_code,
+    std::string_view path, std::optional<quantity::TimeCode> time_code,
     std::string_view samples_name) const {
   return ReadRenderSettings(*held_->stage, path, time_code, samples_name);
 }
 
-double Scene::time_codes_per_second() const {
-  return held_->stage->GetTimeCodesPerSecond();
+quantity::TimeCodesPerSecond Scene::time_codes_per_second() const {
+  return quantity::TimeCodesPerSecond(held_->stage->GetTimeCodesPerSecond());
 }
 
 std::vector<UsedLayer> Scene::UsedLayers() const {

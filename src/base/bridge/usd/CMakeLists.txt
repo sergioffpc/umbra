@@ -13,6 +13,7 @@ umbra_add_bridge(
   DEPENDS
   base::core
   base::diagnostic
+  base::quantity
   LINK
   tf
   work

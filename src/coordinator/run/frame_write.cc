@@ -41,6 +41,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/machine/io_wait.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -191,7 +192,8 @@ std::expected<contract::metric::DenoiseStatistics, Error> DenoiseFilm(
 // figures, with the time and IO measured over it.
 std::expected<contract::metric::WriteStatistics, Error> Write(
     const ProductFrameState& product_frame, const FrameBuffers& buffers,
-    std::optional<double> time_code, double time_codes_per_second) {
+    std::optional<base::quantity::TimeCode> time_code,
+    base::quantity::TimeCodesPerSecond time_codes_per_second) {
   const base::machine::IoMeter meter;
   const auto start = std::chrono::steady_clock::now();
   contract::product::RenderedProduct rendered{
@@ -227,10 +229,11 @@ std::expected<contract::metric::WriteStatistics, Error> Write(
 // if the product asks for it. Then writes it as a product of the frame at
 // `time_code`, of a stage that counts `time_codes_per_second`. Gives the
 // product's report.
-std::expected<ProductReport, Error> Finish(ProductFrameState& product_frame,
-                                           std::optional<double> time_code,
-                                           double time_codes_per_second,
-                                           RunDenoiser& denoiser) {
+std::expected<ProductReport, Error> Finish(
+    ProductFrameState& product_frame,
+    std::optional<base::quantity::TimeCode> time_code,
+    base::quantity::TimeCodesPerSecond time_codes_per_second,
+    RunDenoiser& denoiser) {
   FrameBuffers buffers =
       BuffersOf(product_frame, product_frame.product_film->film());
   ProductReport report{
@@ -287,7 +290,7 @@ FrameWrite::FrameWrite(
 }
 
 checkpoint::CheckpointFrame FrameWrite::CheckpointOfFailed(
-    std::optional<double> time_code) {
+    std::optional<base::quantity::TimeCode> time_code) {
   for (std::size_t index = 0; index < reports_.size(); ++index) {
     product_frames_.at(index)->product_film = nullptr;
     product_frames_.at(index)->resumed = nullptr;

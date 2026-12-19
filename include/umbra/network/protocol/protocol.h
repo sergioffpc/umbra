@@ -101,6 +101,7 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -147,7 +148,7 @@ struct RunMessage {
   std::string settings;
   // The time code of each frame of the run, in order. None stands for the
   // default time.
-  std::vector<std::optional<double>> time_codes;
+  std::vector<std::optional<base::quantity::TimeCode>> time_codes;
   // The frame in progress, which a render node that joins starts from.
   std::uint32_t current_frame = 0;
 };
@@ -215,7 +216,7 @@ struct FrameAnnouncement {
   // The frame's number in the run.
   std::uint32_t frame = 0;
   // The frame's time code; none for the default time.
-  std::optional<double> time_code;
+  std::optional<base::quantity::TimeCode> time_code;
   // The prim paths of the frame's products, in the RenderSettings' order.
   std::vector<std::string> products;
 };

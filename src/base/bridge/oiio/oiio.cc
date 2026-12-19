@@ -72,6 +72,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/time_code.h"
 
 // open, read, fsync and close are POSIX's.
 #include <fcntl.h>
@@ -211,8 +212,9 @@ OIIO::ImageSpec SpecOf(const ExrImage& image) {
   }
   spec.attribute("software", image.software);
   if (image.time_code.has_value()) {
-    const double time_code = *image.time_code;
-    spec.attribute("frame", OIIO::TypeDesc::DOUBLE, &time_code);
+    // OpenEXR holds the frame attribute as a double.
+    const double frame = image.time_code->Value();
+    spec.attribute("frame", OIIO::TypeDesc::DOUBLE, &frame);
   }
   if (image.frames_per_second.has_value()) {
     // OpenImageIO's rational: two ints, the denominator's bits unsigned.
@@ -351,7 +353,9 @@ ExrHeader HeaderOf(const OIIO::ImageSpec& spec) {
       .data_size = {spec.width, spec.height},
       .pixel_aspect_ratio = spec.get_float_attribute("PixelAspectRatio", 1.0F),
       .layers = {},
-      .time_code = NumberAttribute(spec, "frame"),
+      .time_code = NumberAttribute(spec, "frame").transform([](double frame) {
+        return quantity::TimeCode(frame);
+      }),
       .frames_per_second = RateAttribute(spec),
   };
   for (const std::string& channel : spec.channelnames) {

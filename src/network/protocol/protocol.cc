@@ -47,6 +47,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
@@ -94,20 +95,24 @@ std::expected<void, Error> SendWritten(transport::Connection& connection,
   return connection.SendParts(kind, payload.parts());
 }
 
-void PutTimeCode(WireWriter& out, const std::optional<double>& time_code) {
+// An optional time code: a byte, then the time code's double when the byte
+// is 1.
+void PutTimeCode(WireWriter& out,
+                 const std::optional<base::quantity::TimeCode>& time_code) {
   out.Put<std::uint8_t>(time_code.has_value() ? 1 : 0);
   if (time_code.has_value()) {
-    out.Put(*time_code);
+    out.Put(time_code->Value());
   }
 }
 
-std::optional<double> GetTimeCode(WireReader& wire) {
+std::optional<base::quantity::TimeCode> GetTimeCode(WireReader& wire) {
   const auto has = wire.Get<std::uint8_t>();
   if (has > 1) {
     wire.Fail();
     return std::nullopt;
   }
-  return has == 1 ? std::optional(wire.Get<double>()) : std::nullopt;
+  return has == 1 ? std::optional(base::quantity::TimeCode(wire.Get<double>()))
+                  : std::nullopt;
 }
 
 void PutProduct(WireWriter& out, ProductFrame product) {
@@ -232,7 +237,8 @@ std::expected<void, Error> Send(transport::Connection& connection,
   out.PutString(run.scene);
   out.PutString(run.settings);
   out.Put<std::uint64_t>(run.time_codes.size());
-  for (const std::optional<double>& time_code : run.time_codes) {
+  for (const std::optional<base::quantity::TimeCode>& time_code :
+       run.time_codes) {
     PutTimeCode(out, time_code);
   }
   out.Put(run.current_frame);

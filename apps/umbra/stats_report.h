@@ -49,6 +49,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/coordinator/run/frame_report.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -76,7 +77,8 @@ struct RunIdentity {
 // The name of the report file of the frame at `time_code`, such as
 // "stats.0012.json" or "stats.0012.5.json". With no time code, the frame is
 // at the default time, and the name is "stats.json".
-[[nodiscard]] std::string StatsFileName(std::optional<double> time_code);
+[[nodiscard]] std::string StatsFileName(
+    std::optional<base::quantity::TimeCode> time_code);
 
 // The report of a run. It writes each frame's file in the run directory.
 class StatsReport {

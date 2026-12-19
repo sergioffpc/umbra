@@ -56,6 +56,7 @@
 
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -88,6 +89,15 @@ std::optional<Value> AttributeOf(const base::bridge::oiio::ExrReadPart& part,
     }
   }
   return std::nullopt;
+}
+
+// The time code of the frame `part` belongs to, from its header's
+// "umbra:frame", a double. None for a part of the default time.
+std::optional<base::quantity::TimeCode> TimeCodeOf(
+    const base::bridge::oiio::ExrReadPart& part) {
+  return AttributeOf<double>(part, "umbra:frame").transform([](double value) {
+    return base::quantity::TimeCode(value);
+  });
 }
 
 // The number that `text` spells, if all of `text` is one number.
@@ -404,9 +414,9 @@ std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
   if (!stored.has_value()) {
     return std::unexpected(NotACheckpoint(path, stored.error()));
   }
-  stored->frame.time_code = AttributeOf<double>(parts->front(), "umbra:frame");
+  stored->frame.time_code = TimeCodeOf(parts->front());
   for (base::bridge::oiio::ExrReadPart& part : *parts) {
-    if (AttributeOf<double>(part, "umbra:frame") != stored->frame.time_code) {
+    if (TimeCodeOf(part) != stored->frame.time_code) {
       return std::unexpected(NotACheckpoint(
           path, std::format("its part '{}' is of another frame than its first",
                             part.name)));
