@@ -19,10 +19,12 @@ name: vulnerabilities
 #
 # The findings go to GitHub code scanning, one category per scanner and
 # architecture, which keeps one alert per finding across runs and closes it
-# once a run no longer reports it. A run does not fail on a finding: each is
-# an alert for the maintainer to fix, or to verify that umbra is not
+# once a run no longer reports it. A weekly run does not fail on a finding:
+# each is an alert for the maintainer to fix, or to verify that umbra is not
 # affected and ignore in .github/vulnerabilities/, with the reason and the
-# date of the check, which the ignores job requires. The NVIDIA downloads
+# date of the check, which the ignores job requires. Called for a release, a
+# finding fails its scan's job, after the upload of its alert: a release
+# ships no known vulnerability that is not ignored. The NVIDIA downloads
 # (CUDA, OptiX) are in no open vulnerability database, and are not scanned.
 on:
   schedule:
@@ -93,7 +95,8 @@ jobs:
         --config=.github/vulnerabilities/osv-scanner.toml
         ./
       upload-sarif: true
-      fail-on-vuln: false
+      # Only a release fails on a finding.
+      fail-on-vuln: ${{ inputs.release == true }}
 
   # The image of each architecture has its own SBOM, and its findings their
   # own category.
@@ -142,10 +145,13 @@ jobs:
           grype-version: v0.122.1
           config: .github/vulnerabilities/grype.yaml
           output-format: sarif
-          fail-build: false
+          # Only a release fails on a finding, from Grype's lowest severity.
+          fail-build: ${{ inputs.release && 'true' || 'false' }}
+          severity-cutoff: ${{ inputs.release && 'negligible' || 'medium' }}
 
+      # The failed scan of a release has written its findings too.
       - name: Upload to code scanning
-        if: inputs.release || steps.sbom.outputs.found == 'true'
+        if: ${{ !cancelled() && (inputs.release || steps.sbom.outputs.found == 'true') }}
         uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}

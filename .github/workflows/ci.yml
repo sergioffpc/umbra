@@ -949,7 +949,8 @@ jobs:
 
   # The scans of vulnerabilities.yml: the submodules, and the image that
   # release-image builds, through the SBOM it keeps. In the release profile
-  # only. A finding is an alert in code scanning and fails no job.
+  # only. A finding fails its scan's job, and so gate: fix it, or ignore it
+  # with its reason in .github/vulnerabilities/.
   vulnerabilities:
     needs: [changes, release-image]
     if: needs.changes.outputs.profile == 'release'

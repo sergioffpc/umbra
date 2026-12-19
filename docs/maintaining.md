@@ -93,7 +93,7 @@ these (see [Versioning and releases](#versioning-and-releases)):
   under ASan and under UBSan. Each sanitizer has ten minutes in all.
 - `vulnerabilities` calls the vulnerabilities workflow. OSV-Scanner checks
   the submodules. Grype checks the image that `release-image` builds,
-  through its SBOM.
+  through its SBOM. A finding fails its scan's job.
 
 The pull request that carries a release branch back into `develop` takes
 the `pull-request` profile.
@@ -312,8 +312,9 @@ A push to `develop` or `main` runs every job over every file.
     it checks the SBOM of the image that the pull request builds.
   - The NVIDIA downloads are in no open database, and nothing scans them.
 
-  A run does not fail on a finding. Each finding is a code scanning alert in
-  the Security tab, which closes once a run no longer reports it. Fix a
+  A weekly run does not fail on a finding. A release pull request does:
+  its scan's job fails, and so `gate`. Each finding is a code scanning alert
+  in the Security tab, which closes once a run no longer reports it. Fix a
   finding by moving the dependency. Or, once you have verified that umbra
   is not affected, ignore it in the scanner's configuration in
   `.github/vulnerabilities/` (`osv-scanner.toml`, or `grype.yaml`, written
@@ -448,8 +449,9 @@ To cut a release:
       the installs, as step 5 does.
    9. The CI `fuzz` job fuzzes every target under ASan and under UBSan.
    10. The CI `vulnerabilities` job scans the submodules, and each image
-       through the SBOM that its `release-image` job keeps. A finding is a
-       code scanning alert, and fails no job.
+       through the SBOM that its `release-image` job keeps. A finding fails
+       the job: fix it or ignore it with its reason (see [Third-party
+       dependencies](#third-party-dependencies)).
 8. Once CI passes, merge the pull request with **Create a merge commit**.
    Then create the signed annotated tag `vX.Y.Z` on that merge commit of
    `main` (`git tag -s`), and push the tag.
