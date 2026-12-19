@@ -7,7 +7,7 @@
 # the layer come from layers/deps.cmake.
 #
 # The C++ API (Imf) reports errors by throwing Iex exceptions, so umbra code
-# that uses it belongs in src/base/bridge/; OpenEXRCore is a C API without them.
+# that uses it belongs in src/ext/; OpenEXRCore is a C API without them.
 
 set(OPENEXR_BUILD_LIBS ON CACHE BOOL "")
 set(OPENEXR_BUILD_TOOLS ON CACHE BOOL "")
