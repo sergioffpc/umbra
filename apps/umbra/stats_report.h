@@ -47,6 +47,7 @@
 #include <string>
 #include <utility>
 
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -61,12 +62,12 @@ inline constexpr int kStatsSchema = 3;
 
 // What a run is. It is the same in the file of each of the run's frames.
 struct RunIdentity {
-  // umbra's version, such as "0.1.0".
-  std::string umbra;
-  // The commit that umbra is built from, abbreviated. It ends with "-dirty"
-  // when the built tree has changes. It is empty when unknown, and then
-  // written as null.
-  std::string commit;
+  // The build of umbra that renders the run
+  // (include/umbra/base/core/build.h). The file holds its version whole, such
+  // as "0.1.0", and its commit abbreviated, as base::core::Abbreviated gives
+  // it. The commit ends with "-dirty" when the built tree has changes. It
+  // is written as null when unknown.
+  base::core::Build build;
   // The scene's path, as the command line gave it.
   std::string scene;
   // The path of the RenderSettings prim that the run renders with.

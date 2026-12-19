@@ -34,6 +34,7 @@
 #include "figure_marks.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::umbra {
@@ -358,7 +359,7 @@ TEST(IoLine, KeepsTheMarkOfAShareBlockedUntilItFallsBelow15Percent) {
 LiveDevice Device(std::string_view node, std::uint32_t number,
                   std::string_view device, milliseconds heard,
                   milliseconds waited) {
-  return {.node = std::string(node),
+  return {.node = base::quantity::HostName(std::string(node)),
           .node_number = number,
           .named = {.device = std::string(device),
                     .memory = device.starts_with("gpu") ? DeviceMemory::kVram
@@ -556,7 +557,7 @@ SampleWindow HostWindow(std::string_view host,
                         std::vector<LiveDevice> devices) {
   MachineSample sample = At(milliseconds(1000));
   sample.devices = std::move(devices);
-  sample.host = std::string(host);
+  sample.host = base::quantity::HostName(std::string(host));
   return SampleWindow(sample);
 }
 

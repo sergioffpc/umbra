@@ -49,6 +49,7 @@
 #include "command_line.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/image/channels.h"
@@ -82,8 +83,10 @@ bool HasPrefixInAnyCase(std::string_view text, std::string_view prefix) {
 // The host and port of a tev URL's authority, unparsed.
 struct HostPort {
   // The host, never empty. An IPv6 host is without its brackets.
+  // NOLINTNEXTLINE(umbra-unit-field): the URL's text, before it is a name.
   std::string_view host;
   // The text after the colon that ends the host, if there is one.
+  // NOLINTNEXTLINE(umbra-unit-field): the URL's text, before it is a port.
   std::optional<std::string_view> port;
 };
 
@@ -217,9 +220,11 @@ std::expected<int, Error> Connect(const TevAddress& address) {
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
   addrinfo* found = nullptr;
-  const std::string port = std::to_string(address.port);
+  // getaddrinfo takes the host and the port as two C strings.
+  const std::string host(address.host.Text());
+  const std::string port = std::format("{}", address.port);
   if (const int status =
-          getaddrinfo(address.host.c_str(), port.c_str(), &hints, &found);
+          getaddrinfo(host.c_str(), port.c_str(), &hints, &found);
       status != 0) {
     return std::unexpected(
         Error(ErrorCode::kUnavailable, gai_strerror(status)));
@@ -244,7 +249,7 @@ std::expected<int, Error> Connect(const TevAddress& address) {
 // back in the brackets that SplitHostPort took off, so the port stands
 // apart.
 std::string Endpoint(const TevAddress& address) {
-  if (address.host.contains(':')) {
+  if (address.host.Text().contains(':')) {
     return std::format("[{}]:{}", address.host, address.port);
   }
   return std::format("{}:{}", address.host, address.port);
@@ -281,7 +286,7 @@ std::expected<TevAddress, Error> ParseDisplay(std::string_view text) {
   if (!parts.has_value()) {
     return std::unexpected(parts.error());
   }
-  address.host = parts->host;
+  address.host = base::quantity::HostName(std::string(parts->host));
   if (parts->port.has_value()) {
     const auto port = cli::ParsePort(*parts->port, "--display");
     if (!port.has_value()) {
