@@ -2,10 +2,11 @@
 // Copyright The Umbra Authors
 //
 // Tests the messages of a render node's run as they cross a connection
-// (include/umbra/network/protocol/protocol.h). The tests check four
+// (include/umbra/network/protocol/protocol.h). The tests check five
 // properties:
 //
 // - each message reads back as it was sent;
+// - a message read from the wire is sent again as the same bytes;
 // - a partial film's planes arrive as one stream of floats in the film's
 //   order, however its chunks cut them;
 // - a payload of the wrong length is refused, not read as something else;
@@ -532,13 +533,14 @@ contract::metric::PhaseTime Nanoseconds(std::int64_t count) {
 }
 
 // Returns a render node's figures whose every duration has a value of its
-// own. Each is a second and a count of nanoseconds, from 1 on, in the order
-// the figures declare them. No double holds such a time exactly, so only a
-// field that crosses as its nanoseconds reads back with its count.
-RenderNodeFigures FiguresOfDurations() {
-  constexpr std::int64_t kSecond = 1'000'000'000;
-  std::int64_t count = 0;
-  const auto next = [&count] { return Nanoseconds(kSecond + ++count); };
+// own. The durations are `first` nanoseconds, then a `step` more each, in
+// the order the figures declare them.
+RenderNodeFigures FiguresOfDurations(std::int64_t first, std::int64_t step) {
+  std::int64_t count = first - step;
+  const auto next = [&count, step] {
+    count += step;
+    return Nanoseconds(count);
+  };
   RenderNodeFigures figures;
   contract::metric::LoadStatistics load;
   load.time = next();
@@ -617,11 +619,13 @@ std::vector<std::optional<contract::metric::PhaseTime>> DurationsOf(
 }
 
 // Every duration of a render node's figures reads back to the nanosecond.
-// Each of them is sent as a second and its own count of nanoseconds, and
-// reads back as that count.
+// Each of them is sent as a second and its own count of nanoseconds, from 1
+// on, and reads back as that count. No double holds such a time exactly, so
+// only a field that crosses as its nanoseconds reads back with its count.
 TEST(ProtocolTest, EveryDurationOfTheFiguresReadsBackToTheNanosecond) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  ASSERT_TRUE(Send(*pair.render_node, FiguresOfDurations()).has_value());
+  ASSERT_TRUE(Send(*pair.render_node, FiguresOfDurations(1'000'000'001, 1))
+                  .has_value());
   const auto figures =
       ReadFigures(Next(*pair.coordinator_node, MessageKind::kFigures));
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -637,6 +641,32 @@ TEST(ProtocolTest, EveryDurationOfTheFiguresReadsBackToTheNanosecond) {
                                  static_cast<std::int64_t>(index)))
         << index;
   }
+}
+
+// Figures read from the wire are sent again as the same bytes, whatever
+// count each duration has. A double of seconds holds a count of about 50
+// days only to the nearest few nanoseconds. Read, written and read again, a
+// count moves by none of them. Each duration here is 4 315 422 224 325 012
+// ns, then 217 ns more each. Rounded to the nanosecond nearest its double,
+// each such count would move by one at each round trip.
+TEST(ProtocolTest, FiguresReadFromTheWireAreSentAsTheSameBytes) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(
+      Send(*pair.render_node, FiguresOfDurations(4'315'422'224'325'012, 217))
+          .has_value());
+  const std::vector<std::byte> first =
+      Next(*pair.coordinator_node, MessageKind::kFigures);
+  const auto figures = ReadFigures(first);
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+
+  ASSERT_TRUE(Send(*pair.render_node, *figures).has_value());
+  const std::vector<std::byte> second =
+      Next(*pair.coordinator_node, MessageKind::kFigures);
+  EXPECT_EQ(second, first);
+  const auto again = ReadFigures(second);
+  ASSERT_TRUE(again.has_value()) << again.error().message();
+  ASSERT_TRUE(Send(*pair.render_node, *again).has_value());
+  EXPECT_EQ(Next(*pair.coordinator_node, MessageKind::kFigures), first);
 }
 
 // A duration crosses as a whole count of nanoseconds. A time finer than a

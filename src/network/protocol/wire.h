@@ -369,10 +369,9 @@ inline std::optional<base::quantity::Bytes> GetOptionalBytes(WireReader& wire) {
       [](std::uint64_t count) { return base::quantity::Bytes(count); });
 }
 
-// The nanoseconds of `time`, as a duration crosses. A time finer than a
-// nanosecond rounds to the nearest one. A time past what the count holds,
-// 292 years, is the largest count, or the smallest below zero. NaN is 0.
-[[nodiscard]] inline std::int64_t NanosecondsOf(
+// The nanoseconds nearest `time`. A time past what the count holds, 292
+// years, is the largest count, or the smallest below zero. NaN is 0.
+[[nodiscard]] inline std::int64_t NearestNanosecondsOf(
     std::chrono::duration<double> time) {
   constexpr double kNanosecondsPerSecond = 1e9;
   // 2⁶³, the first double past the largest count.
@@ -390,8 +389,39 @@ inline std::optional<base::quantity::Bytes> GetOptionalBytes(WireReader& wire) {
   return static_cast<std::int64_t>(nanoseconds);
 }
 
+// The nanoseconds of `time`, as a duration of fractional seconds crosses.
+// The count is one that reads back as `time` itself, when one lies within a
+// nanosecond of the nearest. So GetSeconds reads every count written here,
+// and a time read from the wire is written again as the same count.
+//
+// Why the nearest count is not enough. A double of seconds holds a time of
+// more than 2⁵¹ ns, about 26 days, only to the nearest few nanoseconds. The
+// nearest count to such a double may read back as the next double. Written
+// again, it becomes another count. Below 2⁵³ ns, the count a double was read
+// from lies within a nanosecond of the nearest. So the search finds it, or
+// another count that reads back the same. Above 2⁵³ ns, the nearest count
+// reads back.
+[[nodiscard]] inline std::int64_t NanosecondsOf(
+    std::chrono::duration<double> time) {
+  const std::int64_t nearest = NearestNanosecondsOf(time);
+  constexpr std::int64_t kLargest = std::numeric_limits<std::int64_t>::max();
+  constexpr std::int64_t kSmallest = std::numeric_limits<std::int64_t>::min();
+  constexpr std::array<std::int64_t, 3> kSteps = {0, -1, 1};
+  for (const std::int64_t step : kSteps) {
+    if ((step < 0 && nearest == kSmallest) ||
+        (step > 0 && nearest == kLargest)) {
+      continue;
+    }
+    const std::chrono::nanoseconds count(nearest + step);
+    if (std::chrono::duration<double>(count) == time) {
+      return count.count();
+    }
+  }
+  return nearest;
+}
+
 // Writes `time`, a duration of fractional seconds: its nanoseconds, in 64
-// bits. NanosecondsOf rounds it.
+// bits, as NanosecondsOf counts them.
 inline void PutDuration(WireWriter& out, std::chrono::duration<double> time) {
   out.Put(NanosecondsOf(time));
 }
@@ -406,10 +436,10 @@ inline std::chrono::nanoseconds GetDuration(WireReader& wire) {
   return std::chrono::nanoseconds(wire.Get<std::int64_t>());
 }
 
-// Reads a duration of fractional seconds: 64 bits, its nanoseconds. Every
-// count below 2⁵¹, 26 days, survives the double and writes back as itself.
-// A larger count may not. The read fails on a count that would not, so a
-// duration that reads crosses again as its own bytes.
+// Reads a duration of fractional seconds: 64 bits, its nanoseconds. Past
+// 2⁵¹ ns, 26 days, neighboring counts may read as the same double. The read
+// fails on every count but the one NanosecondsOf writes for that double. So
+// a duration that reads crosses again as its own bytes.
 inline std::chrono::duration<double> GetSeconds(WireReader& wire) {
   const auto count = wire.Get<std::int64_t>();
   const std::chrono::duration<double> time = std::chrono::nanoseconds(count);
