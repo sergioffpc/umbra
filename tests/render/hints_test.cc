@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "umbra/core/file_system.h"
 #include "umbra/core/io_wait.h"
 #include "umbra/core/system_figures.h"
 #include "umbra/render/frame_statistics.h"
@@ -84,7 +85,7 @@ HintContext HealthyContext() {
   HintContext context;
   context.system.major_faults = 12;
   context.system.cpus = 32;
-  context.product_file_systems = {""};
+  context.product_file_systems = {core::FileSystem{}};
   return context;
 }
 
@@ -159,13 +160,154 @@ TEST(HintsTest, ACpuLimitOfEveryCpuIsQuiet) {
   EXPECT_TRUE(HintsOf(HealthyFrame(), context).empty());
 }
 
+// cpu-pressure fires when umbra's threads waited for CPUs it left unused:
+// other processes took them. The case waits 6 s of the frame's 40 s, while
+// umbra used 640 s of CPU time, 16 of its 32 CPUs.
+TEST(HintsTest, CpuPressureWithCpusLeftUnusedFires) {
+  HintContext context = HealthyContext();
+  context.system.cpu_pressure = duration<double>(6.0);
+  context.system.cpu_usage = duration<double>(640.0);
+  const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "cpu-pressure");
+  EXPECT_EQ(hints.at(0).finding,
+            "umbra's threads waited for a CPU 6.00 s of the frame's 40.00 s "
+            "(15%), while umbra used 16.0 of the 32 CPUs it may run on: "
+            "other processes took the rest.");
+  EXPECT_EQ(hints.at(0).remedy,
+            "Find the processes that take the CPUs, or render with umbra "
+            "alone on the machine:\ntop -o %CPU");
+}
+
+// cpu-pressure stays quiet when umbra kept its CPUs busy. Its own threads
+// then outnumber the CPUs, and no other process is to blame. The case uses
+// 1,248 s of CPU time over 40 s, 31.2 of 32 CPUs.
+TEST(HintsTest, CpuPressureWithEveryCpuBusyIsQuiet) {
+  HintContext context = HealthyContext();
+  context.system.cpu_pressure = duration<double>(6.0);
+  context.system.cpu_usage = duration<double>(1248.0);
+  EXPECT_TRUE(HintsOf(HealthyFrame(), context).empty());
+}
+
+// cpu-pressure stays quiet when cpu-limit fires: the limit explains the
+// wait. Without the CPU time umbra used, it is quiet too.
+TEST(HintsTest, CpuPressureUnderACpuLimitOrWithoutUsageIsQuiet) {
+  HintContext limited = HealthyContext();
+  limited.system.cpu_limit = 4.0;
+  limited.system.throttled = duration<double>(12.0);
+  limited.system.cpu_pressure = duration<double>(12.0);
+  limited.system.cpu_usage = duration<double>(100.0);
+  const std::vector<Hint> hints = HintsOf(HealthyFrame(), limited);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "cpu-limit");
+  HintContext unknown = HealthyContext();
+  unknown.system.cpu_pressure = duration<double>(6.0);
+  EXPECT_TRUE(HintsOf(HealthyFrame(), unknown).empty());
+}
+
+// memory-stall fires when umbra waited for memory and read pages back,
+// below any memory limit: the machine's memory is short. The case waits
+// 8 s of 40 s, with 18,400 major faults and no limit.
+TEST(HintsTest, AMemoryStallWithMajorFaultsBelowTheLimitFires) {
+  HintContext context = HealthyContext();
+  context.system.memory_stalled = duration<double>(8.0);
+  context.system.major_faults = 18'400;
+  const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "memory-stall");
+  EXPECT_EQ(hints.at(0).finding,
+            "18,400 major page faults in the frame, and umbra waited for "
+            "memory 8.00 s of the frame's 40.00 s (20%), with no memory "
+            "limit reached: the machine's memory is short.");
+  EXPECT_EQ(hints.at(0).remedy,
+            "Find the processes that hold the memory, and whether the "
+            "machine swaps (columns si and so):\nps -eo rss,comm "
+            "--sort=-rss\nvmstat 1");
+}
+
+// memory-stall stays quiet when the memory limit was reached, since
+// memory-limit fires instead. It stays quiet with few major faults too.
+TEST(HintsTest, AMemoryStallAtTheLimitOrWithFewFaultsIsQuiet) {
+  HintContext limited = HealthyContext();
+  limited.system.memory_stalled = duration<double>(8.0);
+  limited.system.major_faults = 18'400;
+  limited.system.memory_limit = 16 * kGiB;
+  limited.system.memory_limit_reached = 37;
+  const std::vector<Hint> hints = HintsOf(HealthyFrame(), limited);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "memory-limit");
+  HintContext few = HealthyContext();
+  few.system.memory_stalled = duration<double>(8.0);
+  few.system.major_faults = 500;
+  EXPECT_TRUE(HintsOf(HealthyFrame(), few).empty());
+}
+
+// checkpoint-io fires as write-io does, for a checkpoint written. The case
+// blocks 3 s of a 4 s checkpoint, on NFS. Of the frame's checkpoints, one
+// fires.
+TEST(HintsTest, ACheckpointBlockedOnANetworkMountFires) {
+  CheckpointWriteStatistics checkpoint;
+  checkpoint.time = duration<double>(4.0);
+  checkpoint.bytes = 512 * kMiB;
+  checkpoint.io.blocked = duration<double>(3.0);
+  HintContext context = HealthyContext();
+  context.checkpoints = {checkpoint, checkpoint};
+  context.checkpoint_file_system = {.kind = core::FileSystemKind::kNetworkMount,
+                                    .type = "nfs"};
+  const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "checkpoint-io");
+  EXPECT_EQ(hints.at(0).finding,
+            "writing the checkpoint was blocked on IO 3.00 s of its 4.00 s "
+            "(75%); its file is on a network mount (nfs).");
+  EXPECT_EQ(hints.at(0).remedy,
+            "Write the run to a local disk, or measure the mount's write "
+            "throughput against the link's:\ndd if=/dev/zero "
+            "of=<directory>/umbra-test bs=1M count=1024 oflag=direct\n"
+            "ethtool <interface> | grep Speed");
+}
+
+// checkpoint-io fires on an other mount on the blocked share alone, as
+// write-io does. The case blocks 3 s of a 4 s checkpoint on virtiofs.
+TEST(HintsTest, ACheckpointBlockedOnAnOtherMountFires) {
+  CheckpointWriteStatistics checkpoint;
+  checkpoint.time = duration<double>(4.0);
+  checkpoint.io.blocked = duration<double>(3.0);
+  HintContext context = HealthyContext();
+  context.checkpoints = {checkpoint};
+  context.checkpoint_file_system = {.kind = core::FileSystemKind::kOtherMount,
+                                    .type = "virtiofs"};
+  const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "checkpoint-io");
+  EXPECT_EQ(hints.at(0).finding,
+            "writing the checkpoint was blocked on IO 3.00 s of its 4.00 s "
+            "(75%); its file is on a virtiofs mount.");
+  EXPECT_EQ(hints.at(0).remedy,
+            "Write the run to a local disk, or measure the mount's write "
+            "throughput:\ndd if=/dev/zero of=<directory>/umbra-test bs=1M "
+            "count=1024 oflag=direct");
+}
+
+// checkpoint-io stays quiet for a checkpoint on a local disk that umbra
+// wrote nothing to, as write-io does.
+TEST(HintsTest, ACheckpointBlockedWithoutItsOwnIoIsQuiet) {
+  CheckpointWriteStatistics checkpoint;
+  checkpoint.time = duration<double>(4.0);
+  checkpoint.io.blocked = duration<double>(3.0);
+  HintContext context = HealthyContext();
+  context.checkpoints = {checkpoint};
+  EXPECT_TRUE(HintsOf(HealthyFrame(), context).empty());
+}
+
 // load-io fires when the load blocked on IO and the scene is on a network
 // mount. The case blocks 2.1 s of a 3 s load, on NFS.
 TEST(HintsTest, ALoadBlockedOnANetworkMountFires) {
   HintContext context = HealthyContext();
   context.load = LoadOf(duration<double>(3.0));
   context.load->io.blocked = duration<double>(2.1);
-  context.scene_file_system = "nfs";
+  context.scene_file_system = {.kind = core::FileSystemKind::kNetworkMount,
+                               .type = "nfs"};
   const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.at(0).rule, "load-io");
@@ -176,6 +318,48 @@ TEST(HintsTest, ALoadBlockedOnANetworkMountFires) {
             "Render from a copy of the scene on a local disk, or measure the "
             "mount's read throughput against the link's:\ndd if=<file> "
             "of=/dev/null bs=1M\nethtool <interface> | grep Speed");
+}
+
+// load-io fires on the blocked share alone when the scene is on an other
+// mount, whose bytes no counter holds. The case blocks 2.1 s of a 3 s load
+// on virtiofs, with no byte read from a disk.
+TEST(HintsTest, ALoadBlockedOnAnOtherMountFires) {
+  HintContext context = HealthyContext();
+  context.load = LoadOf(duration<double>(3.0));
+  context.load->io.blocked = duration<double>(2.1);
+  context.scene_file_system = {.kind = core::FileSystemKind::kOtherMount,
+                               .type = "virtiofs"};
+  const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "load-io");
+  EXPECT_EQ(hints.at(0).finding,
+            "loading the stage was blocked on IO 2.10 s of its 3.00 s (70%); "
+            "its file is on a virtiofs mount.");
+  EXPECT_EQ(hints.at(0).remedy,
+            "Render from a copy of the scene on a local disk, or measure the "
+            "mount's read throughput:\ndd if=<file> of=/dev/null bs=1M");
+}
+
+// write-io fires on an other mount as on a network mount, with no byte
+// written to a disk. The case blocks 1.5 s of a 2 s write on a FUSE mount.
+TEST(HintsTest, AWriteBlockedOnAnOtherMountFires) {
+  FrameStatistics frame = HealthyFrame();
+  frame.products.at(0).write.time = duration<double>(2.0);
+  frame.products.at(0).write.io.blocked = duration<double>(1.5);
+  frame.products.at(0).write.io.written_bytes = 0;
+  HintContext context = HealthyContext();
+  context.product_file_systems = {
+      {.kind = core::FileSystemKind::kOtherMount, .type = "fuse.unknown"}};
+  const std::vector<Hint> hints = HintsOf(frame, context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "write-io");
+  EXPECT_EQ(hints.at(0).finding,
+            "writing beauty.exr was blocked on IO 1.50 s of its 2.00 s (75%); "
+            "its file is on a fuse.unknown mount.");
+  EXPECT_EQ(hints.at(0).remedy,
+            "Write the run to a local disk, or measure the mount's write "
+            "throughput:\ndd if=/dev/zero of=<directory>/umbra-test bs=1M "
+            "count=1024 oflag=direct");
 }
 
 // write-io fires when a write blocked on IO while umbra wrote to the
@@ -417,11 +601,60 @@ TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
 }
 
 // A hint's info line indents each line of the remedy under the finding.
+// device-throttled fires when a device ran slowed down a tenth of its
+// render or more. The hint names the device, its render node and the
+// reason. The case slows gpu0 down 14 s of its 40 s, 12 s of them for its
+// power cap.
+TEST(HintsTest, ADeviceSlowedDownByItsPowerCapFires) {
+  const std::optional<Hint> hint = DeviceThrottledHint({
+      .render_node = "render-02",
+      .device = "gpu0",
+      .rendering = duration<double>(40.0),
+      .thermal = duration<double>(2.0),
+      .power = duration<double>(12.0),
+  });
+  ASSERT_TRUE(hint.has_value());
+  EXPECT_EQ(hint->rule, "device-throttled");
+  EXPECT_EQ(hint->render_node, "render-02");
+  EXPECT_EQ(hint->device, "gpu0");
+  EXPECT_EQ(hint->finding,
+            "gpu0 of render-02 ran slowed down 14.00 s of its 40.00 s of "
+            "render (35%), most of it at its power cap.");
+  EXPECT_EQ(hint->remedy,
+            "Check the GPU's power limit, and raise it up to its "
+            "maximum:\nnvidia-smi -q -d POWER\nnvidia-smi -pl <watts>");
+}
+
+// A device slowed down by heat is told to check the machine's cooling.
+// A device seldom slowed down, or for a short render, is quiet.
+TEST(HintsTest, ADeviceSlowedDownByHeatFiresAndASeldomOneIsQuiet) {
+  const DeviceThrottle hot{
+      .render_node = "render-01",
+      .device = "cpu0",
+      .rendering = duration<double>(40.0),
+      .thermal = duration<double>(4.0),
+      .power = duration<double>(0.0),
+  };
+  const std::optional<Hint> hint = DeviceThrottledHint(hot);
+  ASSERT_TRUE(hint.has_value());
+  EXPECT_EQ(hint->remedy,
+            "Check the machine's cooling, and the device's "
+            "temperature:\nsensors\nnvidia-smi -q -d TEMPERATURE");
+  DeviceThrottle seldom = hot;
+  seldom.thermal = duration<double>(3.0);
+  EXPECT_FALSE(DeviceThrottledHint(seldom).has_value());
+  DeviceThrottle short_render = hot;
+  short_render.rendering = duration<double>(0.5);
+  short_render.thermal = duration<double>(0.5);
+  EXPECT_FALSE(DeviceThrottledHint(short_render).has_value());
+}
+
 // The case has a remedy of two lines.
 TEST(HintsTest, ALineIndentsItsRemedyUnderItsFinding) {
   const Hint hint{
       .rule = "cpu-limit",
       .render_node = {},
+      .device = {},
       .figures = {},
       .finding = "the limit held umbra back.",
       .remedy = "Give it more:\npodman run --cpus=32 ...",
@@ -431,10 +664,11 @@ TEST(HintsTest, ALineIndentsItsRemedyUnderItsFinding) {
             "      podman run --cpus=32 ...");
 }
 
-// Two hints are the same finding when their rule and render node match,
-// whatever their figures. The run writes a finding once, though each frame
-// measures it anew. The case changes the figures, then the render node.
-TEST(HintsTest, AFindingIsTheSameForTheSameRuleAndRenderNode) {
+// Two hints are the same finding when their rule, render node and device
+// match, whatever their figures. The run writes a finding once, though each
+// frame measures it anew. The case changes the figures, then the render node,
+// then the device.
+TEST(HintsTest, AFindingIsTheSameForTheSameRuleRenderNodeAndDevice) {
   Hint first;
   first.rule = "network-buffer";
   first.render_node = "render02";
@@ -442,8 +676,11 @@ TEST(HintsTest, AFindingIsTheSameForTheSameRuleAndRenderNode) {
   again.figures = {{.name = "film_wait_seconds", .value = 3.0}};
   Hint other = first;
   other.render_node = "render03";
+  Hint device = first;
+  device.device = "gpu1";
   EXPECT_TRUE(IsSameFinding(first, again));
   EXPECT_FALSE(IsSameFinding(first, other));
+  EXPECT_FALSE(IsSameFinding(first, device));
 }
 
 }  // namespace

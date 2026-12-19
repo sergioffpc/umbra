@@ -92,21 +92,25 @@ the name the stage's render settings give it (see
 devices it renders on and the progress of each phase. On a terminal, a line
 under the phase's line shows the CPU and the memory: how busy umbra keeps
 the CPUs it may use, how long a quota held it back or it waited for a CPU,
-and the share of its memory limit it holds. A line below it shows the
-machine's IO: the rates read and written, ↓ in and ↑ out, of its `disk` and
-its `network`, and the share of the last second spent waiting on each,
-`N% blocked`:
+and the share of its memory limit it holds. On a machine with GPU devices,
+a line below it shows the GPUs: how busy they are, how long their power or
+thermal limit slowed them, the share other processes took, and the VRAM in
+use. A line below shows the machine's IO: the rates read and written, ↓ in
+and ↑ out, of its `disk` and its `network`, and the share of the last
+second spent waiting on each, `N% blocked`:
 
 ```text
 Rendering renders/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
   cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
+  gpu 88% busy, 9% throttled, 15% others · vram 80%
   disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, 60% blocked
 ```
 
 The figures are the machine's and its cgroup's, not umbra's alone. So a
 disk that another process keeps busy shows too. [The machine's IO under a
 phase](diagnostics.md#the-machines-io-under-a-phase) says what each figure
-means.
+means. [The GPUs under a phase](diagnostics.md#the-gpus-under-a-phase) says
+the same of the GPU line.
 
 Under a render phase, a line for each device of the run follows: the share
 of the last second it waited for passes, its memory in use, and why its

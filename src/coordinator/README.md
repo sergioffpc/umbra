@@ -90,7 +90,9 @@ fold of films, the choice of T and the cluster map. A run through
 - `frame_report.h`: `FrameReport`, a frame of a distributed render once it
   is over.
   - It holds what the coordinator measured of each render node, the figures
-    each sent, and the writes of the frame's products.
+    each sent, and the writes of the frame's products and checkpoints.
+    What it measured includes the time each device ran slowed down, from
+    the render node's heartbeats.
   - It gives the frame's summary line, and its hints, each naming the render
     node it is about.
   - It gives the warning of the samples the devices dropped as not finite,

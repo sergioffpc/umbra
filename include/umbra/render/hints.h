@@ -20,23 +20,34 @@
 // agree on the cause. Devices that wait for their films are no hint alone.
 // Devices that wait for their films on a connection whose buffer the
 // kernel caps are a hint. Each threshold of a rule is a constant of
-// umbra's, chosen to stay quiet on a healthy machine. Five rules ignore a
-// phase shorter than a second: cpu-limit, load-io, write-io,
-// network-buffer and too-few-passes. Such a phase is too short to be worth
-// a change of the system.
+// umbra's, chosen to stay quiet on a healthy machine. Most rules ignore a
+// phase shorter than a second: cpu-limit, cpu-pressure, memory-stall,
+// load-io, write-io, checkpoint-io, device-throttled, network-buffer and
+// too-few-passes. Such a phase is too short to be worth a change of the
+// system.
 //
 // The rules, by the name the report gives them:
 //
 //   memory-limit     1,000 major page faults or more in the frame, while
 //                    the cgroup reached its memory limit
+//   memory-stall     memory.pressure's `some` was 10% of the frame or
+//                    more, with 1,000 major page faults or more, while the
+//                    cgroup did not reach its memory limit
 //   cpu-limit        the cgroup's CPU limit, below the CPUs umbra may run
 //                    on, throttled it 10% of the frame or more
+//   cpu-pressure     cpu.pressure's `some` was 10% of the frame or more,
+//                    while umbra's cgroup used under 90% of the CPUs it may
+//                    run on, and cpu-limit does not fire
 //   load-io          loading the stage blocked on IO half its time or more,
 //                    while umbra read from the disk or the scene's file is
-//                    on a network mount
+//                    on a network mount or an other mount
 //   write-io         writing a product blocked on IO half its time or more,
 //                    while umbra wrote to the disk or the product's file is
-//                    on a network mount
+//                    on a network mount or an other mount
+//   checkpoint-io    writing a checkpoint blocked on IO half its time or
+//                    more, under the same conditions as write-io
+//   device-throttled a device's clocks were slowed down, by heat or by its
+//                    power cap, 10% of its render time or more
 //   network-buffer   a render node's devices waited for a film of theirs
 //                    still being sent 10% of their render time or more,
 //                    while a kernel caps the connection's buffer below the
@@ -53,11 +64,20 @@
 //
 // On a distributed render the coordinator evaluates every rule
 // (include/umbra/coordinator/coordinator.h):
-// - memory-limit, cpu-limit, load-io and write-io once for the coordinator,
-//   and once per render node, on that render node's own figures and system;
+// - memory-limit, memory-stall, cpu-limit, cpu-pressure, load-io and
+//   write-io once for the coordinator, and once per render node, on that
+//   render node's own figures and system;
+// - checkpoint-io once for the coordinator, which writes the checkpoints;
+// - device-throttled once per device of a render node, on the slowdowns
+//   its heartbeats said;
 // - network-buffer, retransmissions and film-interval once per render
 //   node's connection;
 // - too-few-passes once per frame.
+//
+// cpu-pressure tells another process's load from umbra's own. umbra may
+// keep every CPU it may run on busy. Then its own threads outnumber the
+// CPUs, and no other process causes the pressure. The margin of 10% keeps
+// the rule quiet for a frame whose CPUs are all but busy.
 //
 // film-interval reads only two figures of the run: the budget's T and the
 // bound that held it. What it finds is umbra's own choice
@@ -78,8 +98,10 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "umbra/core/file_system.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/system_figures.h"
 #include "umbra/render/frame_statistics.h"
@@ -105,6 +127,9 @@ struct Hint {
   // The render node the hint is about, by its host's name. Empty when the
   // hint is about this machine, or about the whole frame.
   std::string render_node;
+  // The device the hint is about, by its name on its render node ("gpu0").
+  // Empty when the hint is about no one device.
+  std::string device;
   // The figures the rule read, of the run and of the system.
   std::vector<HintFigure> figures;
   // What was measured and what explains it, in a sentence or two.
@@ -124,19 +149,24 @@ struct HintContext {
   // comes before that frame's span. A later frame has none, so the load-io
   // hint fires once.
   std::optional<LoadStatistics> load;
-  // The network file system that the scene's file is on
-  // (core::NetworkFileSystemOf). Empty on a local file system.
-  std::string scene_file_system;
-  // The network file system of each product's file, in the order of the
-  // frame's products. Empty for a file on a local file system.
-  std::vector<std::string> product_file_systems;
+  // The file system that the scene's file is on (core::FileSystemOf).
+  core::FileSystem scene_file_system;
+  // The file system of each product's file, in the order of the frame's
+  // products.
+  std::vector<core::FileSystem> product_file_systems;
+  // The checkpoints written over the frame, in the order they were written.
+  // Only the coordinator writes them.
+  std::vector<CheckpointWriteStatistics> checkpoints;
+  // The file system of the checkpoint's file (core::FileSystemOf).
+  core::FileSystem checkpoint_file_system;
 };
 
 // Returns the hints that `frame`'s figures fire, read with `context`. The
-// order is memory-limit, cpu-limit, load-io, then write-io for each
-// product. A healthy machine fires none. Each hint is about this machine. A
-// caller that evaluates the rules on a render node's figures names the
-// render node in each hint.
+// order is memory-limit, memory-stall, cpu-limit, cpu-pressure, load-io,
+// write-io for each product, then checkpoint-io for the first checkpoint
+// that fires it. A healthy machine fires none. Each hint is about this machine.
+// A caller that evaluates the rules on a render node's figures names the render
+// node in each hint.
 [[nodiscard]] std::vector<Hint> HintsOf(const FrameStatistics& frame,
                                         const HintContext& context);
 
@@ -174,6 +204,34 @@ struct NodeLink {
 // Returns the hints that `link` fires: network-buffer, then
 // retransmissions. A healthy link fires none.
 [[nodiscard]] std::vector<Hint> LinkHintsOf(const NodeLink& link);
+
+// A device's slowdowns over a frame, as the device-throttled rule reads
+// them.
+struct DeviceThrottle {
+  // The device's render node, by its host's name.
+  std::string render_node;
+  // The device, by its name on its render node.
+  std::string device;
+  // The time the device spent rendering the frame, summed over the
+  // products.
+  PhaseTime rendering{};
+  // The time its clocks were slowed down by heat.
+  PhaseTime thermal{};
+  // The time its clocks were slowed down by its power cap or a power brake.
+  PhaseTime power{};
+};
+
+// Returns the reason that slowed a device down longest, from its time
+// slowed down by heat, `thermal`, and by its power cap, `power`. It is
+// "power" or "thermal", or empty when the device was not slowed down.
+[[nodiscard]] std::string_view ThrottleReasonOf(PhaseTime thermal,
+                                                PhaseTime power);
+
+// Returns the device-throttled hint of `throttle`. None when the device was
+// slowed down less than a tenth of its render, or rendered for less than a
+// second. The hint names the reason that slowed the device down longest.
+[[nodiscard]] std::optional<Hint> DeviceThrottledHint(
+    const DeviceThrottle& throttle);
 
 // A frame's passes against the devices that rendered it, as the
 // too-few-passes rule reads them.
@@ -225,8 +283,8 @@ struct FilmBudget {
 [[nodiscard]] std::optional<Hint> FilmIntervalHint(const FilmBudget& budget);
 
 // Whether `hint` and `other` are the same finding: the same rule, about
-// the same render node. Their figures may differ. The run writes each
-// finding once.
+// the same render node and device. Their figures may differ. The run writes
+// each finding once.
 [[nodiscard]] bool IsSameFinding(const Hint& hint, const Hint& other);
 
 // Returns the info line of `hint`: "hint: " and its finding, then each

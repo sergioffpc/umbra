@@ -306,6 +306,15 @@ void AddDevice(Lines& lines, const Value& device, double node_seconds) {
   }
 }
 
+// The file system of a render node's scene: its type, then its kind
+// ("virtiofs, other mount"). It is empty on a local disk.
+std::string SceneFileSystemText(const Value& node) {
+  const std::string_view type = Text(node, "scene_file_system");
+  const std::string_view kind = Text(node, "scene_file_system_kind");
+  return type.empty() || kind.empty() ? std::string(type)
+                                      : std::format("{}, {} mount", type, kind);
+}
+
 // Adds what a render node measured of its own work on the frame.
 void AddRenderNodeWork(Lines& lines, const Value& node) {
   lines.Add(1, "film wait", DurationPart(Number(node, "film_wait_seconds")));
@@ -321,7 +330,7 @@ void AddRenderNodeWork(Lines& lines, const Value& node) {
   if (const Value* const system = Child(node, "system")) {
     lines.Add(1, "system", SystemLine(*system));
   }
-  lines.Add(1, "scene file system", Text(node, "scene_file_system"));
+  lines.Add(1, "scene file system", SceneFileSystemText(node));
   const double seconds = Number(node, "seconds").value_or(0.0);
   for (const Value& device : Elements(node, "devices")) {
     AddDevice(lines, device, seconds);
@@ -344,6 +353,7 @@ std::string HintText(const Value& hint) {
   return render::HintLine({
       .rule = std::string(Text(hint, "rule")),
       .render_node = std::string(Text(hint, "render_node")),
+      .device = std::string(Text(hint, "device")),
       .figures = {},
       .finding = std::string(Text(hint, "finding")),
       .remedy = std::string(Text(hint, "remedy")),

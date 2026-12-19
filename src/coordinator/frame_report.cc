@@ -7,15 +7,18 @@
 //
 // 1. The hints:
 //    a. The coordinator's own frame statistics: its peak RSS, the frame's
-//       time and each product's write. They are read with its system.
+//       time and each product's write. They are read with its system and
+//       the checkpoints it wrote.
 //    b. Each render node's figures, made into frame statistics of its own:
 //       its sync, commit and peak RSS over its span. They are read with its
 //       system and its load, and each hint names the render node.
-//    c. Each connection's link: the devices' render time and film wait,
+//    c. Each device's slowdowns, from the render node's heartbeats, against
+//       the device's render time from its figures.
+//    d. Each connection's link: the devices' render time and film wait,
 //       against the smaller of the two kernels' buffer ceilings.
-//    d. Each render node's films against the coordinator's budget for them,
+//    e. Each render node's films against the coordinator's budget for them,
 //       when its T is held at the longest.
-//    e. The frame's passes against the devices the frame fit.
+//    f. The frame's passes against the devices the frame fit.
 // 2. The line of the report: the objects of the frame statistics, as
 //    include/umbra/render/report_json.h writes them. Each object has one
 //    owner.
@@ -35,8 +38,10 @@
 
 #include "umbra/cluster/tcp_transport.h"
 #include "umbra/coordinator/film_interval.h"
+#include "umbra/core/file_system.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/plural.h"
+#include "umbra/core/safety.h"
 #include "umbra/core/system_figures.h"
 #include "umbra/device/device.h"
 #include "umbra/ext/json/json.h"
@@ -83,13 +88,20 @@ render::FrameStatistics NodeStatisticsOf(
   return frame;
 }
 
+// The time `device` spent rendering the frame, summed over its products.
+render::PhaseTime RenderingOf(const remote::DeviceFigures& device) {
+  render::PhaseTime rendering{};
+  for (const remote::DeviceProductFigures& product : device.products) {
+    rendering += product.time;
+  }
+  return rendering;
+}
+
 // The render node's devices' time rendering the frame, summed.
 render::PhaseTime RenderingOf(const remote::RenderNodeFigures& figures) {
   render::PhaseTime rendering{};
   for (const remote::DeviceFigures& device : figures.devices) {
-    for (const remote::DeviceProductFigures& product : device.products) {
-      rendering += product.time;
-    }
+    rendering += RenderingOf(device);
   }
   return rendering;
 }
@@ -123,8 +135,40 @@ render::NodeLink LinkOf(const RenderNodeFrame& node,
   };
 }
 
-// The hints about the machine of `node` and its connection. Each hint names
-// the render node.
+// The slowdowns that `node`'s heartbeats said of the device named `name`.
+// Null when they never said whether it was slowed down.
+const DeviceSlowdowns* UMBRA_NULLABLE SlowdownsOf(const RenderNodeFrame& node,
+                                                  const std::string& name) {
+  const auto found = std::ranges::find(node.measures.slowdowns, name,
+                                       &DeviceSlowdowns::device);
+  return found == node.measures.slowdowns.end() ? nullptr : &*found;
+}
+
+// The device-throttled hints of the devices of `node`, which sent
+// `figures`, in the order of the devices.
+std::vector<render::Hint> ThrottledHintsOf(
+    const RenderNodeFrame& node, const remote::RenderNodeFigures& figures) {
+  std::vector<render::Hint> hints;
+  for (const remote::DeviceFigures& device : figures.devices) {
+    const DeviceSlowdowns* const slowdowns = SlowdownsOf(node, device.name);
+    if (slowdowns == nullptr) {
+      continue;
+    }
+    if (auto hint = render::DeviceThrottledHint({
+            .render_node = node.host,
+            .device = device.name,
+            .rendering = RenderingOf(device),
+            .thermal = slowdowns->thermal,
+            .power = slowdowns->power,
+        })) {
+      hints.push_back(*std::move(hint));
+    }
+  }
+  return hints;
+}
+
+// The hints about the machine of `node`, its devices and its connection.
+// Each hint names the render node.
 std::vector<render::Hint> NodeHintsOf(const RenderNodeFrame& node) {
   std::vector<render::Hint> hints;
   if (!node.figures.has_value()) {
@@ -136,12 +180,15 @@ std::vector<render::Hint> NodeHintsOf(const RenderNodeFrame& node) {
       .load = figures.load,
       .scene_file_system = figures.scene_file_system,
       .product_file_systems = {},
+      .checkpoints = {},
+      .checkpoint_file_system = {},
   };
   for (render::Hint& hint :
        render::HintsOf(NodeStatisticsOf(figures), context)) {
     hint.render_node = node.host;
     hints.push_back(std::move(hint));
   }
+  std::ranges::move(ThrottledHintsOf(node, figures), std::back_inserter(hints));
   for (render::Hint& hint : render::LinkHintsOf(LinkOf(node, figures))) {
     hints.push_back(std::move(hint));
   }
@@ -239,11 +286,33 @@ std::uint64_t DroppedBy(const remote::DeviceFigures& device) {
   return dropped;
 }
 
+// The time `slowdowns`' device was slowed down, in seconds. Null when its
+// heartbeats could not say, without `slowdowns`.
+Value ThrottledSecondsOf(const DeviceSlowdowns* UMBRA_NULLABLE slowdowns) {
+  return slowdowns == nullptr
+             ? Value()
+             : SecondsOf(slowdowns->thermal + slowdowns->power);
+}
+
+// The name of the reason that slowed `slowdowns`' device down longest:
+// "thermal" or "power". Null when no heartbeat said it was slowed down, or
+// without `slowdowns`.
+Value ThrottleReasonOf(const DeviceSlowdowns* UMBRA_NULLABLE slowdowns) {
+  if (slowdowns == nullptr) {
+    return {};
+  }
+  return render::TextOrNull(std::string(
+      render::ThrottleReasonOf(slowdowns->thermal, slowdowns->power)));
+}
+
 // A device's part of the frame on a render node. It holds the device's name
 // and kind, its fit and its commit. It also holds its passes and render of
-// each product, and its time waiting for work.
+// each product, its time waiting for work, and its time slowed down with
+// the reason, from `node`'s heartbeats.
 Value DeviceOf(const remote::DeviceFigures& device,
-               const std::vector<remote::NodeDevice>& joined) {
+               const RenderNodeFrame& node) {
+  const std::vector<remote::NodeDevice>& joined = node.devices;
+  const DeviceSlowdowns* const slowdowns = SlowdownsOf(node, device.name);
   const auto found =
       std::ranges::find(joined, device.name, &remote::NodeDevice::name);
   std::uint64_t passes = 0;
@@ -274,10 +343,13 @@ Value DeviceOf(const remote::DeviceFigures& device,
       {.name = "dropped_samples", .value = DroppedBy(device)},
       {.name = "products", .value = std::move(products)},
       {.name = "waiting_seconds", .value = SecondsOf(device.waiting)},
+      {.name = "throttled_seconds", .value = ThrottledSecondsOf(slowdowns)},
+      {.name = "throttle_reason", .value = ThrottleReasonOf(slowdowns)},
   };
 }
 
-// The state of a render node's machine over the frame.
+// The state of a machine over the frame: the coordinator's or a render
+// node's.
 Value SystemOf(const core::SystemFigures& system) {
   return Object{
       {.name = "major_faults", .value = system.major_faults},
@@ -300,6 +372,18 @@ Value SystemOf(const core::SystemFigures& system) {
       },
       {.name = "throttled_seconds", .value = system.throttled.count()},
       {.name = "cpus", .value = system.cpus},
+      {
+          .name = "cpu_pressure_seconds",
+          .value = system.cpu_pressure.has_value()
+                       ? Value(system.cpu_pressure->count())
+                       : Value(),
+      },
+      {
+          .name = "cpu_usage_seconds",
+          .value = system.cpu_usage.has_value()
+                       ? Value(system.cpu_usage->count())
+                       : Value(),
+      },
   };
 }
 
@@ -462,6 +546,28 @@ std::string LostOf(const std::vector<RenderNodeFrame>& nodes) {
   return names.empty() ? names : "\n  lost: " + names;
 }
 
+// Returns the type of `file_system` when it is a mount, or null on a local
+// disk.
+Value MountTypeOf(const core::FileSystem& file_system) {
+  return file_system.kind == core::FileSystemKind::kLocalDisk
+             ? Value()
+             : render::TextOrNull(file_system.type);
+}
+
+// Returns the name of a mount's kind in the report, "network" or "other",
+// or null on a local disk.
+Value MountKindOf(core::FileSystemKind kind) {
+  switch (kind) {
+    case core::FileSystemKind::kNetworkMount:
+      return "network";
+    case core::FileSystemKind::kOtherMount:
+      return "other";
+    case core::FileSystemKind::kLocalDisk:
+      break;
+  }
+  return {};
+}
+
 // The members of the entry of `node` after the coordinator's measures. They
 // are the render node's own `figures`, with the load first when the figures
 // hold it.
@@ -470,7 +576,7 @@ Object FiguresOf(const remote::RenderNodeFigures& figures,
   Array devices;
   devices.reserve(figures.devices.size());
   for (const remote::DeviceFigures& device : figures.devices) {
-    devices.push_back(DeviceOf(device, node.devices));
+    devices.push_back(DeviceOf(device, node));
   }
   Object members;
   if (figures.load.has_value()) {
@@ -486,7 +592,11 @@ Object FiguresOf(const remote::RenderNodeFigures& figures,
            {.name = "system", .value = SystemOf(figures.system)},
            {
                .name = "scene_file_system",
-               .value = render::TextOrNull(figures.scene_file_system),
+               .value = MountTypeOf(figures.scene_file_system),
+           },
+           {
+               .name = "scene_file_system_kind",
+               .value = MountKindOf(figures.scene_file_system.kind),
            },
        }) {
     members.push_back(std::move(member));
@@ -501,14 +611,16 @@ std::string RenderNodeFrame::Name() const {
 }
 
 std::vector<render::Hint> ReportHints(const FrameReport& report) {
-  std::vector<render::Hint> hints =
-      render::HintsOf(CoordinatorStatisticsOf(report),
-                      {
-                          .system = report.system,
-                          .load = std::nullopt,
-                          .scene_file_system = {},
-                          .product_file_systems = report.product_file_systems,
-                      });
+  std::vector<render::Hint> hints = render::HintsOf(
+      CoordinatorStatisticsOf(report),
+      {
+          .system = report.system,
+          .load = std::nullopt,
+          .scene_file_system = {},
+          .product_file_systems = report.product_file_systems,
+          .checkpoints = report.checkpoints,
+          .checkpoint_file_system = report.checkpoint_file_system,
+      });
   for (const RenderNodeFrame& node : report.render_nodes) {
     std::ranges::move(NodeHintsOf(node), std::back_inserter(hints));
     if (auto held = FilmIntervalHintOf(node, report.run_frames)) {
@@ -598,9 +710,14 @@ Object FrameLineOf(const FrameReport& report) {
       {.name = "end_seconds", .value = SecondsOf(report.end)},
       {.name = "render_seconds", .value = SecondsOf(report.render)},
       {.name = "peak_rss_bytes", .value = report.peak_rss_bytes},
+      {.name = "system", .value = SystemOf(report.system)},
       {
           .name = "products",
           .value = render::ArrayOf(report.products, ProductOf),
+      },
+      {
+          .name = "checkpoints",
+          .value = render::ArrayOf(report.checkpoints, render::CheckpointOf),
       },
       {
           .name = "render_nodes",

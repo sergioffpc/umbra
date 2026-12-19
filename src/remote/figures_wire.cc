@@ -11,6 +11,7 @@
 //   0 for an optional with no value.
 // - A time is its seconds, as a double.
 // - A count of passes takes 64 bits.
+// - A file system is its kind, a byte, then its type.
 
 #include "figures_wire.h"
 
@@ -21,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "umbra/core/file_system.h"
 #include "umbra/core/io_wait.h"
 #include "umbra/core/system_figures.h"
 #include "umbra/device/commit_figures.h"
@@ -198,6 +200,8 @@ void PutSystem(WireWriter& out, const core::SystemFigures& system) {
   PutOptional(out, system.cpu_limit);
   PutTime(out, system.throttled);
   out.Put(system.cpus);
+  PutOptionalTime(out, system.cpu_pressure);
+  PutOptionalTime(out, system.cpu_usage);
 }
 
 core::SystemFigures GetSystem(WireReader& wire) {
@@ -209,6 +213,8 @@ core::SystemFigures GetSystem(WireReader& wire) {
   system.cpu_limit = GetOptional<double>(wire);
   system.throttled = GetTime(wire);
   system.cpus = wire.Get<std::uint64_t>();
+  system.cpu_pressure = GetOptionalTime(wire);
+  system.cpu_usage = GetOptionalTime(wire);
   return system;
 }
 
@@ -268,7 +274,8 @@ void PutFigures(WireWriter& out, const RenderNodeFigures& figures) {
   PutTime(out, figures.time);
   out.Put(figures.peak_rss_bytes);
   PutSystem(out, figures.system);
-  out.PutString(figures.scene_file_system);
+  out.Put(figures.scene_file_system.kind);
+  out.PutString(figures.scene_file_system.type);
 }
 
 RenderNodeFigures GetFigures(WireReader& wire) {
@@ -291,7 +298,9 @@ RenderNodeFigures GetFigures(WireReader& wire) {
   figures.time = GetTime(wire);
   figures.peak_rss_bytes = wire.Get<std::uint64_t>();
   figures.system = GetSystem(wire);
-  figures.scene_file_system = wire.GetString();
+  figures.scene_file_system.kind =
+      wire.GetEnum(core::FileSystemKind::kOtherMount);
+  figures.scene_file_system.type = wire.GetString();
   return figures;
 }
 

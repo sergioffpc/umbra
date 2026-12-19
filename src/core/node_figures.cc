@@ -130,6 +130,9 @@ LiveFigures NodeMeter::Read() const {
       .memory_used = memory.used,
       .memory_total = memory.total,
       .slowdown = SlowdownSince(last_count_, count),
+      .busy = std::nullopt,
+      .throttled = std::nullopt,
+      .others = std::nullopt,
   };
   last_count_ = count;
   return figures;

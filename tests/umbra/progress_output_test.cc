@@ -410,7 +410,8 @@ core::MachineSample BusyDisk() {
                              .cluster_link = {},
                              .cpu = {},
                              .memory = {},
-                             .devices = {}};
+                             .devices = {},
+                             .host = {}};
   sample.disk = {
       .in = core::Bytes(read.fetch_add(10'000'000) + 10'000'000),
       .out = core::Bytes(0),
@@ -468,11 +469,58 @@ core::MachineSample WaitingDevice() {
                                 waited.fetch_add(100'000'000) + 100'000'000),
                             .memory_used = std::nullopt,
                             .memory_total = std::nullopt,
-                            .slowdown = std::nullopt}},
+                            .slowdown = std::nullopt,
+                            .busy = std::nullopt,
+                            .throttled = std::nullopt,
+                            .others = std::nullopt}},
       .heard = sample.time,
       .before = std::nullopt,
   }};
   return sample;
+}
+
+// A machine of host render-01 whose one GPU device is half busy, with a
+// quarter of its VRAM in use.
+core::MachineSample HalfBusyGpu() {
+  core::MachineSample sample = BusyDisk();
+  sample.host = "render-01";
+  sample.devices = {{
+      .node = "render-01",
+      .node_number = 0,
+      .named = {.device = "gpu0",
+                .memory = core::DeviceMemory::kVram,
+                .figures = {.waited = std::nullopt,
+                            .memory_used = core::Bytes(25),
+                            .memory_total = core::Bytes(100),
+                            .slowdown = std::nullopt,
+                            .busy = 0.5,
+                            .throttled = std::nullopt,
+                            .others = std::nullopt}},
+      .heard = sample.time,
+      .before = std::nullopt,
+  }};
+  return sample;
+}
+
+// Any phase draws the GPU line, between the CPU and memory line and the IO
+// line.
+TEST(ProgressOnATerminalTest, TheGpuLineFollowsTheCpuAndMemoryLine) {
+  StderrTerminal terminal(120);
+  if (!terminal.IsOpen()) {
+    GTEST_SKIP() << "no pseudo-terminal";
+  }
+  ConfigureProgress(ProgressDisplay::kShown, &HalfBusyGpu);
+  {
+    ProgressPhase phase("Loading stage", "layers", 4);
+    phase.Add(1);
+    EXPECT_TRUE(terminal.HasDrawnWithin(
+        "\r\n  ram 50%\x1b[K\r\n  gpu 50% busy · vram 25%\x1b[K\r\n  disk ↓",
+        kLineDeadline))
+        << terminal.drawn();
+    phase.Add(3);
+    static_cast<void>(phase.Finish());
+  }
+  ConfigureProgress(ProgressDisplay::kHidden);
 }
 
 // Only a render phase draws the render devices' lines, after the machine's.

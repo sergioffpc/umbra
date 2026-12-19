@@ -9,23 +9,20 @@
 //    - getrusage's major faults;
 //    - the `some` total of memory.pressure;
 //    - the `max` count of memory.events;
-//    - the `throttled_usec` of cpu.stat.
-//    A file the meter cannot read counts 0, or none for the PSI.
+//    - the `throttled_usec` and `usage_usec` of cpu.stat;
+//    - the `some` total of cpu.pressure.
+//    A file the meter cannot read counts 0, or none for the PSI and the
+//    usage.
 // 2. Read() takes a second sample and subtracts. Then it reads the limits
 //    as they are:
 //    - memory.max, a number of bytes or "max";
 //    - cpu.max, "<quota> <period>" or "max <period>";
 //    - the affinity's count of CPUs.
-// 3. A file system is a network one when statfs's f_type is the magic
-//    number of one of them. The numbers come from linux/magic.h and the
-//    kernel's fs/smb.
 
 #include "umbra/core/system_figures.h"
 
 #include <sys/resource.h>
-#include <sys/statfs.h>
 
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -57,6 +54,16 @@ std::uint64_t MajorFaults() {
   return faults < 0 ? 0 : static_cast<std::uint64_t>(faults);
 }
 
+// Returns the growth from `start` to `end` as a duration, from counts of
+// µs. None when either is.
+std::optional<std::chrono::duration<double>> GrowthOf(
+    std::optional<std::uint64_t> start, std::optional<std::uint64_t> end) {
+  if (!start.has_value() || !end.has_value()) {
+    return std::nullopt;
+  }
+  return std::chrono::microseconds(Growth(*start, *end));
+}
+
 // Returns the path of file `name` of the cgroup at `directory`. It returns
 // empty when the directory is unknown.
 std::string FileOf(const std::string& directory, std::string_view name) {
@@ -78,27 +85,6 @@ std::optional<double> CpuLimit(const std::string& directory) {
   return internal::FileText(FileOf(directory, "cpu.max")).and_then(ParseCpuMax);
 }
 
-// A network file system: its statfs magic number, and its name.
-struct NetworkFileSystem {
-  // statfs's f_type for the file system.
-  std::uint64_t magic = 0;
-  // The file system's name, as a hint gives it.
-  std::string_view name;
-};
-
-// The network file systems umbra recognizes.
-constexpr std::array<NetworkFileSystem, 7> kNetworkFileSystems{
-    {
-        {.magic = 0x6969, .name = "nfs"},
-        {.magic = 0xFF534D42, .name = "smb"},
-        {.magic = 0xFE534D42, .name = "smb"},
-        {.magic = 0x517B, .name = "smb"},
-        {.magic = 0x00C36400, .name = "ceph"},
-        {.magic = 0x0BD00BD0, .name = "lustre"},
-        {.magic = 0x01021997, .name = "9p"},
-    },
-};
-
 }  // namespace
 
 SystemMeter::SystemMeter()
@@ -116,12 +102,11 @@ SystemFigures SystemMeter::Read() const {
       .throttled = std::chrono::microseconds(
           Growth(start_.throttled_us, end.throttled_us)),
       .cpus = internal::AffinityCpus(),
+      .cpu_pressure = GrowthOf(start_.cpu_pressure_us, end.cpu_pressure_us),
+      .cpu_usage = GrowthOf(start_.cpu_usage_us, end.cpu_usage_us),
   };
-  if (start_.memory_stalled_us.has_value() &&
-      end.memory_stalled_us.has_value()) {
-    figures.memory_stalled = std::chrono::microseconds(
-        Growth(*start_.memory_stalled_us, *end.memory_stalled_us));
-  }
+  figures.memory_stalled =
+      GrowthOf(start_.memory_stalled_us, end.memory_stalled_us);
   return figures;
 }
 
@@ -136,21 +121,11 @@ SystemMeter::Sample SystemMeter::Take(const std::string& directory) {
       .throttled_us =
           internal::KeyedValue(FileOf(directory, "cpu.stat"), "throttled_usec")
               .value_or(0),
+      .cpu_pressure_us =
+          internal::PsiSomeTotal(FileOf(directory, "cpu.pressure")),
+      .cpu_usage_us =
+          internal::KeyedValue(FileOf(directory, "cpu.stat"), "usage_usec"),
   };
-}
-
-std::string_view NetworkFileSystemOf(const std::string& path) {
-  struct statfs file_system{};
-  if (statfs(path.c_str(), &file_system) != 0) {
-    return {};
-  }
-  const auto magic = static_cast<std::uint64_t>(file_system.f_type);
-  for (const NetworkFileSystem& network : kNetworkFileSystems) {
-    if (network.magic == magic) {
-      return network.name;
-    }
-  }
-  return {};
 }
 
 }  // namespace umbra::core

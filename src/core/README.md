@@ -61,7 +61,11 @@ Public headers (`include/umbra/core/`):
     - how many times umbra reached the memory limit, and how long the CPU
       limit throttled it;
     - the CPUs umbra may run on;
-    - whether a file is on a network mount.
+    - its cgroup's CPU and memory pressure, and the CPU time it used.
+  - `file_system.h`: the kind of file system a file is on, a local disk, a
+    network mount or an other mount, from the type of its mount in
+    `/proc/self/mountinfo`. The IO hints read it. Its parser takes the
+    file's text, so that tests give it fixtures.
 
   - `machine_sample.h`: the machine's counters that the live progress
     samples every 100 ms: the bytes of the disks and of the network mounts,
@@ -75,8 +79,9 @@ Public headers (`include/umbra/core/`):
     `src/core/cgroup.h` finds and parses the cgroup's files once, for
     `system_figures.h`, `io_wait.h` and `machine_sample.h`.
   - `live_devices.h`: the board of the render devices' live figures: the
-    time each waited for passes, its memory and its slowdown. Render nodes
-    and the coordinator post to it, and the app's progress draws it.
+    time each waited for passes, its memory, its slowdown and a GPU's
+    load. Render nodes and the coordinator post to it, and the app's
+    progress draws it.
   - `node_figures.h`: a NUMA node's live figures for its CPU device: its
     memory, from the node's meminfo, and its cores' thermal throttling.
   - `cpu_topology.h`: the CPUs of each NUMA node, read from sysfs. It

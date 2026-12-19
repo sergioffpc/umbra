@@ -36,7 +36,8 @@
 //                                                 "waiting_seconds": 0.2}],
 //                                   "waiting_seconds": 0.2}],
 //                      "film_wait_seconds": 0.0, "system": {...},
-//                      "scene_file_system": null}]}
+//                      "scene_file_system": null,
+//                      "scene_file_system_kind": null}]}
 //
 // The schema's version is 3. A frame's figures are the coordinator's and
 // its render nodes'. Each render node's figures are under `render_nodes`.

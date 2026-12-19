@@ -203,6 +203,54 @@ and without the cgroup's pressure stall information there is no `pressure`
 and no `stalled`. Without cgroup v2, the line is not drawn. Off a terminal,
 and with `-q`, it never shows.
 
+### The GPUs under a phase
+
+On a terminal, on a machine with GPU devices, a line under the CPU and
+memory line shows the machine's GPUs. It tells whether the GPUs hold the
+phase back, and whether another process takes them:
+
+```text
+Rendering renders/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+  cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
+  gpu 88% busy, 9% throttled, 15% others · vram 80%
+  disk ↓150.0 ↑30.0 MB/s, 18% blocked
+```
+
+The render node on the machine reads each figure from the driver's NVML
+(`libnvidia-ml.so.1`), over about the last second:
+
+- `N% busy`: the share of the time a kernel ran on the GPU, NVML's
+  `utilization.gpu`. A GPU that renders stays near 100%, so a busy GPU is
+  no bottleneck by itself.
+- `N% throttled`: the share of the time the GPU ran slowed by its power or
+  thermal limit, from NVML's violation counters. The two limits may hold at
+  once, so the larger of the two counts.
+- `N% others`: the share of the GPU's time that processes other than
+  umbra's took, from NVML's per-process utilization. Another render, a
+  training job or a desktop on the same GPU raises it.
+- `vram N%`: the VRAM in use over the VRAM there is, of every process. The
+  sizes show in the devices umbra lists as it starts.
+
+With several GPUs, `busy`, `throttled` and `others` are the means over the
+GPUs, as `cpu N%` is over the CPUs. The VRAM sums the memory in use and the
+memory there is. A single GPU in trouble shows in its device line, under a
+render phase.
+
+A figure without its source is left out. Without a GPU device, or without
+NVML, the line is not drawn. `others` is left out when NVML cannot tell
+umbra's process from the others. In a container, NVML names the processes
+by the host's process IDs, and umbra's is not among them. A GPU whose
+driver does not count a figure leaves it out too.
+
+`throttled` and `others` say that something holds the GPUs back, and
+[the bottleneck's mark](#the-bottlenecks-mark) marks them. `busy` and the
+VRAM are never marked.
+
+`umbra render` shows the GPUs of the render node it starts, those of its
+own machine. `umbra join` shows its own. The line refreshes every 100 ms,
+from the figures of the render node's last heartbeat, sent every second.
+Off a terminal, and with `-q`, it never shows.
+
 ### The machine's IO under a phase
 
 On a terminal, a second line under a running phase's line shows the
@@ -267,6 +315,7 @@ line for each device of the run, below the machine's lines:
 ```text
 Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
   cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
+  gpu 88% busy, 9% throttled, 15% others · vram 80%
   disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, 60% blocked
   render-01 cpu1   3% waiting, ram 62%, throttled: thermal
   render-02 gpu0  48% waiting, vram 29%
@@ -320,9 +369,10 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
 ```
 
 - **Which figures.** Only the figures of waiting: `blocked`, `throttled`,
-  `pressure`, `stalled`, a device's `waiting`, and `throttled: <reason>`.
-  The CPU's `busy`, a throughput and the memory used are never marked,
-  since a high value is normal for them.
+  `pressure`, `stalled`, the GPU line's `throttled` and `others`, a
+  device's `waiting`, and `throttled: <reason>`. The CPU's and the GPUs'
+  `busy`, a throughput, the memory used and the VRAM used are never
+  marked, since a high value is normal for them.
 - **When.** A share is marked once it reaches 25% of the last second, and
   unmarked once it falls below 15%. Between the two it keeps its mark, so
   the mark does not flicker at each redraw. `throttled: <reason>` is marked
@@ -382,6 +432,10 @@ wrapped for reading:
          "settings": "/Render/final"},
  "frame": 1001, "seconds": 31.2, "end_seconds": 40.6, "render_seconds": 30.1,
  "peak_rss_bytes": 1073741824,
+ "system": {"major_faults": 0, "memory_stalled_seconds": 0,
+            "memory_limit_bytes": null, "memory_limit_reached": 0,
+            "cpu_limit": null, "throttled_seconds": 0, "cpus": 32,
+            "cpu_pressure_seconds": 0.21, "cpu_usage_seconds": 41.3},
  "products": [{"file": "renders/shot/final/1001-1100/beauty.1001.exr", "pixels": 2073600,
                "render": {"samples_per_pixel": 512, "films": 61},
                "denoise": {"seconds": 0.845, "device": "cpu"},
@@ -390,6 +444,9 @@ wrapped for reading:
                          "major_faults": 0, "read_bytes": 0,
                          "written_bytes": 33185792, "network_read_bytes": null,
                          "network_written_bytes": null}}],
+ "checkpoints": [{"seconds": 1.42, "bytes": 268435456, "blocked_seconds": 0.12,
+                  "major_faults": 0, "read_bytes": 0, "written_bytes": 268435456,
+                  "network_read_bytes": null, "network_written_bytes": null}],
  "render_nodes": [
    {"number": 1, "host": "render-01", "passes": 384, "films": 31,
     "received_bytes": 1029701632, "rate": 12.8, "passes_returned": 0,
@@ -406,12 +463,14 @@ wrapped for reading:
                  "passes": 384, "dropped_samples": 0,
                  "products": [{"passes": 384, "batches": 295, "batch_seconds": 0.1,
                                "seconds": 29.9, "waiting_seconds": 0.4}],
-                 "waiting_seconds": 0.7}],
+                 "waiting_seconds": 0.7, "throttled_seconds": 0,
+                 "throttle_reason": null}],
     "film_wait_seconds": 0.02,
     "system": {"major_faults": 12, "memory_stalled_seconds": 0,
                "memory_limit_bytes": null, "memory_limit_reached": 0,
-               "cpu_limit": null, "throttled_seconds": 0, "cpus": 32},
-    "scene_file_system": null},
+               "cpu_limit": null, "throttled_seconds": 0, "cpus": 32,
+               "cpu_pressure_seconds": 0.4, "cpu_usage_seconds": 1052.8},
+    "scene_file_system": null, "scene_file_system_kind": null},
    {"number": 2, "host": "render-02", "passes": 128, "films": 9,
     "received_bytes": 303038464, "rate": 4.3, "passes_returned": 6,
     "film_interval_seconds": 12.0, "film_seconds": 0.29,
@@ -433,6 +492,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `end_seconds` | When the frame ended, at the end of its last write, in seconds from the start of the run. The difference between two frames' values is the wall time between their ends. |
 | `render_seconds` | The frame's render, from its announcement to its last partial film folded. |
 | `peak_rss_bytes` | The peak memory the coordinator held since it started, at the frame's end. |
+| `system` | The coordinator's machine over the frame, from the frame's announcement to its report. It holds the figures of `render_nodes[].system`, below. |
 | `products` | The frame's render products, in the render settings' order. |
 | `products[].file` | The product's file. |
 | `products[].pixels` | The pixels of the product's data window. The product renders every one of them. Its denoise, when it has one, denoises every one. |
@@ -450,6 +510,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products[].write.read_bytes` | The bytes the write read from a block device, a local disk. A network mount's bytes never count here. |
 | `products[].write.written_bytes` | The bytes the write wrote to a block device, about the file's size on a local disk. They count as they reach the page cache, before the kernel writes them to the disk. A network mount's bytes never count here. |
 | `products[].write.network_read_bytes`, `network_written_bytes` | The bytes the coordinator's machine read from and wrote to its NFS and SMB servers during the write. They are the whole machine's, summed over every such mount. They are null when the machine has no NFS or SMB mount. See below. |
+| `checkpoints` | Each checkpoint the coordinator wrote since the report of the frame before, in the order it wrote them. It is empty when it wrote none. Each gives its `seconds` and the `bytes` of its file on disk. It then gives its `blocked_seconds`, `major_faults`, `read_bytes`, `written_bytes`, `network_read_bytes` and `network_written_bytes`, as `products[].write` gives them. The `checkpoint-io` hint reads them. |
 | `render_nodes` | Each render node that took part in the frame, in the order they joined. |
 | `render_nodes[].number`, `host` | The render node's number in the run, and its host's name. |
 | `render_nodes[].passes`, `films` | The passes the coordinator folded from the render node's partial films of the frame, and the count of those films. |
@@ -480,7 +541,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].sync.prim_types` | The syncs of each type of prim: `meshes`, `materials`, `lights`, `cameras`, `instancers`, `settings` (the RenderSettings prims) and `unsupported` (the rprims of the types umbra does not take). Each type gives the `prims` synced and their `work_seconds`. `work_seconds` sums their times across the threads that sync in parallel, so it can exceed `sync.seconds`. |
 | `render_nodes[].sync.dicing` | The subdivided meshes diced: `meshes`, their count; `work_seconds`, summed as above; `seconds`, from the first dicing's start to the last one's end; `cpu_seconds`, the CPU time umbra used over those seconds on every thread, which shows how many cores diced; `cage_triangles` before dicing and `triangles` after. |
 | `render_nodes[].commit_seconds` | The render node's commit of the frame: the build of the change set, then the commit of its slowest device. |
-| `render_nodes[].devices` | Each device of the render node: its `name`; its `kind`, `cpu` or `gpu`; its `fit`, `fits` when the frame's data fit it, `sat_out` when it sat the frame out; its `commit`, below; the `passes` it rendered; its `dropped_samples`, the samples it dropped as NaN or infinite; its render of each product, in their order, under `products`; and its `waiting_seconds` over the frame. Each entry of `products` gives its `passes`, the `batches` it took them in, and `batch_seconds`, the mean time of one, null without any. It also gives its `seconds` and, of those, its `waiting_seconds`. A sample is dropped whole before it reaches the film, so one NaN or infinity cannot spoil a pixel. The pixel keeps the mean of its other samples. A frame that dropped any logs a warning with their total and the device that dropped the most: `Frame 1001: 37 samples dropped as NaN or infinite (most on render node 2 (render-02) cpu1)`. A sample dropped comes from a fault in a shader or the scene. A device waits when it has no pass to render while the frame is current. It waits for a block of passes or for a product to end. Once it leaves the frame's last product, it waits until the frame ends. The sync, the commit and a frame the device sat out are no waits. |
+| `render_nodes[].devices` | Each device of the render node: its `name`; its `kind`, `cpu` or `gpu`; its `fit`, `fits` when the frame's data fit it, `sat_out` when it sat the frame out; its `commit`, below; the `passes` it rendered; its `dropped_samples`, the samples it dropped as NaN or infinite; its render of each product, in their order, under `products`; its `waiting_seconds` over the frame; and its `throttled_seconds`, the time its clocks were slowed down over the frame, with the `throttle_reason` that slowed them longest, `thermal` or `power`, null when they were not slowed down. Each entry of `products` gives its `passes`, the `batches` it took them in, and `batch_seconds`, the mean time of one, null without any. It also gives its `seconds` and, of those, its `waiting_seconds`. A sample is dropped whole before it reaches the film, so one NaN or infinity cannot spoil a pixel. The pixel keeps the mean of its other samples. A frame that dropped any logs a warning with their total and the device that dropped the most: `Frame 1001: 37 samples dropped as NaN or infinite (most on render node 2 (render-02) cpu1)`. A sample dropped comes from a fault in a shader or the scene. A device waits when it has no pass to render while the frame is current. It waits for a block of passes or for a product to end. Once it leaves the frame's last product, it waits until the frame ends. The sync, the commit and a frame the device sat out are no waits. |
 | `render_nodes[].devices[].commit` | The device's commit: its `name` and the `seconds` it took, then the parts of that time below. |
 | `render_nodes[].devices[].commit.held_bytes` | The bytes the device's own allocations hold after the commit: its render data and its image. They include what Embree or CUDA allocate for the device. |
 | `render_nodes[].devices[].commit.copied_bytes` | The bytes the commit copied or uploaded into the device's memory. They are almost none for a scene that did not change. |
@@ -492,9 +553,10 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].devices[].commit.tlas_instances` | The instances of the TLAS. The device rebuilds the TLAS at every commit. |
 | `render_nodes[].devices[].commit.tlas_seconds` | The time of that rebuild. |
 | `render_nodes[].film_wait_seconds` | The time the render node's devices waited for passes while a partial film of theirs was still being sent, summed over its devices. The `network-buffer` hint reads it. |
-| `render_nodes[].system` | The render node's machine over the frame: `major_faults`, `memory_stalled_seconds`, `memory_limit_bytes`, `memory_limit_reached`, `cpu_limit`, `throttled_seconds` and `cpus`, as the hints read them. A figure is null where umbra cannot read it. |
-| `render_nodes[].scene_file_system` | The network file system the scene's file is on, as the render node sees it (`nfs`, `smb`). It is null on a local file system. |
-| `hints` | The hints the frame fired (see [Hints at the end of a run](#hints-at-the-end-of-a-run)). Each hint gives its `rule`, the `figures` it read, by name, and its `finding` and `remedy`, as the log writes them. A hint about one render node names it in `render_node`, by its host's name. `hints` is absent when the frame fired none. |
+| `render_nodes[].system` | The render node's machine over the frame, as the hints read it. A figure is null where umbra cannot read it. `major_faults` counts umbra's page faults that read their page from the disk. `memory_limit_bytes` is the cgroup's memory limit, null without one, and `memory_limit_reached` the times the cgroup reached it. `cpu_limit` is the cgroup's CPU limit, in CPUs, null without one, and `throttled_seconds` the time it held the cgroup back. `cpus` counts the CPUs umbra may run on. `memory_stalled_seconds` and `cpu_pressure_seconds` are the `some` totals of the cgroup's `memory.pressure` and `cpu.pressure` over the frame: the time a task waited for memory, and the time a task was ready to run and had no CPU. `cpu_usage_seconds` is the CPU time the cgroup's threads ran, from its `cpu.stat`, on every CPU. See below. |
+| `render_nodes[].scene_file_system` | The type of the mount the scene's file is on, as the render node sees it: `nfs`, `smb`, `fuse.sshfs`, `virtiofs`. It is null on a local disk. See [File systems](#file-systems) below. |
+| `render_nodes[].scene_file_system_kind` | The kind of that mount: `network` or `other`. It is null on a local disk. |
+| `hints` | The hints the frame fired (see [Hints at the end of a run](#hints-at-the-end-of-a-run)). Each hint gives its `rule`, the `figures` it read, by name, and its `finding` and `remedy`, as the log writes them. A hint about one render node names it in `render_node`, by its host's name. A hint about one device names it in `device` too. `hints` is absent when the frame fired none. |
 
 The time blocked on IO tells a load or a write that waited on the disk from
 one that parsed or compressed. Take a large share of `seconds` in
@@ -533,6 +595,49 @@ A mount that goes away during the phase counts 0. Any other file system,
 FUSE or virtiofs among them, has no such counter. On a machine with no NFS
 or SMB mount, both figures are `null`.
 
+The pressure figures and `cpu_usage_seconds` come from the files the live
+progress reads (see [The CPU and memory under a
+phase](#the-cpu-and-memory-under-a-phase)). They are the machine's, not
+umbra's own: they come from umbra's cgroup, as `blocked_seconds` does. In
+a container, the cgroup is the container's. Outside a container, it is the
+user's session, so every other process of the session counts too. A frame's
+`throttled_seconds` of a device comes from the render node's heartbeats,
+which say every second whether each device is slowed down, as its device
+line shows it (see [The render devices under a render
+phase](#the-render-devices-under-a-render-phase)). Each heartbeat that says
+so counts the time since the heartbeat before. A device that cannot tell,
+such as a CPU device on Arm or a GPU without NVML, gives null for both
+figures.
+
+### File systems
+
+umbra tells three kinds of file system apart, by the type of the mount that
+holds a file. It reads the type in `/proc/self/mountinfo`, a FUSE file
+system's with its subtype (`fuse.sshfs`). The mount that holds a file is
+the one whose mount point is the longest prefix of the file's real path. A
+file that does not exist yet, as a product before its write, is on its
+directory's mount.
+
+- A local disk: a file system on a block device, such as `ext4` or `xfs`.
+  `tmpfs`, `ramfs`, `overlay` and `zfs` count as local disks too. Its reads and
+  writes count in `read_bytes` and `written_bytes`.
+- A network mount: `nfs` and `nfs4`, named `nfs`; `cifs` and `smb3`, named
+  `smb`; `ceph`, `lustre` and `9p`; and the FUSE file systems that reach a
+  server: `fuse.sshfs`, `fuse.s3fs`, `fuse.gcsfuse`, `fuse.rclone` and
+  `fuse.juicefs`.
+- An other mount: `virtiofs`, any other FUSE file system (`fuse`,
+  `fuseblk`, `fuse.<subtype>`), and any file system with no block device
+  behind it that is neither of the above. No counter of umbra holds its
+  bytes.
+
+When umbra cannot read `mountinfo`, every file is on a local disk.
+
+On a FUSE or virtiofs mount, `io.pressure` counts only part of the waits.
+A buffered read that the kernel reads ahead waits on the page cache, and
+counts. A read or write that waits on the FUSE server itself does not: a
+direct read, a random read, a write, or an open. So `blocked_seconds`
+understates a phase on such a mount, and the IO hints may miss it.
+
 A new field keeps `schema` at its version. Renaming or removing a field, or
 changing what it holds, bumps `schema`. A script that ignores the fields it
 does not know reads every file of the same `schema`.
@@ -545,11 +650,14 @@ of the system would lift it. The coordinator reads every hint:
 
 - the hints of a machine, once for the coordinator's own machine, and once
   for each render node, from the figures it sent;
+- `checkpoint-io`, for the checkpoints the coordinator wrote;
+- `device-throttled`, once for each device of each render node;
 - the hints of the network and `film-interval`, once for each render node's
   connection;
 - `too-few-passes`, once per frame.
 
-A hint about a render node's machine names the render node.
+A hint about a render node's machine names the render node. A hint about
+a device names the device and its render node.
 
 The hints come after the cluster map, at info. Each hint appears once,
 however many frames fired it. Each line starts with `hint:`, and the remedy
@@ -569,9 +677,13 @@ the names the report gives them:
 | Rule | Fires when | Remedy |
 | --- | --- | --- |
 | `memory-limit` | The frame took 1,000 major page faults or more while umbra's cgroup reached its memory limit. | A memory limit for the container of 1.5 times the larger of the peak RSS and the limit, in GiB: `podman run --memory=24g`. |
+| `memory-stall` | The cgroup's `memory.pressure` `some` was 10% of the frame or more, and the frame took 1,000 major page faults or more. The cgroup did not reach its memory limit, so `memory-limit` does not fire: the machine, not the container, is short of memory. | The processes that hold the memory: `ps -eo rss,comm --sort=-rss`. The swap: `si` and `so` in `vmstat 1`. |
 | `cpu-limit` | The cgroup's CPU limit, below the CPUs umbra may run on, throttled umbra 10% of the frame or more. | A CPU limit of the CPUs umbra may run on: `podman run --cpus=32`. |
-| `load-io` | Loading the stage was blocked on IO half its time or more. Meanwhile umbra read from the disk, or the stage's file is on a network mount. | On a network mount: a copy of the scene on a local disk, or the commands that measure the mount's throughput (`dd`) and the link's speed (`ethtool`). On a disk: `iostat -x 1`, whose `r_await` is the disk's latency. |
-| `write-io` | Writing a product was blocked on IO half its time or more, under the same conditions as `load-io`, with umbra writing. | As `load-io`, for the file written. On a network mount: a local disk for the run, or `dd` and `ethtool`. On a disk: `w_await`. |
+| `cpu-pressure` | The cgroup's `cpu.pressure` `some` was 10% of the frame or more, while the cgroup used under 90% of the CPUs it may use: the lesser of its CPU limit and the CPUs it may run on. `cpu-limit` does not fire. Other processes took the CPUs umbra waited for. When umbra keeps every CPU busy, its own threads explain the pressure, and the rule stays quiet. | The processes that take the CPUs: `top -o %CPU`. Or umbra alone on the machine. |
+| `load-io` | Loading the stage was blocked on IO half its time or more. Meanwhile umbra read from the disk, or the stage's file is on a network mount or an other mount (see [File systems](#file-systems)). The finding names the mount: `its file is on a network mount (nfs)`, `its file is on a virtiofs mount`. | On a network mount: a copy of the scene on a local disk, or the commands that measure the mount's throughput (`dd`) and the link's speed (`ethtool`). On an other mount: a copy of the scene on a local disk, or `dd`. On a disk: `iostat -x 1`, whose `r_await` is the disk's latency. |
+| `write-io` | Writing a product was blocked on IO half its time or more, under the same conditions as `load-io`, with umbra writing. | As `load-io`, for the file written. On a network mount: a local disk for the run, or `dd` and `ethtool`. On an other mount: a local disk for the run, or `dd`. On a disk: `w_await`. |
+| `checkpoint-io` | Writing a checkpoint was blocked on IO half its time or more, under the same conditions as `write-io`, its other mount included. A frame fires it once, for the first of its checkpoints that does. | As `write-io`: a run directory on a local disk. On a network mount, `dd` and `ethtool`. On an other mount, `dd`. On a disk, `iostat -x 1`'s `w_await`. |
+| `device-throttled` | A device's clocks were slowed down 10% of its render time or more, as its render node's heartbeats said. The hint names the device, its render node and the reason that slowed it down longest: `thermal`, too hot, or `power`, at its power cap or under a power brake. | `thermal`: the machine's cooling, `sensors` or `nvidia-smi -q -d TEMPERATURE`. `power`: the GPU's power limit, `nvidia-smi -q -d POWER`, raised with `nvidia-smi -pl` up to its maximum. |
 | `network-buffer` | A render node's devices waited for passes 10% of their render time or more, while a partial film of theirs was still being sent. Meanwhile the render node's kernel or the coordinator's caps the connection's buffer below the size umbra wants for it. | The kernel's limits raised to that size, on the coordinator's machine and the render node's: `sysctl -w net.core.rmem_max=6250000 net.core.wmem_max=6250000`. |
 | `retransmissions` | 1% or more of the TCP segments sent to a render node in the frame, and 100 or more, were sent again. | The commands that find the link's errors: `ethtool -S`, `ip link show` and `tracepath` to the render node. |
 | `film-interval` | Keeping a render node's partial films within a tenth of the coordinator's time needed a film interval beyond a minute. The coordinator held the interval at a minute, so the partial films took more of its time. The figures are the mean `film_seconds` of a partial film, and `fold_seconds`, its part spent folding. The rest went to receiving. The figures also give `film_interval_wanted_seconds` and the `render_nodes` the interval was chosen among. The hint says whether receiving or folding took most of a partial film's time. | For a render of several frames, a render farm: the frames split across machines or smaller clusters, each rendering its own with `--frames=A..B`. For a render of one frame, fewer render nodes joined to `--cluster`: as many as keep the partial films within a tenth of the coordinator's time. |

@@ -3,11 +3,12 @@
 //
 // The lines under a phase's line that show the machine's resources, on a
 // terminal (docs/adr/0074-the-progress-shows-the-machines-io.md). They show
-// whether the CPU, the memory, the disk or the network holds the phase
-// back:
+// whether the CPU, the memory, the GPUs, the disk or the network holds the
+// phase back:
 //
 //   Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
 //     cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
+//     gpu 88% busy, 9% throttled, 15% others · vram 80%
 //     disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s, 60% blocked
 //
 // The CPU and memory line shows umbra's cgroup, over the last second:
@@ -22,6 +23,20 @@
 // - "N% stalled": the time a task waited for memory.
 // A figure without its source is left out, and a resource without any.
 //
+// The GPU line shows the machine's GPU devices, as their render node reads
+// them through NVML (include/umbra/core/live_devices.h), over the last
+// second:
+// - "N% busy": the share of the time a kernel ran;
+// - "N% throttled": the share of the time the GPU ran slowed by its power
+//   or thermal limit;
+// - "N% others": the share of the GPU's time that other processes took;
+// - "vram N%": the VRAM in use over the VRAM there is.
+// The shares are means over the GPUs that hold them, as "cpu N%" is over
+// the CPUs. The VRAM sums the GPUs' memory in use and their totals. The
+// machine's GPU devices are those on the board of the sample's host: a
+// render node's own, or those of the render node that `umbra render`
+// forks. A GPU in trouble shows in its device line.
+//
 // The IO line lists each resource that had traffic since the phase began,
 // in a fixed order: the disk, then the network. The network sums the
 // network mounts and umbra's connections. Each resource shows:
@@ -33,8 +48,8 @@
 //
 // The figures of waiting are marked in reverse video while they hold the
 // phase back (apps/umbra/figure_marks.h). They are "throttled",
-// "pressure", "stalled" and "blocked" here, and on the device lines each
-// "waiting" and "throttled: <reason>".
+// "pressure", "stalled", the GPUs' "throttled" and "others", and "blocked"
+// here, and on the device lines each "waiting" and "throttled: <reason>".
 //
 // The counters come from core (include/umbra/core/machine_sample.h). A
 // SampleWindow keeps the phase's first sample, and the samples of the last
@@ -94,6 +109,14 @@ class SampleWindow {
 // figures of waiting.
 [[nodiscard]] std::string CpuMemoryLine(const SampleWindow& window,
                                         FigureMarks& marks);
+
+// The GPU line of `window`: the shares of the machine's GPU devices, then
+// their VRAM, separated by " · ", in the newest sample. It is empty
+// without a GPU device on the machine, or without a figure. `marks` marks
+// its shares throttled and taken by others; the share busy and the VRAM
+// are never marked.
+[[nodiscard]] std::string GpuLine(const SampleWindow& window,
+                                  FigureMarks& marks);
 
 // The IO line of `window`: its resources, separated by " · ". It is empty
 // when no resource had traffic, or while the window holds one sample.

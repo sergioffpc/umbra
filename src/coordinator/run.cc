@@ -108,9 +108,10 @@
 #include "umbra/coordinator/product_film.h"
 #include "umbra/coordinator/product_progress.h"
 #include "umbra/core/error.h"
+#include "umbra/core/file_system.h"
 #include "umbra/core/log.h"
 #include "umbra/core/progress.h"
-#include "umbra/core/system_figures.h"
+#include "umbra/core/safety.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node_figures.h"
@@ -137,6 +138,17 @@ void LogReport(const FrameReport& report) {
   if (const auto dropped = DroppedSamplesWarning(report)) {
     UMBRA_LOG_WARNING(kCluster, "{}", *dropped);
   }
+}
+
+// Adds to `report` the writes of `checkpoints` since the report before,
+// and the file system of their file. A run without checkpoints adds none.
+void AddCheckpoints(Checkpoints* UMBRA_NULLABLE checkpoints,
+                    FrameReport& report) {
+  if (checkpoints == nullptr) {
+    return;
+  }
+  report.checkpoints = checkpoints->TakeWrites();
+  report.checkpoint_file_system = core::FileSystemOf(checkpoints->path());
 }
 
 }  // namespace
@@ -396,6 +408,7 @@ std::expected<void, Error> Run::SettleReport(Force force) {
   }
   report.peak_rss_bytes = render::PeakRssBytes();
   report.system = pending.meter.Read();
+  AddCheckpoints(checkpoints_.get(), report);
   report.hints = ReportHints(report);
   pending_.reset();
   LogReport(report);
@@ -459,8 +472,8 @@ PendingReport Run::PendingOf(
   pending.report.run_frames = request_->time_codes.size();
   for (const std::unique_ptr<ProductFrameState>& product_frame :
        product_frames) {
-    pending.report.product_file_systems.emplace_back(
-        core::NetworkFileSystemOf(product_frame->product.file));
+    pending.report.product_file_systems.push_back(
+        core::FileSystemOf(product_frame->product.file));
   }
   return pending;
 }

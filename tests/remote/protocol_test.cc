@@ -26,6 +26,7 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
+#include "umbra/core/file_system.h"
 #include "umbra/core/live_devices.h"
 #include "umbra/core/quantity.h"
 #include "umbra/device/device.h"
@@ -199,6 +200,9 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
       .memory_used = core::Bytes(3'000'000'000),
       .memory_total = core::Bytes(24'000'000'000),
       .slowdown = core::Slowdown::kPower,
+      .busy = 0.88,
+      .throttled = 0.09,
+      .others = 0.15,
   };
   const core::LiveFigures none{};
   ASSERT_TRUE(
@@ -213,11 +217,33 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
   EXPECT_EQ(beat->devices.at(0).memory_used, every.memory_used);
   EXPECT_EQ(beat->devices.at(0).memory_total, every.memory_total);
   EXPECT_EQ(beat->devices.at(0).slowdown, every.slowdown);
+  EXPECT_EQ(beat->devices.at(0).busy, every.busy);
+  EXPECT_EQ(beat->devices.at(0).throttled, every.throttled);
+  EXPECT_EQ(beat->devices.at(0).others, every.others);
   EXPECT_EQ(beat->devices.at(1).waited, std::nullopt);
   EXPECT_EQ(beat->devices.at(1).memory_used, std::nullopt);
   EXPECT_EQ(beat->devices.at(1).memory_total, std::nullopt);
   EXPECT_EQ(beat->devices.at(1).slowdown, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).busy, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).throttled, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).others, std::nullopt);
   EXPECT_EQ(beat->finished, (std::vector<std::uint32_t>{4}));
+}
+
+// A share outside 0 to 1 is no share: a heartbeat that carries one is
+// malformed.
+TEST(ProtocolTest, AHeartbeatWithAShareOutOfRangeIsMalformed) {
+  const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
+  core::LiveFigures figures{};
+  figures.busy = 1.5;
+  ASSERT_TRUE(
+      Send(*pair.render_node,
+           NodeHeartbeat{.frame = 1, .finished = {}, .devices = {figures}})
+          .has_value());
+  const auto beat =
+      ReadHeartbeat(Next(*pair.coordinator, MessageKind::kHeartbeat));
+
+  EXPECT_FALSE(beat.has_value());
 }
 
 // A leave carries its reason and the error's message. A render node that
@@ -289,7 +315,9 @@ RenderNodeFigures SomeFigures() {
   figures.system.memory_limit = 8ULL << 30U;
   figures.system.cpu_limit = 2.5;
   figures.system.cpus = 32;
-  figures.scene_file_system = "nfs";
+  figures.system.cpu_pressure = std::chrono::milliseconds(4500);
+  figures.scene_file_system = {.kind = core::FileSystemKind::kOtherMount,
+                               .type = "virtiofs"};
   return figures;
 }
 
@@ -337,7 +365,10 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(read.system.memory_limit, 8ULL << 30U);
   EXPECT_EQ(read.system.cpu_limit, 2.5);
   EXPECT_EQ(read.system.cpus, 32U);
-  EXPECT_EQ(read.scene_file_system, "nfs");
+  EXPECT_EQ(read.system.cpu_pressure, sent.system.cpu_pressure);
+  EXPECT_FALSE(read.system.cpu_usage.has_value());
+  EXPECT_EQ(read.scene_file_system.kind, core::FileSystemKind::kOtherMount);
+  EXPECT_EQ(read.scene_file_system.type, "virtiofs");
 }
 
 // A render node's figures read back as sent. Every field of

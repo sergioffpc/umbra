@@ -11,6 +11,12 @@
 // 2. Divide the memory held by its limit, in the newest sample.
 // 3. Write each share whose counters both samples hold, capped at 100%.
 //
+// For the GPU line:
+// 1. Take the board's GPU devices of the newest sample's host.
+// 2. Average each share over the GPUs that hold it.
+// 3. Sum the VRAM in use and the VRAM there is, over the GPUs that hold
+//    both, and divide.
+//
 // For each resource of the IO line:
 // 1. Take the growth of its sources' counters from the window's oldest
 //    sample to its newest. The disk has one source. The network has two,
@@ -32,6 +38,7 @@
 #include <cmath>
 #include <compare>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <functional>
 #include <iterator>
@@ -288,6 +295,57 @@ std::string MemoryText(const core::MemoryCounters& older,
   return JoinedAfter("ram", parts);
 }
 
+// The figures of the GPU devices of `sample`'s host.
+std::vector<core::LiveFigures> MachineGpus(const MachineSample& sample) {
+  std::vector<core::LiveFigures> gpus;
+  for (const core::LiveDevice& device : sample.devices) {
+    if (device.node == sample.host &&
+        device.named.memory == core::DeviceMemory::kVram) {
+      gpus.push_back(device.named.figures);
+    }
+  }
+  return gpus;
+}
+
+// The mean of the share that `figure` picks over the `gpus` that hold it,
+// as a percentage, or none when no GPU holds it.
+std::optional<double> MeanShare(
+    std::span<const core::LiveFigures> gpus,
+    std::optional<double> core::LiveFigures::* figure) {
+  double sum = 0.0;
+  std::size_t count = 0;
+  for (const core::LiveFigures& gpu : gpus) {
+    if (const std::optional<double>& share = gpu.*figure; share.has_value()) {
+      sum += *share;
+      ++count;
+    }
+  }
+  if (count == 0) {
+    return std::nullopt;
+  }
+  return std::clamp(std::round(kPercent * sum / static_cast<double>(count)),
+                    0.0, kPercent);
+}
+
+// "vram N%": the VRAM in use over the VRAM there is, both summed over the
+// `gpus` that hold them. Empty when none does.
+std::string VramText(std::span<const core::LiveFigures> gpus) {
+  std::uint64_t used = 0;
+  std::uint64_t total = 0;
+  for (const core::LiveFigures& gpu : gpus) {
+    if (gpu.memory_used.has_value() && gpu.memory_total.has_value()) {
+      used += gpu.memory_used->Value();
+      total += gpu.memory_total->Value();
+    }
+  }
+  if (total == 0) {
+    return {};
+  }
+  const double share =
+      kPercent * static_cast<double>(used) / static_cast<double>(total);
+  return std::format("vram {:.0f}%", std::min(kPercent, std::round(share)));
+}
+
 // The digits that `text` begins with, maybe none.
 std::string_view LeadingDigits(std::string_view text) {
   return text.substr(
@@ -541,6 +599,22 @@ std::string CpuMemoryLine(const SampleWindow& window, FigureMarks& marks) {
     line += kSeparator;
   }
   return line + memory;
+}
+
+std::string GpuLine(const SampleWindow& window, FigureMarks& marks) {
+  const std::vector<core::LiveFigures> gpus = MachineGpus(window.newest());
+  std::vector<std::string> parts;
+  AddShare(parts, MeanShare(gpus, &core::LiveFigures::busy), "busy");
+  AddWaitingShare(parts, marks, "gpu",
+                  MeanShare(gpus, &core::LiveFigures::throttled), "throttled");
+  AddWaitingShare(parts, marks, "gpu",
+                  MeanShare(gpus, &core::LiveFigures::others), "others");
+  std::string line = JoinedAfter("gpu", parts);
+  const std::string vram = VramText(gpus);
+  if (!line.empty() && !vram.empty()) {
+    line += kSeparator;
+  }
+  return line + vram;
 }
 
 std::string IoLine(const SampleWindow& window, FigureMarks& marks) {

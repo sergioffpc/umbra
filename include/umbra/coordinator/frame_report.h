@@ -46,10 +46,16 @@
 // this table says:
 //
 //   once for              on                         hints
-//   the coordinator       its own figures            memory-limit, cpu-limit,
-//                                                    write-io
-//   each render node      its figures and system     memory-limit, cpu-limit,
-//                                                    load-io
+//   the coordinator       its own figures            memory-limit,
+//                                                    memory-stall, cpu-limit,
+//                                                    cpu-pressure, write-io,
+//                                                    checkpoint-io
+//   each render node      its figures and system     memory-limit,
+//                                                    memory-stall, cpu-limit,
+//                                                    cpu-pressure, load-io
+//   each device of a      its render time, and the   device-throttled
+//   render node           slowdowns its heartbeats
+//                         said
 //   each render node's    the connection, and the    network-buffer,
 //   connection            films the coordinator      retransmissions,
 //                         measured                   film-interval
@@ -66,6 +72,7 @@
 #include <vector>
 
 #include "umbra/coordinator/film_interval.h"
+#include "umbra/core/file_system.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/system_figures.h"
 #include "umbra/ext/json/json.h"
@@ -77,6 +84,19 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator {
+
+// The time one device of a render node ran slowed down over a frame, as
+// the render node's heartbeats said (include/umbra/core/live_devices.h).
+// Each heartbeat that says the device is slowed down counts the time since
+// the render node's heartbeat before.
+struct DeviceSlowdowns {
+  // The device, by its name on its render node.
+  std::string device;
+  // The time slowed down by heat.
+  render::PhaseTime thermal{};
+  // The time slowed down by its power cap or a power brake.
+  render::PhaseTime power{};
+};
 
 // What the coordinator measured of one render node over one frame, from
 // its side of the connection.
@@ -121,6 +141,10 @@ struct NodeMeasures {
   // The largest size the coordinator's kernel lets the connection's receive
   // buffer grow to. None over a transport in memory.
   std::optional<std::uint64_t> receive_buffer_ceiling;
+  // The slowdowns of each device whose heartbeats say whether it is slowed
+  // down. The devices go in the order they first said so. A device that
+  // cannot tell has no entry.
+  std::vector<DeviceSlowdowns> slowdowns;
 };
 
 // One render node's part of a frame.
@@ -190,9 +214,14 @@ struct FrameReport {
   std::uint64_t peak_rss_bytes = 0;
   // The state of the coordinator's machine over the frame.
   core::SystemFigures system;
-  // The network file system of each product's file, in product order. Empty
-  // for a file on a local file system.
-  std::vector<std::string> product_file_systems;
+  // The file system of each product's file, in product order.
+  std::vector<core::FileSystem> product_file_systems;
+  // The checkpoints the coordinator wrote since the report of the frame
+  // before, in the order it wrote them.
+  std::vector<render::CheckpointWriteStatistics> checkpoints;
+  // The file system of the checkpoint's file. A local disk for a run that
+  // writes no checkpoint.
+  core::FileSystem checkpoint_file_system;
   // The number of frames in the run. The film-interval hint's remedy reads
   // it.
   std::uint64_t run_frames = 1;
@@ -231,8 +260,9 @@ struct FrameReport {
 // them after the schema's version and the run's identity:
 //
 // - the frame and its times;
-// - the coordinator's peak RSS;
+// - the coordinator's peak RSS and its machine, `system`;
 // - the products;
+// - the checkpoints written, `checkpoints`;
 // - `render_nodes`;
 // - `hints`, when the frame fires any.
 [[nodiscard]] ext::json::Object FrameLineOf(const FrameReport& report);

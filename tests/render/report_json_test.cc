@@ -4,7 +4,8 @@
 // Checks the JSON objects of the frame statistics
 // (include/umbra/render/report_json.h). The tests check that a load and a
 // write give the bytes of the machine's network mounts, and null when the
-// machine has no network mount.
+// machine has no network mount. They check that a checkpoint gives its IO
+// as a write does, and that a hint about a device names it.
 
 #include "umbra/render/report_json.h"
 
@@ -16,6 +17,7 @@
 #include "umbra/core/error.h"
 #include "umbra/ext/json/json.h"
 #include "umbra/render/frame_statistics.h"
+#include "umbra/render/hints.h"
 
 namespace umbra::render {
 namespace {
@@ -61,6 +63,33 @@ TEST(ReportJsonTest, NetworkBytesAreNullWithoutANetworkMount) {
               std::string::npos)
         << text;
   }
+}
+
+TEST(ReportJsonTest, ACheckpointGivesItsIoAsAWriteDoes) {
+  CheckpointWriteStatistics checkpoint;
+  checkpoint.time = PhaseTime(4.0);
+  checkpoint.bytes = 65'536;
+  checkpoint.io.blocked = PhaseTime(3.0);
+  checkpoint.io.written_bytes = 65'536;
+  EXPECT_EQ(Text(CheckpointOf(checkpoint)),
+            R"({"seconds":4.0,"bytes":65536,"blocked_seconds":3.0,)"
+            R"("major_faults":0,"read_bytes":0,"written_bytes":65536,)"
+            R"("network_read_bytes":null,"network_written_bytes":null})");
+}
+
+TEST(ReportJsonTest, AHintAboutADeviceNamesItAfterItsRenderNode) {
+  const Hint hint{
+      .rule = "device-throttled",
+      .render_node = "render-02",
+      .device = "gpu0",
+      .figures = {{.name = "throttled_seconds", .value = 12.0}},
+      .finding = "slowed down.",
+      .remedy = "Cool it.",
+  };
+  EXPECT_EQ(Text(HintOf(hint)),
+            R"({"rule":"device-throttled","render_node":"render-02",)"
+            R"("device":"gpu0","figures":{"throttled_seconds":12},)"
+            R"("finding":"slowed down.","remedy":"Cool it."})");
 }
 
 }  // namespace

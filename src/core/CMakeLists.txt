@@ -7,6 +7,7 @@ umbra_add_module(core
     cgroup.cc
     cpu_topology.cc
     error.cc
+    file_system.cc
     floating_point.cc
     io_wait.cc
     live_devices.cc

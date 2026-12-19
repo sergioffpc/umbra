@@ -41,6 +41,7 @@
 #include "umbra/cluster/transport.h"
 #include "umbra/coordinator/coordinator.h"
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film_layout.h"
@@ -405,11 +406,17 @@ class FakeRenderNode {
   }
 
   // Sends a heartbeat of frame `frame`, with no pass finished.
-  void Beat(std::uint32_t frame) {
-    EXPECT_TRUE(remote::Send(*control(), remote::NodeHeartbeat{.frame = frame,
-                                                               .finished = {0},
-                                                               .devices = {}})
-                    .has_value());
+  void Beat(std::uint32_t frame) { BeatWith(frame, {}); }
+
+  // Sends a heartbeat of frame `frame`, with no pass finished, and with
+  // `devices`, the live figures of the render node's devices in order.
+  void BeatWith(std::uint32_t frame, std::vector<core::LiveFigures> devices) {
+    EXPECT_TRUE(
+        remote::Send(
+            *control(),
+            remote::NodeHeartbeat{
+                .frame = frame, .finished = {0}, .devices = std::move(devices)})
+            .has_value());
   }
 
   // Leaves the run, for `reason`, with `message` as the error, if any.

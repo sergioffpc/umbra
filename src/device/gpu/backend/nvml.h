@@ -10,7 +10,19 @@
 //   (nvmlDeviceGetCurrentClocksEventReasons): "thermal" for the software or
 //   hardware thermal slowdown, "power" for the software power cap or the
 //   hardware power brake. Any other reason, an idle GPU's included, is no
-//   slowdown.
+//   slowdown;
+// - the share of the time a kernel ran, NVML's utilization.gpu
+//   (nvmlDeviceGetUtilizationRates), over NVML's last sample period;
+// - the share of the time the GPU ran slowed by its power or thermal limit,
+//   since the last read. NVML counts the time each limit held the GPU
+//   (nvmlDeviceGetViolationStatus). The two limits may hold at once, so the
+//   larger growth stands for both;
+// - the share of the last second taken by other processes than umbra's
+//   (nvmlDeviceGetProcessUtilization): the sum of their mean SM shares.
+//   NVML names processes by the PIDs of its own namespace. In a container,
+//   umbra's PID is then missing from the GPU's compute processes
+//   (nvmlDeviceGetComputeRunningProcesses_v3), and NVML cannot tell
+//   umbra's work from the others': the share is left out.
 //
 // The module loads NVML with dlopen, so that it runs where NVML is missing,
 // without these figures. It declares the few NVML types it uses, so that it
@@ -21,7 +33,10 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdint>
+#include <mutex>
+#include <optional>
 #include <string_view>
 
 #include "umbra/core/live_devices.h"
@@ -47,8 +62,64 @@ struct NvmlMemory {
   unsigned long long used = 0;   // NOLINT(google-runtime-int): NVML's type.
 };
 
+// nvmlUtilization_t: the shares of NVML's last sample period, in percent.
+struct NvmlUtilization {
+  // The share of the time a kernel ran.
+  unsigned int gpu = 0;
+  // The share of the time the memory was read or written.
+  unsigned int memory = 0;
+};
+
+// nvmlViolationTime_t: when NVML read the counter, in microseconds, and the
+// time a limit held the GPU, in nanoseconds.
+struct NvmlViolationTime {
+  // NOLINTNEXTLINE(google-runtime-int): NVML's type.
+  unsigned long long reference_time = 0;
+  // NOLINTNEXTLINE(google-runtime-int): NVML's type.
+  unsigned long long violation_time = 0;
+};
+
+// nvmlProcessUtilizationSample_t: a process's shares of one sample period,
+// in percent, stamped in microseconds of the wall clock.
+struct NvmlProcessSample {
+  // The process, by its PID in NVML's namespace.
+  unsigned int pid = 0;
+  // When the sample was taken, in microseconds of the wall clock.
+  // NOLINTNEXTLINE(google-runtime-int): NVML's type.
+  unsigned long long time_stamp = 0;
+  // The percent of the period the process ran kernels on the SMs.
+  unsigned int sm = 0;
+  // The percent of the period it read or wrote the memory.
+  unsigned int memory = 0;
+  // The percent of the period it used the video encoder and decoder.
+  unsigned int encoder = 0;
+  unsigned int decoder = 0;
+};
+
+// nvmlProcessInfo_t: a process that holds a context on the GPU.
+struct NvmlProcessInfo {
+  // The process, by its PID in NVML's namespace.
+  unsigned int pid = 0;
+  // The bytes of VRAM it holds.
+  // NOLINTNEXTLINE(google-runtime-int): NVML's type.
+  unsigned long long used_gpu_memory = 0;
+  // The MIG instances it runs in, on a GPU split by MIG.
+  unsigned int gpu_instance_id = 0;
+  unsigned int compute_instance_id = 0;
+};
+
 // NVML_SUCCESS: what an NVML call returns when it worked.
 inline constexpr int kNvmlSuccess = 0;
+// NVML_ERROR_NOT_FOUND: no sample is newer than the time asked.
+inline constexpr int kNvmlNotFound = 6;
+// NVML_ERROR_INSUFFICIENT_SIZE: the buffer given is too small, and the
+// count says how many entries there are.
+inline constexpr int kNvmlInsufficientSize = 7;
+
+// The limits whose time nvmlDeviceGetViolationStatus counts, of
+// nvmlPerfPolicyType_t.
+inline constexpr int kPowerPolicy = 0;
+inline constexpr int kThermalPolicy = 1;
 
 // The bits of the clock event reasons (nvmlClocksEventReason*) that slow
 // the clocks down.
@@ -69,18 +140,78 @@ struct NvmlCalls {
   int (*UMBRA_NULLABLE clock_reasons)(
       NvmlGpu* UMBRA_NULLABLE gpu,
       unsigned long long* reasons);  // NOLINT(google-runtime-int): NVML's.
+  // nvmlDeviceGetUtilizationRates.
+  int (*UMBRA_NULLABLE utilization)(NvmlGpu* UMBRA_NULLABLE gpu,
+                                    NvmlUtilization* utilization);
+  // nvmlDeviceGetViolationStatus, for one of the policies above.
+  int (*UMBRA_NULLABLE violation)(NvmlGpu* UMBRA_NULLABLE gpu, int policy,
+                                  NvmlViolationTime* time);
+  // nvmlDeviceGetProcessUtilization: the samples newer than `last_seen`,
+  // in microseconds of the wall clock. A null `samples` asks for the count.
+  int (*UMBRA_NULLABLE process_utilization)(
+      NvmlGpu* UMBRA_NULLABLE gpu, NvmlProcessSample* UMBRA_NULLABLE samples,
+      unsigned int* count,
+      unsigned long long last_seen);  // NOLINT(google-runtime-int): NVML's.
+  // nvmlDeviceGetComputeRunningProcesses_v3. A null `processes` asks for
+  // the count.
+  int (*UMBRA_NULLABLE compute_processes)(
+      NvmlGpu* UMBRA_NULLABLE gpu, unsigned int* count,
+      NvmlProcessInfo* UMBRA_NULLABLE processes);
 };
 
 // The slowdown that the clock event reasons `reasons` say. Thermal wins
 // when both a thermal and a power reason hold.
 [[nodiscard]] core::Slowdown SlowdownOf(std::uint64_t reasons);
 
-// The live figures of the GPU at PCI address `bus_id` ("0000:01:00.0"),
-// through `calls`. Without calls, as when NVML is missing, or for a GPU
-// NVML does not find, no figure is read. A call that fails leaves its
-// figure absent. The time waited is no figure of NVML's.
-[[nodiscard]] core::LiveFigures ReadLiveFigures(
-    const NvmlCalls* UMBRA_NULLABLE calls, std::string_view bus_id);
+// When a read of a GPU's figures happens.
+struct NvmlReadTime {
+  // On the steady clock, which spans two reads.
+  std::chrono::steady_clock::time_point steady;
+  // On the wall clock, which stamps NVML's samples.
+  std::chrono::system_clock::time_point wall;
+};
+
+// Reads the live figures of one GPU for umbra's process. The throttled
+// share spans two reads, so the meter keeps what the last read counted.
+// Any thread reads at any time.
+class NvmlMeter {
+ public:
+  // A meter whose GPU umbra's process `pid` renders on.
+  explicit NvmlMeter(unsigned int pid) : pid_(pid) {}
+
+  // The live figures of the GPU at PCI address `bus_id` ("0000:01:00.0"),
+  // through `calls`, at `now`. Without calls, as when NVML is missing, or
+  // for a GPU NVML does not find, no figure is read. A call that fails
+  // leaves its figure absent. The first read leaves the throttled share
+  // absent too. The time waited is no figure of NVML's.
+  [[nodiscard]] core::LiveFigures Read(const NvmlCalls* UMBRA_NULLABLE calls,
+                                       std::string_view bus_id,
+                                       const NvmlReadTime& now) const;
+
+ private:
+  // The time each limit held the GPU, at one read.
+  struct Violations {
+    // When they were read.
+    std::chrono::steady_clock::time_point time;
+    // The time held by the power limit, then by the thermal limit, each
+    // none when NVML did not say.
+    std::optional<std::chrono::nanoseconds> power;
+    std::optional<std::chrono::nanoseconds> thermal;
+  };
+
+  // The share of the time since the last read that a limit held `gpu`,
+  // from 0 to 1. Keeps this read for the next.
+  [[nodiscard]] std::optional<double> ThrottledShare(
+      const NvmlCalls& calls, NvmlGpu* UMBRA_NULLABLE gpu,
+      std::chrono::steady_clock::time_point now) const;
+
+  // umbra's process.
+  unsigned int pid_;
+  // Guards `last_`, which each read replaces.
+  mutable std::mutex mutex_;
+  // What the last read counted, or none before the first.
+  mutable std::optional<Violations> last_ UMBRA_GUARDED_BY(mutex_);
+};
 
 // NVML's calls, once NVML is loaded and initialized, or null when it
 // cannot be. The first call loads it. NVML stays loaded until the process

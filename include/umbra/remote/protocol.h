@@ -312,8 +312,11 @@ struct NodeHeartbeat {
   // Each device's live figures, in the order of the render node's devices
   // (kJoin), as the live progress shows them
   // (include/umbra/core/live_devices.h). Each figure may be absent. On the
-  // wire, a device is 4 optionals: the time waited in nanoseconds, the
-  // memory in use and in all in bytes, and the slowdown as a byte.
+  // wire, a device is 7 optionals: the time waited in nanoseconds, the
+  // memory in use and in all in bytes, the slowdown as a byte, and a GPU's
+  // shares of the last second busy, throttled and taken by other processes,
+  // as doubles. The GPUs' shares make the machine's GPU line: `umbra join`
+  // shows its own, and `umbra render` those of the render node it forks.
   std::vector<core::LiveFigures> devices;
 };
 

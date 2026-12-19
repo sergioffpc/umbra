@@ -230,8 +230,11 @@ class ShownPhase {
     }
     marks_.BeginRedraw();
     std::vector<std::string> lines;
-    for (std::string line :
-         {CpuMemoryLine(*window_, marks_), IoLine(*window_, marks_)}) {
+    for (std::string line : {
+             CpuMemoryLine(*window_, marks_),
+             GpuLine(*window_, marks_),
+             IoLine(*window_, marks_),
+         }) {
       if (!line.empty()) {
         lines.push_back("  " + std::move(line));
       }

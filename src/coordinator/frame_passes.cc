@@ -475,6 +475,7 @@ std::expected<void, Fault> FramePasses::Hear(
   if (heartbeat->frame != frame_) {
     return {};
   }
+  measures_->Heard(member, heartbeat->devices);
   const std::size_t products =
       std::min(heartbeat->finished.size(), product_frames_->size());
   for (std::size_t index = 0; index < products; ++index) {

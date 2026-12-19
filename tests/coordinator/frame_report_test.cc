@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "umbra/core/file_system.h"
 #include "umbra/device/device.h"
 #include "umbra/ext/json/json.h"
 #include "umbra/remote/protocol.h"
@@ -103,7 +104,7 @@ FrameReport ReportOf(std::uint32_t samples,
   report.render_nodes = std::move(nodes);
   report.peak_rss_bytes = std::uint64_t{1} << 30U;
   report.system.cpus = 8;
-  report.product_file_systems = {""};
+  report.product_file_systems = {core::FileSystem{}};
   return report;
 }
 
@@ -217,12 +218,41 @@ TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
                        R"("batch_seconds":7.25,"seconds":30)"),
             std::string::npos)
       << *line;
-  EXPECT_NE(line->find(R"("waiting_seconds":1.5})"), std::string::npos)
+  EXPECT_NE(line->find(R"("waiting_seconds":1.5,)"), std::string::npos)
       << *line;
   EXPECT_NE(line->find(R"("film_interval_seconds":12.0,"film_seconds":0.25,)"),
             std::string::npos)
       << *line;
   EXPECT_EQ(line->find("hints"), std::string::npos) << *line;
+}
+
+// A render node's entry holds the type and the kind of the scene's file
+// system, for a mount. Both are null on a local disk.
+TEST(FrameReportTest, TheLineHoldsTheScenesFileSystemOnAMount) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 1, 16, PhaseTime(2.0)),
+                    NodeOf(2, "render-02", 1, 16, PhaseTime(2.0)),
+                    NodeOf(3, "render-03", 1, 16, PhaseTime(2.0))});
+  report.render_nodes.at(0).figures->scene_file_system = {
+      .kind = core::FileSystemKind::kLocalDisk, .type = "xfs"};
+  report.render_nodes.at(1).figures->scene_file_system = {
+      .kind = core::FileSystemKind::kNetworkMount, .type = "nfs"};
+  report.render_nodes.at(2).figures->scene_file_system = {
+      .kind = core::FileSystemKind::kOtherMount, .type = "virtiofs"};
+  const auto line = ext::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("scene_file_system":null,)"
+                       R"("scene_file_system_kind":null)"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("scene_file_system":"nfs",)"
+                       R"("scene_file_system_kind":"network")"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("scene_file_system":"virtiofs",)"
+                       R"("scene_file_system_kind":"other")"),
+            std::string::npos)
+      << *line;
 }
 
 // Each device's entry holds the samples it dropped over the frame, summed
@@ -272,6 +302,68 @@ TEST(FrameReportTest, AFilmIntervalHeldAtTheLongestFires) {
   EXPECT_EQ(hints.front().render_node, "render-01");
   EXPECT_TRUE(hints.front().remedy.contains("render farm"))
       << hints.front().remedy;
+}
+
+// A device whose heartbeats said it ran slowed down a tenth of its render
+// fires device-throttled, about its render node and itself. Its entry holds
+// the time and the reason. A device whose heartbeats could not tell has
+// null figures. The case slows cpu1 down by heat 6 s of its 30 s.
+TEST(FrameReportTest, ADeviceSlowedDownFiresAboutItAndIsReported) {
+  RenderNodeFrame hot = NodeOf(1, "render-01", 2, 16, PhaseTime(2.0));
+  hot.measures.slowdowns = {
+      {.device = "cpu1", .thermal = PhaseTime(6.0), .power = PhaseTime(0.0)}};
+  FrameReport report = ReportOf(64, {hot});
+  report.hints = ReportHints(report);
+  const std::vector<render::Hint>& hints = report.hints;
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.front().rule, "device-throttled");
+  EXPECT_EQ(hints.front().render_node, "render-01");
+  EXPECT_EQ(hints.front().device, "cpu1");
+  const auto line = ext::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("waiting_seconds":1.5,"throttled_seconds":null,)"
+                       R"("throttle_reason":null})"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("waiting_seconds":1.5,"throttled_seconds":6.0,)"
+                       R"("throttle_reason":"thermal"})"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("device":"cpu1")"), std::string::npos) << *line;
+}
+
+// The coordinator's checkpoints fire checkpoint-io as its writes fire
+// write-io. The frame's line holds each checkpoint written, and the
+// coordinator's own machine with its CPU figures. The case blocks 3 s of a
+// 4 s checkpoint of 64 KiB on a local disk.
+TEST(FrameReportTest, ACheckpointBlockedOnIoFiresAndIsReported) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
+  render::CheckpointWriteStatistics checkpoint;
+  checkpoint.time = PhaseTime(4.0);
+  checkpoint.bytes = 64 * kKiB;
+  checkpoint.io.blocked = PhaseTime(3.0);
+  checkpoint.io.written_bytes = 64 * kKiB;
+  report.checkpoints = {checkpoint};
+  report.system.cpu_pressure = PhaseTime(0.5);
+  const std::vector<render::Hint> hints = ReportHints(report);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.front().rule, "checkpoint-io");
+  EXPECT_TRUE(hints.front().render_node.empty());
+  const auto line = ext::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("checkpoints":[{"seconds":4.0,"bytes":65536,)"
+                       R"("blocked_seconds":3.0,"major_faults":0,)"
+                       R"("read_bytes":0,"written_bytes":65536,)"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("peak_rss_bytes":1073741824,"system":{)"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("cpus":8,"cpu_pressure_seconds":0.5,)"
+                       R"("cpu_usage_seconds":null})"),
+            std::string::npos)
+      << *line;
 }
 
 }  // namespace
