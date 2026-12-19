@@ -21,8 +21,8 @@ This image shows what the latest release renders. Each release renders
 with what the release adds. The image is the denoised color, through the
 ACES 2.0 SDR view for sRGB.
 
-Umbra renders on every NUMA node of the machine at once, or on the ones you
-choose. You can watch the frames clear up, pass by pass, in
+Umbra renders on every NUMA node and NVIDIA GPU of the machine at once, or
+on the ones you choose. You can watch the frames clear up, pass by pass, in
 [tev](https://github.com/Tom94/tev). Umbra's lights behave as real lights
 do: every light lights everything. Umbra ignores the artistic controls that
 USD offers, such as light linking and diffuse and specular multipliers. It
@@ -69,8 +69,8 @@ bounces from surface to surface:
   diffuse color of a UsdPreviewSurface, or the base color of a standard or
   OpenPBR surface. A base color that is textured renders as 18% gray. So does
   a base color read from a primvar such as `displayColor`.
-- **CPU devices render.** GPU devices compute no light. A render leaves them
-  out, with a warning.
+- **CPU and NVIDIA GPU devices render**, alone or together. A GPU computes
+  the same light as a CPU.
 
 **Until 1.0.0, any release may break compatibility.** A breaking change bumps
 the minor version.

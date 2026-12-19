@@ -308,18 +308,15 @@ coordinator node writes files.
 
 ```sh
 umbra devices                                  # the devices umbra can render on
-umbra render scene.usda --devices=cpu0,cpu1    # render on these only
+umbra render scene.usda --devices=cpu0,gpu0    # render on these only
 ```
 
 A device is a CPU NUMA node (`cpu0`, `cpu1`, …) or an NVIDIA GPU (`gpu0`,
 `gpu1`, …). `umbra devices` lists every NUMA node and every GPU. It says
-which GPUs umbra can use. By default a run uses every NUMA node, and they
-share each frame's work.
-
-A run uses no GPU. CPU devices compute the light of the scene, and GPU
-devices compute none. A frame that both shared would thus mix two images. A
-run without `--devices` warns that it leaves the GPUs out. umbra refuses a
-run that names a GPU, such as `--devices=gpu0`, with a usage error.
+which GPUs umbra can use. By default a run uses every NUMA node and every
+GPU umbra can use, and they share each frame's work. CPU and GPU devices
+compute the same light, so a frame they share is one image.
+`--devices=gpu0` renders on the first GPU alone.
 
 `umbra render` runs as two processes:
 

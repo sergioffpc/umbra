@@ -12,8 +12,7 @@
 // 3. ResolveDevices takes "all", or no value, for every device a render may
 //    use. It takes "none" for no device. Otherwise it splits --devices at
 //    commas, and looks each name up in the order given. It rejects empty,
-//    unknown and repeated names. It rejects the GPUs too, which compute no
-//    light (CanRender).
+//    unknown and repeated names.
 // 4. CreateDevices makes a CPU device per chosen node and a GPU device per
 //    chosen GPU. It loads the GPU module at the first GPU only.
 
@@ -36,7 +35,6 @@
 #include "umbra/base/bridge/osl/osl.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/contract/metric/device_kind.h"
@@ -54,9 +52,8 @@ using ::umbra::base::machine::CpuNode;
 using ::umbra::device::gpu::GpuDevice;
 using ::umbra::device::gpu::GpuUsability;
 
-// The error of a --devices value that names no device, a device twice, or a
-// device that cannot render. Its code, kInvalidArgument, makes it a usage
-// error.
+// The error of a --devices value that names no device, or a device twice.
+// Its code, kInvalidArgument, makes it a usage error.
 Error DeviceError(std::string message) {
   return {ErrorCode::kInvalidArgument, std::move(message)};
 }
@@ -66,20 +63,13 @@ bool IsEveryDevice(std::string_view spec) {
   return spec.empty() || spec == "all";
 }
 
-// The device of `devices` named `name`. Fails when there is none, or when a
-// render may not use the device.
+// The device of `devices` named `name`. Fails when there is none.
 std::expected<RenderDevice, Error> FindDevice(
     std::string_view name, std::span<const RenderDevice> devices) {
   const auto found = std::ranges::find(devices, name, &RenderDevice::name);
   if (found == devices.end()) {
     return std::unexpected(DeviceError(std::format(
         "unknown device '{}'; run umbra devices to list them", name)));
-  }
-  if (!CanRender(found->kind())) {
-    return std::unexpected(DeviceError(std::format(
-        "device '{}' cannot render: GPU devices compute no light, only CPU "
-        "devices do; name CPU devices, such as --devices=cpu0",
-        name)));
   }
   return *found;
 }
@@ -185,35 +175,10 @@ std::vector<RenderDevice> RenderDevices(const Hardware& hardware) {
   return devices;
 }
 
-bool CanRender(DeviceKind kind) { return kind == DeviceKind::kCpu; }
-
-void WarnDevicesLeftOut(std::string_view spec,
-                        std::span<const RenderDevice> devices) {
-  if (!IsEveryDevice(spec)) {
-    return;
-  }
-  std::string names;
-  for (const RenderDevice& device : devices) {
-    if (!CanRender(device.kind())) {
-      names += names.empty() ? device.name : std::format(", {}", device.name);
-    }
-  }
-  if (!names.empty()) {
-    UMBRA_LOG_WARNING(kDevice,
-                      "Rendering without {}: GPU devices compute no light, "
-                      "only CPU devices do",
-                      names);
-  }
-}
-
 std::expected<std::vector<RenderDevice>, Error> ResolveDevices(
     std::string_view spec, std::span<const RenderDevice> devices) {
   if (IsEveryDevice(spec)) {
-    std::vector<RenderDevice> every(devices.begin(), devices.end());
-    std::erase_if(every, [](const RenderDevice& device) {
-      return !CanRender(device.kind());
-    });
-    return every;
+    return std::vector<RenderDevice>(devices.begin(), devices.end());
   }
   if (spec == "none") {
     return std::vector<RenderDevice>();

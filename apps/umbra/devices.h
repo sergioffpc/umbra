@@ -92,28 +92,14 @@ struct RenderDevice {
 // the usable GPUs.
 [[nodiscard]] std::vector<RenderDevice> RenderDevices(const Hardware& hardware);
 
-// Whether a render may use the devices of `kind`. CPU devices compute the
-// light of a scene. GPU devices compute no light. They show the base color
-// of what each camera ray meets
-// (include/umbra/render/backend/integrator/placeholder.h). The devices of a
-// frame share its passes. So a GPU next to a CPU would mix two images.
-[[nodiscard]] bool CanRender(DeviceKind kind);
-
 // The devices among `devices` that the --devices value `spec` names
-// ("cpu0,cpu1"), in its order. "all" and an empty `spec` give every device
-// a render may use (see CanRender). "none" gives no device. Only
+// ("cpu0,gpu0"), in its order. "all" and an empty `spec` give every device:
+// every CPU node and every usable GPU. "none" gives no device. Only
 // `umbra render` takes "none": it then forks no render node of its own, and
 // renders with its cluster's render nodes alone. Fails with
-// kInvalidArgument on an empty, unknown or repeated name. Fails the same on
-// the name of a device that a render may not use.
+// kInvalidArgument on an empty, unknown or repeated name.
 [[nodiscard]] std::expected<std::vector<RenderDevice>, base::core::Error>
 ResolveDevices(std::string_view spec, std::span<const RenderDevice> devices);
-
-// Warns once of the devices among `devices` that the --devices value `spec`
-// leaves out because a render may not use them, and says why. Only "all"
-// and an empty `spec` leave any out.
-void WarnDevicesLeftOut(std::string_view spec,
-                        std::span<const RenderDevice> devices);
 
 // The devices of a render, made from the RenderDevices it chose. It holds
 // too the GPU module that makes the GPU devices, which outlives them.

@@ -513,7 +513,6 @@ std::expected<void, Error> ShowDevices(const cli::ParsedCommand& global,
     if (!resolved.has_value()) {
       return std::unexpected(resolved.error());
     }
-    devices::WarnDevicesLeftOut(request.devices, every);
     chosen = *std::move(resolved);
   }
   if (global.Count("quiet") > 0) {

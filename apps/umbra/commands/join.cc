@@ -195,8 +195,8 @@ std::expected<void, Error> WriteThroughCoordinatorNode(int pipe) {
 }
 
 // The devices of a render node, on the hardware it read. They are the
-// devices that --devices names, or by default every device a render may
-// use.
+// devices that --devices names, or by default every CPU node and every
+// usable GPU.
 struct NodeDevices {
   // The machine's hardware.
   devices::Hardware hardware;
@@ -560,8 +560,6 @@ int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command) {
     return Failure(host.error());
   }
   PrintDevices(global, *node);
-  devices::WarnDevicesLeftOut(command.Value("devices"),
-                              devices::RenderDevices(node->hardware));
   auto finder = OpenFinder(parsed->cluster, options.interface);
   if (!finder.has_value()) {
     return Failure(finder.error());
