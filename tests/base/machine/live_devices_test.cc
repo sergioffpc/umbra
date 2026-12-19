@@ -5,7 +5,7 @@
 // (include/umbra/base/machine/live_devices.h): a post puts a render node's
 // devices on it, keeps each device's wait of the post before, and replaces what
 // the render node posted then; forgetting takes the render node off. The board
-// is the process's, so each test uses render node numbers of its own and
+// is the process's, so each test uses render node ids of its own and
 // forgets them at the end.
 
 #include "umbra/base/machine/live_devices.h"
@@ -17,6 +17,7 @@
 #include <optional>
 #include <vector>
 
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 
 namespace umbra::base::machine {
@@ -38,11 +39,16 @@ NamedFigures Cpu(const char* device, nanoseconds waited) {
                       .others = std::nullopt}};
 }
 
-// The devices of render node `number` on the board.
-std::vector<LiveDevice> DevicesOf(std::uint32_t number) {
+// The render node of id `id`.
+identity::RenderNodeId RenderNode(std::uint32_t id) {
+  return identity::RenderNodeId{id};
+}
+
+// The devices of render node `render_node` on the board.
+std::vector<LiveDevice> DevicesOf(identity::RenderNodeId render_node) {
   std::vector<LiveDevice> devices;
   for (const LiveDevice& device : ReadLiveDevices()) {
-    if (device.node_number == number) {
+    if (device.render_node == render_node) {
       devices.push_back(device);
     }
   }
@@ -55,10 +61,12 @@ TEST(LiveDevicesTest, ASecondPostKeepsTheWaitOfTheFirst) {
   const std::vector<NamedFigures> before = {Cpu("cpu0", nanoseconds(10))};
   const std::vector<NamedFigures> after = {Cpu("cpu0", nanoseconds(30)),
                                            Cpu("cpu1", nanoseconds(5))};
-  PostLiveDevices(901, base::quantity::HostName("render-01"), before, first);
-  PostLiveDevices(901, base::quantity::HostName("render-01"), after, second);
+  PostLiveDevices(RenderNode(901), base::quantity::HostName("render-01"),
+                  before, first);
+  PostLiveDevices(RenderNode(901), base::quantity::HostName("render-01"), after,
+                  second);
 
-  const std::vector<LiveDevice> devices = DevicesOf(901);
+  const std::vector<LiveDevice> devices = DevicesOf(RenderNode(901));
   ASSERT_EQ(devices.size(), 2U);
   EXPECT_EQ(devices.at(0).node, base::quantity::HostName("render-01"));
   EXPECT_EQ(devices.at(0).named.figures.waited, nanoseconds(30));
@@ -67,20 +75,20 @@ TEST(LiveDevicesTest, ASecondPostKeepsTheWaitOfTheFirst) {
   EXPECT_EQ(devices.at(0).before->waited, nanoseconds(10));
   EXPECT_EQ(devices.at(0).before->heard, first);
   EXPECT_FALSE(devices.at(1).before.has_value());
-  ForgetLiveDevices(901);
+  ForgetLiveDevices(RenderNode(901));
 }
 
 TEST(LiveDevicesTest, ForgettingARenderNodeLeavesTheOthers) {
   const std::vector<NamedFigures> devices = {Cpu("cpu0", nanoseconds(0))};
-  PostLiveDevices(902, base::quantity::HostName("render-02"), devices,
-                  Clock::now());
-  PostLiveDevices(903, base::quantity::HostName("render-03"), devices,
-                  Clock::now());
-  ForgetLiveDevices(902);
+  PostLiveDevices(RenderNode(902), base::quantity::HostName("render-02"),
+                  devices, Clock::now());
+  PostLiveDevices(RenderNode(903), base::quantity::HostName("render-03"),
+                  devices, Clock::now());
+  ForgetLiveDevices(RenderNode(902));
 
-  EXPECT_TRUE(DevicesOf(902).empty());
-  EXPECT_EQ(DevicesOf(903).size(), 1U);
-  ForgetLiveDevices(903);
+  EXPECT_TRUE(DevicesOf(RenderNode(902)).empty());
+  EXPECT_EQ(DevicesOf(RenderNode(903)).size(), 1U);
+  ForgetLiveDevices(RenderNode(903));
 }
 
 // A wait that began 3 s before the first heartbeat, and has not ended,
@@ -111,16 +119,17 @@ TEST(WaitClockTest, ADeviceStarvedAcrossHeartbeatsWaitedAllOfTheLastOne) {
   for (const int second : {3, 4, 5}) {
     const Clock::time_point heard = start + std::chrono::seconds(second);
     const std::vector<NamedFigures> devices = {Cpu("cpu0", clock.Total(heard))};
-    PostLiveDevices(904, base::quantity::HostName("render-04"), devices, heard);
+    PostLiveDevices(RenderNode(904), base::quantity::HostName("render-04"),
+                    devices, heard);
     if (second == 3) {
       continue;
     }
-    const LiveDevice device = DevicesOf(904).at(0);
+    const LiveDevice device = DevicesOf(RenderNode(904)).at(0);
     ASSERT_TRUE(device.before.has_value());
     EXPECT_EQ(*device.named.figures.waited - *device.before->waited,
               device.heard - device.before->heard);
   }
-  ForgetLiveDevices(904);
+  ForgetLiveDevices(RenderNode(904));
 }
 
 }  // namespace

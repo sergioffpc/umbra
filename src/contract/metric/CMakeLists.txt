@@ -11,5 +11,6 @@ umbra_add_module(
   base::bridge::json
   base::core
   base::diagnostic
+  base::identity
   base::machine
   base::quantity)

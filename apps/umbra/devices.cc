@@ -29,6 +29,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "umbra/base/bridge/embree/embree.h"
@@ -36,7 +37,9 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/cpu_topology.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/gpu/module_abi.h"
@@ -72,7 +75,7 @@ std::expected<RenderDevice, Error> FindDevice(
     return std::unexpected(DeviceError(std::format(
         "unknown device '{}'; run umbra devices to list them", name)));
   }
-  if (!CanRender(found->kind)) {
+  if (!CanRender(found->kind())) {
     return std::unexpected(DeviceError(std::format(
         "device '{}' cannot render: GPU devices compute no light, only CPU "
         "devices do; name CPU devices, such as --devices=cpu0",
@@ -109,12 +112,15 @@ std::expected<device::gpu::Module*, Error> LoadOnce(
 std::expected<std::unique_ptr<device::pipeline::Device>, Error> Create(
     const RenderDevice& device,
     std::optional<device::gpu::Module>& module UMBRA_LIFETIMEBOUND) {
-  if (device.kind == DeviceKind::kCpu) {
-    return std::make_unique<device::cpu::CpuDevice>(device.index);
+  if (const auto* const node =
+          std::get_if<base::identity::NumaNode>(&device.id)) {
+    return std::make_unique<device::cpu::CpuDevice>(*node);
   }
+  const base::identity::CudaOrdinal ordinal =
+      std::get<base::identity::CudaOrdinal>(device.id);
   return LoadOnce(module)
       .and_then([&](device::gpu::Module* loaded) {
-        return loaded->CreateDevice(device.index);
+        return loaded->CreateDevice(ordinal);
       })
       .transform_error([&](const Error& error) {
         return Error(error.code(), std::format("device {}: {}", device.name,
@@ -132,8 +138,12 @@ void Own(std::unique_ptr<device::pipeline::Device> device,
 
 }  // namespace
 
-std::string DeviceName(DeviceKind kind, int index) {
-  return std::format("{}{}", kind == DeviceKind::kCpu ? "cpu" : "gpu", index);
+std::string DeviceName(base::identity::NumaNode node) {
+  return contract::metric::DeviceName(node);
+}
+
+std::string DeviceName(base::identity::CudaOrdinal ordinal) {
+  return contract::metric::DeviceName(ordinal);
 }
 
 std::expected<Hardware, Error> ReadHardware() {
@@ -157,9 +167,8 @@ std::vector<RenderDevice> RenderDevices(const Hardware& hardware) {
                   (hardware.gpus.has_value() ? hardware.gpus->gpus.size() : 0));
   for (const CpuNode& node : hardware.cpus) {
     devices.push_back({
-        .kind = DeviceKind::kCpu,
-        .index = node.node,
-        .name = DeviceName(DeviceKind::kCpu, node.node),
+        .id = node.node,
+        .name = DeviceName(node.node),
     });
   }
   if (!hardware.gpus.has_value()) {
@@ -168,9 +177,8 @@ std::vector<RenderDevice> RenderDevices(const Hardware& hardware) {
   for (const GpuDevice& gpu : hardware.gpus->gpus) {
     if (gpu.usability == GpuUsability::kUsable) {
       devices.push_back({
-          .kind = DeviceKind::kGpu,
-          .index = gpu.ordinal,
-          .name = DeviceName(DeviceKind::kGpu, gpu.ordinal),
+          .id = gpu.ordinal,
+          .name = DeviceName(gpu.ordinal),
       });
     }
   }
@@ -186,7 +194,7 @@ void WarnDevicesLeftOut(std::string_view spec,
   }
   std::string names;
   for (const RenderDevice& device : devices) {
-    if (!CanRender(device.kind)) {
+    if (!CanRender(device.kind())) {
       names += names.empty() ? device.name : std::format(", {}", device.name);
     }
   }
@@ -203,7 +211,7 @@ std::expected<std::vector<RenderDevice>, Error> ResolveDevices(
   if (IsEveryDevice(spec)) {
     std::vector<RenderDevice> every(devices.begin(), devices.end());
     std::erase_if(every, [](const RenderDevice& device) {
-      return !CanRender(device.kind);
+      return !CanRender(device.kind());
     });
     return every;
   }
@@ -244,9 +252,9 @@ std::expected<CreatedDevices, Error> CreateDevices(
     }
     Own(*std::move(made), created);
     // The denoiser may run on any GPU the render chose.
-    if (device.kind == DeviceKind::kGpu) {
-      created.gpus.push_back(
-          {.cuda_ordinal = device.index, .name = device.name});
+    if (const auto* const ordinal =
+            std::get_if<base::identity::CudaOrdinal>(&device.id)) {
+      created.gpus.push_back({.cuda_ordinal = *ordinal, .name = device.name});
     }
   }
   return created;

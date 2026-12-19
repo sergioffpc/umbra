@@ -28,6 +28,7 @@
 
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/bridge/embree/owners.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/contract/prim/change_set.h"
@@ -99,7 +100,7 @@ TEST(EmbreeMemoryTest, AGoneDevicesAccountIsChargedNoMore) {
   const std::array prototypes = {grid.prototype};
   for (int round = 0; round < 20; ++round) {
     {
-      CpuDevice device(0);
+      CpuDevice device(base::identity::NumaNode{0});
       contract::prim::ChangeSet changes;
       changes.ids = {.prototypes = 1};
       changes.prototypes.added = prototypes;

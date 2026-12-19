@@ -14,15 +14,57 @@
 // 2. A pass counts once, whether its heartbeat or its partial film comes
 //    first.
 // 3. A lost render node's finished, unsent passes leave the count.
+// 4. The passes of a checkpoint count as folded, and are no render node's.
+//
+// A render node's id and a count of passes do not stand for each other. The
+// file's static assertions show that a call with the two swapped, or with a
+// pass's index for the count, does not compile.
 
 #include "umbra/coordinator/run/product_progress.h"
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <type_traits>
+
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 
 namespace umbra::coordinator::run {
 namespace {
+
+using ::umbra::base::identity::RenderNodeId;
+using ::umbra::base::quantity::PassCount;
+using ::umbra::base::quantity::PassIndex;
+
+// Two render nodes of a run, by their ids.
+constexpr RenderNodeId kNode1{1};
+constexpr RenderNodeId kNode2{2};
+
+// A count of `passes` passes.
+constexpr PassCount Passes(std::uint32_t passes) { return PassCount(passes); }
+
+// A call of ProductProgress::Heard with a `Node` and a `Passes`.
+template <typename Node, typename Passes>
+concept HearsWith = requires(ProductProgress progress, Node node,
+                             Passes passes) { progress.Heard(node, passes); };
+
+// A heartbeat names its render node by id, then its count of passes.
+static_assert(HearsWith<RenderNodeId, PassCount>);
+// The two swapped do not compile.
+static_assert(!HearsWith<PassCount, RenderNodeId>);
+// A pass's index is not a count of passes.
+static_assert(!HearsWith<RenderNodeId, PassIndex>);
+// A frame is no render node.
+static_assert(!HearsWith<base::quantity::FrameIndex, PassCount>);
+// Raw numbers are neither.
+static_assert(!HearsWith<std::uint32_t, std::uint32_t>);
+// A checkpoint's passes come with no render node.
+static_assert(std::is_invocable_v<decltype(&ProductProgress::Resumed),
+                                  ProductProgress&, PassCount>);
+static_assert(!std::is_invocable_v<decltype(&ProductProgress::Resumed),
+                                   ProductProgress&, RenderNodeId, PassCount>);
 
 // The progress advances with each heartbeat between two partial films. A
 // heartbeat of 2 finished passes counts 2 before any partial film folds.
@@ -30,17 +72,17 @@ TEST(ProductProgressTest, AdvancesWithHeartbeatsBetweenFilms) {
   base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
   ProductProgress progress(&phase);
   EXPECT_EQ(phase.Work(), 0U);
-  progress.Heard(1, 2);
+  progress.Heard(kNode1, Passes(2));
   EXPECT_EQ(phase.Work(), 2U);
-  progress.Heard(1, 4);
+  progress.Heard(kNode1, Passes(4));
   EXPECT_EQ(phase.Work(), 4U);
   // A partial film folds 3 of the 4 passes. The fourth is finished and
   // still unsent.
-  progress.Folded(1, 3);
+  progress.Folded(kNode1, Passes(3));
   EXPECT_EQ(phase.Work(), 4U);
-  progress.Heard(1, 6);
+  progress.Heard(kNode1, Passes(6));
   EXPECT_EQ(phase.Work(), 6U);
-  progress.Folded(1, 3);
+  progress.Folded(kNode1, Passes(3));
   EXPECT_EQ(phase.Work(), 6U);
   static_cast<void>(phase.Finish());
 }
@@ -52,16 +94,16 @@ TEST(ProductProgressTest, CountsAPassOnceWhicheverComesFirst) {
   base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
   ProductProgress progress(&phase);
   // The partial film arrives before the heartbeat that reports its passes.
-  progress.Folded(1, 3);
+  progress.Folded(kNode1, Passes(3));
   EXPECT_EQ(phase.Work(), 3U);
-  progress.Heard(1, 2);
+  progress.Heard(kNode1, Passes(2));
   EXPECT_EQ(phase.Work(), 3U);
-  progress.Heard(1, 5);
+  progress.Heard(kNode1, Passes(5));
   EXPECT_EQ(phase.Work(), 5U);
   // A second render node sends its partial film after its heartbeat.
-  progress.Heard(2, 3);
+  progress.Heard(kNode2, Passes(3));
   EXPECT_EQ(phase.Work(), 8U);
-  progress.Folded(2, 3);
+  progress.Folded(kNode2, Passes(3));
   EXPECT_EQ(phase.Work(), 8U);
   static_cast<void>(phase.Finish());
 }
@@ -71,20 +113,45 @@ TEST(ProductProgressTest, CountsAPassOnceWhicheverComesFirst) {
 TEST(ProductProgressTest, TakesALostRenderNodesUnsentPassesOff) {
   base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
   ProductProgress progress(&phase);
-  progress.Heard(1, 4);
-  progress.Folded(1, 2);
-  progress.Heard(2, 1);
+  progress.Heard(kNode1, Passes(4));
+  progress.Folded(kNode1, Passes(2));
+  progress.Heard(kNode2, Passes(1));
   EXPECT_EQ(phase.Work(), 5U);
   // Render node 1 is lost with 2 finished passes unsent. The 2 folded
   // passes stay.
-  progress.Lost(1);
+  progress.Lost(kNode1);
   EXPECT_EQ(phase.Work(), 3U);
   // A late heartbeat of the lost render node counts nothing.
-  progress.Heard(1, 6);
+  progress.Heard(kNode1, Passes(6));
   EXPECT_EQ(phase.Work(), 3U);
   // Render node 2 renders the lost passes again, and they count again.
-  progress.Heard(2, 3);
+  progress.Heard(kNode2, Passes(3));
   EXPECT_EQ(phase.Work(), 5U);
+  static_cast<void>(phase.Finish());
+}
+
+// The passes of the checkpoint a product frame resumes from count as
+// folded, and are no render node's. Each render node's passes count whole
+// on top of them, and a lost render node takes none of them off.
+TEST(ProductProgressTest, CountsACheckpointsPassesAsNoRenderNodes) {
+  base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
+  ProductProgress progress(&phase);
+  progress.Resumed(Passes(5));
+  EXPECT_EQ(phase.Work(), 5U);
+  // Render node 1 finishes 2 passes of its own, then sends them.
+  progress.Heard(kNode1, Passes(2));
+  EXPECT_EQ(phase.Work(), 7U);
+  progress.Folded(kNode1, Passes(2));
+  EXPECT_EQ(phase.Work(), 7U);
+  // Render node 2 is lost with 3 finished passes unsent. Only they leave.
+  progress.Heard(kNode2, Passes(3));
+  EXPECT_EQ(phase.Work(), 10U);
+  progress.Lost(kNode2);
+  EXPECT_EQ(phase.Work(), 7U);
+  // The id of no render node holds none of the checkpoint's passes: a
+  // heartbeat under it counts whole.
+  progress.Heard(base::identity::kNoRenderNode, Passes(1));
+  EXPECT_EQ(phase.Work(), 8U);
   static_cast<void>(phase.Finish());
 }
 

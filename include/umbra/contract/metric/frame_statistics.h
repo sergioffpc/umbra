@@ -66,6 +66,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/io_wait.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -323,7 +324,7 @@ struct DeviceRenderStatistics {
   // The sample passes the device rendered. The devices' passes add up to
   // the product's samples per pixel. Each device's share of them is its
   // share of the work.
-  std::uint32_t passes = 0;
+  base::quantity::PassCount passes;
   // The batches the device took the passes in, each about 100 ms long
   // (include/umbra/contract/pass/batch_size.h).
   std::uint32_t batches = 0;
@@ -353,7 +354,7 @@ struct RenderStatistics {
   // add up to more than the frame's render.
   PhaseTime time{};
   // The sample passes rendered, one sample of every pixel each.
-  std::uint32_t samples_per_pixel = 0;
+  base::quantity::SampleCount samples_per_pixel;
   // The pixels of the product's data window.
   std::uint64_t pixels = 0;
   // One per device of the render, in their order.

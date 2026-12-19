@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "umbra/base/bridge/embree/embree.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/quantity.h"
@@ -124,7 +125,7 @@ contract::prim::ChangeSet Added(const contract::prim::Prototype& prototype) {
 TEST(CpuCopiesTest, CountsEveryArrayCopiedAndHeld) {
   ASSERT_TRUE(base::bridge::embree::Initialize().has_value());
   const Mesh mesh;
-  CpuDevice device(0);
+  CpuDevice device(base::identity::NumaNode{0});
   ASSERT_TRUE(device.Commit(Added(mesh.prototype())).has_value());
 
   const contract::metric::CommitFigures figures = device.last_commit();
@@ -139,7 +140,7 @@ TEST(CpuCopiesTest, CountsEveryArrayCopiedAndHeld) {
 TEST(CpuCopiesTest, CopiesOnlyThePointsOfAPointsUpdate) {
   ASSERT_TRUE(base::bridge::embree::Initialize().has_value());
   const Mesh mesh;
-  CpuDevice device(0);
+  CpuDevice device(base::identity::NumaNode{0});
   ASSERT_TRUE(device.Commit(Added(mesh.prototype())).has_value());
 
   std::array<contract::prim::UpdatedPrototype, 1> updates;
@@ -162,7 +163,7 @@ TEST(CpuCopiesTest, CopiesOnlyThePointsOfAPointsUpdate) {
 TEST(CpuCopiesTest, ReleasesTheCopiesOfARemovedPrototype) {
   ASSERT_TRUE(base::bridge::embree::Initialize().has_value());
   const Mesh mesh;
-  CpuDevice device(0);
+  CpuDevice device(base::identity::NumaNode{0});
   ASSERT_TRUE(device.Commit(Added(mesh.prototype())).has_value());
   const base::quantity::Bytes held = device.last_commit().held_bytes;
 

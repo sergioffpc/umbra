@@ -50,6 +50,7 @@
 #include "diagnostics_capture.h"
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/connection.h"
@@ -272,12 +273,12 @@ void ExpectAcceptsARenderNode(TcpListener& listener) {
   if (!accepted.has_value() || !accepted->has_value()) {
     FAIL() << "the render node's connections were not accepted";
   }
-  EXPECT_EQ((*accepted)->session, link->session);
+  EXPECT_EQ((*accepted)->render_node, link->render_node);
 }
 
 // A listener accepts a render node of its own build over TCP. Both ends hold
-// a Link of the first session. The render node's peer is the coordinator node's
-// endpoint. The socket carries messages both ways.
+// a Link of the first render node id. The render node's peer is the
+// coordinator node's endpoint. The socket carries messages both ways.
 TEST(TcpTransportTest, AcceptsARenderNodeOfItsBuild) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
@@ -291,8 +292,8 @@ TEST(TcpTransportTest, AcceptsARenderNodeOfItsBuild) {
   }
   Link& coordinator_node = **accepted;
 
-  EXPECT_EQ(link->session, 1U);
-  EXPECT_EQ(coordinator_node.session, link->session);
+  EXPECT_EQ(link->render_node, base::identity::RenderNodeId{1});
+  EXPECT_EQ(coordinator_node.render_node, link->render_node);
   EXPECT_EQ(link->peer,
             (Endpoint{.address = kLoopback, .port = listener->port()}));
   EXPECT_EQ(coordinator_node.peer.address, kLoopback);
@@ -329,7 +330,7 @@ TEST(TcpTransportTest, ARenderNodeThatWaitsLongerIsWelcomedLate) {
   const auto link = render_node.get();
   ASSERT_TRUE(link.has_value()) << link.error().message();
   ASSERT_TRUE(accepted.has_value() && accepted->has_value());
-  EXPECT_EQ((*accepted)->session, link->session);
+  EXPECT_EQ((*accepted)->render_node, link->render_node);
 
   auto closed = OpenListener();
   ASSERT_NE(closed, nullptr);
@@ -617,7 +618,7 @@ TEST(TcpTransportTest, ProvesTheClusterToken) {
   if (!accepted.has_value() || !accepted->has_value()) {
     FAIL() << "the render node's connections were not accepted";
   }
-  EXPECT_EQ((*accepted)->session, link->session);
+  EXPECT_EQ((*accepted)->render_node, link->render_node);
 }
 
 // Gives the Link of a render node joined to a listener on the loopback, and

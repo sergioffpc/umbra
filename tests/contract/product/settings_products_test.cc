@@ -21,6 +21,7 @@
 #include <string>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
@@ -90,7 +91,8 @@ TEST(SettingsProductsTest, ExpandsTheFileAndFindsTheWindow) {
 TEST(SettingsProductsTest, SamplesPerPixelDefaultTo64) {
   const auto converted = ProductsOf(OneProduct(), kFrame12);
   ASSERT_TRUE(converted.has_value()) << converted.error().message();
-  EXPECT_EQ(converted->products.at(0).samples_per_pixel, 64U);
+  EXPECT_EQ(converted->products.at(0).samples_per_pixel,
+            base::quantity::SampleCount(64));
 }
 
 // A product's own umbra:samplesPerPixel takes precedence over the settings'.
@@ -103,8 +105,10 @@ TEST(SettingsProductsTest, TheProductsSamplesTakePrecedenceOverTheSettings) {
   settings.products.at(1).samples_per_pixel = Samples(2);
   const auto converted = ProductsOf(settings, kFrame12);
   ASSERT_TRUE(converted.has_value()) << converted.error().message();
-  EXPECT_EQ(converted->products.at(0).samples_per_pixel, 8U);
-  EXPECT_EQ(converted->products.at(1).samples_per_pixel, 2U);
+  EXPECT_EQ(converted->products.at(0).samples_per_pixel,
+            base::quantity::SampleCount(8));
+  EXPECT_EQ(converted->products.at(1).samples_per_pixel,
+            base::quantity::SampleCount(2));
 }
 
 // umbra:samplesPerPixel must be an int above 0, and the error names the
@@ -147,7 +151,7 @@ TEST(SettingsProductsTest, SettingsWithNoProductsImplyOneColorProduct) {
   EXPECT_EQ(product.aspect_ratio_conform_policy,
             AspectRatioConformPolicy::kCropAperture);
   EXPECT_EQ(product.depth_of_field, DepthOfField::kDisabled);
-  EXPECT_EQ(product.samples_per_pixel, 3U);
+  EXPECT_EQ(product.samples_per_pixel, base::quantity::SampleCount(3));
   ASSERT_EQ(product.vars.size(), 1U);
   EXPECT_EQ(product.vars.at(0).name, "color");
   EXPECT_EQ(product.vars.at(0).type, ChannelType::kHalf);

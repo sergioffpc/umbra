@@ -38,8 +38,11 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/peak_rss.h"
@@ -80,12 +83,13 @@ protocol::DeviceProductFigures ProductFiguresOf(
   };
 }
 
-// Puts the live figures of `node`'s devices on the process's board, as
-// render node 0.
+// Puts the live figures of `node`'s devices on the process's board, under
+// the id of no render node: they are the process's own.
 void PostOwnDevices(const RenderNode& node,
                     std::span<const base::machine::LiveFigures> figures) {
   base::machine::PostLiveDevices(
-      0, node.host, protocol::NamedFiguresOf(node.devices, figures),
+      base::identity::kNoRenderNode, node.host,
+      protocol::NamedFiguresOf(node.devices, figures),
       std::chrono::steady_clock::now());
 }
 
@@ -115,7 +119,7 @@ void Beat(const std::stop_token& stop, Outbox& outbox,
     next = clock() + protocol::kHeartbeatInterval;
   }
   // The run's devices render no more.
-  base::machine::ForgetLiveDevices(0);
+  base::machine::ForgetLiveDevices(base::identity::kNoRenderNode);
 }
 
 RunEnd FrameService::Run() {
@@ -254,7 +258,8 @@ std::optional<RunEnd> FrameService::Handle(MessageKind kind,
 std::optional<RunEnd> FrameService::Announced(
     std::span<const std::byte> payload) {
   auto frame = protocol::ReadFrame(payload);
-  if (!frame.has_value() || frame->frame >= run_->time_codes.size()) {
+  if (!frame.has_value() ||
+      frame->frame.Position() >= run_->time_codes.size()) {
     UMBRA_LOG_WARNING(kCluster, "A malformed frame from the coordinator node");
     connection_->Close();
     return RunEnd::kFailed;
@@ -294,8 +299,11 @@ void FrameService::Frames() {
     if (!IsRenderable(*announced, synced)) {
       return;
     }
-    const std::uint32_t number = announced->frame;
-    if (auto rendered = Render(number, synced->size()); !rendered.has_value()) {
+    const base::quantity::FrameIndex number = announced->frame;
+    if (auto rendered =
+            Render(number, base::quantity::ProductCount(
+                               static_cast<std::uint32_t>(synced->size())));
+        !rendered.has_value()) {
       LeaveFailed(std::format("it failed to render frame {}", number),
                   std::string(rendered.error().message()));
       return;
@@ -304,7 +312,7 @@ void FrameService::Frames() {
     if (!announced.has_value()) {
       return;
     }
-    if (announced->frame != number + 1) {
+    if (announced->frame != number + base::quantity::FrameCount(1)) {
       Fail(std::format("Frame {} announced after frame {}", announced->frame,
                        number));
       return;
@@ -314,7 +322,7 @@ void FrameService::Frames() {
 }
 
 std::optional<protocol::FrameAnnouncement> FrameService::AwaitNextReporting(
-    std::uint32_t number) {
+    base::quantity::FrameIndex number) {
   const auto finished = std::chrono::steady_clock::now();
   std::optional<protocol::FrameAnnouncement> announced = NextAnnounced();
   protocol::RenderNodeFigures figures =
@@ -346,14 +354,15 @@ bool FrameService::IsRenderable(
 }
 
 std::expected<std::vector<std::string>, base::core::Error> FrameService::Sync(
-    std::uint32_t number) {
+    base::quantity::FrameIndex number) {
   feeds_->Prepare(number);
   next_span_.emplace();
-  return stage_->SyncFrame(number, run_->time_codes.at(number));
+  return stage_->SyncFrame(number, run_->time_codes.at(number.Position()));
 }
 
 protocol::RenderNodeFigures FrameService::FiguresOf(
-    std::uint32_t number, std::chrono::steady_clock::duration tail) {
+    base::quantity::FrameIndex number,
+    std::chrono::steady_clock::duration tail) {
   const contract::metric::FrameStatistics stage = stage_->FrameFigures();
   protocol::RenderNodeFigures figures;
   figures.frame = number;
@@ -363,7 +372,8 @@ protocol::RenderNodeFigures FrameService::FiguresOf(
   }
   figures.sync = stage.sync;
   figures.commit = stage.commit.time;
-  for (std::size_t index = 0; index < node_->devices.size(); ++index) {
+  for (base::quantity::DeviceIndex index;
+       index.Position() < node_->devices.size(); ++index) {
     figures.devices.push_back(
         DeviceFiguresOf(stage, index, contract::metric::PhaseTime(tail)));
   }
@@ -381,20 +391,21 @@ protocol::RenderNodeFigures FrameService::FiguresOf(
 }
 
 protocol::DeviceFigures FrameService::DeviceFiguresOf(
-    const contract::metric::FrameStatistics& stage, std::size_t index,
-    contract::metric::PhaseTime tail) const {
+    const contract::metric::FrameStatistics& stage,
+    base::quantity::DeviceIndex index, contract::metric::PhaseTime tail) const {
   protocol::DeviceFigures device{
-      .name = node_->devices.at(index).name,
+      .name = node_->devices.at(index.Position()).name,
       .fit = contract::metric::CommitFit::kFits,
       .commit = {},
       .products = {},
       .waiting = {},
   };
-  if (index < committed_.size()) {
-    device.fit = committed_.at(index).fit == protocol::DeviceFit::kFits
+  if (index.Position() < committed_.size()) {
+    const protocol::DeviceCommit& committed = committed_.at(index.Position());
+    device.fit = committed.fit == protocol::DeviceFit::kFits
                      ? contract::metric::CommitFit::kFits
                      : contract::metric::CommitFit::kSatOut;
-    device.commit.held_bytes = committed_.at(index).held_bytes;
+    device.commit.held_bytes = committed.held_bytes;
   }
   const auto commit =
       std::ranges::find(stage.commit.by_device, device.name,
@@ -429,7 +440,7 @@ void FrameService::PostFigures(protocol::RenderNodeFigures figures) {
 }
 
 std::expected<void, base::core::Error> FrameService::Render(
-    std::uint32_t number, std::size_t products) {
+    base::quantity::FrameIndex number, base::quantity::ProductCount products) {
   span_ = std::move(next_span_);
   next_span_.reset();
   feeds_->Begin(number, products);
@@ -457,8 +468,10 @@ std::expected<void, base::core::Error> FrameService::Render(
   feeds_->Committed(fit);
   next_ = std::unexpected(base::core::Error(base::core::ErrorCode::kInternal,
                                             "no frame synced ahead"));
-  if (number + 1 < run_->time_codes.size()) {
-    next_ = Sync(number + 1);
+  if (const base::quantity::FrameIndex next =
+          number + base::quantity::FrameCount(1);
+      next.Position() < run_->time_codes.size()) {
+    next_ = Sync(next);
   }
   return stage_->FinishFrame();
 }

@@ -43,6 +43,7 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/index.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/film_layout.h"
@@ -114,8 +115,9 @@ __global__ void CallSingleSource(const camera::CameraModel* model,
       .camera = model,
       .sampler_cache = cache,
       .spectral_tables = tables,
-      .frame = 0,
-      .passes = {.first = 0, .end = 1},
+      .frame = base::quantity::FrameIndex(0),
+      .passes = {.first = base::quantity::PassIndex(0),
+                 .end = base::quantity::PassIndex(1)},
   };
   const auto trace = [&](const camera::CameraRay&) {
     return FirstHit{
@@ -128,7 +130,7 @@ __global__ void CallSingleSource(const camera::CameraModel* model,
   const PixelSums sums = PlaceholderPixel(sampling, column, 0, trace);
   pixel::AccumulatePixel(
       pixel::Exposed(sums.Mean(), model->exposure_scale),
-      {.before = 1, .batch = sums.samples()},
+      {.before = base::quantity::SampleCount(1), .batch = sums.samples()},
       contract::film::PixelIndex(window, column, 0), *layout,
       {out, contract::film::PixelIndex(window, window.x_end - 1, 0) + 1});
 }

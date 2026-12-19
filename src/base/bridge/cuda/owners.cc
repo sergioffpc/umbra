@@ -33,6 +33,7 @@
 #include <expected>
 #include <format>
 #include <span>
+#include <utility>
 
 #include "log.h"
 #include "umbra/base/bridge/cuda/conversions.h"
@@ -42,6 +43,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/log_hook.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::bridge::cuda {
@@ -75,21 +77,23 @@ struct AtomicCounts {
 
 // The counts of the GPU of CUDA ordinal `ordinal`, or null for an ordinal
 // that is not counted.
-AtomicCounts* UMBRA_NULLABLE CountsAt(int ordinal) {
+AtomicCounts* UMBRA_NULLABLE CountsAt(identity::CudaOrdinal ordinal) {
   static std::array<AtomicCounts, kMaxCountedGpus> counts;
-  if (ordinal < 0 || ordinal >= kMaxCountedGpus) {
+  // The ordinal's number is the GPU's position among the counts.
+  const std::int32_t number = std::to_underlying(ordinal);
+  if (number < 0 || number >= kMaxCountedGpus) {
     return nullptr;
   }
-  // The check above keeps `ordinal` in range. The hardened span aborts
+  // The check above keeps `number` in range. The hardened span aborts
   // otherwise.
   return &std::span(counts)
-              .subspan(static_cast<std::size_t>(ordinal), 1)
+              .subspan(static_cast<std::size_t>(number), 1)
               .front();
 }
 
 }  // namespace
 
-BufferCounts CountsOf(int ordinal) {
+BufferCounts CountsOf(identity::CudaOrdinal ordinal) {
   const AtomicCounts* UMBRA_NULLABLE const counts = CountsAt(ordinal);
   if (counts == nullptr) {
     return {};
@@ -126,10 +130,11 @@ Result<DeviceBuffer> DeviceBuffer::Allocate(quantity::Bytes size) {
   }
   // cudaMalloc takes the size as a size_t of bytes.
   const std::size_t bytes = size.Value();
-  int ordinal = 0;
+  // The CUDA runtime gives the current GPU's ordinal as an int.
+  int current = 0;
   void* pointer = nullptr;
   if (auto allocated =
-          Check(cudaGetDevice(&ordinal), "cannot read the current device")
+          Check(cudaGetDevice(&current), "cannot read the current device")
               .and_then([&] {
                 return Check(cudaMalloc(&pointer, bytes),
                              "cannot allocate {} bytes", bytes);
@@ -137,6 +142,7 @@ Result<DeviceBuffer> DeviceBuffer::Allocate(quantity::Bytes size) {
       !allocated.has_value()) {
     return std::unexpected(allocated.error());
   }
+  const identity::CudaOrdinal ordinal{current};
   if (AtomicCounts* UMBRA_NULLABLE const counts = CountsAt(ordinal);
       counts != nullptr) {
     counts->held_bytes.fetch_add(bytes, std::memory_order_relaxed);

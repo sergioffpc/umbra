@@ -64,6 +64,9 @@ static_assert(
 
 // Two tags do not mix.
 static_assert(!Addable<FrameIndex, PassCount>);
+static_assert(!Subtractable<FrameCount, PassCount>);
+static_assert(
+    std::is_same_v<decltype(FrameCount() - FrameCount()), FrameCount>);
 static_assert(!Subtractable<FrameIndex, PassIndex>);
 static_assert(!Orderable<FrameIndex, PassIndex>);
 static_assert(!Addable<FrameCount, PassCount>);
@@ -122,7 +125,24 @@ TEST(CountTest, AddsAndCompares) {
   EXPECT_LT(PassCount(3), PassCount(4));
 }
 
+// A count takes away one no larger. 7 passes without 3 are 4 passes, and a
+// count without itself is 0.
+TEST(CountTest, TakesAwayACountNoLarger) {
+  EXPECT_EQ(PassCount(7) - PassCount(3), PassCount(4));
+  PassCount left(5);
+  left -= PassCount(5);
+  EXPECT_EQ(left, PassCount(0));
+}
+
 #ifndef NDEBUG
+
+// A count taken from a smaller one is no count. A debug build aborts rather
+// than wrap. The case takes 2 passes from 1.
+TEST(CountDeathTest, AbortsOnACountTakenFromASmallerOne) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_DEATH(static_cast<void>(PassCount(1) - PassCount(2)),
+               "fatal: invariant broken: .*no smaller");
+}
 
 // A later index subtracted from an earlier one is no count. A debug build
 // aborts rather than wrap. The case subtracts frame 2 from frame 1.

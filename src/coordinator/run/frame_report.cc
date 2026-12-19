@@ -42,6 +42,7 @@
 #include "umbra/base/diagnostic/plural.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/metric/device_kind.h"
@@ -211,7 +212,7 @@ std::vector<contract::metric::Hint> NodeHintsOf(const RenderNodeFrame& node) {
 // the render node's films against the coordinator node's budget. It fires only
 // when the render node's T is held at the longest.
 std::optional<contract::metric::Hint> FilmIntervalHintOf(
-    const RenderNodeFrame& node, std::uint64_t frames) {
+    const RenderNodeFrame& node, base::quantity::FrameCount frames) {
   const NodeMeasures& measures = node.measures;
   if (!measures.film_interval_held.has_value() ||
       !measures.film_cost.has_value()) {
@@ -251,13 +252,14 @@ std::optional<std::uint64_t> DevicesFitOf(const RenderNodeFrame& node) {
 // either.
 contract::metric::PassSpread SpreadOf(const FrameReport& report) {
   contract::metric::PassSpread spread{
-      .passes = 0,
+      .passes = {},
       .devices = 0,
       .render = report.render,
       .announced = {},
   };
   for (const ProductReport& product : report.products) {
-    spread.passes += product.samples_per_pixel;
+    spread.passes += base::quantity::TotalOf(
+        base::quantity::PassesOf(product.samples_per_pixel));
   }
   for (const RenderNodeFrame& node : report.render_nodes) {
     if (const auto fit = DevicesFitOf(node); fit.has_value()) {
@@ -277,7 +279,7 @@ std::string_view FitName(contract::metric::CommitFit fit) {
 // time, its time, and the part of that time spent waiting for work.
 Value DeviceProductOf(const network::protocol::DeviceProductFigures& product) {
   return Object{
-      {.name = "passes", .value = product.passes},
+      {.name = "passes", .value = product.passes.Value()},
       {.name = "batches", .value = product.batches},
       {
           .name = "batch_seconds",
@@ -334,7 +336,7 @@ Value DeviceOf(const network::protocol::DeviceFigures& device,
   products.reserve(device.products.size());
   for (const network::protocol::DeviceProductFigures& product :
        device.products) {
-    passes += product.passes;
+    passes += product.passes.Value();
     products.emplace_back(DeviceProductOf(product));
   }
   return Object{
@@ -415,16 +417,19 @@ Value SystemOf(const base::machine::SystemFigures& system) {
 Object MeasuresOf(const RenderNodeFrame& node) {
   const NodeMeasures& measures = node.measures;
   return Object{
-      {.name = "number", .value = node.number},
+      {.name = "number", .value = std::to_underlying(node.number)},
       {.name = "host", .value = std::string(node.host.Text())},
-      {.name = "passes", .value = measures.passes},
+      {.name = "passes", .value = measures.passes.Value()},
       {.name = "films", .value = measures.films},
       {.name = "received_bytes", .value = measures.received_bytes},
       {
           .name = "rate",
           .value = measures.rate.has_value() ? Value(*measures.rate) : Value(),
       },
-      {.name = "passes_returned", .value = measures.passes_returned},
+      {
+          .name = "passes_returned",
+          .value = measures.passes_returned.Value(),
+      },
       {
           .name = "film_interval_seconds",
           .value = measures.film_interval.has_value()
@@ -452,7 +457,7 @@ Value ProductOf(const ProductReport& product) {
               Object{
                   {
                       .name = "samples_per_pixel",
-                      .value = product.samples_per_pixel,
+                      .value = product.samples_per_pixel.Value(),
                   },
                   {.name = "films", .value = product.films},
               },
@@ -540,7 +545,7 @@ bool HasRendered(const network::protocol::DeviceFigures& device) {
   return std::ranges::any_of(
       device.products,
       [](const network::protocol::DeviceProductFigures& product) {
-        return product.passes > 0;
+        return product.passes > base::quantity::PassCount();
       });
 }
 
@@ -658,8 +663,8 @@ std::string SummaryLine(const FrameReport& report) {
   std::uint64_t passes = 0;
   std::uint64_t nodes = 0;
   for (const RenderNodeFrame& node : report.render_nodes) {
-    passes += node.measures.passes;
-    nodes += node.measures.passes > 0 ? 1 : 0;
+    passes += node.measures.passes.Value();
+    nodes += node.measures.passes > base::quantity::PassTotal() ? 1 : 0;
   }
   const std::vector<Sent> sent = SentOf(report.render_nodes);
   const std::uint64_t devices = DevicesThatRendered(sent);

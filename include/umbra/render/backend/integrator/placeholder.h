@@ -44,6 +44,7 @@
 #include "umbra/base/core/single_source.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/integrator/camera_samples.h"
@@ -105,7 +106,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline base::colorimetry::Xyz SeenOf(
 // value. `trace` finds the first hit of each camera ray. It is callable as
 // FirstHit(const CameraRay&).
 //
-// Pass s of frame f draws from the sampler of (column, row, frame f, index
+// Pass s of frame f draws from the sampler of (column, row, frame f, pass
 // s). So a pixel gets the same samples on every device, whichever device
 // renders the pass. Another frame gives other samples. An empty batch keeps
 // no sample.
@@ -114,9 +115,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelSums PlaceholderPixel(
     const PixelSampling& sampling, std::int32_t column, std::int32_t row,
     const Trace& trace) UMBRA_NONBLOCKING {
   PixelSums sums;
-  for (std::uint32_t index = sampling.passes.first; index < sampling.passes.end;
-       ++index) {
-    const sampler::Sampler sampler = SamplerOf(sampling, column, row, index);
+  for (base::quantity::PassIndex pass = sampling.passes.first;
+       pass < sampling.passes.end; ++pass) {
+    const sampler::Sampler sampler = SamplerOf(sampling, column, row, pass);
     const camera::CameraRay ray = camera::GenerateRay(
         *sampling.camera, column, row, DrawCameraSamples(sampler));
     const FirstHit hit = trace(ray);

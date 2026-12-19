@@ -22,11 +22,12 @@
 #include "umbra/contract/pass/pass_ledger.h"
 
 #include <algorithm>
-#include <cstdint>
 #include <span>
 #include <utility>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 
@@ -40,7 +41,7 @@ namespace {
 // ranges of `off` are sorted and disjoint.
 void AddUncovered(film::PassBatch range, std::span<const film::PassBatch> off,
                   film::PassRanges& left) {
-  std::uint32_t first = range.first;
+  base::quantity::PassIndex first = range.first;
   for (const film::PassBatch& cut : off) {
     if (cut.first >= range.end) {
       break;
@@ -69,22 +70,25 @@ film::PassRanges Without(const film::PassRanges& from,
   return left;
 }
 
-film::PassBatch PassLedger::Take(std::uint32_t render_node,
-                                 std::uint32_t size) {
-  film::PassBatch block{.first = 0, .end = 0};
+film::PassBatch PassLedger::Take(base::identity::RenderNodeId render_node,
+                                 base::quantity::PassCount size) {
+  // A block holds at least one pass.
+  const base::quantity::PassCount asked =
+      std::max(size, base::quantity::PassCount(1));
+  film::PassBatch block{};
   if (!returned_.ranges().empty()) {
     const film::PassBatch range = returned_.ranges().front();
     block = {
         .first = range.first,
-        .end = range.first + std::min(std::max(size, 1U), range.size()),
+        .end = range.first + std::min(asked, range.size()),
     };
     returned_ = Without(returned_, film::PassRanges{block});
   } else {
-    block = counter_.Take(std::max(size, 1U));
+    block = counter_.Take(asked);
   }
   if (!block.IsEmpty()) {
     film::PassRanges& held = held_[render_node];
-    const std::uint32_t before = held.passes();
+    const base::quantity::PassCount before = held.passes();
     held.Add(block);
     UMBRA_ASSERT(held.passes() == before + block.size(),
                  "a pass is in one place at a time: the counter and the "
@@ -94,26 +98,26 @@ film::PassBatch PassLedger::Take(std::uint32_t render_node,
   return block;
 }
 
-void PassLedger::Folded(std::uint32_t render_node,
+void PassLedger::Folded(base::identity::RenderNodeId render_node,
                         const film::PassRanges& ranges) {
   const auto found = held_.find(render_node);
   if (found == held_.end()) {
     return;
   }
   found->second = Without(found->second, ranges);
-  if (found->second.passes() == 0) {
+  if (found->second.passes() == base::quantity::PassCount()) {
     held_.erase(found);
   }
 }
 
-film::PassRanges PassLedger::Return(std::uint32_t render_node) {
+film::PassRanges PassLedger::Return(base::identity::RenderNodeId render_node) {
   const auto found = held_.find(render_node);
   if (found == held_.end()) {
     return {};
   }
   film::PassRanges returned = std::move(found->second);
   held_.erase(found);
-  const std::uint32_t before = returned_.passes();
+  const base::quantity::PassCount before = returned_.passes();
   returned_.Add(returned);
   UMBRA_ASSERT(returned_.passes() == before + returned.passes(),
                "a pass is in one place at a time: a returned pass is held "
@@ -122,7 +126,7 @@ film::PassRanges PassLedger::Return(std::uint32_t render_node) {
   return returned;
 }
 
-std::uint32_t PassLedger::PassesLeft() const {
+base::quantity::PassCount PassLedger::PassesLeft() const {
   return returned_.passes() + (counter_.count() - counter_.taken());
 }
 

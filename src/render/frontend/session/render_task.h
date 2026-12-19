@@ -51,6 +51,7 @@
 #include "frames_in_progress.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/pipeline/frame_render.h"
 #include "umbra/render/frontend/delegate/hydra.h"
@@ -148,7 +149,7 @@ class RenderTask final : public pxr::HdTask {
   // set to 0, and the render pass state that binds them.
   [[nodiscard]] static std::expected<void, base::core::Error> Bind(
       FrameProduct& into, const delegate::RenderProduct& product,
-      std::size_t index);
+      base::quantity::ProductIndex index);
   // Makes room in `frame` for its products, on `render_index`. Each product
   // gets its statistics, named after its file, and a render pass.
   void MakeRoom(FrameInProgress& frame, pxr::HdRenderIndex& render_index);
@@ -164,7 +165,7 @@ class RenderTask final : public pxr::HdTask {
   // Prepares the render of the `index`th product of `frame` once the passes
   // are created. It binds the product's buffers, and has its pass prepare it.
   [[nodiscard]] std::expected<void, base::core::Error> Prepare(
-      FrameInProgress& frame, std::size_t index);
+      FrameInProgress& frame, base::quantity::ProductIndex index);
 
   // The delegate whose prims the task syncs and whose commit it reads. The
   // delegate outlives the task.

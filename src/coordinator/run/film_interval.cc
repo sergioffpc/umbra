@@ -17,11 +17,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <optional>
 #include <ranges>
 
 #include "umbra/base/math/scalar.h"
+#include "umbra/base/quantity/numbered.h"
 
 namespace umbra::coordinator::run {
 
@@ -39,7 +39,8 @@ FilmInterval FilmIntervalOf(std::chrono::duration<double> cost,
   };
 }
 
-void FilmCosts::Add(std::uint32_t product, std::chrono::duration<double> cost) {
+void FilmCosts::Add(base::quantity::ProductIndex product,
+                    std::chrono::duration<double> cost) {
   const auto [smoothed, first] = smoothed_.try_emplace(product, cost.count());
   if (!first) {
     smoothed->second =

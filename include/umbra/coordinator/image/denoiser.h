@@ -91,6 +91,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/identity/identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -99,7 +100,7 @@ namespace umbra::coordinator::image {
 // A GPU that a render uses, on which the render may denoise its products.
 struct Gpu {
   // The GPU's CUDA ordinal.
-  int cuda_ordinal = 0;
+  base::identity::CudaOrdinal cuda_ordinal{};
   // umbra's name for the GPU ("gpu0").
   std::string name;
 };
@@ -107,7 +108,7 @@ struct Gpu {
 // Where a denoiser runs: a GPU, or the CPU.
 struct DenoiseDevice {
   // The CUDA ordinal of the GPU; none for the CPU.
-  std::optional<int> cuda_ordinal;
+  std::optional<base::identity::CudaOrdinal> cuda_ordinal;
   // umbra's name for the GPU ("gpu0"); empty for the CPU.
   std::string name;
 };

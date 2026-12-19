@@ -45,6 +45,7 @@
 namespace umbra::coordinator::run {
 namespace {
 
+using ::umbra::coordinator::run::scripted::BatchOf;
 using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::run::scripted::FakeRenderNode;
 using ::umbra::coordinator::run::scripted::Passes;
@@ -90,8 +91,8 @@ std::vector<Passes> RenderTheRest(FakeRenderNode& node, std::uint32_t samples,
 void ExpectFoldedOnce(const RunFigures& figures, std::uint32_t samples) {
   ASSERT_EQ(figures.products.size(), 1U);
   EXPECT_EQ(figures.products.front().folded,
-            contract::film::PassRanges({{.first = 0, .end = samples}}));
-  EXPECT_EQ(figures.products.front().passes_folded, samples);
+            contract::film::PassRanges({BatchOf(0, samples)}));
+  EXPECT_EQ(figures.products.front().passes_folded.Value(), samples);
 }
 
 // A render node lost mid-film returns the partial film's passes. The
@@ -251,9 +252,9 @@ TEST_F(LossesTest, ALostRenderNodesEntryHoldsTheCoordinatorNodesMeasuresOnly) {
   EXPECT_EQ(gone.host, base::quantity::HostName("render-01"));
   EXPECT_EQ(gone.lost, RenderNodeFrame::Lost::kYes);
   EXPECT_FALSE(gone.figures.has_value());
-  EXPECT_EQ(gone.measures.passes, 1U);
+  EXPECT_EQ(gone.measures.passes.Value(), 1U);
   EXPECT_EQ(gone.measures.films, 1U);
-  EXPECT_EQ(gone.measures.passes_returned, 1U);
+  EXPECT_EQ(gone.measures.passes_returned.Value(), 1U);
   EXPECT_GT(gone.measures.received_bytes, base::quantity::Bytes());
   const auto line = base::bridge::json::Serialize(RenderNodeOf(gone));
   ASSERT_TRUE(line.has_value());
@@ -268,8 +269,8 @@ TEST_F(LossesTest, ALostRenderNodesEntryHoldsTheCoordinatorNodesMeasuresOnly) {
   EXPECT_EQ(stayed.lost, RenderNodeFrame::Lost::kNo);
   EXPECT_TRUE(stayed.gone.empty());
   ASSERT_TRUE(stayed.figures.has_value());
-  EXPECT_EQ(stayed.figures->frame, 0U);
-  EXPECT_EQ(stayed.measures.passes, 2U);
+  EXPECT_EQ(stayed.figures->frame.Value(), 0U);
+  EXPECT_EQ(stayed.measures.passes.Value(), 2U);
   const auto kept = base::bridge::json::Serialize(RenderNodeOf(stayed));
   ASSERT_TRUE(kept.has_value());
   EXPECT_EQ(kept->find("lost"), std::string::npos) << *kept;
@@ -318,7 +319,8 @@ TEST_F(LossesTest, PassesReturnedAnswerARequestThatWaits) {
   EXPECT_TRUE(other.StaysQuiet());
   lost.Vanish();
   const contract::film::PassBatch returned = other.NextBlock();
-  EXPECT_EQ((Passes{returned.first, returned.end}), (Passes{0, 2}));
+  EXPECT_EQ((Passes{returned.first.Value(), returned.end.Value()}),
+            (Passes{0, 2}));
   other.SendFilm(0, 0, 2);
   EXPECT_TRUE(other.NextBlock().IsEmpty());
   EXPECT_EQ(other.Next().kind, MessageKind::kEnd);

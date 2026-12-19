@@ -37,13 +37,16 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "scratch_directory.h"
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -54,6 +57,14 @@ namespace umbra::coordinator::checkpoint {
 namespace {
 
 using ::umbra::base::core::ErrorCode;
+
+// The passes from `first` up to, and not including, `end`.
+contract::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
+  return {
+      .first = base::quantity::PassIndex(first),
+      .end = base::quantity::PassIndex(end),
+  };
+}
 
 // A var of `channels` values per pixel, over a data window of `pixels`
 // pixels. The means differ from pixel to pixel and from var to var. So a
@@ -114,8 +125,8 @@ CheckpointFrame AFrame() {
       .resolution = {4, 2},
       .data_origin = {0, 0},
       .data_size = {4, 2},
-      .samples_per_pixel = 16,
-      .ranges = {{.first = 0, .end = 4}, {.first = 8, .end = 12}},
+      .samples_per_pixel = base::quantity::SampleCount(16),
+      .ranges = {Passes(0, 4), Passes(8, 12)},
       .samples = std::vector<float>(8, 8.0F),
       .vars = {},
   };
@@ -129,8 +140,8 @@ CheckpointFrame AFrame() {
       .resolution = {2, 3},
       .data_origin = {1, 1},
       .data_size = {1, 2},
-      .samples_per_pixel = 8,
-      .ranges = {{.first = 0, .end = 8}},
+      .samples_per_pixel = base::quantity::SampleCount(8),
+      .ranges = {Passes(0, 8)},
       .samples = std::vector<float>(2, 8.0F),
       .vars = {},
   };
@@ -279,6 +290,42 @@ TEST(CheckpointFileTest, WritesTheSameBytesForTheSameRunAndFrame) {
   EXPECT_TRUE(bytes == BytesOf(abbreviated));
 }
 
+// The value of the attribute `name` of `part`, or none when `part` has no
+// such attribute.
+template <typename T>
+std::optional<T> AttributeOf(const base::bridge::oiio::ExrReadPart& part,
+                             std::string_view name) {
+  const auto found = std::ranges::find(
+      part.attributes, name, &base::bridge::oiio::ExrReadAttribute::name);
+  if (found == part.attributes.end() ||
+      !std::holds_alternative<T>(found->value)) {
+    return std::nullopt;
+  }
+  return std::get<T>(found->value);
+}
+
+// The file keeps the numbers of a product as it always has, whatever types
+// hold them in memory. A part's header gives the product's index, its
+// samples per pixel and its passes as 32-bit integers, and its ranges of
+// passes as text. The case reads the header of beauty's first part, without
+// ReadCheckpoint.
+TEST(CheckpointFileTest, WritesAProductsNumbersAsTheFileHoldsThem) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), AFrame()).has_value());
+
+  const auto parts = base::bridge::oiio::ReadMultipartExr(path);
+
+  ASSERT_TRUE(parts.has_value()) << parts.error().message();
+  ASSERT_FALSE(parts->empty());
+  const base::bridge::oiio::ExrReadPart& beauty = parts->front();
+  EXPECT_EQ(AttributeOf<std::int32_t>(beauty, "umbra:product"), 0);
+  EXPECT_EQ(AttributeOf<std::int32_t>(beauty, "umbra:samplesPerPixel"), 16);
+  EXPECT_EQ(AttributeOf<std::int32_t>(beauty, "umbra:passes"), 8);
+  EXPECT_EQ(AttributeOf<std::string>(beauty, "umbra:passRanges"),
+            "[0,4) [8,12)");
+}
+
 // A checkpoint of the default time reads back with no time code.
 TEST(CheckpointFileTest, ReadsBackTheDefaultTime) {
   const ScratchDirectory scratch;
@@ -301,7 +348,7 @@ TEST(CheckpointFileTest, WritesOverTheLastCheckpoint) {
   CheckpointFrame frame = AFrame();
   ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frame).has_value());
   frame.products.pop_back();
-  frame.products.front().ranges = {{.first = 0, .end = 12}};
+  frame.products.front().ranges = {Passes(0, 12)};
 
   ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frame).has_value());
   const auto stored = ReadCheckpoint(path);

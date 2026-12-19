@@ -61,6 +61,7 @@
 #include <optional>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -79,7 +80,7 @@ inline constexpr double kPassTimeWeight = 0.5;
 struct SharedPasses {
   // The passes at hand: those left of the product, or those the feed holds.
   // 0 when the feed holds none yet, and the device is to wait for some.
-  std::uint32_t left = 0;
+  base::quantity::PassCount left;
   // The devices taking passes of the product now, this one included.
   std::uint32_t devices = 1;
 };
@@ -95,9 +96,9 @@ class BatchSize {
   // Batches of `passes` passes, at least 1, whatever time they take. A test
   // uses it, since a test must not depend on how fast its machine runs. A
   // benchmark uses it as a baseline to compare with.
-  [[nodiscard]] static BatchSize Fixed(std::uint32_t passes) {
+  [[nodiscard]] static BatchSize Fixed(base::quantity::PassCount passes) {
     BatchSize size;
-    size.fixed_ = std::max(passes, 1U);
+    size.fixed_ = std::max(passes, base::quantity::PassCount(1));
     return size;
   }
 
@@ -105,7 +106,7 @@ class BatchSize {
   // the most a film counts. When other devices take from `shared` too, at
   // most the device's share. The counter or the feed then cuts the batch at
   // the passes it has at hand.
-  [[nodiscard]] std::uint32_t Next(SharedPasses shared) const {
+  [[nodiscard]] base::quantity::PassCount Next(SharedPasses shared) const {
     if (fixed_.has_value()) {
       return *fixed_;
     }
@@ -114,8 +115,9 @@ class BatchSize {
 
   // Folds into the smoothed time per pass the `time` that a batch of
   // `passes` passes took. `passes` is at least 1.
-  void Rendered(std::uint32_t passes, std::chrono::duration<double> time) {
-    const std::chrono::duration<double> newest = time / passes;
+  void Rendered(base::quantity::PassCount passes,
+                std::chrono::duration<double> time) {
+    const std::chrono::duration<double> newest = time / passes.Value();
     if (!pass_time_.has_value()) {
       pass_time_ = newest;
       return;
@@ -127,30 +129,35 @@ class BatchSize {
   // The most passes a device takes of `shared`: one part in 2D of those
   // left, rounded up, for D devices. No limit for a device alone, which no
   // other device waits for. No limit either before any pass is at hand.
-  [[nodiscard]] static std::uint32_t ShareOf(SharedPasses shared) {
-    if (shared.devices <= 1 || shared.left == 0) {
-      return film::kMostSamplesCounted;
+  [[nodiscard]] static base::quantity::PassCount ShareOf(SharedPasses shared) {
+    if (shared.devices <= 1 || shared.left == base::quantity::PassCount()) {
+      return base::quantity::PassesOf(film::kMostSamplesCounted);
     }
     const std::uint64_t parts = std::uint64_t{2} * shared.devices;
-    return static_cast<std::uint32_t>((shared.left + parts - 1) / parts);
+    return base::quantity::PassCount(
+        static_cast<std::uint32_t>((shared.left.Value() + parts - 1) / parts));
   }
 
   // The passes that last kBatchTarget at the smoothed time per pass. 1
   // before the first batch.
-  [[nodiscard]] std::uint32_t ForTheTarget() const {
+  [[nodiscard]] base::quantity::PassCount ForTheTarget() const {
     if (!pass_time_.has_value()) {
-      return 1;
+      return base::quantity::PassCount(1);
     }
+    // The most passes a batch holds: as many as a film counts samples.
+    const base::quantity::PassCount most =
+        base::quantity::PassesOf(film::kMostSamplesCounted);
     // Compares before it divides. A time of zero, from a clock too coarse
     // for the batch, asks for the most.
-    if (*pass_time_ * film::kMostSamplesCounted <= kBatchTarget) {
-      return film::kMostSamplesCounted;
+    if (*pass_time_ * most.Value() <= kBatchTarget) {
+      return most;
     }
-    return std::max(static_cast<std::uint32_t>(kBatchTarget / *pass_time_), 1U);
+    return base::quantity::PassCount(
+        std::max(static_cast<std::uint32_t>(kBatchTarget / *pass_time_), 1U));
   }
 
   // The size of every batch, when it is fixed.
-  std::optional<std::uint32_t> fixed_;
+  std::optional<base::quantity::PassCount> fixed_;
   // The smoothed time per pass. None before the first batch.
   std::optional<std::chrono::duration<double>> pass_time_;
 };

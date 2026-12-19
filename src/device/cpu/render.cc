@@ -57,6 +57,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/memory_policy.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_size.h"
@@ -242,8 +243,8 @@ std::expected<void, base::core::Error> RenderBatches(
         // from the device's render state, not from this thread's stack.
         state.inputs.passes = batch;
         state.inputs.counts = {
-            .before = hand_off.passes(),
-            .batch = batch.size(),
+            .before = base::quantity::SamplesIn(hand_off.passes()),
+            .batch = base::quantity::SamplesIn(batch.size()),
         };
         const RenderState& read = state;
         // Finding the thread's buffer asks oneTBB, which no annotation

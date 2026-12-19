@@ -37,6 +37,7 @@
 #include "umbra/base/colorimetry/colorimetry.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/network.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
@@ -51,6 +52,23 @@ namespace umbra::coordinator::run {
 namespace {
 
 using render::frontend::session::StageRender;
+
+// The product frame of product number `product` of frame `frame`.
+network::protocol::ProductFrame ProductFrameOf(std::uint32_t frame,
+                                               std::uint32_t product) {
+  return {
+      .frame = base::quantity::FrameIndex(frame),
+      .product = base::quantity::ProductIndex(product),
+  };
+}
+
+// The batch of the passes from `first` up to, and not including, `end`.
+contract::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
+  return {
+      .first = base::quantity::PassIndex(first),
+      .end = base::quantity::PassIndex(end),
+  };
+}
 
 // A stage of two render products of 4 × 2 pixels. The beauty holds color,
 // in 4 passes. The aux holds depth, in 2 passes.
@@ -175,7 +193,8 @@ void SendFilm(network::transport::Connection& connection,
   Expect(connection, network::transport::MessageKind::kFilmSend);
   // One plane holds every float. The coordinator node reads the planes as one
   // stream, however the partial film cuts it.
-  std::vector<float> counts(kPixels, static_cast<float>(ranges.passes()));
+  std::vector<float> counts(kPixels,
+                            static_cast<float>(ranges.passes().Value()));
   std::vector<float> means(floats, value);
   const std::vector<contract::product::FilmVar> planes{
       {.source = contract::product::VarSource::kColor,
@@ -237,17 +256,19 @@ TEST_F(CoordinatorNodeDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
   ASSERT_TRUE(
       network::protocol::Send(connection,
                               network::protocol::CommittedFrame{
-                                  .frame = 0, .devices = {{}}, .views = {}})
+                                  .frame = base::quantity::FrameIndex(0),
+                                  .devices = {{}},
+                                  .views = {}})
           .has_value());
 
   // The beauty arrives in two partial films, of 1 pass at 1 and 3 passes
   // at 3. Its mean goes from 1 to (1 + 3 × 3)/4 = 2.5. The aux arrives in
   // one partial film, which folds while the beauty shows.
-  const network::protocol::ProductFrame beauty{.frame = 0, .product = 0};
-  const network::protocol::ProductFrame aux{.frame = 0, .product = 1};
-  SendFilm(connection, beauty, {{.first = 0, .end = 1}}, kBeautyFloats, 1.0F);
-  SendFilm(connection, aux, {{.first = 0, .end = 2}}, kAuxFloats, 7.0F);
-  SendFilm(connection, beauty, {{.first = 1, .end = 4}}, kBeautyFloats, 3.0F);
+  const network::protocol::ProductFrame beauty = ProductFrameOf(0, 0);
+  const network::protocol::ProductFrame aux = ProductFrameOf(0, 1);
+  SendFilm(connection, beauty, {BatchOf(0, 1)}, kBeautyFloats, 1.0F);
+  SendFilm(connection, aux, {BatchOf(0, 2)}, kAuxFloats, 7.0F);
+  SendFilm(connection, beauty, {BatchOf(1, 4)}, kBeautyFloats, 3.0F);
   Expect(connection, network::transport::MessageKind::kEnd);
   // The render node sends no figures and closes. The coordinator node waits for
   // none.

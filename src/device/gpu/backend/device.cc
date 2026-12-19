@@ -65,6 +65,8 @@
 #include "umbra/base/bridge/optix/owners.h"
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -90,7 +92,7 @@ using memory::PrimKind;
 
 // Fails when the GPU of CUDA ordinal `ordinal` is older than sm_120, or when
 // the runtime cannot read its compute capability.
-Result<void> CheckArchitecture(int ordinal) {
+Result<void> CheckArchitecture(base::identity::CudaOrdinal ordinal) {
   const auto major = base::bridge::cuda::ComputeCapabilityMajor(
       ordinal, "cannot describe device {}", ordinal);
   if (!major.has_value()) {
@@ -284,7 +286,8 @@ Result<DeviceBuffer> GatherInstances(const Prototypes& prototypes,
 
 }  // namespace
 
-Result<std::unique_ptr<ModuleDevice>> ModuleDevice::Create(int ordinal) {
+Result<std::unique_ptr<ModuleDevice>> ModuleDevice::Create(
+    base::identity::CudaOrdinal ordinal) {
   if (auto usable = base::bridge::optix::Initialize()
                         .and_then([&] { return CheckArchitecture(ordinal); })
                         .and_then([&] {
@@ -307,11 +310,11 @@ Result<std::unique_ptr<ModuleDevice>> ModuleDevice::Create(int ordinal) {
                                         *std::move(context));
 }
 
-ModuleDevice::ModuleDevice(int ordinal, base::bridge::cuda::Stream stream,
+ModuleDevice::ModuleDevice(base::identity::CudaOrdinal ordinal,
+                           base::bridge::cuda::Stream stream,
                            base::bridge::optix::DeviceContext context)
     : ordinal_(ordinal),
-      name_(contract::metric::DeviceName(contract::metric::DeviceKind::kGpu,
-                                         ordinal)),
+      name_(contract::metric::DeviceName(ordinal)),
       stream_(std::move(stream)),
       context_(std::move(context)) {
   Log(base::diagnostic::LogLevel::kDebug,
@@ -523,7 +526,8 @@ Result<void> ModuleDevice::PrepareRender(
 }
 
 Result<std::uint64_t> ModuleDevice::RenderPasses(
-    const contract::film::PassBatch& batch, std::uint32_t rendered) {
+    const contract::film::PassBatch& batch,
+    base::quantity::PassCount rendered) {
   return MakeCurrent().and_then(
       [&] { return renderer_.RenderPasses(batch, rendered, stream_.get()); });
 }

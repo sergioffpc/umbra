@@ -158,20 +158,21 @@ struct PathBuffer {
 static_assert(sizeof(PathBuffer) <= kMostPathBytes,
               "a thread's paths stay in its core's L2");
 
-// The item of `items` at `index`. The index is below the number of items.
+// The item of `items` at `position`. The position is below the number of
+// items.
 template <typename T, std::size_t kSize>
 [[nodiscard]] inline T& At(std::array<T, kSize>& items UMBRA_LIFETIMEBOUND,
-                           std::size_t index) [[clang::nonblocking]] {
-  return std::span<T>(items).subspan(index, 1).front();
+                           std::size_t position) [[clang::nonblocking]] {
+  return std::span<T>(items).subspan(position, 1).front();
 }
 
-// The item of `items` at `index`, to read. The index is below the number
-// of items.
+// The item of `items` at `position`, to read. The position is below the
+// number of items.
 template <typename T, std::size_t kSize>
 [[nodiscard]] inline const T& At(
-    const std::array<T, kSize>& items UMBRA_LIFETIMEBOUND, std::size_t index)
+    const std::array<T, kSize>& items UMBRA_LIFETIMEBOUND, std::size_t position)
     [[clang::nonblocking]] {
-  return std::span<const T>(items).subspan(index, 1).front();
+  return std::span<const T>(items).subspan(position, 1).front();
 }
 
 // Adds `entry`, of the path `path`, to the end of `queue`. A path queue has

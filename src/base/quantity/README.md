@@ -28,6 +28,12 @@ Public headers (`include/umbra/base/quantity/`):
       exposure scales light by.
   - `index.h`: `Index<Tag>`, a position in a sequence, and `Count<Tag>`,
     how many of a thing there are. The tag says what they number.
+  - `numbered.h`: the tags of what a run numbers, and so the width of
+    each. They are a frame, a render product, a sample pass, a sample, and
+    a device of a render node. A total of passes over several products or
+    frames has a wider tag of its own. The file names each index and count:
+    `FrameIndex`, `FrameCount`, `ProductIndex`, `ProductCount`, `PassIndex`,
+    `PassCount`, `SampleCount`, `DeviceIndex`, `PassTotal`.
   - `fraction.h`: `Fraction`, a share of a whole. An assertion keeps it
     within [0, 1]. `ShareOf` makes the share a part is of its whole.
     `FromHundredths` makes the share of a whole percentage, and

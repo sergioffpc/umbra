@@ -10,6 +10,7 @@ umbra_add_test(
   DEPENDS
   base::bridge::json
   base::core
+  base::identity
   base::machine
   base::quantity
   contract::metric)

@@ -19,6 +19,7 @@
 
 #include "../validation/faulty_change_sets.h"
 #include "umbra/base/bridge/embree/embree.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/gpu/module_abi.h"
@@ -54,7 +55,7 @@ TEST(GpuIdFaultTest, FailsAFaultyChangeSetAsTheCpuDeviceDoes) {
     SCOPED_TRACE(faulty.name);
     const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
     ASSERT_NE(gpu, nullptr);
-    cpu::CpuDevice cpu(0);
+    cpu::CpuDevice cpu(base::identity::NumaNode{0});
     const auto on_gpu = gpu->Commit(faulty.changes);
     const auto on_cpu = cpu.Commit(faulty.changes);
     ASSERT_FALSE(on_gpu.has_value());

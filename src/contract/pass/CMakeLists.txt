@@ -11,6 +11,8 @@ umbra_add_module(
   DEPENDS
   base::core
   base::diagnostic
+  base::identity
   base::machine
+  base::quantity
   contract::film
   contract::product)

@@ -37,6 +37,7 @@
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/base/quantity/network.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -94,11 +95,11 @@ TEST_F(FilmIntervalTest, TheRuleKeepsTheFilmsWithinTheBudget) {
 TEST_F(FilmIntervalTest, TheCostSumsTheSmoothedCostOfEachProduct) {
   FilmCosts costs;
   EXPECT_FALSE(costs.PerInterval().has_value());
-  costs.Add(0, duration<double>(0.4));
-  costs.Add(1, duration<double>(0.2));
+  costs.Add(base::quantity::ProductIndex(0), duration<double>(0.4));
+  costs.Add(base::quantity::ProductIndex(1), duration<double>(0.2));
   ASSERT_TRUE(costs.PerInterval().has_value());
   EXPECT_NEAR(costs.PerInterval()->count(), 0.6, kNear);
-  costs.Add(0, duration<double>(0.8));
+  costs.Add(base::quantity::ProductIndex(0), duration<double>(0.8));
   EXPECT_NEAR(costs.PerInterval()->count(), 0.5 + 0.2, kNear);
 }
 
@@ -119,8 +120,7 @@ TEST_F(FilmIntervalTest, FilmsOfAFewTenthsAmongFourRenderNodesSettleAtTwelve) {
   network::protocol::PassBlock block = first.AskProduct(0);
   EXPECT_EQ(block.film_interval, kShortestFilmInterval);
   for (int film = 0; film < 3; ++film) {
-    first.SendFilmCosting(0, block.passes.first, block.passes.end, run.clock(),
-                          milliseconds(300));
+    first.SendFilmCosting(0, block.passes, run.clock(), milliseconds(300));
     block = first.AskProduct(0);
     EXPECT_NEAR(block.film_interval.count(), 12.0, kNear) << film;
   }
@@ -136,8 +136,7 @@ TEST_F(FilmIntervalTest, FilmsOfAFewMillisecondsStayAtOneSecond) {
 
   network::protocol::PassBlock block = node.AskProduct(0);
   for (int film = 0; film < 3; ++film) {
-    node.SendFilmCosting(0, block.passes.first, block.passes.end, run.clock(),
-                         milliseconds(5));
+    node.SendFilmCosting(0, block.passes, run.clock(), milliseconds(5));
     block = node.AskProduct(0);
     EXPECT_EQ(block.film_interval, kShortestFilmInterval) << film;
   }
@@ -159,12 +158,10 @@ TEST_F(FilmIntervalTest, FilmsBeyondTheBudgetAreHeldAtSixtyWithAHint) {
 
   network::protocol::PassBlock block = node.AskProduct(0);
   EXPECT_EQ(block.film_interval, kShortestFilmInterval);
-  node.SendFilmCosting(0, block.passes.first, block.passes.end, run.clock(),
-                       milliseconds(7000));
+  node.SendFilmCosting(0, block.passes, run.clock(), milliseconds(7000));
   block = node.AskProduct(0);
   EXPECT_EQ(block.film_interval, kLongestFilmInterval);
-  node.SendFilmCosting(0, block.passes.first, block.passes.end, run.clock(),
-                       milliseconds(7000));
+  node.SendFilmCosting(0, block.passes, run.clock(), milliseconds(7000));
   EXPECT_TRUE(node.NextBlock().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
 
@@ -201,10 +198,9 @@ TEST_F(FilmIntervalTest, ALastFilmBeyondTheBudgetStillEndsWithTheHint) {
   ASSERT_EQ(node.AwaitFrame(), 0U);
 
   const network::protocol::PassBlock block = node.AskProduct(0);
-  ASSERT_EQ(block.passes.first, 0U);
-  ASSERT_EQ(block.passes.end, 2U);
-  node.SendFilmCosting(0, block.passes.first, block.passes.end, run.clock(),
-                       milliseconds(7000));
+  ASSERT_EQ(block.passes.first.Value(), 0U);
+  ASSERT_EQ(block.passes.end.Value(), 2U);
+  node.SendFilmCosting(0, block.passes, run.clock(), milliseconds(7000));
   EXPECT_TRUE(node.NextBlock().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
 
@@ -231,8 +227,7 @@ TEST_F(FilmIntervalTest, TIsChosenAgainAsRenderNodesJoinAndLeave) {
   ASSERT_TRUE(first.Join().has_value());
   ASSERT_EQ(first.AwaitFrame(), 0U);
   network::protocol::PassBlock block = first.AskProduct(0);
-  first.SendFilmCosting(0, block.passes.first, block.passes.end, run.clock(),
-                        milliseconds(300));
+  first.SendFilmCosting(0, block.passes, run.clock(), milliseconds(300));
   block = first.AskProduct(0);
   EXPECT_NEAR(block.film_interval.count(), 3.0, kNear);
 

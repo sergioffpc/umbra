@@ -7,7 +7,8 @@
 // what an index and a count are.
 //
 // An identity only compares, such as a render node, a port or a prim. An
-// identity is an enum class with an explicit underlying type instead.
+// identity is an enum class with an explicit underlying type instead
+// (include/umbra/base/identity/identity.h).
 //
 // A frame, a pass and a render node's number are all unsigned integers. A
 // function may take a frame and a pass in one order, and another function
@@ -22,7 +23,8 @@
 //   are the frame being rendered and the next pass. Two indices do not add,
 //   since their sum depends on where the sequence starts.
 // - A count is how many of a thing there are. Examples are the passes of a
-//   batch and the samples of a pixel. Counts of one tag add.
+//   batch and the samples of a pixel. Counts of one tag add, and a count
+//   takes away one no larger.
 //
 // An index plus a count is an index. The difference of two indices is the
 // count between them:
@@ -67,8 +69,8 @@ template <typename Tag>
 concept Numbered =
     std::is_empty_v<Tag> && std::is_unsigned_v<typename Tag::Rep>;
 
-// Is how many of the things `Tag` names there are. Counts of one tag add
-// and compare. A default count is zero.
+// Is how many of the things `Tag` names there are. Counts of one tag add,
+// subtract and compare. A default count is zero.
 template <Numbered Tag>
 class Count {
  public:
@@ -99,6 +101,21 @@ class Count {
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr Count operator+(Count lhs,
                                                                    Count rhs) {
     return lhs += rhs;
+  }
+
+  // Takes `other`, of this tag, away. `other` is no more than this count. A
+  // count below zero is no count, and would wrap.
+  UMBRA_HOST_DEVICE constexpr Count& operator-=(Count other) {
+    UMBRA_EXPECTS(other.value_ <= value_,
+                  "a count is taken from one no smaller");
+    value_ = static_cast<Rep>(value_ - other.value_);
+    return *this;
+  }
+
+  // What is left of `lhs` without `rhs`, which is no more than `lhs`.
+  UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr Count operator-(Count lhs,
+                                                                   Count rhs) {
+    return lhs -= rhs;
   }
 
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr bool operator==(

@@ -39,8 +39,10 @@
 #include "diagnostics_capture.h"
 #include "fake_render_node.h"
 #include "stage_render.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/network.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"
 #include "umbra/base/quantity/time_code.h"
@@ -87,7 +89,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
                        double commit = 0.5, Bytes rss = Bytes(),
                        Bytes held = Bytes()) {
   RenderNodeFrame node;
-  node.number = number;
+  node.number = base::identity::RenderNodeId{number};
   node.host = base::quantity::HostName(std::move(host));
   node.fit = static_cast<std::uint32_t>(did.size());
   network::protocol::RenderNodeFigures figures;
@@ -96,15 +98,15 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
   figures.peak_rss_bytes = rss;
   for (std::size_t index = 0; index < did.size(); ++index) {
     const Did& one = did.at(index);
-    const std::string name =
-        contract::metric::DeviceName(DeviceKind::kCpu, static_cast<int>(index));
+    const std::string name = contract::metric::DeviceName(
+        base::identity::NumaNode{static_cast<std::int32_t>(index)});
     node.devices.push_back(
         {.name = name, .kind = DeviceKind::kCpu, .memory_bytes = Bytes()});
     figures.devices.push_back({
         .name = name,
         .fit = contract::metric::CommitFit::kFits,
         .commit = {.held_bytes = held},
-        .products = {{.passes = one.passes,
+        .products = {{.passes = base::quantity::PassCount(one.passes),
                       .batches = 1,
                       .batch_time = PhaseTime(one.seconds - one.waiting),
                       .time = PhaseTime(one.seconds),
@@ -112,7 +114,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
                       .dropped_samples = 0}},
         .waiting = PhaseTime(one.waiting),
     });
-    node.measures.passes += one.passes;
+    node.measures.passes += base::quantity::PassTotal(one.passes);
   }
   node.figures = std::move(figures);
   return node;
@@ -123,7 +125,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
 FrameReport FrameOf(std::uint32_t frame, base::quantity::TimeCode time_code,
                     double seconds, std::vector<RenderNodeFrame> nodes) {
   FrameReport report;
-  report.frame = frame;
+  report.frame = base::quantity::FrameIndex(frame);
   report.time_code = time_code;
   report.render = PhaseTime(seconds);
   report.render_nodes = std::move(nodes);
@@ -156,7 +158,7 @@ TEST(ClusterMapTest, TheRenderNodesPercentagesAddUpTo100) {
                NodeOf(2, "render-02", {{.passes = 1, .seconds = 10.0}}),
                NodeOf(3, "render-03", {{.passes = 1, .seconds = 10.0}})})};
   const ClusterMap map = ClusterMapOf(frames);
-  EXPECT_EQ(map.passes, 3U);
+  EXPECT_EQ(map.passes.Value(), 3U);
   ASSERT_EQ(map.render_nodes.size(), 3U);
   EXPECT_EQ(map.render_nodes.at(0).share, FromHundredths(34));
   EXPECT_EQ(map.render_nodes.at(1).share, FromHundredths(33));
@@ -203,7 +205,7 @@ TEST(ClusterMapTest, EachRenderNodesDevicesPercentagesAddUpToItsOwn) {
 TEST(ClusterMapTest, ARenderNodeLostMidFrameKeepsThePassesFoldedFromItsFilms) {
   RenderNodeFrame lost = NodeOf(1, "render-01", {{}, {}});
   lost.figures.reset();
-  lost.measures.passes = 4;
+  lost.measures.passes = base::quantity::PassTotal(4);
   lost.lost = RenderNodeFrame::Lost::kYes;
   lost.gone = "its connection closed";
   const std::vector<FrameReport> frames{
@@ -217,18 +219,18 @@ TEST(ClusterMapTest, ARenderNodeLostMidFrameKeepsThePassesFoldedFromItsFilms) {
           {lost, NodeOf(2, "render-02", {{.passes = 12, .seconds = 10.0}})}),
   };
   const ClusterMap map = ClusterMapOf(frames);
-  EXPECT_EQ(map.passes, 32U);
+  EXPECT_EQ(map.passes.Value(), 32U);
   ASSERT_EQ(map.render_nodes.size(), 2U);
   const RenderNodeRow& node = map.render_nodes.at(0);
   EXPECT_EQ(node.lost, RenderNodeRow::Lost::kYes);
-  EXPECT_EQ(node.passes, 12U);
+  EXPECT_EQ(node.passes.Value(), 12U);
   EXPECT_EQ(node.share, FromHundredths(38));
-  EXPECT_EQ(map.render_nodes.at(1).passes, 20U);
+  EXPECT_EQ(map.render_nodes.at(1).passes.Value(), 20U);
   EXPECT_EQ(map.render_nodes.at(1).share, FromHundredths(62));
   EXPECT_EQ(map.render_nodes.at(1).lost, RenderNodeRow::Lost::kNo);
   ASSERT_EQ(node.devices.size(), 2U);
-  EXPECT_EQ(node.devices.at(0).passes, 9U);
-  EXPECT_EQ(node.devices.at(1).passes, 3U);
+  EXPECT_EQ(node.devices.at(0).passes.Value(), 9U);
+  EXPECT_EQ(node.devices.at(1).passes.Value(), 3U);
   EXPECT_EQ(WholeHundredthsOf(node.devices.at(0).share_of_render) +
                 WholeHundredthsOf(node.devices.at(1).share_of_render),
             WholeHundredthsOf(node.share));
@@ -270,7 +272,7 @@ TEST(ClusterMapTest, RatesAndWaitsAreOverTheTimeEachTookPart) {
   const DeviceRow& device = node.devices.at(0);
   EXPECT_EQ(device.name, "cpu0");
   EXPECT_EQ(device.kind, DeviceKind::kCpu);
-  EXPECT_EQ(device.passes, 30U);
+  EXPECT_EQ(device.passes.Value(), 30U);
   EXPECT_EQ(device.time, PhaseTime(24.0));
   EXPECT_EQ(device.waiting, PhaseTime(4.0));
   EXPECT_EQ(std::format("{:.0}", device.WaitingShare()), "17%");
@@ -372,17 +374,17 @@ TEST_F(ClusterMapRunTest, ARenderNodeLostMidFrameKeepsThePassesOfItsFilms) {
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   const ClusterMap map = ClusterMapOf(figures->frames);
-  EXPECT_EQ(map.passes, 3U);
+  EXPECT_EQ(map.passes.Value(), 3U);
   ASSERT_EQ(map.render_nodes.size(), 2U);
   const RenderNodeRow& gone = map.render_nodes.at(0);
   EXPECT_EQ(gone.host, base::quantity::HostName("render-01"));
   EXPECT_EQ(gone.lost, RenderNodeRow::Lost::kYes);
-  EXPECT_EQ(gone.passes, 1U);
+  EXPECT_EQ(gone.passes.Value(), 1U);
   EXPECT_EQ(gone.share, FromHundredths(33));
   EXPECT_EQ(gone.devices.size(), 2U);
   const RenderNodeRow& stayed = map.render_nodes.at(1);
   EXPECT_EQ(stayed.lost, RenderNodeRow::Lost::kNo);
-  EXPECT_EQ(stayed.passes, 2U);
+  EXPECT_EQ(stayed.passes.Value(), 2U);
   EXPECT_EQ(stayed.share, FromHundredths(67));
 }
 

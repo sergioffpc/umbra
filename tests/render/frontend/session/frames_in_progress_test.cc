@@ -30,6 +30,7 @@
 
 #include "stage_render.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/device/cpu/cpu_device.h"
@@ -42,8 +43,8 @@ namespace {
 // devices, they outlive the first device's commit and go with the last.
 TEST(FramesInProgressTest, HostCopiesLiveUntilEveryDeviceHasCommitted) {
   ASSERT_TRUE(StageRender::Initialize().has_value());
-  device::cpu::CpuDevice cpu0(0);
-  device::cpu::CpuDevice cpu1(0);
+  device::cpu::CpuDevice cpu0(base::identity::NumaNode{0});
+  device::cpu::CpuDevice cpu1(base::identity::NumaNode{0});
   const std::array<device::pipeline::Device*, 2> devices{&cpu0, &cpu1};
   // What the prims' host copies hold, until the frames free them.
   std::optional<std::vector<float>> host_copies(std::in_place, 3, 1.0F);

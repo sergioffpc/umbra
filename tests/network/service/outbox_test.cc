@@ -23,6 +23,7 @@
 
 #include "in_memory_transport.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -35,6 +36,23 @@ namespace {
 
 using ::umbra::network::transport::MessageKind;
 using ::umbra::network::transport::ReceiveStatus;
+
+// The product frame of product number `product` of frame `frame`.
+protocol::ProductFrame ProductFrameOf(std::uint32_t frame,
+                                      std::uint32_t product) {
+  return {
+      .frame = base::quantity::FrameIndex(frame),
+      .product = base::quantity::ProductIndex(product),
+  };
+}
+
+// The batch of the passes from `first` up to, and not including, `end`.
+contract::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
+  return {
+      .first = base::quantity::PassIndex(first),
+      .end = base::quantity::PassIndex(end),
+  };
+}
 
 // How long a test waits for a message from the outbox's thread before the
 // test fails. It is far longer than a send in memory takes.
@@ -78,7 +96,9 @@ void PostHeartbeat(Outbox& outbox) {
 // Posts a block request on `outbox`.
 void PostRequest(Outbox& outbox) {
   outbox.Post([](transport::Connection& connection) {
-    return protocol::Send(connection, protocol::PassRequest{.frame = 0});
+    return protocol::Send(
+        connection,
+        protocol::PassRequest{.frame = base::quantity::FrameIndex(0)});
   });
 }
 
@@ -106,7 +126,9 @@ TEST(OutboxTest, SendsWhatIsPostedOnAThreadOtherThanThePosters) {
   std::future<std::thread::id> sent_on = sender.get_future();
   outbox.Post([&sender](transport::Connection& connection) {
     sender.set_value(std::this_thread::get_id());
-    return protocol::Send(connection, protocol::PassRequest{.frame = 0});
+    return protocol::Send(
+        connection,
+        protocol::PassRequest{.frame = base::quantity::FrameIndex(0)});
   });
   ASSERT_EQ(sent_on.wait_for(kPatience), std::future_status::ready);
   EXPECT_NE(sent_on.get(), std::this_thread::get_id());
@@ -145,10 +167,9 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
        .pixels = color,
        .channels = 4},
   };
-  const contract::film::PassRanges ranges{{.first = 0, .end = 1}};
+  const contract::film::PassRanges ranges{BatchOf(0, 1)};
   Outbox outbox(*pair.render_node);
-  outbox.Begin(
-      protocol::FilmSender({.frame = 0, .product = 0}, ranges, {}, planes));
+  outbox.Begin(protocol::FilmSender(ProductFrameOf(0, 0), ranges, {}, planes));
 
   // The header goes out, then a heartbeat and a block request posted
   // meanwhile, then the first chunk.
@@ -190,11 +211,10 @@ TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
        .channels = 1},
   };
   Outbox outbox(*pair.render_node);
-  ASSERT_TRUE(
-      outbox
-          .SendFilm(protocol::FilmSender({.frame = 1, .product = 0},
-                                         {{.first = 0, .end = 2}}, {}, planes))
-          .has_value());
+  ASSERT_TRUE(outbox
+                  .SendFilm(protocol::FilmSender(ProductFrameOf(1, 0),
+                                                 {BatchOf(0, 2)}, {}, planes))
+                  .has_value());
   EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),
             (std::vector<MessageKind>{MessageKind::kFilmHeader,
                                       MessageKind::kFilmChunk}));

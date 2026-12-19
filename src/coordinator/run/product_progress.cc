@@ -15,19 +15,24 @@
 #include <cstdint>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::run {
 
 template <typename Change>
-void ProductProgress::Update(std::uint32_t render_node, const Change& change) {
+void ProductProgress::Update(base::identity::RenderNodeId render_node,
+                             const Change& change) {
   Sender& sender = senders_[render_node];
   // The sum is in 64 bits. A heartbeat may report any 32-bit count, and the
   // folded passes add to it.
-  const std::uint64_t before = std::uint64_t{folded_} + sender.Unsent();
+  const std::uint64_t before =
+      std::uint64_t{folded_.Value()} + sender.Unsent().Value();
   change(sender);
-  const std::uint64_t after = std::uint64_t{folded_} + sender.Unsent();
+  const std::uint64_t after =
+      std::uint64_t{folded_.Value()} + sender.Unsent().Value();
   if (phase_ == nullptr) {
     return;
   }
@@ -38,7 +43,8 @@ void ProductProgress::Update(std::uint32_t render_node, const Change& change) {
   }
 }
 
-void ProductProgress::Heard(std::uint32_t render_node, std::uint32_t finished) {
+void ProductProgress::Heard(base::identity::RenderNodeId render_node,
+                            base::quantity::PassCount finished) {
   Update(render_node, [finished](Sender& sender) {
     // The count only grows. An older heartbeat that arrives late takes
     // nothing back.
@@ -46,16 +52,24 @@ void ProductProgress::Heard(std::uint32_t render_node, std::uint32_t finished) {
   });
 }
 
-void ProductProgress::Folded(std::uint32_t render_node, std::uint32_t passes) {
+void ProductProgress::Folded(base::identity::RenderNodeId render_node,
+                             base::quantity::PassCount passes) {
   Update(render_node, [this, passes](Sender& sender) {
     sender.folded += passes;
     folded_ += passes;
   });
 }
 
-void ProductProgress::Lost(std::uint32_t render_node) {
+void ProductProgress::Lost(base::identity::RenderNodeId render_node) {
   Update(render_node,
          [](Sender& sender) { sender.state = Sender::State::kLost; });
+}
+
+void ProductProgress::Resumed(base::quantity::PassCount passes) {
+  folded_ += passes;
+  if (phase_ != nullptr) {
+    phase_->Add(passes.Value());
+  }
 }
 
 }  // namespace umbra::coordinator::run

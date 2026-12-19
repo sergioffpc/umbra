@@ -25,6 +25,7 @@
 #include <span>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/film_schedule.h"
@@ -80,7 +81,7 @@ struct FrameParameters {
   // on every render node, and in a resumed run. The sampler draws the frame's
   // samples by it, so two frames' noise differs (see
   // include/umbra/render/backend/sampler/sampler.h).
-  std::uint32_t number = 0;
+  base::quantity::FrameIndex number{0};
   // The interval the product integrates.
   Shutter shutter;
   // The camera the product sees through. The devices hold it from the
@@ -97,7 +98,7 @@ struct FrameParameters {
   // The samples each pixel takes, at least 1. It is the number of camera
   // rays whose Monte Carlo estimate is the pixel's value (see
   // include/umbra/render/backend/sampler/sampler.h).
-  std::uint32_t samples_per_pixel = 1;
+  base::quantity::SampleCount samples_per_pixel{1};
   // The render vars the device renders, each a plane of its device film.
   std::span<const FilmVar> vars;
   // What asks the device for its film between two batches: a render node's

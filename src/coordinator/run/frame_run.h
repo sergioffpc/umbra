@@ -37,6 +37,8 @@
 #include "product_frame_state.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/image/display.h"
@@ -57,21 +59,23 @@ class FrameBook {
  public:
   // Keeps `figures` of render node `render_node`, under the frame they name.
   void Keep(network::protocol::RenderNodeFigures figures,
-            std::uint32_t render_node) {
-    const std::uint32_t frame = figures.frame;
+            base::identity::RenderNodeId render_node) {
+    const base::quantity::FrameIndex frame = figures.frame;
     figures_.insert_or_assign({frame, render_node}, std::move(figures));
   }
 
   // Whether the book holds the figures of frame `frame` of render node
   // `render_node`.
-  [[nodiscard]] bool Has(std::uint32_t frame, std::uint32_t render_node) const {
+  [[nodiscard]] bool Has(base::quantity::FrameIndex frame,
+                         base::identity::RenderNodeId render_node) const {
     return figures_.contains({frame, render_node});
   }
 
   // Takes the figures of frame `frame` of render node `render_node` out of
   // the book. None when the render node sent none.
   [[nodiscard]] std::optional<network::protocol::RenderNodeFigures> Take(
-      std::uint32_t frame, std::uint32_t render_node) {
+      base::quantity::FrameIndex frame,
+      base::identity::RenderNodeId render_node) {
     const auto found = figures_.find({frame, render_node});
     if (found == figures_.end()) {
       return std::nullopt;
@@ -82,7 +86,7 @@ class FrameBook {
   }
 
  private:
-  std::map<std::pair<std::uint32_t, std::uint32_t>,
+  std::map<std::pair<base::quantity::FrameIndex, base::identity::RenderNodeId>,
            network::protocol::RenderNodeFigures>
       figures_;
 };
@@ -303,7 +307,7 @@ class FrameRun {
   // none.
   void Gone(Member& member, std::string_view why, Loss loss);
 
-  std::uint32_t frame_;
+  base::quantity::FrameIndex frame_;
   const network::protocol::FrameAnnouncement* announced_;
   Members* members_;
   std::vector<std::unique_ptr<ProductFrameState>>* product_frames_;

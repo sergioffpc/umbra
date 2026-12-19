@@ -42,9 +42,11 @@
 #include "spectral_noise.h"
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/colorimetry/color.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
@@ -196,7 +198,7 @@ class Stage {
     changes.lights.added = lights_;
     changes.materials.added = kMaterials;
     changes.cameras.added = cameras;
-    CpuDevice device(0, tile_size);
+    CpuDevice device(base::identity::NumaNode{0}, tile_size);
     const auto committed = device.Commit(changes);
     EXPECT_TRUE(committed.has_value()) << committed.error().message();
     return RenderFilm(device, side, samples);
@@ -246,10 +248,10 @@ class Stage {
                         .y_end = side,
                     },
             },
-        .samples_per_pixel = samples,
+        .samples_per_pixel = base::quantity::SampleCount(samples),
         .vars = vars,
     };
-    contract::pass::PassCounter passes(samples);
+    contract::pass::PassCounter passes(frame.samples_per_pixel);
     std::array<contract::film::HostFilm, 1> films;
     contract::pass::BatchLog unrecorded;
     const auto rendered =
@@ -260,7 +262,7 @@ class Stage {
                                   contract::film::PlanFilm(frame).value_or(
                                       contract::film::FilmLayout()),
                                   {.counts = counts, .vars = vars}),
-        samples);
+        base::quantity::PassCount(samples));
     return color;
   }
 

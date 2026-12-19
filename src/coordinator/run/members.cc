@@ -69,6 +69,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/plural.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -193,9 +194,9 @@ std::expected<MemberEvent, base::core::Error> Members::Next() {
     Admit(std::move(link));
   }
   for (std::size_t tried = 0; tried < members_.size(); ++tried) {
-    const std::size_t index = (next_ + tried) % members_.size();
-    if (auto event = Look(index)) {
-      next_ = index + 1;
+    const std::size_t position = (next_ + tried) % members_.size();
+    if (auto event = Look(position)) {
+      next_ = position + 1;
       return *std::move(event);
     }
   }
@@ -203,8 +204,8 @@ std::expected<MemberEvent, base::core::Error> Members::Next() {
   return MemberEvent{};
 }
 
-std::optional<MemberEvent> Members::Look(std::size_t index) {
-  Member& member = *members_.at(index);
+std::optional<MemberEvent> Members::Look(std::size_t position) {
+  Member& member = *members_.at(position);
   if (member.state == Member::State::kGone) {
     return std::nullopt;
   }
@@ -225,16 +226,16 @@ std::optional<MemberEvent> Members::Look(std::size_t index) {
     };
   }
   if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
-    return Lost(index);
+    return Lost(position);
   }
   if (member.IsLive()) {
     member.heard = (*clock_)();
   }
-  return Received(index, *received);
+  return Received(position, *received);
 }
 
-MemberEvent Members::Lost(std::size_t index) {
-  Member& member = *members_.at(index);
+MemberEvent Members::Lost(std::size_t position) {
+  Member& member = *members_.at(position);
   if (member.state == Member::State::kAccepted) {
     const std::scoped_lock lock(member.closed_mutex);
     return {
@@ -246,13 +247,13 @@ MemberEvent Members::Lost(std::size_t index) {
     };
   }
   UMBRA_LOG_WARNING(kCluster, "Lost {} before it joined", member.Name());
-  members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(index));
+  members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(position));
   return {};
 }
 
-MemberEvent Members::Received(std::size_t index,
+MemberEvent Members::Received(std::size_t position,
                               const network::transport::Received& received) {
-  Member& member = *members_.at(index);
+  Member& member = *members_.at(position);
   if (member.state == Member::State::kAccepted) {
     return {
         .kind = MemberEvent::Kind::kMessage,
@@ -261,13 +262,13 @@ MemberEvent Members::Received(std::size_t index,
         .reason = {},
     };
   }
-  return Joining(index, received);
+  return Joining(position, received);
 }
 
 void Members::Admit(network::transport::Link link) {
   auto member = std::make_unique<Member>();
   member->link = std::move(link);
-  member->figures.number = member->link.session;
+  member->figures.number = member->link.render_node;
   if (auto sent = network::protocol::Send(*member->link.control, run_);
       !sent.has_value()) {
     UMBRA_LOG_DEBUG(kCluster, "join: {}, the run not sent: {}", member->Name(),
@@ -280,15 +281,15 @@ void Members::Admit(network::transport::Link link) {
   members_.push_back(std::move(member));
 }
 
-MemberEvent Members::Joining(std::size_t index,
+MemberEvent Members::Joining(std::size_t position,
                              const network::transport::Received& received) {
-  const Member& member = *members_.at(index);
+  const Member& member = *members_.at(position);
   if (received.kind == MessageKind::kLeave) {
     const auto left = network::protocol::ReadLeave(received.payload);
     std::string reason = left.has_value() ? left->reason : "no reason";
     UMBRA_LOG_WARNING(kCluster, "{} cannot take part in the run: {}",
                       member.Name(), reason);
-    TurnAway(index, std::move(reason));
+    TurnAway(position, std::move(reason));
     return {};
   }
   if (received.kind != MessageKind::kJoin) {
@@ -296,21 +297,22 @@ MemberEvent Members::Joining(std::size_t index,
         std::format("a {} message instead of joining",
                     network::transport::MessageKindName(received.kind));
     UMBRA_LOG_WARNING(kCluster, "Turned {} away: {}", member.Name(), reason);
-    TurnAway(index, std::move(reason));
+    TurnAway(position, std::move(reason));
     return {};
   }
   auto join = network::protocol::ReadJoin(received.payload);
   if (!join.has_value()) {
     UMBRA_LOG_WARNING(kCluster, "Turned {} away: {}", member.Name(),
                       join.error().message());
-    TurnAway(index, std::string(join.error().message()));
+    TurnAway(position, std::string(join.error().message()));
     return {};
   }
-  return Join(index, *std::move(join));
+  return Join(position, *std::move(join));
 }
 
-MemberEvent Members::Join(std::size_t index, network::protocol::NodeJoin join) {
-  Member& member = *members_.at(index);
+MemberEvent Members::Join(std::size_t position,
+                          network::protocol::NodeJoin join) {
+  Member& member = *members_.at(position);
   UMBRA_ASSERT(member.state == Member::State::kJoining,
                "Received hands Joining only the messages of a render node "
                "not accepted yet, and Look skips one gone");
@@ -319,14 +321,14 @@ MemberEvent Members::Join(std::size_t index, network::protocol::NodeJoin join) {
   member.figures.load_time = join.load_time;
   if (auto differs =
           contract::provenance::IdentityDifference(identity_, join.identity)) {
-    Refuse(index, *std::move(differs));
+    Refuse(position, *std::move(differs));
     return {};
   }
   if (auto sent = member.link.control->Send(MessageKind::kAccepted, {});
       !sent.has_value()) {
     UMBRA_LOG_WARNING(kCluster, "Lost {} as it joined: {}", member.Name(),
                       sent.error().message());
-    members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(index));
+    members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(position));
     return {};
   }
   const std::size_t devices = member.figures.devices.size();
@@ -349,8 +351,8 @@ MemberEvent Members::Join(std::size_t index, network::protocol::NodeJoin join) {
   };
 }
 
-void Members::Refuse(std::size_t index, std::string reason) {
-  const Member& member = *members_.at(index);
+void Members::Refuse(std::size_t position, std::string reason) {
+  const Member& member = *members_.at(position);
   UMBRA_LOG_DEBUG(kCluster, "join: {}, refused: {}", JoinOf(member), reason);
   UMBRA_LOG_WARNING(kCluster, "Refused {}: {}", member.Name(), reason);
   if (auto sent = network::protocol::Send(
@@ -359,21 +361,22 @@ void Members::Refuse(std::size_t index, std::string reason) {
     UMBRA_LOG_DEBUG(kCluster, "the refusal not sent: {}",
                     sent.error().message());
   }
-  TurnAway(index, std::move(reason));
+  TurnAway(position, std::move(reason));
 }
 
-void Members::TurnAway(std::size_t index, std::string reason) {
-  Member& member = *members_.at(index);
+void Members::TurnAway(std::size_t position, std::string reason) {
+  Member& member = *members_.at(position);
   turned_away_.push_back({
       .number = member.figures.number,
       .host = member.figures.host,
       .reason = std::move(reason),
   });
   member.link.control->Close();
-  members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(index));
+  members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(position));
 }
 
-Member* UMBRA_NULLABLE Members::Find(std::uint32_t number) const {
+Member* UMBRA_NULLABLE
+Members::Find(base::identity::RenderNodeId number) const {
   for (Member* const member : accepted_) {
     if (member->IsLive() && member->figures.number == number) {
       return member;

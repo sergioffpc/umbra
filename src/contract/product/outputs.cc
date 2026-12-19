@@ -45,6 +45,7 @@ using ::umbra::base::core::ErrorCode;
 
 // The whole part of `time_code`, toward zero: 12 for 12.5. A file's name
 // holds it as a bare number.
+// NOLINTNEXTLINE(umbra-unit-identity): the whole part of a time code.
 std::int64_t WholeFrame(base::quantity::TimeCode time_code) {
   return static_cast<std::int64_t>(std::trunc(time_code.Value()));
 }

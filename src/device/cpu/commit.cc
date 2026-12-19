@@ -81,11 +81,11 @@ using ::umbra::base::quantity::Bytes;
 
 using ::umbra::device::memory::PrimKind;
 
-// Returns the element of `values` at `index`, checked. The hardened span
-// aborts when `index` is out of range.
+// Returns the element of `values` at `position`, checked. The hardened span
+// aborts when `position` is out of range.
 template <typename T>
-const T& ElementAt(std::span<const T> values, std::size_t index) {
-  return values.subspan(index, 1).front();
+const T& ElementAt(std::span<const T> values, std::size_t position) {
+  return values.subspan(position, 1).front();
 }
 
 // Returns a kInternal error of `message`. A commit fails so when the render
@@ -222,19 +222,22 @@ struct PrototypeIdOf {
 
 // Runs `run` on the record of each of `prototypes`, added or updated, in
 // parallel on the arena. `run` is callable as
-// Status(PrototypeRecord&, std::size_t index). Returns the first failure.
+// Status(PrototypeRecord&, std::size_t position), with the prototype's
+// position in `prototypes`. Returns the first failure.
 template <typename Prototypes, typename Run>
 Status ForEachRecord(Held& held, const Prototypes& prototypes, const Run& run) {
   // One status per prototype, each written by its own task, so no lock.
   std::vector<Status> statuses(prototypes.size());
-  tbb::parallel_for(std::size_t{0}, prototypes.size(), [&](std::size_t index) {
-    statuses.at(index) =
-        HeldValue(held.prototypes,
-                  PrototypeIdOf()(ElementAt(prototypes, index)),
-                  PrimKind::kPrototype)
-            .and_then(
-                [&](PrototypeRecord* record) { return run(*record, index); });
-  });
+  tbb::parallel_for(
+      std::size_t{0}, prototypes.size(), [&](std::size_t position) {
+        statuses.at(position) =
+            HeldValue(held.prototypes,
+                      PrototypeIdOf()(ElementAt(prototypes, position)),
+                      PrimKind::kPrototype)
+                .and_then([&](PrototypeRecord* record) {
+                  return run(*record, position);
+                });
+      });
   return FirstError(statuses);
 }
 
@@ -252,16 +255,18 @@ Status CopyPrototypes(Held& held,
   auto done =
       ForEachRecord(
           held, changes.added,
-          [&](PrototypeRecord& record, std::size_t index) -> Status {
-            count(CopyPrototype(ElementAt(changes.added, index), record.copy));
+          [&](PrototypeRecord& record, std::size_t position) -> Status {
+            count(
+                CopyPrototype(ElementAt(changes.added, position), record.copy));
             record.event = std::nullopt;
             return {};
           })
           .and_then([&] {
             return ForEachRecord(
                 held, changes.updated,
-                [&](PrototypeRecord& record, std::size_t index) -> Status {
-                  count(CopyUpdate(record, ElementAt(changes.updated, index)));
+                [&](PrototypeRecord& record, std::size_t position) -> Status {
+                  count(
+                      CopyUpdate(record, ElementAt(changes.updated, position)));
                   return {};
                 });
           });
@@ -274,7 +279,8 @@ Status CopyPrototypes(Held& held,
 Status BuildPrototypes(Held& held,
                        const contract::prim::PrototypeChanges& changes,
                        RTCDevice device) {
-  const auto build = [device](PrototypeRecord& record, std::size_t /*index*/) {
+  const auto build = [device](PrototypeRecord& record,
+                              std::size_t /*position*/) {
     return BuildPlanned(record, device);
   };
   return ForEachRecord(held, changes.added, build).and_then([&] {

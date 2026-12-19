@@ -33,6 +33,7 @@
 #include "fuzz.h"
 #include "memory_exr.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/coordinator/checkpoint/resume.h"
@@ -54,7 +55,12 @@ bool HoldsItsOwnPasses(const StoredCheckpoint& stored) {
       stored.frame.products,
       [](const coordinator::checkpoint::CheckpointProduct& product) {
         const auto ranges = product.ranges.ranges();
-        return ranges.empty() || ranges.back().end <= product.samples_per_pixel;
+        // A range's end is one past its last pass, so it is at most the
+        // number of the product's passes.
+        return ranges.empty() ||
+               ranges.back().end <=
+                   base::quantity::PassIndex() +
+                       base::quantity::PassesOf(product.samples_per_pixel);
       });
 }
 

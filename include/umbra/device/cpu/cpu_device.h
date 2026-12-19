@@ -26,6 +26,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/math/ray.h"
 #include "umbra/base/math/spaces.h"
@@ -193,7 +194,8 @@ class CpuDevice final : public pipeline::Device {
   // arena covers every core, as on a machine without NUMA. Its tiles are
   // `tile_size` pixels a side, at least 1. The image is the same at any
   // size, so only a benchmark or a test has a reason to give one.
-  explicit CpuDevice(int node, std::int32_t tile_size = kTileSize);
+  explicit CpuDevice(base::identity::NumaNode node,
+                     std::int32_t tile_size = kTileSize);
   CpuDevice(const CpuDevice&) = delete;
   CpuDevice& operator=(const CpuDevice&) = delete;
   CpuDevice(CpuDevice&&) = delete;

@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/product/render_vars.h"
@@ -136,7 +137,7 @@ TEST(LayoutOfTest, IsTheSameOnTheNextFrameOfTheSameImages) {
   });
   RenderProduct next = first;
   next.file = "render/beauty.0002.exr";
-  next.samples_per_pixel = 16;
+  next.samples_per_pixel = base::quantity::SampleCount(16);
   next.vars.front().name = "beauty";
 
   EXPECT_EQ(LayoutOf(first), LayoutOf(next));

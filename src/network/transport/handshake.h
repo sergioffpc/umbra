@@ -33,6 +33,7 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
@@ -59,9 +60,9 @@ struct Greeting {
   // The role of the connection the greeting opens. It is kControlRole,
   // unless the peer is not umbra.
   std::uint32_t role = kControlRole;
-  // The render node's session id. A hello holds 0 to ask for one. A
-  // welcome holds the id it gives, or 0 when it refuses.
-  std::uint32_t session = 0;
+  // The render node's id. A hello holds the id of no render node, 0, to
+  // ask for one. A welcome holds the id it gives, or 0 when it refuses.
+  base::identity::RenderNodeId render_node = base::identity::kNoRenderNode;
   // The build of the end that sends the greeting. It is ThisBuild
   // (include/umbra/base/core/build.h), except
   // in a test that another build is refused. Each of its strings is
@@ -145,24 +146,24 @@ EncodeGreeting(const Greeting& greeting);
 
 // The render node's second step, after it sends `hello`. Waits at most
 // `timeout` for the coordinator node's welcome, checks it, and returns the
-// session id. Fails with:
+// render node's id. Fails with:
 //
 // - kFailedPrecondition when the welcome's build differs from the hello's,
 //   naming both;
 // - kPeerGone when the connection closes or resets first;
 // - kUnavailable when no welcome comes in time, the message is not a
-//   welcome, or its role or session do not answer the hello.
-[[nodiscard]] std::expected<std::uint32_t, base::core::Error> AwaitWelcome(
-    Connection& connection, const Greeting& hello,
-    std::chrono::milliseconds timeout);
+//   welcome, or its role or its id do not answer the hello.
+[[nodiscard]] std::expected<base::identity::RenderNodeId, base::core::Error>
+AwaitWelcome(Connection& connection, const Greeting& hello,
+             std::chrono::milliseconds timeout);
 
 // The coordinator node's step. Waits at most `timeout` for a render node's
 // hello, checks it against `build`, the coordinator node's own, and returns the
 // hello. When the builds differ, the coordinator node sends a welcome of its
-// own build and session 0. It then closes the connection and fails with
-// kFailedPrecondition, naming both builds. It fails with kPeerGone when the
-// connection closes or resets first. It fails with kUnavailable when no hello
-// comes in time, or the message is not a hello of kControlRole.
+// own build and the id of no render node. It then closes the connection and
+// fails with kFailedPrecondition, naming both builds. It fails with kPeerGone
+// when the connection closes or resets first. It fails with kUnavailable when
+// no hello comes in time, or the message is not a hello of kControlRole.
 [[nodiscard]] std::expected<Greeting, base::core::Error> AwaitHello(
     Connection& connection, const base::core::Build& build,
     std::chrono::milliseconds timeout);

@@ -7,4 +7,5 @@ umbra_add_module(
   run_directory.cc
   DEPENDS
   base::core
+  base::quantity
   contract::product)

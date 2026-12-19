@@ -34,7 +34,6 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -48,6 +47,8 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
 
@@ -198,8 +199,8 @@ std::filesystem::path RunDirectory(std::string_view root,
 
 std::expected<void, Error> CheckFrameTokens(
     std::span<const contract::product::PlannedProduct> products,
-    std::uint64_t frames) {
-  if (frames < 2) {
+    base::quantity::FrameCount frames) {
+  if (frames < base::quantity::FrameCount(2)) {
     return {};
   }
   for (const contract::product::PlannedProduct& product : products) {

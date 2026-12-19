@@ -34,6 +34,7 @@
 #include "diagnostics_capture.h"
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -90,8 +91,8 @@ void ExpectCarried(Connection& sender, Connection& receiver, MessageKind kind) {
 }
 
 // A coordinator node accepts a render node of its own build. Both ends hold a
-// Link of the same session, the first one. The connection carries messages
-// both ways. The test sends the kinds of message that a render sends.
+// Link of the same render node id, the first one. The connection carries
+// messages both ways. The test sends the kinds of message that a render sends.
 TEST(InMemoryTransportTest, AcceptsARenderNodeOfItsBuild) {
   InMemoryNetwork network;
   auto render_node = network.Connect(kCoordinatorNode);
@@ -102,8 +103,8 @@ TEST(InMemoryTransportTest, AcceptsARenderNodeOfItsBuild) {
   }
   Link& coordinator_node = **accepted;
 
-  EXPECT_EQ(render_node->session, 1U);
-  EXPECT_EQ(coordinator_node.session, render_node->session);
+  EXPECT_EQ(render_node->render_node, base::identity::RenderNodeId{1});
+  EXPECT_EQ(coordinator_node.render_node, render_node->render_node);
   EXPECT_EQ(render_node->peer, kCoordinatorNode);
 
   ExpectCarried(*render_node->control, *coordinator_node.control,
@@ -116,21 +117,21 @@ TEST(InMemoryTransportTest, AcceptsARenderNodeOfItsBuild) {
                 MessageKind::kFilmChunk);
 }
 
-// The coordinator node gives each render node its own session id. Two render
-// nodes connect and get the ids 1 and 2.
-TEST(InMemoryTransportTest, GivesEachRenderNodeItsOwnSession) {
+// The coordinator node gives each render node its own id. Two render nodes
+// connect and get the ids 1 and 2.
+TEST(InMemoryTransportTest, GivesEachRenderNodeItsOwnId) {
   InMemoryNetwork network;
   const auto first = network.Connect(kCoordinatorNode);
   const auto second = network.Connect(kCoordinatorNode);
   ASSERT_TRUE(first.has_value()) << first.error().message();
   ASSERT_TRUE(second.has_value()) << second.error().message();
-  EXPECT_EQ(first->session, 1U);
-  EXPECT_EQ(second->session, 2U);
+  EXPECT_EQ(first->render_node, base::identity::RenderNodeId{1});
+  EXPECT_EQ(second->render_node, base::identity::RenderNodeId{2});
 }
 
 // A refusal costs the coordinator node one render node, and the coordinator
 // node goes on listening. A render node of another commit is refused. The next
-// render node, of the coordinator node's build, gets the first session id. The
+// render node, of the coordinator node's build, gets the first id. The
 // refused render node took none.
 TEST(InMemoryTransportTest, AcceptsARenderNodeAfterRefusingOne) {
   InMemoryNetwork network;
@@ -140,12 +141,12 @@ TEST(InMemoryTransportTest, AcceptsARenderNodeAfterRefusingOne) {
 
   const auto render_node = network.Connect(kCoordinatorNode);
   ASSERT_TRUE(render_node.has_value()) << render_node.error().message();
-  EXPECT_EQ(render_node->session, 1U);
+  EXPECT_EQ(render_node->render_node, base::identity::RenderNodeId{1});
   const auto accepted = network.Accept(kNow);
   if (!accepted.has_value() || !accepted->has_value()) {
     FAIL() << "the render node's connections were not accepted";
   }
-  EXPECT_EQ((*accepted)->session, render_node->session);
+  EXPECT_EQ((*accepted)->render_node, render_node->render_node);
 }
 
 // A render node pairs with a coordinator node of the same build. The other

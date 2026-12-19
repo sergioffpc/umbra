@@ -33,6 +33,8 @@
 
 #include "umbra/coordinator/checkpoint/resume.h"
 
+#include "umbra/base/quantity/numbered.h"
+
 // stat and its struct are POSIX's.
 #include <sys/stat.h>
 
@@ -143,7 +145,10 @@ std::optional<contract::film::PassRanges> RangesOf(std::string_view text) {
     if (!first.has_value() || !end.has_value() || *end <= *first) {
       return std::nullopt;
     }
-    ranges.Add({.first = *first, .end = *end});
+    ranges.Add({
+        .first = base::quantity::PassIndex(*first),
+        .end = base::quantity::PassIndex(*end),
+    });
   }
   return ranges;
 }
@@ -219,11 +224,12 @@ std::optional<std::array<std::int32_t, 2>> ResolutionOf(
 
 // The product of `frame` at `index`. The frame grows to hold it when the
 // frame has fewer products.
-CheckpointProduct& ProductAt(CheckpointFrame& frame, std::size_t index) {
-  if (frame.products.size() <= index) {
-    frame.products.resize(index + 1);
+CheckpointProduct& ProductAt(CheckpointFrame& frame,
+                             base::quantity::ProductIndex index) {
+  if (frame.products.size() <= index.Position()) {
+    frame.products.resize(index.Position() + 1);
   }
-  return frame.products.at(index);
+  return frame.products.at(index.Position());
 }
 
 // Adds the values of `part` to `product`:
@@ -285,13 +291,14 @@ std::expected<void, std::string> AddPart(base::bridge::oiio::ExrReadPart part,
                     "cannot hold",
                     part.name, *index, parts));
   }
-  CheckpointProduct& product =
-      ProductAt(frame, static_cast<std::size_t>(*index));
+  CheckpointProduct& product = ProductAt(
+      frame, base::quantity::ProductIndex(static_cast<std::uint32_t>(*index)));
   product.file = AttributeOf<std::string>(part, "umbra:file").value_or("");
   product.resolution = *resolution;
   product.data_origin = part.data_origin;
   product.data_size = part.data_size;
-  product.samples_per_pixel = static_cast<std::uint32_t>(*samples);
+  product.samples_per_pixel =
+      base::quantity::SampleCount(static_cast<std::uint32_t>(*samples));
   product.ranges = *ranges;
   return AddValues(*std::move(var), std::move(part), product);
 }
@@ -464,10 +471,11 @@ std::expected<void, Error> CheckSameRun(const StoredCheckpoint& stored,
       [&stored] { return CheckFiles(stored.frame.files); });
 }
 
-std::expected<std::uint64_t, Error> FirstFrameToRender(
-    const StoredCheckpoint& stored, std::uint64_t count,
+std::expected<base::quantity::FrameIndex, Error> FirstFrameToRender(
+    const StoredCheckpoint& stored, base::quantity::FrameCount count,
     const TimeCodeAt& time_code_at) {
-  for (std::uint64_t index = 0; index < count; ++index) {
+  for (base::quantity::FrameIndex index; index.Position() < count.Value();
+       ++index) {
     if (time_code_at(index) == stored.frame.time_code) {
       return index;
     }

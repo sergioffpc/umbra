@@ -8,13 +8,13 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 
 namespace umbra::base::machine {
@@ -34,7 +34,8 @@ Board& TheBoard() {
 
 }  // namespace
 
-void PostLiveDevices(std::uint32_t node_number, const quantity::HostName& node,
+void PostLiveDevices(identity::RenderNodeId render_node,
+                     const quantity::HostName& node,
                      std::span<const NamedFigures> devices,
                      std::chrono::steady_clock::time_point heard) {
   Board& board = TheBoard();
@@ -43,12 +44,12 @@ void PostLiveDevices(std::uint32_t node_number, const quantity::HostName& node,
   for (const NamedFigures& device : devices) {
     const auto earlier =
         std::ranges::find_if(board.devices, [&](const LiveDevice& posted) {
-          return posted.node_number == node_number &&
+          return posted.render_node == render_node &&
                  posted.named.device == device.device;
         });
     heard_devices.push_back({
         .node = node,
-        .node_number = node_number,
+        .render_node = render_node,
         .named = device,
         .heard = heard,
         .before = earlier == board.devices.end()
@@ -59,18 +60,18 @@ void PostLiveDevices(std::uint32_t node_number, const quantity::HostName& node,
                         }),
     });
   }
-  std::erase_if(board.devices, [node_number](const LiveDevice& device) {
-    return device.node_number == node_number;
+  std::erase_if(board.devices, [render_node](const LiveDevice& device) {
+    return device.render_node == render_node;
   });
   board.devices.insert(board.devices.end(), heard_devices.begin(),
                        heard_devices.end());
 }
 
-void ForgetLiveDevices(std::uint32_t node_number) {
+void ForgetLiveDevices(identity::RenderNodeId render_node) {
   Board& board = TheBoard();
   const std::scoped_lock lock(board.mutex);
-  std::erase_if(board.devices, [node_number](const LiveDevice& device) {
-    return device.node_number == node_number;
+  std::erase_if(board.devices, [render_node](const LiveDevice& device) {
+    return device.render_node == render_node;
   });
 }
 

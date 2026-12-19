@@ -27,6 +27,7 @@
 #include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/network.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/frame_statistics.h"
 
@@ -587,7 +588,7 @@ TEST(HintsTest, SegmentsSentAgainToARenderNodeFire) {
 // the 7 devices have nothing to render, and the render node of 4 suffices.
 TEST(HintsTest, FewerPassesThanDevicesFire) {
   const std::optional<Hint> hint = TooFewPassesHint({
-      .passes = 1,
+      .passes = base::quantity::PassTotal(1),
       .devices = 7,
       .render = duration<double>(2.5),
       .announced = {2, 4, 1},
@@ -616,7 +617,7 @@ TEST(HintsTest, FewerPassesThanDevicesFire) {
 // 4, 2 and 1 devices: the render nodes of 4 and 2 suffice.
 TEST(HintsTest, TheRemedyCountsTheRenderNodesThatSuffice) {
   const std::optional<Hint> hint = TooFewPassesHint({
-      .passes = 5,
+      .passes = base::quantity::PassTotal(5),
       .devices = 7,
       .render = duration<double>(2.5),
       .announced = {1, 4, 2},
@@ -632,12 +633,12 @@ TEST(HintsTest, TheRemedyCountsTheRenderNodesThatSuffice) {
 // short. The cases are 7 passes on 7 devices, and a render of 0.5 s. A
 // render under a second is not worth the change.
 TEST(HintsTest, EnoughPassesOrAShortRenderAreQuiet) {
-  EXPECT_FALSE(TooFewPassesHint({.passes = 7,
+  EXPECT_FALSE(TooFewPassesHint({.passes = base::quantity::PassTotal(7),
                                  .devices = 7,
                                  .render = duration<double>(30.0),
                                  .announced = {7}})
                    .has_value());
-  EXPECT_FALSE(TooFewPassesHint({.passes = 1,
+  EXPECT_FALSE(TooFewPassesHint({.passes = base::quantity::PassTotal(1),
                                  .devices = 7,
                                  .render = duration<double>(0.5),
                                  .announced = {7}})
@@ -658,7 +659,7 @@ TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheNetwork) {
       .render_nodes = 4,
       .longest = duration<double>(60.0),
       .budget = base::quantity::Fraction(0.1F),
-      .frames = 24,
+      .frames = base::quantity::FrameCount(24),
   });
   ASSERT_TRUE(hint.has_value());
   EXPECT_EQ(hint->rule, "film-interval");
@@ -698,7 +699,7 @@ TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheFold) {
       .render_nodes = 4,
       .longest = duration<double>(60.0),
       .budget = base::quantity::Fraction(0.1F),
-      .frames = 1,
+      .frames = base::quantity::FrameCount(1),
   });
   ASSERT_TRUE(hint.has_value());
   EXPECT_EQ(
@@ -725,7 +726,7 @@ TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
                         .render_nodes = 4,
                         .longest = duration<double>(60.0),
                         .budget = base::quantity::Fraction(0.1F),
-                        .frames = 1})
+                        .frames = base::quantity::FrameCount(1)})
           .has_value());
   EXPECT_FALSE(
       FilmIntervalHint({.render_node = base::quantity::HostName("render-02"),
@@ -735,7 +736,7 @@ TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
                         .render_nodes = 4,
                         .longest = duration<double>(60.0),
                         .budget = base::quantity::Fraction(0.1F),
-                        .frames = 1})
+                        .frames = base::quantity::FrameCount(1)})
           .has_value());
 }
 

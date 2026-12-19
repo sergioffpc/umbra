@@ -24,7 +24,7 @@
 //   with kFailedPrecondition for another build.
 // - A greeting that passes is checked further. The coordinator node's hello is
 //   of its build and a role, and encodes back into the bytes it came from.
-//   The render node's session is not 0.
+//   The render node's id is not that of no render node.
 // - The token's challenge, answer and verdict each decode, or fail with
 //   kUnavailable or kPeerGone. Each one that decodes encodes back into the
 //   bytes it came from. The target does not check the proofs, since the
@@ -50,6 +50,7 @@
 #include "handshake.h"
 #include "replay_connection.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/frame.h"
 #include "umbra/network/transport/message.h"
@@ -174,15 +175,16 @@ void ReadAsCoordinatorNode(std::span<const std::byte> stream) {
 void ReadAsRenderNode(std::span<const std::byte> stream,
                       const Greeting& hello) {
   ReplayConnection connection(stream);
-  const auto session =
+  const auto render_node =
       network::transport::AwaitWelcome(connection, hello, kNow);
-  if (!session.has_value()) {
-    Require(IsHandshakeFailure(session.error().code()),
+  if (!render_node.has_value()) {
+    Require(IsHandshakeFailure(render_node.error().code()),
             "a refused welcome fails with kUnavailable, kPeerGone or "
             "kFailedPrecondition");
     return;
   }
-  Require(*session != 0, "a welcome gives a session");
+  Require(*render_node != base::identity::kNoRenderNode,
+          "a welcome gives a render node its id");
   const std::size_t welcome_end = connection.consumed();
   const auto challenge = network::transport::AwaitChallenge(connection, kNow);
   if (!CheckTokenMessage(
@@ -208,9 +210,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   using umbra::network::transport::kControlRole;
   const std::span<const std::byte> stream = umbra::fuzz::InputBytes(data, size);
   umbra::fuzz::ReadAsCoordinatorNode(stream);
-  umbra::fuzz::ReadAsRenderNode(stream,
-                                {.role = kControlRole,
-                                 .session = 0,
-                                 .build = umbra::fuzz::RecordedBuild()});
+  umbra::fuzz::ReadAsRenderNode(
+      stream, {.role = kControlRole,
+               .render_node = umbra::base::identity::kNoRenderNode,
+               .build = umbra::fuzz::RecordedBuild()});
   return 0;
 }

@@ -11,9 +11,10 @@ of passes, and the render node's feeds hand them to its devices. A pass is
 the same computation on any device. So a block changes where a pass
 renders, not what it computes.
 
-The module depends on `core`, `diagnostic`, `machine`, `product` and `film`.
-The devices take their batches through it. `service` holds a render node's
-feeds, and `run` holds the coordinator node's ledgers.
+The module depends on `core`, `quantity`, `identity`, `diagnostic`,
+`machine`, `product` and `film`. The devices take their batches through it.
+`service` holds a render node's feeds, and `run` holds the coordinator
+node's ledgers.
 
 Public headers (`include/umbra/contract/pass/`):
 
@@ -26,15 +27,18 @@ Public headers (`include/umbra/contract/pass/`):
     `BatchLog`.
   - The counter takes no lock. A device that finds every pass taken is done.
   - `Stop` ends the product early, as a device's failure does.
-  - A `PassFeed` can stand between the counter and the devices. A counter
-    made over a feed hands out the feed's passes instead of its own. A
-    render node feeds its devices the blocks of passes it receives this way
-    (`blocks.h`).
+  - A `PassFeed` (`pass_feed.h`) can stand between the counter and the
+    devices. A counter made over a feed hands out the feed's passes instead
+    of its own. A render node feeds its devices the blocks of passes it
+    receives this way (`blocks.h`).
   - A counter made from the passes a checkpoint holds hands out only the
     other passes.
   - Before a feed waits for passes, the device hands its device film over
     (`FeedIdle`, `FilmHandOff::BeforeWait`). On a render node, the passes
     the device rendered then leave while it waits.
+- `pass_feed.h`: `PassFeed`, where a render node's devices take their
+  passes in place of the counter's own, and `FeedIdle`, what a device does
+  before its feed waits.
 - `batch_size.h`: `BatchSize`, how many passes a device's next batch takes.
   A batch lasts about `kBatchTarget`, 100 ms. The first batch is one pass.
   Each later batch is the target over the device's time per pass, smoothed

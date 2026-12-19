@@ -23,14 +23,14 @@
 //
 // - the magic "UMBR";
 // - the connection's role;
-// - a session id;
+// - the render node's id;
 // - the Build of umbra that sends it (include/umbra/base/core/build.h).
 //
 // The exchange:
 //
 //   render node                            coordinator node
 //   hello   (control, 0, build)    ───►  checks the build, gives the next
-//                                        session id, counting up from 1
+//                                        id, counting up from 1
 //           ◄───  welcome (control, id, build)
 //   checks the build
 //
@@ -43,8 +43,8 @@
 // (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
 //
 // A coordinator node may find that the render node's build differs. It then
-// answers with its own build and a session id of 0, and closes the
-// connection. Each end fails with an error that names both builds. Every
+// answers with its own build and the id of no render node, 0, and closes
+// the connection. Each end fails with an error that names both builds. Every
 // build lays out the frame's header and the greetings alike, so any two
 // builds get this far. The magic refuses a peer that is not umbra before
 // its bytes are read as a greeting.
@@ -72,6 +72,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/connection.h"
 
@@ -128,9 +129,9 @@ inline constexpr base::quantity::Port kAnyPort{0};
 // A render node's connection to its coordinator node once the handshake is
 // over. Both ends hold a Link. Destroying the Link closes the connection.
 struct Link {
-  // The render node's session id. The coordinator node gives the ids from 1 up,
-  // in the order the render nodes' connections opened.
-  std::uint32_t session = 0;
+  // The render node's id. The coordinator node gives the ids from 1 up, in
+  // the order the render nodes' connections opened.
+  base::identity::RenderNodeId render_node = base::identity::kNoRenderNode;
   // The other end. On a render node, the peer is the coordinator node's
   // endpoint. On the coordinator node, it is the render node's address and
   // port.

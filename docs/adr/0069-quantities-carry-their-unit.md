@@ -81,7 +81,8 @@ None of this is a bug today. Every one of them compiles when it becomes one.
 3. **Identities, indices and counts.**
    - An identity only compares: a render node, a CUDA ordinal, a NUMA node,
      a port, a prim. It is an `enum class` with an explicit underlying type,
-     as `device`'s prim ids are.
+     as `device`'s prim ids are. A render node's id, a NUMA node and a CUDA
+     ordinal live in `identity`, apart from the numbers of `quantity`.
    - An index orders and steps: a frame, a pass, a render product. It is an
      `Index<Tag>`. The difference of two indices is a `Count<Tag>`. An index
      plus a count is an index. Two indices do not add. An index's position
@@ -151,6 +152,10 @@ None of this is a bug today. Every one of them compiles when it becomes one.
        whose name says a unit or a role:
        - `umbra-unit-geometry` for the angles and the lengths: an angle, a
          distance, a radius, a depth, an aperture...;
+       - `umbra-unit-identity` for the identities, the indices and the
+         counts of rule 3, where a module has migrated them: a raw integer
+         named for a frame, a pass, a product, the samples per pixel, an
+         index, an ordinal, a session, a render node or a NUMA node;
        - `umbra-unit-field`, `umbra-unit-parameter` and `umbra-unit-return`
          for the others. They are a duration, bytes, a percentage, a frame,
          a pass, an index, an ordinal, a session, a port, a host, a commit,
@@ -159,7 +164,7 @@ None of this is a bug today. Every one of them compiles when it becomes one.
        `ext/` and the encoders are exempt. An exception elsewhere is a
        `NOLINT` with its reason. Each module's warnings become errors once
        it is migrated. The angles and the lengths become errors apart from
-       the rest.
+       the rest. So do the identities, the indices and the counts.
     2. Last, once every module is migrated, no public header of
        `include/umbra/` holds a raw arithmetic member or parameter outside a
        listed set of exceptions.

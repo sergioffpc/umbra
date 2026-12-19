@@ -193,6 +193,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/network.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
@@ -241,7 +242,7 @@ class NodeStage {
   // the settings' own path.
   [[nodiscard]] virtual std::expected<std::vector<std::string>,
                                       base::core::Error>
-  SyncFrame(std::uint32_t number,
+  SyncFrame(base::quantity::FrameIndex number,
             std::optional<base::quantity::TimeCode> time_code) = 0;
 
   // How each product's camera sees the frame synced last, in the

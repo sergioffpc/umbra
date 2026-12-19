@@ -10,6 +10,7 @@ umbra_add_module(
   product_film.cc
   DEPENDS
   base::core
+  base::identity
   base::math
   base::quantity
   contract::product)

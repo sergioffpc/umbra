@@ -19,6 +19,8 @@ umbra_add_benchmark(
   base::bridge::usd
   base::core
   base::diagnostic
+  base::identity
+  base::quantity
   contract::film
   contract::pass
   device::cpu

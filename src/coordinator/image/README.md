@@ -9,9 +9,9 @@ The coordinator node of `run` denoises, writes and shows the products
 through `image`. `apps/umbra` implements the display with tev
 (`apps/umbra/tev.h`).
 
-The module depends on `core`, `quantity`, `diagnostic`, `math` and
-`colorimetry`, of `base`, and on `product`, of `contract`. It also depends on
-two bridges:
+The module depends on `core`, `quantity`, `identity`, `diagnostic`, `math`
+and `colorimetry`, of `base`, and on `product`, of `contract`. It also
+depends on two bridges:
 
 - `umbra::base::bridge::oidn`, the OIDN bridge, which denoises;
 - `umbra::base::bridge::oiio`, the OpenImageIO bridge, which writes the

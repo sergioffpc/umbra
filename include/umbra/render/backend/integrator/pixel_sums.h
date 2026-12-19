@@ -45,6 +45,7 @@
 #include "umbra/base/math/scalar.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/render/backend/pixel/accumulation.h"
 
@@ -111,7 +112,7 @@ class PixelSums {
       ++dropped_;
       return;
     }
-    ++samples_;
+    samples_ += base::quantity::SampleCount(1);
     // A sum that holds an infinite distance stays infinite whatever finite
     // distance is added to it. So the mean stays infinite too.
     depth_ += sample.first.distance;
@@ -124,8 +125,9 @@ class PixelSums {
   // every other value is 0. The film weighs the mean by samples().
   UMBRA_HOST_DEVICE [[nodiscard]] pixel::PixelValue Mean() const
       UMBRA_NONBLOCKING {
-    const float scale =
-        samples_ > 0 ? 1.0F / static_cast<float>(samples_) : 0.0F;
+    // The samples kept, as the number the sums divide by.
+    const std::uint32_t kept = samples_.Value();
+    const float scale = kept > 0 ? 1.0F / static_cast<float>(kept) : 0.0F;
     return {
         .color = {.xyz = Scaled(seen_.xyz, scale)},
         .alpha = 1.0F,
@@ -136,7 +138,7 @@ class PixelSums {
   }
 
   // The samples kept, which the mean averages.
-  UMBRA_HOST_DEVICE [[nodiscard]] std::uint32_t samples() const
+  UMBRA_HOST_DEVICE [[nodiscard]] base::quantity::SampleCount samples() const
       UMBRA_NONBLOCKING {
     return samples_;
   }
@@ -176,7 +178,7 @@ class PixelSums {
   // The sum of the distances, in meters.
   base::quantity::Meters<float> depth_{0.0F};
   // The samples kept.
-  std::uint32_t samples_ = 0;
+  base::quantity::SampleCount samples_;
   // The samples dropped.
   std::uint32_t dropped_ = 0;
 };

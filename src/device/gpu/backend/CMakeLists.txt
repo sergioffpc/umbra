@@ -29,9 +29,9 @@ umbra_add_loadable_module(umbra_device_gpu_backend
           "${PROJECT_SOURCE_DIR}/src/contract/product/image.cc"
           "${PROJECT_SOURCE_DIR}/src/render/backend/material/base_color.cc"
           "${PROJECT_SOURCE_DIR}/src/render/backend/spectrum/spectral_tables.cc"
-  HEADERS base/colorimetry base/core base/diagnostic base/machine base/math
-          base/quantity contract/film contract/metric contract/pass
-          contract/prim contract/product device/gpu device/memory
+  HEADERS base/colorimetry base/core base/diagnostic base/identity
+          base/machine base/math base/quantity contract/film contract/metric
+          contract/pass contract/prim contract/product device/gpu device/memory
           device/pipeline render/backend/camera render/backend/density
           render/backend/integrator render/backend/light
           render/backend/material render/backend/pixel render/backend/sampler

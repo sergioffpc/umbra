@@ -12,6 +12,7 @@
 
 #include <optional>
 
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/prim/camera.h"
 #include "umbra/contract/prim/prim_id.h"
@@ -43,7 +44,7 @@ contract::product::FrameParameters FrameOf(contract::prim::CameraId camera) {
           },
       .motion_blur = contract::product::MotionBlur::kEnabled,
       .depth_of_field = contract::product::DepthOfField::kEnabled,
-      .samples_per_pixel = 1,
+      .samples_per_pixel = base::quantity::SampleCount(1),
       .vars = {},
   };
 }

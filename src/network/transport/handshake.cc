@@ -4,7 +4,7 @@
 // How the handshake's messages are written, read and checked.
 //
 // 1. A greeting's payload is the magic "UMBR", then the role and the
-//    session, then the build. The role and the session are each a
+//    render node's id, then the build. The role and the id are each a
 //    little-endian 32-bit number. The build is its version and its commit.
 //    Each is a little-endian 32-bit length, then that many bytes of
 //    printable ASCII.
@@ -17,7 +17,7 @@
 //       reaches the log as text.
 //    d. No byte may follow the commit.
 // 3. The end then compares the peer's build with its own. Two builds refuse
-//    each other, and the error names both. The role and the session come
+//    each other, and the error names both. The role and the id come
 //    after, since only the same build sends them.
 // 4. The challenge, the answer and the verdict of the cluster token each
 //    have a fixed size. Each is a little-endian 32-bit field, then a nonce,
@@ -47,6 +47,7 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
@@ -69,12 +70,13 @@ constexpr std::array<std::byte, 4> kMagic = {
 
 // Where the role starts in a greeting's payload, in bytes, after the magic.
 constexpr std::size_t kRoleOffset = 4;
-// Where the session starts in a greeting's payload, in bytes.
-constexpr std::size_t kSessionOffset = 8;
+// Where the render node's id starts in a greeting's payload, in bytes.
+constexpr std::size_t kRenderNodeOffset = 8;
 // Where the build starts in a greeting's payload, after the fixed fields.
 constexpr std::size_t kBuildOffset = 12;
 
-static_assert(kSessionOffset + sizeof(std::uint32_t) == kBuildOffset);
+static_assert(kRenderNodeOffset + sizeof(base::identity::RenderNodeId) ==
+              kBuildOffset);
 static_assert(kBuildOffset +
                   (2 * (sizeof(std::uint32_t) + kMaxBuildFieldBytes)) ==
               kMaxGreetingBytes);
@@ -184,7 +186,7 @@ std::optional<Greeting> DecodeGreeting(std::span<const std::byte> payload) {
   };
   return Greeting{
       .role = field(kRoleOffset),
-      .session = field(kSessionOffset),
+      .render_node = base::identity::RenderNodeId{field(kRenderNodeOffset)},
       .build =
           {
               .version = std::move(*build_version),
@@ -362,7 +364,8 @@ std::expected<std::vector<std::byte>, Error> EncodeGreeting(
   const auto out = std::span(payload);
   std::ranges::copy(kMagic, out.begin());
   PutBytes(greeting.role, out.subspan<kRoleOffset, 4>());
-  PutBytes(greeting.session, out.subspan<kSessionOffset, 4>());
+  PutBytes(std::to_underlying(greeting.render_node),
+           out.subspan<kRenderNodeOffset, 4>());
   const std::span<std::byte> after_version =
       PutBuildField(build.version, out.subspan(kBuildOffset));
   const std::span<std::byte> after_commit =
@@ -419,7 +422,7 @@ std::expected<TokenVerdict, Error> AwaitVerdict(
                       DecodeVerdict);
 }
 
-std::expected<std::uint32_t, Error> AwaitWelcome(
+std::expected<base::identity::RenderNodeId, Error> AwaitWelcome(
     Connection& connection, const Greeting& hello,
     std::chrono::milliseconds timeout) {
   const auto welcome =
@@ -431,16 +434,18 @@ std::expected<std::uint32_t, Error> AwaitWelcome(
     return std::unexpected(std::move(*mismatch));
   }
   const bool is_answer =
-      welcome->role == hello.role && welcome->session != 0 &&
-      (hello.session == 0 || welcome->session == hello.session);
+      welcome->role == hello.role &&
+      welcome->render_node != base::identity::kNoRenderNode &&
+      (hello.render_node == base::identity::kNoRenderNode ||
+       welcome->render_node == hello.render_node);
   if (!is_answer) {
     return std::unexpected(Failed(std::format(
-        "the coordinator node welcomed a connection of role {} and session {} "
-        "to "
-        "a hello for a connection of role {} and session {}",
-        welcome->role, welcome->session, hello.role, hello.session)));
+        "the coordinator node welcomed a connection of role {} and render "
+        "node id {} to a hello for a connection of role {} and render node "
+        "id {}",
+        welcome->role, welcome->render_node, hello.role, hello.render_node)));
   }
-  return welcome->session;
+  return welcome->render_node;
 }
 
 std::expected<Greeting, Error> AwaitHello(Connection& connection,
@@ -456,7 +461,7 @@ std::expected<Greeting, Error> AwaitHello(Connection& connection,
     // or not the welcome arrives.
     const Greeting refusal{
         .role = hello->role,
-        .session = 0,
+        .render_node = base::identity::kNoRenderNode,
         .build = build,
     };
     if (const auto told =

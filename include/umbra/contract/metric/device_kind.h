@@ -20,6 +20,7 @@
 #include <string_view>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -40,11 +41,17 @@ enum class DeviceKind : std::uint8_t {
   return kind == DeviceKind::kCpu ? "cpu" : "gpu";
 }
 
-// The name of a device. It is "cpu<index>" for the CPU device of NUMA node
-// `index`, and "gpu<index>" for the device of the GPU of CUDA ordinal
-// `index`.
-[[nodiscard]] inline std::string DeviceName(DeviceKind kind, int index) {
-  return std::format("{}{}", DeviceKindName(kind), index);
+// The name of the CPU device of NUMA node `node`: "cpu" and the node's
+// number in sysfs.
+[[nodiscard]] inline std::string DeviceName(base::identity::NumaNode node) {
+  return std::format("{}{}", DeviceKindName(DeviceKind::kCpu), node);
+}
+
+// The name of the device of the GPU of CUDA ordinal `ordinal`: "gpu" and
+// the ordinal.
+[[nodiscard]] inline std::string DeviceName(
+    base::identity::CudaOrdinal ordinal) {
+  return std::format("{}{}", DeviceKindName(DeviceKind::kGpu), ordinal);
 }
 
 }  // namespace umbra::contract::metric

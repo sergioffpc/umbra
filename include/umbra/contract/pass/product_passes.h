@@ -25,10 +25,12 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -75,11 +77,11 @@ class PartialFilms {
   // buffers. Returns the passes the partial film holds: 0 when no device has
   // handed a pass over since the last take. The first take allocates the
   // counts, off the hot path.
-  std::uint32_t Take(const FilmSink& send) UMBRA_EXCLUDES(mutex_);
+  base::quantity::PassCount Take(const FilmSink& send) UMBRA_EXCLUDES(mutex_);
 
   // The passes the devices have handed over since the last take. The next
   // take sends these, and any handed over meanwhile.
-  [[nodiscard]] std::uint32_t HandedOver() const;
+  [[nodiscard]] base::quantity::PassCount HandedOver() const;
 
  private:
   // The device films, one per device. See the constructor.
@@ -109,26 +111,27 @@ class ProductPasses {
   ProductPasses& operator=(ProductPasses&&) = delete;
   virtual ~ProductPasses() = default;
 
-  // The feed from which the devices take the passes of the `index`th
-  // product of the starting frame. The feed outlives the product's render.
+  // The feed from which the devices take the passes of `product`, a product
+  // of the starting frame. The feed outlives the product's render.
   // It is null when the frame has no such product, as the machine that
   // hands the passes out knows the frame. The render then fails.
-  [[nodiscard]] virtual PassFeed* UMBRA_NULLABLE FeedOf(std::size_t index) = 0;
+  [[nodiscard]] virtual PassFeed* UMBRA_NULLABLE
+  FeedOf(base::quantity::ProductIndex product) = 0;
 
-  // Called when the devices are about to render the `index`th product. They
+  // Called when the devices are about to render `product`. They
   // hand their films over to `films`, which outlives the render until
   // Finished. Returns what tells the devices when a partial film is due. The
   // returned FilmSchedule outlives the render.
   [[nodiscard]] virtual product::FilmSchedule& Rendering(
-      std::size_t index, PartialFilms& films) = 0;
+      base::quantity::ProductIndex product, PartialFilms& films) = 0;
 
-  // Called when every device has returned from the `index`th product. What
+  // Called when every device has returned from `product`. What
   // the devices handed over since the last partial film is the product's
   // last. Finished takes it from the PartialFilms given to Rendering. Once
   // Finished returns, it no longer uses those PartialFilms, nor a film being
   // sent, so the caller may free them. It is called once per product that
   // Rendering was called for, on the thread that finishes the frame.
-  virtual void Finished(std::size_t index) = 0;
+  virtual void Finished(base::quantity::ProductIndex product) = 0;
 };
 
 }  // namespace umbra::contract::pass

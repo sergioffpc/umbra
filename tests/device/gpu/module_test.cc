@@ -60,9 +60,11 @@
 #include "device_agreement.h"
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/colorimetry/color.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/film_layout.h"
@@ -439,7 +441,7 @@ Buffers Render(pipeline::Device& device, std::uint32_t number = 0) {
       },
   };
   const contract::product::FrameParameters frame{
-      .number = number,
+      .number = base::quantity::FrameIndex(number),
       .shutter =
           {
               .open = base::quantity::FrameOffset(-0.25),
@@ -455,7 +457,7 @@ Buffers Render(pipeline::Device& device, std::uint32_t number = 0) {
                       .y_end = kResolution.at(1),
                   },
           },
-      .samples_per_pixel = kSamples,
+      .samples_per_pixel = base::quantity::SampleCount(kSamples),
       .vars = vars,
   };
   contract::pass::PassCounter passes(frame.samples_per_pixel);
@@ -525,15 +527,16 @@ std::vector<float> PlaceholderColor(const Buffers& films,
                   },
               .camera = contract::prim::CameraId{0},
               .image = {.resolution = kResolution, .window = {}},
-              .samples_per_pixel = kSamples,
+              .samples_per_pixel = base::quantity::SampleCount(kSamples),
               .vars = {},
           });
   const render::backend::integrator::PixelSampling sampling{
       .camera = &camera,
       .sampler_cache = cache.data(),
       .spectral_tables = tables.get(),
-      .frame = number,
-      .passes = {.first = 0, .end = kSamples},
+      .frame = base::quantity::FrameIndex(number),
+      .passes = {.first = base::quantity::PassIndex(0),
+                 .end = base::quantity::PassIndex(kSamples)},
   };
   std::vector<float> color;
   for (std::int32_t row = 0; row < kResolution.at(1); ++row) {
@@ -589,7 +592,7 @@ TEST(GpuRenderTest, RendersTheFirstHitsOfTheCpuDevice) {
   }
   const auto embree = base::bridge::embree::Initialize();
   ASSERT_TRUE(embree.has_value()) << embree.error().message();
-  cpu::CpuDevice cpu(0);
+  cpu::CpuDevice cpu(base::identity::NumaNode{0});
   Scene scene;
   const contract::prim::ChangeSet changes = scene.Changes();
   const auto cpu_committed = cpu.Commit(changes);
@@ -630,7 +633,7 @@ TEST(GpuRenderTest, CastsTheCameraRaysOfTheCpuDevice) {
   }
   const auto embree = base::bridge::embree::Initialize();
   ASSERT_TRUE(embree.has_value()) << embree.error().message();
-  cpu::CpuDevice cpu(0);
+  cpu::CpuDevice cpu(base::identity::NumaNode{0});
   Scene scene;
   const contract::prim::ChangeSet changes = scene.LensChanges();
   const auto cpu_committed = cpu.Commit(changes);

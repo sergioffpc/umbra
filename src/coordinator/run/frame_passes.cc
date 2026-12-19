@@ -53,7 +53,10 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
@@ -89,18 +92,19 @@ bool FramePasses::IsStopping() const {
 }
 
 std::expected<void, Error> FramePasses::StartFree() {
-  for (std::size_t index = 0; index < product_frames_->size(); ++index) {
-    ProductFrameState& product_frame = *product_frames_->at(index);
+  for (base::quantity::ProductIndex index;
+       index.Position() < product_frames_->size(); ++index) {
+    ProductFrameState& product_frame = *product_frames_->at(index.Position());
     if (product_frame.product_film != nullptr || !previous_->IsFree(index)) {
       continue;
     }
-    if (index >= product_films_->size()) {
+    if (index.Position() >= product_films_->size()) {
       return std::unexpected(
           Error(ErrorCode::kInternal,
                 std::format("{} products, films reserved for {}",
                             product_frames_->size(), product_films_->size())));
     }
-    product_frame.product_film = &product_films_->at(index);
+    product_frame.product_film = &product_films_->at(index.Position());
     if (auto started = product_frame.product_film->Start(product_frame.layout);
         !started.has_value()) {
       return std::unexpected(
@@ -145,7 +149,8 @@ void FramePasses::AnswerWaiting() {
     if (sender == nullptr) {
       continue;
     }
-    if (product_frames_->at(film.product.product)->product_film == nullptr) {
+    if (product_frames_->at(film.product.product.Position())->product_film ==
+        nullptr) {
       waiting_.push_back(film);
       continue;
     }
@@ -153,15 +158,15 @@ void FramePasses::AnswerWaiting() {
   }
 }
 
-std::uint64_t FramePasses::ReturnHeld(const Member& member) {
-  const std::uint32_t number = member.figures.number;
-  std::uint64_t passes = 0;
+base::quantity::PassTotal FramePasses::ReturnHeld(const Member& member) {
+  const base::identity::RenderNodeId number = member.figures.number;
+  base::quantity::PassTotal passes;
   for (const std::unique_ptr<ProductFrameState>& product_frame :
        *product_frames_) {
     const contract::film::PassRanges returned =
         product_frame->ledger->Return(number);
-    passes += returned.passes();
-    if (returned.passes() > 0) {
+    passes += base::quantity::TotalOf(returned.passes());
+    if (returned.passes() > base::quantity::PassCount()) {
       UMBRA_LOG_DEBUG(kCluster, "returned: {}, {} passes of {}", member.Name(),
                       returned.passes(), product_frame->product.file);
     }
@@ -198,7 +203,7 @@ void FramePasses::Serve(Member& member) {
   if (HandBlock(member) != nullptr) {
     return;
   }
-  const std::uint32_t number = member.figures.number;
+  const base::identity::RenderNodeId number = member.figures.number;
   UMBRA_LOG_DEBUG(kCluster,
                   "assign: {}, frame {}, no pass left; the request waits",
                   member.Name(), frame_);
@@ -243,41 +248,42 @@ void FramePasses::SendEnd(Member& member,
                                      .frame = frame_,
                                      .product = product_frame.figures.product,
                                  },
-                             .passes = {.first = 0, .end = 0},
+                             .passes = {},
                              .film_interval = member.film_interval.interval,
                          });
 }
 
 void FramePasses::AnswerWaitingRequests() {
-  const std::vector<std::uint32_t> waiting =
+  const std::vector<base::identity::RenderNodeId> waiting =
       std::exchange(waiting_requests_, {});
-  for (const std::uint32_t number : waiting) {
+  for (const base::identity::RenderNodeId number : waiting) {
     if (Member* const member = members_->Find(number); member != nullptr) {
       Serve(*member);
     }
   }
 }
 
-std::uint32_t FramePasses::BlockSize(
+base::quantity::PassCount FramePasses::BlockSize(
     const Member& member, const ProductFrameState& product_frame) const {
   const auto rate =
       pace_->rates.find({member.figures.number, product_frame.figures.product});
   if (rate == pace_->rates.end()) {
-    return std::max<std::uint32_t>(
+    return base::quantity::PassCount(std::max<std::uint32_t>(
         member.fit.value_or(
             static_cast<std::uint32_t>(member.figures.devices.size())),
-        1);
+        1));
   }
   const double passes =
       std::floor(rate->second * member.film_interval.interval.count());
   constexpr auto kMost =
       static_cast<double>(std::numeric_limits<std::uint32_t>::max());
-  return static_cast<std::uint32_t>(std::clamp(passes, 1.0, kMost));
+  return base::quantity::PassCount(
+      static_cast<std::uint32_t>(std::clamp(passes, 1.0, kMost)));
 }
 
 void FramePasses::Hand(Member& member, ProductFrameState& product_frame,
                        contract::film::PassBatch passes) {
-  const std::uint32_t number = member.figures.number;
+  const base::identity::RenderNodeId number = member.figures.number;
   const auto now = (*pace_->clock)();
   product_frame.since.try_emplace(number, now);
   const auto rate = pace_->rates.find({number, product_frame.figures.product});
@@ -321,12 +327,13 @@ void FramePasses::End(ProductFrameState& product_frame) {
 
 std::expected<ProductFrameState*, Fault> FramePasses::ProductFrameOf(
     network::protocol::ProductFrame product) const {
-  if (product.frame != frame_ || product.product >= product_frames_->size()) {
+  if (product.frame != frame_ ||
+      product.product.Position() >= product_frames_->size()) {
     return std::unexpected(
         std::format("a film of frame {}, product {}, not rendering",
                     product.frame, product.product));
   }
-  return product_frames_->at(product.product).get();
+  return product_frames_->at(product.product.Position()).get();
 }
 
 std::expected<void, Fault> FramePasses::Authorize(
@@ -356,7 +363,7 @@ std::expected<void, Fault> FramePasses::Authorize(
 void FramePasses::Ready(Member& member,
                         network::protocol::ProductFrame product) {
   contract::film::ProductFilm& product_film =
-      *product_frames_->at(product.product)->product_film;
+      *product_frames_->at(product.product.Position())->product_film;
   if (product_film.Ready(member.figures.number) ==
       contract::film::ProductFilm::Answer::kWait) {
     return;
@@ -366,14 +373,15 @@ void FramePasses::Ready(Member& member,
 
 void FramePasses::Grant(Member& member,
                         network::protocol::ProductFrame product) {
-  ProductFrameState& product_frame = *product_frames_->at(product.product);
+  ProductFrameState& product_frame =
+      *product_frames_->at(product.product.Position());
   product_frame.granted = (*pace_->clock)();
   product_frame.folding = {};
   members_->Send(member, network::protocol::FilmGrant{.product = product});
 }
 
 void FramePasses::GrantNext(const ProductFrameState& product_frame) {
-  const std::optional<std::uint32_t> next =
+  const std::optional<base::identity::RenderNodeId> next =
       product_frame.product_film->GrantNext();
   if (!next.has_value()) {
     return;
@@ -398,9 +406,13 @@ std::expected<void, Fault> FramePasses::Begin(
     return std::unexpected(
         std::format("a film of {} that was not let go", into.product.file));
   }
+  // A range's end is one past its last pass, so it is at most the number
+  // of the product's passes.
   const bool beyond =
       !head->ranges.ranges().empty() &&
-      head->ranges.ranges().back().end > into.product.samples_per_pixel;
+      head->ranges.ranges().back().end >
+          base::quantity::PassIndex() +
+              base::quantity::PassesOf(into.product.samples_per_pixel);
   auto begun = beyond ? std::expected<void, Error>(std::unexpected(
                             Error(ErrorCode::kInvalidArgument,
                                   std::format("passes beyond {}",
@@ -431,7 +443,7 @@ std::expected<void, Fault> FramePasses::Take(
     return std::unexpected(
         std::format("a chunk of {} that was not let go", into.product.file));
   }
-  const std::uint32_t before = into.product_film->folded().passes();
+  const base::quantity::PassCount before = into.product_film->folded().passes();
   const auto start = (*pace_->clock)();
   const auto whole =
       into.product_film->Fold(member.figures.number, chunk->bytes);
@@ -449,15 +461,15 @@ std::expected<void, Fault> FramePasses::Take(
 
 void FramePasses::Folded(Member& member, ProductFrameState& into,
                          network::protocol::ProductFrame product,
-                         std::uint32_t before) {
-  const std::uint32_t number = member.figures.number;
+                         base::quantity::PassCount before) {
+  const base::identity::RenderNodeId number = member.figures.number;
   UMBRA_LOG_DEBUG(kCluster, "fold: {}, {} of {} passes, {} films, from {}",
                   into.product.file, into.product_film->folded().passes(),
                   into.product.samples_per_pixel, into.product_film->films(),
                   member.Name());
   into.ledger->Folded(number, into.arriving);
   NodeMeasures& measures = measures_->TakingOf(member).measures;
-  measures.passes += into.arriving.passes();
+  measures.passes += base::quantity::TotalOf(into.arriving.passes());
   ++measures.films;
   measures_->Measure(member, into);
   measures_->Cost(member, into);
@@ -493,8 +505,8 @@ std::expected<void, Fault> FramePasses::Hear(
 }
 
 void FramePasses::Advance() {
-  while (shown_ < product_frames_->size()) {
-    ProductFrameState& product_frame = *product_frames_->at(shown_);
+  while (shown_.Position() < product_frames_->size()) {
+    ProductFrameState& product_frame = *product_frames_->at(shown_.Position());
     if (turn_ == Turn::kWaiting) {
       StartShowing(product_frame);
     }
@@ -520,7 +532,8 @@ void FramePasses::StartShowing(const ProductFrameState& product_frame) {
       shown_film_.emplace(*display_, product_frame.product, product_frame.slots,
                           product_frame.layout);
   if (product_frame.product_film != nullptr &&
-      product_frame.product_film->folded().passes() > 0) {
+      product_frame.product_film->folded().passes() >
+          base::quantity::PassCount()) {
     shown.Show(product_frame.product_film->film());
   }
 }

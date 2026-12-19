@@ -41,6 +41,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/machine/io_wait.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/film/film_layout.h"
@@ -277,7 +278,8 @@ FrameWrite::FrameWrite(
     std::vector<std::unique_ptr<ProductFrameState>> product_frames,
     RunDenoiser& denoiser, const FrameWriting& writing)
     : product_frames_(std::move(product_frames)),
-      release_(product_frames_.size()) {
+      release_(base::quantity::ProductCount(
+          static_cast<std::uint32_t>(product_frames_.size()))) {
   thread_ = std::jthread([this, frame, &denoiser, writing] {
     base::thread::ConfigureThread("write");
     if (writing) {
@@ -309,8 +311,9 @@ std::expected<std::vector<ProductFrameFigures>, Error> FrameWrite::Join() {
 }
 
 void FrameWrite::WriteAll(const WrittenFrame& frame, RunDenoiser& denoiser) {
-  for (std::size_t index = 0; index < product_frames_.size(); ++index) {
-    ProductFrameState& product_frame = *product_frames_.at(index);
+  for (base::quantity::ProductIndex index;
+       index.Position() < product_frames_.size(); ++index) {
+    ProductFrameState& product_frame = *product_frames_.at(index.Position());
     auto finished = Finish(product_frame, frame.time_code,
                            frame.time_codes_per_second, denoiser);
     if (!finished.has_value()) {
