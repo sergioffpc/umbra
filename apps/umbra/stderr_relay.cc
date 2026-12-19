@@ -48,7 +48,8 @@ constexpr std::chrono::milliseconds kWait{50};
 constexpr std::size_t kChunkBytes = 65536;
 
 // Whether `pipe` holds bytes or has ended, within `patience`. A read then
-// returns at once.
+// returns at once. A wait that fails answers yes too: the read then fails
+// as well, and ends the relay.
 bool IsReadableWithin(int pipe, std::chrono::milliseconds patience) {
   pollfd waited{.fd = pipe, .events = POLLIN, .revents = 0};
   while (true) {
@@ -57,7 +58,7 @@ bool IsReadableWithin(int pipe, std::chrono::milliseconds patience) {
     if (ready < 0 && errno == EINTR) {
       continue;
     }
-    return ready > 0;
+    return ready != 0;
   }
 }
 

@@ -62,7 +62,8 @@
 //   coordinator node too, which then relays nothing. The render node first
 //   waits for its coordinator node to end, five seconds at most. So the two
 //   reports follow each other, and do not mix. The shell's line on how the
-//   coordinator node died comes between them.
+//   coordinator node died comes between them. A coordinator node still
+//   alive after the wait relays the report, as it does SIGUSR1's.
 //
 // The report uses only calls that are safe in a signal handler, except
 // those the crash report makes too (stack_trace.h). See thread_stacks.cc
@@ -89,6 +90,7 @@ std::expected<void, base::core::Error> InstallThreadStacks();
 // another process relays, and that process ends on the same SIGQUIT. The
 // report then waits for the reader of stderr to end, five seconds at most,
 // and 200 ms more for the shell's line on that end, before it is written.
+// A reader still there after the wait gets the report on stderr.
 // `output` stays open for the rest of the process.
 // SIGUSR1's report still goes to stderr.
 void WriteQuitStacksTo(int output);

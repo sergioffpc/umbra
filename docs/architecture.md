@@ -956,7 +956,8 @@ The child is the render node, and it behaves as follows:
   with `-q`, the child inherits the parent's stderr.
 - It keeps the terminal open for SIGQUIT's thread stacks. Ctrl-\ ends the
   coordinator node too, which then relays nothing. The child waits for it
-  to end, five seconds at most, then writes on the terminal itself.
+  to end, five seconds at most, then writes on the terminal itself. A
+  coordinator node still alive then relays the report instead.
 - It ignores SIGPIPE when its stderr is the pipe. A write there fails once
   the coordinator node is gone, and the text is dropped. The child still
   ends on its lost connection.

@@ -77,6 +77,8 @@
 //   for the parent to end, so that the two reports do not mix. A pipe with
 //   no reader left tells it so: poll(2) then reports an error on the write
 //   end. The wait lasts five seconds at most.
+// - A parent that still reads after the wait did not get the signal. It
+//   still relays the pipe, so the report goes to stderr after all.
 // - A shell says how a command died as soon as the command has. The
 //   reporter gives that line 200 ms, so that it does not land in the report.
 //
@@ -495,11 +497,11 @@ void WriteThread(ReportText& text, const Slot& slot) {
   objects.Add(slot.walk);
 }
 
-// Waits until no process reads stderr, a pipe, for kReaderWait at most. A
-// pipe that no process reads has an error on its write end, which poll
-// reports whatever events it is asked for. Once the reader has ended, the
-// wait goes on for kShellWait.
-void AwaitReaderEnd() {
+// Whether no process reads stderr, a pipe, within kReaderWait. A pipe that
+// no process reads has an error on its write end, which poll reports
+// whatever events it is asked for. Once the reader has ended, the wait goes
+// on for kShellWait.
+bool HasReaderEndedWithinWait() {
   constexpr std::chrono::nanoseconds kMillisecond =
       std::chrono::milliseconds(1);
   const std::chrono::nanoseconds deadline = Now() + kReaderWait;
@@ -508,20 +510,23 @@ void AwaitReaderEnd() {
     // A wait that a signal interrupts starts again, for the time left.
     if (poll(&waited, 1, static_cast<int>(left / kMillisecond)) > 0) {
       nanosleep(&kShellWait, nullptr);
-      return;
+      return true;
     }
   }
+  return false;
 }
 
-// The file descriptor the report of `signal` is written to. It is stderr,
-// except for a SIGQUIT whose report WriteQuitStacksTo sent elsewhere. That
-// report first waits for the reader of stderr to end (AwaitReaderEnd).
-int OutputOf(int signal) {
+// The file descriptor the report of `signal` is written to, which may take
+// a wait to learn. It is stderr, except for a SIGQUIT whose report
+// WriteQuitStacksTo sent elsewhere. That report first waits for the reader
+// of stderr to end (HasReaderEndedWithinWait). A reader that still reads
+// relays the report, so the report then goes to stderr.
+int AwaitOutputOf(int signal) {
   const int output = quit_output.load(std::memory_order_relaxed);
-  if (signal != SIGQUIT || output == STDERR_FILENO) {
+  if (signal != SIGQUIT || output == STDERR_FILENO ||
+      !HasReaderEndedWithinWait()) {
     return STDERR_FILENO;
   }
-  AwaitReaderEnd();
   return output;
 }
 
@@ -533,7 +538,7 @@ void WriteReport(int signal, const ucontext_t& context) {
   const std::size_t living = AskThreads(context);
   AwaitAnswers();
   objects = ObjectList();
-  ReportText text(OutputOf(signal));
+  ReportText text(AwaitOutputOf(signal));
   WriteHeader(text, signal, living);
   for (const Slot& slot : std::span(slots)) {
     if (slot.listed_in == generation && slot.tid != 0) {

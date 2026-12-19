@@ -161,28 +161,32 @@ std::expected<void, Error> IgnoreTerminalSignals() {
   return {};
 }
 
-// The lowest number of the descriptor that keeps the terminal. UMBRA_LOG
-// names the descriptors below it.
-constexpr int kLowestKept = 10;
+// The lowest number of the descriptor that keeps the terminal, a copy of
+// the stderr inherited. UMBRA_LOG names the descriptors below it.
+constexpr int kLowestTerminalCopy = 10;
 
 // Has the child of the fork write through its coordinator node, which
 // relays `pipe`, the write end of a pipe. The pipe becomes stderr, and
 // `pipe` itself is closed. The stderr inherited stays open under another
 // number, for SIGQUIT's thread stacks. SIGPIPE is ignored from then on.
 // Fails with kUnavailable when the system refuses a step. stderr is then
-// the one inherited.
+// the one inherited, and the copy is closed.
 std::expected<void, Error> WriteThroughCoordinatorNode(int pipe) {
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): fcntl is variadic.
-  const int terminal = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, kLowestKept);
+  const int terminal =
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): fcntl is variadic.
+      fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, kLowestTerminalCopy);
   struct sigaction ignored{};
   ignored.sa_handler = SIG_IGN;
   sigemptyset(&ignored.sa_mask);
   if (terminal < 0 || sigaction(SIGPIPE, &ignored, nullptr) != 0 ||
       dup2(pipe, STDERR_FILENO) < 0) {
-    return std::unexpected(
-        Error(ErrorCode::kUnavailable,
-              std::format("cannot write through the coordinator node: {}",
-                          std::system_category().message(errno))));
+    Error refused(ErrorCode::kUnavailable,
+                  std::format("cannot write through the coordinator node: {}",
+                              std::system_category().message(errno)));
+    if (terminal >= 0) {
+      close(terminal);
+    }
+    return std::unexpected(std::move(refused));
   }
   close(pipe);
   diagnostics::ForgetStderr();
