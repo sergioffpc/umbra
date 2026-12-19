@@ -216,6 +216,9 @@ class Options:
             the devcontainer deps --pin checks.
         pin_devcontainer: The deps image that deps --pin-devcontainer pins.
         pin_tag: Its tag.
+        pin_published: Whether the run that pins the image published it, so
+            that deps --pin-devcontainer dispatches the branch's workflows
+            whatever the pin.
         branch: The branch that deps --pin-devcontainer pins the image on.
             For ci --dispatch, the branch that the ci workflow runs on. For
             release --branch, the release or hotfix branch to check; None
@@ -311,6 +314,7 @@ class Options:
     pin: str = ""
     pin_devcontainer: str = ""
     pin_tag: str = ""
+    pin_published: bool = False
     branch: str | None = None
     base: str = ""
     pr_label: str = ""
@@ -1430,6 +1434,7 @@ def pin_devcontainer(options: Options) -> list[Step]:
                 options.pin_tag,
                 "--branch",
                 options.branch or "",
+                *(["--published"] if options.pin_published else []),
             ],
         )
     ]
@@ -1500,6 +1505,12 @@ def manifest_list(options: Options) -> list[Step]:
 def published(options: Options) -> list[Step]:
     """Returns the step that tells whether an image is published."""
     return [Call("forge.published", [options.published])]
+
+
+def missing_layers(options: Options) -> list[Step]:
+    """Returns the step that tells which layers miss a published image."""
+    del options  # Unused: --missing takes no options.
+    return [Call("forge.published", ["--missing"])]
 
 
 def buildkit_cache(options: Options) -> list[Step]:
@@ -2769,7 +2780,8 @@ DEPS = Command(
         ),
         Flavor(
             "Pin the deps image in the devcontainer configuration of a"
-            " branch, then dispatch its workflows.",
+            " branch, then dispatch its workflows when CI has something new"
+            " to check.",
             pin_devcontainer,
             "--pin-devcontainer ghcr.io/o/umbra-deps:0123456789abcdef"
             " --tag 0123456789abcdef --branch feature/1-x",
@@ -2787,6 +2799,17 @@ DEPS = Command(
                     "NAME",
                     required=True,
                 ),
+                switch(
+                    "--published",
+                    "pin_published",
+                    "the run published the image",
+                ),
+            ),
+            details=(
+                "It dispatches the ci and pull-request workflows on the branch"
+                " when it commits a new pin, when the run published the image"
+                " (--published), or when the last ci run of the branch's head"
+                " failed for want of the image (see forge/pin_devcontainer.py)."
             ),
             ci=True,
         ),
@@ -2958,6 +2981,20 @@ IMAGE = Command(
                 "Pushes REF as the list of "
                 + " and ".join(f"REF-{arch}" for arch in ARCH_CHOICES)
                 + ", which must be published."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Tell which image layers miss a published image: their manifest"
+            " list or a platform image.",
+            missing_layers,
+            "--missing",
+            flag=switch("--missing", "", "tell which layers miss an image"),
+            details=(
+                "The answer is a step output per layer, toolchain and deps,"
+                " true when the layer misses an image. A layer's images are"
+                " the manifest list of the tag that its inputs hash to, and"
+                " the platform image of each architecture."
             ),
             ci=True,
         ),

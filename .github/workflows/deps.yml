@@ -4,8 +4,9 @@
 # Builds the prebuilt container image layers when their inputs change, or on
 # manual dispatch (e.g. on a Dependabot branch, whose token is read-only).
 # Each layer is tagged with a hash of its inputs (python3 -m forge image
-# --layer, forge/layer_image.py) and skipped when that tag is already
-# published.
+# --layer, forge/layer_image.py). The first job, image-published, tells
+# which layers miss a published image (python3 -m forge image --missing),
+# and the run builds only those.
 #
 # Each layer is built natively for linux/amd64 and linux/arm64, one job per
 # architecture on a runner of that architecture, never under QEMU
@@ -16,20 +17,28 @@
 # architecture. The deps image is built on the toolchain's manifest list,
 # pinned by its digest, and the devcontainer pins the deps image by its tag:
 # when the pinned tag differs, this workflow commits the new pin to the branch.
-# Either way it then dispatches CI on the branch, whose image jobs fail until
-# the pinned image is published. Its logic is in forge commands, run on the
-# runner or, through docker run on a read-only mount of the checkout, inside
-# the image they check; the other steps are actions, docker push and the
-# warnings of a read-only token.
+# It then dispatches CI on the branch, whose image jobs fail until the
+# pinned image is published. With the pin as it was, it dispatches CI only
+# when the run published an image, or when the last CI run of the head
+# failed for want of the image: otherwise CI has nothing new to check. Its
+# logic is in forge commands, run on the runner or, through docker run on a
+# read-only mount of the checkout, inside the image they check; the other
+# steps are actions, docker push and the warnings of a read-only token.
 name: deps
 
+# A push starts it when it changes the image's inputs, the module that hashes
+# them into the tag (forge/layer_image.py) with the modules it imports, or
+# this workflow. The rest of forge does not change an image.
 on:
   push:
     paths:
       - .gitmodules
       - third_party/**
       - docker/**
-      - forge/**
+      - forge/__init__.py
+      - forge/github.py
+      - forge/layer_image.py
+      - checks/__init__.py
       - checks/git.py
       - .github/workflows/deps.yml
   workflow_dispatch:
@@ -54,10 +63,43 @@ env:
   DEPS_CCACHE_TARGET: /var/cache/ccache
 
 jobs:
+  # Which layers miss a published image: the manifest list of the tag that
+  # its inputs hash to, or the platform image of an architecture. A layer
+  # whose images are all published builds nothing, and its jobs are skipped.
+  # The deps tag hashes the toolchain's, so a toolchain that misses an image
+  # makes deps miss its images too.
+  image-published:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      toolchain: ${{ steps.missing.outputs.toolchain }}
+      deps: ${{ steps.missing.outputs.deps }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Layers that miss an image
+        id: missing
+        run: python3 -m forge image --missing
+
   # One job per architecture, each on a native runner: the hosted arm64
   # runners are the ubuntu-*-arm images.
   toolchain:
     name: toolchain (${{ matrix.arch }})
+    needs: image-published
+    if: needs.image-published.outputs.toolchain == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -214,9 +256,14 @@ jobs:
         run: docker push "${REF}"
 
   # Joins the platform images into the manifest list that the deps image
-  # builds on.
+  # builds on, and gives its digest. It runs when the toolchain was built,
+  # and when deps is to be built on the published toolchain.
   toolchain-manifest:
-    needs: toolchain
+    needs: [image-published, toolchain]
+    if: >-
+      !cancelled() && !failure()
+      && (needs.image-published.outputs.toolchain == 'true'
+          || needs.image-published.outputs.deps == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -277,13 +324,17 @@ jobs:
         run: python3 -m forge image --published "${REF}"
 
   # Built on the toolchain's manifest list, pinned by its digest, from which
-  # each runner pulls the toolchain of its own architecture. Skipped when the
-  # list has no digest: a read-only token built the toolchain without
-  # publishing it, so there is no image to build on.
+  # each runner pulls the toolchain of its own architecture. Skipped when
+  # deps misses no image, and when the list has no digest: a read-only token
+  # built the toolchain without publishing it, so there is no image to build
+  # on.
   deps:
     name: deps (${{ matrix.arch }})
-    needs: toolchain-manifest
-    if: needs.toolchain-manifest.outputs.sha256 != ''
+    needs: [image-published, toolchain-manifest]
+    if: >-
+      !cancelled() && !failure()
+      && needs.image-published.outputs.deps == 'true'
+      && needs.toolchain-manifest.outputs.sha256 != ''
     strategy:
       fail-fast: false
       matrix:
@@ -450,14 +501,13 @@ jobs:
         run: docker push "${REF}"
 
   # Joins the platform images into the manifest list that the devcontainer
-  # pins, then pins it.
+  # pins.
   deps-manifest:
     needs: deps
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
-      actions: write # dispatches the workflows on the pin commit
-      contents: write # the devcontainer pin commit
+      contents: read
       packages: write
     env:
       CAN_WRITE: ${{ github.actor != 'dependabot[bot]' }}
@@ -500,6 +550,32 @@ jobs:
           package-type: container
           min-versions-to-keep: 15
 
+  # Pins the deps image in the devcontainer of the branch, then dispatches
+  # the ci and pull-request workflows there when CI has something new to
+  # check. It runs whether the run built deps or found it published, unless
+  # a job before it failed. A read-only token, Dependabot's, can neither pin
+  # nor dispatch: the job is skipped there.
+  deps-pin-devcontainer:
+    needs: [image-published, deps-manifest]
+    if: >-
+      !cancelled() && !failure()
+      && github.ref_type == 'branch'
+      && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: write # dispatches the workflows on the pin commit
+      contents: write # the devcontainer pin commit
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compute image tag
+        id: image
+        run: python3 -m forge image --layer deps
+
       # The pin commit is created through the GraphQL API instead of pushed,
       # so GitHub signs it. It goes on top of the branch's current head and
       # edits the file as it is there; a deps run for a newer head re-pins
@@ -507,16 +583,16 @@ jobs:
       # this token start no workflow runs, except workflow_dispatch. So the
       # step dispatches the ci and pull-request workflows on the branch. Their
       # jobs then report on the pin commit, the head of the branch's pull
-      # request. When the branch already pins the image, they are dispatched
-      # all the same: the image may have been missing when CI ran for this
-      # head.
+      # request. When the branch already pins the image, the step dispatches
+      # them only when this run published the image, which deps missed when
+      # it started, or when the last ci run of the head failed for want of it.
       - name: Pin the devcontainer image
-        if: github.ref_type == 'branch' && env.CAN_WRITE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REF: ${{ steps.image.outputs.ref }}
           TAG: ${{ steps.image.outputs.tag }}
           BRANCH: ${{ github.ref_name }}
+          PUBLISHED: ${{ needs.image-published.outputs.deps == 'true' && 'true' || '' }}
         run: >-
           python3 -m forge deps --pin-devcontainer "${REF}" --tag "${TAG}"
-          --branch "${BRANCH}"
+          --branch "${BRANCH}" ${PUBLISHED:+--published}
