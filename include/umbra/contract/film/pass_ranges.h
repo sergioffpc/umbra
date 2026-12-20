@@ -75,6 +75,23 @@ class PassRanges {
   base::quantity::PassCount passes_;
 };
 
+// The passes of `from` that are not in `removed`.
+[[nodiscard]] PassRanges Without(const PassRanges& from,
+                                 const PassRanges& removed);
+
+// The passes a device lost as it failed. It took them from its feed, and no
+// film the host holds has them
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+// So they are rendered again, by another device.
+struct LostPasses {
+  // The passes lost.
+  PassRanges ranges;
+  // The passes of `ranges` that the device rendered before it failed. Its
+  // feed heard of each of them (include/umbra/contract/pass/pass_feed.h), and
+  // a render node's heartbeats counted them as finished.
+  base::quantity::PassCount finished;
+};
+
 }  // namespace umbra::contract::film
 
 UMBRA_ASSUME_NONNULL_END

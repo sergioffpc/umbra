@@ -42,6 +42,13 @@
 // render node renders them. The passes of the lost render node's folded
 // films stay counted.
 //
+// A device of a render node may fail, and lose the passes in its film
+// (include/umbra/network/protocol/protocol.h). Those it finished leave the
+// progress. They stay in the render node's finished count, which only
+// grows. So dropped(r), the finished passes r lost, come off:
+//
+//   unsent(r) = max(0, finished(r) − folded(r) − dropped(r))
+//
 // The coordinator node sizes blocks by a rate it measures from the films only
 // (include/umbra/coordinator/run/coordinator_node.h). A heartbeat says that a
 // pass is finished, not that the pass reached the coordinator node.
@@ -83,6 +90,12 @@ class ProductProgress {
   void Folded(base::identity::RenderNodeId render_node,
               base::quantity::PassCount passes);
 
+  // Records that a device of `render_node` failed, and lost `passes`
+  // finished passes with its film. They no longer count. The render node's
+  // heartbeats count them on.
+  void Dropped(base::identity::RenderNodeId render_node,
+               base::quantity::PassCount passes);
+
   // Records that `render_node` is lost. Its finished passes that no folded
   // film holds no longer count. Its later heartbeats count nothing.
   void Lost(base::identity::RenderNodeId render_node);
@@ -99,6 +112,8 @@ class ProductProgress {
     base::quantity::PassCount finished;
     // The passes of the render node's folded films.
     base::quantity::PassCount folded;
+    // The finished passes that the render node's failed devices lost.
+    base::quantity::PassCount dropped;
     // Whether the render node is lost. A lost render node counts no unsent
     // pass.
     enum class State : std::uint8_t { kRendering, kLost };
@@ -106,9 +121,11 @@ class ProductProgress {
 
     // The render node's finished passes that no folded film holds.
     [[nodiscard]] base::quantity::PassCount Unsent() const {
-      return state == State::kLost || finished <= folded
-                 ? base::quantity::PassCount()
-                 : finished - folded;
+      if (state == State::kLost || finished <= folded ||
+          finished - folded <= dropped) {
+        return {};
+      }
+      return finished - folded - dropped;
     }
   };
 

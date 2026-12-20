@@ -41,7 +41,17 @@
 //       finishes the batch it renders.
 //    c. It leaves its product failed, and every later product unstarted.
 //    Every frame added later is halted as it is added.
-// 5. The calling thread finishes the frame's products in order. For each:
+// 5. A device that can sit out does so instead, under the schedule's lock,
+//    while its product's passes go back and another device is in the run
+//    (Schedule::Fail). Its device lost its passes as its render failed.
+//    a. It counts itself out of the run, and warns why.
+//    b. It leaves its product and every later one, as rendered, and halts
+//       nothing. The other devices render the passes that go back.
+//    c. At every later frame, it tells the events that it sits out, in place
+//       of its commit, and leaves the frame's products unstarted.
+//    A device that runs out of memory at a commit counts out of the run
+//    too. So the last device in the run halts the render as it fails.
+// 6. The calling thread finishes the frame's products in order. For each:
 //    a. It waits until the product has started or every device has left it.
 //    b. It tells the events that the product is the oldest, if it started.
 //    c. It waits until every device has left the product.
@@ -53,7 +63,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -70,6 +79,7 @@
 #include <utility>
 #include <vector>
 
+#include "frame_schedule.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
@@ -87,458 +97,10 @@ using ::umbra::base::core::ErrorCode;
 using ::umbra::base::quantity::DeviceIndex;
 using ::umbra::base::quantity::ProductIndex;
 
-// The element of `items` at `index`, a product's or a device's, within them.
-template <typename T, typename Index>
-T& At(std::span<T> items, Index index) {
-  return items.subspan(index.Position(), 1).front();
-}
-
 // The position of `device` among `devices`.
 DeviceIndex IndexOf(std::span<Device* const> devices, const Device& device) {
   return DeviceIndex(static_cast<std::uint32_t>(std::ranges::distance(
       devices.begin(), std::ranges::find(devices, &device))));
-}
-
-// Where the devices are in one frame's products. Every device's thread and
-// the calling thread share it.
-class FrameSchedule {
- public:
-  // The schedule of `products` on `devices` devices, which tells `events`.
-  // The products and the events outlive the schedule.
-  FrameSchedule(
-      std::span<const ProductRender> products UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      ProductEvents& events UMBRA_LIFETIME_CAPTURE_BY_THIS, std::size_t devices)
-      : products_(products),
-        events_(&events),
-        devices_(devices),
-        starts_(products.size()),
-        slots_(products.size(),
-               Slot{
-                   .left = devices,
-                   .stage = Stage::kWaiting,
-                   .end = ProductEnd::kNotStarted,
-                   .returned = {},
-               }),
-        entries_(devices, std::nullopt) {}
-
-  // What a device does in the frame once its commit is done.
-  enum class Entry : std::uint8_t {
-    // Renders its products.
-    kRenders,
-    // Leaves every product unstarted. The render is halted, the commit
-    // failed, or the frame does not fit the device.
-    kLeaves,
-    // Does nothing, because the frame has no product.
-    kNothing,
-  };
-
-  // The events that the frame tells.
-  [[nodiscard]] ProductEvents& events() const { return *events_; }
-  // Whether the frame has a product for the devices to render.
-  [[nodiscard]] bool HasProducts() const { return !products_.empty(); }
-
-  // Renders the products in order on `device`, the `index`th, until the
-  // frame is halted. Then the device goes back to each product it left whose
-  // feed was not over. It renders the passes given later, until every feed
-  // is over (contract::pass::PassCounter::IsOver). A device that fails calls
-  // `fail`, which keeps its error and halts the render. It does so before it
-  // leaves the product it failed. The calling thread may then finish the frame
-  // and read the errors kept, as soon as the last device has left.
-  template <typename Fail>
-  void RenderOn(DeviceIndex index, Device& device, const Fail& fail)
-      UMBRA_EXCLUDES(mutex_);
-
-  // One device that has started no product of the frame leaves every one.
-  // The render is halted, its commit failed, or the frame does not fit it.
-  // It asks nothing of the frame. The device may have read that the render
-  // is halted before the halt reached this frame.
-  void LeaveAll() UMBRA_EXCLUDES(mutex_);
-
-  // Halts the frame. No device starts another product, and the counter of
-  // every product not finished stops. A finished product's render, counter
-  // included, may be gone. Any thread may call it, once or more.
-  void Halt() UMBRA_EXCLUDES(mutex_);
-
-  // Records that the `index`th device has committed the frame, or never
-  // will. The device does `entry` in the frame.
-  void CountCommitted(DeviceIndex index, Entry entry) UMBRA_EXCLUDES(mutex_);
-
-  // Waits until every device has committed the frame, or never will.
-  void AwaitCommitted() UMBRA_EXCLUDES(mutex_);
-
-  // Waits until the `index`th device has counted its commit, and returns its
-  // entry. The device's rendering thread calls it. The call is the last
-  // touch of a frame with no product.
-  [[nodiscard]] Entry Enter(DeviceIndex index) UMBRA_EXCLUDES(mutex_);
-
-  // Waits until every device has entered the frame.
-  void AwaitEntered() UMBRA_EXCLUDES(mutex_);
-
-  // Takes the products in order on the calling thread. It tells the events
-  // that each product is the oldest, once started. Then it tells them that
-  // the product is finished, once every device has left it.
-  void FinishInOrder() UMBRA_EXCLUDES(mutex_);
-
- private:
-  // Whether a device has started a product, and failed it.
-  enum class Stage : std::uint8_t {
-    // No device has started the product.
-    kWaiting,
-    // A device has started the product.
-    kStarted,
-    // A device has failed the product.
-    kFailed,
-  };
-
-  // Where a product is, under the lock.
-  struct Slot {
-    // The devices that have not left the product yet.
-    std::size_t left = 0;
-    // See Stage.
-    Stage stage = Stage::kWaiting;
-    // How the product ended, once the last device left it. It is kStopped
-    // only when the counter stopped short of its passes. A halt also stops
-    // the counters of products already rendered, which are whole.
-    ProductEnd end = ProductEnd::kNotStarted;
-    // When the last device left the product.
-    std::chrono::steady_clock::time_point returned;
-  };
-
-  // How a device's render of a product went.
-  enum class Outcome : std::uint8_t { kRendered, kFailed };
-
-  // What a device left.
-  enum class Left : std::uint8_t {
-    // The product it rendered. The device takes the next.
-    kOneProduct,
-    // The product and every one after it. The frame is halted, or the
-    // device renders none of it.
-    kEveryProductLeft,
-  };
-
-  // Goes back on `device`, the `index`th, to the products of `back`, in
-  // order. The device left them with their feeds not over. It renders the
-  // first that holds passes, or waits in the first. It leaves each product
-  // once the product is over. It leaves them all once the frame is halted,
-  // or the device fails, as RenderOn says. It leaves `back` empty.
-  template <typename Fail>
-  void GoBack(DeviceIndex index, Device& device, const Fail& fail,
-              std::vector<ProductIndex>& back) UMBRA_EXCLUDES(mutex_);
-  // Takes out of `back` the products whose feeds are over, in order.
-  [[nodiscard]] std::vector<ProductIndex> TakeOver(
-      std::vector<ProductIndex>& back) const;
-  // The product of `back`, not empty, that a device goes back to. It is the
-  // first whose feed holds passes, or else the first, to wait in.
-  [[nodiscard]] ProductIndex NextBack(std::span<const ProductIndex> back) const;
-  // One device leaves each product of `products`, and only those. The
-  // product `failed` of the frame, if any, is marked failed. With no
-  // products it touches nothing of the frame, which may be gone.
-  void LeaveEach(std::span<const ProductIndex> products,
-                 std::optional<ProductIndex> failed = std::nullopt)
-      UMBRA_EXCLUDES(mutex_);
-  // Has `device`, the `index`th, render the started `product` into its
-  // film, and records the run. The time adds to the device's earlier
-  // renders of the product, if it came back to it.
-  [[nodiscard]] std::expected<void, Error> RenderProduct(ProductIndex product,
-                                                         DeviceIndex index,
-                                                         Device& device) const;
-  // Whether the frame is halted, or `render`'s counter stopped. No device
-  // starts the product then.
-  [[nodiscard]] bool IsHalted(const ProductRender& render) const {
-    return halted_.load(std::memory_order_acquire) ||
-           render.passes->IsStopped();
-  }
-  // Starts `product`, unless a device has started it already. It returns
-  // once the product has started.
-  void Start(ProductIndex product) UMBRA_EXCLUDES(mutex_);
-  // One device leaves `product`, whose render went as `outcome`. It leaves the
-  // later ones too when it failed, the frame is halted, or `every` says so.
-  [[nodiscard]] Left LeaveFrom(ProductIndex product, Outcome outcome,
-                               Left every = Left::kOneProduct)
-      UMBRA_EXCLUDES(mutex_);
-  // What a device leaves of `product` on, as LeaveFrom.
-  [[nodiscard]] Left WhatLeaves(ProductIndex product, Outcome outcome,
-                                Left every) const;
-  // Counts one device fewer on `slot`, the slot of `render`, at `now`. The
-  // last device to leave ends the product then.
-  static void LeaveSlot(Slot& slot, const ProductRender& render,
-                        std::chrono::steady_clock::time_point now);
-  // Waits until `product` has started, or every device has left it. It
-  // returns the product's stage then.
-  [[nodiscard]] Stage AwaitStart(ProductIndex product) UMBRA_EXCLUDES(mutex_);
-  // Waits until every device has left `product`, and returns its slot then.
-  [[nodiscard]] Slot AwaitLeft(ProductIndex product) UMBRA_EXCLUDES(mutex_);
-
-  // The products, events and device count that the constructor gave.
-  std::span<const ProductRender> products_;
-  ProductEvents* events_;
-  std::size_t devices_;
-  // Each product's start, once.
-  std::vector<std::once_flag> starts_;
-  // Whether the frame is halted. It is set before the counters stop. So a
-  // device that sees a counter not stopped yet still sees the halt.
-  std::atomic<bool> halted_{false};
-  // Guards the slots and the devices committed.
-  std::mutex mutex_;
-  // Woken whenever a slot or the devices committed change.
-  std::condition_variable_any changed_;
-  // One slot per product, in the products' order.
-  std::vector<Slot> slots_ UMBRA_GUARDED_BY(mutex_);
-  // The devices that have committed the frame, or never will.
-  std::size_t committed_ UMBRA_GUARDED_BY(mutex_) = 0;
-  // Each device's entry, in the devices' order, once it has counted its commit.
-  std::vector<std::optional<Entry>> entries_ UMBRA_GUARDED_BY(mutex_);
-  // The devices that have entered the frame.
-  std::size_t entered_ UMBRA_GUARDED_BY(mutex_) = 0;
-};
-
-std::expected<void, Error> FrameSchedule::RenderProduct(ProductIndex product,
-                                                        DeviceIndex index,
-                                                        Device& device) const {
-  const ProductRender& render = At(products_, product);
-  DeviceRun& run = At(render.runs, index);
-  const auto start = std::chrono::steady_clock::now();
-  auto rendered = device.Render(*render.frame, *render.passes,
-                                At(render.films, index), run.batches);
-  run.time += std::chrono::steady_clock::now() - start;
-  return rendered;
-}
-
-template <typename Fail>
-void FrameSchedule::RenderOn(DeviceIndex index, Device& device,
-                             const Fail& fail) {
-  // Read once. The frame may be gone once the device leaves its last product.
-  const std::span<const ProductRender> products = products_;
-  // The products left with feeds not over, in order. It is off the hot path.
-  std::vector<ProductIndex> back;
-  for (ProductIndex product; product.Position() < products.size(); ++product) {
-    const ProductRender& render = At(products, product);
-    if (IsHalted(render)) {
-      LeaveEach(back);
-      static_cast<void>(LeaveFrom(product, Outcome::kRendered));
-      return;
-    }
-    Start(product);
-    auto rendered = RenderProduct(product, index, device);
-    if (!rendered.has_value()) {
-      fail(std::move(rendered.error()));
-      LeaveEach(back);
-      static_cast<void>(LeaveFrom(product, Outcome::kFailed));
-      return;
-    }
-    if (!render.passes->IsOver() && !IsHalted(render)) {
-      back.push_back(product);
-      continue;
-    }
-    // The products of `back` keep the frame while the device is on them.
-    if (LeaveFrom(product, Outcome::kRendered) == Left::kEveryProductLeft) {
-      LeaveEach(back);
-      return;
-    }
-  }
-  GoBack(index, device, fail, back);
-}
-
-template <typename Fail>
-void FrameSchedule::GoBack(DeviceIndex index, Device& device, const Fail& fail,
-                           std::vector<ProductIndex>& back) {
-  while (!back.empty()) {
-    if (halted_.load(std::memory_order_acquire)) {
-      LeaveEach(std::exchange(back, {}));
-      return;
-    }
-    const std::vector<ProductIndex> over = TakeOver(back);
-    if (back.empty()) {
-      // The last leave. The frame may be gone after it.
-      LeaveEach(over);
-      return;
-    }
-    LeaveEach(over);
-    const ProductIndex product = NextBack(back);
-    auto rendered = RenderProduct(product, index, device);
-    if (!rendered.has_value()) {
-      fail(std::move(rendered.error()));
-      LeaveEach(std::exchange(back, {}), product);
-      return;
-    }
-  }
-}
-
-std::vector<ProductIndex> FrameSchedule::TakeOver(
-    std::vector<ProductIndex>& back) const {
-  std::vector<ProductIndex> over;
-  std::erase_if(back, [&](ProductIndex product) {
-    const bool is_over = At(products_, product).passes->IsOver();
-    if (is_over) {
-      over.push_back(product);
-    }
-    return is_over;
-  });
-  return over;
-}
-
-ProductIndex FrameSchedule::NextBack(std::span<const ProductIndex> back) const {
-  const auto held = std::ranges::find_if(back, [&](ProductIndex product) {
-    return At(products_, product).passes->HasAtHand();
-  });
-  return held != back.end() ? *held : back.front();
-}
-
-void FrameSchedule::LeaveEach(std::span<const ProductIndex> products,
-                              std::optional<ProductIndex> failed) {
-  if (products.empty()) {
-    return;
-  }
-  const auto now = std::chrono::steady_clock::now();
-  const std::scoped_lock lock(mutex_);
-  if (failed.has_value()) {
-    slots_.at(failed->Position()).stage = Stage::kFailed;
-  }
-  for (const ProductIndex product : products) {
-    LeaveSlot(slots_.at(product.Position()), At(products_, product), now);
-  }
-  // Notify under the lock. Once the last device has left, the calling
-  // thread may destroy the frame and its condition variable.
-  changed_.notify_all();
-}
-
-void FrameSchedule::LeaveAll() {
-  if (!products_.empty()) {
-    static_cast<void>(
-        LeaveFrom(ProductIndex(), Outcome::kRendered, Left::kEveryProductLeft));
-  }
-}
-
-void FrameSchedule::Start(ProductIndex product) {
-  std::call_once(At(std::span(starts_), product), [this, product] {
-    events_->Started(product);
-    const std::scoped_lock lock(mutex_);
-    slots_.at(product.Position()).stage = Stage::kStarted;
-    changed_.notify_all();
-  });
-}
-
-FrameSchedule::Left FrameSchedule::WhatLeaves(ProductIndex product,
-                                              Outcome outcome,
-                                              Left every) const {
-  // A device that renders the product leaves only that product. A device
-  // that stops, or renders none of the frame, leaves every later one too.
-  return every == Left::kEveryProductLeft || outcome == Outcome::kFailed ||
-                 halted_.load(std::memory_order_acquire) ||
-                 At(products_, product).passes->IsStopped()
-             ? Left::kEveryProductLeft
-             : Left::kOneProduct;
-}
-
-void FrameSchedule::LeaveSlot(Slot& slot, const ProductRender& render,
-                              std::chrono::steady_clock::time_point now) {
-  --slot.left;
-  if (slot.left > 0) {
-    return;
-  }
-  slot.returned = now;
-  // A counter stopped after every pass was taken leaves the product whole.
-  if (slot.stage == Stage::kStarted) {
-    slot.end = render.passes->IsStopped() &&
-                       render.passes->taken() < render.passes->count()
-                   ? ProductEnd::kStopped
-                   : ProductEnd::kRendered;
-  } else if (slot.stage == Stage::kFailed) {
-    slot.end = ProductEnd::kFailed;
-  }
-}
-
-FrameSchedule::Left FrameSchedule::LeaveFrom(ProductIndex product,
-                                             Outcome outcome, Left every) {
-  const Left left = WhatLeaves(product, outcome, every);
-  const auto now = std::chrono::steady_clock::now();
-  const std::scoped_lock lock(mutex_);
-  if (outcome == Outcome::kFailed) {
-    slots_.at(product.Position()).stage = Stage::kFailed;
-  }
-  const std::size_t end =
-      left == Left::kEveryProductLeft ? slots_.size() : product.Position() + 1;
-  for (ProductIndex each = product; each.Position() < end; ++each) {
-    LeaveSlot(slots_.at(each.Position()), At(products_, each), now);
-  }
-  // Notify under the lock. Once the last device has left, the calling
-  // thread may destroy the frame and its condition variable.
-  changed_.notify_all();
-  return left;
-}
-
-void FrameSchedule::Halt() {
-  halted_.store(true, std::memory_order_release);
-  // Stop under the lock, so no product is finished and its counter destroyed
-  // while it stops. A product is finished only once every device left it.
-  const std::scoped_lock lock(mutex_);
-  for (const auto& [slot, render] : std::views::zip(slots_, products_)) {
-    if (slot.left > 0) {
-      render.passes->Stop();
-    }
-  }
-}
-
-void FrameSchedule::CountCommitted(DeviceIndex index, Entry entry) {
-  const std::scoped_lock lock(mutex_);
-  entries_.at(index.Position()) = entry;
-  ++committed_;
-  changed_.notify_all();
-}
-
-FrameSchedule::Entry FrameSchedule::Enter(DeviceIndex index) {
-  const std::scoped_lock lock(mutex_);
-  std::optional<Entry> entry = entries_.at(index.Position());
-  while (!entry.has_value()) {
-    changed_.wait(mutex_);
-    entry = entries_.at(index.Position());
-  }
-  ++entered_;
-  // Notify under the lock. Once every device has entered a frame with no
-  // product, the calling thread may destroy the frame.
-  changed_.notify_all();
-  return *entry;
-}
-
-void FrameSchedule::AwaitEntered() {
-  const std::scoped_lock lock(mutex_);
-  while (entered_ < devices_) {
-    changed_.wait(mutex_);
-  }
-}
-
-void FrameSchedule::AwaitCommitted() {
-  const std::scoped_lock lock(mutex_);
-  while (committed_ < devices_) {
-    changed_.wait(mutex_);
-  }
-}
-
-FrameSchedule::Stage FrameSchedule::AwaitStart(ProductIndex product) {
-  const std::scoped_lock lock(mutex_);
-  while (slots_.at(product.Position()).stage == Stage::kWaiting &&
-         slots_.at(product.Position()).left > 0) {
-    changed_.wait(mutex_);
-  }
-  return slots_.at(product.Position()).stage;
-}
-
-FrameSchedule::Slot FrameSchedule::AwaitLeft(ProductIndex product) {
-  const std::scoped_lock lock(mutex_);
-  while (slots_.at(product.Position()).left > 0) {
-    changed_.wait(mutex_);
-  }
-  return slots_.at(product.Position());
-}
-
-void FrameSchedule::FinishInOrder() {
-  for (ProductIndex product; product.Position() < products_.size(); ++product) {
-    if (AwaitStart(product) != Stage::kWaiting) {
-      events_->Oldest(product);
-    }
-    const Slot slot = AwaitLeft(product);
-    events_->Finished(product, slot.end, slot.returned);
-  }
 }
 
 }  // namespace
@@ -550,7 +112,9 @@ class FramePipeline::Schedule {
   // The schedule of `devices`, which outlive it. No device is started yet.
   explicit Schedule(
       std::span<Device* const> devices UMBRA_LIFETIME_CAPTURE_BY_THIS)
-      : devices_(devices), errors_(devices.size()) {}
+      : devices_(devices),
+        errors_(devices.size()),
+        standings_(devices.size(), Standing::kInRun) {}
 
   // Renders every frame added on `device`, in order, until the schedule is
   // closed and the device has left every frame added.
@@ -576,6 +140,18 @@ class FramePipeline::Schedule {
   // Whether more frames may come.
   enum class State : std::uint8_t { kOpen, kClosed };
 
+  // Whether a device is in the run.
+  enum class Standing : std::uint8_t {
+    // The device commits and renders each frame.
+    kInRun,
+    // The device ran out of memory at a commit. The events still have it
+    // commit each frame, and it sits each out.
+    kOutOfMemory,
+    // The device failed as it rendered. It sits out every later frame
+    // without a commit (ProductEvents::SitsOut).
+    kFailed,
+  };
+
   // Waits until frame `number` is added, counted from 0 in the order added.
   // It returns null once the schedule is closed without that frame.
   [[nodiscard]] FrameSchedule* UMBRA_NULLABLE AwaitFrame(std::uint64_t number)
@@ -591,13 +167,30 @@ class FramePipeline::Schedule {
   // Keeps `error` of the `index`th device, unless that device has one
   // already, and halts the render.
   void Fail(DeviceIndex index, Error error) UMBRA_EXCLUDES(mutex_);
+  // Handles the failed render of `render` on `device`, the `index`th, with
+  // `error`. The device sits out when CanSitOut says so. Otherwise the
+  // render halts, as Fail does.
+  [[nodiscard]] Failure Fail(DeviceIndex index, const Device& device,
+                             const ProductRender& render, Error error)
+      UMBRA_EXCLUDES(mutex_);
+  // The standing of the `index`th device, and a new one for it.
+  [[nodiscard]] Standing StandingOf(DeviceIndex index) const
+      UMBRA_EXCLUDES(mutex_);
+  void Stand(DeviceIndex index, Standing standing) UMBRA_EXCLUDES(mutex_);
+  // Whether `device`, the `index`th, may sit out now that its render of
+  // `render` failed with `error`. It may when it can sit out, `error` is
+  // not "out of memory", its product's passes go back, the render is not
+  // halted, and another device is in the run.
+  [[nodiscard]] bool CanSitOut(DeviceIndex index, const Device& device,
+                               const ProductRender& render,
+                               const Error& error) const UMBRA_REQUIRES(mutex_);
 
   // The devices, in the order the constructor gave.
   std::span<Device* const> devices_;
   // Whether the render is halted.
   std::atomic<bool> halted_{false};
   // Guards everything below.
-  std::mutex mutex_;
+  mutable std::mutex mutex_;
   // Woken as a frame is added, and as the schedule closes.
   std::condition_variable_any added_;
   // The frame added and not finished. It is null for none.
@@ -608,6 +201,8 @@ class FramePipeline::Schedule {
   State state_ UMBRA_GUARDED_BY(mutex_) = State::kOpen;
   // Each device's first error, in the devices' order.
   std::vector<std::optional<Error>> errors_ UMBRA_GUARDED_BY(mutex_);
+  // Each device's standing, in the devices' order.
+  std::vector<Standing> standings_ UMBRA_GUARDED_BY(mutex_);
 };
 
 void FramePipeline::Schedule::RenderOn(Device& device) {
@@ -630,12 +225,18 @@ void FramePipeline::Schedule::CommitTo(FrameSchedule& frame, DeviceIndex index,
     frame.CountCommitted(index, FrameSchedule::Entry::kLeaves);
     return;
   }
+  if (StandingOf(index) == Standing::kFailed) {
+    frame.events().SitsOut(device);
+    frame.CountCommitted(index, FrameSchedule::Entry::kLeaves);
+    return;
+  }
   if (auto committed = frame.events().Commit(device); !committed.has_value()) {
     // A device that ran out of memory sits the frame out, which is no
     // failure. The frames in progress warned once as it ran out.
     if (committed.error().code() == ErrorCode::kResourceExhausted) {
       UMBRA_LOG_DEBUG(kDevice, "{} sits the frame out: {}", device.name(),
                       committed.error().message());
+      Stand(index, Standing::kOutOfMemory);
     } else {
       Fail(index, std::move(committed.error()));
     }
@@ -660,8 +261,11 @@ void FramePipeline::Schedule::RenderIn(FrameSchedule& frame, DeviceIndex index,
     frame.LeaveAll();
     return;
   }
-  frame.RenderOn(index, device,
-                 [this, index](Error error) { Fail(index, std::move(error)); });
+  frame.RenderOn(
+      index, device,
+      [this, index, &device](Error error, const ProductRender& render) {
+        return Fail(index, device, render, std::move(error));
+      });
 }
 
 FrameSchedule* UMBRA_NULLABLE
@@ -745,6 +349,51 @@ void FramePipeline::Schedule::Fail(DeviceIndex index, Error error) {
     }
   }
   Halt();
+}
+
+FramePipeline::Schedule::Standing FramePipeline::Schedule::StandingOf(
+    DeviceIndex index) const {
+  const std::scoped_lock lock(mutex_);
+  return standings_.at(index.Position());
+}
+
+void FramePipeline::Schedule::Stand(DeviceIndex index, Standing standing) {
+  const std::scoped_lock lock(mutex_);
+  standings_.at(index.Position()) = standing;
+}
+
+bool FramePipeline::Schedule::CanSitOut(DeviceIndex index, const Device& device,
+                                        const ProductRender& render,
+                                        const Error& error) const {
+  if (!device.CanSitOut() || error.code() == ErrorCode::kResourceExhausted ||
+      !render.passes->CanTakeBack() ||
+      halted_.load(std::memory_order_acquire)) {
+    return false;
+  }
+  for (std::size_t other = 0; other < standings_.size(); ++other) {
+    if (other != index.Position() && standings_.at(other) == Standing::kInRun) {
+      return true;
+    }
+  }
+  return false;
+}
+
+Failure FramePipeline::Schedule::Fail(DeviceIndex index, const Device& device,
+                                      const ProductRender& render,
+                                      Error error) {
+  {
+    const std::scoped_lock lock(mutex_);
+    if (CanSitOut(index, device, render, error)) {
+      standings_.at(index.Position()) = Standing::kFailed;
+      UMBRA_LOG_WARNING(kDevice,
+                        "{} failed as it rendered: {}; it sits out the rest "
+                        "of the run, and its passes go back",
+                        device.name(), error.message());
+      return Failure::kSitsOut;
+    }
+  }
+  Fail(index, std::move(error));
+  return Failure::kHalts;
 }
 
 void FramePipeline::Schedule::Halt() {

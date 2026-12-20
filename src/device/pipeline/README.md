@@ -34,7 +34,9 @@ Public headers (`include/umbra/device/pipeline/`):
 - `device.h`: the `Device` interface. A device commits a change set into its
   own memory, and renders a render product from it. A commit that runs out
   of memory fails with `kResourceExhausted`. The device then sits out the
-  rest of the run. `Device::last_commit` gives the figures a device counted
+  rest of the run. A device that fails as it renders tells its counter the
+  passes it lost. A GPU can sit the rest of the run out then
+  (`Device::CanSitOut`); a CPU device cannot. `Device::last_commit` gives the figures a device counted
   of its last commit. The header owns the theory of devices and frames.
 - `device_threads.h`: `OnEachDevice`, which has every device commit or
   render at the same time, each on a host thread of its own. Once every
@@ -44,8 +46,15 @@ Public headers (`include/umbra/device/pipeline/`):
   every device at once. A device moves to the next product as it finds no
   pass left. It goes back to a product it left when that product gets passes
   later. Frames render one after another, and the host finishes each product
-  in order. A device that fails halts the render. While the pipeline
+  in order. A device that fails halts the render, unless it is a GPU whose
+  passes go back while another device is left. That GPU sits out the rest
+  of the run (`ProductEvents::SitsOut`). While the pipeline
   lives, the process's wait sampler samples at the render's pace
   (`include/umbra/base/machine/wait_sampler.h`).
+
+Private headers (`src/device/pipeline/`):
+
+- `frame_schedule.h`: `FrameSchedule`, where the devices are in one frame's
+  products. The frame pipeline makes one per frame it adds.
 
 The tests are in `tests/device/pipeline/`.

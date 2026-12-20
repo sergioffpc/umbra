@@ -132,6 +132,12 @@
 // - a device fails with an error other than "the frame does not fit", which
 //   halts the render.
 //
+// A GPU that fails as it renders halts nothing while another device is left
+// (include/umbra/device/pipeline/frame_render.h). It sits out the rest of
+// the run. The passes in its device film, and the batch it rendered, are
+// lost. The render node sends their ranges (kPassesLost), and the
+// coordinator node hands them out again. The render node renders on.
+//
 // A clean leave takes four steps:
 //
 // 1. The feeds hand out no more passes.

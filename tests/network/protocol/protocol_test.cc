@@ -119,6 +119,32 @@ std::vector<std::byte> Next(transport::Connection& connection,
   return {received->payload.begin(), received->payload.end()};
 }
 
+// The passes a device of a render node lost read back as sent: the product
+// frame, the ranges, and the passes of them the device finished. A loss
+// with an empty range is malformed.
+TEST(ProtocolTest, LostPassesReadBackAsSent) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  const PassesLost sent{
+      .product = At(3, 1),
+      .ranges = contract::film::PassRanges{Passes(4, 8), Passes(12, 13)},
+      .finished = PassCount(4),
+  };
+  ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
+
+  const auto lost =
+      ReadPassesLost(Next(*pair.coordinator_node, MessageKind::kPassesLost));
+  ASSERT_TRUE(lost.has_value()) << lost.error().message();
+  EXPECT_EQ(lost->product, sent.product);
+  EXPECT_EQ(lost->ranges, sent.ranges);
+  EXPECT_EQ(lost->finished, PassCount(4));
+
+  // The product frame, one range [5, 5), and no pass finished.
+  const std::vector<std::byte> empty_range =
+      BytesOf({3, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+               5, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+  EXPECT_FALSE(ReadPassesLost(empty_range).has_value());
+}
+
 // A run message reads back as sent. Its scene, settings, time codes and
 // current frame all arrive, an absent time code included.
 TEST(ProtocolTest, ARunReadsBackAsSent) {

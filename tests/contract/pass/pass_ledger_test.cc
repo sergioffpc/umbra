@@ -9,7 +9,8 @@
 // 2. A render node holds the passes of its blocks until a partial film of
 //    them folds.
 // 3. A render node that is lost or gone returns exactly the passes it
-//    holds. The next blocks take those passes before any new pass.
+//    holds. So does a render node whose device lost some of them. The next
+//    blocks take those passes before any new pass.
 // 4. A product frame resumed from a checkpoint hands out only the passes it
 //    lacks.
 //
@@ -136,6 +137,23 @@ TEST(PassLedgerTest, ReturnedPassesGoBeforeNewOnes) {
   EXPECT_EQ(ledger.PassesLeft(), PassCount(0));
   EXPECT_EQ(ledger.Return(RenderNode(2)),
             (PassRanges{Batch(0, 1), Batch(3, 10)}));
+}
+
+// A render node that lost some of its passes returns those alone, and
+// keeps holding the rest. Render node 1 holds passes 0 to 6, and says it
+// lost 2 to 4, then 3 to 8. Only the passes it holds return: 2 to 4, then 4
+// to 6. The next block takes them first. Render node 1 then holds 0 to 2.
+TEST(PassLedgerTest, ARenderNodeReturnsTheLostPassesItHolds) {
+  PassLedger ledger(SampleCount(10));
+  static_cast<void>(ledger.Take(RenderNode(1), PassCount(6)));
+  static_cast<void>(ledger.Take(RenderNode(2), PassCount(2)));
+  EXPECT_EQ(ledger.Return(RenderNode(1), PassRanges{Batch(2, 4)}),
+            (PassRanges{Batch(2, 4)}));
+  EXPECT_EQ(ledger.Return(RenderNode(1), PassRanges{Batch(3, 8)}),
+            (PassRanges{Batch(4, 6)}));
+  EXPECT_EQ(ledger.PassesLeft(), PassCount(6));
+  EXPECT_EQ(PassesOf(ledger.Take(RenderNode(2), PassCount(8))), (Passes{2, 6}));
+  EXPECT_EQ(ledger.Return(RenderNode(1)), (PassRanges{Batch(0, 2)}));
 }
 
 // A product frame resumed from a checkpoint hands out only the passes it

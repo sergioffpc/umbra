@@ -33,7 +33,9 @@ Public headers (`include/umbra/network/service/`):
     The heartbeat carries the process's sampled waits on FUSE mounts, while
     the stage opens too
     (`docs/adr/0077-a-hello-names-the-render-nodes-host.md`). It leaves the
-    run cleanly on `kStop`, on its stop token, or when a device fails.
+    run cleanly on `kStop`, on its stop token, or when a device fails and
+    halts its render. A GPU that fails as it renders sits out instead, and
+    the render node sends back the passes it lost (`kPassesLost`).
   - `NodeStage`: the stage the caller opens, which syncs, commits and
     finishes each frame.
   - `RenderNode` and `RunEnd`: how the render node introduces itself, and
@@ -45,7 +47,9 @@ Public headers (`include/umbra/network/service/`):
 Private headers (`src/network/service/`):
 
 - `frame_feeds.h`: the feeds of the frames a render node renders, one per
-  product frame. The feeds ask for passes and send the partial films.
+  product frame. The feeds ask for passes and send the partial films. They
+  take back the passes a failed GPU lost, and send them to the coordinator
+  node.
 - `frame_service.h`: the service of a run's frames, once the render node
   has joined. It receives the coordinator node's messages. It goes through
   the frames on a thread of its own. It also holds the heartbeat, which

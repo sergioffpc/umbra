@@ -123,12 +123,25 @@ class Device {
   //
   // A device that takes no pass leaves `film` with none. When `batches`
   // records, each batch goes into it, as PassCounter::ForEachBatch records
-  // it. Fails with the cause when the device cannot render, and the render
-  // then stops.
+  // it.
+  //
+  // Fails with the cause when the device cannot render. Before it fails, it
+  // tells `passes` the passes it lost: those it took that no film in `film`
+  // holds (PassCounter::Lose). The render then stops, unless the device
+  // sits out (CanSitOut).
   [[nodiscard]] virtual std::expected<void, base::core::Error> Render(
       const contract::product::FrameParameters& frame,
       contract::pass::PassCounter& passes, contract::film::HostFilm& film,
       contract::pass::BatchLog& batches) = 0;
+
+  // Whether the device sits out the rest of the run when its render fails
+  // with an error other than "out of memory", while the other devices
+  // render on
+  // (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+  // A GPU does: CUDA or OptiX may fail on one GPU, and the others go on. A
+  // CPU device that fails is a bug of umbra's, and stops the render. False
+  // by default.
+  [[nodiscard]] virtual bool CanSitOut() const { return false; }
 
   // The time the device waited for passes, over every product it rendered.
   // The render has each product's BatchLog add its waits to it

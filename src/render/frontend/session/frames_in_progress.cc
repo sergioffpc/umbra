@@ -22,6 +22,9 @@
 //       Every later frame counts it as sitting out, without calling its
 //       Commit. So the device gets no change set, and no pass, for the rest
 //       of the run.
+//    e. A device that failed as it rendered an earlier frame sits out too.
+//       The frame pipeline keeps it from the frame, and the frame counts it
+//       as sitting out (SitsOut).
 // 3. The frame pipeline tells the frame as each product starts, becomes the
 //    oldest, and is finished. The frame tells the product's render pass, and
 //    keeps how the product ended.
@@ -313,6 +316,16 @@ std::expected<void, base::core::Error> FrameInProgress::Commit(
     FreeHostCopies();
   }
   return committed;
+}
+
+void FrameInProgress::SitsOut(device::pipeline::Device& device) {
+  // The last device to count frees the host copies. Nothing reads them from
+  // then on.
+  if (commit_ != nullptr &&
+      commit_->Add(device, {}, contract::metric::CommitFit::kSatOut) ==
+          CommitTally::Count::kLast) {
+    FreeHostCopies();
+  }
 }
 
 void FrameInProgress::Started(base::quantity::ProductIndex product) {

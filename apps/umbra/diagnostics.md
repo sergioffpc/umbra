@@ -556,7 +556,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].passes`, `films` | The passes the coordinator node folded from the render node's partial films of the frame, and the count of those films. |
 | `render_nodes[].received_bytes` | The bytes the coordinator node received from the render node over the frame, mostly its partial films. |
 | `render_nodes[].rate` | The render node's passes per second, as its partial films measured it. It is null before one measured it. |
-| `render_nodes[].passes_returned` | The passes the render node held that returned as it went, to be rendered again. |
+| `render_nodes[].passes_returned` | The passes the render node held that returned to be rendered again: as it went, or as a GPU of it failed and sat out. |
 | `render_nodes[].film_interval_seconds` | The render node's film interval over the frame: how often it sent the coordinator node a partial film. The coordinator node chose the interval. The value is the mean over the blocks of passes the render node was handed. It is null when it was handed none. |
 | `render_nodes[].film_seconds` | What each partial film of the render node cost the coordinator node over the frame. The cost runs from the coordinator node's grant of the film to its fold, receiving included. The value is the mean over the partial films. It is null when none was folded. |
 | `render_nodes[].lost`, `reason` | Present only for a render node lost during the frame, whose connection closed or went silent: `true`, and why. Such an entry holds only the fields above, the coordinator node's measures. The render node sent no figures of the frame. |

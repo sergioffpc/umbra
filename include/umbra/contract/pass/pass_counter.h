@@ -213,6 +213,23 @@ class PassCounter {
     return feed_ != nullptr && feed_->HasAtHand();
   }
 
+  // Whether the passes a device loses go back, to be handed out again. They
+  // go back only through a feed that takes them back
+  // (PassFeed::CanTakeBack). A counter of its own hands out no pass twice.
+  [[nodiscard]] bool CanTakeBack() const {
+    return feed_ != nullptr && feed_->CanTakeBack();
+  }
+
+  // Says that a device failed, and lost `lost`'s passes: it took them, and
+  // no film of them reaches the host (film::FilmHandOff::Lost). The feed,
+  // if any, is told (PassFeed::Lost). Called from the device's thread, as
+  // its render fails.
+  void Lose(const film::LostPasses& lost) {
+    if (feed_ != nullptr && !lost.ranges.ranges().empty()) {
+      feed_->Lost(lost);
+    }
+  }
+
   // Whether Stop was called.
   [[nodiscard]] bool IsStopped() const [[clang::nonblocking]] {
     return stopped_.load(std::memory_order_relaxed);
@@ -241,7 +258,8 @@ class PassCounter {
   // ForEachBatch with `idle` as well. `idle` is a callable that returns what
   // `render` returns. It runs before the feed, if any, waits for a block
   // (FeedIdle), and hands over the device film. Its failure stops the loop,
-  // as a batch's failure does.
+  // as a batch's failure does. The batch the feed gives after that failure
+  // goes back to the feed (Lose).
   template <typename Render, typename Idle>
   [[nodiscard]] std::invoke_result_t<const Render&, film::PassBatch>
   ForEachBatch(BatchSize size, BatchLog& log, const Render& render,
@@ -254,6 +272,9 @@ class PassCounter {
          !batch.IsEmpty();
          batch = NextTimed(size.Next(Shared()), waiting, log)) {
       if (!waiting.result().has_value()) {
+        // The device failed to hand its film over, and renders no batch
+        // since. So the batch taken after goes back, none of it finished.
+        Lose({.ranges = film::PassRanges{batch}, .finished = {}});
         return waiting.result();
       }
       const auto start = std::chrono::steady_clock::now();

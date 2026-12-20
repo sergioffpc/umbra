@@ -490,6 +490,20 @@ class FakeRenderNode {
                     .has_value());
   }
 
+  // Says that a device lost `ranges` of frame `frame`'s product as it
+  // failed, `finished` of them finished (kPassesLost).
+  void Lose(std::uint32_t frame, const contract::film::PassRanges& ranges,
+            std::uint32_t finished) {
+    EXPECT_TRUE(network::protocol::Send(
+                    *control(),
+                    network::protocol::PassesLost{
+                        .product = ProductFrameOf(frame, 0),
+                        .ranges = ranges,
+                        .finished = base::quantity::PassCount(finished),
+                    })
+                    .has_value());
+  }
+
   // Closes the connection, as a render node that vanishes does.
   void Vanish() { control()->Close(); }
 

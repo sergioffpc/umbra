@@ -124,8 +124,8 @@ struct NodeMeasures {
   // (include/umbra/coordinator/run/coordinator_node.h). None before a film
   // measures one.
   std::optional<double> rate;
-  // The passes the render node held that returned as it went, to render
-  // again.
+  // The passes the render node held that returned to render again: as it
+  // went, or as a GPU of it failed and lost them.
   base::quantity::PassTotal passes_returned;
   // The render node's film interval T: the mean T of the blocks handed to
   // it over the frame. None when it was handed no block.

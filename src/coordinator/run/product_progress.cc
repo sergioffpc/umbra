@@ -5,7 +5,8 @@
 // and films. The reasons are in
 // include/umbra/coordinator/run/product_progress.h.
 //
-// 1. A change reaches one render node: a heartbeat, a folded film, or a loss.
+// 1. A change reaches one render node: a heartbeat, a folded film, the
+//    passes a device lost, or a loss.
 // 2. The coordinator node recomputes that render node's unsent passes.
 // 3. The coordinator node moves the phase by the difference in progress.
 
@@ -58,6 +59,11 @@ void ProductProgress::Folded(base::identity::RenderNodeId render_node,
     sender.folded += passes;
     folded_ += passes;
   });
+}
+
+void ProductProgress::Dropped(base::identity::RenderNodeId render_node,
+                              base::quantity::PassCount passes) {
+  Update(render_node, [passes](Sender& sender) { sender.dropped += passes; });
 }
 
 void ProductProgress::Lost(base::identity::RenderNodeId render_node) {

@@ -101,6 +101,13 @@ class NodeFeed final : public contract::pass::PassFeed,
     finished_.fetch_add(batch.size().Value(), std::memory_order_relaxed);
   }
 
+  // The feed takes the passes a device loses back: it sends them to the
+  // coordinator node, which hands them out again.
+  [[nodiscard]] bool CanTakeBack() const override { return true; }
+
+  // Sends `lost` to the coordinator node (kPassesLost).
+  void Lost(const contract::film::LostPasses& lost) override;
+
   // The blocks the feed holds.
   [[nodiscard]] contract::pass::BlockFeed& blocks() UMBRA_LIFETIMEBOUND {
     return blocks_;
@@ -208,6 +215,13 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // devices finish the batch each holds. The films of what they rendered
   // go as each product frame ends.
   void Leave() UMBRA_EXCLUDES(mutex_);
+
+  // Sends the coordinator node the passes of the `index`th product that a
+  // device lost as it failed (kPassesLost). The coordinator node hands
+  // them out again. The heartbeats keep counting the passes of them the
+  // device finished. The message says how many those are.
+  void Lost(base::quantity::ProductIndex index,
+            const contract::film::LostPasses& lost) UMBRA_EXCLUDES(mutex_);
 
   // Records that a device of the `index`th product is about to wait for
   // passes. The product frame's next film is due as soon as it holds a

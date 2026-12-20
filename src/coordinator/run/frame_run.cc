@@ -41,6 +41,7 @@
 #include "product_frame_state.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -245,6 +246,11 @@ std::expected<void, Fault> FrameRun::Act(
       return passes_.Begin(member, received.payload);
     case MessageKind::kFilmChunk:
       return passes_.Take(member, received.payload);
+    case MessageKind::kPassesLost:
+      return passes_.ReturnLost(member, received.payload)
+          .transform([&](base::quantity::PassTotal passes) {
+            measures_.TakingOf(member).measures.passes_returned += passes;
+          });
     case MessageKind::kBye:
       return Left(member, received.payload);
     case MessageKind::kHeartbeat:

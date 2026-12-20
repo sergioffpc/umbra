@@ -199,6 +199,10 @@ class FrameInProgress final : public device::pipeline::ProductEvents {
   // kResourceExhausted at once, without giving it the change set.
   [[nodiscard]] std::expected<void, base::core::Error> Commit(
       device::pipeline::Device& device) override;
+  // Records that `device` sits the frame out without a commit: it failed as
+  // it rendered an earlier frame. It counts as committed, and as sitting
+  // out.
+  void SitsOut(device::pipeline::Device& device) override;
   // The ProductEvents overrides. Each tells the product's render pass.
   // Finished also keeps how the product ended.
   void Started(base::quantity::ProductIndex product) override;
