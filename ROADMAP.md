@@ -183,8 +183,9 @@ each giving the dicing its magnification ([ADR 0049](docs/adr/0049-a-camera-is-a
 2. The lens and the shutter: a polygonal aperture and the shutter opening
    curve ([#598](https://github.com/sergioffpc/umbra/issues/598)), a tilted lens ([#590](https://github.com/sergioffpc/umbra/issues/590)), a rolling shutter ([#589](https://github.com/sergioffpc/umbra/issues/589)), and
    a realistic lens system traced from its prescription ([#612](https://github.com/sergioffpc/umbra/issues/612)).
-3. Re-baseline the benchmarks under the path tracer ([#385](https://github.com/sergioffpc/umbra/issues/385)), and
-   measure huge pages on the CPU device ([#255](https://github.com/sergioffpc/umbra/issues/255)).
+3. Re-baseline the benchmarks under the path tracer ([#385](https://github.com/sergioffpc/umbra/issues/385)),
+   measure huge pages on the CPU device ([#255](https://github.com/sergioffpc/umbra/issues/255)), and measure umbra against
+   Cycles and pbrt-v4 in time to equal noise ([#1116](https://github.com/sergioffpc/umbra/issues/1116)).
 
 ### [0.11.0: render vars and compositing](https://github.com/sergioffpc/umbra/milestone/12)
 
