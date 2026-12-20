@@ -55,8 +55,8 @@ class Takers {
   ~Takers() = default;
 
   // Says that `devices` devices take the product's passes, unless some sit
-  // out. Called once, before any device joins. A device that takes alone
-  // while others are still to come sizes its first batch for that.
+  // out. Called once, before any device joins. A device that starts the
+  // product while others are still to come sizes its first batch for that.
   void Expect(base::quantity::DeviceCount devices) {
     expected_.store(devices.Value(), std::memory_order_relaxed);
   }
@@ -133,8 +133,7 @@ class Taker {
     kAside,
   };
 
-  // Whether devices the takers expect are still to come, while no other
-  // device takes.
+  // Whether devices the takers expect are still to come.
   [[nodiscard]] Company Coming() const;
 
   // Wakes the devices that wait on the feed, if any.

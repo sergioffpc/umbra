@@ -58,8 +58,8 @@ Public headers (`include/umbra/contract/pass/`):
   the time per pass each shows the others, lock-free. A device the limit
   gives no pass steps aside: it leaves a counter of its own, and waits on a
   feed (`PassFeed::AwaitChange`). The last device that takes never steps
-  aside. A device that starts a product before the devices the counter
-  expects (`ExpectDevices`) takes one pass first.
+  aside. A device that starts a product before every device the counter
+  expects has joined (`ExpectDevices`) takes one pass first.
 - `idle_call.h`: `IdleCall`, what the loop has a device do before its feed
   waits: hand its film over, and time the wait.
 - `batch_log.h`: `BatchLog`, a device's record of the batches it renders of

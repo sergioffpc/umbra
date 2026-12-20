@@ -1476,8 +1476,9 @@ A batch lasts about 100 ms on every device (`kBatchTarget`,
   take change. The last device that takes never steps aside. So the
   product's tail is the faster devices' last batch.
 - The render pass tells each counter how many devices take from it. A
-  device that starts a product while the others are still to come has no
-  one to compare with. Its first batch of the product is then one pass.
+  device that starts a product before all of them have joined cannot tell
+  how fast the rest will go. Its first batch of the product is then one
+  pass.
 
 The cut of the passes changes from run to run. How the running means round
 changes with it. An image is the same up to rounding, on one device too.

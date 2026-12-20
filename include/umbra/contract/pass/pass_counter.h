@@ -291,6 +291,7 @@ class PassCounter {
                const Idle& idle) {
     using Result = std::invoke_result_t<const Render&, film::PassBatch>;
     log.Allocate();
+    size.Begin();
     Taker taking(takers_, size.PassTime(), feed_);
     IdleCall<Result, Idle> waiting(idle, log);
     for (film::PassBatch batch = NextTimed(size, taking, waiting, log);

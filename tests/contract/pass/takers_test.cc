@@ -138,8 +138,8 @@ TEST(TakersTest, ADeviceAsideLeavesTheCountAsItIs) {
   EXPECT_DOUBLE_EQ(SeenBy(gpu).fastest, 5.0);
 }
 
-// A device alone sees company to come until every device the takers expect
-// has joined. A device that left does not come back as company to come.
+// A device sees company to come until every device the takers expect has
+// joined. A device that left does not come back as company to come.
 TEST(TakersTest, ADeviceAloneSeesTheDevicesToCome) {
   Takers takers;
   takers.Expect(DeviceCount(2));

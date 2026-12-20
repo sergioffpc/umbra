@@ -9,7 +9,7 @@
 // 2. After each batch, the device stores its time per pass in its seat.
 // 3. Before each batch, the device reads every other seat. It sums the
 //    rates of those that show a time, and finds the fastest.
-//    A device alone sees whether devices it expects are still to come.
+//    A device also sees whether devices it expects are still to come.
 // 4. A step aside takes one from the count only while the count is above
 //    one, in a compare-and-swap loop. The seat then shows no time.
 // 5. The Taker leaves: it frees its seat, and takes one from the count
@@ -120,16 +120,15 @@ OtherDevices Taker::Others() const {
   return {
       .pass_time_together = std::chrono::duration<double>(1.0 / rate),
       .fastest_pass_time = std::chrono::duration<double>(fastest),
-      .company = Company::kHere,
+      .company = Coming(),
   };
 }
 
 Company Taker::Coming() const {
-  const std::uint32_t count = takers_->count_.load(std::memory_order_relaxed);
   const std::uint32_t joined = takers_->joined_.load(std::memory_order_relaxed);
   const std::uint32_t expected =
       takers_->expected_.load(std::memory_order_relaxed);
-  return count <= 1 && joined < expected ? Company::kToCome : Company::kHere;
+  return joined < expected ? Company::kToCome : Company::kHere;
 }
 
 Aside Taker::StepAside() {

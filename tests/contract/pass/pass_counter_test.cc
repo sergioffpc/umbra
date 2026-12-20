@@ -12,6 +12,8 @@
 //   one. On a counter of its own, it leaves the product. On a feed, it
 //   hands its film over, as when no pass is at hand, and waits.
 // - A device that refused takes the passes once the faster device leaves.
+// - A device that starts a product ahead of the devices the counter expects
+//   takes one pass first.
 //
 // The tests give the devices their times per pass before they render. The
 // batches' own times, read from the clock, change no decision.
@@ -246,6 +248,24 @@ TEST(PassCounterTest, ADeviceThatRefusedTakesOnceTheFasterLeaves) {
 
   EXPECT_EQ(fast.log().passes(), PassCount());
   EXPECT_EQ(log.passes(), PassCount(15));
+}
+
+// A device that starts a product before the other device the counter
+// expects takes one pass first, though its time asks for all 16. Then,
+// still alone, it takes the other 15.
+TEST(PassCounterTest, ADeviceAheadOfTheOthersTakesOnePassFirst) {
+  PassCounter passes(SampleCount(16));
+  passes.ExpectDevices(base::quantity::DeviceCount(2));
+  BatchSize size;
+  size.Rendered(PassCount(1), std::chrono::milliseconds(1));
+  BatchLog log{base::quantity::BatchCount(16)};
+  const Rendered rendered = passes.ForEachBatch(
+      size, log, [](PassBatch /*batch*/) -> Rendered { return {}; });
+
+  EXPECT_TRUE(rendered.has_value());
+  ASSERT_EQ(log.records().size(), 2U);
+  EXPECT_EQ(log.records().front().passes, PassCount(1));
+  EXPECT_EQ(log.passes(), PassCount(16));
 }
 
 }  // namespace

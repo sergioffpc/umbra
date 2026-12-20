@@ -256,7 +256,7 @@ TEST(BatchSizeTest, ADeviceAloneIsNeverLimited) {
 TEST(BatchSizeTest, ADeviceAheadOfTheOthersTakesOnePassFirst) {
   BatchSize size;
   size.Rendered(PassCount(1), milliseconds(10));
-  size.ForProduct(base::quantity::PixelCount(1));
+  size.Begin();
   const SharedPasses ahead{
       .left = PassCount(16),
       .devices = base::quantity::DeviceCount(1),
@@ -268,7 +268,7 @@ TEST(BatchSizeTest, ADeviceAheadOfTheOthersTakesOnePassFirst) {
   size.Rendered(PassCount(1), milliseconds(10));
   EXPECT_EQ(size.Next(ahead), PassCount(10));
 
-  size.ForProduct(base::quantity::PixelCount(1));
+  size.Begin();
   EXPECT_EQ(size.Next(kAlone), PassCount(10));
 }
 
