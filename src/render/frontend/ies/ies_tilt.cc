@@ -218,7 +218,7 @@ enum class Rest : std::uint8_t { kPhotometry, kNothing };
 // TILT data.
 struct Header {
   // See IesTilt::geometry.
-  std::uint8_t geometry = 1;
+  LampGeometry geometry = LampGeometry::kVertical;
   // How many tilt angles follow, with as many factors after them. Above 0.
   std::size_t count = 0;
 };
@@ -248,7 +248,8 @@ std::expected<Header, std::string> ReadHeader(Values& reader) {
     return Failure("the TILT count is missing or 0");
   }
   return Header{
-      .geometry = static_cast<std::uint8_t>(**geometry),
+      .geometry =
+          static_cast<LampGeometry>(static_cast<std::uint8_t>(**geometry)),
       .count = static_cast<std::size_t>(**count),
   };
 }

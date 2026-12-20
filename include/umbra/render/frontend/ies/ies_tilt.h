@@ -76,11 +76,21 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::frontend::ies {
 
+// How the lamp sits in the luminaire: LM-63's lamp-to-luminaire geometry.
+// Each enumerator holds the number the file writes for it.
+enum class LampGeometry : std::uint8_t {
+  // A lamp that is vertical when the luminaire aims down.
+  kVertical = 1,
+  // A horizontal lamp, whose tilt angles lie in the plane of its axis.
+  kHorizontalAlongAxis = 2,
+  // A horizontal lamp, whose tilt angles lie across its axis.
+  kHorizontalAcrossAxis = 3,
+};
+
 // The TILT data of a profile, checked.
 struct IesTilt {
-  // The lamp-to-luminaire geometry: 1, 2 or 3. The tilt factor does not
-  // depend on it.
-  std::uint8_t geometry = 1;
+  // The lamp-to-luminaire geometry. The tilt factor does not depend on it.
+  LampGeometry geometry = LampGeometry::kVertical;
   // The tilt angles, strictly ascending within 0 and π. The parse converts
   // them from the file's degrees.
   std::vector<base::quantity::Radians<double>> angles;
