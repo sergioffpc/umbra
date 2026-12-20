@@ -391,6 +391,7 @@ void PlacePrototypes(
             // A prototype's hits name the material of their triangle.
             .materials = record.copy.view.materials,
             .triangle_materials = record.copy.view.triangle_materials,
+            .emitter = {},
             .reach = {},
         };
         for (const auto& placed : record.copy.view.instances) {
@@ -419,7 +420,8 @@ render::backend::light::EmitterArrays PlaceLights(
         .id = std::to_underlying(prim),
         .materials = {},
         .triangle_materials = {},
-        .emitter = static_cast<std::uint32_t>(emitters.emitters.size()),
+        .emitter = render::backend::light::EmitterIndex(
+            static_cast<std::uint32_t>(emitters.emitters.size())),
         .reach = {},
     };
     render::backend::light::AddEmitters(record.copy.view, emitters);

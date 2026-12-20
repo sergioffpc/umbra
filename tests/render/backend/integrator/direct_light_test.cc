@@ -304,7 +304,7 @@ TEST(DirectLightTest, IsAlwaysFinite) {
            std::numeric_limits<float>::infinity(),
        }) {
     const light::LightSample sample{
-        .emitter = 0,
+        .emitter = light::EmitterIndex(0),
         .point = {0.0F, 0.0F, 1.0F},
         .normal = base::math::Normalf<base::math::World>::Along(-kUp),
         .direction = up,

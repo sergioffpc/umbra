@@ -108,7 +108,7 @@ struct Continuation {
 template <typename Bsdf>
 UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<Continuation> ContinuePath(
     const PathVertex& vertex, const Bsdf& bsdf, const BounceUniforms& uniforms,
-    std::uint32_t bounces) UMBRA_NONBLOCKING {
+    BounceCount bounces) UMBRA_NONBLOCKING {
   const ShadedPoint& shaded = vertex.shaded;
   const std::optional<material::BsdfSample<base::math::World>> sample =
       bsdf.Sample(shaded.outgoing, uniforms.direction);
@@ -153,7 +153,7 @@ struct VertexShading {
 UMBRA_HOST_DEVICE [[nodiscard]] inline VertexShading ShadeVertex(
     const PathVertex& vertex, const sampler::Sampler& sampler,
     const light::EmitterTable& lights, const spectrum::SpectralTables& tables,
-    std::uint32_t bounces) UMBRA_NONBLOCKING {
+    BounceCount bounces) UMBRA_NONBLOCKING {
   const material::Lambert<base::math::World> bsdf = BsdfAt(vertex, tables);
   return {
       .direct = SampleDirectLight(vertex, bsdf, DrawLightUniforms(sampler),

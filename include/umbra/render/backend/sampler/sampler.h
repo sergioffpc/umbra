@@ -151,6 +151,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
+#include "umbra/base/quantity/index.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -163,14 +164,15 @@ namespace umbra::render::backend::sampler {
 // The sample draws each of its quantities in a domain of its own.
 using Sampler = oqmc::PmjBnSampler;
 
-// `number`, a frame's or a pass's, as the int a Sampler takes for its frame and
-// for its index. That int must not be negative. The parameter is wide enough
-// for a number of any unsigned type, so that no number narrows before the
-// check.
-UMBRA_HOST_DEVICE [[nodiscard]] inline int SamplerNumber(std::uint64_t number)
-    UMBRA_NONBLOCKING {
+// `index`, a frame's or a pass's, as the int a Sampler takes for its frame
+// and for its index. That int must not be negative. The index is widened
+// before the check, so that no number narrows before it.
+template <base::quantity::Numbered Tag>
+UMBRA_HOST_DEVICE [[nodiscard]] int SamplerNumber(
+    base::quantity::Index<Tag> index) UMBRA_NONBLOCKING {
   constexpr auto kMost =
       static_cast<std::uint64_t>(std::numeric_limits<int>::max());
+  const auto number = static_cast<std::uint64_t>(index.Value());
   UMBRA_EXPECTS(number <= kMost,
                 "a film counts at most 2^24 passes, and the time codes of a "
                 "run's frames fit one message of 1 MiB");

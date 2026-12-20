@@ -151,6 +151,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/prim/light.h"
@@ -177,6 +178,28 @@ inline constexpr float kBrightest = 1e20F;
 // The cosine that stands for an emitter without a cone. It is below every
 // cosine, so no direction falls outside.
 inline constexpr float kNoCone = -2.0F;
+
+// Is the tag of a table's emitters, in the order of the table. Emitter 0 is
+// the first.
+struct EmitterTag {
+  using Rep = std::uint32_t;
+};
+
+// An emitter's position in its table.
+using EmitterIndex = base::quantity::Index<EmitterTag>;
+// How many emitters there are.
+using EmitterCount = base::quantity::Count<EmitterTag>;
+
+// Is the tag of a table's placements: each emitter's, one emitter's after
+// another's.
+struct PlacementTag {
+  using Rep = std::uint32_t;
+};
+
+// A placement's position in its table.
+using PlacementIndex = base::quantity::Index<PlacementTag>;
+// How many placements there are.
+using PlacementCount = base::quantity::Count<PlacementTag>;
 
 // The kinds of emitter (see the file's description).
 enum class EmitterKind : std::uint8_t {
@@ -213,9 +236,9 @@ struct Emitter {
   float spread = 0.0F;
   // Where its placements start in the table's placements. It has one placement
   // per motion sample, and the samples are equally spaced over the shutter.
-  std::uint32_t first_placement = 0;
+  PlacementIndex first_placement;
   // How many placements it has (see first_placement).
-  std::uint32_t placements = 0;
+  PlacementCount placements;
   // How large the numbers are that place its surface in the world
   // (include/umbra/base/math/reach.h).
   base::math::Reach reach;
@@ -254,7 +277,7 @@ struct EmitterTable {
   std::span<const float> cumulative;
   // The emitters that a ray which leaves the scene may see, by their indices:
   // the domes, and the distant lights of angle above 0.
-  std::span<const std::uint32_t> infinite;
+  std::span<const EmitterIndex> infinite;
   // The sphere around the scene.
   SceneSphere scene;
 };
@@ -271,7 +294,7 @@ struct EmitterArrays {
   // See EmitterTable.
   std::vector<float> cumulative;
   // See EmitterTable.
-  std::vector<std::uint32_t> infinite;
+  std::vector<EmitterIndex> infinite;
   // See EmitterTable.
   SceneSphere scene;
 
@@ -309,10 +332,10 @@ void FinishEmitters(EmitterArrays& arrays, const SceneSphere& scene);
 // Returns the emitter of `table` at `index`. The index is below the number of
 // emitters.
 UMBRA_HOST_DEVICE [[nodiscard]] inline const Emitter& EmitterAt(
-    const EmitterTable& table, std::uint32_t index) UMBRA_NONBLOCKING {
-  UMBRA_EXPECTS(index < table.emitters.size(),
+    const EmitterTable& table, EmitterIndex index) UMBRA_NONBLOCKING {
+  UMBRA_EXPECTS(index.Position() < table.emitters.size(),
                 "a choice, or a hit, names an emitter of the table");
-  return table.emitters.subspan(index, 1).front();
+  return table.emitters.subspan(index.Position(), 1).front();
 }
 
 // Returns where `emitter`, of `table`, is at `time`, a fraction of the
@@ -322,8 +345,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline const Emitter& EmitterAt(
 UMBRA_HOST_DEVICE [[nodiscard]] inline Placement PlacementAt(
     const EmitterTable& table, const Emitter& emitter,
     base::quantity::ShutterFraction time) UMBRA_NONBLOCKING {
-  const std::span<const Placement> placements =
-      table.placements.subspan(emitter.first_placement, emitter.placements);
+  const std::span<const Placement> placements = table.placements.subspan(
+      emitter.first_placement.Position(), emitter.placements.Value());
   if (placements.size() == 1) {
     return placements.front();
   }
@@ -437,7 +460,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum RadianceOf(
 // A point of an emitter that a ray met.
 struct EmitterHit {
   // The emitter, by its index in the table.
-  std::uint32_t emitter = 0;
+  EmitterIndex emitter;
   // When the ray met it, within the shutter.
   base::quantity::ShutterFraction time{0.0F};
   // How the light leaves that point, toward where the ray came from.

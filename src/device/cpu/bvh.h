@@ -32,6 +32,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/device/cpu/cpu_device.h"
+#include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -98,7 +99,7 @@ struct Placement {
   // A light's emitter, by its index in the device's table of them
   // (include/umbra/render/backend/light/emitter.h). It is 0 for a prototype,
   // which has none.
-  std::uint32_t emitter = 0;
+  render::backend::light::EmitterIndex emitter;
   // How large the numbers are that place the instance's surface in the
   // world, over the shutter. They bound the rounding of a point on it
   // (include/umbra/base/math/reach.h). Tlas::Add fills it in.

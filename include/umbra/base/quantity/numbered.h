@@ -2,7 +2,9 @@
 // Copyright The Umbra Authors
 //
 // What a run numbers: its frames, a frame's render products, a product's
-// sample passes and a pixel's samples, and the devices of a render node.
+// sample passes and a pixel's samples, and the devices of a render node. It
+// also numbers what more than one component counts: the motion samples of a
+// moving thing.
 // This file owns their tags, and so the width each is counted in
 // (docs/adr/0069-quantities-carry-their-unit.md, rule 3).
 // include/umbra/base/quantity/index.h owns what an index and a count are.
@@ -27,9 +29,9 @@
 //
 // A few other things are counted by several components, which share no
 // module below this one: a product's pixels and its channels, a device's
-// batches, the samples it dropped, a run's render nodes, and a connection's
-// TCP segments. This
-// file owns their tags too.
+// batches, the samples it dropped, a run's render nodes, a connection's TCP
+// segments, and the motion samples of a moving thing. This file owns their
+// tags too.
 //
 // The tags are single-source (include/umbra/base/core/single_source.h): a
 // device reads a batch of passes as the host wrote it.
@@ -74,6 +76,14 @@ struct Sample {
 // a device runs on is an identity instead: a NUMA node or a CUDA ordinal
 // (include/umbra/base/identity/identity.h).
 struct Device {
+  using Rep = std::uint32_t;
+};
+
+// Is the tag of the motion samples of a moving thing: its transforms or its
+// points at times equally spaced over the shutter
+// (include/umbra/base/quantity/shutter_time.h). A thing that does not move
+// has one.
+struct MotionSample {
   using Rep = std::uint32_t;
 };
 
@@ -152,6 +162,8 @@ using PixelCount = Count<Pixel>;
 using ChannelCount = Count<Channel>;
 // How many TCP segments there are.
 using SegmentCount = Count<TcpSegment>;
+// How many motion samples there are.
+using MotionSampleCount = Count<MotionSample>;
 // How many sample passes there are over several products, frames or render
 // nodes.
 using PassTotal = Count<SummedPass>;

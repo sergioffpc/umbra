@@ -27,6 +27,8 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/film_layout.h"
@@ -61,18 +63,18 @@ struct PixelSampling {
   contract::film::PassBatch passes;
 };
 
-// The sampler of the sample that pass `pass` draws of the pixel at `column`
-// and `row`. Pass s draws the s-th point of the PMJ02 sequence, randomized
-// for this pixel and the frame. The sampler takes the frame and the pass as
-// raw numbers.
+// The sampler of the sample that pass `pass` draws of `pixel`. Pass s draws
+// the s-th point of the PMJ02 sequence, randomized for this pixel and the
+// frame. The sampler takes the pixel, the frame and the pass as raw numbers.
 UMBRA_HOST_DEVICE [[nodiscard]] inline sampler::Sampler SamplerOf(
-    const PixelSampling& sampling, std::int32_t column, std::int32_t row,
+    const PixelSampling& sampling,
+    const base::math::Point2i<base::math::Raster>& pixel,
     base::quantity::PassIndex pass) UMBRA_NONBLOCKING {
   return {
-      column,
-      row,
-      sampler::SamplerNumber(sampling.frame.Value()),
-      sampler::SamplerNumber(pass.Value()),
+      pixel.x(),
+      pixel.y(),
+      sampler::SamplerNumber(sampling.frame),
+      sampler::SamplerNumber(pass),
       sampling.sampler_cache,
   };
 }

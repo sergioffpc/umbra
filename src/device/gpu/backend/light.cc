@@ -190,7 +190,9 @@ Result<void> UploadEmitters(const render::backend::light::EmitterArrays& arrays,
       })
       .and_then([&] {
         return Replace(held.infinite,
-                       std::span<const std::uint32_t>(arrays.infinite), stream);
+                       std::span<const render::backend::light::EmitterIndex>(
+                           arrays.infinite),
+                       stream);
       })
       .transform([&] {
         held.table = {

@@ -167,6 +167,7 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/trigonometry.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/prim/render_data.h"
@@ -196,7 +197,7 @@ struct CameraModel {
       camera_to_world{};
   // How many of camera_to_world are the camera's, from 1 to
   // kMaxCameraSamples.
-  std::uint32_t samples = 1;
+  base::quantity::MotionSampleCount samples{1};
   // The resolution of the image, R_w × R_h, in pixels, as floats.
   base::math::Vector2f<base::math::Raster> resolution;
   // The bottom left of the screen window, in camera space. For a
@@ -324,14 +325,15 @@ UMBRA_HOST_DEVICE inline base::math::Transformf<base::math::Camera,
                                                 base::math::World>
 CameraToWorld(const CameraModel& model,
               base::quantity::ShutterFraction time) UMBRA_NONBLOCKING {
-  if (model.samples <= 1) {
+  const std::uint32_t samples = model.samples.Value();
+  if (samples <= 1) {
     return model.camera_to_world.front();
   }
   // τ (K − 1): where the time falls among the samples, which lie 1 apart.
-  const float position = time.Value() * static_cast<float>(model.samples - 1);
+  const float position = time.Value() * static_cast<float>(samples - 1);
   // The first sample of the last pair. At τ = 1, the interpolation runs
   // from this sample with λ = 1, rather than past the end.
-  const std::uint32_t last = model.samples - 2;
+  const std::uint32_t last = samples - 2;
   const auto floor = static_cast<std::uint32_t>(std::fmax(position, 0.0F));
   const std::uint32_t index = floor < last ? floor : last;
   // Device code has no at(). The index stays below `samples`.
@@ -341,18 +343,19 @@ CameraToWorld(const CameraModel& model,
 }
 
 // The point of the screen window, in camera space, that a sample sees. The
-// sample lies at the offset `filter` within the pixel at `column` and
-// `row`. The point is s = s_min + (u·S_w, v·S_h), with (u, v) the sample's
-// fractions of the image.
+// sample lies at the offset `filter` within `pixel`. The point is
+// s = s_min + (u·S_w, v·S_h), with (u, v) the sample's fractions of the
+// image.
 UMBRA_HOST_DEVICE inline base::math::Point2f<base::math::Screen> ScreenPoint(
-    const CameraModel& model, std::int32_t column, std::int32_t row,
+    const CameraModel& model,
+    const base::math::Point2i<base::math::Raster>& pixel,
     const base::math::Vector2f<base::math::Raster>& filter) UMBRA_NONBLOCKING {
   // The sample's fractions of the image, with y up from the bottom.
-  const float fraction_x =
-      (static_cast<float>(column) + 0.5F + filter.x()) / model.resolution.x();
+  const float fraction_x = (static_cast<float>(pixel.x()) + 0.5F + filter.x()) /
+                           model.resolution.x();
   const float fraction_y =
-      1.0F -
-      ((static_cast<float>(row) + 0.5F + filter.y()) / model.resolution.y());
+      1.0F - ((static_cast<float>(pixel.y()) + 0.5F + filter.y()) /
+              model.resolution.y());
   return {
       model.screen_min.x() + (fraction_x * model.screen_size.x()),
       model.screen_min.y() + (fraction_y * model.screen_size.y()),
@@ -437,8 +440,7 @@ UMBRA_HOST_DEVICE inline CameraRay WorldRay(
 
 }  // namespace camera_rays_internal
 
-// The ray that `model` casts through the pixel at `column` and `row` of its
-// image, with `samples`:
+// The ray that `model` casts through `pixel` of its image, with `samples`:
 //
 // - The ray passes through the point that the filter offsets from the
 //   pixel's center.
@@ -447,24 +449,26 @@ UMBRA_HOST_DEVICE inline CameraRay WorldRay(
 // - The ray is cast at the time sample's time within the shutter, or at the
 //   frame's time without motion blur.
 //
-// Any column and row is valid, overscan included. The transforms of `model`
+// Any pixel is valid, overscan included. The transforms of `model`
 // must have an inverse. A transform that flattens the ray gives it no
 // direction.
 UMBRA_HOST_DEVICE [[nodiscard]] inline CameraRay GenerateRay(
-    const CameraModel& model, std::int32_t column, std::int32_t row,
+    const CameraModel& model,
+    const base::math::Point2i<base::math::Raster>& pixel,
     const CameraSamples& samples) UMBRA_NONBLOCKING {
   using camera_rays_internal::CameraSpaceRay;
   using camera_rays_internal::LocalRay;
   using camera_rays_internal::ScreenPoint;
   using camera_rays_internal::WorldRay;
-  UMBRA_EXPECTS(model.samples >= 1 && model.samples <= kMaxCameraSamples,
+  UMBRA_EXPECTS(model.samples >= base::quantity::MotionSampleCount(1) &&
+                    model.samples.Value() <= kMaxCameraSamples,
                 "a camera model holds the motion samples it counts");
   UMBRA_EXPECTS(model.resolution.x() > 0.0F && model.resolution.y() > 0.0F,
                 "a pixel belongs to an image that has some");
   UMBRA_EXPECTS(base::math::IsWithinUnit(samples.lens),
                 "a point of the lens is mapped from one of the unit square");
   const LocalRay local = CameraSpaceRay(
-      model, ScreenPoint(model, column, row, samples.filter), samples.lens);
+      model, ScreenPoint(model, pixel, samples.filter), samples.lens);
   const base::quantity::ShutterFraction time =
       model.motion_blur == contract::product::MotionBlur::kEnabled
           ? samples.time

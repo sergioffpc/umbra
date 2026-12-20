@@ -49,6 +49,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
 #include "umbra/base/math/scalar.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/render/backend/density/density.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -56,9 +57,13 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::render::backend::density {
 
 // An element chosen: its index among the weights, and the probability it was
-// chosen with, which is above 0.
+// chosen with, which is above 0. `Tag` names what the elements are, such as
+// a table's emitters (include/umbra/base/quantity/index.h).
+template <base::quantity::Numbered Tag>
 struct Choice {
-  std::uint32_t index = 0;
+  // Its index among the weights.
+  base::quantity::Index<Tag> index;
+  // The probability it was chosen with.
   Probability probability;
 };
 
@@ -91,8 +96,10 @@ struct Choice {
 }
 
 // The element that `uniform`, in [0, 1], chooses. `cumulative` holds the
-// running sums of CumulativeOf, and is not empty.
-UMBRA_HOST_DEVICE [[nodiscard]] inline Choice Choose(
+// running sums of CumulativeOf, and is not empty. The caller names what the
+// elements are as `Tag`.
+template <base::quantity::Numbered Tag>
+UMBRA_HOST_DEVICE [[nodiscard]] Choice<Tag> Choose(
     std::span<const float> cumulative, float uniform) UMBRA_NONBLOCKING {
   UMBRA_EXPECTS(base::math::IsWithinUnit(uniform),
                 "the sampler's uniforms lie in [0, 1)");
@@ -117,8 +124,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline Choice Choose(
       high = middle;
     }
   }
-  const Choice choice{
-      .index = static_cast<std::uint32_t>(low),
+  const Choice<Tag> choice{
+      .index = base::quantity::Index<Tag>(static_cast<Tag::Rep>(low)),
       .probability = Probability(sum_at(high) - sum_at(low)),
   };
   UMBRA_ENSURES(choice.probability > Probability(),
@@ -129,14 +136,16 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline Choice Choose(
 // The probability with which Choose chooses the element `index` of the running
 // sums `cumulative`: the width of its cell. 0 when there is nothing to choose.
 // `index` is below the number of elements.
-UMBRA_HOST_DEVICE [[nodiscard]] inline Probability ProbabilityOf(
-    std::span<const float> cumulative, std::uint32_t index) UMBRA_NONBLOCKING {
+template <base::quantity::Numbered Tag>
+UMBRA_HOST_DEVICE [[nodiscard]] Probability ProbabilityOf(
+    std::span<const float> cumulative,
+    base::quantity::Index<Tag> index) UMBRA_NONBLOCKING {
   if (cumulative.empty()) {
     return {};
   }
-  UMBRA_EXPECTS(index + 1 < cumulative.size(),
+  UMBRA_EXPECTS(index.Position() + 1 < cumulative.size(),
                 "an element has a cell between two running sums");
-  const std::span<const float> cell = cumulative.subspan(index, 2);
+  const std::span<const float> cell = cumulative.subspan(index.Position(), 2);
   return Probability(cell.back() - cell.front());
 }
 

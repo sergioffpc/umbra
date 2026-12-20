@@ -125,7 +125,7 @@ class PixelSums {
   // dropped. See the file's description.
   UMBRA_HOST_DEVICE void Add(const PathSample& sample) UMBRA_NONBLOCKING {
     if (!pixel_sums_internal::IsSummable(sample)) {
-      ++dropped_;
+      dropped_ += base::quantity::SampleCount(1);
       return;
     }
     samples_ += base::quantity::SampleCount(1);
@@ -160,7 +160,7 @@ class PixelSums {
   }
 
   // The samples dropped as not finite.
-  UMBRA_HOST_DEVICE [[nodiscard]] std::uint32_t dropped() const
+  UMBRA_HOST_DEVICE [[nodiscard]] base::quantity::SampleCount dropped() const
       UMBRA_NONBLOCKING {
     return dropped_;
   }
@@ -196,7 +196,7 @@ class PixelSums {
   // The samples kept.
   base::quantity::SampleCount samples_;
   // The samples dropped.
-  std::uint32_t dropped_ = 0;
+  base::quantity::SampleCount dropped_;
 };
 
 }  // namespace umbra::render::backend::integrator

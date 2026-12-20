@@ -222,7 +222,8 @@ TEST(PathThroughputTest, RouletteKeepsTheMean) {
 // unchanged. An empty path ends even for a uniform of 0.
 TEST(PathThroughputTest, RouletteSparesTheFirstBouncesAndEndsTheEmpty) {
   const PathWeight dim{.throughput = Spectrum(1e-6F), .ratios = {}};
-  for (std::uint32_t bounces = 0; bounces < kBouncesBeforeRoulette; ++bounces) {
+  for (BounceCount bounces; bounces < kBouncesBeforeRoulette;
+       bounces += BounceCount(1)) {
     const std::optional<PathWeight> survivor = Roulette(dim, bounces, 0.99F);
     ASSERT_TRUE(survivor.has_value());
     EXPECT_EQ(survivor->throughput, dim.throughput);

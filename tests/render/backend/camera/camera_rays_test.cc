@@ -187,7 +187,7 @@ CameraRay RayAt(const contract::prim::Camera& camera,
                 const contract::product::FrameParameters& frame,
                 std::int32_t column, std::int32_t row,
                 const CameraSamples& samples) {
-  return GenerateRay(MakeCameraModel(camera, frame), column, row, samples);
+  return GenerateRay(MakeCameraModel(camera, frame), {column, row}, samples);
 }
 
 // Expects the corners of an image of `resolution`, conformed by `policy`,
@@ -525,7 +525,7 @@ TEST(GenerateRayTest, SamplesTheLensUniformly) {
   const CameraModel lens = UnitLens();
   const auto sampler =
       [&lens](const base::math::Point2f<base::math::UnitSquare>& uniforms) {
-        const CameraRay ray = GenerateRay(lens, 0, 0, {.lens = uniforms});
+        const CameraRay ray = GenerateRay(lens, {0, 0}, {.lens = uniforms});
         return integrator::testing::ChartPoint(
             static_cast<double>(ray.origin.x()),
             static_cast<double>(ray.origin.y()));
@@ -648,7 +648,7 @@ constexpr float kUnitLengthUlps = 4.0F;
 void GivesADirectionOfUnitLength(const CameraModel& model, std::int32_t column,
                                  std::int32_t row,
                                  const CameraSamples& samples) {
-  const CameraRay ray = GenerateRay(model, column, row, samples);
+  const CameraRay ray = GenerateRay(model, {column, row}, samples);
   EXPECT_NEAR(base::math::Length(ray.direction.AsVector()), 1.0F,
               kUnitLengthUlps * std::numeric_limits<float>::epsilon());
 }
@@ -694,7 +694,7 @@ Axial AxialOf(const CameraModel& model, const CameraRay& ray,
 void ClipsAtTheNearAndFarPlanes(const CameraModel& model, std::int32_t column,
                                 std::int32_t row,
                                 const CameraSamples& samples) {
-  const CameraRay ray = GenerateRay(model, column, row, samples);
+  const CameraRay ray = GenerateRay(model, {column, row}, samples);
   EXPECT_GT(ray.t_min, base::math::RayParameter<float>());
   EXPECT_LT(ray.t_min, ray.t_max);
   const float unit = kClippingUlps *

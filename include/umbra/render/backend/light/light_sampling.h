@@ -119,7 +119,7 @@ struct LitPoint {
 // A point drawn on one of the lights, as the shaded point sees it.
 struct LightSample {
   // The emitter it lies on, by its index in the table.
-  std::uint32_t emitter = 0;
+  EmitterIndex emitter;
   // The point, in the world. For an infinite emitter, it is a point beyond
   // the scene, where a shadow ray ends (BeyondScene).
   base::math::Pointf<base::math::World> point;
@@ -145,8 +145,8 @@ namespace light_sampling_internal {
 // Returns the sample of an emitter that has no finite density. The sample has
 // no radiance and an infinite density. No caller reads its point, its normal or
 // its direction.
-UMBRA_HOST_DEVICE [[nodiscard]] inline LightSample Nothing(
-    std::uint32_t emitter) UMBRA_NONBLOCKING {
+UMBRA_HOST_DEVICE [[nodiscard]] inline LightSample Nothing(EmitterIndex emitter)
+    UMBRA_NONBLOCKING {
   const base::math::Vectorf<base::math::World> upward(0.0F, 0.0F, 1.0F);
   return {
       .emitter = emitter,
@@ -342,8 +342,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline LightSample SampleLight(
   namespace internal = light_sampling_internal;
   UMBRA_EXPECTS(base::math::IsFinite(lit.point),
                 "a ray meets a surface at a point");
-  const density::Choice choice =
-      density::Choose(table.cumulative, uniforms.choice);
+  const density::Choice<EmitterTag> choice =
+      density::Choose<EmitterTag>(table.cumulative, uniforms.choice);
   const Emitter& emitter = EmitterAt(table, choice.index);
   const internal::Chosen chosen{
       .probability = choice.probability,
@@ -375,7 +375,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline LightSample SampleLight(
 // where the light is seen edge on.
 UMBRA_HOST_DEVICE [[nodiscard]] inline density::SpectralDensity<
     density::SolidAngleDensity<base::math::World>>
-DensityOf(const EmitterTable& table, const LitPoint& lit, std::uint32_t emitter,
+DensityOf(const EmitterTable& table, const LitPoint& lit, EmitterIndex emitter,
           const base::math::Pointf<base::math::World>& point)
     UMBRA_NONBLOCKING {
   using Density = density::SolidAngleDensity<base::math::World>;
@@ -411,7 +411,7 @@ DensityOf(const EmitterTable& table, const LitPoint& lit, std::uint32_t emitter,
 // and outside a distant light's cone.
 UMBRA_HOST_DEVICE [[nodiscard]] inline density::SpectralDensity<
     density::SolidAngleDensity<base::math::World>>
-DensityToward(const EmitterTable& table, std::uint32_t emitter,
+DensityToward(const EmitterTable& table, EmitterIndex emitter,
               base::quantity::ShutterFraction time,
               const base::math::Directionf<base::math::World>& direction)
     UMBRA_NONBLOCKING {
@@ -436,7 +436,7 @@ struct Escape {
 // back along `escape`, at `wavelengths`. This is how a ray sees a dome, or a
 // distant light within its cone.
 UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum
-InfiniteEmissionOf(const EmitterTable& table, std::uint32_t emitter,
+InfiniteEmissionOf(const EmitterTable& table, EmitterIndex emitter,
                    const Escape& escape,
                    const spectrum::PathWavelengths& wavelengths,
                    const spectrum::SpectralTables& tables) UMBRA_NONBLOCKING {

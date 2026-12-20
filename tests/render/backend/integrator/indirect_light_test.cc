@@ -262,7 +262,7 @@ struct EmittingSphere {
     const float angle = 2.0F * kPi * uniform.y();
     const Point on(ring * std::cos(angle), ring * std::sin(angle), height);
     return {
-        .emitter = 0,
+        .emitter = light::EmitterIndex(0),
         .point = on,
         .normal = Inward(on),
         .direction = base::math::Normalized(on - from).direction,
@@ -301,7 +301,7 @@ Spectrum FollowPath(const EmittingSphere& sphere, PathVertex vertex,
                     const BsdfAt& bsdf_at, Strategies strategies,
                     testing::SeededUniforms& uniforms) {
   Spectrum light;
-  for (std::uint32_t bounces = 0;; ++bounces) {
+  for (BounceCount bounces;; bounces += BounceCount(1)) {
     const auto bsdf = bsdf_at(vertex.shaded.surface.normal);
     const Point& point = vertex.shaded.surface.point;
     const light::LightSample drawn =
@@ -485,7 +485,8 @@ TEST(IndirectLightTest, IsAWhiteFurnace) {
                             sphere.LightFrom(on, uniforms.NextPair()));
         const std::optional<Continuation> next = ContinuePath(
             vertex, white,
-            {.direction = uniforms.NextPair(), .roulette = uniforms.Next()}, 0);
+            {.direction = uniforms.NextPair(), .roulette = uniforms.Next()},
+            BounceCount());
         if (next.has_value()) {
           const Point exit =
               EmittingSphere::Exit(next->origin, next->direction);

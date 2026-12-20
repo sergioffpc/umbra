@@ -136,8 +136,9 @@ double Place(const contract::prim::LightInstance& instance,
              const LightShape& measured, Emitter& emitter,
              EmitterArrays& arrays) {
   emitter.first_placement =
-      static_cast<std::uint32_t>(arrays.placements.size());
-  emitter.placements = static_cast<std::uint32_t>(instance.to_world.size());
+      PlacementIndex(static_cast<std::uint32_t>(arrays.placements.size()));
+  emitter.placements =
+      PlacementCount(static_cast<std::uint32_t>(instance.to_world.size()));
   double area = 0.0;
   for (const auto& transform : instance.to_world) {
     const Placement to_world(transform);
@@ -339,7 +340,7 @@ void AddEmitters(const contract::prim::Light& light, EmitterArrays& arrays) {
     emitter.light = Scaled(light.color, scale);
     if (emitter.kind == EmitterKind::kDome ||
         (emitter.kind == EmitterKind::kDistant && emitter.spread > 0.0F)) {
-      arrays.infinite.push_back(
+      arrays.infinite.emplace_back(
           static_cast<std::uint32_t>(arrays.emitters.size()));
     }
     arrays.emitters.push_back(emitter);
@@ -350,8 +351,9 @@ void AddEmitters(const contract::prim::Light& light, EmitterArrays& arrays) {
 void AppendEmitters(const EmitterArrays& from, EmitterArrays& into) {
   // Each emitter of `from` moves behind the emitters of `into`, and its
   // placements behind those of `into`.
-  const auto emitters = static_cast<std::uint32_t>(into.emitters.size());
-  const auto placements = static_cast<std::uint32_t>(into.placements.size());
+  const EmitterCount emitters(static_cast<std::uint32_t>(into.emitters.size()));
+  const PlacementCount placements(
+      static_cast<std::uint32_t>(into.placements.size()));
   for (Emitter emitter : from.emitters) {
     emitter.first_placement += placements;
     into.emitters.push_back(emitter);
@@ -359,8 +361,8 @@ void AppendEmitters(const EmitterArrays& from, EmitterArrays& into) {
   into.placements.insert(into.placements.end(), from.placements.begin(),
                          from.placements.end());
   into.powers.insert(into.powers.end(), from.powers.begin(), from.powers.end());
-  for (const std::uint32_t index : from.infinite) {
-    into.infinite.push_back(emitters + index);
+  for (const EmitterIndex index : from.infinite) {
+    into.infinite.push_back(index + emitters);
   }
 }
 
