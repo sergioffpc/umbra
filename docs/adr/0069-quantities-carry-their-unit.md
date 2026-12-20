@@ -19,7 +19,9 @@ bytes is written with three significant digits, not with one decimal (rule
 It is built module by module. At the decision, umbra's code held about 500
 declarations of a raw `float`, `double`, integer or `std::string` that carry
 a unit or an identity. The angles and the lengths are the first to be typed
-(#851). That work revised rule 2 on the calls into a dependency.
+(#851). That work revised rule 2 on the calls into a dependency. The last
+step of rule 10 (#857) revised rules 2 and 10 on the exceptions: those of
+`umbra-raw-arithmetic` are a list beside its matcher, not `NOLINT`s.
 
 A raw number says nothing of what it is. umbra's code shows it:
 
@@ -77,7 +79,9 @@ None of this is a bug today. Every one of them compiles when it becomes one.
      Hydra's values. So is a call its bridge does not wrap, as some of the
      CUDA runtime's.
 
-   An exception is listed by its `NOLINT` and its reason.
+   Under the `umbra-unit-*` rules, an exception is listed by its `NOLINT`
+   and its reason. Under `umbra-raw-arithmetic`, it is an entry of that
+   rule's list (rule 10).
 3. **Identities, indices and counts.**
    - An identity only compares: a render node, a CUDA ordinal, a NUMA node,
      a port, a prim. It is an `enum class` with an explicit underlying type,
@@ -169,7 +173,13 @@ None of this is a bug today. Every one of them compiles when it becomes one.
        the rest. So do the identities, the indices and the counts.
     2. Last, once every module is migrated, no public header of
        `include/umbra/` holds a raw arithmetic member or parameter outside a
-       listed set of exceptions.
+       listed set of exceptions. `umbra-raw-arithmetic` fails on any other.
+       It exempts the bridges, `base/quantity`, which implements the typed
+       numbers, and the encoders. Its other exceptions live only in the
+       reviewed list of its query file,
+       `checks/queries/umbra-raw-arithmetic.query`. The list groups them by
+       reason, one reason per group. A `NOLINT` does not suppress the rule,
+       so a new exception is a new entry, reviewed with its pull request.
 11. **A quantity writes itself with its unit.** Each unit has a
     `std::formatter`. It is host-only, since `std::format` is not on the
     device. So `std::format("{}", distance)` and every log line write a
