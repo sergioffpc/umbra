@@ -163,7 +163,8 @@ penumbra render /mnt/shots/shot010.usda --frames=1..240 --chunk=8 \
 ```
 
 `penumbra render` takes the options of `umbra render` that choose the
-frames and where they go: `--frames`, `--step`, `--settings` and `--root`.
+frames and where they go: `--frames`, `--step`, `--render-settings` and
+`--root`.
 It then takes these steps:
 
 1. It refuses a scene or a root outside the farm's mounts.

@@ -22,6 +22,9 @@
 //    product, from the attribute the caller names. It reads the VtValue the
 //    prim holds at the time code. An empty VtValue means unauthored.
 //
+// A RenderSettings prim chosen by name is found by a traversal of the stage.
+// The name must be its own: no other RenderSettings prim may have it.
+//
 // Every attribute is read at the given time code, or at the default time.
 // UsdRender's attributes are uniform, but a stage may still author time
 // samples for them. Hydra reads those samples at the frame too.
@@ -38,6 +41,7 @@
 #include <pxr/usd/usd/attribute.h>
 #include <pxr/usd/usd/common.h>
 #include <pxr/usd/usd/prim.h>
+#include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/relationship.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usd/timeCode.h>
@@ -51,8 +55,10 @@
 #include <expected>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "umbra/base/bridge/usd/settings_prim.h"
@@ -224,6 +230,44 @@ SettingsProduct ProductOf(const pxr::UsdRenderProduct& product,
   return read;
 }
 
+// The RenderSettings prims of a stage, as one traversal finds them.
+struct SettingsFound {
+  // The names of every RenderSettings prim, in the traversal's order.
+  std::vector<std::string> names;
+  // The paths of those named as asked.
+  std::vector<std::string> paths;
+};
+
+// The RenderSettings prims of `stage`, and the paths of those named `name`.
+// The traversal is UsdPrimRange's default: the active, loaded, defined and
+// concrete prims.
+SettingsFound FindSettings(const pxr::UsdStage& stage, std::string_view name) {
+  SettingsFound found;
+  for (const pxr::UsdPrim& prim : pxr::UsdPrimRange(stage.GetPseudoRoot())) {
+    if (!prim.IsA<pxr::UsdRenderSettings>()) {
+      continue;
+    }
+    const std::string& own = prim.GetName().GetString();
+    found.names.push_back(own);
+    if (own == name) {
+      found.paths.push_back(prim.GetPath().GetString());
+    }
+  }
+  return found;
+}
+
+// `items`, joined by ", ". "none" when there are none.
+std::string Listed(const std::vector<std::string>& items) {
+  if (items.empty()) {
+    return "none";
+  }
+  std::string listed = items.front();
+  for (const std::string& item : items | std::views::drop(1)) {
+    listed += ", " + item;
+  }
+  return listed;
+}
+
 }  // namespace
 
 std::optional<TimeCodes> TimeCodesOf(const pxr::UsdStage& stage) {
@@ -261,6 +305,28 @@ std::expected<std::optional<std::string>, Error> SettingsPathOf(
                     text)));
   }
   return text;
+}
+
+std::expected<std::optional<std::string>, Error> SettingsPathNamed(
+    const pxr::UsdStage& stage, std::string_view name) {
+  if (name.empty()) {
+    return SettingsPathOf(stage, name);
+  }
+  SettingsFound found = FindSettings(stage, name);
+  if (found.paths.empty()) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("no RenderSettings prim is named '{}'; the stage's "
+                          "RenderSettings prims are named: {}",
+                          name, Listed(found.names))));
+  }
+  if (found.paths.size() > 1) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("several RenderSettings prims are named '{}': {}",
+                          name, Listed(found.paths))));
+  }
+  return std::move(found.paths.front());
 }
 
 std::expected<SettingsPrim, Error> ReadRenderSettings(

@@ -112,7 +112,7 @@ std::expected<RenderRequest, Error> ParseRender(
   }
   RenderRequest request{
       .scene = *scene,
-      .settings = std::string(render.Value("settings")),
+      .settings = std::string(render.Value("render-settings")),
       .frames = std::nullopt,
       .step = base::quantity::TimeCodeInterval(1.0),
       .devices = render.Value("devices"),

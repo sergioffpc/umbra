@@ -991,8 +991,8 @@ TEST_F(EndToEndTest, OneCtrlCCancelsNothingAndASuspendIgnoresLaterSignals) {
 // The tasks run at once, each on frames of its own of one scene and
 // settings. They share the root, as on a shared disk. Each task writes into
 // a run directory named after its frames. Its report holds one file per
-// frame. Then `umbra encode` joins their frames into one movie beside
-// them.
+// frame. Then `umbra encode`, given the settings by name, joins their frames
+// into one movie beside them.
 TEST_F(EndToEndTest, FarmTasksSharingARootRenderAndEncodeAsOne) {
   const auto scene = WriteScene(StageOf(4, 24, 16, 8));
 
@@ -1019,7 +1019,8 @@ TEST_F(EndToEndTest, FarmTasksSharingARootRenderAndEncodeAsOne) {
         std::filesystem::exists(RunOf("farm", frames) / "stats.jsonl"));
   }
 
-  const Ended encoded = Encode("farm", scene)->Wait();
+  const Ended encoded =
+      Encode("farm", scene, {"--render-settings=final"})->Wait();
   ASSERT_EQ(encoded.status, 0) << encoded.errors;
   EXPECT_TRUE(encoded.errors.contains("4 frames")) << encoded.errors;
   EXPECT_TRUE(std::filesystem::exists(SettingsOf("farm") / "beauty.mp4"));
@@ -1222,12 +1223,39 @@ TEST_F(EndToEndTest, ADryRunWithoutFramesGivesTheStagesRange) {
 }
 
 // A dry run refuses what a render refuses, with the same message and exit
-// status 2. Here the settings it names are not on the stage.
+// status 2. Here no RenderSettings prim has the name it gives. The message
+// lists the names the stage's settings have. --settings is no option.
 TEST_F(EndToEndTest, ADryRunRefusesSettingsThatAreNotThere) {
   const auto scene = WriteScene(StageOf(3, 24, 16, 8));
-  const auto [ended, output] = DryRun(scene, {"--settings=/Render/draft"});
+  const auto [ended, output] = DryRun(scene, {"--render-settings=draft"});
   EXPECT_EQ(ended.status, 2) << ended.errors;
-  EXPECT_TRUE(ended.errors.contains("/Render/draft")) << ended.errors;
+  EXPECT_TRUE(ended.errors.contains("'draft'")) << ended.errors;
+  EXPECT_TRUE(ended.errors.contains("named: final")) << ended.errors;
+  EXPECT_TRUE(output.empty()) << output;
+  const auto [old, none] = DryRun(scene, {"--settings=/Render/final"});
+  EXPECT_EQ(old.status, 2) << old.errors;
+  EXPECT_TRUE(none.empty()) << none;
+}
+
+// --render-settings names the settings by their prim's name, as the run
+// directory does.
+TEST_F(EndToEndTest, ADryRunFindsTheSettingsByName) {
+  const auto scene = WriteScene(StageOf(3, 24, 16, 8));
+  const auto [ended, output] = DryRun(scene, {"--render-settings=final"});
+  EXPECT_EQ(ended.status, 0) << ended.errors;
+  EXPECT_TRUE(output.contains("\"settings\":\"final\"")) << output;
+}
+
+// A name that two RenderSettings prims share names no settings. The message
+// lists both prims' paths.
+TEST_F(EndToEndTest, ADryRunRefusesANameThatTwoSettingsShare) {
+  std::string stage = StageOf(3, 24, 16, 8);
+  stage += "\ndef Scope \"Shot\"\n{\n    def RenderSettings \"final\" {}\n}\n";
+  const auto scene = WriteScene(stage);
+  const auto [ended, output] = DryRun(scene, {"--render-settings=final"});
+  EXPECT_EQ(ended.status, 2) << ended.errors;
+  EXPECT_TRUE(ended.errors.contains("/Render/final, /Shot/final"))
+      << ended.errors;
   EXPECT_TRUE(output.empty()) << output;
 }
 

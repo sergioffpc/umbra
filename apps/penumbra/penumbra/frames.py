@@ -97,13 +97,15 @@ def render_arguments(
     Args:
         scene: The path of the scene's USD file.
         root: The root of the run directories.
-        settings: The RenderSettings prim of --settings, if any.
+        settings: The name of the RenderSettings prim of --render-settings,
+            if any.
         first: The task's first time code.
         last: The task's last time code.
         step: The time codes between two frames.
 
     Returns:
-        ``render --frames=<first>..<last> [--step=<step>] [--settings=...]
+        ``render --frames=<first>..<last> [--step=<step>]
+        [--render-settings=...]
         --root=<root> <scene>``.
     """
     arguments: list[str] = [
@@ -113,7 +115,7 @@ def render_arguments(
     if step != 1:
         arguments.append(f"--step={time_code_text(step)}")
     if settings:
-        arguments.append(f"--settings={settings}")
+        arguments.append(f"--render-settings={settings}")
     arguments += [f"--root={root}", scene]
     return arguments
 

@@ -328,15 +328,17 @@ class Session {
 };
 
 // Reads the render plan of the USD file at `path`, with the RenderSettings
-// prim at `settings`. Empty `settings` selects the stage's own. The plan is
-// read from the file's layers. Only the payloads that hold the settings and
-// their products are loaded. So a caller can check where the render writes
-// before anything slow. The RenderSettings prim is chosen as OpenSession
-// chooses it. The composition warnings are logged, and OpenSession logs
-// them again.
+// prim named `settings` (base::bridge::usd::SettingsPathNamed). Empty
+// `settings` selects the stage's renderSettingsPrimPath. The plan is read
+// from the file's layers. The prims of its payloads are not searched for the
+// name. Only the payloads that hold the settings and their products are
+// loaded. So a caller can check where the render writes before anything
+// slow. The plan's settings_path is the path OpenSession then takes. The
+// composition warnings are logged, and OpenSession logs them again.
 //
-// Fails as OpenSession does. Also fails with kNotFound when no
-// RenderSettings prim is at the settings' path.
+// Fails as OpenSession does. Also fails with kInvalidArgument when no
+// RenderSettings prim has the name, or several have it. Fails with kNotFound
+// when no RenderSettings prim is at the stage's renderSettingsPrimPath.
 [[nodiscard]] std::expected<RenderPlan, base::core::Error> ReadRenderPlan(
     std::string_view path, std::string_view settings);
 

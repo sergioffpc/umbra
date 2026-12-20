@@ -468,7 +468,7 @@ coordinator::run::RunRequest RunRequestOf(
     const umbra::StatsReport& report, const umbra::RunIdentity& identity) {
   return {
       .scene = plan.scene,
-      .settings = request.settings,
+      .settings = plan.settings_path,
       .directory = plan.directory,
       .time_codes = TimeCodesOf(plan.frames),
       .display = display,

@@ -148,8 +148,9 @@ holds the color, albedo, normal, depth and denoised color:
 umbra render examples/cornell_box.usda
 ```
 
-`--settings=<prim>` renders with another RenderSettings prim than the one
-the stage names.
+`--render-settings=<name>` renders with another RenderSettings prim than the
+one the stage names. It takes the prim's name: `final` for
+`def RenderSettings "final"`.
 
 ## Preparing a scene
 
@@ -184,9 +185,13 @@ def Scope "Render"
 
 umbra renders a stage through its `UsdRender` settings:
 
-- **Render settings**: the prim given with `--settings`, or else the one the
-  stage's `renderSettingsPrimPath` names. They must name a camera. umbra
-  honors `disableMotionBlur` and `disableDepthOfField`.
+- **Render settings**: the prim that `--render-settings` names, or else the
+  one the stage's `renderSettingsPrimPath` names. umbra looks for a
+  RenderSettings prim of that name anywhere among the prims of the scene's
+  layers, outside its payloads. The name must be one prim's alone. A name that
+  no RenderSettings prim has, or that several have, is refused, with the names
+  or the paths found. The settings must name a camera. umbra honors
+  `disableMotionBlur` and `disableDepthOfField`.
 - **Render products**: umbra writes each product as the OpenEXR file its
   `productName` names (`.exr` only). A relative name is relative to the run
   directory (see [Where a render writes](#where-a-render-writes)). umbra
@@ -282,10 +287,10 @@ directories, in `<root>/<scene>/<settings>/` (see
 [Making a movie](#making-a-movie)).
 
 ```sh
-umbra render shot010.usda --settings=/Render/final   # into output/shot010/final/<start>-<end>/ of the stage
-umbra render shot010.usda --frames=1..24             # into output/shot010/<settings>/1-24/
-umbra render shot010.usda --frames=25..48 --step=2   # into output/shot010/<settings>/25-48x2/
-umbra render shot010.usda --root=/mnt/renders        # into /mnt/renders/shot010/<settings>/<frames>/
+umbra render shot010.usda --render-settings=final   # into output/shot010/final/<start>-<end>/ of the stage
+umbra render shot010.usda --frames=1..24            # into output/shot010/<settings>/1-24/
+umbra render shot010.usda --frames=25..48 --step=2  # into output/shot010/<settings>/25-48x2/
+umbra render shot010.usda --root=/mnt/renders       # into /mnt/renders/shot010/<settings>/<frames>/
 ```
 
 What the run directory holds decides what a run does. No option changes
@@ -428,7 +433,7 @@ product. A movie is HDR10 AV1 in an MP4 file, to play in any player or
 browser.
 
 `umbra encode` takes the scene and the options of the runs it encodes:
-`--settings=<prim>` and `--root=<dir>`. It finds their directory,
+`--render-settings=<name>` and `--root=<dir>`. It finds their directory,
 `<root>/<scene>/<settings>/`, as `umbra render` does. It joins every run
 directory there that is named after frames, as `umbra render` names one. The
 frames of a render farm's tasks thus make one movie, though each task
@@ -800,8 +805,8 @@ started the run again. The run directory's name follows from the frames, so
 the command finds the same run directory:
 
 ```sh
-umbra render scene.usda --settings=/Render/final   # suspended: exit 75
-umbra render scene.usda --settings=/Render/final   # renders the rest
+umbra render scene.usda --render-settings=final   # suspended: exit 75
+umbra render scene.usda --render-settings=final   # renders the rest
 ```
 
 Before it renders, the run says that it resumes. The line names the run

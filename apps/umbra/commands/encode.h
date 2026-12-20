@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// `umbra encode [--settings=<prim>] [--root=<dir>] [--layer=<name>] <scene>`
-// encodes the frames of a scene's runs into one movie per render product.
-// The command reads the scene's render settings. It finds each product's
-// frames in every completed run directory of that scene and those settings
-// (include/umbra/coordinator/directory/run_directory.h). The `1-24/` and
-// `25-48/` of two render farm tasks count alike. Each movie is HDR10 AV1, named
+// `umbra encode [--render-settings=<name>] [--root=<dir>] [--layer=<name>]
+// <scene>` encodes the frames of a scene's runs into one movie per render
+// product. The command reads the scene's render settings. It finds each
+// product's frames in every completed run directory of that scene and those
+// settings (include/umbra/coordinator/directory/run_directory.h). The `1-24/`
+// and `25-48/` of two render farm tasks count alike. Each movie is HDR10 AV1,
+// named
 // `<product>.mp4`. It goes in the settings' directory, beside the run
 // directories (apps/umbra/movies.h, include/umbra/movie/encode.h).
 //
@@ -33,9 +34,9 @@ namespace umbra::commands {
 // The options of `umbra encode`. ParseEncode checks --root, and
 // movie::ReadSequence checks --layer.
 inline constexpr std::array<cli::OptionSpec, 4> kEncodeOptions = {
-    cli::ValueOption('\0', "settings", "prim", {},
-                     "the RenderSettings prim the run rendered with "
-                     "(default: the stage's)"),
+    cli::ValueOption('\0', "render-settings", "name", {},
+                     "the name of the RenderSettings prim the run rendered "
+                     "with, final for /Render/final (default: the stage's)"),
     cli::ValueOption('\0', "root", "dir", {},
                      "the directory of the run directories, "
                      "<dir>/<scene>/<settings>/<frames> (default: "

@@ -39,8 +39,8 @@ using base::core::ErrorCode;
 struct EncodeRequest {
   // The path of the USD file the run rendered, as given. It views argv.
   std::string_view scene;
-  // The RenderSettings prim from --settings. Empty means the stage's. It
-  // views argv.
+  // The name of the RenderSettings prim from --render-settings. Empty means
+  // the stage's. It views argv.
   std::string_view settings;
   // The root of the run directories, from --root, or kDefaultRoot. It views
   // argv or static storage.
@@ -60,7 +60,7 @@ std::expected<EncodeRequest, Error> ParseEncode(
   }
   EncodeRequest request{
       .scene = *scene,
-      .settings = encode.Value("settings"),
+      .settings = encode.Value("render-settings"),
       .root = encode.Count("root") > 0 ? encode.Value("root")
                                        : coordinator::directory::kDefaultRoot,
       .layer = encode.Value("layer"),

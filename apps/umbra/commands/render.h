@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// `umbra render [--devices=cpu0,gpu0 | --devices=none] [--settings=<prim>]
-// [--frames=<start>..<end>] [--step=<step>] [--display=tev[://host[:port]]]
-// [--root=<dir>] [--cluster=<name> [--interface=<name>] [--port=<port>]
+// `umbra render [--devices=cpu0,gpu0 | --devices=none]
+// [--render-settings=<name>] [--frames=<start>..<end>] [--step=<step>]
+// [--display=tev[://host[:port]]] [--root=<dir>] [--cluster=<name>
+// [--interface=<name>] [--port=<port>]
 // [--cluster-token-file=<path>]] [--dry-run] <scene>` renders each frame of
 // the scene (apps/umbra/frames.h) into its run directory
 // (include/umbra/coordinator/directory/run_directory.h). It is the coordinator
@@ -188,9 +189,9 @@ inline constexpr std::array<cli::OptionSpec, 12> kRenderOptions = {
     cli::ValueOption('\0', "devices", "list", {},
                      "the devices of its own render node, all, or none for "
                      "the render nodes of --cluster alone (default: all)"),
-    cli::ValueOption('\0', "settings", "prim", {},
-                     "the RenderSettings prim to render with "
-                     "(default: the stage's)"),
+    cli::ValueOption('\0', "render-settings", "name", {},
+                     "the name of the RenderSettings prim to render with, "
+                     "final for /Render/final (default: the stage's)"),
     cli::ValueOption('\0', "frames", "start..end", {},
                      "the time codes to render, both included, or one "
                      "(default: the stage's start to end)"),

@@ -28,7 +28,8 @@ namespace umbra::commands {
 struct RenderRequest {
   // The path of the USD file to render, as given. It views argv.
   std::string_view scene;
-  // The RenderSettings prim from --settings. Empty means the stage's.
+  // The name of the RenderSettings prim from --render-settings. Empty means
+  // the stage's.
   std::string settings;
   // The frames from --frames. None means the stage's.
   std::optional<umbra::FrameRange> frames;
