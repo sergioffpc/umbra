@@ -63,6 +63,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/render/backend/camera/camera_rays.h"
@@ -204,6 +205,17 @@ std::uint64_t TakeDropped(const RenderState& state) {
   return dropped;
 }
 
+// The rays that the threads of `state` traced since the last call, by
+// kind. Each thread's counts start again from 0. Runs between two batches,
+// when no thread renders.
+contract::pass::RayCounts TakeRays(const RenderState& state) {
+  contract::pass::RayCounts rays;
+  for (const std::unique_ptr<PathBuffer>& paths : state.paths) {
+    rays += std::exchange(paths->traced, contract::pass::RayCounts());
+  }
+  return rays;
+}
+
 }  // namespace
 
 std::unique_ptr<RenderState> MakeRenderState(
@@ -258,6 +270,7 @@ std::expected<void, base::core::Error> RenderBatches(
           RenderTiles(read, PathsOfThisThread(read), film, range);
         });
         passes.log->Dropped(base::quantity::SampleTotal(TakeDropped(state)));
+        passes.log->Traced(TakeRays(state));
         return hand_off.AfterBatch(batch, copy);
       },
       [&] { return hand_off.BeforeWait(copy); });

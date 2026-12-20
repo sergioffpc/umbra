@@ -80,6 +80,7 @@
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/memory/frame_camera.h"
 #include "umbra/device/memory/held_prims.h"
 #include "umbra/device/memory/id_table.h"
@@ -633,7 +634,7 @@ Result<void> ModuleDevice::PrepareRender(
   });
 }
 
-Result<std::uint64_t> ModuleDevice::RenderPasses(
+Result<RenderedBatch> ModuleDevice::RenderPasses(
     const contract::film::PassBatch& batch,
     base::quantity::PassCount rendered) {
   return MakeCurrent().and_then(

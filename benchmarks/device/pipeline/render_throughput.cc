@@ -27,6 +27,8 @@
 #include "micro.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/device/pipeline/device.h"
@@ -45,6 +47,8 @@ struct RenderFigures {
   std::uint64_t batches = 0;
   // The allocations of one render.
   std::int64_t allocations = 0;
+  // The rays the devices traced in one render, by kind, summed.
+  contract::pass::RayCounts rays;
 };
 
 // What the timed renders of a case measured, summed over them.
@@ -237,6 +241,7 @@ std::expected<RenderFigures, base::core::Error> MeasureOnce(
   }
   for (const contract::pass::BatchLog& log : targets.logs) {
     measured.batches += log.batches().Value();
+    measured.rays += log.rays();
   }
   while (rendered < kWarmUp) {
     if (auto time = TimeRender(targets, frame); time.has_value()) {
@@ -255,7 +260,8 @@ double Seconds(std::chrono::steady_clock::duration time) {
 }
 
 // Reports the figures of every case: the samples per second, the passes,
-// and the batches and the allocations that `figures` measured once.
+// and the batches, the allocations and the rays per second that `figures`
+// measured once.
 void ReportFigures(benchmark::State& state,
                    const contract::product::FrameParameters& frame,
                    const RenderFigures& figures) {
@@ -270,6 +276,14 @@ void ReportFigures(benchmark::State& state,
       figures.batches > 0 ? static_cast<double>(figures.allocations) /
                                 static_cast<double>(figures.batches)
                           : 0.0);
+  const auto rays_per_second = [](contract::pass::RayCount rays) {
+    return benchmark::Counter(static_cast<double>(rays.Value()),
+                              benchmark::Counter::kIsIterationInvariantRate);
+  };
+  state.counters["rays"] = rays_per_second(figures.rays.Total());
+  state.counters["camera_rays"] = rays_per_second(figures.rays.camera);
+  state.counters["bounce_rays"] = rays_per_second(figures.rays.bounce);
+  state.counters["shadow_rays"] = rays_per_second(figures.rays.shadow);
 }
 
 // Reports what `tally` measured of the timed renders of `devices`: their

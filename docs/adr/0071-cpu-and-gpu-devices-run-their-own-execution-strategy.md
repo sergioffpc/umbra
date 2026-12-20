@@ -27,12 +27,13 @@ Some of this decision is built:
   they share each frame.
 - A GPU's host thread sleeps while a batch runs. `BM_Render` measures the
   CPU alone, the GPU alone and both over one counter. A run ends with the
-  `device-share` hint (#877).
+  `device-share` hint (#877). Each device counts the rays it traces, and
+  `BM_Render` reports rays per second beside samples per second (#1104).
 - A GPU that fails as it renders sits the run out, and the passes it lost
   go back to the coordinator (#878).
 
-The rest is decided and not built: the lights of the sky (#885), the rays
-per second of `BM_Render`, and what the other issues of map #873 build.
+The rest is decided and not built: the lights of the sky (#885), and what
+the other issues of map #873 build.
 
 ## Why
 

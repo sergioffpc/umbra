@@ -40,6 +40,8 @@
 // GenerateRay that a still pinhole leaves out. The depth of every pixel depends
 // on where its rays leave the lens, and when.
 //
+// A fifth render counts the rays of each kind that each device traces.
+//
 // The base colors cover a material per prototype, a material per triangle, a
 // prototype with none, and the lights' own colors. Each device looks them up
 // through tables of its own.
@@ -68,10 +70,13 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/image.h"
@@ -539,8 +544,10 @@ struct Buffers {
 
 // Renders the scene committed to `device` into new buffers. The device alone
 // takes every pass of `product`, over a shutter from −0.25 to 0.25. Its
-// device film merges into the buffers as the render pass merges it.
-Buffers Render(pipeline::Device& device, const Product& product = {}) {
+// device film merges into the buffers as the render pass merges it. The
+// device counts its batches into `log`.
+Buffers Render(pipeline::Device& device, const Product& product,
+               contract::pass::BatchLog& log) {
   Buffers buffers(product.pixels());
   const std::array vars = {
       contract::product::FilmVar{
@@ -586,8 +593,7 @@ Buffers Render(pipeline::Device& device, const Product& product = {}) {
   };
   contract::pass::PassCounter passes(frame.samples_per_pixel);
   std::array<contract::film::HostFilm, 1> films;
-  contract::pass::BatchLog unrecorded;
-  const auto rendered = device.Render(frame, passes, films.front(), unrecorded);
+  const auto rendered = device.Render(frame, passes, films.front(), log);
   EXPECT_TRUE(rendered.has_value()) << rendered.error().message();
   EXPECT_EQ(passes.taken(), passes.count());
   const auto layout = contract::film::PlanFilm(frame);
@@ -599,6 +605,12 @@ Buffers Render(pipeline::Device& device, const Product& product = {}) {
                 {.counts = counts, .vars = vars}),
             passes.count());
   return buffers;
+}
+
+// Render, with a log that only counts.
+Buffers Render(pipeline::Device& device, const Product& product = {}) {
+  contract::pass::BatchLog unrecorded;
+  return Render(device, product, unrecorded);
 }
 
 // The device on the first GPU that the module describes. None when the GPU
@@ -617,6 +629,11 @@ std::unique_ptr<pipeline::Device> UsableGpu(const Module& module) {
 // most pixels, and within noise over the image.
 const render::backend::integrator::testing::LightAgreement kLightAgreement =
     render::backend::integrator::testing::PathAgreement(kPixels);
+
+// The share of a kind of rays by which the devices' counts may differ. A
+// path that a grazing ray sends elsewhere on one device bounces a different
+// number of times.
+constexpr base::quantity::Fraction kRayAgreement(0.002F);
 
 // How closely the device films must agree: to rounding, but for the edge
 // pixels.
@@ -789,6 +806,54 @@ TEST(GpuRenderTest, CastsTheCameraRaysOfTheCpuDevice) {
     depths.push_back(actual.depth);
   }
   EXPECT_FALSE(FilmsAgree(depths.front(), depths.back(), 1, kAgreement));
+}
+
+// The GPU counts the rays of its paths as the CPU counts them. Both cast a
+// camera ray a sample. Their paths bounce and sample lights alike, but for
+// a ray that grazes an edge. So the bounce rays and the shadow rays agree
+// within kRayAgreement. The scene holds every kind of light, so its paths
+// cast shadow rays to each.
+TEST(GpuRenderTest, CountsTheRaysOfTheCpuDevice) {
+  auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
+  ASSERT_TRUE(module.has_value()) << module.error().message();
+  const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
+  if (gpu == nullptr) {
+    GTEST_SKIP() << "no usable GPU";
+  }
+  const auto embree = base::bridge::embree::Initialize();
+  ASSERT_TRUE(embree.has_value()) << embree.error().message();
+  cpu::CpuDevice cpu(base::identity::NumaNode{0});
+  Scene scene;
+  const contract::prim::ChangeSet changes = scene.AllLightsChanges();
+  ASSERT_TRUE(cpu.Commit(changes).has_value());
+  ASSERT_TRUE(gpu->Commit(changes).has_value());
+  const Product product;
+  contract::pass::BatchLog cpu_log;
+  contract::pass::BatchLog gpu_log;
+  Render(cpu, product, cpu_log);
+  Render(*gpu, product, gpu_log);
+  const contract::pass::RayCounts& expected = cpu_log.rays();
+  const contract::pass::RayCounts& actual = gpu_log.rays();
+  EXPECT_EQ(actual.camera,
+            contract::pass::RayCount(product.pixels() * product.samples));
+  EXPECT_EQ(actual.camera, expected.camera);
+  const auto agree = [](contract::pass::RayCount cpu_rays,
+                        contract::pass::RayCount gpu_rays) {
+    const auto difference =
+        static_cast<double>(std::max(cpu_rays, gpu_rays).Value() -
+                            std::min(cpu_rays, gpu_rays).Value());
+    return difference <= static_cast<double>(kRayAgreement.Value()) *
+                             static_cast<double>(cpu_rays.Value());
+  };
+  EXPECT_TRUE(agree(expected.bounce, actual.bounce))
+      << expected.bounce.Value() << " bounce rays on the CPU, "
+      << actual.bounce.Value() << " on the GPU";
+  EXPECT_TRUE(agree(expected.shadow, actual.shadow))
+      << expected.shadow.Value() << " shadow rays on the CPU, "
+      << actual.shadow.Value() << " on the GPU";
+  // The paths bounce, and sample lights.
+  EXPECT_GT(expected.bounce, contract::pass::RayCount(0));
+  EXPECT_GT(expected.shadow, contract::pass::RayCount(0));
 }
 
 }  // namespace

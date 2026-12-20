@@ -20,7 +20,8 @@
 //       finish and the gather, which folds the wave's samples into the
 //       device film. The host knows each wave's samples from the batch
 //       alone (WaveSamples), so it waits for none.
-//    c. Copy the count of the samples dropped back, and wait, once.
+//    c. Copy the batch's counts back, and wait, once: the samples dropped,
+//       and the rays traced.
 // 4. Copy the device film. Copy each plane's rows into host memory, at the
 //    same offsets, then wait for the copies.
 
@@ -53,8 +54,10 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/device/gpu/module_abi.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
 #include "umbra/render/backend/integrator/pixel_sums.h"
 #include "umbra/render/backend/sampler/sampler.h"
@@ -184,6 +187,19 @@ Result<void> AllocateOnce(DeviceBuffer& buffer, base::quantity::Bytes size) {
       [&](DeviceBuffer allocated) { buffer = std::move(allocated); });
 }
 
+// Gives the typed counts of `tally`. The GPU's stages count them raw.
+RenderedBatch TypedCounts(const BatchTally& tally) {
+  return {
+      .dropped = base::quantity::SampleTotal(tally.dropped),
+      .rays =
+          {
+              .camera = contract::pass::RayCount(tally.camera_rays),
+              .bounce = contract::pass::RayCount(tally.bounce_rays),
+              .shadow = contract::pass::RayCount(tally.shadow_rays),
+          },
+  };
+}
+
 }  // namespace
 
 Result<void> Renderer::Initialize(OptixDeviceContext context,
@@ -283,7 +299,7 @@ Result<void> Renderer::LaunchWave(std::uint32_t samples, std::uint64_t pixels,
       .and_then([&] { return launch(Stage::kGather, leads); });
 }
 
-Result<std::uint64_t> Renderer::RenderPasses(
+Result<RenderedBatch> Renderer::RenderPasses(
     const contract::film::PassBatch& batch, base::quantity::PassCount rendered,
     cudaStream_t stream) {
   if (!pipeline_.has_value()) {
@@ -292,7 +308,7 @@ Result<std::uint64_t> Renderer::RenderPasses(
   }
   const contract::product::PixelWindow& window = launch_.window;
   if (batch.IsEmpty() || window.IsEmpty()) {
-    return 0;
+    return RenderedBatch();
   }
   launch_.passes = batch;
   launch_.rendered = rendered;
@@ -302,7 +318,7 @@ Result<std::uint64_t> Renderer::RenderPasses(
   const std::uint64_t total = pixels * batch.size().Value();
   // The stream runs the writes, the launches and the copy in order. Both
   // arrays live until it has run them.
-  std::array<std::uint64_t, 1> dropped{};
+  std::array<BatchTally, 1> tally{};
   Result<void> queued =
       params_.Write(std::as_bytes(std::span(params)), {}, stream).and_then([&] {
         return control_.Zero(stream);
@@ -315,14 +331,14 @@ Result<std::uint64_t> Renderer::RenderPasses(
   return queued
       .and_then([&] {
         return control_.Read(
-            std::as_writable_bytes(std::span(dropped)),
-            base::quantity::Bytes(offsetof(WaveControl, dropped)), stream);
+            std::as_writable_bytes(std::span(tally)),
+            base::quantity::Bytes(offsetof(WaveControl, tally)), stream);
       })
       .and_then([&] {
         return base::bridge::cuda::Synchronize(stream,
                                                "cannot render the passes");
       })
-      .transform([&] { return dropped.front(); });
+      .transform([&] { return TypedCounts(tally.front()); });
 }
 
 Result<void> Renderer::CopyFilm(std::span<float> film,

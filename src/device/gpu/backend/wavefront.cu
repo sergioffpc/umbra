@@ -453,6 +453,18 @@ __device__ void ReportHit(PathHit hit) {
   optixSetPayload_1(1);
 }
 
+// Adds the bounce and shadow rays a thread of stage 6 traced to the
+// batch's. Few paths reach stage 6, so the atomics are few.
+__device__ void AddFinishedRays(std::uint64_t bounce_rays,
+                                std::uint64_t shadow_rays) {
+  static_assert(kWavefrontBounces > 0,
+                "stage 6 traces no camera ray: stage 3 traces them all");
+  atomicAdd(reinterpret_cast<unsigned long long*>(&Control().tally.bounce_rays),
+            static_cast<unsigned long long>(bounce_rays));
+  atomicAdd(reinterpret_cast<unsigned long long*>(&Control().tally.shadow_rays),
+            static_cast<unsigned long long>(shadow_rays));
+}
+
 // Takes `sums`, the wave's samples of the pixel of the batch's sample
 // `sample`, into the device film. The film holds the passes the device
 // rendered before the batch, and the batch's passes before the sample's.
@@ -461,7 +473,7 @@ __device__ void FoldIntoFilm(const integrator::PixelSums& sums,
                              std::uint64_t sample) {
   // A sample is dropped only after a fault, so the atomic is rare.
   if (sums.dropped() > base::quantity::SampleCount()) {
-    atomicAdd(reinterpret_cast<unsigned long long*>(&Control().dropped),
+    atomicAdd(reinterpret_cast<unsigned long long*>(&Control().tally.dropped),
               static_cast<unsigned long long>(sums.dropped().Value()));
   }
   const std::uint64_t pixels = PixelCount();
@@ -564,7 +576,8 @@ extern "C" __global__ void __raygen__camera() {
 
 // Stage 3: traces the ray of each path that goes on. Queues each path whose
 // ray met something. Its first thread empties the queue of the paths that
-// go on after this bounce, and the shadow queue, which stage 4 fills.
+// go on after this bounce, and the shadow queue, which stage 4 fills. It
+// also counts the rays of the queue: camera rays at no bounce.
 extern "C" __global__ void __raygen__intersect() {
   backend::WaveControl& control = backend::Control();
   const std::uint32_t entry = backend::Thread();
@@ -572,6 +585,8 @@ extern "C" __global__ void __raygen__intersect() {
   if (entry == 0) {
     control.going[(bounces + 1) % 2] = 0;
     control.shadows = 0;
+    (bounces == 0 ? control.tally.camera_rays : control.tally.bounce_rays) +=
+        control.going[bounces % 2];
   }
   if (entry >= control.going[bounces % 2]) {
     return;
@@ -603,13 +618,15 @@ extern "C" __global__ void __raygen__shade() {
 }
 
 // Stage 5: traces each shadow ray of the wave. Its first thread counts the
-// bounce, and empties the hits' queue, which stage 3 fills next.
+// bounce and the shadow rays, and empties the hits' queue, which stage 3
+// fills next.
 extern "C" __global__ void __raygen__shadow() {
   backend::WaveControl& control = backend::Control();
   const std::uint32_t entry = backend::Thread();
   if (entry == 0) {
     ++control.bounces;
     control.hits = 0;
+    control.tally.shadow_rays += control.shadows;
   }
   if (entry >= control.shadows) {
     return;
@@ -618,7 +635,8 @@ extern "C" __global__ void __raygen__shadow() {
 }
 
 // Stage 6: carries each path still going on to its end, in one thread,
-// bounce after bounce, with the functions of stages 3 to 5.
+// bounce after bounce, with the functions of stages 3 to 5. Counts the rays
+// it traces, all past the first bounce.
 extern "C" __global__ void __raygen__finish() {
   const backend::WaveControl& control = backend::Control();
   const std::uint32_t entry = backend::Thread();
@@ -627,18 +645,23 @@ extern "C" __global__ void __raygen__finish() {
     return;
   }
   const std::uint32_t path = params.paths.going[bounces % 2][entry];
+  std::uint64_t bounce_rays = 0;
+  std::uint64_t shadow_rays = 0;
   for (std::uint32_t bounce = bounces;; ++bounce) {
+    ++bounce_rays;
     if (backend::IntersectPath(path, bounce) == backend::RayFate::kLeft) {
-      return;
+      break;
     }
     const backend::Shaded shaded = backend::ShadePath(path, bounce);
     if (shaded.shadow == backend::ShadowFate::kPending) {
       backend::TraceShadow(path);
+      ++shadow_rays;
     }
     if (shaded.fate == backend::PathFate::kEnds) {
-      return;
+      break;
     }
   }
+  backend::AddFinishedRays(bounce_rays, shadow_rays);
 }
 
 // Stage 7: folds the samples of the wave into the device film. Each thread

@@ -43,7 +43,6 @@
 #include <array>
 #include <cctype>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -260,13 +259,14 @@ class ModuleBackedDevice final : public pipeline::Device {
         [&](const contract::film::PassBatch& batch)
             -> std::expected<void, Error> {
           hand_off.Rendering(batch);
-          std::uint64_t dropped = 0;
+          RenderedBatch counted;
           if (auto launched = ResultOf(api_->render_passes(
-                  held_, batch, hand_off.passes(), &dropped));
+                  held_, batch, hand_off.passes(), &counted));
               !launched.has_value()) {
             return launched;
           }
-          batches.Dropped(base::quantity::SampleTotal(dropped));
+          batches.Dropped(counted.dropped);
+          batches.Traced(counted.rays);
           return hand_off.AfterBatch(batch, copy);
         },
         [&] { return hand_off.BeforeWait(copy); });

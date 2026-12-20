@@ -51,7 +51,8 @@
 // queues a fixed number of bounces. Stage 6 carries the few paths left to
 // their end, each in one thread, with the functions of stages 3 to 5.
 // Stage 7 folds each pixel's samples into the device film, one thread a
-// pixel, so no two threads update a pixel at once. The host waits once, for
+// pixel, so no two threads update a pixel at once. The stages count the
+// rays they trace, by kind, into BatchTally. The host waits once, for
 // the last wave's stage 7.
 //
 // The queues. A queue lists the paths a stage takes, without gaps, by their
@@ -167,6 +168,20 @@ struct PendingLight {
   render::backend::spectrum::SampledSpectrum light;
 };
 
+// What a batch counts as its waves run, for the host to read once the batch
+// ends. The counts are raw, for threads add to them atomically. The host
+// gives them their types as it reads them (render.cc).
+struct BatchTally {
+  // The samples the batch dropped as not finite.
+  std::uint64_t dropped = 0;
+  // The camera rays the batch traced: one a sample.
+  std::uint64_t camera_rays = 0;
+  // The rays the batch's paths went on along after a surface.
+  std::uint64_t bounce_rays = 0;
+  // The shadow rays the batch traced.
+  std::uint64_t shadow_rays = 0;
+};
+
 // The counts that the stages share in the GPU's memory.
 struct WaveControl {
   // The entries of each of the two queues of paths going on.
@@ -183,9 +198,10 @@ struct WaveControl {
   std::uint64_t first = 0;
   // The first sample of the next wave.
   std::uint64_t next = 0;
-  // The samples the batch dropped as not finite, which the threads add to
-  // atomically.
-  std::uint64_t dropped = 0;
+  // What the batch counted. Stage 7's threads add the samples they drop
+  // atomically. The first thread of stages 3 and 5 adds the rays of its
+  // queue. Stage 6's threads add the rays they trace atomically.
+  BatchTally tally;
 };
 
 // Where the paths and the queues lie in the GPU's memory, each array of

@@ -51,7 +51,9 @@ policy.
   cases that the CPU and the GPU devices share. They time `Device::Render`
   of the plane and the cloud, committed once, over windows, passes and vars.
   They report samples per second, the devices' occupancy and their time
-  waiting for work. Their warm-up of 1 s covers the OptiX JIT.
+  waiting for work. They also report rays per second, in all and by kind:
+  camera, bounce and shadow rays
+  (`include/umbra/contract/pass/ray_counts.h`). Their warm-up of 1 s covers the OptiX JIT.
   `umbra_device_gpu_benchmarks` skips them without a usable GPU.
 - `BM_Render/combined` (`benchmarks/device/gpu/module_benchmark.cc`) renders
   the same cases on the first GPU and the CPU device of NUMA node 0 at once.

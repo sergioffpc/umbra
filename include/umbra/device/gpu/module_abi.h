@@ -46,6 +46,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi_version.h"
@@ -232,6 +233,15 @@ struct ModuleLiveFigures {
   ModuleShare others;
 };
 
+// What a GPU counted as it rendered a batch.
+struct RenderedBatch {
+  // The samples the batch dropped as not finite
+  // (include/umbra/render/backend/integrator/pixel_sums.h).
+  base::quantity::SampleTotal dropped;
+  // The rays the batch traced, by kind.
+  contract::pass::RayCounts rays;
+};
+
 // A device the module created on a GPU, which only the module reads.
 class ModuleDevice;
 
@@ -287,12 +297,12 @@ struct ModuleApi {
   // window, into the device film of the prepared product. The device film
   // holds a running mean over the `rendered` passes. Each pixel folds its
   // mean of the batch into that running mean. The call waits for the
-  // launch. It writes into *dropped the samples the launch dropped as not
-  // finite (include/umbra/render/backend/integrator/pixel_sums.h).
+  // launch. It writes into *counted the samples the launch dropped as not
+  // finite, and the rays it traced.
   ModuleStatus (*render_passes)(ModuleDevice* gpu,
                                 contract::film::PassBatch batch,
                                 base::quantity::PassCount rendered,
-                                std::uint64_t* dropped);
+                                RenderedBatch* counted);
 
   // Copies the device film of the prepared product into `film`, in host
   // memory, plane after plane. `film` holds at least as many floats as the

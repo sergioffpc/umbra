@@ -26,6 +26,9 @@
 //    film, weighed by the samples the pixel kept. The thread counts the samples
 //    dropped.
 //
+// The thread also counts the rays it traces, by kind: each stage adds the
+// rays of its queue to the thread's counts.
+//
 // A path that ends keeps its slot, and its light, until the wave gathers it.
 // The next wave starts every slot anew. A pixel adds its samples in the order
 // of their passes, whatever the tiles and the waves. So the image is the same
@@ -49,6 +52,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/camera/camera_rays.h"
@@ -211,7 +215,8 @@ render::backend::integrator::ArrivingPath ArrivingOf(const PathBuffer& paths,
 // bounces. Queues what each ray meets, in the place of the paths that go
 // on. A ray that meets nothing leaves the scene, and adds the light of the
 // infinite emitters it sees to its path. A camera ray, of no bounce, that
-// meets a surface also keeps the surface as its path's first.
+// meets a surface also keeps the surface as its path's first. Counts the
+// rays, as camera rays at no bounce and as bounce rays after.
 void IntersectPaths(const RenderState& state, PathBuffer& paths,
                     std::uint32_t bounces) [[clang::nonblocking]] {
   const std::uint32_t going = paths.hits.size;
@@ -236,6 +241,8 @@ void IntersectPaths(const RenderState& state, PathBuffer& paths,
                           TablesOf(state));
     }
   }
+  (bounces == 0 ? paths.traced.camera : paths.traced.bounce) +=
+      contract::pass::RayCount(going);
 }
 
 // Whether a path goes on from the vertex a stage shades.
@@ -341,8 +348,9 @@ void ShadeHits(const RenderState& state, PathBuffer& paths,
   paths.hits.size = going;
 }
 
-// Stage 4: traces each shadow ray of the wave. When nothing blocks the
-// shadow ray, adds the light that waits for it to its path.
+// Stage 4: traces each shadow ray of the wave, and counts them. When
+// nothing blocks the shadow ray, adds the light that waits for it to its
+// path.
 void TraceShadowRays(const RenderState& state, PathBuffer& paths)
     [[clang::nonblocking]] {
   for (std::uint32_t entry = 0; entry < paths.pending.size; ++entry) {
@@ -354,6 +362,7 @@ void TraceShadowRays(const RenderState& state, PathBuffer& paths)
       light = light + pending.light;
     }
   }
+  paths.traced.shadow += contract::pass::RayCount(paths.pending.size);
 }
 
 // Stage 5: adds the sample of each path of `wave` to its pixel's sums: its
