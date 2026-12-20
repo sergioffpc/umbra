@@ -38,7 +38,8 @@
 //
 // Each device takes batches that last about as long as every other
 // device's. Their passes follow the time the device measures per pass, and
-// they shrink near the end. So no device keeps the others waiting
+// they shrink near the end. A slower device leaves the last passes to the
+// faster ones. So no device keeps the others waiting
 // (include/umbra/contract/pass/batch_size.h).
 //
 // Every device renders a product with the loop PassCounter::ForEachBatch.
@@ -264,8 +265,7 @@ class PassCounter {
     return ForEachBatch(size, log, render, [] { return Result(); });
   }
 
-  // ForEachBatch with a copy of `size`, for this product alone, such as a
-  // fixed size.
+  // ForEachBatch with a copy of `size`, such as a fixed size.
   template <typename Render>
   [[nodiscard]] std::invoke_result_t<const Render&, film::PassBatch>
   ForEachBatch(const BatchSize& size, BatchLog& log, const Render& render) {

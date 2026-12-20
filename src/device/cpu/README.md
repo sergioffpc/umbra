@@ -52,8 +52,9 @@ Sources (`src/device/cpu/`):
 - `render.h`: the device's render state and its render.
   - The render state is everything its batches read, made on its arena: its
     copies and BVHs, its film, the sampler's cache and the spectral tables.
-    It holds the buffers of its threads' paths, and the inputs of the batch
-    it renders.
+    It holds the buffers of its threads' paths, the inputs of the batch it
+    renders, and the device's `BatchSize`, which keeps its time per sample
+    for the whole run.
   - The render takes sample passes in batches of about `kBatchTarget`. It
     cuts each batch into square tiles of the data window, `kTileSize` pixels
     a side. The code within a tile is `[[clang::nonblocking]]`.
