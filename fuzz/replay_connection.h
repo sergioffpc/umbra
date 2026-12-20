@@ -95,7 +95,7 @@ class ReplayConnection final : public network::transport::Connection {
   std::expected<Chunk, base::core::Error> ReadSome(
       std::span<std::byte> into, std::chrono::nanoseconds /*wait*/) override {
     if (shut_ || rest_.empty()) {
-      return Chunk{.stream = Stream::kEnded, .bytes = 0};
+      return Chunk{.stream = Stream::kEnded, .bytes = base::quantity::Bytes(0)};
     }
     const std::size_t piece = (pieces_ % kLargestPiece) + 1;
     ++pieces_;
@@ -103,7 +103,8 @@ class ReplayConnection final : public network::transport::Connection {
     std::ranges::copy(rest_.first(count), into.begin());
     rest_ = rest_.subspan(count);
     consumed_ += count;
-    return Chunk{.stream = Stream::kBytes, .bytes = count};
+    return Chunk{.stream = Stream::kBytes,
+                 .bytes = base::quantity::Bytes(count)};
   }
 
   // See Connection.
