@@ -28,6 +28,7 @@
 //   kFilmSend, once the product film
 //   is free to fold it                   ──────►
 //                                        ◄──────  kFilmHeader, kFilmChunk...
+//                                        ◄──────  kPassesLost, of a failed GPU
 //                                        ◄──────  kHeartbeat, every second:
 //                                                 the passes finished, and
 //                                                 each device's live figures
@@ -87,7 +88,6 @@
 
 #pragma once
 
-#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -172,31 +172,14 @@ struct NodeDevice {
 // `figures` as the board holds them for `device`
 // (include/umbra/base/machine/live_devices.h): by the device's name, with its
 // memory named for its kind.
-[[nodiscard]] inline base::machine::NamedFigures NamedFiguresOf(
-    const NodeDevice& device, const base::machine::LiveFigures& figures) {
-  return {
-      .device = device.name,
-      .memory = device.kind == contract::metric::DeviceKind::kGpu
-                    ? base::machine::DeviceMemory::kVram
-                    : base::machine::DeviceMemory::kRam,
-      .figures = figures,
-  };
-}
+[[nodiscard]] base::machine::NamedFigures NamedFiguresOf(
+    const NodeDevice& device, const base::machine::LiveFigures& figures);
 
 // `figures` of `devices`, in order, as the board holds them. Extra figures
 // or devices are left out.
-[[nodiscard]] inline std::vector<base::machine::NamedFigures> NamedFiguresOf(
+[[nodiscard]] std::vector<base::machine::NamedFigures> NamedFiguresOf(
     std::span<const NodeDevice> devices,
-    std::span<const base::machine::LiveFigures> figures) {
-  std::vector<base::machine::NamedFigures> named;
-  const std::size_t count = std::min(figures.size(), devices.size());
-  named.reserve(count);
-  for (std::size_t index = 0; index < count; ++index) {
-    named.push_back(NamedFiguresOf(devices.subspan(index).front(),
-                                   figures.subspan(index).front()));
-  }
-  return named;
-}
+    std::span<const base::machine::LiveFigures> figures);
 
 // kReady: the render node, once it has opened the stage. Its hello named
 // its host (include/umbra/network/transport/transport.h).
@@ -361,6 +344,16 @@ struct FilmChunk {
   std::span<const std::byte> bytes;
 };
 
+// kPassesLost: what a failed GPU lost, for the coordinator to hand out again.
+struct PassesLost {
+  // The product frame.
+  ProductFrame product;
+  // The passes lost.
+  contract::film::PassRanges ranges;
+  // The passes of `ranges` finished, which the heartbeats counted.
+  base::quantity::PassCount finished;
+};
+
 // kBye: the render node leaves the run.
 struct NodeBye {
   // Why the render node leaves, for the coordinator node's warning.
@@ -392,6 +385,8 @@ struct NodeBye {
     transport::Connection& connection, const FilmReady& ready);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const FilmGrant& grant);
+[[nodiscard]] std::expected<void, base::core::Error> Send(
+    transport::Connection& connection, const PassesLost& lost);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const NodeBye& bye);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
@@ -470,6 +465,8 @@ class FilmSender {
 [[nodiscard]] std::expected<FilmReady, base::core::Error> ReadFilmReady(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<FilmGrant, base::core::Error> ReadFilmGrant(
+    std::span<const std::byte> payload);
+[[nodiscard]] std::expected<PassesLost, base::core::Error> ReadPassesLost(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<NodeBye, base::core::Error> ReadBye(
     std::span<const std::byte> payload);

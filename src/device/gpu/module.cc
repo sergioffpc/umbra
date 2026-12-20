@@ -31,6 +31,9 @@
 //    c. It renders each batch in one launch over the whole data window.
 //    d. It has the module copy the device film into the host's copy after a
 //       batch when a copy request asks, and once after the last batch.
+//    e. When a launch or a copy fails, it tells the counter the passes lost
+//       with its film. The GPU then sits out the rest of the run
+//       (include/umbra/device/pipeline/frame_render.h).
 
 #include "umbra/device/gpu/module.h"
 
@@ -222,6 +225,10 @@ class ModuleBackedDevice final : public pipeline::Device {
     return last_commit_;
   }
 
+  // A GPU that fails as it renders sits out the rest of the run. CUDA or
+  // OptiX may fail on one GPU while the other devices render on.
+  [[nodiscard]] bool CanSitOut() const override { return true; }
+
   // Takes batches of about kBatchTarget. It renders each in one launch, and
   // waits for the launch before it takes the next batch. It has the module
   // copy the film into `film` as a FilmHandOff decides:
@@ -230,7 +237,8 @@ class ModuleBackedDevice final : public pipeline::Device {
   // - once after the last batch, when no copy holds it yet.
   // The loop runs here, on the host thread that drives the GPU. Each batch
   // is thus recorded into `batches` on this side of the module, and no
-  // record crosses the boundary.
+  // record crosses the boundary. A render that fails tells `passes` the
+  // passes lost with the GPU's film.
   [[nodiscard]] std::expected<void, Error> Render(
       const contract::product::FrameParameters& frame,
       contract::pass::PassCounter& passes, contract::film::HostFilm& film,
@@ -251,6 +259,7 @@ class ModuleBackedDevice final : public pipeline::Device {
         contract::pass::BatchSize(), batches,
         [&](const contract::film::PassBatch& batch)
             -> std::expected<void, Error> {
+          hand_off.Rendering(batch);
           std::uint64_t dropped = 0;
           if (auto launched = ResultOf(api_->render_passes(
                   held_, batch, hand_off.passes(), &dropped));
@@ -261,10 +270,13 @@ class ModuleBackedDevice final : public pipeline::Device {
           return hand_off.AfterBatch(batch, copy);
         },
         [&] { return hand_off.BeforeWait(copy); });
-    if (!result.has_value()) {
-      return result;
+    if (result.has_value()) {
+      result = hand_off.AtTheEnd(copy);
     }
-    return hand_off.AtTheEnd(copy);
+    if (!result.has_value()) {
+      passes.Lose(hand_off.Lost());
+    }
+    return result;
   }
 
  protected:

@@ -8,13 +8,15 @@
 // progress is the work of the product's phase, which the phase's
 // "Rendering <file>" line shows.
 //
-// The tests check three properties:
+// The tests check five properties:
 //
 // 1. The progress advances with each heartbeat between two partial films.
 // 2. A pass counts once, whether its heartbeat or its partial film comes
 //    first.
 // 3. A lost render node's finished, unsent passes leave the count.
-// 4. The passes of a checkpoint count as folded, and are no render node's.
+// 4. The finished passes a render node's failed device lost leave the
+//    count. The render node's other passes stay.
+// 5. The passes of a checkpoint count as folded, and are no render node's.
 //
 // A render node's id and a count of passes do not stand for each other. The
 // file's static assertions show that a call with the two swapped, or with a
@@ -105,6 +107,27 @@ TEST(ProductProgressTest, CountsAPassOnceWhicheverComesFirst) {
   EXPECT_EQ(phase.Work(), 8U);
   progress.Folded(kNode2, Passes(3));
   EXPECT_EQ(phase.Work(), 8U);
+  static_cast<void>(phase.Finish());
+}
+
+// The finished passes that a failed device of render node 1 lost leave
+// the count. The render node renders on, and its heartbeats count on from
+// where they were. Its passes rendered again count again.
+TEST(ProductProgressTest, TakesTheFinishedPassesADeviceLostOff) {
+  base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
+  ProductProgress progress(&phase);
+  progress.Heard(kNode1, Passes(6));
+  progress.Folded(kNode1, Passes(2));
+  EXPECT_EQ(phase.Work(), 6U);
+  // A device lost 3 finished passes with its film.
+  progress.Dropped(kNode1, Passes(3));
+  EXPECT_EQ(phase.Work(), 3U);
+  // Another device renders them again. The heartbeat still counts the 3
+  // lost, so the progress moves by the 3 rendered again only.
+  progress.Heard(kNode1, Passes(9));
+  EXPECT_EQ(phase.Work(), 6U);
+  progress.Folded(kNode1, Passes(4));
+  EXPECT_EQ(phase.Work(), 6U);
   static_cast<void>(phase.Finish());
 }
 

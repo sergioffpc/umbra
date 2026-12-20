@@ -130,6 +130,34 @@ ProductFrame GetProduct(WireReader& wire) {
   return product;
 }
 
+// Writes `ranges`: their count, then each range's first pass and end.
+void PutRanges(WireWriter& out, const contract::film::PassRanges& ranges) {
+  out.Put<std::uint64_t>(ranges.ranges().size());
+  for (const contract::film::PassBatch& range : ranges.ranges()) {
+    out.Put(range.first);
+    out.Put(range.end);
+  }
+}
+
+// Reads ranges as PutRanges wrote them. An empty range fails the message.
+contract::film::PassRanges GetRanges(WireReader& wire) {
+  contract::film::PassRanges ranges;
+  const std::uint64_t count = wire.GetCount(kRangeBytes);
+  ranges.Reserve(static_cast<std::size_t>(count));
+  for (std::uint64_t index = 0; index < count && !wire.HasFailed(); ++index) {
+    const contract::film::PassBatch range{
+        .first = wire.Get<base::quantity::PassIndex>(),
+        .end = wire.Get<base::quantity::PassIndex>(),
+    };
+    if (range.end <= range.first) {
+      wire.Fail();
+      break;
+    }
+    ranges.Add(range);
+  }
+  return ranges;
+}
+
 // A 4 × 4 matrix: its sixteen doubles, row after row.
 void PutMatrix(WireWriter& out, const std::array<double, 16>& rows) {
   for (const double value : rows) {
@@ -227,6 +255,30 @@ base::machine::LiveFigures GetLiveFigures(WireReader& wire) {
 }
 
 }  // namespace
+
+base::machine::NamedFigures NamedFiguresOf(
+    const NodeDevice& device, const base::machine::LiveFigures& figures) {
+  return {
+      .device = device.name,
+      .memory = device.kind == contract::metric::DeviceKind::kGpu
+                    ? base::machine::DeviceMemory::kVram
+                    : base::machine::DeviceMemory::kRam,
+      .figures = figures,
+  };
+}
+
+std::vector<base::machine::NamedFigures> NamedFiguresOf(
+    std::span<const NodeDevice> devices,
+    std::span<const base::machine::LiveFigures> figures) {
+  std::vector<base::machine::NamedFigures> named;
+  const std::size_t count = std::min(figures.size(), devices.size());
+  named.reserve(count);
+  for (std::size_t index = 0; index < count; ++index) {
+    named.push_back(NamedFiguresOf(devices.subspan(index).front(),
+                                   figures.subspan(index).front()));
+  }
+  return named;
+}
 
 std::expected<void, Error> Send(transport::Connection& connection,
                                 const RunMessage& run) {
@@ -331,6 +383,15 @@ std::expected<void, Error> Send(transport::Connection& connection,
 }
 
 std::expected<void, Error> Send(transport::Connection& connection,
+                                const PassesLost& lost) {
+  WireWriter out;
+  PutProduct(out, lost.product);
+  PutRanges(out, lost.ranges);
+  out.PutPasses(lost.finished);
+  return SendWritten(connection, MessageKind::kPassesLost, out);
+}
+
+std::expected<void, Error> Send(transport::Connection& connection,
                                 const NodeBye& bye) {
   WireWriter out;
   out.PutString(bye.reason);
@@ -396,11 +457,7 @@ std::expected<void, Error> FilmSender::SendHeader(
   }
   WireWriter head;
   PutProduct(head, product_);
-  head.Put<std::uint64_t>(ranges_.ranges().size());
-  for (const contract::film::PassBatch& range : ranges_.ranges()) {
-    head.Put(range.first);
-    head.Put(range.end);
-  }
+  PutRanges(head, ranges_);
   head.Put(bytes / sizeof(float));
   return SendWritten(connection, MessageKind::kFilmHeader, head);
 }
@@ -557,6 +614,19 @@ std::expected<FilmGrant, Error> ReadFilmGrant(
   return Whole(wire, grant, MessageKind::kFilmSend);
 }
 
+std::expected<PassesLost, Error> ReadPassesLost(
+    std::span<const std::byte> payload) {
+  WireReader wire(payload);
+  PassesLost lost;
+  lost.product = GetProduct(wire);
+  lost.ranges = GetRanges(wire);
+  lost.finished = wire.GetPasses();
+  if (lost.finished > lost.ranges.passes()) {
+    wire.Fail();
+  }
+  return Whole(wire, std::move(lost), MessageKind::kPassesLost);
+}
+
 std::expected<NodeBye, Error> ReadBye(std::span<const std::byte> payload) {
   WireReader wire(payload);
   NodeBye bye;
@@ -602,19 +672,7 @@ std::expected<FilmHead, Error> ReadFilmHead(
   WireReader wire(payload);
   FilmHead head;
   head.product = GetProduct(wire);
-  const std::uint64_t ranges = wire.GetCount(kRangeBytes);
-  head.ranges.Reserve(static_cast<std::size_t>(ranges));
-  for (std::uint64_t index = 0; index < ranges && !wire.HasFailed(); ++index) {
-    const contract::film::PassBatch range{
-        .first = wire.Get<base::quantity::PassIndex>(),
-        .end = wire.Get<base::quantity::PassIndex>(),
-    };
-    if (range.end <= range.first) {
-      wire.Fail();
-      break;
-    }
-    head.ranges.Add(range);
-  }
+  head.ranges = GetRanges(wire);
   head.floats = wire.Get<std::uint64_t>();
   return Whole(wire, std::move(head), MessageKind::kFilmHeader);
 }

@@ -17,7 +17,8 @@
 // (include/umbra/contract/film/product_film.h). It grants none until the
 // write of the frame before has freed the product film (frame_write.h). A
 // granted film folds chunk by chunk as it arrives. A render node that is
-// lost, or that leaves, returns the passes it held.
+// lost, or that leaves, returns the passes it held. One whose GPU fails
+// returns the passes the GPU lost.
 
 #pragma once
 
@@ -108,6 +109,14 @@ class FramePasses {
   // - forgets the films and the block request of `member` that waited.
   // Gives the number of passes returned.
   [[nodiscard]] base::quantity::PassTotal ReturnHeld(const Member& member);
+
+  // Handles a loss of `member`: a device of it failed, and lost passes of
+  // a product frame (kPassesLost). The passes of them `member` holds return,
+  // and serve the requests that wait. Those it had finished come off the
+  // progress. A loss of another frame returns nothing. Gives the number of
+  // passes returned. Fails when the message does not decode.
+  [[nodiscard]] std::expected<base::quantity::PassTotal, Fault> ReturnLost(
+      const Member& member, std::span<const std::byte> payload);
 
   // Answers `member`'s block request: see Serve. A request of another frame
   // gets no answer here, and waits for its own frame. Fails when the

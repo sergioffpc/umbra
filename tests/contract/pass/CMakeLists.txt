@@ -6,6 +6,7 @@ umbra_add_test(
   SOURCES
   batch_size_test.cc
   blocks_test.cc
+  pass_counter_test.cc
   pass_ledger_test.cc
   DEPENDS
   base::core

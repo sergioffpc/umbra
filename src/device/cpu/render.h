@@ -177,7 +177,8 @@ struct BatchSource {
 //   `frame` decides.
 //
 // Returns when the counter has no pass left. Fails as
-// PassCounter::ForEachBatch does.
+// PassCounter::ForEachBatch does, once it has told the counter the passes it
+// lost (PassCounter::Lose).
 [[nodiscard]] std::expected<void, base::core::Error> RenderBatches(
     RenderState& state, const contract::product::FrameParameters& frame,
     const BatchSource& passes, contract::film::HostFilm& host);

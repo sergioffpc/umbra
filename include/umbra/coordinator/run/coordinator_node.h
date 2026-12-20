@@ -180,8 +180,8 @@
 // render node a heartbeat each second, whatever the rest of the coordinator
 // node is doing. The coordinator node does not watch a render node's films. A
 // render node that is heard is alive. A device that fails makes its render node
-// leave. A render node that is slow to render is waited for, even when its
-// first pass takes longer than any bound.
+// leave, unless it is a GPU that sits out: the passes the GPU lost return
+// (kPassesLost). A slow render node is waited for, however long its first pass.
 //
 // When the coordinator node loses a render node, it closes the connection.
 // Every pass the render node held returns, to be handed out again first. A film

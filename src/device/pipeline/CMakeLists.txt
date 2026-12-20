@@ -7,6 +7,7 @@ umbra_add_module(
   device.cc
   device_threads.cc
   frame_render.cc
+  frame_schedule.cc
   DEPENDS
   base::core
   base::diagnostic

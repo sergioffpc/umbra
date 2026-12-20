@@ -19,7 +19,10 @@
 // 5. A frame is added only once the frame before is finished.
 // 6. A device that fails halts the render. The pipeline starts no product
 //    that no device has started.
-// 7. The process's wait sampler runs its thread while the pipeline lives.
+// 7. A GPU that fails as it renders sits out the rest of the run instead,
+//    while another device is left. Its passes go back to its feed, and the
+//    other devices render them.
+// 8. The process's wait sampler runs its thread while the pipeline lives.
 //
 // The devices here render no image. Pass s of a product writes s into the
 // film's one value. So a film holds the mean of the pass numbers it
@@ -142,6 +145,9 @@ contract::film::FilmLayout OnePixel() {
 // A device that renders each pass s as the value s, into a film of one
 // value. It renders in batches of its own size. It calls a hook after each
 // batch. It fails the product whose frame parameters are `fails`, if any.
+// It may also fail as it renders, as a GPU does, after a number of batches
+// of a product. It then tells its counter every pass it took, since it
+// writes its film only after its last batch.
 class PassDevice final : public Device {
  public:
   PassDevice(std::string name, std::uint32_t batch)
@@ -149,6 +155,10 @@ class PassDevice final : public Device {
 
   [[nodiscard]] std::string_view name() const UMBRA_LIFETIMEBOUND override {
     return name_;
+  }
+
+  [[nodiscard]] bool CanSitOut() const override {
+    return sits_out_ == SitsOut::kYes;
   }
 
   [[nodiscard]] std::expected<void, Error> Commit(
@@ -167,10 +177,19 @@ class PassDevice final : public Device {
       return std::unexpected(Error(ErrorCode::kInternal, "out of memory"));
     }
     contract::film::PassRanges held;
+    contract::film::PassBatch failing{};
     double sum = 0.0;
     auto rendered = passes.ForEachBatch(
         contract::pass::BatchSize::Fixed(PassCount(batch_)), batches,
         [&](contract::film::PassBatch batch) -> std::expected<void, Error> {
+          if (fails_after_.has_value() &&
+              held.passes() >= PassCount(*fails_after_ * batch_)) {
+            failing = batch;
+            return std::unexpected(
+                failure_ == ErrorCode::kResourceExhausted
+                    ? Error(failure_, "out of memory")
+                    : Error(failure_, "an illegal memory access"));
+          }
           held.Add(batch);
           for (std::uint32_t pass = batch.first.Value();
                pass < batch.end.Value(); ++pass) {
@@ -181,6 +200,13 @@ class PassDevice final : public Device {
           }
           return {};
         });
+    if (!rendered.has_value()) {
+      contract::film::LostPasses lost{.ranges = held,
+                                      .finished = held.passes()};
+      lost.ranges.Add(failing);
+      passes.Lose(lost);
+      return rendered;
+    }
     if (held.passes() == PassCount(0)) {
       return rendered;
     }
@@ -202,10 +228,23 @@ class PassDevice final : public Device {
   void Fail(const contract::product::FrameParameters& frame) {
     fails_ = &frame;
   }
+  // Fails as it renders, as a GPU does: each render fails after `batches`
+  // batches of the product, with `failure`. With `sits_out`, the device
+  // can sit out the rest of the run then.
+  enum class SitsOut : std::uint8_t { kNo, kYes };
+  void FailAfter(std::uint32_t batches, SitsOut sits_out,
+                 ErrorCode failure = ErrorCode::kUnavailable) {
+    fails_after_ = batches;
+    sits_out_ = sits_out;
+    failure_ = failure;
+  }
 
  private:
   std::string name_;
   std::uint32_t batch_;
+  std::optional<std::uint32_t> fails_after_;
+  SitsOut sits_out_ = SitsOut::kNo;
+  ErrorCode failure_ = ErrorCode::kUnavailable;
   BatchHook before_;
   BatchHook after_;
   const contract::product::FrameParameters* UMBRA_NULLABLE fails_ = nullptr;
@@ -297,6 +336,10 @@ class RecordedEvents final : public ProductEvents {
     }
     return {};
   }
+  void SitsOut(Device& device) override {
+    const std::scoped_lock lock(mutex_);
+    sat_out_.emplace_back(device.name());
+  }
   void Started(base::quantity::ProductIndex product) override {
     const std::scoped_lock lock(mutex_);
     started_.push_back(product.Position());
@@ -318,6 +361,12 @@ class RecordedEvents final : public ProductEvents {
   [[nodiscard]] std::vector<std::string> committed() {
     const std::scoped_lock lock(mutex_);
     return committed_;
+  }
+  // The names of the devices that sat the frame out without a commit, as
+  // devices that failed as they rendered an earlier frame.
+  [[nodiscard]] std::vector<std::string> sat_out() {
+    const std::scoped_lock lock(mutex_);
+    return sat_out_;
   }
   // Waits until the device named `name` commits the frame, at most
   // kPatience. Returns whether it committed in time.
@@ -352,6 +401,7 @@ class RecordedEvents final : public ProductEvents {
   // Wakes the threads that wait for a device's commit.
   std::condition_variable committed_one_;
   std::vector<std::string> committed_;
+  std::vector<std::string> sat_out_;
   std::string fails_;
   std::string sits_out_;
   std::string holds_;
@@ -495,6 +545,10 @@ class ScriptedFeeds {
     [[nodiscard]] PassCount AtHand() const override {
       return feeds_->AtHand(index_);
     }
+    [[nodiscard]] bool CanTakeBack() const override { return true; }
+    void Lost(const contract::film::LostPasses& lost) override {
+      feeds_->TakeBack(index_, lost);
+    }
 
    private:
     ScriptedFeeds* feeds_;
@@ -519,6 +573,17 @@ class ScriptedFeeds {
     changed_.notify_all();
   }
 
+  // The passes the feeds took back, and the passes of them the devices had
+  // finished, in the order they came.
+  [[nodiscard]] std::vector<contract::film::LostPasses> lost() {
+    const std::scoped_lock lock(mutex_);
+    return lost_;
+  }
+
+  // Waits until a device has lost passes, at most kPatience. Returns
+  // whether one has in time.
+  [[nodiscard]] bool HasLostInTime() { return took_back_.IsRaisedInTime(); }
+
   // Ends every feed. No more passes come.
   void End() {
     {
@@ -529,6 +594,20 @@ class ScriptedFeeds {
   }
 
  private:
+  // Hands the passes of `lost` out again from the `index`th product's feed,
+  // as the coordinator node of a render node does.
+  void TakeBack(std::size_t index, const contract::film::LostPasses& lost) {
+    {
+      const std::scoped_lock lock(mutex_);
+      lost_.push_back(lost);
+      for (const contract::film::PassBatch& range : lost.ranges.ranges()) {
+        held_.at(index).push_back(range);
+      }
+    }
+    changed_.notify_all();
+    took_back_.Raise();
+  }
+
   contract::film::PassBatch Take(std::size_t index, PassCount size) {
     std::unique_lock lock(mutex_);
     while (true) {
@@ -569,7 +648,32 @@ class ScriptedFeeds {
   std::condition_variable changed_;
   std::vector<std::deque<contract::film::PassBatch>> held_;
   bool ended_ = false;
+  std::vector<contract::film::LostPasses> lost_;
+  Signal took_back_;
   std::vector<std::unique_ptr<Feed>> feeds_;
+};
+
+// The products of one frame, each fed by a feed of `feeds`, as on a render
+// node. A deque holds them, since a product never moves.
+struct FedProducts {
+  // Products of these numbers of passes, of `feeds`, on `devices` devices.
+  FedProducts(ScriptedFeeds& feeds, std::initializer_list<std::uint32_t> passes,
+              std::size_t devices) {
+    std::size_t index = 0;
+    for (const std::uint32_t count : passes) {
+      Product& product = products.emplace_back(count, devices);
+      counters.emplace_back(SampleCount(count), feeds.feed(index));
+      ++index;
+      renders.push_back({.frame = &product.frame,
+                         .passes = &counters.back(),
+                         .films = product.films,
+                         .runs = product.runs});
+    }
+  }
+
+  std::deque<Product> products;
+  std::deque<contract::pass::PassCounter> counters;
+  std::vector<ProductRender> renders;
 };
 
 // A device goes back to a product it left, for passes given later. On a
@@ -715,6 +819,185 @@ struct Frames {
     pipeline.Add(renders.at(index), events.at(index));
   }
 };
+
+// The passes of `film`, a device's film of a product.
+PassCount PassesOf(const contract::film::HostFilm& film) {
+  PassCount passes;
+  film.Read([&passes](const contract::film::FilmView& view) {
+    passes = view.passes;
+  });
+  return passes;
+}
+
+// A GPU that fails as it renders sits out the rest of the run, and its
+// passes go back to its feed. The other device renders them, and every
+// pass merges exactly once:
+// 1. In frame 0, gpu0 renders passes 0 to 4. It fails on 4 to 8, and loses
+//    both batches with its film. Its feed had heard of the first.
+// 2. cpu0 waits for the loss before it renders. It then renders the 24
+//    passes left and the 8 lost.
+// 3. In frame 1, gpu0 commits nothing and renders nothing. cpu0 renders
+//    every pass.
+TEST(FramePipelineTest, AGpuThatFailsAsItRendersSitsOutAndItsPassesGoBack) {
+  PassDevice cpu0("cpu0", 2);
+  PassDevice gpu0("gpu0", 4);
+  gpu0.FailAfter(1, PassDevice::SitsOut::kYes);
+  const std::array<Device*, 2> devices{&cpu0, &gpu0};
+  std::array<ScriptedFeeds, 2> feeds{ScriptedFeeds(1), ScriptedFeeds(1)};
+  FedProducts first(feeds.at(0), {32}, devices.size());
+  FedProducts second(feeds.at(1), {16}, devices.size());
+  RecordedEvents first_events(1);
+  RecordedEvents second_events(1);
+  cpu0.BeforeEachRender([&](const contract::product::FrameParameters& frame,
+                            contract::film::PassBatch /*batch*/) {
+    if (&frame == &first.products.at(0).frame) {
+      static_cast<void>(feeds.at(0).HasLostInTime());
+    }
+  });
+  FramePipeline pipeline(devices);
+
+  feeds.at(0).Give(0, Passes(0, 32));
+  pipeline.Add(first.renders, first_events);
+  ASSERT_TRUE(feeds.at(0).HasLostInTime());
+  feeds.at(0).End();
+  const auto first_finished = pipeline.Finish();
+  feeds.at(1).Give(0, Passes(0, 16));
+  feeds.at(1).End();
+  pipeline.Add(second.renders, second_events);
+  const auto second_finished = pipeline.Finish();
+
+  ASSERT_TRUE(first_finished.has_value()) << first_finished.error().message();
+  ASSERT_TRUE(second_finished.has_value()) << second_finished.error().message();
+  const std::vector<contract::film::LostPasses> lost = feeds.at(0).lost();
+  ASSERT_EQ(lost.size(), 1U);
+  EXPECT_EQ(lost.front().ranges, (contract::film::PassRanges{Passes(0, 8)}));
+  EXPECT_EQ(lost.front().finished, PassCount(4));
+  EXPECT_EQ(first_events.end(0), ProductEnd::kRendered);
+  EXPECT_EQ(PassesOf(first.products.at(0).films.at(1)), PassCount(0));
+  ExpectEveryPassOnce(first.products.at(0), 32);
+  EXPECT_EQ(second_events.committed(), (std::vector<std::string>{"cpu0"}));
+  EXPECT_EQ(second_events.sat_out(), (std::vector<std::string>{"gpu0"}));
+  EXPECT_EQ(PassesOf(second.products.at(0).films.at(1)), PassCount(0));
+  ExpectEveryPassOnce(second.products.at(0), 16);
+}
+
+// A CPU device that fails as it renders halts the render, as a bug of
+// umbra's does. Its passes still go back to its feed. gpu0 waits for that
+// loss, so cpu0 holds a batch when it fails.
+TEST(FramePipelineTest, ACpuThatFailsAsItRendersHaltsTheRender) {
+  PassDevice cpu0("cpu0", 2);
+  PassDevice gpu0("gpu0", 4);
+  cpu0.FailAfter(1, PassDevice::SitsOut::kNo);
+  const std::array<Device*, 2> devices{&cpu0, &gpu0};
+  ScriptedFeeds feeds(1);
+  FedProducts frame(feeds, {32}, devices.size());
+  RecordedEvents events(1);
+  gpu0.BeforeEachRender([&](const contract::product::FrameParameters& /*frame*/,
+                            contract::film::PassBatch /*batch*/) {
+    static_cast<void>(feeds.HasLostInTime());
+  });
+  FramePipeline pipeline(devices);
+
+  feeds.Give(0, Passes(0, 32));
+  pipeline.Add(frame.renders, events);
+  ASSERT_TRUE(feeds.HasLostInTime());
+  feeds.End();
+  const auto finished = pipeline.Finish();
+
+  ASSERT_FALSE(finished.has_value());
+  EXPECT_EQ(finished.error().code(), ErrorCode::kUnavailable);
+  EXPECT_EQ(finished.error().message(),
+            "device cpu0: an illegal memory access");
+  EXPECT_EQ(events.end(0), ProductEnd::kFailed);
+  EXPECT_EQ(feeds.lost().front().ranges,
+            (contract::film::PassRanges{Passes(0, 4)}));
+}
+
+// A GPU that runs out of memory as it renders halts the render, as any
+// device does. Only another error of CUDA or OptiX makes it sit out. Its
+// passes still go back to its feed.
+TEST(FramePipelineTest, AGpuOutOfMemoryAsItRendersHaltsTheRender) {
+  PassDevice cpu0("cpu0", 2);
+  PassDevice gpu0("gpu0", 4);
+  gpu0.FailAfter(1, PassDevice::SitsOut::kYes, ErrorCode::kResourceExhausted);
+  const std::array<Device*, 2> devices{&cpu0, &gpu0};
+  ScriptedFeeds feeds(1);
+  FedProducts frame(feeds, {32}, devices.size());
+  RecordedEvents events(1);
+  cpu0.BeforeEachRender([&](const contract::product::FrameParameters& /*frame*/,
+                            contract::film::PassBatch /*batch*/) {
+    static_cast<void>(feeds.HasLostInTime());
+  });
+  FramePipeline pipeline(devices);
+
+  feeds.Give(0, Passes(0, 32));
+  pipeline.Add(frame.renders, events);
+  ASSERT_TRUE(feeds.HasLostInTime());
+  feeds.End();
+  const auto finished = pipeline.Finish();
+
+  ASSERT_FALSE(finished.has_value());
+  EXPECT_EQ(finished.error().code(), ErrorCode::kResourceExhausted);
+  EXPECT_EQ(finished.error().message(), "device gpu0: out of memory");
+  EXPECT_EQ(events.end(0), ProductEnd::kFailed);
+  EXPECT_EQ(feeds.lost().front().ranges,
+            (contract::film::PassRanges{Passes(0, 8)}));
+}
+
+// A GPU that fails as it renders, with no other device left in the run,
+// halts the render. So its render node leaves the run. cpu0 sits out from
+// frame 0 on, the frames too large for it. gpu0 renders frame 0's 4 passes
+// in one batch, then fails on its second batch of frame 1.
+TEST(FramePipelineTest, AGpuThatFailsWithNoOtherDeviceLeftHaltsTheRender) {
+  PassDevice cpu0("cpu0", 2);
+  PassDevice gpu0("gpu0", 4);
+  gpu0.FailAfter(1, PassDevice::SitsOut::kYes);
+  const std::array<Device*, 2> devices{&cpu0, &gpu0};
+  std::array<ScriptedFeeds, 2> feeds{ScriptedFeeds(1), ScriptedFeeds(1)};
+  FedProducts first(feeds.at(0), {4}, devices.size());
+  FedProducts second(feeds.at(1), {32}, devices.size());
+  RecordedEvents first_events(1);
+  RecordedEvents second_events(1);
+  first_events.SitOut("cpu0");
+  second_events.SitOut("cpu0");
+  FramePipeline pipeline(devices);
+
+  feeds.at(0).Give(0, Passes(0, 4));
+  feeds.at(0).End();
+  pipeline.Add(first.renders, first_events);
+  const auto first_finished = pipeline.Finish();
+  feeds.at(1).Give(0, Passes(0, 32));
+  pipeline.Add(second.renders, second_events);
+  ASSERT_TRUE(feeds.at(1).HasLostInTime());
+  feeds.at(1).End();
+  const auto second_finished = pipeline.Finish();
+
+  ASSERT_TRUE(first_finished.has_value()) << first_finished.error().message();
+  ExpectEveryPassOnce(first.products.at(0), 4);
+  ASSERT_FALSE(second_finished.has_value());
+  EXPECT_EQ(second_finished.error().message(),
+            "device gpu0: an illegal memory access");
+  EXPECT_EQ(second_events.end(0), ProductEnd::kFailed);
+}
+
+// A GPU whose lost passes cannot go back halts the render. A counter of
+// its own, as tests and benchmarks use, hands out no pass twice. gpu0
+// fails before it takes a pass, and the render halts.
+TEST(FramePipelineTest, AGpuWhosePassesCannotGoBackHaltsTheRender) {
+  PassDevice cpu0("cpu0", 2);
+  PassDevice gpu0("gpu0", 4);
+  gpu0.FailAfter(1, PassDevice::SitsOut::kYes);
+  const std::array<Device*, 2> devices{&cpu0, &gpu0};
+  std::deque<Product> products = ProductsOf({16}, devices.size());
+  gpu0.Fail(products.at(0).frame);
+  const std::vector<ProductRender> renders = RendersOf(products);
+  RecordedEvents events(products.size());
+
+  const auto rendered = RenderFrame(devices, renders, events);
+
+  ASSERT_FALSE(rendered.has_value());
+  EXPECT_EQ(rendered.error().message(), "device gpu0: out of memory");
+}
 
 // Every pass of every product of every frame merges once. Each frame is
 // added once the frame before is finished. The devices keep their threads

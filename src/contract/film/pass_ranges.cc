@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <iterator>
+#include <span>
 #include <vector>
 
 #include "umbra/base/core/safety.h"
@@ -40,6 +41,28 @@ bool IsApart(const std::vector<PassBatch>& ranges, std::size_t position) {
   return (position == 0 || ranges.at(position - 1).end < range.first) &&
          (position + 1 == ranges.size() ||
           range.end < ranges.at(position + 1).first);
+}
+
+// Adds to `left` the passes of `range` that no range of `off` holds. The
+// ranges of `off` are sorted and disjoint.
+void AddUncovered(PassBatch range, std::span<const PassBatch> off,
+                  PassRanges& left) {
+  base::quantity::PassIndex first = range.first;
+  for (const PassBatch& cut : off) {
+    if (cut.first >= range.end) {
+      break;
+    }
+    if (cut.end <= first) {
+      continue;
+    }
+    if (cut.first > first) {
+      left.Add({.first = first, .end = cut.first});
+    }
+    first = std::max(first, cut.end);
+  }
+  if (first < range.end) {
+    left.Add({.first = first, .end = range.end});
+  }
 }
 
 }  // namespace
@@ -100,6 +123,14 @@ void PassRanges::Add(const PassRanges& other) {
   for (const PassBatch& range : other.ranges_) {
     Add(range);
   }
+}
+
+PassRanges Without(const PassRanges& from, const PassRanges& removed) {
+  PassRanges left;
+  for (const PassBatch& range : from.ranges()) {
+    AddUncovered(range, removed.ranges(), left);
+  }
+  return left;
 }
 
 bool operator==(const PassRanges& left, const PassRanges& right) {

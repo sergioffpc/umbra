@@ -21,6 +21,8 @@
 //    does not decode or its partial film does not fit. The run goes on.
 // 6. Once the last render node is gone, a run with a cluster waits for
 //    another. A run without a cluster fails.
+// 7. A render node whose device fails returns the passes the device lost,
+//    and stays in the run. Those passes go to the next block asked for.
 
 #include <gtest/gtest.h>
 
@@ -357,6 +359,35 @@ TEST_F(LossesTest, ALeaveReturnsOnlyWhatNoFilmHolds) {
   ExpectFoldedOnce(*figures, 3);
   ASSERT_EQ(figures->render_nodes.size(), 2U);
   EXPECT_EQ(figures->render_nodes.at(0).gone, "left: it was asked to stop");
+}
+
+// A render node whose device fails returns the passes the device lost, and
+// renders on. The render node has 2 devices, and holds passes 0 and 1. It
+// sends a film of pass 0. Then the device of pass 1 fails, and the render
+// node returns pass 1. Pass 1 goes first in the render node's next block.
+// A loss of passes it does not hold returns nothing.
+TEST_F(LossesTest, ARenderNodeReturnsThePassesItsFailedDeviceLost) {
+  CoordinatorNodeRun run(4, 1);
+  FakeRenderNode node(run, 2, 0, "render-01");
+  ASSERT_TRUE(node.Join().has_value());
+  ASSERT_EQ(node.AwaitFrame(), 0U);
+
+  EXPECT_EQ(node.Ask(0), (Passes{0, 2}));
+  node.SendFilm(0, 0, 1);
+  node.Lose(0, contract::film::PassRanges{BatchOf(0, 2)}, 1);
+  const std::vector<Passes> blocks = RenderTheRest(node, 4, 1);
+  ASSERT_FALSE(blocks.empty());
+  EXPECT_EQ(blocks.front().first, 1U);
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectFoldedOnce(*figures, 4);
+  ASSERT_EQ(figures->frames.size(), 1U);
+  ASSERT_EQ(figures->frames.front().render_nodes.size(), 1U);
+  const RenderNodeFrame& stayed = figures->frames.front().render_nodes.front();
+  EXPECT_EQ(stayed.lost, RenderNodeFrame::Lost::kNo);
+  EXPECT_TRUE(stayed.gone.empty());
+  EXPECT_EQ(stayed.measures.passes_returned.Value(), 1U);
 }
 
 // A render node whose device fails leaves with the error. The run survives

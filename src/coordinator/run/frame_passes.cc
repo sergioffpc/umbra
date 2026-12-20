@@ -189,6 +189,28 @@ base::quantity::PassTotal FramePasses::ReturnHeld(const Member& member) {
   return passes;
 }
 
+std::expected<base::quantity::PassTotal, Fault> FramePasses::ReturnLost(
+    const Member& member, std::span<const std::byte> payload) {
+  const auto lost = network::protocol::ReadPassesLost(payload);
+  if (!lost.has_value()) {
+    return std::unexpected(Fault(lost.error().message()));
+  }
+  if (lost->product.frame != frame_) {
+    return base::quantity::PassTotal();
+  }
+  auto product_frame = ProductFrameOf(lost->product);
+  if (!product_frame.has_value()) {
+    return std::unexpected(product_frame.error());
+  }
+  const contract::film::PassRanges returned =
+      (*product_frame)->ledger->Return(member.figures.number, lost->ranges);
+  (*product_frame)->progress.Dropped(member.figures.number, lost->finished);
+  UMBRA_LOG_DEBUG(kCluster, "lost: {}, {} passes of {} returned", member.Name(),
+                  returned.passes(), (*product_frame)->product.file);
+  AnswerWaitingRequests();
+  return base::quantity::TotalOf(returned.passes());
+}
+
 std::expected<void, Fault> FramePasses::Answer(
     Member& member, std::span<const std::byte> payload) {
   const auto request = network::protocol::ReadPassRequest(payload);

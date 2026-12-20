@@ -24,6 +24,8 @@
 // - A hand-off's memory follows the pass ranges its device film gains. It
 //   never follows the samples per pixel asked for, which may be more than a
 //   machine holds. The hand-off answers each copy request once.
+// - A device that fails loses exactly the passes it took that no film of
+//   the host holds. Its feed hands those passes out again.
 // - On a render node, the devices swap and zero. Each partial film taken
 //   while they render holds the mean of exactly the passes of its ranges.
 //   Folding them all, in the order they come, gives the count-weighted mean
@@ -583,6 +585,107 @@ TEST(FilmHandOffTest, HoldsRoomForTheRangesItGainsNotThePassesAskedFor) {
   });
   EXPECT_EQ(ranges, (contract::film::PassRanges{Passes(0, 4), Passes(12, 16),
                                                 Passes(24, 28)}));
+}
+
+// A film schedule that never finds a partial film due. The test raises the
+// copy request itself.
+class Unscheduled final : public contract::product::FilmSchedule {
+ public:
+  void AfterBatch() override {}
+  void AfterHandOver() override {}
+};
+
+// Copies 0.5 into every float of a film.
+std::expected<void, base::core::Error> CopyHalves(std::span<float> into) {
+  std::ranges::fill(into, 0.5F);
+  return {};
+}
+
+// A copy that fails, as a GPU that fails as it copies its film does.
+std::expected<void, base::core::Error> CopyFails(std::span<float> /*into*/) {
+  return std::unexpected(
+      base::core::Error(base::core::ErrorCode::kUnavailable, "copy failed"));
+}
+
+// A device that fails loses the passes since its last hand-over, and the
+// batch it was rendering. On a render node, the device renders passes 0 to
+// 4, hands its film over after passes 4 to 8, renders 8 to 10, then fails
+// on 10 to 12. It loses passes 8 to 12. Its feed counted 8 to 10 as
+// finished, and not the batch it failed.
+TEST(FilmHandOffTest, LosesThePassesSinceItsLastHandOverAndTheBatchItFailed) {
+  contract::product::CopyRequest copies;
+  Unscheduled schedule;
+  contract::product::FrameParameters frame;
+  frame.samples_per_pixel = SampleCount(16);
+  frame.copies = &copies;
+  frame.partial_films = &schedule;
+  contract::film::HostFilm host;
+  const contract::film::FilmLayout layout = TwoPixels();
+  contract::film::FilmHandOff hand_off(frame, layout, host);
+
+  hand_off.Rendering(Passes(0, 4));
+  ASSERT_TRUE(hand_off.AfterBatch(Passes(0, 4), CopyHalves).has_value());
+  copies.Raise();
+  hand_off.Rendering(Passes(4, 8));
+  ASSERT_TRUE(hand_off.AfterBatch(Passes(4, 8), CopyHalves).has_value());
+  hand_off.Rendering(Passes(8, 10));
+  ASSERT_TRUE(hand_off.AfterBatch(Passes(8, 10), CopyHalves).has_value());
+  hand_off.Rendering(Passes(10, 12));
+
+  const contract::film::LostPasses lost = hand_off.Lost();
+  EXPECT_EQ(lost.ranges, (contract::film::PassRanges{Passes(8, 12)}));
+  EXPECT_EQ(lost.finished, PassCount(2));
+}
+
+// A hand-over that fails loses the passes of the film it would have handed
+// over, the batch just rendered among them. The device renders passes 0 to
+// 4, then 4 to 6, after which its hand-over fails. Its feed counted 0 to 4
+// as finished: the failure came before the feed heard of 4 to 6.
+TEST(FilmHandOffTest, AFailedHandOverLosesTheFilmItWouldHaveHandedOver) {
+  contract::product::CopyRequest copies;
+  Unscheduled schedule;
+  contract::product::FrameParameters frame;
+  frame.samples_per_pixel = SampleCount(16);
+  frame.copies = &copies;
+  frame.partial_films = &schedule;
+  contract::film::HostFilm host;
+  const contract::film::FilmLayout layout = TwoPixels();
+  contract::film::FilmHandOff hand_off(frame, layout, host);
+
+  hand_off.Rendering(Passes(0, 4));
+  ASSERT_TRUE(hand_off.AfterBatch(Passes(0, 4), CopyHalves).has_value());
+  copies.Raise();
+  hand_off.Rendering(Passes(4, 6));
+  ASSERT_FALSE(hand_off.AfterBatch(Passes(4, 6), CopyFails).has_value());
+
+  const contract::film::LostPasses lost = hand_off.Lost();
+  EXPECT_EQ(lost.ranges, (contract::film::PassRanges{Passes(0, 6)}));
+  EXPECT_EQ(lost.finished, PassCount(4));
+}
+
+// Off a render node, a device copies its film and keeps its passes. The
+// passes of the copy the host holds are not lost. The device renders passes
+// 0 to 4, copies its film after 4 to 8, then fails on 8 to 12. It loses 8 to
+// 12 alone.
+TEST(FilmHandOffTest, KeepsThePassesOfTheCopyTheHostHolds) {
+  contract::product::CopyRequest copies;
+  contract::product::FrameParameters frame;
+  frame.samples_per_pixel = SampleCount(16);
+  frame.copies = &copies;
+  contract::film::HostFilm host;
+  const contract::film::FilmLayout layout = TwoPixels();
+  contract::film::FilmHandOff hand_off(frame, layout, host);
+
+  hand_off.Rendering(Passes(0, 4));
+  ASSERT_TRUE(hand_off.AfterBatch(Passes(0, 4), CopyHalves).has_value());
+  copies.Raise();
+  hand_off.Rendering(Passes(4, 8));
+  ASSERT_TRUE(hand_off.AfterBatch(Passes(4, 8), CopyHalves).has_value());
+  hand_off.Rendering(Passes(8, 12));
+
+  const contract::film::LostPasses lost = hand_off.Lost();
+  EXPECT_EQ(lost.ranges, (contract::film::PassRanges{Passes(8, 12)}));
+  EXPECT_EQ(lost.finished, PassCount(0));
 }
 
 // A stopped counter hands out no more passes. A device's loop ends after the

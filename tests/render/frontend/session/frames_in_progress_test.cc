@@ -32,6 +32,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
@@ -58,6 +59,35 @@ TEST(FramesInProgressTest, HostCopiesLiveUntilEveryDeviceHasCommitted) {
   EXPECT_TRUE(host_copies.has_value());
   ASSERT_TRUE((*frame)->Commit(cpu1).has_value());
   EXPECT_FALSE(host_copies.has_value());
+}
+
+// A device that sits the frame out, having failed as it rendered an
+// earlier frame, counts as committed, and as sitting out. cpu1 sits out:
+// the host copies go once cpu0 commits, and the commit's statistics name
+// cpu1 as sat out.
+TEST(FramesInProgressTest, ADeviceThatSitsOutCountsAsCommittedAndSatOut) {
+  ASSERT_TRUE(StageRender::Initialize().has_value());
+  device::cpu::CpuDevice cpu0(base::identity::NumaNode{0});
+  device::cpu::CpuDevice cpu1(base::identity::NumaNode{0});
+  const std::array<device::pipeline::Device*, 2> devices{&cpu0, &cpu1};
+  std::optional<std::vector<float>> host_copies(std::in_place, 3, 1.0F);
+  FramesInProgress frames(devices, [&host_copies] { host_copies.reset(); });
+  const auto frame = frames.Begin(base::quantity::TimeCode(1.0));
+  ASSERT_TRUE(frame.has_value()) << frame.error().message();
+  (*frame)->StartCommit(nullptr);
+  (*frame)->Adopt({}, {}, std::make_shared<const contract::prim::ChangeSet>());
+
+  (*frame)->SitsOut(cpu1);
+  EXPECT_TRUE(host_copies.has_value());
+  ASSERT_TRUE((*frame)->Commit(cpu0).has_value());
+  EXPECT_FALSE(host_copies.has_value());
+
+  const contract::metric::CommitStatistics statistics =
+      (*frame)->ReadCommitStatistics();
+  ASSERT_EQ(statistics.by_device.size(), 2U);
+  EXPECT_EQ(statistics.by_device.at(0).fit, contract::metric::CommitFit::kFits);
+  EXPECT_EQ(statistics.by_device.at(1).fit,
+            contract::metric::CommitFit::kSatOut);
 }
 
 // A frame that no device commits frees its host copies as the next frame

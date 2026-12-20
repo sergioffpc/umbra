@@ -245,6 +245,11 @@ struct DeviceWatch {
   // film.
   Gate* UMBRA_NULLABLE hand_over = nullptr;
   std::uint32_t held_wait = 0;
+  // The batches after which the device fails, as a GPU that fails as it
+  // renders does, if any. It then loses its film and the batch it took.
+  // Another device of the render node renders on, in a film of its own.
+  // The test sets it before the run starts.
+  std::optional<std::uint32_t> fails_after;
   // The passes that the device has rendered so far.
   std::atomic<std::uint32_t> rendered{0};
   // Whether the stage is done with its product's partial films and render
@@ -321,6 +326,26 @@ class FakeStage final : public NodeStage {
     gate_->Wait();
     contract::pass::PassCounter counter(
         base::quantity::SampleCount(rendering_.samples), *committed_.feed);
+    auto rendered = RenderOn(counter, frame, render, watch_->fails_after);
+    if (!rendered.has_value() && watch_->fails_after.has_value()) {
+      // The failed device sits out, and another renders on.
+      rendered = RenderOn(counter, frame, render, std::nullopt);
+    }
+    passes_->Finished(kProduct);
+    // The stage is done with the partial films and render buffer from
+    // here. The render delegate frees them.
+    watch_->finished = true;
+    return rendered;
+  }
+
+ private:
+  // Has a device render the product of `frame` from `counter` into
+  // `render`. It fails after `fails_after` batches, if set, once it has told
+  // the counter what it lost.
+  std::expected<void, base::core::Error> RenderOn(
+      contract::pass::PassCounter& counter,
+      const contract::product::FrameParameters& frame, ProductRender& render,
+      std::optional<std::uint32_t> fails_after) {
     contract::film::FilmHandOff hand_off(frame, render.layout,
                                          render.hosts.front());
     std::vector<float> film(kFloats, -1.0F);
@@ -329,12 +354,18 @@ class FakeStage final : public NodeStage {
       return std::expected<void, base::core::Error>();
     };
     contract::pass::BatchLog unrecorded;
+    std::uint32_t batches = 0;
     auto rendered = counter.ForEachBatch(
         contract::pass::BatchSize::Fixed(
             base::quantity::PassCount(rendering_.batch)),
         unrecorded,
         [&](contract::film::PassBatch batch)
             -> std::expected<void, base::core::Error> {
+          hand_off.Rendering(batch);
+          if (fails_after.has_value() && batches++ == *fails_after) {
+            return std::unexpected(base::core::Error(
+                base::core::ErrorCode::kUnavailable, "the GPU fell off"));
+          }
           for (base::quantity::PassIndex pass = batch.first; pass < batch.end;
                ++pass) {
             // Each pass adds one sample to the mean of those before it.
@@ -374,14 +405,12 @@ class FakeStage final : public NodeStage {
     if (rendered.has_value()) {
       rendered = hand_off.AtTheEnd(copy);
     }
-    passes_->Finished(kProduct);
-    // The stage is done with the partial films and render buffer from
-    // here. The render delegate frees them.
-    watch_->finished = true;
+    if (!rendered.has_value()) {
+      counter.Lose(hand_off.Lost());
+    }
     return rendered;
   }
 
- private:
   // Waits for the render node to send what the device handed over, if
   // anything, as a device slower than the network does. So the passes of
   // each partial film are those handed over when it was due.
@@ -712,6 +741,8 @@ class RenderNodeRun {
       const Message message = Next(kPatience);
       if (message.kind == MessageKind::kBlockRequest) {
         ++requests_;
+      } else if (message.kind == MessageKind::kHeartbeat) {
+        // A run whose passes take longer than a heartbeat's interval beats.
       } else if (message.kind == MessageKind::kFilmReady) {
         // Grants every partial film at once, as a coordinator node does when
         // partial films cost it nothing.
@@ -721,6 +752,16 @@ class RenderNodeRun {
             protocol::Send(*coordinator_node_,
                            protocol::FilmGrant{.product = ready->product})
                 .has_value());
+      } else if (message.kind == MessageKind::kPassesLost) {
+        // Hands the lost passes out again, as a coordinator node does.
+        const auto lost = protocol::ReadPassesLost(message.payload);
+        EXPECT_TRUE(lost.has_value());
+        if (lost.has_value()) {
+          for (const contract::film::PassBatch& range : lost->ranges.ranges()) {
+            Hand(range.first.Value(), range.end.Value());
+          }
+          lost_.push_back(*lost);
+        }
       } else if (message.kind == MessageKind::kFilmHeader) {
         auto head = protocol::ReadFilmHead(message.payload);
         EXPECT_TRUE(head.has_value());
@@ -887,6 +928,10 @@ class RenderNodeRun {
 
   // The block requests that FilmsOf received.
   [[nodiscard]] std::uint32_t requests() const { return requests_; }
+  // The losses that FilmsOf received, in order.
+  [[nodiscard]] const std::vector<protocol::PassesLost>& lost() const {
+    return lost_;
+  }
   // What the stage's device waits on.
   [[nodiscard]] Gate& gate() { return gate_; }
 
@@ -900,6 +945,7 @@ class RenderNodeRun {
   transport::Link link_;
   RunEnd end_ = RunEnd::kCoordinatorNodeLost;
   std::uint32_t requests_ = 0;
+  std::vector<protocol::PassesLost> lost_;
   // The render node's thread. It is last, so it stops before what it
   // uses.
   std::jthread thread_;
@@ -1065,6 +1111,55 @@ TEST(RenderNodeTest, SendsTheLastBlocksFilmAtOnce) {
 
   EXPECT_EQ(RangesOf(films),
             (std::vector<contract::film::PassRanges>{{BatchOf(0, 4)}}));
+  ExpectMeansOfTheirPasses(films);
+  EXPECT_EQ(run.End(), RunEnd::kRunEnded);
+}
+
+// A device that fails as it renders sends the passes it lost back, and
+// the render node renders on. A pass takes 0.4 s, and T = 1 s. The case
+// goes this way:
+//
+// 1. The device renders passes 0 to 3, and hands its film over after T.
+// 2. The device fails on pass 4. It loses pass 4, and the passes in its
+//    film. The render node sends them back (kPassesLost), with the number
+//    of them finished.
+// 3. The coordinator node hands them out again. Another device renders
+//    them, and passes 5 to 9.
+//
+// Every pass reaches one partial film, which holds the mean of exactly its
+// passes. The device renders on as its films go, so where T cuts them
+// varies from run to run.
+TEST(RenderNodeTest, SendsThePassesOfAFailedDeviceBackAndRendersOn) {
+  RenderNodeRun run(
+      2,
+      {.samples = 10, .batch = 1, .pass_time = std::chrono::milliseconds(400)},
+      std::chrono::milliseconds(1000));
+  run.watch().hands_over_waiting = true;
+  run.watch().waits_for_films = false;
+  run.watch().fails_after = 4;
+  run.Start();
+  ASSERT_EQ(run.Next(kPatience).kind, MessageKind::kBlockRequest);
+  run.Hand(0, 10);
+
+  const std::vector<Film> films = run.FilmsOf(10);
+  run.Hand(0, 0);
+
+  ASSERT_EQ(run.lost().size(), 1U);
+  const protocol::PassesLost& lost = run.lost().front();
+  EXPECT_EQ(lost.product, ProductFrameOf(0, 0));
+  // The lost passes end with pass 4, the one the device failed on. The
+  // others it finished.
+  ASSERT_FALSE(lost.ranges.ranges().empty());
+  EXPECT_EQ(lost.ranges.ranges().back().end, base::quantity::PassIndex(5));
+  EXPECT_EQ(lost.finished + base::quantity::PassCount(1), lost.ranges.passes());
+  contract::film::PassRanges all;
+  base::quantity::PassCount passes;
+  for (const Film& film : films) {
+    all.Add(film.ranges);
+    passes += film.ranges.passes();
+  }
+  EXPECT_EQ(all, (contract::film::PassRanges{BatchOf(0, 10)}));
+  EXPECT_EQ(passes, base::quantity::PassCount(10));
   ExpectMeansOfTheirPasses(films);
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }

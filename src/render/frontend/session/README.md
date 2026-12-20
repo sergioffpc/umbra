@@ -61,7 +61,8 @@ Sources (`src/render/frontend/session/`):
     set. The session and the render task reach a frame only through it.
   - `frames_in_progress.h` also retires a device whose commit runs out of
     memory (`kResourceExhausted`). The device sits out every later frame,
-    and gets no change set and no pass.
+    and gets no change set and no pass. A GPU that fails as it renders sits
+    out every later frame too. Its frames count it as sat out.
 - Debug lines:
   - `device_lines.h`: the debug lines that break a phase down by device,
     such as each device's commit.

@@ -237,10 +237,12 @@ class HostFilm {
 //
 //   FilmHandOff hand_off(frame, layout, host);
 //   passes.ForEachBatch(size, log, [&](PassBatch batch) {
+//     hand_off.Rendering(batch);
 //     render batch into the film, a running mean over hand_off.passes();
 //     return hand_off.AfterBatch(batch, copy);
 //   });
 //   hand_off.AtTheEnd(copy);
+//   on a failure: passes.Lose(hand_off.Lost());
 //
 // Here `copy` copies the device film into the span it receives. It is
 // callable as std::expected<void, base::core::Error>(std::span<float>). Each
@@ -268,6 +270,31 @@ class FilmHandOff {
     return held_.passes();
   }
 
+  // Records that the device renders `batch` now, before AfterBatch records
+  // it. A device that fails before AfterBatch returns loses the batch
+  // (Lost).
+  void Rendering(PassBatch batch) { rendering_ = batch; }
+
+  // The passes the device has lost, once it fails. They are the passes it
+  // took that no film the host holds has: those its device film holds, and
+  // the batch it was rendering. Off the hot path: it allocates.
+  [[nodiscard]] LostPasses Lost() const {
+    PassRanges taken = held_;
+    taken.Add(rendering_);
+    PassRanges kept;
+    host_->Read([&kept](const FilmView& view) {
+      if (view.ranges != nullptr) {
+        kept = *view.ranges;
+      }
+    });
+    LostPasses lost{.ranges = Without(taken, kept), .finished = {}};
+    // The feed hears of a batch once it is rendered and handed off whole.
+    // So it heard of every lost pass but those of the batch in flight.
+    lost.finished =
+        lost.ranges.passes() - Without(PassRanges{rendering_}, kept).passes();
+    return lost;
+  }
+
   // Records `batch`, just rendered into the device film:
   // 1. Counts the batch's passes.
   // 2. Asks the frame's FilmSchedule, if the frame has one.
@@ -287,12 +314,17 @@ class FilmHandOff {
     const bool answers = request != served_;
     last_ = answers ? LastBatch::kCopied : LastBatch::kKept;
     if (last_ == LastBatch::kKept) {
+      rendering_ = {};
       return {};
     }
     served_ = request;
-    return frame_->partial_films != nullptr
-               ? HandOver(copy)
-               : host_->Write(*layout_, held_, copy);
+    std::expected<void, base::core::Error> handed =
+        frame_->partial_films != nullptr ? HandOver(copy)
+                                         : host_->Write(*layout_, held_, copy);
+    if (handed.has_value()) {
+      rendering_ = {};
+    }
+    return handed;
   }
 
   // Hands the film over with `copy` as the device's feed is about to wait
@@ -347,8 +379,13 @@ class FilmHandOff {
       const Copier& copy) {
     std::expected<void, base::core::Error> added =
         host_->Add(*layout_, held_, copy);
+    // A hand-over that failed leaves the passes in the device film alone,
+    // and lost with it.
+    if (!added.has_value()) {
+      return added;
+    }
     held_.Clear();
-    if (added.has_value() && frame_->partial_films != nullptr) {
+    if (frame_->partial_films != nullptr) {
       frame_->partial_films->AfterHandOver();
     }
     return added;
@@ -361,6 +398,9 @@ class FilmHandOff {
   HostFilm* host_;
   // The passes the device film holds.
   PassRanges held_;
+  // The batch the device renders, from Rendering until AfterBatch has
+  // recorded it. Empty between two batches.
+  PassBatch rendering_{};
   // The last copy request answered.
   std::uint64_t served_ = 0;
   // Whether the film after the latest batch is copied to the host.

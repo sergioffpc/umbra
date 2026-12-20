@@ -14,6 +14,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/film/pass_ranges.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -99,6 +100,17 @@ class PassFeed {
   // (include/umbra/network/protocol/protocol.h). Called from the device's
   // thread, between two batches. A feed that counts nothing ignores it.
   virtual void Rendered(film::PassBatch /*batch*/) {}
+
+  // Whether the feed takes back the passes a device loses (Lost), to hand
+  // them out again. A render node's feed does: it sends them back to the
+  // coordinator node. A feed that does not ignores Lost.
+  [[nodiscard]] virtual bool CanTakeBack() const { return false; }
+
+  // Says that a device failed, and lost `lost`'s passes, taken from this
+  // feed: no film of them will come. A feed that takes them back hands them
+  // out again, to another device. Called from the device's thread, as its
+  // render fails.
+  virtual void Lost(const film::LostPasses& /*lost*/) {}
 };
 
 }  // namespace umbra::contract::pass

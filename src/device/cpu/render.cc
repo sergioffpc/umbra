@@ -241,6 +241,7 @@ std::expected<void, base::core::Error> RenderBatches(
           -> std::expected<void, base::core::Error> {
         // Between two batches. The tiles read the batch's passes and counts
         // from the device's render state, not from this thread's stack.
+        hand_off.Rendering(batch);
         state.inputs.passes = batch;
         state.inputs.counts = {
             .before = base::quantity::SamplesIn(hand_off.passes()),
@@ -256,10 +257,13 @@ std::expected<void, base::core::Error> RenderBatches(
         return hand_off.AfterBatch(batch, copy);
       },
       [&] { return hand_off.BeforeWait(copy); });
-  if (!result.has_value()) {
-    return result;
+  if (result.has_value()) {
+    result = hand_off.AtTheEnd(copy);
   }
-  return hand_off.AtTheEnd(copy);
+  if (!result.has_value()) {
+    passes.counter->Lose(hand_off.Lost());
+  }
+  return result;
 }
 
 }  // namespace umbra::device::cpu::internal

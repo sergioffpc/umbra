@@ -52,6 +52,23 @@
 // - each device finishes the batch it renders;
 // - no device commits a frame or starts a product that it has not already.
 //
+// A GPU that fails as it renders sits out the rest of the run instead
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md,
+// Device::CanSitOut). It does so on four conditions:
+//
+// - its error is not "out of memory" (kResourceExhausted). A GPU short of
+//   memory as it renders halts the render, as any device does;
+// - its product's passes go back: its counter's feed takes back the
+//   passes the device lost (PassCounter::CanTakeBack). On a render node,
+//   they go back to the coordinator node, which hands them out again;
+// - another device is left in the run. A device that ran out of memory at a
+//   commit has left it;
+// - the render is not halted.
+//
+// The device leaves the frame's products, and the other devices render on.
+// It commits no later frame, and renders no pass of it. A GPU that fails
+// with no device left halts the render, and its render node leaves.
+//
 // A CPU device reads the tiles of its textures from their files while it
 // renders. So the process's wait sampler samples every 100 ms while the
 // pipeline lives, on a thread of its own
@@ -145,6 +162,12 @@ class ProductEvents {
     return {};
   }
 
+  // Tells that `device` sits the frame out without a commit. The device
+  // failed as it rendered an earlier frame, and sits out the rest of the
+  // run. It is called in place of Commit, on the device's thread. By
+  // default it does nothing.
+  virtual void SitsOut(Device& /*device*/) {}
+
   // Tells that `product` starts. It is called once, on the thread of the
   // first device to reach the product, before that device renders it. Every
   // other device that reaches the product waits for the call to return. It
@@ -174,6 +197,7 @@ class ProductEvents {
 //
 // The calling thread adds each frame and finishes it. A device's first error
 // halts the render, which stops the counter of every product in progress.
+// A device that can sit out does so instead, as the file description says.
 class FramePipeline {
  public:
   // Starts the threads of `devices`, which wait for the first frame. The

@@ -19,6 +19,12 @@
 // - the passes of a partial film cut short, which the double-buffered fold
 //   discards.
 //
+// A GPU of a render node may fail as it renders, while the render node
+// renders on
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md). The
+// passes lost with that device's film return the same way, and the render node
+// keeps holding its others.
+//
 // The coordinator node hands out a returned pass before any new one. The other
 // render nodes then render the lost passes while they render the product
 // frame. A returned pass renders once, because it leaves the ledger again
@@ -90,6 +96,13 @@ class PassLedger {
   [[nodiscard]] film::PassRanges Return(
       base::identity::RenderNodeId render_node);
 
+  // Records that a device of `render_node` lost the passes of `lost`: no
+  // film of them will come. The passes of `lost` that the render node holds
+  // return, as a lost render node's do. The render node keeps holding the
+  // rest. Returns the passes that returned.
+  [[nodiscard]] film::PassRanges Return(
+      base::identity::RenderNodeId render_node, const film::PassRanges& lost);
+
   // The passes left to hand out: returned, or never handed out.
   [[nodiscard]] base::quantity::PassCount PassesLeft() const;
 
@@ -102,10 +115,6 @@ class PassLedger {
   // nothing has no entry.
   std::map<base::identity::RenderNodeId, film::PassRanges> held_;
 };
-
-// The passes of `from` that are not in `taken`.
-[[nodiscard]] film::PassRanges Without(const film::PassRanges& from,
-                                       const film::PassRanges& taken);
 
 }  // namespace umbra::contract::pass
 

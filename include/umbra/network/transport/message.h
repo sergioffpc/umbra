@@ -189,6 +189,10 @@ enum class MessageKind : std::uint32_t {
   // own proof over the render node's nonce, or it refuses, and says why.
   // kVerdictBytes exactly.
   kVerdict = 28,
+  // A device of the render node failed as it rendered, and lost passes of a
+  // product frame. The message holds their ranges. The coordinator node
+  // hands them out again.
+  kPassesLost = 29,
 };
 
 // The largest payload, in bytes, that a message of `kind` may carry. None

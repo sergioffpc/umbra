@@ -36,6 +36,10 @@ Public headers (`include/umbra/contract/pass/`):
   - Before a feed waits for passes, the device hands its device film over
     (`FeedIdle`, `FilmHandOff::BeforeWait`). On a render node, the passes
     the device rendered then leave while it waits.
+  - A device that fails tells the counter the passes it lost (`Lose`,
+    `FilmHandOff::Lost`). A feed that can take them back (`CanTakeBack`)
+    sends them to the coordinator node. A GPU whose passes go back sits the
+    run out, and the render goes on.
 - `pass_feed.h`: `PassFeed`, where a render node's devices take their
   passes in place of the counter's own, and `FeedIdle`, what a device does
   before its feed waits.
@@ -67,8 +71,8 @@ Public headers (`include/umbra/contract/pass/`):
   pass is in one of four places:
   - In the counter, handed to no render node.
   - Held by the render node it is handed to, until a film of it folds.
-  - Returned by a render node lost or gone. The next block takes returned
-    passes first.
+  - Returned by a render node lost or gone, or by one whose failed GPU
+    lost them. The next block takes returned passes first.
   - Folded. A resumed product frame starts with its checkpoint's passes
     folded.
 

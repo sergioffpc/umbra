@@ -44,7 +44,8 @@ Public headers (`include/umbra/network/protocol/`):
     (`kBye`).
   - The messages of a frame: the frames, each device's commit, the
     requests and blocks of passes, the grants of partial films, and the
-    partial films.
+    partial films. A render node also sends the passes a failed GPU lost
+    (`kPassesLost`), for the coordinator node to hand out again.
   - A render node's heartbeat, and its figures of a frame. A render node
     beats from the run on. Its heartbeat carries the time its wait sampler
     caught on the disk and on the network mounts

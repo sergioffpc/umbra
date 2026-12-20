@@ -182,6 +182,28 @@ void FrameFeeds::Leave() {
   leaving_ = Leaving::kYes;
 }
 
+void FrameFeeds::Lost(base::quantity::ProductIndex index,
+                      const contract::film::LostPasses& lost) {
+  protocol::PassesLost message{
+      .product = {},
+      .ranges = lost.ranges,
+      .finished = lost.finished,
+  };
+  {
+    const std::scoped_lock lock(mutex_);
+    message.product = {.frame = frame_, .product = index};
+  }
+  UMBRA_LOG_DEBUG(kCluster, "lost: frame {}, product {}, {} passes",
+                  message.product.frame, message.product.product,
+                  message.ranges.passes());
+  // A device's thread calls this as its render fails. The outbox's thread
+  // sends the message, so the device waits on no send.
+  outbox_->Post(
+      [message = std::move(message)](transport::Connection& connection) {
+        return protocol::Send(connection, message);
+      });
+}
+
 void FrameFeeds::Waiting(base::quantity::ProductIndex index) {
   const std::scoped_lock lock(mutex_);
   if (index.Position() < film_feeds_.size()) {
@@ -544,6 +566,10 @@ contract::film::PassBatch NodeFeed::TakeOrIdle(base::quantity::PassCount size,
 }
 
 void NodeFeed::AfterBatch() { owner_->AfterBatch(index_); }
+
+void NodeFeed::Lost(const contract::film::LostPasses& lost) {
+  owner_->Lost(index_, lost);
+}
 
 void NodeFeed::AfterHandOver() { owner_->ReadyIfHandedOver(index_); }
 
