@@ -11,7 +11,8 @@ The module includes OpenSubdiv and no OpenUSD. It is built without
 exceptions and RTTI. It depends on `scene`, for the camera's host copy that
 the dicing view is made from
 (`include/umbra/render/frontend/scene/host_copy.h`). It also depends on
-`prim` and `product`, and on `math`, `quantity` and `core`.
+`prim` and `product`, on `metric` for the count of a cage's triangles, and
+on `math`, `quantity` and `core`.
 
 `delegate` calls the module in the sync of a mesh that asks for subdivision
 (`src/render/frontend/delegate/subdivided_mesh.h`).

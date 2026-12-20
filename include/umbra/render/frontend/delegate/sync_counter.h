@@ -47,6 +47,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/contract/metric/frame_counts.h"
 #include "umbra/contract/metric/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -108,9 +109,9 @@ struct Dicing {
   // When the dicing ended, with its triangles diced.
   DicingInstant end;
   // The triangles of the cage. A face of n corners fans into n − 2.
-  std::uint64_t cage_triangles = 0;
+  contract::metric::TriangleCount cage_triangles;
   // The triangles it diced from the limit surface.
-  std::uint64_t triangles = 0;
+  contract::metric::TriangleCount triangles;
 };
 
 // Counts syncs into the phase it is given, and times them, from any thread.
@@ -126,11 +127,11 @@ class SyncCounter {
   // Counts nothing more, until another phase is given.
   void End() { phase_ = nullptr; }
 
-  // Adds `count` syncs to the phase, if one is given. It is safe from any
-  // thread while Begin and End do not run.
-  void Add(std::uint64_t count) {
+  // Adds one sync to the phase, if one is given. It is safe from any thread
+  // while Begin and End do not run.
+  void Add() {
     if (phase_ != nullptr) {
-      phase_->Add(count);
+      phase_->Add(1);
     }
   }
 
@@ -214,7 +215,7 @@ inline void CountSync(SyncCounter* UMBRA_NULLABLE counter,
   if (counter == nullptr) {
     return;
   }
-  counter->Add(1);
+  counter->Add();
   UMBRA_LOG_TRACE(kUsd, "synced {}", prim_id.GetString());
 }
 

@@ -150,7 +150,7 @@ struct ConvertedMesh {
   // How a subdivided mesh was refined. Zeros for any other mesh.
   subdivision::RefineStatistics refine{
       .faces = {},
-      .cage_triangles = 0,
+      .cage_triangles = {},
       .min_edge_rate = {},
       .max_edge_rate = {},
       .rounds = {},

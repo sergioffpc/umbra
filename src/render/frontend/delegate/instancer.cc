@@ -432,7 +432,7 @@ void InstancerPrim::Sync(pxr::HdSceneDelegate* delegate,
   primvars_ = InstancePrimvars(*delegate, GetId());
   if (synced_ == Synced::kNotSynced) {
     synced_ = Synced::kSynced;
-    counter_->Add(1);
+    counter_->Add();
     const contract::prim::InstanceCount instances = CountInstances();
     UMBRA_LOG_TRACE(kUsd, "synced {} ({} instance{})", GetId().GetString(),
                     base::diagnostic::FormatCount(instances.Value()),

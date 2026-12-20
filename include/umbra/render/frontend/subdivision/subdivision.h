@@ -113,6 +113,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/index.h"
+#include "umbra/contract/metric/frame_counts.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
 
@@ -328,7 +329,7 @@ struct RefineStatistics {
   // The cage's triangles. Each face but the holes fans into n − 2. The
   // frame's statistics sum it
   // (include/umbra/contract/metric/frame_statistics.h).
-  std::uint64_t cage_triangles = 0;
+  contract::metric::TriangleCount cage_triangles;
   // The least and the most segments any edge of the cage is cut into, from 1
   // to kMaxEdgeRate.
   SegmentCount min_edge_rate{1};
