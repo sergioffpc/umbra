@@ -51,6 +51,8 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/pass_counter.h"
@@ -110,7 +112,9 @@ class RenderBuffer final : public pxr::HdRenderBuffer {
     return pixels_;
   }
   // The values per pixel, 1 to 4. It is 0 before Allocate.
-  [[nodiscard]] std::uint32_t channels() const { return channels_; }
+  [[nodiscard]] base::quantity::ChannelCount channels() const {
+    return channels_;
+  }
 
  protected:
   // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): the
@@ -120,11 +124,10 @@ class RenderBuffer final : public pxr::HdRenderBuffer {
   // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 
  private:
-  // The product's data window, in pixels.
-  unsigned int width_ = 0;
-  unsigned int height_ = 0;
+  // The size of the product's data window: its columns, then its rows.
+  base::math::Vector2i<base::math::Raster> size_;
   // See channels().
-  std::uint32_t channels_ = 0;
+  base::quantity::ChannelCount channels_;
   // The float32 format of channels_. It is invalid before Allocate.
   pxr::HdFormat format_ = pxr::HdFormatInvalid;
   // The pixels, row by row from the data window's top left. The channels of
@@ -154,7 +157,7 @@ struct ProductSource {
 
 // The float32 format of `channels` channels, 1 to 4. It is HdFormatInvalid
 // for any other count.
-[[nodiscard]] pxr::HdFormat FloatFormat(std::uint32_t channels);
+[[nodiscard]] pxr::HdFormat FloatFormat(base::quantity::ChannelCount channels);
 
 // The AOV name of a render var of `source`, which binds its render buffer.
 // It is "color", "depth", "normal" or "albedo". It is "denoised" for the

@@ -37,8 +37,7 @@ bool IsMissingInput(const RenderProduct& product, const RenderVarTraits& var) {
 
 BufferLayout LayoutOf(const RenderProduct& product) {
   BufferLayout layout{
-      .width = product.window.width(),
-      .height = product.window.height(),
+      .size = product.window.size(),
       .slots = {},
   };
   layout.slots.reserve(product.vars.size() + kRenderVars.size());

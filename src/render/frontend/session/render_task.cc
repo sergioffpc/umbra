@@ -92,7 +92,7 @@ const pxr::SdfPath& TaskPath() {
 std::expected<std::unique_ptr<delegate::RenderBuffer>, base::core::Error>
 CreateBuffer(const delegate::RenderProduct& product,
              base::quantity::ProductIndex index, std::size_t slot,
-             std::uint32_t channels, std::string_view what) {
+             base::quantity::ChannelCount channels, std::string_view what) {
   auto buffer = std::make_unique<delegate::RenderBuffer>(TaskPath().AppendChild(
       pxr::TfToken(std::format("product{}_{}", index, slot))));
   if (!buffer->Allocate(
@@ -119,7 +119,7 @@ std::expected<ProductBuffers, base::core::Error> CreateBuffers(
   for (const contract::product::BufferSlot& slot : layout.slots) {
     const std::size_t position = buffers.size();
     auto buffer =
-        CreateBuffer(product, index, position, slot.channels.Value(),
+        CreateBuffer(product, index, position, slot.channels,
                      position < product.vars.size()
                          ? product.vars.at(position).name
                          : delegate::AovName(slot.source).GetString());

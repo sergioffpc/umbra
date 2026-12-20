@@ -470,17 +470,17 @@ void RenderDelegate::DestroyBprim(pxr::HdBprim* bprim) {
 void RenderDelegate::CountNotSynced() {
   for (const auto& [path, mesh] : prims_.meshes) {
     if (mesh->state() == MeshState::kNotSynced) {
-      counter_->Add(1);
+      counter_->Add();
     }
   }
   for (const auto& [path, instancer] : prims_.instancers) {
     if (!instancer->IsSynced()) {
-      counter_->Add(1);
+      counter_->Add();
     }
   }
   for (const auto& [path, prim] : prims_.unsupported) {
     if (!prim->IsSynced()) {
-      counter_->Add(1);
+      counter_->Add();
     }
   }
 }

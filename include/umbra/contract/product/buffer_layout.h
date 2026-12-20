@@ -21,6 +21,8 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
@@ -46,13 +48,12 @@ struct BufferSlot {
   friend bool operator==(const BufferSlot&, const BufferSlot&) = default;
 };
 
-// The render buffers of a product. Each buffer is `width` by `height`
-// pixels, the size of the product's data window. Two layouts are equal
-// exactly when the same buffers can serve both.
+// The render buffers of a product. Each buffer is `size` pixels, the size
+// of the product's data window. Two layouts are equal exactly when the same
+// buffers can serve both.
 struct BufferLayout {
-  // The size of the product's data window, in pixels.
-  std::int32_t width = 0;
-  std::int32_t height = 0;
+  // The size of the product's data window: its columns, then its rows.
+  base::math::Vector2i<base::math::Raster> size;
   // One slot per buffer, in the buffers' order (see LayoutOf).
   std::vector<BufferSlot> slots;
 

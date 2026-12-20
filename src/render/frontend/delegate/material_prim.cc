@@ -83,7 +83,7 @@ void MaterialPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
     };
   }
   changed_ = Changed::kYes;
-  counter_->Add(1);
+  counter_->Add();
   if (const scene::MaterialNetwork* const synced = network();
       synced != nullptr) {
     const std::size_t nodes = synced->nodes.size();

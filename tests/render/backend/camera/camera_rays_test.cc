@@ -123,10 +123,8 @@ contract::product::Image ImageOf(
       .resolution = resolution,
       .window =
           {
-              .x_min = 0,
-              .y_min = 0,
-              .x_end = resolution.at(0),
-              .y_end = resolution.at(1),
+              .first = {0, 0},
+              .end = {resolution.at(0), resolution.at(1)},
           },
       .pixel_aspect_ratio = 1.0F,
       .aspect_ratio_conform_policy = policy,

@@ -136,8 +136,8 @@ constexpr std::uint32_t kSamples = 10;
 // of `tile_size` pixels a side. The data window is 67 × 45 pixels, and
 // starts above and left of the image.
 DepthFilm RenderDepth(std::int32_t tile_size) {
-  const contract::product::PixelWindow window{
-      .x_min = -5, .y_min = -3, .x_end = 62, .y_end = 42};
+  const contract::product::PixelWindow window{.first = {-5, -3},
+                                              .end = {62, 42}};
   const auto pixels = static_cast<std::size_t>(window.width()) *
                       static_cast<std::size_t>(window.height());
   DepthFilm film{.depth = std::vector<float>(pixels),

@@ -62,6 +62,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
+#include "umbra/contract/metric/frame_counts.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
 
@@ -90,10 +91,11 @@ RefineStatistics StatisticsOf(const Cage& cage,
       holes.at(hole) = true;
     }
   }
-  std::uint64_t cage_triangles = 0;
+  contract::metric::TriangleCount cage_triangles;
   for (const auto& [count, hole] :
        std::views::zip(cage.face_vertex_counts, holes)) {
-    cage_triangles += hole || count < 3 ? 0U : count - 2U;
+    cage_triangles +=
+        contract::metric::TriangleCount(hole || count < 3 ? 0U : count - 2U);
   }
   const auto [least, most] = edge_rates.empty()
                                  ? std::pair<std::uint32_t, std::uint32_t>(1, 1)

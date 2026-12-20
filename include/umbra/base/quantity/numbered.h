@@ -156,6 +156,9 @@ using RenderNodeCount = Count<RenderNode>;
 using BatchCount = Count<Batch>;
 // How many samples there are over several pixels.
 using SampleTotal = Count<SummedSample>;
+// A pixel's position in its data window, counted row by row from the top
+// left.
+using PixelIndex = Index<Pixel>;
 // How many pixels there are.
 using PixelCount = Count<Pixel>;
 // How many channels there are.

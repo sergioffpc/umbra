@@ -64,7 +64,6 @@
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
-#include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/memory/accel_update.h"
 #include "umbra/device/memory/held_prims.h"
 #include "umbra/device/memory/id_table.h"
@@ -386,8 +385,8 @@ void PlacePrototypes(
   prototypes.ForEach(
       [&](contract::prim::PrototypeId prim, const PrototypeRecord& record) {
         Placement placement{
-            .kind = HitKind::kPrototype,
-            .id = std::to_underlying(prim),
+            .prim = prim,
+            .instance = {},
             // A prototype's hits name the material of their triangle.
             .materials = record.copy.view.materials,
             .triangle_materials = record.copy.view.triangle_materials,
@@ -416,8 +415,8 @@ render::backend::light::EmitterArrays PlaceLights(
       return;
     }
     Placement placement{
-        .kind = HitKind::kLight,
-        .id = std::to_underlying(prim),
+        .prim = prim,
+        .instance = {},
         .materials = {},
         .triangle_materials = {},
         .emitter = render::backend::light::EmitterIndex(

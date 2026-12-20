@@ -71,6 +71,8 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/apportion.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
@@ -257,7 +259,7 @@ std::vector<contract::product::FilmVar> RenderedVarsOf(
       rendered.push_back({
           .source = *source,
           .pixels = buffer->pixels(),
-          .channels = base::quantity::ChannelCount(buffer->channels()),
+          .channels = buffer->channels(),
           .fold = FoldOf(*source),
       });
     }
@@ -274,25 +276,31 @@ bool RenderBuffer::Allocate(
     const pxr::GfVec3i& dimensions, pxr::HdFormat format,
     // NOLINTNEXTLINE(umbra-bool-parameter): Hydra's interface.
     bool multi_sampled) {
-  const std::size_t components = pxr::HdGetComponentCount(format);
-  const int width = dimensions.x;
-  const int height = dimensions.y;
+  const base::quantity::ChannelCount channels(
+      static_cast<std::uint32_t>(pxr::HdGetComponentCount(format)));
+  const base::math::Vector2i<base::math::Raster> size(dimensions.x,
+                                                      dimensions.y);
   // FloatFormat round-trips only a float32 format of 1 to 4 channels.
-  if (multi_sampled || dimensions.z != 1 || width < 0 || height < 0 ||
-      FloatFormat(static_cast<std::uint32_t>(components)) != format) {
+  if (multi_sampled || dimensions.z != 1 || size.x() < 0 || size.y() < 0 ||
+      FloatFormat(channels) != format) {
     return false;
   }
-  width_ = static_cast<unsigned int>(width);
-  height_ = static_cast<unsigned int>(height);
-  channels_ = static_cast<std::uint32_t>(components);
+  size_ = size;
+  channels_ = channels;
   format_ = format;
-  pixels_.assign(static_cast<std::size_t>(width_) * height_ * channels_, 0.0F);
+  pixels_.assign(static_cast<std::size_t>(size.x()) *
+                     static_cast<std::size_t>(size.y()) * channels.Value(),
+                 0.0F);
   return true;
 }
 
-unsigned int RenderBuffer::GetWidth() const { return width_; }
+unsigned int RenderBuffer::GetWidth() const {
+  return static_cast<unsigned int>(size_.x());
+}
 
-unsigned int RenderBuffer::GetHeight() const { return height_; }
+unsigned int RenderBuffer::GetHeight() const {
+  return static_cast<unsigned int>(size_.y());
+}
 
 // NOLINTNEXTLINE(umbra-unit-geometry): Hydra's interface, in pixels.
 unsigned int RenderBuffer::GetDepth() const { return 1; }
@@ -313,9 +321,8 @@ bool RenderBuffer::IsConverged() const { return true; }
 
 void RenderBuffer::_Deallocate() {
   pixels_ = {};
-  width_ = 0;
-  height_ = 0;
-  channels_ = 0;
+  size_ = {};
+  channels_ = {};
   format_ = pxr::HdFormatInvalid;
 }
 
@@ -330,8 +337,8 @@ std::optional<contract::product::VarSource> RenderedSourceOf(
   return std::nullopt;
 }
 
-pxr::HdFormat FloatFormat(std::uint32_t channels) {
-  switch (channels) {
+pxr::HdFormat FloatFormat(base::quantity::ChannelCount channels) {
+  switch (channels.Value()) {
     case 1:
       return pxr::HdFormatFloat32;
     case 2:

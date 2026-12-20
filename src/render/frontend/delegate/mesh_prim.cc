@@ -72,6 +72,7 @@
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/contract/metric/frame_counts.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/prototype.h"
@@ -288,7 +289,7 @@ void MeshPrim::Sync(pxr::HdSceneDelegate* delegate,
     Convert(*delegate);
   }
   *dirty_bits &= ~(pxr::HdChangeTracker::AllSceneDirtyBits | kDirtyEmission);
-  counter_->Add(1);
+  counter_->Add();
   LogSync();
 }
 
@@ -558,7 +559,8 @@ std::expected<ConvertedMesh, std::string> MeshPrim::Dice(
         .start = start,
         .end = end,
         .cage_triangles = diced->refine.cage_triangles,
-        .triangles = diced->mesh.triangles.size(),
+        .triangles =
+            contract::metric::TriangleCount(diced->mesh.triangles.size()),
     });
     LogDiced(*diced, end.wall - start.wall);
   }

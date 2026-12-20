@@ -50,6 +50,8 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/image/channels.h"
@@ -432,8 +434,10 @@ void TevDisplay::Update(const contract::product::PixelWindow& region) {
   // tev's image is the data window, so the region goes relative to the
   // window's top left pixel.
   const contract::product::PixelWindow& window = product_->window;
-  packet_.Put(static_cast<std::int32_t>(region.x_min - window.x_min));
-  packet_.Put(static_cast<std::int32_t>(region.y_min - window.y_min));
+  const base::math::Vector2i<base::math::Raster> offset =
+      region.first - window.first;
+  packet_.Put(offset.x());
+  packet_.Put(offset.y());
   packet_.Put(static_cast<std::int32_t>(region.width()));
   packet_.Put(static_cast<std::int32_t>(region.height()));
   PutLayout(region);
@@ -484,10 +488,10 @@ void TevDisplay::PutPixels(const contract::product::RenderedVar& var,
   // The render buffer covers the whole data window. So each row of the
   // region is a contiguous run of `values` floats. The row's and the
   // region's offsets in the window locate it.
-  for (std::int32_t row = region.y_min; row < region.y_end; ++row) {
+  for (std::int32_t row = region.first.y(); row < region.end.y(); ++row) {
     const std::size_t first =
-        (static_cast<std::size_t>(row - window.y_min) * window_width) +
-        static_cast<std::size_t>(region.x_min - window.x_min);
+        (static_cast<std::size_t>(row - window.first.y()) * window_width) +
+        static_cast<std::size_t>(region.first.x() - window.first.x());
     const std::span<const float> row_values =
         var.pixels.subspan(first * channels, values);
     if (is_half) {

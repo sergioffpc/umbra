@@ -92,6 +92,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -124,10 +126,9 @@ struct DenoiseDevice {
 // Each span holds exactly width × height pixels of its channels, or Denoise
 // fails.
 struct DenoiseImages {
-  // The pixels of a row, above 0: the width of the product's data window.
-  std::int32_t width = 0;
-  // The rows, above 0: the height of the product's data window.
-  std::int32_t height = 0;
+  // The pixels of a row, then the rows, each above 0: the size of the
+  // product's data window.
+  base::math::Vector2i<base::math::Raster> size;
   // The noisy color, RGBA. RGB is linear ACEScg radiance, unbounded above.
   // The alpha is the coverage, in [0, 1].
   std::span<const float> color;

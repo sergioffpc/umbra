@@ -27,7 +27,7 @@ Public headers (`include/umbra/contract/film/`):
     which a GPU reads as plain data. The count plane, each pixel's samples,
     comes first. One float32 plane per render var follows, as the var's
     render buffer. A film holds at most `kMaxFilmPlanes` planes.
-  - `PixelIndex` finds a pixel in a plane and in its render buffer.
+  - `PixelIndexOf` finds a pixel in a plane and in its render buffer.
   - Each var's plane holds the running mean of the device's samples.
     `UpdateMean` updates it by a batch of passes, weighted by the batch's
     samples. `PassBatch` is such a batch, and `PassCounts` its counts.

@@ -277,10 +277,8 @@ class Stage {
                 .resolution = {side, side},
                 .window =
                     {
-                        .x_min = 0,
-                        .y_min = 0,
-                        .x_end = side,
-                        .y_end = side,
+                        .first = {0, 0},
+                        .end = {side, side},
                     },
             },
         .samples_per_pixel = base::quantity::SampleCount(samples),

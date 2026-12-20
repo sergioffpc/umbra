@@ -37,7 +37,7 @@ contract::product::FrameParameters FrameOf(contract::prim::CameraId camera) {
       .image =
           {
               .resolution = {4, 4},
-              .window = {.x_min = 0, .y_min = 0, .x_end = 4, .y_end = 4},
+              .window = {.first = {0, 0}, .end = {4, 4}},
               .pixel_aspect_ratio = 1.0F,
               .aspect_ratio_conform_policy =
                   contract::product::AspectRatioConformPolicy::kExpandAperture,

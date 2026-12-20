@@ -584,8 +584,9 @@ Buffers Render(pipeline::Device& device, const Product& product,
               .resolution = product.resolution,
               .window =
                   {
-                      .x_end = product.resolution.at(0),
-                      .y_end = product.resolution.at(1),
+                      .first = {},
+                      .end = {product.resolution.at(0),
+                              product.resolution.at(1)},
                   },
           },
       .samples_per_pixel = base::quantity::SampleCount(product.samples),

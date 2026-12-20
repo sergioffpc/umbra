@@ -59,10 +59,8 @@ PixelWindow PixelWindowOf(const std::array<std::int32_t, 2>& resolution,
   const std::array<std::int32_t, 2> rows =
       PixelRange((1.0 - y_max) * height, (1.0 - y_min) * height);
   return {
-      .x_min = columns.at(0),
-      .y_min = rows.at(0),
-      .x_end = columns.at(1),
-      .y_end = rows.at(1),
+      .first = {columns.at(0), rows.at(0)},
+      .end = {columns.at(1), rows.at(1)},
   };
 }
 

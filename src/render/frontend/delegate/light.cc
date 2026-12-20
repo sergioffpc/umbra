@@ -645,7 +645,7 @@ void LightPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
   *dirty_bits = pxr::HdLight::Clean;
   delegate_ = scene_delegate;
   Read(*scene_delegate);
-  counter_->Add(1);
+  counter_->Add();
   if (state_ == LightState::kConverted) {
     UMBRA_LOG_TRACE(kUsd, "synced {} ({} light)", GetId().GetString(),
                     contract::prim::kLightShapeNames.at(light_.shape.index()));

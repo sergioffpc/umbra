@@ -31,8 +31,7 @@ TEST(PixelWindowOfTest, IncludesEveryPixelOfTheFullWindow) {
   const PixelWindow window =
       PixelWindowOf(kResolution, {0.0F, 0.0F, 1.0F, 1.0F});
 
-  EXPECT_EQ(window,
-            (PixelWindow{.x_min = 0, .y_min = 0, .x_end = 8, .y_end = 4}));
+  EXPECT_EQ(window, (PixelWindow{.first = {0, 0}, .end = {8, 4}}));
 }
 
 // A window within the image crops it to the pixels whose centers lie in
@@ -43,8 +42,7 @@ TEST(PixelWindowOfTest, CropsToThePixelsWhoseCentersLieInTheWindow) {
   const PixelWindow window =
       PixelWindowOf(kResolution, {0.0F, 0.0F, 0.5F, 0.5F});
 
-  EXPECT_EQ(window,
-            (PixelWindow{.x_min = 0, .y_min = 2, .x_end = 4, .y_end = 4}));
+  EXPECT_EQ(window, (PixelWindow{.first = {0, 2}, .end = {4, 4}}));
 }
 
 // A pixel whose center lies on the window's edge is included.
@@ -54,8 +52,7 @@ TEST(PixelWindowOfTest, IncludesAPixelWhoseCenterIsOnTheEdge) {
   const PixelWindow window =
       PixelWindowOf(kResolution, {0.1875F, 0.375F, 0.6875F, 0.625F});
 
-  EXPECT_EQ(window,
-            (PixelWindow{.x_min = 1, .y_min = 1, .x_end = 6, .y_end = 3}));
+  EXPECT_EQ(window, (PixelWindow{.first = {1, 1}, .end = {6, 3}}));
 }
 
 // A window beyond [0, 1]² overscans: it covers pixels at negative
@@ -65,8 +62,7 @@ TEST(PixelWindowOfTest, OverscansBeyondTheResolution) {
   const PixelWindow window =
       PixelWindowOf(kResolution, {-0.25F, -0.25F, 1.25F, 1.25F});
 
-  EXPECT_EQ(window,
-            (PixelWindow{.x_min = -2, .y_min = -1, .x_end = 10, .y_end = 5}));
+  EXPECT_EQ(window, (PixelWindow{.first = {-2, -1}, .end = {10, 5}}));
 }
 
 // A window that holds no pixel center covers no pixel, even when it is not

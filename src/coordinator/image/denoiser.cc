@@ -43,6 +43,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
@@ -141,11 +143,11 @@ std::expected<base::bridge::oidn::Device, Error> NewDevice(
 // 0, or when a span does not hold exactly that many pixels of its channels.
 // The color and the output have 4 channels, the albedo and the normal 3.
 std::size_t PixelsOf(const DenoiseImages& images) {
-  if (images.width <= 0 || images.height <= 0) {
+  if (images.size.x() <= 0 || images.size.y() <= 0) {
     return 0;
   }
-  const std::size_t pixels = static_cast<std::size_t>(images.width) *
-                             static_cast<std::size_t>(images.height);
+  const std::size_t pixels = static_cast<std::size_t>(images.size.x()) *
+                             static_cast<std::size_t>(images.size.y());
   const bool fits =
       images.color.size() == pixels * 4 && images.albedo.size() == pixels * 3 &&
       images.normal.size() == pixels * 3 && images.output.size() == pixels * 4;
@@ -206,8 +208,7 @@ struct Denoiser::State {
   // The size, in pixels, for which the buffers are allocated and the
   // filters committed. It is 0 × 0 before the first denoise and after a
   // failure.
-  std::int32_t width = 0;
-  std::int32_t height = 0;
+  base::math::Vector2i<base::math::Raster> size;
 
   // Creates the filters, with their parameters and progress monitors.
   std::expected<void, Error> CreateFilters();
@@ -263,11 +264,11 @@ std::expected<void, Error> Denoiser::State::CreateFilters() {
 
 std::expected<void, Error> Denoiser::State::Resize(
     const DenoiseImages& images) {
-  if (images.width == width && images.height == height && !color.IsEmpty()) {
+  if (images.size == size && !color.IsEmpty()) {
     return {};
   }
-  const auto columns = static_cast<std::size_t>(images.width);
-  const auto rows = static_cast<std::size_t>(images.height);
+  const auto columns = static_cast<std::size_t>(images.size.x());
+  const auto rows = static_cast<std::size_t>(images.size.y());
   if (auto allocated = Allocate(columns * rows); !allocated.has_value()) {
     return allocated;
   }
@@ -276,10 +277,9 @@ std::expected<void, Error> Denoiser::State::Resize(
     color = Buffer();
     return checked;
   }
-  width = images.width;
-  height = images.height;
+  size = images.size;
   // Four buffers: two of RGBA pixels and two of RGB ones.
-  UMBRA_LOG_DEBUG(kOidn, "buffers for {}x{} pixels, {}", width, height,
+  UMBRA_LOG_DEBUG(kOidn, "buffers for {}x{} pixels, {}", size.x(), size.y(),
                   (kRgbaPixel + kRgbPixel) * std::uint64_t{2 * columns * rows});
   return {};
 }
@@ -289,8 +289,7 @@ std::expected<void, Error> Denoiser::State::Allocate(std::size_t pixels) {
   albedo = Buffer();
   normal = Buffer();
   output = Buffer();
-  width = 0;
-  height = 0;
+  size = {};
   color = Buffer::Create(device, kRgbaPixel * std::uint64_t{pixels});
   albedo = Buffer::Create(device, kRgbPixel * std::uint64_t{pixels});
   normal = Buffer::Create(device, kRgbPixel * std::uint64_t{pixels});
@@ -410,7 +409,7 @@ std::expected<void, Error> Denoiser::Denoise(
     return std::unexpected(Error(
         ErrorCode::kInternal,
         std::format("Open Image Denoise: images that are not {}x{} pixels",
-                    images.width, images.height)));
+                    images.size.x(), images.size.y())));
   }
   if (auto resized = state.Resize(images); !resized.has_value()) {
     return resized;

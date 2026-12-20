@@ -37,6 +37,7 @@
 #include "umbra/base/bridge/optix/programs.h"
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/math/box.h"
+#include "umbra/base/math/plane.h"
 #include "umbra/base/math/ray.h"
 #include "umbra/base/math/reach.h"
 #include "umbra/base/math/spaces.h"
@@ -137,20 +138,13 @@ __device__ std::uint64_t PixelCount() {
          static_cast<std::uint64_t>(params.window.height());
 }
 
-// A pixel of the image, by its column and its row.
-struct Pixel {
-  std::int32_t column = 0;
-  std::int32_t row = 0;
-};
-
 // The pixel at `position` in the data window, counted along its rows.
-__device__ Pixel PixelAt(std::uint64_t position) {
+__device__ base::math::Point2i<base::math::Raster> PixelAt(
+    std::uint64_t position) {
   const auto width = static_cast<std::uint64_t>(params.window.width());
-  return {
-      .column =
-          params.window.x_min + static_cast<std::int32_t>(position % width),
-      .row = params.window.y_min + static_cast<std::int32_t>(position / width),
-  };
+  return params.window.first + base::math::Vector2i<base::math::Raster>(
+                                   static_cast<std::int32_t>(position % width),
+                                   static_cast<std::int32_t>(position / width));
 }
 
 // The base color of the triangle `triangle` of the prototype `prototype`:
@@ -477,7 +471,8 @@ __device__ void FoldIntoFilm(const integrator::PixelSums& sums,
               static_cast<unsigned long long>(sums.dropped().Value()));
   }
   const std::uint64_t pixels = PixelCount();
-  const Pixel pixel = PixelAt(sample % pixels);
+  const base::math::Point2i<base::math::Raster> pixel =
+      PixelAt(sample % pixels);
   const auto earlier = static_cast<std::uint32_t>(sample / pixels);
   render::backend::pixel::AccumulatePixel(
       render::backend::pixel::Exposed(sums.Mean(),
@@ -485,8 +480,7 @@ __device__ void FoldIntoFilm(const integrator::PixelSums& sums,
       {.before = base::quantity::SamplesIn(params.rendered) +
                  base::quantity::SampleCount(earlier),
        .batch = sums.samples()},
-      contract::film::PixelIndex(params.window, pixel.column, pixel.row),
-      params.layout,
+      contract::film::PixelIndexOf(params.window, pixel), params.layout,
       {reinterpret_cast<float*>(params.film), params.layout.floats.Value()});
 }
 
@@ -495,7 +489,8 @@ __device__ void FoldIntoFilm(const integrator::PixelSums& sums,
 // pass sample / pixels.
 __device__ render::backend::sampler::Sampler SamplerOf(std::uint64_t sample) {
   const std::uint64_t pixels = PixelCount();
-  const Pixel pixel = PixelAt(sample % pixels);
+  const base::math::Point2i<base::math::Raster> pixel =
+      PixelAt(sample % pixels);
   const base::quantity::PassIndex pass =
       params.passes.first +
       base::quantity::PassCount(static_cast<std::uint32_t>(sample / pixels));
@@ -506,7 +501,7 @@ __device__ render::backend::sampler::Sampler SamplerOf(std::uint64_t sample) {
       .frame = params.frame,
       .passes = params.passes,
   };
-  return integrator::SamplerOf(sampling, {pixel.column, pixel.row}, pass);
+  return integrator::SamplerOf(sampling, pixel, pass);
 }
 
 }  // namespace
@@ -549,13 +544,13 @@ extern "C" __global__ void __raygen__camera() {
     return;
   }
   const std::uint64_t sample = control.first + path;
-  const backend::Pixel pixel = backend::PixelAt(sample % backend::PixelCount());
+  const umbra::base::math::Point2i<umbra::base::math::Raster> pixel =
+      backend::PixelAt(sample % backend::PixelCount());
   const umbra::render::backend::sampler::Sampler sampler =
       backend::SamplerOf(sample);
   const umbra::render::backend::camera::CameraRay ray =
       umbra::render::backend::camera::GenerateRay(
-          params.camera, {pixel.column, pixel.row},
-          integrator::DrawCameraSamples(sampler));
+          params.camera, pixel, integrator::DrawCameraSamples(sampler));
   const backend::PathArrays& paths = params.paths;
   paths.samplers[path] = sampler;
   paths.rays[path] = {

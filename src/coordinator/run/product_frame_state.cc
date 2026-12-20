@@ -189,7 +189,7 @@ checkpoint::CheckpointProduct CheckpointProductOf(
   checkpoint::CheckpointProduct out{
       .file = product.file,
       .resolution = product.resolution,
-      .data_origin = {product.window.x_min, product.window.y_min},
+      .data_origin = {product.window.first.x(), product.window.first.y()},
       .data_size = {product.window.width(), product.window.height()},
       .samples_per_pixel = product.samples_per_pixel,
       .ranges = {},

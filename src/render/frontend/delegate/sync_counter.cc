@@ -94,8 +94,10 @@ void SyncCounter::AddDicing(const Dicing& dicing) {
   diced_.fetch_add(1, std::memory_order_relaxed);
   dicing_work_.fetch_add((dicing.end.wall - dicing.start.wall).count(),
                          std::memory_order_relaxed);
-  cage_triangles_.fetch_add(dicing.cage_triangles, std::memory_order_relaxed);
-  diced_triangles_.fetch_add(dicing.triangles, std::memory_order_relaxed);
+  cage_triangles_.fetch_add(dicing.cage_triangles.Value(),
+                            std::memory_order_relaxed);
+  diced_triangles_.fetch_add(dicing.triangles.Value(),
+                             std::memory_order_relaxed);
   StoreMin(first_start_, dicing.start.wall.time_since_epoch().count());
   StoreMax(last_end_, dicing.end.wall.time_since_epoch().count());
   StoreMin(first_cpu_, dicing.start.cpu.count());

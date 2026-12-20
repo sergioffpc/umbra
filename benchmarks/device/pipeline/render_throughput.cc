@@ -92,7 +92,7 @@ contract::product::Image WindowImage(std::int64_t window) {
   const std::array<std::int32_t, 2> resolution = WindowResolution(window);
   return {
       .resolution = resolution,
-      .window = {.x_end = resolution.at(0), .y_end = resolution.at(1)},
+      .window = {.first = {}, .end = {resolution.at(0), resolution.at(1)}},
   };
 }
 
