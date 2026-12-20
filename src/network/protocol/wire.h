@@ -406,6 +406,19 @@ inline std::chrono::nanoseconds GetDuration(WireReader& wire) {
   return std::chrono::nanoseconds(wire.Get<std::int64_t>());
 }
 
+// Reads a duration of fractional seconds: 64 bits, its nanoseconds. Every
+// count below 2⁵¹, 26 days, survives the double and writes back as itself.
+// A larger count may not. The read fails on a count that would not, so a
+// duration that reads crosses again as its own bytes.
+inline std::chrono::duration<double> GetSeconds(WireReader& wire) {
+  const auto count = wire.Get<std::int64_t>();
+  const std::chrono::duration<double> time = std::chrono::nanoseconds(count);
+  if (NanosecondsOf(time) != count) {
+    wire.Fail();
+  }
+  return time;
+}
+
 // Writes an optional duration: a byte, 1 when `time` holds a duration, then
 // the duration.
 template <typename Duration>
@@ -421,6 +434,18 @@ inline std::optional<std::chrono::nanoseconds> GetOptionalDuration(
     WireReader& wire) {
   return GetOptional<std::int64_t>(wire).transform(
       [](std::int64_t count) { return std::chrono::nanoseconds(count); });
+}
+
+// Reads an optional duration of fractional seconds, as PutOptionalDuration
+// writes one. Its duration reads as GetSeconds reads one.
+inline std::optional<std::chrono::duration<double>> GetOptionalSeconds(
+    WireReader& wire) {
+  const auto has = wire.Get<std::uint8_t>();
+  if (has > 1) {
+    wire.Fail();
+    return std::nullopt;
+  }
+  return has == 1 ? std::optional(GetSeconds(wire)) : std::nullopt;
 }
 
 }  // namespace umbra::network::protocol::internal

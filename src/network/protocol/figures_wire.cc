@@ -58,14 +58,14 @@ void PutIo(WireWriter& out, const base::machine::IoFigures& figures) {
 
 base::machine::IoFigures GetIo(WireReader& wire) {
   base::machine::IoFigures figures;
-  figures.blocked = GetOptionalDuration(wire);
+  figures.blocked = GetOptionalSeconds(wire);
   figures.major_faults = wire.Get<std::uint64_t>();
   figures.read_bytes = GetBytes(wire);
   figures.written_bytes = GetBytes(wire);
   figures.network_read_bytes = GetOptionalBytes(wire);
   figures.network_written_bytes = GetOptionalBytes(wire);
-  figures.sampled_disk_blocked = GetOptionalDuration(wire);
-  figures.sampled_network_blocked = GetOptionalDuration(wire);
+  figures.sampled_disk_blocked = GetOptionalSeconds(wire);
+  figures.sampled_network_blocked = GetOptionalSeconds(wire);
   return figures;
 }
 
@@ -80,7 +80,7 @@ void PutLoad(WireWriter& out, const contract::metric::LoadStatistics& load) {
 
 contract::metric::LoadStatistics GetLoad(WireReader& wire) {
   contract::metric::LoadStatistics load;
-  load.time = GetDuration(wire);
+  load.time = GetSeconds(wire);
   load.layers = wire.Get<std::uint64_t>();
   load.prims = wire.Get<std::uint64_t>();
   load.layer_bytes = GetBytes(wire);
@@ -121,7 +121,7 @@ void PutSync(WireWriter& out, const contract::metric::SyncStatistics& sync) {
 
 contract::metric::SyncStatistics GetSync(WireReader& wire) {
   contract::metric::SyncStatistics sync;
-  sync.time = GetDuration(wire);
+  sync.time = GetSeconds(wire);
   sync.prims = wire.Get<std::uint64_t>();
   sync.triangles = wire.Get<std::uint64_t>();
   sync.host_copy_bytes = GetBytes(wire);
@@ -139,13 +139,13 @@ contract::metric::SyncStatistics GetSync(WireReader& wire) {
   }
   for (contract::metric::PrimSyncStatistics& type : sync.prim_types) {
     type.prims = wire.Get<std::uint64_t>();
-    type.work = GetDuration(wire);
+    type.work = GetSeconds(wire);
   }
   contract::metric::DicingStatistics& dicing = sync.dicing;
   dicing.meshes = wire.Get<std::uint64_t>();
-  dicing.work = GetDuration(wire);
-  dicing.wall = GetDuration(wire);
-  dicing.cpu = GetDuration(wire);
+  dicing.work = GetSeconds(wire);
+  dicing.wall = GetSeconds(wire);
+  dicing.cpu = GetSeconds(wire);
   dicing.cage_triangles = wire.Get<std::uint64_t>();
   dicing.triangles = wire.Get<std::uint64_t>();
   return sync;
@@ -167,13 +167,13 @@ contract::metric::CommitFigures GetCommit(WireReader& wire) {
   contract::metric::CommitFigures commit;
   commit.held_bytes = GetBytes(wire);
   commit.copied_bytes = GetBytes(wire);
-  commit.copy_time = GetDuration(wire);
+  commit.copy_time = GetSeconds(wire);
   commit.structures_kept = wire.Get<std::uint64_t>();
   commit.structures_refit = wire.Get<std::uint64_t>();
   commit.structures_rebuilt = wire.Get<std::uint64_t>();
-  commit.structures_time = GetDuration(wire);
+  commit.structures_time = GetSeconds(wire);
   commit.tlas_instances = wire.Get<std::uint64_t>();
-  commit.tlas_time = GetDuration(wire);
+  commit.tlas_time = GetSeconds(wire);
   return commit;
 }
 
@@ -192,14 +192,14 @@ void PutSystem(WireWriter& out, const base::machine::SystemFigures& system) {
 base::machine::SystemFigures GetSystem(WireReader& wire) {
   base::machine::SystemFigures system;
   system.major_faults = wire.Get<std::uint64_t>();
-  system.memory_stalled = GetOptionalDuration(wire);
+  system.memory_stalled = GetOptionalSeconds(wire);
   system.memory_limit = GetOptionalBytes(wire);
   system.memory_limit_reached = wire.Get<std::uint64_t>();
   system.cpu_limit = GetOptional<double>(wire);
-  system.throttled = GetDuration(wire);
+  system.throttled = GetSeconds(wire);
   system.cpus = wire.Get<std::uint64_t>();
-  system.cpu_pressure = GetOptionalDuration(wire);
-  system.cpu_usage = GetOptionalDuration(wire);
+  system.cpu_pressure = GetOptionalSeconds(wire);
+  system.cpu_usage = GetOptionalSeconds(wire);
   return system;
 }
 
@@ -231,12 +231,12 @@ DeviceFigures GetDevice(WireReader& wire) {
     DeviceProductFigures& rendered = device.products.emplace_back();
     rendered.passes = wire.GetPasses();
     rendered.batches = wire.GetBatches();
-    rendered.batch_time = GetDuration(wire);
-    rendered.time = GetDuration(wire);
-    rendered.waiting = GetDuration(wire);
+    rendered.batch_time = GetSeconds(wire);
+    rendered.time = GetSeconds(wire);
+    rendered.waiting = GetSeconds(wire);
     rendered.dropped_samples = wire.Get<std::uint64_t>();
   }
-  device.waiting = GetDuration(wire);
+  device.waiting = GetSeconds(wire);
   return device;
 }
 
@@ -273,14 +273,14 @@ RenderNodeFigures GetFigures(WireReader& wire) {
     figures.load = GetLoad(wire);
   }
   figures.sync = GetSync(wire);
-  figures.commit = GetDuration(wire);
+  figures.commit = GetSeconds(wire);
   const std::uint64_t devices = wire.GetCount(kDeviceFiguresBytes);
   for (std::uint64_t index = 0; index < devices && !wire.HasFailed(); ++index) {
     figures.devices.push_back(GetDevice(wire));
   }
-  figures.film_wait = GetDuration(wire);
+  figures.film_wait = GetSeconds(wire);
   figures.send_buffer_ceiling = GetOptionalBytes(wire);
-  figures.time = GetDuration(wire);
+  figures.time = GetSeconds(wire);
   figures.peak_rss_bytes = GetBytes(wire);
   figures.system = GetSystem(wire);
   figures.scene_file_system.kind =
