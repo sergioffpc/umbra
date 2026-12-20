@@ -523,7 +523,9 @@ share a frame.
   4. The render node opens the stage itself. That may take minutes, while
      the other render nodes render on. Its heartbeats come from the run on.
      The coordinator node hears them, and keeps the render node out of the
-     run until it is ready. Any other message turns it away.
+     run until it is ready. Any other message turns it away. A render node
+     silent for 5 s as it opens the stage is lost, as an accepted one is.
+     So a render node that hangs as it joins holds the run no longer.
   5. The render node says it is ready (`kReady`), with the identity of the
      stage it opened (`include/umbra/contract/provenance/stage_identity.h`).
   6. The coordinator node accepts the render node (`kAccepted`) only when
@@ -662,7 +664,8 @@ share a frame.
   has folded. A render node is lost in four cases:
   - Its connection closes or fails.
   - It has been silent for 5 s
-    (`include/umbra/network/protocol/liveness.h`). The coordinator node
+    (`include/umbra/network/protocol/liveness.h`), joining or accepted.
+    Its silence counts from the run it is sent. The coordinator node
     sends each render node a heartbeat (`kHeartbeat`) every second, from a
     thread of its own. It sends them whatever the thread that runs the
     render is doing, joining the last frame's write included. It judges
@@ -992,6 +995,8 @@ devices. So the coordinator node asks the parent each round whether its
 child still runs (`RunRequest::awaited`). Without a cluster, the coordinator
 node fails the run once the child has ended and no other render node is in
 the run or joining it. It does not wait for a render node that never comes.
+A child that hangs as it opens the stage still runs. Silent for 5 s, it is
+lost before it joined, and the run fails too. The parent then kills it.
 
 `--dry-run` stops the flow after the options are read. It listens on
 nothing, forks nothing and reads no hardware. It does the following:

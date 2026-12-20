@@ -18,7 +18,8 @@
 //       turns it away.
 //    d. A joining render node's leave, or any other message of it, turns
 //       it away.
-//    e. A joining render node that is lost is forgotten.
+//    e. A joining render node that is lost is forgotten. It is lost when its
+//       connection closes, or when it is silent too long, as in step 5.
 //    Every heartbeat's sampled waits, a joining or an accepted render
 //    node's, go on the process's board of waits for the IO line. A render
 //    node that leaves the members leaves that board too.
@@ -30,9 +31,12 @@
 //    condition in memory. At kIdle, the rest delays a render node's request
 //    by at most a millisecond. The render node's block lasts T. An idle
 //    coordinator node wakes once a millisecond.
-// 5. In the round, a render node in the run is lost when two things hold.
-//    Its connection has nothing waiting, and it was last heard from more
-//    than kSilence ago.
+// 5. In the round, a render node is lost when two things hold. Its
+//    connection has nothing waiting, and it was last heard from more than
+//    kSilence ago. A render node beats from the run on, while it opens its
+//    stage too (docs/adr/0077-a-hello-names-the-render-nodes-host.md). So
+//    its silence counts from the moment it is sent the run, joining or
+//    accepted.
 // 6. The heartbeat thread reads the clock every kBeatPoll. Once
 //    kHeartbeatInterval has passed since the last heartbeat, it sends one
 //    to each render node in the run. Those render nodes are the accepted
@@ -67,6 +71,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -248,24 +253,15 @@ std::optional<MemberEvent> Members::Look(std::size_t position) {
       member.link.control->Receive(std::chrono::milliseconds(0));
   if (received.has_value() && received->status == ReceiveStatus::kTimedOut) {
     // Silence is judged only once nothing is waiting. See liveness.h.
-    if (!member.IsLive() ||
-        (*clock_)() - member.heard <= network::protocol::kSilence) {
+    if ((*clock_)() - member.heard <= network::protocol::kSilence) {
       return std::nullopt;
     }
-    return MemberEvent{
-        .kind = MemberEvent::Kind::kLost,
-        .member = &member,
-        .received = {},
-        .reason = std::format("it sent nothing for {} s",
-                              network::protocol::kSilence.count()),
-    };
+    return Silent(position);
   }
   if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
     return Lost(position);
   }
-  if (member.IsLive()) {
-    member.heard = (*clock_)();
-  }
+  member.heard = (*clock_)();
   return Received(position, *received);
 }
 
@@ -281,10 +277,34 @@ MemberEvent Members::Lost(std::size_t position) {
                                         : member.closed,
     };
   }
-  UMBRA_LOG_WARNING(kCluster, "Lost {} before it joined", member.Name());
+  ForgetJoining(position, "its connection closed");
+  return {};
+}
+
+MemberEvent Members::Silent(std::size_t position) {
+  Member& member = *members_.at(position);
+  std::string reason = std::format("it sent nothing for {} s",
+                                   network::protocol::kSilence.count());
+  if (member.state == Member::State::kAccepted) {
+    return {
+        .kind = MemberEvent::Kind::kLost,
+        .member = &member,
+        .received = {},
+        .reason = std::move(reason),
+    };
+  }
+  ForgetJoining(position, reason);
+  return {};
+}
+
+void Members::ForgetJoining(std::size_t position, std::string_view why) {
+  const Member& member = *members_.at(position);
+  UMBRA_LOG_WARNING(kCluster, "Lost {} before it joined: {}", member.Name(),
+                    why);
+  member.link.control->Close();
   base::machine::ForgetLiveWaits(member.figures.number);
   members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(position));
-  return {};
+  lost_joining_ = LostJoining::kYes;
 }
 
 MemberEvent Members::Received(std::size_t position,
@@ -316,6 +336,8 @@ void Members::Admit(network::transport::Link link) {
   UMBRA_LOG_DEBUG(kCluster, "join: {} connected from {}, sent the run",
                   member->Name(),
                   network::transport::FormatEndpoint(member->link.peer));
+  // The render node beats from the run on, so its silence counts from now.
+  member->heard = (*clock_)();
   members_.push_back(std::move(member));
 }
 
@@ -393,7 +415,6 @@ MemberEvent Members::Join(std::size_t position,
                  member.figures.number, member.figures.host, devices,
                  base::diagnostic::Plural(devices, "device", "devices"));
   member.state = Member::State::kAccepted;
-  member.heard = (*clock_)();
   accepted_.push_back(&member);
   {
     const std::scoped_lock lock(in_run_mutex_);

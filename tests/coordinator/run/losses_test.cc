@@ -15,8 +15,9 @@
 //    once, and the run ends on the other render nodes.
 // 3. A render node that leaves sends its partial films first. It returns
 //    only the passes that no partial film holds.
-// 4. A render node silent for 5 s is lost. The coordinator node waits for a
-//    render node it hears, however long it goes without a partial film.
+// 4. A render node silent for 5 s is lost, joining or accepted. The
+//    coordinator node waits for a render node it hears, however long it goes
+//    without a partial film.
 // 5. A render node is lost, as if its connection closes, when its message
 //    does not decode or its partial film does not fit. The run goes on.
 // 6. Once the last render node is gone, a run with a cluster waits for
@@ -27,6 +28,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -50,6 +52,8 @@ namespace {
 using ::umbra::coordinator::run::scripted::BatchOf;
 using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::run::scripted::FakeRenderNode;
+using ::umbra::coordinator::run::scripted::kPatience;
+using ::umbra::coordinator::run::scripted::kQuiet;
 using ::umbra::coordinator::run::scripted::Passes;
 using ::umbra::network::transport::MessageKind;
 using ::umbra::render::frontend::session::StageRender;
@@ -448,6 +452,68 @@ TEST_F(LossesTest, ARenderNodeHeardIsWaitedForHoweverLongItsFirstPass) {
   ExpectFoldedOnce(*figures, 2);
   ASSERT_EQ(figures->render_nodes.size(), 2U);
   EXPECT_TRUE(figures->render_nodes.at(0).gone.empty());
+}
+
+// A joining render node silent for 5 s is lost, as an accepted one is. It
+// connects, beats once as it opens its stage, and then hangs. The accepted
+// render node's only device sits the frame out. While a render node joins,
+// the run waits for it, since its devices may fit the frame. Once the
+// joining render node is lost, no device fits, and the run fails.
+TEST_F(LossesTest, AJoiningRenderNodeSilentFor5SecondsIsLost) {
+  CoordinatorNodeRun run(2, 1);
+  FakeRenderNode hung(run, 1, 0, "render-02");
+  ASSERT_TRUE(hung.Connect().has_value());
+  hung.Beat(0);
+  FakeRenderNode unfit(run, 1, 1, "render-01");
+  ASSERT_TRUE(unfit.Join().has_value());
+  ASSERT_EQ(unfit.AwaitFrame(), 0U);
+  EXPECT_FALSE(run.EndsWithin(kQuiet)) << "the run did not wait for the "
+                                          "joining render node";
+
+  for (int second = 0; second < 6; ++second) {
+    run.clock().Advance(std::chrono::milliseconds(1000));
+    unfit.Beat(0);
+  }
+  const bool ended = run.EndsWithin(kPatience);
+  if (!ended) {
+    // Ends the run, so that the test fails instead of hanging.
+    hung.Vanish();
+  }
+  ASSERT_TRUE(ended) << "the hung render node holds the run";
+  const auto figures = run.Result();
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kResourceExhausted);
+  EXPECT_TRUE(figures.error().message().contains("fits no device"))
+      << figures.error().message();
+}
+
+// Without a cluster, the render node the run counts on is lost when it hangs
+// as it joins, and the run fails. The render node's process still runs, so
+// the run's caller says it may still join. But its connection is closed, and
+// it cannot join any more.
+TEST_F(LossesTest, ARunWithoutAClusterFailsOnceItsJoiningRenderNodeIsLost) {
+  std::atomic<Awaited> outlook{Awaited::kMayJoin};
+  CoordinatorNodeRun run(2, 1, Cluster::kNo, [&outlook](RunRequest& request) {
+    request.awaited = [&outlook] { return outlook.load(); };
+  });
+  FakeRenderNode hung(run, 1, 0, "render-01");
+  ASSERT_TRUE(hung.Connect().has_value());
+  hung.Beat(0);
+  EXPECT_FALSE(run.EndsWithin(kQuiet)) << "the run did not wait for the "
+                                          "joining render node";
+
+  run.clock().Advance(std::chrono::milliseconds(6000));
+  const bool ended = run.EndsWithin(kPatience);
+  if (!ended) {
+    // Ends the run, so that the test fails instead of hanging.
+    outlook = Awaited::kGone;
+  }
+  ASSERT_TRUE(ended) << "the run waits for a render node it lost";
+  const auto figures = run.Result();
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kUnavailable);
+  EXPECT_TRUE(figures.error().message().contains("lost before it joined"))
+      << figures.error().message();
 }
 
 // Without a cluster, losing the last render node fails the run. The error

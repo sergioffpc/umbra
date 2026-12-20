@@ -247,11 +247,13 @@ class FrameRun {
   void StartSuspending();
 
   // Abandons the run when it waits for a render node that will never come.
-  // That render node is the one the run counts on (RunRequest::awaited),
-  // and it is gone. This applies only without a cluster, and with no render
-  // node in the run or joining it. A render node that ends before it joins
-  // closes no connection the coordinator node holds. So nothing else tells the
-  // coordinator node.
+  // That render node is the one the run counts on (RunRequest::awaited). It
+  // is gone, or it was lost before it joined. This applies only without a
+  // cluster, and with no render node in the run or joining it. A render node
+  // that ends before it joins closes no connection the coordinator node
+  // holds. So nothing else tells the coordinator node. A render node lost
+  // before it joined, as one that hangs, may still run. But its connection
+  // is closed, so it joins no more.
   void AbandonIfTheAwaitedIsGone();
 
   // Writes the periodic checkpoint when it is due, from the frame's films,
