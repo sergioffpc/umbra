@@ -124,6 +124,7 @@ jobs:
           build-args: |
             DEPS_IMAGE=${{ steps.deps.outputs.ref }}
             DEPS_SHA256=${{ steps.deps.outputs.sha256 }}
+            UMBRA_COMMIT=${{ github.sha }}
           builder: ${{ steps.buildx.outputs.name }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           provenance: false
@@ -331,6 +332,8 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: penumbra's wheel
+        env:
+          UMBRA_COMMIT: ${{ github.sha }}
         run: python3 -m forge release --wheel penumbra-assets
 
       - name: Set up QEMU

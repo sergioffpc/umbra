@@ -10,7 +10,7 @@
 // serializes it into one line of compact JSON, and a newline ends it. Here is
 // the file of one frame, wrapped and cut short for reading:
 //
-//   {"schema": 4,
+//   {"schema": 1,
 //    "run": {"umbra": "0.1.0", "commit": "a027d35c41f2", "scene": "shot.usda",
 //            "settings": "/Render/Settings"},
 //    "frame": 1001, "seconds": 78.6, "end_seconds": 79.1,
@@ -40,7 +40,7 @@
 //                      "scene_file_system": null,
 //                      "scene_file_system_kind": null}]}
 //
-// The schema's version is 4. A frame's figures are the coordinator node's and
+// The schema's version is 1. A frame's figures are the coordinator node's and
 // its render nodes'. Each render node's figures are under `render_nodes`.
 // A render node lost during the frame holds `lost: true`, and only what
 // the coordinator node measured of it.

@@ -705,7 +705,8 @@ To cut a release:
       section for it. It checks that every existing release tag is signed.
    2. The CI `release-umbra-image` jobs, one per architecture, each build
       the release image, `docker/umbra.Dockerfile`, natively, without
-      publishing it.
+      publishing it. The build argument `UMBRA_COMMIT` gives umbra the
+      commit, since the image's build has no git checkout.
    3. `python3 -m forge release --image` checks the image. It runs as UID
       65532, which owns `/work`, with no shell and no package manager. It
       has the GPU module on both architectures. The command runs
@@ -717,7 +718,9 @@ To cut a release:
       `release-assets-<arch>` artifact.
    5. The CI `release-penumbra-image` jobs, one per architecture, each
       build penumbra's wheel (`python3 -m forge release --wheel`), and from
-      it the penumbra image, `docker/penumbra.Dockerfile`.
+      it the penumbra image, `docker/penumbra.Dockerfile`. The wheel records
+      the same commit as umbra's image, through `UMBRA_COMMIT`. penumbra
+      refuses a job whose image holds umbra of another build.
    6. `python3 -m forge release --penumbra-image` checks the penumbra
       image. It runs as UID 65532 from `/var/lib/penumbra`, and penumbra is
       of the CMake project version. Its one program is Python, with no

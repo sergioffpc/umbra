@@ -33,7 +33,13 @@
 # (no submodules needed: the deps image carries the dependencies):
 #   docker buildx build -f docker/umbra.Dockerfile \
 #     --build-arg DEPS_IMAGE=ghcr.io/<owner>/umbra-deps:<tag> \
-#     --build-arg DEPS_SHA256=<digest> .
+#     --build-arg DEPS_SHA256=<digest> \
+#     --build-arg UMBRA_COMMIT="$(git rev-parse HEAD)" .
+#
+# The build context holds no git checkout. UMBRA_COMMIT gives umbra the
+# commit it is built from (cmake/GenerateBuildInfo.cmake), which `umbra
+# version` and the handshake show, and penumbra compares with its own. An
+# image built without it has the commit "unknown".
 #
 # The deps image is pinned by the SHA-256 digest of its manifest list as well
 # as named by its tag: the digest, which python3 -m forge image resolves from
@@ -53,6 +59,7 @@ ARG DEPS_SHA256
 # umbra then prints its bash completion into /completions, since the image
 # has no shell to run it.
 FROM ${DEPS_IMAGE}@sha256:${DEPS_SHA256} AS build
+ARG UMBRA_COMMIT=""
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 WORKDIR /src
 RUN --mount=type=bind,target=/src,rw \

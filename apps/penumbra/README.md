@@ -171,8 +171,9 @@ It then takes these steps:
 3. It runs `umbra render --dry-run` in that image (see
    [Checking a render without rendering it](../umbra/README.md#checking-a-render-without-rendering-it)).
    When umbra refuses the scene, settings or frames, penumbra refuses the
-   job, with umbra's message. penumbra also refuses an image whose umbra
-   prints that line with no `schema`, or another than this penumbra reads.
+   job, with umbra's message. penumbra also refuses an image whose umbra is
+   of another build than penumbra's: another version, or another commit.
+   The job's image must hold penumbra's own release.
 4. It splits the frames into tasks of `--chunk` frames, 1 by default. Each
    task is named as umbra names its run directory: `1-8`, `9-16`, …, or
    `1-15x2` with a step.

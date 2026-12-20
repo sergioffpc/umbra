@@ -88,7 +88,7 @@ struct Figures {
 // 1 on cpu0.
 FrameFile Frame(const Figures& figures) {
   const std::string text = std::format(
-      R"({{"schema":4,"run":{{"umbra":"{}","commit":"{}",)"
+      R"({{"schema":1,"run":{{"umbra":"{}","commit":"{}",)"
       R"("scene":"{}","settings":"/Render/final"}},)"
       R"("frame":{},"seconds":{},"render_seconds":{},"peak_rss_bytes":{},)"
       R"("products":[{{"file":"beauty.exr","denoise":{{"seconds":{}}},)"
@@ -242,7 +242,7 @@ FrameFile TwoRenderNodes(std::uint64_t passes, std::string_view device) {
                         R"("waiting_seconds":0.0}})",
                         device);
   const std::string text = std::format(
-      R"({{"schema":4,"run":{{"umbra":"0.5.0","commit":"a1b2c3d4e5f6",)"
+      R"({{"schema":1,"run":{{"umbra":"0.5.0","commit":"a1b2c3d4e5f6",)"
       R"("scene":"examples/cornell_box.usda","settings":"/Render/final"}},)"
       R"("frame":null,"seconds":12.0,"render_seconds":10.0,)"
       R"("render_nodes":[{{"number":1,"devices":[{0}{1}]}},)"

@@ -99,17 +99,42 @@ decision of its own:
   names its tasks after the run directory's own name, `<a>-<b>` or
   `<a>-<b>x<step>`.
 - **The stats file's schema.** Its `schema` field versions it
-  (`apps/umbra/README.md`). Scripts read it run after run.
-- **The dry-run line**, `umbra render --dry-run`'s JSON. penumbra reads it
-  from whichever release a job's image holds. The line gains a `schema`
-  field, 1, under the stats file's rule:
-  - adding a field keeps the schema;
-  - renaming or removing a field, or changing what it holds, bumps it.
+  (`apps/umbra/diagnostics.md`). Scripts read it run after run.
 
-  penumbra refuses a line of a schema it does not know, or of none.
-
-The last three are two-way doors. Each is versioned, or read by a program
+The last two are two-way doors. Each is versioned, or read by a program
 released with umbra. So a change is made and read again in one release.
+
+### Amended: every schema is 1 in 0.X.Y, and the dry-run line has none
+
+This record first listed a third two-way door, the line of `umbra render
+--dry-run`. penumbra read it from whichever release a job's image held. The
+line carried a `schema` field, 1, under the stats file's rule: adding a
+field kept the schema, and any other change bumped it. The stats file's
+schema had reached 4 under that rule.
+
+The record now says:
+
+- **Every schema is 1 while umbra's version is 0.X.Y.** That is the stats
+  file's `schema`, and the bench results' `schema` of `python3 -m forge
+  bench`. A change that adds, renames or removes a field, or changes what
+  it holds, keeps it at 1. 0.X.Y already allows a breaking change in any
+  release, and a schema bumped before 1.0 versions nothing a user relies
+  on. So the stats file's schema went from 4 back to 1. `umbra stats`
+  reads schema 1 alone, and refuses the reports of schemas 2 to 4. From
+  1.0, adding a field keeps a schema, and any other change bumps it.
+- **The dry-run line is not a format that outlives a build.** umbra and
+  penumbra ship from one release, and a job's image must hold penumbra's.
+  The line drops its `schema`, and carries umbra's build instead: its
+  `version` and its `commit` in full, as a hello does
+  (docs/adr/0077-a-hello-names-the-render-nodes-host.md). penumbra refuses
+  a line of another version or commit than its own, and a line without
+  them. Its message says that the job's image must hold penumbra's
+  release.
+- **A release stamps its commit into both programs.** The release image's
+  build has no git checkout, so umbra's commit came out `unknown`. The image
+  now takes the commit as a build argument, `UMBRA_COMMIT`. penumbra's
+  wheel records the commit it is built from. penumbra run from its source
+  tree has the commit `unknown`, as umbra built outside git does.
 
 A checkpoint is not among them. It carries no format version, and a resume
 demands the build that wrote it
@@ -139,7 +164,9 @@ around that by pinning each job's image by digest
   another build costs it one refused handshake per announcement.
 - The greeting's layout and the mDNS names are one-way doors. A change to
   either is a decision of its own, recorded as one.
-- `umbra render --dry-run`'s line carries `schema`. penumbra refuses a job
-  whose image prints another.
+- `umbra render --dry-run`'s line carries umbra's version and commit.
+  penumbra refuses a job whose image is of another build than its own.
+- A report of `umbra stats` written by a release of 0.X.Y may hold other
+  fields than the next release's, under the same schema, 1.
 - A 0.2.x machine and a later one do not pair. They may say so as a failed
   handshake rather than as two builds.

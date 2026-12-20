@@ -13,6 +13,7 @@ umbra_add_test(
   end_to_end_test.cc
   DEPENDS
   base::bridge::oiio
+  base::core
   TIMEOUT
   900)
 # The executable, and the Alembic archive of the OpenUSD bridge's tests,

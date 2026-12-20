@@ -400,12 +400,13 @@ not start, with the message the run would give. On stdout, it prints one
 line of JSON with what it resolved:
 
 ```json
-{"schema":1,"scene":"shot010","settings":"final","directory":"/mnt/renders/shot010/final","frames":[1.0,3.0,5.0]}
+{"version":"0.5.0","commit":"0fcdbdb02ceb9c4e1d2a7b3f8e6d5c4b3a291807","scene":"shot010","settings":"final","directory":"/mnt/renders/shot010/final","frames":[1.0,3.0,5.0]}
 ```
 
-- `schema` is the version of these fields, 1. It changes as the stats
-  file's version does (see
-  [Reporting a render's figures](diagnostics.md#reporting-a-renders-figures)).
+- `version` and `commit` are umbra's build, as `umbra version` prints it.
+  The commit is in full. It ends in `-dirty` when the tree had changes, and
+  is `unknown` when the build had no git checkout. penumbra refuses a line
+  of another build than its own.
 - `directory` is `<root>/<scene>/<settings>`, absolute. It is the parent of
   the run directories (see [Where a render writes](#where-a-render-writes)).
 - `frames` are the time codes the run would render, after `--step`. Without

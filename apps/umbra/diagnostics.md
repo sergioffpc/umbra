@@ -465,7 +465,7 @@ figures of loading the stage come with the first frame it rendered. Here is
 one file, wrapped for reading:
 
 ```json
-{"schema": 4,
+{"schema": 1,
  "run": {"umbra": "0.1.0", "commit": "0fcdbdb02ceb", "scene": "shot.usda",
          "settings": "/Render/final"},
  "frame": 1001, "seconds": 31.2, "end_seconds": 40.6, "render_seconds": 30.1,
@@ -520,7 +520,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | The version of these fields: 4. |
+| `schema` | The version of these fields: 1. |
 | `run.umbra` | umbra's version. |
 | `run.commit` | The commit umbra was built from. It ends in `-dirty` when the tree had changes. It is null when unknown. |
 | `run.scene` | The scene, as given on the command line. |
@@ -732,9 +732,10 @@ The samples miss three waits:
 Where the kernel hides a thread's system call from the process, as under
 some security profiles, the sampled figures are null.
 
-A new field keeps `schema` at its version. Renaming or removing a field, or
-changing what it holds, bumps `schema`. A script that ignores the fields it
-does not know reads every file of the same `schema`.
+`schema` is 1 while umbra's version is 0.X.Y. A release of 0.X.Y may add,
+rename or remove a field, or change what it holds, and `schema` stays 1. A
+script reads the files of the release it was written for. From 1.0, a new
+field keeps `schema`, and any other change bumps it.
 
 ## Hints at the end of a run
 

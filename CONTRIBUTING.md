@@ -2053,9 +2053,14 @@ program. They are listed in
 
 - The greeting's layout, the mDNS service type and the TXT keys do not
   change without an ADR of their own.
-- The stats file and the line of `umbra render --dry-run` carry a `schema`
-  field. Adding a field keeps it. Renaming or removing a field, or changing
-  what it holds, bumps the schema, and the change is breaking.
+- The stats file and the results of `python3 -m forge bench` carry a
+  `schema` field. Every schema is 1 while umbra's version is 0.X.Y. A change
+  that adds, renames or removes a field, or changes what it holds, keeps it
+  at 1, and is a breaking change. From 1.0, adding a field keeps the schema,
+  and any other change bumps it and is breaking.
+- The line of `umbra render --dry-run` carries no schema. umbra and
+  penumbra ship from one release, and penumbra refuses a line of another
+  build than its own.
 - The run directory's file names change only with penumbra, which reads
   them, in the same pull request.
 

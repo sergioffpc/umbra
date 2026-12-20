@@ -16,8 +16,8 @@ where they go. The command then takes these steps:
    The dry-run checks the render as umbra would. Its line gives the scene,
    the settings, the parent of the run directories and the time codes.
    When umbra refuses the render, the command fails with umbra's message.
-   It refuses a line of a schema other than DRY_RUN_SCHEMA, whose fields
-   may mean something else.
+   It refuses a line of another build than penumbra's, whose fields may
+   mean something else.
 4. It splits the time codes into tasks of --chunk consecutive frames. Each
    task is named as umbra names its run directory: ``<a>-<b>`` or
    ``<a>-<b>x<step>``.
@@ -48,6 +48,7 @@ import pathlib
 import subprocess
 import time
 
+import penumbra
 from penumbra import exit_status
 from penumbra import frames as frames_module
 from penumbra import models
@@ -57,13 +58,6 @@ from penumbra.commands import run_directory
 
 # How often --wait asks the engine for the job's state, in seconds.
 POLL = 2.0
-
-# The schema of the line of umbra render --dry-run that penumbra reads
-# (apps/umbra/README.md, "Checking a render without rendering it"). The
-# line is one of the formats that outlive a build
-# (docs/adr/0057-the-protocol-has-no-version-of-its-own.md). A job's image
-# may hold another release of umbra than penumbra's.
-DRY_RUN_SCHEMA = 1
 
 
 class LocalPodman:
@@ -234,19 +228,31 @@ def dry_run_arguments(
 def read_dry_run(stdout: str) -> dict:
     """Returns the line umbra render --dry-run printed, as an object.
 
+    The line is read from penumbra's own release alone
+    (apps/umbra/README.md, "Checking a render without rendering it"). It
+    carries umbra's version and commit, which must be penumbra's.
+
     Raises:
-        common.CommandError: The line is of another schema than
-            DRY_RUN_SCHEMA, or names no schema.
+        common.CommandError: The line names no build, or another build
+            than penumbra's.
     """
     resolved = json.loads(stdout)
-    schema = resolved.get("schema") if isinstance(resolved, dict) else None
-    if schema != DRY_RUN_SCHEMA:
-        said = "no schema" if schema is None else f"schema {schema}"
+    if not isinstance(resolved, dict):
+        resolved = {}
+    version, commit = resolved.get("version"), resolved.get("commit")
+    if not isinstance(version, str) or not isinstance(commit, str):
         raise common.CommandError(
             common.EXIT_USAGE,
-            f"the job's image prints a dry-run of {said}, and this penumbra"
-            f" reads schema {DRY_RUN_SCHEMA}: render it with an image of"
-            " penumbra's release",
+            "the job's image prints a dry-run that names no build: render"
+            " it with an image of penumbra's release",
+        )
+    if (version, commit) != (penumbra.__version__, penumbra.__commit__):
+        raise common.CommandError(
+            common.EXIT_USAGE,
+            f"the job's image holds umbra {version} built from {commit}, and"
+            f" this is penumbra {penumbra.__version__} built from"
+            f" {penumbra.__commit__}: the job's image must hold penumbra's"
+            " release",
         )
     return resolved
 

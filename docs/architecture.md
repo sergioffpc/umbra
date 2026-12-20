@@ -1003,14 +1003,15 @@ nothing, forks nothing and reads no hardware. It does the following:
    the business of whatever runs the render, such as penumbra
    ([0056](adr/0056-a-tasks-run-directory-decides-its-state.md)).
 5. It prints one line of JSON on stdout, serialized by `bridge::json`. The
-   line holds the version of its fields (`schema`), then what it resolved.
-   That is the scene, the settings, the settings' directory and the time
-   codes.
+   line holds umbra's build, its version and commit, then what it
+   resolved. That is the scene, the settings, the settings' directory and
+   the time codes.
 
 `--dry-run` creates nothing. Its fields are in
 [apps/umbra/README.md](../apps/umbra/README.md#checking-a-render-without-rendering-it).
-penumbra refuses a line of a `schema` it does not read ([Formats that
-outlive a build](#formats-that-outlive-a-build)).
+penumbra refuses a line of another build than its own. umbra and penumbra
+ship from one release, so the line is not a format that outlives a build
+([Formats that outlive a build](#formats-that-outlive-a-build)).
 
 `--devices=none` forks no render node. The coordinator node then renders
 only with the render nodes that join its cluster. So without `--cluster`,
@@ -2444,7 +2445,8 @@ to its messages takes nothing but a new build
 ([0057](adr/0057-the-protocol-has-no-version-of-its-own.md)). A few formats
 are read by another build, or by another program, than the one that wrote
 them. They stay still from one build to the next, and a change to one is a
-decision of its own:
+decision of its own. The line of `umbra render --dry-run` is not among
+them: penumbra reads it from its own release, and refuses another build's.
 
 | Format | Read by | Where | A change |
 | --- | --- | --- | --- |
@@ -2452,8 +2454,7 @@ decision of its own:
 | The mDNS service type, `_umbra._tcp` | Every build that browses the link | `include/umbra/network/discovery/cluster.h` | One-way. A render node no longer finds a coordinator node of an earlier build |
 | The TXT keys of a coordinator node's build, `version` and `commit` ([0070](adr/0070-the-txt-record-says-the-build.md)) | People and their scripts, through `avahi-browse`. No program of umbra's reads them | `include/umbra/network/discovery/cluster.h` | Two-way. No build reads them |
 | The run directory's file names: `checkpoint`, `stats.<frame>.json`, and the directory's own, `<a>-<b>` or `<a>-<b>x<step>` | penumbra, which reads a task's run directory ([0056](adr/0056-a-tasks-run-directory-decides-its-state.md)) | `src/coordinator/directory/`, `src/coordinator/checkpoint/`, `apps/umbra/stats_report.cc`, `apps/penumbra/penumbra/commands/run_directory.py` | Two-way. penumbra is released with umbra |
-| The stats file's schema, its `schema` field | Scripts, run after run, and `umbra stats` of the same build | `apps/umbra/stats_report.cc`, [apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures) | Two-way. `schema` is bumped |
-| The dry-run line, `umbra render --dry-run`'s JSON, its `schema` field | penumbra, from whichever release a job's image holds | `apps/umbra/commands/run_plan.cc`, `apps/penumbra/penumbra/commands/render.py` | Two-way. `schema` is bumped, and penumbra refuses one it does not read |
+| The stats file's schema, its `schema` field | Scripts, run after run, and `umbra stats` of the same build | `apps/umbra/stats_report.cc`, [apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures) | Two-way. `schema` is 1 while umbra is 0.X.Y, and a change keeps it. From 1.0, a change other than a new field bumps it |
 
 A checkpoint is not among these formats. A resume demands the build that
 wrote the checkpoint
