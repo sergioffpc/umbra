@@ -264,7 +264,7 @@ struct PassSpread {
   base::quantity::PassTotal passes;
   // The devices the frame's render data fit, over every render node.
   base::quantity::DeviceCount devices;
-  // The time the frame took to render, from its announcement to its last
+  // The time the frame took to render, from its first commit to its last
   // partial film folded.
   PhaseTime render{};
   // The devices that each render node of the frame announced as it joined,

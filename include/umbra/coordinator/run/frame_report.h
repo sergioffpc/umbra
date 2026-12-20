@@ -210,7 +210,10 @@ struct FrameReport {
   base::quantity::FrameIndex frame;
   // The frame's time code. None for the default time.
   std::optional<base::quantity::TimeCode> time_code;
-  // The frame's render, from its announcement to its last folded film.
+  // The frame's render, from the first kCommitted of the frame that the
+  // coordinator node received, from any render node, to its last folded
+  // film. What comes before the commit, such as a render node's start,
+  // counts in `time` alone. It is 0 when no render node committed the frame.
   contract::metric::PhaseTime render{};
   // The frame's whole time on the coordinator node, from its announcement to
   // the end of its last write.

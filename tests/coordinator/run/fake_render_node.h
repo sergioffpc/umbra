@@ -30,6 +30,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -255,9 +256,11 @@ class FakeRenderNode {
   }
 
   // Reads the next frame announced and commits it. Returns the frame's
-  // number.
-  std::uint32_t AwaitFrame() {
+  // number. The render node waits `slow` before it commits, as one whose
+  // devices take that long to start does.
+  std::uint32_t AwaitFrame(std::chrono::milliseconds slow = {}) {
     const Message frame = Next();
+    std::this_thread::sleep_for(slow);
     EXPECT_EQ(frame.kind, MessageKind::kFrame);
     const auto announced = network::protocol::ReadFrame(frame.payload);
     EXPECT_TRUE(announced.has_value());
