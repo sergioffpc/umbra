@@ -340,7 +340,7 @@ void AddUmbraContext() {
 
   const auto nodes = umbra::base::machine::ReadCpuNodes();
   std::string model;
-  int cores = 0;
+  umbra::base::machine::CoreCount cores;
   if (nodes.has_value() && !nodes->empty()) {
     model = nodes->front().model;
     for (const umbra::base::machine::CpuNode& node : *nodes) {
@@ -348,7 +348,7 @@ void AddUmbraContext() {
     }
   }
   benchmark::AddCustomContext("cpu_model", OrUnknown(model));
-  benchmark::AddCustomContext("cpu_cores", std::to_string(cores));
+  benchmark::AddCustomContext("cpu_cores", std::to_string(cores.Value()));
   benchmark::AddCustomContext(
       "cpu_isa", std::string(umbra::base::machine::CpuVectorIsa()));
   benchmark::AddCustomContext(

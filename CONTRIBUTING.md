@@ -680,8 +680,9 @@ enforce these rules.
     (`include/umbra/base/quantity/quantity.h`);
   - an index or a count is an `Index<Tag>` or a `Count<Tag>`
     (`include/umbra/base/quantity/index.h`). The tags of a run's frames,
-    products, passes and samples, and of a render node's devices, are in
-    `include/umbra/base/quantity/numbered.h`;
+    products, passes and samples, of a render node's devices, and of what
+    other components share, are in `include/umbra/base/quantity/numbered.h`.
+    A tag that one module counts lives beside its concept, in that module;
   - a share is a `Fraction` (`include/umbra/base/quantity/fraction.h`);
   - a duration of the host is a `std::chrono` duration. `.count()` appears
     only at a boundary;

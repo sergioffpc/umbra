@@ -442,7 +442,7 @@ void TevDisplay::Update(const contract::product::PixelWindow& region) {
                      static_cast<std::size_t>(region.height());
   std::size_t values = 0;
   for (const contract::product::RenderedVar& var : vars_) {
-    values += count * var.var->channels;
+    values += count * var.var->channels.Value();
   }
   packet_.Reserve(values * sizeof(float));
   for (const contract::product::RenderedVar& var : vars_) {
@@ -464,11 +464,11 @@ void TevDisplay::PutLayout(const contract::product::PixelWindow& region) {
     for (std::size_t channel = 0; channel < ShownChannels(var); ++channel) {
       packet_.Put(static_cast<std::int64_t>(first_value + channel));
     }
-    first_value += count * var.var->channels;
+    first_value += count * var.var->channels.Value();
   }
   for (const contract::product::RenderedVar& var : vars_) {
     for (std::size_t channel = 0; channel < ShownChannels(var); ++channel) {
-      packet_.Put(static_cast<std::int64_t>(var.var->channels));
+      packet_.Put(static_cast<std::int64_t>(var.var->channels.Value()));
     }
   }
 }
@@ -477,7 +477,7 @@ void TevDisplay::PutPixels(const contract::product::RenderedVar& var,
                            const contract::product::PixelWindow& region) {
   const contract::product::PixelWindow& window = product_->window;
   const auto window_width = static_cast<std::size_t>(window.width());
-  const std::size_t channels = var.var->channels;
+  const std::size_t channels = var.var->channels.Value();
   const std::size_t values =
       static_cast<std::size_t>(region.width()) * channels;
   const bool is_half = var.var->type == contract::product::ChannelType::kHalf;

@@ -214,6 +214,17 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline contract::film::PassCounts WeightsOf(
              : own;
 }
 
+// The floats of `film` that `plane` holds of pixel `pixel`: one for each of
+// the plane's channels.
+UMBRA_HOST_DEVICE [[nodiscard]] inline std::span<float> PixelFloats(
+    std::span<float> film, const contract::film::FilmPlane& plane,
+    std::uint64_t pixel) UMBRA_NONBLOCKING {
+  const contract::film::FilmFloatIndex first =
+      plane.offset + contract::film::FloatsOf(base::quantity::PixelCount(pixel),
+                                              plane.channels);
+  return film.subspan(first.Position(), plane.channels.Value());
+}
+
 }  // namespace accumulation_internal
 
 // Takes `value`, the mean of a batch, into each plane of `layout` in
@@ -247,10 +258,10 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
                     accumulation_internal::IsDepth(value.depth),
                 "a pixel's values are finite, but for the depth of a ray that "
                 "meets nothing");
-  UMBRA_EXPECTS(pixel < layout.pixels && film.size() >= layout.floats,
-                "a device renders the pixels of the window its film is "
-                "planned and allocated for");
-  UMBRA_EXPECTS(layout.count <= contract::film::kMaxFilmPlanes,
+  UMBRA_EXPECTS(
+      pixel < layout.pixels.Value() && film.size() >= layout.floats.Value(),
+      "a device renders the pixels of the film it plans and allocates");
+  UMBRA_EXPECTS(layout.count.Value() <= contract::film::kMaxFilmPlanes,
                 "PlanFilm refuses more vars than a layout has room for");
   // The count plane starts the film: the pixel's count lies at its index.
   float& count = film.subspan(pixel, 1).front();
@@ -266,7 +277,7 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
   // planes, as a range-for over Planes() does. The PTX of nvcc runs over
   // every plane, but the program OptiX makes stops after the first one.
   // Every other var stays at zero. A loop that ends on a count works.
-  for (std::uint32_t index = 0; index < layout.count; ++index) {
+  for (std::uint32_t index = 0; index < layout.count.Value(); ++index) {
     // Device code has no at(). The index stays below `count`, which is at
     // most kMaxFilmPlanes, the size of storage.
     const contract::film::FilmPlane& plane =
@@ -275,7 +286,7 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
     // plane of ranked entries.
     accumulation_internal::UpdatePixel(
         ChannelsOf(value, plane.source), accumulation_internal::WeightsOf(own),
-        film.subspan(plane.offset + (pixel * plane.channels), plane.channels));
+        accumulation_internal::PixelFloats(film, plane, pixel));
   }
   count = contract::film::CountOf(own.before + own.batch);
 }

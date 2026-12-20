@@ -136,7 +136,7 @@ class LoggedStage final : public NodeStage {
     log_->Add(std::format("sync {}", synced_));
     // The figures name the frame they are of. A sync of frame N counts
     // 100 + N prims.
-    figures_[synced_].sync.prims = 100 + synced_;
+    figures_[synced_].sync.prims = contract::metric::PrimCount(100 + synced_);
     return products_;
   }
 
@@ -179,11 +179,11 @@ class LoggedStage final : public NodeStage {
     product.render.devices = {
         {.name = "cpu0",
          .passes = base::quantity::PassCount(10 + rendering_),
-         .batches = 7,
+         .batches = base::quantity::BatchCount(7),
          .batch_time = contract::metric::PhaseTime(0.25),
          .time = contract::metric::PhaseTime(2.0),
          .waiting = contract::metric::PhaseTime(0.25),
-         .dropped_samples = 0}};
+         .dropped_samples = base::quantity::SampleTotal(0)}};
     finished_ = rendering_;
     return {};
   }
@@ -194,7 +194,7 @@ class LoggedStage final : public NodeStage {
 
   contract::metric::LoadStatistics LoadFigures() const override {
     contract::metric::LoadStatistics load;
-    load.prims = 42;
+    load.prims = contract::metric::PrimCount(42);
     return load;
   }
 
@@ -393,8 +393,8 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   ASSERT_TRUE(first.has_value()) << first.error().message();
   EXPECT_EQ(first->frame.Value(), 0U);
   ASSERT_TRUE(first->load.has_value());
-  EXPECT_EQ(first->load->prims, 42U);
-  EXPECT_EQ(first->sync.prims, 100U);
+  EXPECT_EQ(first->load->prims.Value(), 42U);
+  EXPECT_EQ(first->sync.prims.Value(), 100U);
   EXPECT_EQ(first->commit, contract::metric::PhaseTime(0.5));
   ASSERT_EQ(first->devices.size(), 2U);
   const protocol::DeviceFigures& cpu0 = first->devices.at(0);
@@ -403,7 +403,7 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   EXPECT_EQ(cpu0.commit.held_bytes, base::quantity::Bytes(1000));
   ASSERT_EQ(cpu0.products.size(), 1U);
   EXPECT_EQ(cpu0.products.front().passes.Value(), 10U);
-  EXPECT_EQ(cpu0.products.front().batches, 7U);
+  EXPECT_EQ(cpu0.products.front().batches.Value(), 7U);
   EXPECT_EQ(cpu0.products.front().batch_time,
             contract::metric::PhaseTime(0.25));
   EXPECT_EQ(cpu0.products.front().time, contract::metric::PhaseTime(2.0));
@@ -422,7 +422,7 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   ASSERT_TRUE(last.has_value()) << last.error().message();
   EXPECT_EQ(last->frame.Value(), 1U);
   EXPECT_FALSE(last->load.has_value());
-  EXPECT_EQ(last->sync.prims, 101U);
+  EXPECT_EQ(last->sync.prims.Value(), 101U);
   EXPECT_EQ(last->commit, contract::metric::PhaseTime(1.5));
   // cpu1 sits frame 1 out, so it has no render and no wait.
   EXPECT_EQ(last->devices.at(1).fit, contract::metric::CommitFit::kSatOut);

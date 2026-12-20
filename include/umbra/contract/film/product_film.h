@@ -80,6 +80,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -87,6 +88,14 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::film {
+
+// Is the tag of the partial films a product film folds.
+struct PartialFilm {
+  using Rep = std::uint64_t;
+};
+
+// How many partial films folded.
+using PartialFilmCount = base::quantity::Count<PartialFilm>;
 
 // The product film of one render product. It holds the two films, the
 // partial film folding into them, and which render node may send the next. A
@@ -97,7 +106,7 @@ class ProductFilm {
   // Reserves two films of `floats` floats each, the size of the product's
   // largest frame. Fails with kOutOfRange when the memory is not available.
   [[nodiscard]] static std::expected<ProductFilm, base::core::Error> Reserve(
-      std::uint64_t floats);
+      FilmFloatCount floats);
 
   // The bytes both buffers hold.
   [[nodiscard]] base::quantity::Bytes reserved_bytes() const;
@@ -147,7 +156,7 @@ class ProductFilm {
   // - none of the passes is folded already.
   [[nodiscard]] std::expected<void, base::core::Error> Begin(
       base::identity::RenderNodeId sender, const PassRanges& ranges,
-      std::uint64_t floats);
+      FilmFloatCount floats);
 
   // Folds the next chunk of the film of `sender` into the second buffer.
   // `bytes` holds float32 counts and means. Each pixel folds as its plane's
@@ -176,7 +185,7 @@ class ProductFilm {
     return folded_;
   }
   // The number of partial films folded into the current buffer.
-  [[nodiscard]] std::uint64_t films() const { return films_; }
+  [[nodiscard]] PartialFilmCount films() const { return films_; }
 
  private:
   explicit ProductFilm(std::array<std::vector<float>, 2> buffers)
@@ -189,7 +198,7 @@ class ProductFilm {
     // The passes the film holds.
     PassRanges ranges;
     // The film's floats folded so far.
-    std::uint64_t folded_floats = 0;
+    FilmFloatCount folded_floats;
   };
 
   // Copies `bytes` into chunk_. `bytes` holds a chunk's float32 values, at
@@ -198,21 +207,40 @@ class ProductFilm {
   // Folds chunk_, the film's floats from `start` on, into the second buffer.
   // It folds one segment per plane the chunk crosses. Each segment is whole
   // pixels of its plane.
-  void FoldChunk(std::uint64_t start);
+  void FoldChunk(FilmFloatIndex start);
   // Writes the counts n + m into the second buffer, for the pixels from the
   // count plane's float `offset` on. The floats of `chunk` are the m.
-  void FoldCounts(std::uint64_t offset, std::span<const float> chunk);
+  void FoldCounts(FilmFloatIndex offset, std::span<const float> chunk);
   // Folds the floats of `chunk` into the second buffer, from the film's float
   // `offset` on. They are whole pixels of the render var's `plane`, and fold
   // as its fold kind says. A pixel's m is its count in the second buffer less
   // its n in the current buffer.
-  void FoldMeans(const FilmPlane& plane, std::uint64_t offset,
+  void FoldMeans(const FilmPlane& plane, FilmFloatIndex offset,
                  std::span<const float> chunk);
 
   // The two films, each of the reserved size.
   std::array<std::vector<float>, 2> buffers_;
-  // The index of the current buffer in buffers_.
-  std::size_t current_ = 0;
+  // One of the two films of buffers_.
+  enum class Buffer : std::uint8_t {
+    // The first film, which is current at the start.
+    kFirst,
+    // The second film.
+    kSecond,
+  };
+  // The film of `buffer`.
+  [[nodiscard]] std::vector<float>& BufferOf(Buffer buffer) {
+    return buffers_.at(std::to_underlying(buffer));
+  }
+  [[nodiscard]] const std::vector<float>& BufferOf(Buffer buffer) const {
+    return buffers_.at(std::to_underlying(buffer));
+  }
+  // The film that is not `buffer`.
+  [[nodiscard]] static Buffer Other(Buffer buffer) {
+    return buffer == Buffer::kFirst ? Buffer::kSecond : Buffer::kFirst;
+  }
+
+  // The current film of buffers_.
+  Buffer current_ = Buffer::kFirst;
   // How the frame's film lays out its count plane and its render vars'
   // planes. Its size is the frame's.
   FilmLayout layout_;
@@ -224,7 +252,7 @@ class ProductFilm {
   // See folded().
   PassRanges folded_;
   // See films().
-  std::uint64_t films_ = 0;
+  PartialFilmCount films_;
   // The render node that may send its film now, if any.
   std::optional<base::identity::RenderNodeId> granted_;
   // The render nodes waiting to send, in the order they asked.

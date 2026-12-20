@@ -18,6 +18,7 @@
 #include <string_view>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -35,7 +36,8 @@ namespace umbra::coordinator::image {
 // extra ones. That is more than 4, or more than 1 for depth. The render
 // delegate gives no var more than 4.
 [[nodiscard]] std::span<const std::string_view> ChannelNames(
-    contract::product::RenderVarSource source, std::uint32_t channels);
+    contract::product::RenderVarSource source,
+    base::quantity::ChannelCount channels);
 
 }  // namespace umbra::coordinator::image
 

@@ -119,7 +119,7 @@ std::expected<ProductBuffers, base::core::Error> CreateBuffers(
   for (const contract::product::BufferSlot& slot : layout.slots) {
     const std::size_t position = buffers.size();
     auto buffer =
-        CreateBuffer(product, index, position, slot.channels,
+        CreateBuffer(product, index, position, slot.channels.Value(),
                      position < product.vars.size()
                          ? product.vars.at(position).name
                          : delegate::AovName(slot.source).GetString());

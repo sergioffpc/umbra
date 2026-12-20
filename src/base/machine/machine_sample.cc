@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "cgroup.h"
+#include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/network_mounts.h"
 #include "umbra/base/machine/wait_sampler.h"
 #include "umbra/base/quantity/quantity.h"
@@ -213,8 +214,8 @@ std::optional<double> ParseCpuMax(std::string_view text) {
   return static_cast<double>(*quota) / static_cast<double>(*period);
 }
 
-double UsableCpus(std::optional<double> quota, std::uint64_t affinity) {
-  const auto cpus = static_cast<double>(affinity);
+double UsableCpus(std::optional<double> quota, CpuCount affinity) {
+  const auto cpus = static_cast<double>(affinity.Value());
   return quota.has_value() ? std::min(*quota, cpus) : cpus;
 }
 
@@ -289,7 +290,7 @@ CpuCounters MachineSampler::Cpu() const {
     }
   }
   if (const std::uint64_t affinity = internal::AffinityCpus(); affinity > 0) {
-    cpu.cpus = UsableCpus(quota, affinity);
+    cpu.cpus = UsableCpus(quota, CpuCount(affinity));
   }
   cpu.pressure =
       CgroupText(cgroup_, "cpu.pressure").and_then(ParsePsiSomeTotal);

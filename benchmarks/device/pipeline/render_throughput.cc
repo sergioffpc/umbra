@@ -119,19 +119,19 @@ struct RenderBuffers {
         contract::product::FilmVar{
             .source = contract::product::VarSource::kColor,
             .pixels = color,
-            .channels = 4},
+            .channels = base::quantity::ChannelCount(4)},
         contract::product::FilmVar{
             .source = contract::product::VarSource::kAlbedo,
             .pixels = albedo,
-            .channels = 3},
+            .channels = base::quantity::ChannelCount(3)},
         contract::product::FilmVar{
             .source = contract::product::VarSource::kNormal,
             .pixels = normal,
-            .channels = 3},
+            .channels = base::quantity::ChannelCount(3)},
         contract::product::FilmVar{
             .source = contract::product::VarSource::kDepth,
             .pixels = depth,
-            .channels = 1},
+            .channels = base::quantity::ChannelCount(1)},
     };
   }
 };
@@ -236,7 +236,7 @@ std::expected<RenderFigures, base::core::Error> MeasureOnce(
     measured.allocations = count.allocations();
   }
   for (const contract::pass::BatchLog& log : targets.logs) {
-    measured.batches += log.batches();
+    measured.batches += log.batches().Value();
   }
   while (rendered < kWarmUp) {
     if (auto time = TimeRender(targets, frame); time.has_value()) {

@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
 
@@ -36,7 +37,7 @@ struct BufferSlot {
   RenderVarSource source = RenderVarSource::kColor;
   // 1 to 4. A var's buffer takes the var's channels. A denoise input with
   // no var takes its source's channels from kRenderVars.
-  std::uint32_t channels = 1;
+  base::quantity::ChannelCount channels{1};
   // How this var folds, pixel by pixel, from kRenderVars. The device films,
   // the partial films, the product film and the checkpoint all fold it this
   // way (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).

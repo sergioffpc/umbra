@@ -63,7 +63,7 @@ struct DeviceProductFigures {
   // The passes the device rendered of the product frame.
   base::quantity::PassCount passes;
   // The batches the device took the passes in.
-  std::uint32_t batches = 0;
+  base::quantity::BatchCount batches;
   // The time of one batch, the mean over the batches.
   contract::metric::PhaseTime batch_time{};
   // The device's time rendering the product frame. It runs from the first
@@ -73,7 +73,7 @@ struct DeviceProductFigures {
   contract::metric::PhaseTime waiting{};
   // The samples the device dropped of the product frame as not finite
   // (include/umbra/render/backend/integrator/pixel_sums.h).
-  std::uint64_t dropped_samples = 0;
+  base::quantity::SampleTotal dropped_samples;
 };
 
 // One device of a render node over one frame.

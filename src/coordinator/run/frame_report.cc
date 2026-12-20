@@ -262,16 +262,18 @@ std::optional<contract::metric::Hint> FilmIntervalHintOf(
 // The number of devices of `node` that the frame fit, as its kCommitted
 // says. The frame may end before the kCommitted reaches the coordinator node.
 // Then the render node's own figures say it. None when it sent neither.
-std::optional<std::uint64_t> DevicesFitOf(const RenderNodeFrame& node) {
+std::optional<base::quantity::DeviceCount> DevicesFitOf(
+    const RenderNodeFrame& node) {
   if (node.fit.has_value()) {
-    return *node.fit;
+    return base::quantity::DeviceCount(*node.fit);
   }
   if (!node.figures.has_value()) {
     return std::nullopt;
   }
-  return static_cast<std::uint64_t>(std::ranges::count(
-      node.figures->devices, contract::metric::CommitFit::kFits,
-      &network::protocol::DeviceFigures::fit));
+  return base::quantity::DeviceCount(
+      static_cast<std::uint32_t>(std::ranges::count(
+          node.figures->devices, contract::metric::CommitFit::kFits,
+          &network::protocol::DeviceFigures::fit)));
 }
 
 // The frame's passes against the devices the frame fit, over every render
@@ -281,7 +283,7 @@ std::optional<std::uint64_t> DevicesFitOf(const RenderNodeFrame& node) {
 contract::metric::PassSpread SpreadOf(const FrameReport& report) {
   contract::metric::PassSpread spread{
       .passes = {},
-      .devices = 0,
+      .devices = base::quantity::DeviceCount(),
       .render = report.render,
       .announced = {},
   };
@@ -292,7 +294,8 @@ contract::metric::PassSpread SpreadOf(const FrameReport& report) {
   for (const RenderNodeFrame& node : report.render_nodes) {
     if (const auto fit = DevicesFitOf(node); fit.has_value()) {
       spread.devices += *fit;
-      spread.announced.push_back(node.devices.size());
+      spread.announced.emplace_back(
+          static_cast<std::uint32_t>(node.devices.size()));
     }
   }
   return spread;
@@ -311,8 +314,9 @@ Value DeviceProductOf(const network::protocol::DeviceProductFigures& product) {
       {.name = "batches", .value = product.batches},
       {
           .name = "batch_seconds",
-          .value = product.batches > 0 ? Value(SecondsOf(product.batch_time))
-                                       : Value(),
+          .value = product.batches > base::quantity::BatchCount()
+                       ? Value(SecondsOf(product.batch_time))
+                       : Value(),
       },
       {.name = "seconds", .value = SecondsOf(product.time)},
       {.name = "waiting_seconds", .value = SecondsOf(product.waiting)},
@@ -320,8 +324,9 @@ Value DeviceProductOf(const network::protocol::DeviceProductFigures& product) {
 }
 
 // The samples `device` dropped over the frame, summed over its products.
-std::uint64_t DroppedBy(const network::protocol::DeviceFigures& device) {
-  std::uint64_t dropped = 0;
+base::quantity::SampleTotal DroppedBy(
+    const network::protocol::DeviceFigures& device) {
+  base::quantity::SampleTotal dropped;
   for (const network::protocol::DeviceProductFigures& product :
        device.products) {
     dropped += product.dropped_samples;
@@ -533,9 +538,9 @@ std::vector<Sent> SentOf(const std::vector<RenderNodeFrame>& nodes) {
 // the most.
 struct Drops {
   // The samples dropped, every device's summed.
-  std::uint64_t total = 0;
+  base::quantity::SampleTotal total;
   // The most samples one device dropped.
-  std::uint64_t most = 0;
+  base::quantity::SampleTotal most;
   // That device, as "render node 2 (render-02) cpu1".
   std::string where;
 
@@ -543,7 +548,7 @@ struct Drops {
   void Add(const Sent& sent) {
     for (const network::protocol::DeviceFigures& device :
          sent.figures->devices) {
-      const std::uint64_t dropped = DroppedBy(device);
+      const base::quantity::SampleTotal dropped = DroppedBy(device);
       total += dropped;
       if (dropped > most) {
         most = dropped;
@@ -726,7 +731,7 @@ std::optional<std::string> DroppedSamplesWarning(const FrameReport& report) {
   for (const Sent& one : SentOf(report.render_nodes)) {
     drops.Add(one);
   }
-  if (drops.total == 0) {
+  if (drops.total == base::quantity::SampleTotal()) {
     return std::nullopt;
   }
   return std::format("{}: {} {} dropped as NaN or infinite (most on {})",

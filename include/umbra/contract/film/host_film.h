@@ -66,6 +66,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/product/film_schedule.h"
 #include "umbra/contract/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -150,7 +151,7 @@ class HostFilm {
       const FilmLayout& layout, const PassRanges& ranges, const Copier& copy)
       UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
-    means_.resize(static_cast<std::size_t>(layout.floats));
+    means_.resize(static_cast<std::size_t>(layout.floats.Value()));
     std::expected<void, base::core::Error> copied =
         copy(std::span<float>(means_));
     ranges_ = copied.has_value() ? ranges : PassRanges();
@@ -173,7 +174,7 @@ class HostFilm {
     const std::scoped_lock lock(mutex_);
     const bool holds = ranges_.passes() > base::quantity::PassCount();
     std::vector<float>& into = holds ? added_ : means_;
-    into.resize(static_cast<std::size_t>(layout.floats));
+    into.resize(static_cast<std::size_t>(layout.floats.Value()));
     std::expected<void, base::core::Error> copied =
         copy(std::span<float>(into));
     if (!copied.has_value()) {
@@ -309,8 +310,9 @@ class FilmHandOff {
     if (frame_->partial_films != nullptr) {
       frame_->partial_films->AfterBatch();
     }
-    const std::uint64_t request =
-        frame_->copies != nullptr ? frame_->copies->generation() : 0;
+    const product::CopyRequestCount request = frame_->copies != nullptr
+                                                  ? frame_->copies->generation()
+                                                  : product::CopyRequestCount();
     const bool answers = request != served_;
     last_ = answers ? LastBatch::kCopied : LastBatch::kKept;
     if (last_ == LastBatch::kKept) {
@@ -370,7 +372,7 @@ class FilmHandOff {
   // between two of its batches. A device that renders the gaps a resumed
   // checkpoint left gains one range per gap. The rest grow between batches,
   // as the film gains them.
-  static constexpr std::size_t kStartRanges = 16;
+  static constexpr RangeCount kStartRanges{16};
 
   // Hands the film over to the host with `copy`, and restarts it at zero
   // passes: swap and zero.
@@ -401,8 +403,8 @@ class FilmHandOff {
   // The batch the device renders, from Rendering until AfterBatch has
   // recorded it. Empty between two batches.
   PassBatch rendering_{};
-  // The last copy request answered.
-  std::uint64_t served_ = 0;
+  // The copy requests raised when the hand-off last answered.
+  product::CopyRequestCount served_;
   // Whether the film after the latest batch is copied to the host.
   enum class LastBatch : std::uint8_t { kKept, kCopied };
   LastBatch last_ = LastBatch::kKept;

@@ -587,7 +587,7 @@ TEST(SessionTest, ASampleThatIsNotFiniteIsDroppedAndCounted) {
   const std::vector<contract::metric::DeviceRenderStatistics>& devices =
       statistics.products.front().render.devices;
   ASSERT_EQ(devices.size(), 1U);
-  EXPECT_EQ(devices.front().dropped_samples,
+  EXPECT_EQ(devices.front().dropped_samples.Value(),
             kResolution * kResolution * kSamples);
 }
 

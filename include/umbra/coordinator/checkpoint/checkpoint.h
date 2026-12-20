@@ -46,6 +46,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -155,7 +156,7 @@ struct CheckpointVar {
   // holds takes the name of its quantity ("albedo").
   std::string name;
   // The var's values per pixel, 1 to 4.
-  std::uint32_t channels = 1;
+  base::quantity::ChannelCount channels{1};
   // What those values are. A film's values of light are CIE XYZ. A resumed
   // run merges values of no other kind into them.
   contract::product::FilmValue value = contract::product::FilmValue::kAsShown;
@@ -195,12 +196,11 @@ struct CheckpointProduct {
 struct FileStamp {
   // The file's absolute path.
   std::string path;
-  // The file's size, and its modification time, in nanoseconds since the
-  // epoch. Both are 0 when the file cannot be read, such as a UDIM set's
-  // path.
+  // The file's size, and its modification time, to the nanosecond. Both are
+  // 0, the epoch for the time, when the file cannot be read, such as a UDIM
+  // set's path.
   base::quantity::Bytes bytes{0};
-  // NOLINTNEXTLINE(umbra-unit-time): the checkpoint's own form, kept as is.
-  std::int64_t modified_ns = 0;
+  std::chrono::sys_time<std::chrono::nanoseconds> modified;
 };
 
 // A frame in progress of a run, as a checkpoint holds it.

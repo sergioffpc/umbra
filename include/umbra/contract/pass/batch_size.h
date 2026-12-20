@@ -82,7 +82,7 @@ struct SharedPasses {
   // 0 when the feed holds none yet, and the device is to wait for some.
   base::quantity::PassCount left;
   // The devices taking passes of the product now, this one included.
-  std::uint32_t devices = 1;
+  base::quantity::DeviceCount devices{1};
 };
 
 // The size of one device's batches of one product. The device asks it
@@ -130,10 +130,11 @@ class BatchSize {
   // left, rounded up, for D devices. No limit for a device alone, which no
   // other device waits for. No limit either before any pass is at hand.
   [[nodiscard]] static base::quantity::PassCount ShareOf(SharedPasses shared) {
-    if (shared.devices <= 1 || shared.left == base::quantity::PassCount()) {
+    if (shared.devices <= base::quantity::DeviceCount(1) ||
+        shared.left == base::quantity::PassCount()) {
       return base::quantity::PassesOf(film::kMostSamplesCounted);
     }
-    const std::uint64_t parts = std::uint64_t{2} * shared.devices;
+    const std::uint64_t parts = std::uint64_t{2} * shared.devices.Value();
     return base::quantity::PassCount(
         static_cast<std::uint32_t>((shared.left.Value() + parts - 1) / parts));
   }

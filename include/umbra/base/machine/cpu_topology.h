@@ -52,11 +52,41 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::machine {
+
+// Is the tag of a node's physical cores, not counting their hardware
+// threads.
+struct Core {
+  using Rep = std::uint32_t;
+};
+
+// Is the tag of the logical CPUs a kernel schedules on: the hardware
+// threads of the cores, 2 per core with SMT on.
+struct Cpu {
+  using Rep = std::uint64_t;
+};
+
+// Is the tag of the instances of one cache level: the slices of a shared
+// cache, or one per core for a per-core cache.
+struct CacheInstance {
+  using Rep = std::uint32_t;
+};
+
+// How many physical cores there are.
+using CoreCount = quantity::Count<Core>;
+// How many logical CPUs there are.
+using CpuCount = quantity::Count<Cpu>;
+// How many instances of a cache level there are.
+using CacheInstanceCount = quantity::Count<CacheInstance>;
+
+// Is a cache's level, as sysfs numbers it: 1 for the cache nearest the
+// core, up to the last level. It names a level, and orders the levels.
+enum class CacheDepth : std::uint8_t {};
 
 // What a cache holds, as sysfs's cache type names it.
 enum class CacheType : std::uint8_t {
@@ -72,7 +102,7 @@ enum class CacheType : std::uint8_t {
 // One cache level of a group of cores.
 struct CacheLevel {
   // 1 for the cache nearest the core, up to the last level (3 on most CPUs).
-  int level = 0;
+  CacheDepth level{};
   // Whether the level holds data, instructions or both. A level split in two
   // (L1d and L1i) is two CacheLevels.
   CacheType type = CacheType::kUnified;
@@ -81,18 +111,18 @@ struct CacheLevel {
   // framework does.
   quantity::Bytes size_bytes{0};
   // How many cores share one instance: 1 for a per-core cache.
-  int cores_per_instance = 1;
+  CoreCount cores_per_instance{1};
   // How many distinct instances the group's cores use. A per-core cache has
   // one per core. A shared cache has fewer: 32 cores in complexes of 4 use
   // 8 L3 slices.
-  int instances = 0;
+  CacheInstanceCount instances;
 };
 
 // The cores of a node whose caches have the same sizes at every level. The
 // P-cores and E-cores of a hybrid CPU form two groups.
 struct CoreGroup {
   // The physical cores in the group, not counting their hardware threads.
-  int cores = 0;
+  CoreCount cores;
   // The caches of each core, from L1 up, data before instruction.
   std::vector<CacheLevel> caches;
 };
@@ -108,10 +138,10 @@ struct CpuNode {
   // "unknown CPU" when procfs says neither.
   std::string model;
   // The physical cores of the node.
-  int cores = 0;
+  CoreCount cores;
   // The hardware threads (logical CPUs) of the node. They are the cores
   // times the threads each core runs: 2 per core with SMT on.
-  int threads = 0;
+  CpuCount threads;
   // The memory attached to the node, or 0 when unknown. A machine with no
   // NUMA in sysfs gives the whole machine's memory.
   quantity::Bytes memory_bytes{0};

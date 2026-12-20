@@ -99,8 +99,8 @@ std::string LayersText(const CheckpointIdentity& identity) {
 std::string FilesText(const CheckpointFrame& frame) {
   std::string text;
   for (const FileStamp& file : frame.files) {
-    text += std::format("{} {} {}\n", file.bytes.Value(), file.modified_ns,
-                        file.path);
+    text += std::format("{} {} {}\n", file.bytes.Value(),
+                        file.modified.time_since_epoch().count(), file.path);
   }
   return text;
 }
@@ -194,24 +194,24 @@ std::vector<PartVar> PartVarsOf(
   std::vector<PartVar> vars;
   for (std::size_t index = 0; index < frame.products.size(); ++index) {
     const CheckpointProduct& product = frame.products.at(index);
-    const auto add = [&](std::string_view var, std::uint32_t channels,
-                         contract::product::FilmValue value,
-                         std::span<const float> pixels) {
-      vars.push_back({
-          .frame = &frame,
-          .product = &product,
-          .index = index,
-          .var = var,
-          .channels = channels,
-          .value = value,
-          .pixels = pixels,
-          .name = std::format("{}/{}", index, var),
-          .ranges = RangesText(product.ranges),
-          .resolution = ResolutionText(product.resolution),
-      });
-    };
-    add(kSamplesVar, 1, contract::product::FilmValue::kAsShown,
-        product.samples);
+    const auto add =
+        [&](std::string_view var, base::quantity::ChannelCount channels,
+            contract::product::FilmValue value, std::span<const float> pixels) {
+          vars.push_back({
+              .frame = &frame,
+              .product = &product,
+              .index = index,
+              .var = var,
+              .channels = channels.Value(),
+              .value = value,
+              .pixels = pixels,
+              .name = std::format("{}/{}", index, var),
+              .ranges = RangesText(product.ranges),
+              .resolution = ResolutionText(product.resolution),
+          });
+        };
+    add(kSamplesVar, base::quantity::ChannelCount(1),
+        contract::product::FilmValue::kAsShown, product.samples);
     for (const CheckpointVar& var : product.vars) {
       add(var.name, var.channels, var.value, var.means);
     }

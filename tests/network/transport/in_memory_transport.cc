@@ -112,7 +112,7 @@ class InMemoryConnection final : public Connection {
     if (held.empty()) {
       const Stream stream =
           pipe.state == PipeState::kClosed ? Stream::kEnded : Stream::kQuiet;
-      return Chunk{.stream = stream, .bytes = 0};
+      return Chunk{.stream = stream, .bytes = base::quantity::Bytes()};
     }
     const std::size_t count = std::min(held.size(), into.size());
     std::ranges::copy(held.first(count), into.begin());
@@ -121,7 +121,8 @@ class InMemoryConnection final : public Connection {
       pipe.bytes.clear();
       pipe.read = 0;
     }
-    return Chunk{.stream = Stream::kBytes, .bytes = count};
+    return Chunk{.stream = Stream::kBytes,
+                 .bytes = base::quantity::Bytes(std::uint64_t{count})};
   }
 
   // Closes both pipes, as Connection describes.

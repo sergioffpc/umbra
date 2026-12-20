@@ -124,7 +124,7 @@ std::expected<void, Error> Checkpoints::Write(
   {
     const std::scoped_lock lock(mutex_);
     statistics_.time += time;
-    ++statistics_.written;
+    statistics_.written += contract::metric::CheckpointCount(1);
     statistics_.bytes += written->bytes;
     writes_.push_back(
         {.time = time, .bytes = written->bytes, .io = io_figures});

@@ -203,7 +203,8 @@ void CommitTally::End() {
       statistics.by_device.push_back(*std::move(commit));
     }
   }
-  statistics.devices = statistics.by_device.size();
+  statistics.devices = base::quantity::DeviceCount(
+      static_cast<std::uint32_t>(statistics.by_device.size()));
   if (phase_ != nullptr) {
     statistics.time =
         FinishCommit(*phase_, built_ + slowest_, statistics.by_device);

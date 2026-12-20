@@ -118,6 +118,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/frame_counts.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/pipeline/device.h"
@@ -239,7 +240,7 @@ void CountLayerBytes(const pxr::SdfLayerHandleVector& layers,
         layer->IsAnonymous() ? std::string() : layer->GetRealPath();
     std::error_code error;
     if (path.empty() || !std::filesystem::is_regular_file(path, error)) {
-      ++load.fileless_layers;
+      load.fileless_layers += contract::metric::LayerCount(1);
       continue;
     }
     const std::uintmax_t bytes = std::filesystem::file_size(path, error);
@@ -267,10 +268,10 @@ std::expected<pxr::UsdStageRefPtr, Error> LoadStage(
   const std::size_t prims = CountPrims(*stage);
   load = {
       .time = phase.Finish({{.value = prims, .noun = "prims"}}),
-      .layers = layers.size(),
-      .prims = prims,
+      .layers = contract::metric::LayerCount(layers.size()),
+      .prims = contract::metric::PrimCount(prims),
       .layer_bytes = {},
-      .fileless_layers = 0,
+      .fileless_layers = contract::metric::LayerCount(),
       .io = meter.Read(),
   };
   CountLayerBytes(layers, load);
@@ -499,7 +500,7 @@ void CountHostCopies(const delegate::SyncedPrims& prims,
       scene::AddBytes(*network, bytes);
     }
   }
-  sync.triangles = triangles;
+  sync.triangles = contract::metric::TriangleCount(triangles);
   sync.host_copies = bytes;
   sync.host_copy_bytes = bytes.points + bytes.indices + bytes.primvars +
                          bytes.instances + bytes.materials + bytes.lights +
@@ -512,7 +513,7 @@ void CountHostCopies(const delegate::SyncedPrims& prims,
 void LogSync(const contract::metric::SyncStatistics& sync) {
   UMBRA_LOG_DEBUG(kUsd, "{}", session::SyncCountsLine(sync));
   UMBRA_LOG_DEBUG(kUsd, "{}", session::SyncWorkLine(sync));
-  if (sync.dicing.meshes > 0) {
+  if (sync.dicing.meshes > contract::metric::DicedMeshCount()) {
     UMBRA_LOG_DEBUG(kUsd, "{}", session::DicingLine(sync.dicing));
   }
   UMBRA_LOG_DEBUG(kUsd, "{}", session::HostCopiesLine(sync));
@@ -528,10 +529,10 @@ void EndSync(const Session::State& state,
   state.counter.Read(sync);
   CountHostCopies(prims, sync);
   sync.time = phase.Finish({
-      {.value = sync.triangles, .noun = "triangles"},
+      {.value = sync.triangles.Value(), .noun = "triangles"},
       {.value = sync.host_copy_bytes, .noun = ""},
   });
-  sync.prims = phase.Work();
+  sync.prims = contract::metric::PrimCount(phase.Work());
   LogSync(sync);
 }
 

@@ -415,8 +415,8 @@ RenderNodeFigures SomeFigures() {
   figures.frame = FrameIndex(3);
   contract::metric::LoadStatistics load;
   load.time = std::chrono::duration<double>(1.5);
-  load.layers = 4;
-  load.prims = 1204;
+  load.layers = contract::metric::LayerCount(4);
+  load.prims = contract::metric::PrimCount(1204);
   load.io.blocked = std::chrono::duration<double>(0.25);
   load.io.read_bytes = base::quantity::Bytes(4096);
   load.io.network_read_bytes = base::quantity::Bytes(1'288'490'188);
@@ -425,27 +425,27 @@ RenderNodeFigures SomeFigures() {
   load.io.sampled_network_blocked = std::chrono::duration<double>(0.0);
   figures.load = load;
   figures.sync.time = std::chrono::duration<double>(2.25);
-  figures.sync.prims = 1180;
+  figures.sync.prims = contract::metric::PrimCount(1180);
   figures.sync.host_copies.cameras = base::quantity::Bytes(77);
-  figures.sync.prim_types.at(2).prims = 9;
-  figures.sync.dicing.triangles = 18'400'000;
+  figures.sync.prim_types.at(2).prims = contract::metric::PrimCount(9);
+  figures.sync.dicing.triangles = contract::metric::TriangleCount(18'400'000);
   figures.commit = std::chrono::duration<double>(0.5);
   DeviceFigures cpu{
       .name = "cpu0",
       .fit = contract::metric::CommitFit::kFits,
       .commit = {},
       .products = {{.passes = PassCount(12),
-                    .batches = 5,
+                    .batches = base::quantity::BatchCount(5),
                     .batch_time = std::chrono::duration<double>(0.5),
                     .time = std::chrono::duration<double>(3.0),
                     .waiting = std::chrono::duration<double>(0.125),
-                    .dropped_samples = 37},
+                    .dropped_samples = base::quantity::SampleTotal(37)},
                    {.passes = PassCount(4),
-                    .batches = 1,
+                    .batches = base::quantity::BatchCount(1),
                     .batch_time = std::chrono::duration<double>(1.0),
                     .time = std::chrono::duration<double>(1.0),
                     .waiting = {},
-                    .dropped_samples = 0}},
+                    .dropped_samples = base::quantity::SampleTotal(0)}},
       .waiting = std::chrono::duration<double>(0.375)};
   cpu.commit.held_bytes = base::quantity::Bytes(1'288'490'188);
   cpu.commit.tlas_time = std::chrono::duration<double>(0.004);
@@ -459,10 +459,10 @@ RenderNodeFigures SomeFigures() {
   figures.send_buffer_ceiling = base::quantity::Bytes(212'992);
   figures.time = std::chrono::duration<double>(9.5);
   figures.peak_rss_bytes = base::quantity::Bytes(10'522'669'875);
-  figures.system.major_faults = 1200;
+  figures.system.major_faults = base::machine::MajorFaultCount(1200);
   figures.system.memory_limit = 8U * base::quantity::kGiB;
   figures.system.cpu_limit = 2.5;
-  figures.system.cpus = 32;
+  figures.system.cpus = base::machine::CpuCount(32);
   figures.system.cpu_pressure = std::chrono::milliseconds(4500);
   figures.scene_file_system = {
       .kind = base::machine::FileSystemKind::kOtherMount, .type = "virtiofs"};
@@ -475,7 +475,7 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(read.frame, FrameIndex(3));
   ASSERT_TRUE(read.load.has_value());
   EXPECT_EQ(read.load->time, sent.load->time);
-  EXPECT_EQ(read.load->prims, 1204U);
+  EXPECT_EQ(read.load->prims.Value(), 1204U);
   EXPECT_EQ(read.load->io.blocked, sent.load->io.blocked);
   EXPECT_EQ(read.load->io.read_bytes, base::quantity::Bytes(4096));
   EXPECT_EQ(read.load->io.network_read_bytes,
@@ -486,10 +486,10 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(read.load->io.sampled_network_blocked,
             sent.load->io.sampled_network_blocked);
   EXPECT_EQ(read.sync.time, sent.sync.time);
-  EXPECT_EQ(read.sync.prims, 1180U);
+  EXPECT_EQ(read.sync.prims.Value(), 1180U);
   EXPECT_EQ(read.sync.host_copies.cameras, base::quantity::Bytes(77));
-  EXPECT_EQ(read.sync.prim_types.at(2).prims, 9U);
-  EXPECT_EQ(read.sync.dicing.triangles, 18'400'000U);
+  EXPECT_EQ(read.sync.prim_types.at(2).prims.Value(), 9U);
+  EXPECT_EQ(read.sync.dicing.triangles.Value(), 18'400'000U);
   EXPECT_EQ(read.commit, sent.commit);
   ASSERT_EQ(read.devices.size(), 2U);
   const DeviceFigures& cpu = read.devices.at(0);
@@ -499,12 +499,12 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(cpu.commit.tlas_time, sent.devices.at(0).commit.tlas_time);
   ASSERT_EQ(cpu.products.size(), 2U);
   EXPECT_EQ(cpu.products.at(0).passes, PassCount(12));
-  EXPECT_EQ(cpu.products.at(0).batches, 5U);
+  EXPECT_EQ(cpu.products.at(0).batches.Value(), 5U);
   EXPECT_EQ(cpu.products.at(0).batch_time,
             sent.devices.at(0).products.at(0).batch_time);
   EXPECT_EQ(cpu.products.at(0).waiting,
             sent.devices.at(0).products.at(0).waiting);
-  EXPECT_EQ(cpu.products.at(0).dropped_samples, 37U);
+  EXPECT_EQ(cpu.products.at(0).dropped_samples.Value(), 37U);
   EXPECT_EQ(cpu.products.at(1).time, sent.devices.at(0).products.at(1).time);
   EXPECT_EQ(cpu.waiting, sent.devices.at(0).waiting);
   EXPECT_EQ(read.devices.at(1).name, "gpu0");
@@ -513,11 +513,11 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(read.send_buffer_ceiling, base::quantity::Bytes(212'992));
   EXPECT_EQ(read.time, sent.time);
   EXPECT_EQ(read.peak_rss_bytes, base::quantity::Bytes(10'522'669'875));
-  EXPECT_EQ(read.system.major_faults, 1200U);
+  EXPECT_EQ(read.system.major_faults.Value(), 1200U);
   EXPECT_FALSE(read.system.memory_stalled.has_value());
   EXPECT_EQ(read.system.memory_limit, 8U * base::quantity::kGiB);
   EXPECT_EQ(read.system.cpu_limit, 2.5);
-  EXPECT_EQ(read.system.cpus, 32U);
+  EXPECT_EQ(read.system.cpus.Value(), 32U);
   EXPECT_EQ(read.system.cpu_pressure, sent.system.cpu_pressure);
   EXPECT_FALSE(read.system.cpu_usage.has_value());
   EXPECT_EQ(read.scene_file_system.kind,
@@ -581,16 +581,17 @@ RenderNodeFigures FiguresOfDurations(std::int64_t first, std::int64_t step) {
   figures.sync.dicing.wall = next();
   figures.sync.dicing.cpu = next();
   figures.commit = next();
-  DeviceFigures device{.name = "cpu0",
-                       .fit = contract::metric::CommitFit::kFits,
-                       .commit = {},
-                       .products = {{.passes = PassCount(1),
-                                     .batches = 1,
-                                     .batch_time = next(),
-                                     .time = next(),
-                                     .waiting = next(),
-                                     .dropped_samples = 0}},
-                       .waiting = next()};
+  DeviceFigures device{
+      .name = "cpu0",
+      .fit = contract::metric::CommitFit::kFits,
+      .commit = {},
+      .products = {{.passes = PassCount(1),
+                    .batches = base::quantity::BatchCount(1),
+                    .batch_time = next(),
+                    .time = next(),
+                    .waiting = next(),
+                    .dropped_samples = base::quantity::SampleTotal(0)}},
+      .waiting = next()};
   device.commit.copy_time = next();
   device.commit.structures_time = next();
   device.commit.tlas_time = next();
@@ -778,10 +779,10 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   const std::vector<contract::product::FilmVar> planes{
       {.source = contract::product::VarSource::kColor,
        .pixels = color,
-       .channels = 4},
+       .channels = base::quantity::ChannelCount(4)},
       {.source = contract::product::VarSource::kDepth,
        .pixels = depth,
-       .channels = 1},
+       .channels = base::quantity::ChannelCount(1)},
   };
   const contract::film::PassRanges ranges{Passes(0, 2), Passes(5, 6)};
   const ProductFrame product = At(3, 1);
@@ -794,9 +795,10 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   ASSERT_TRUE(head.has_value()) << head.error().message();
   EXPECT_EQ(head->product, product);
   EXPECT_EQ(head->ranges, ranges);
-  EXPECT_EQ(head->floats, counts.size() + color.size() + depth.size());
+  EXPECT_EQ(head->floats, contract::film::FilmFloatCount(
+                              counts.size() + color.size() + depth.size()));
   std::vector<float> arrived;
-  while (arrived.size() < head->floats) {
+  while (arrived.size() < head->floats.Value()) {
     const std::vector<std::byte> payload =
         Next(*pair.coordinator_node, MessageKind::kFilmChunk);
     const auto chunk = ReadFilmChunk(payload);
@@ -832,7 +834,7 @@ TEST(ProtocolTest, APixelLargerThanAChunkGoesAloneInOne) {
   const std::vector<contract::product::FilmVar> planes{
       {.source = contract::product::VarSource::kColor,
        .pixels = wide,
-       .channels = kChannels}};
+       .channels = base::quantity::ChannelCount(kChannels)}};
   ASSERT_TRUE(SendFilm(*pair.render_node, At(0, 0), {Passes(0, 1)},
                        {.counts = counts, .vars = planes})
                   .has_value());

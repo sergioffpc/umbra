@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -193,7 +194,8 @@ std::optional<std::vector<FileStamp>> FilesOf(std::string_view text) {
     files.push_back({
         .path = std::string(line.substr(second + 1)),
         .bytes = base::quantity::Bytes(*bytes),
-        .modified_ns = *modified,
+        .modified = std::chrono::sys_time<std::chrono::nanoseconds>(
+            std::chrono::nanoseconds(*modified)),
     });
   }
   return files;
@@ -252,7 +254,8 @@ std::expected<void, std::string> AddValues(std::string var,
       AttributeOf<std::string>(part, "umbra:value") == std::string(kXyzValue);
   product.vars.push_back({
       .name = std::move(var),
-      .channels = static_cast<std::uint32_t>(part.channels.size()),
+      .channels = base::quantity::ChannelCount(
+          static_cast<std::uint32_t>(part.channels.size())),
       .value = xyz ? contract::product::FilmValue::kXyz
                    : contract::product::FilmValue::kAsShown,
       .means = std::move(part.pixels),
@@ -340,16 +343,15 @@ std::expected<StoredCheckpoint, std::string> RunOf(
 FileStamp StampOf(const std::string& path) {
   struct stat status{};
   if (stat(path.c_str(), &status) != 0) {
-    return {.path = path, .bytes = {}, .modified_ns = 0};
+    return {.path = path, .bytes = {}, .modified = {}};
   }
-  constexpr std::int64_t kNanosecondsPerSecond = 1'000'000'000;
   return {
       .path = path,
       .bytes =
           base::quantity::Bytes(static_cast<std::uint64_t>(status.st_size)),
-      .modified_ns = (static_cast<std::int64_t>(status.st_mtim.tv_sec) *
-                      kNanosecondsPerSecond) +
-                     static_cast<std::int64_t>(status.st_mtim.tv_nsec),
+      .modified = std::chrono::sys_time<std::chrono::nanoseconds>(
+          std::chrono::seconds(status.st_mtim.tv_sec) +
+          std::chrono::nanoseconds(status.st_mtim.tv_nsec)),
   };
 }
 
@@ -403,14 +405,14 @@ std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
 std::expected<void, Error> CheckFiles(std::span<const FileStamp> files) {
   for (const FileStamp& file : files) {
     const FileStamp now = StampOf(file.path);
-    if (now.bytes != file.bytes || now.modified_ns != file.modified_ns) {
+    if (now.bytes != file.bytes || now.modified != file.modified) {
       // The exact counts tell two sizes apart that round to one text.
       return std::unexpected(
           Changed(std::format("the texture {}", file.path),
                   std::format("{} bytes, modified at {} ns", file.bytes.Value(),
-                              file.modified_ns),
+                              file.modified.time_since_epoch().count()),
                   std::format("{} bytes, modified at {} ns", now.bytes.Value(),
-                              now.modified_ns)));
+                              now.modified.time_since_epoch().count())));
     }
   }
   return {};

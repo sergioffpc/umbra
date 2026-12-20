@@ -70,34 +70,35 @@ class BatchLog {
   // A log that keeps no record, only its counts.
   BatchLog() = default;
   // A log of room for `capacity` batches, which Allocate allocates.
-  explicit BatchLog(std::size_t capacity) : capacity_(capacity) {}
+  explicit BatchLog(base::quantity::BatchCount capacity)
+      : capacity_(capacity) {}
 
   // Allocates and first touches the records on the calling thread, once,
   // before the device's first batch. What a thread first touches lies in
   // the memory the thread is bound to. Does nothing once the records are
   // allocated, or for a log of no capacity.
   void Allocate() {
-    if (records_.size() < capacity_) {
-      records_.resize(capacity_);
+    if (records_.size() < capacity_.Value()) {
+      records_.resize(capacity_.Value());
     }
   }
 
   // Counts `record`, and keeps it after those already kept. A log that is
   // full, or not allocated yet, only counts it.
   void Record(const BatchRecord& record) [[clang::nonblocking]] {
-    ++batches_;
+    batches_ += base::quantity::BatchCount(1);
     passes_ += record.passes;
     time_ += record.time;
-    if (count_ < records_.size()) {
-      std::span(records_).subspan(count_, 1).front() = record;
-      ++count_;
+    if (count_.Value() < records_.size()) {
+      std::span(records_).subspan(count_.Value(), 1).front() = record;
+      count_ += base::quantity::BatchCount(1);
     }
   }
 
   // The batches the log kept, in the order the device rendered them.
   [[nodiscard]] std::span<const BatchRecord> records() const
       UMBRA_LIFETIMEBOUND {
-    return std::span(records_).first(count_);
+    return std::span(records_).first(count_.Value());
   }
 
   // Adds `wait` to the time the device waited for passes while its feed was
@@ -128,12 +129,12 @@ class BatchLog {
   }
 
   // Adds `samples` to the samples the device dropped as not finite.
-  void Dropped(std::uint64_t samples) [[clang::nonblocking]] {
+  void Dropped(base::quantity::SampleTotal samples) [[clang::nonblocking]] {
     dropped_ += samples;
   }
 
   // The batches the device rendered of the product, kept or not.
-  [[nodiscard]] std::uint32_t batches() const { return batches_; }
+  [[nodiscard]] base::quantity::BatchCount batches() const { return batches_; }
 
   // The time of those batches, summed. Each batch's time is as
   // BatchRecord::time says.
@@ -146,7 +147,7 @@ class BatchLog {
 
   // The samples the device dropped of the product, as not finite. Each was
   // one pass of one pixel.
-  [[nodiscard]] std::uint64_t dropped() const { return dropped_; }
+  [[nodiscard]] base::quantity::SampleTotal dropped() const { return dropped_; }
 
   // The time the device waited for passes of the product. On a render node,
   // the device waits for blocks from the coordinator node, or for the product's
@@ -158,13 +159,13 @@ class BatchLog {
  private:
   // The batches the log has room for: at most the product's samples per
   // pixel.
-  std::size_t capacity_ = 0;
+  base::quantity::BatchCount capacity_;
   // Every record the log has room for. Empty until Allocate.
   std::vector<BatchRecord> records_;
   // How many of `records_` are kept.
-  std::size_t count_ = 0;
+  base::quantity::BatchCount count_;
   // See batches().
-  std::uint32_t batches_ = 0;
+  base::quantity::BatchCount batches_;
   // See time().
   std::chrono::steady_clock::duration time_{};
   // See passes().
@@ -172,7 +173,7 @@ class BatchLog {
   // See waited().
   std::chrono::steady_clock::duration waited_{};
   // See dropped().
-  std::uint64_t dropped_ = 0;
+  base::quantity::SampleTotal dropped_;
   // The device's clock of waits, or null for none.
   base::machine::WaitClock* UMBRA_NULLABLE clock_ = nullptr;
 };

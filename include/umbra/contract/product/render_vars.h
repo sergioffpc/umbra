@@ -105,6 +105,7 @@
 #include <string_view>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
@@ -147,7 +148,7 @@ struct RenderVarTraits {
   std::optional<VarSource> rendered;
   // The var's channels. It is 0 for a primvar var, whose channels are the
   // components of its dataType.
-  std::uint32_t channels = 0;
+  base::quantity::ChannelCount channels;
   // What the var's plane of a film holds. The color, which measures light,
   // holds CIE XYZ (kXyz). Every other source holds its own channels.
   FilmValue film = FilmValue::kAsShown;
@@ -170,7 +171,7 @@ inline constexpr std::array<RenderVarTraits, 7> kRenderVars = {
             .name = "color",
             .kind = RenderVarKind::kRaw,
             .rendered = VarSource::kColor,
-            .channels = 4,
+            .channels = base::quantity::ChannelCount(4),
             .film = FilmValue::kXyz,
             .denoise = DenoiseRole::kInput,
         },
@@ -179,7 +180,7 @@ inline constexpr std::array<RenderVarTraits, 7> kRenderVars = {
             .name = "denoised",
             .kind = RenderVarKind::kRaw,
             .rendered = std::nullopt,
-            .channels = 4,
+            .channels = base::quantity::ChannelCount(4),
             .denoise = DenoiseRole::kNone,
         },
         {
@@ -187,7 +188,7 @@ inline constexpr std::array<RenderVarTraits, 7> kRenderVars = {
             .name = "depth",
             .kind = RenderVarKind::kRaw,
             .rendered = VarSource::kDepth,
-            .channels = 1,
+            .channels = base::quantity::ChannelCount(1),
             .denoise = DenoiseRole::kNone,
         },
         {
@@ -195,7 +196,7 @@ inline constexpr std::array<RenderVarTraits, 7> kRenderVars = {
             .name = "normal",
             .kind = RenderVarKind::kRaw,
             .rendered = VarSource::kNormal,
-            .channels = 3,
+            .channels = base::quantity::ChannelCount(3),
             .denoise = DenoiseRole::kInput,
         },
         {
@@ -203,7 +204,7 @@ inline constexpr std::array<RenderVarTraits, 7> kRenderVars = {
             .name = "albedo",
             .kind = RenderVarKind::kRaw,
             .rendered = VarSource::kAlbedo,
-            .channels = 3,
+            .channels = base::quantity::ChannelCount(3),
             .denoise = DenoiseRole::kInput,
         },
         {
@@ -211,7 +212,7 @@ inline constexpr std::array<RenderVarTraits, 7> kRenderVars = {
             .name = "lpe",
             .kind = RenderVarKind::kNamed,
             .rendered = std::nullopt,
-            .channels = 3,
+            .channels = base::quantity::ChannelCount(3),
             .denoise = DenoiseRole::kNone,
         },
         {
@@ -219,7 +220,7 @@ inline constexpr std::array<RenderVarTraits, 7> kRenderVars = {
             .name = "primvar",
             .kind = RenderVarKind::kNamed,
             .rendered = std::nullopt,
-            .channels = 0,
+            .channels = base::quantity::ChannelCount(0),
             .denoise = DenoiseRole::kNone,
         },
     },
@@ -256,7 +257,7 @@ static_assert(IsInSourceOrder());
 
 // The most channels a render buffer holds. A var whose quantity has more
 // components has no buffer to render into.
-inline constexpr std::uint32_t kMaxChannels = 4;
+inline constexpr base::quantity::ChannelCount kMaxChannels(4);
 
 // Returns the source of a var of `source_type` whose source name is
 // `source_name`. The source type is "raw", "lpe", "primvar" or
@@ -279,7 +280,7 @@ inline constexpr std::uint32_t kMaxChannels = 4;
 // channels, gives the components of its dataType. The result is none when
 // the dataType has more components than a render buffer holds (matrix3d,
 // matrix4d, frame4d).
-[[nodiscard]] std::optional<std::uint32_t> VarChannels(
+[[nodiscard]] std::optional<base::quantity::ChannelCount> VarChannels(
     RenderVarSource source, std::string_view data_type);
 
 // Returns the type of a var's channels in its file. `authored` is the

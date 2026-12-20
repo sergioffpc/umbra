@@ -98,7 +98,7 @@ struct RenderVar {
   // - 3 for normal, albedo and lpe;
   // - 1 for depth;
   // - the components of its dataType, for a primvar var.
-  std::uint32_t channels = 1;
+  base::quantity::ChannelCount channels{1};
 };
 
 // The attribute that gives the samples each pixel of a product takes. It

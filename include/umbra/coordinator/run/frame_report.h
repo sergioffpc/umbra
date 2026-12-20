@@ -84,6 +84,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/film/product_film.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/coordinator/run/film_interval.h"
@@ -115,7 +116,7 @@ struct NodeMeasures {
   // product.
   base::quantity::PassTotal passes;
   // The render node's films of the frame that are folded.
-  std::uint64_t films = 0;
+  contract::film::PartialFilmCount films;
   // The bytes received from the render node over the frame, the message
   // headers included. Films make up most of them.
   base::quantity::Bytes received_bytes{0};
@@ -144,10 +145,10 @@ struct NodeMeasures {
   std::optional<FilmInterval> film_interval_held;
   // The TCP segments sent to the render node over the frame, retransmitted
   // ones included. 0 over a transport in memory.
-  std::uint64_t segments_sent = 0;
+  base::quantity::SegmentCount segments_sent;
   // The TCP segments retransmitted to the render node over the frame. 0 over
   // a transport in memory.
-  std::uint64_t segments_retransmitted = 0;
+  base::quantity::SegmentCount segments_retransmitted;
   // The largest size the coordinator node's kernel lets the connection's
   // receive buffer grow to. None over a transport in memory.
   std::optional<base::quantity::Bytes> receive_buffer_ceiling;
@@ -192,11 +193,11 @@ struct ProductReport {
   // The product's file, as its lines name it.
   std::string file;
   // The pixels of the product's data window.
-  std::uint64_t pixels = 0;
+  base::quantity::PixelCount pixels;
   // The product's samples per pixel.
   base::quantity::SampleCount samples_per_pixel;
   // The partial films folded into the product film.
-  std::uint64_t films = 0;
+  contract::film::PartialFilmCount films;
   // The product's denoise. None when it has no denoised render var.
   std::optional<contract::metric::DenoiseStatistics> denoise;
   // The product's write.

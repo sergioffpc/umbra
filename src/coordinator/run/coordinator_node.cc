@@ -62,6 +62,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -124,7 +125,7 @@ FrameProductsOf(const base::bridge::usd::Scene& stage,
 std::expected<std::vector<contract::film::ProductFilm>, Error> ReserveFilms(
     const std::vector<std::vector<contract::product::RenderProduct>>&
         products) {
-  std::vector<std::uint64_t> largest;
+  std::vector<contract::film::FilmFloatCount> largest;
   for (base::quantity::FrameIndex frame; frame.Position() < products.size();
        ++frame) {
     const auto product_frames =
@@ -132,7 +133,7 @@ std::expected<std::vector<contract::film::ProductFilm>, Error> ReserveFilms(
     if (!product_frames.has_value()) {
       return std::unexpected(product_frames.error());
     }
-    largest.resize(std::max(largest.size(), product_frames->size()), 0);
+    largest.resize(std::max(largest.size(), product_frames->size()));
     for (std::size_t index = 0; index < product_frames->size(); ++index) {
       largest.at(index) =
           std::max(largest.at(index), product_frames->at(index)->layout.floats);
@@ -140,7 +141,7 @@ std::expected<std::vector<contract::film::ProductFilm>, Error> ReserveFilms(
   }
   std::vector<contract::film::ProductFilm> product_films;
   base::quantity::Bytes reserved;
-  for (const std::uint64_t floats : largest) {
+  for (const contract::film::FilmFloatCount floats : largest) {
     auto product_film = contract::film::ProductFilm::Reserve(floats);
     if (!product_film.has_value()) {
       return std::unexpected(

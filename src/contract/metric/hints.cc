@@ -77,12 +77,14 @@
 #include "hint_figures.h"
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/plural.h"
+#include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/io_wait.h"
 #include "umbra/base/machine/machine_sample.h"
 #include "umbra/base/machine/system_figures.h"
 #include "umbra/base/machine/thread_wait.h"
 #include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
@@ -96,7 +98,7 @@ using ::umbra::base::quantity::Fraction;
 
 // The major page faults in a frame from which a reached memory limit is a
 // hint. A cold page cache faults a few hundred.
-constexpr std::uint64_t kMajorFaults = 1000;
+constexpr base::machine::MajorFaultCount kMajorFaults(1000);
 
 // The share of the frame from which a CPU limit's throttling is a hint.
 constexpr Fraction kThrottledShare(0.1F);
@@ -115,7 +117,7 @@ constexpr Fraction kBlockedShare(0.5F);
 // least count of them. A few segments sent again in a short frame are
 // noise.
 constexpr Fraction kRetransmittedShare(0.01F);
-constexpr std::uint64_t kRetransmitted = 100;
+constexpr base::quantity::SegmentCount kRetransmitted(100);
 
 // The factor by which the remedy raises a memory limit above what the
 // frame needed.
@@ -134,8 +136,9 @@ std::string ContainerRemedy(std::string_view why, std::string_view option,
 // Whether the cpu-limit rule fires for a frame that took `time`, over
 // which the system was `system`.
 bool IsCpuLimited(PhaseTime time, const base::machine::SystemFigures& system) {
-  return system.cpu_limit.has_value() && system.cpus > 0 &&
-         *system.cpu_limit < static_cast<double>(system.cpus) &&
+  return system.cpu_limit.has_value() &&
+         system.cpus > base::machine::CpuCount() &&
+         *system.cpu_limit < static_cast<double>(system.cpus.Value()) &&
          time >= kShortestPhase &&
          ShareOf(system.throttled, time) >= kThrottledShare;
 }
@@ -166,7 +169,8 @@ std::string MemoryFinding(Bytes peak_rss_bytes,
 // does not fire.
 std::optional<Hint> MemoryLimitHint(
     Bytes peak_rss_bytes, const base::machine::SystemFigures& system) {
-  if (!system.memory_limit.has_value() || system.memory_limit_reached == 0 ||
+  if (!system.memory_limit.has_value() ||
+      system.memory_limit_reached == base::machine::MemoryLimitHitCount() ||
       system.major_faults < kMajorFaults) {
     return std::nullopt;
   }
@@ -224,7 +228,7 @@ std::optional<Hint> CpuLimitHint(PhaseTime time,
           base::diagnostic::FormatDuration(time),
           ShareOf(system.throttled, time), system.cpus),
       .remedy = ContainerRemedy("Give the container the CPUs umbra runs on:",
-                                "--cpus", std::to_string(system.cpus)),
+                                "--cpus", std::to_string(system.cpus.Value())),
   };
 }
 
@@ -233,7 +237,7 @@ std::optional<Hint> CpuLimitHint(PhaseTime time,
 std::optional<Hint> CpuPressureHint(
     PhaseTime time, const base::machine::SystemFigures& system) {
   if (!system.cpu_pressure.has_value() || !system.cpu_usage.has_value() ||
-      system.cpus == 0 || time < kShortestPhase ||
+      system.cpus == base::machine::CpuCount() || time < kShortestPhase ||
       ShareOf(*system.cpu_pressure, time) < kPressureShare ||
       IsCpuLimited(time, system)) {
     return std::nullopt;
@@ -274,7 +278,8 @@ std::optional<Hint> MemoryStallHint(
     PhaseTime time, const base::machine::SystemFigures& system) {
   if (!system.memory_stalled.has_value() || time < kShortestPhase ||
       ShareOf(*system.memory_stalled, time) < kPressureShare ||
-      system.major_faults < kMajorFaults || system.memory_limit_reached > 0) {
+      system.major_faults < kMajorFaults ||
+      system.memory_limit_reached > base::machine::MemoryLimitHitCount()) {
     return std::nullopt;
   }
   return Hint{
@@ -410,7 +415,8 @@ std::optional<Hint> IoHint(const IoPhase& phase) {
   if (phase.time < kShortestPhase || !blocked.has_value() ||
       ShareOf(*blocked, phase.time) < kBlockedShare ||
       (phase.file_system.kind == base::machine::FileSystemKind::kLocalDisk &&
-       OwnBytesOf(phase) == Bytes() && phase.io.major_faults == 0)) {
+       OwnBytesOf(phase) == Bytes() &&
+       phase.io.major_faults == base::machine::MajorFaultCount())) {
     return std::nullopt;
   }
   return Hint{
@@ -473,8 +479,8 @@ std::optional<Hint> NetworkBufferHint(const NodeLink& link) {
 // Returns the retransmissions hint of `link`. None when the rule does not
 // fire.
 std::optional<Hint> RetransmissionsHint(const NodeLink& link) {
-  const Fraction share =
-      base::quantity::ShareOf(link.segments_retransmitted, link.segments_sent);
+  const Fraction share = base::quantity::ShareOf(
+      link.segments_retransmitted.Value(), link.segments_sent.Value());
   if (link.segments_retransmitted < kRetransmitted ||
       share < kRetransmittedShare) {
     return std::nullopt;
@@ -506,33 +512,34 @@ std::optional<Hint> RetransmissionsHint(const NodeLink& link) {
 // Returns the fewest render nodes of `spread` whose announced devices are
 // at least as many as its passes. The count takes the render nodes of the
 // most devices first, and is at least one.
-std::uint64_t RenderNodesThatSuffice(const PassSpread& spread) {
-  std::vector<std::uint64_t> devices = spread.announced;
+base::quantity::RenderNodeCount RenderNodesThatSuffice(
+    const PassSpread& spread) {
+  std::vector<base::quantity::DeviceCount> devices = spread.announced;
   std::ranges::sort(devices, std::greater<>());
   // A pass keeps one device busy, so the passes count against the devices.
   const std::uint64_t passes = spread.passes.Value();
   std::uint64_t taken = 0;
-  std::uint64_t nodes = 0;
-  for (const std::uint64_t count : devices) {
-    if (taken >= passes && nodes > 0) {
+  base::quantity::RenderNodeCount nodes;
+  for (const base::quantity::DeviceCount count : devices) {
+    if (taken >= passes && nodes > base::quantity::RenderNodeCount()) {
       break;
     }
-    taken += count;
-    ++nodes;
+    taken += count.Value();
+    nodes += base::quantity::RenderNodeCount(1);
   }
-  return std::max<std::uint64_t>(nodes, 1);
+  return std::max(nodes, base::quantity::RenderNodeCount(1));
 }
 
 // Returns the remedy of the too-few-passes hint of `spread`.
 std::string TooFewPassesRemedy(const PassSpread& spread) {
-  const std::uint64_t nodes = RenderNodesThatSuffice(spread);
+  const base::quantity::RenderNodeCount nodes = RenderNodesThatSuffice(spread);
   return std::format(
       "Join fewer render nodes to --cluster: {} {} of the most devices "
       "{} for {} {};\nor spread the frames over machines, with "
       "--frames=A..B on each.",
       base::diagnostic::FormatCount(nodes),
       base::diagnostic::Plural(nodes, "render node", "render nodes"),
-      nodes == 1 ? "suffices" : "suffice",
+      nodes == base::quantity::RenderNodeCount(1) ? "suffices" : "suffice",
       base::diagnostic::FormatCount(spread.passes.Value()),
       base::diagnostic::Plural(spread.passes.Value(), "pass", "passes"));
 }
@@ -640,10 +647,11 @@ std::vector<Hint> LinkHintsOf(const NodeLink& link) {
 std::optional<Hint> TooFewPassesHint(const PassSpread& spread) {
   // A pass keeps one device busy, so the passes count against the devices.
   const std::uint64_t passes = spread.passes.Value();
-  if (passes >= spread.devices || spread.render < kShortestPhase) {
+  const std::uint64_t devices = spread.devices.Value();
+  if (passes >= devices || spread.render < kShortestPhase) {
     return std::nullopt;
   }
-  const std::uint64_t idle = spread.devices - passes;
+  const std::uint64_t idle = devices - passes;
   return Hint{
       .rule = "too-few-passes",
       .render_node = {},
@@ -673,7 +681,8 @@ std::optional<Hint> FilmIntervalHint(const FilmBudget& budget) {
   const Fraction fold_share = ShareOf(budget.fold, budget.film);
   const Fraction receive_share(1.0F - fold_share.Value());
   const bool folding = fold_share > receive_share;
-  const std::uint64_t nodes = std::max<std::uint64_t>(budget.render_nodes, 1);
+  const std::uint64_t nodes =
+      std::max<std::uint64_t>(budget.render_nodes.Value(), 1);
   return Hint{
       .rule = "film-interval",
       .render_node = budget.render_node,

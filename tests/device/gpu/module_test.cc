@@ -546,22 +546,22 @@ Buffers Render(pipeline::Device& device, const Product& product = {}) {
       contract::product::FilmVar{
           .source = contract::product::VarSource::kDepth,
           .pixels = buffers.depth,
-          .channels = 1,
+          .channels = base::quantity::ChannelCount(1),
       },
       contract::product::FilmVar{
           .source = contract::product::VarSource::kNormal,
           .pixels = buffers.normal,
-          .channels = 3,
+          .channels = base::quantity::ChannelCount(3),
       },
       contract::product::FilmVar{
           .source = contract::product::VarSource::kColor,
           .pixels = buffers.color,
-          .channels = 3,
+          .channels = base::quantity::ChannelCount(3),
       },
       contract::product::FilmVar{
           .source = contract::product::VarSource::kAlbedo,
           .pixels = buffers.albedo,
-          .channels = 3,
+          .channels = base::quantity::ChannelCount(3),
       },
   };
   const contract::product::FrameParameters frame{
@@ -592,7 +592,8 @@ Buffers Render(pipeline::Device& device, const Product& product = {}) {
   EXPECT_EQ(passes.taken(), passes.count());
   const auto layout = contract::film::PlanFilm(frame);
   EXPECT_TRUE(layout.has_value());
-  std::vector<float> counts(layout.has_value() ? layout->pixels : 0, 0.0F);
+  std::vector<float> counts(layout.has_value() ? layout->pixels.Value() : 0,
+                            0.0F);
   EXPECT_EQ(contract::film::TakeFilms(
                 films, layout.value_or(contract::film::FilmLayout()),
                 {.counts = counts, .vars = vars}),

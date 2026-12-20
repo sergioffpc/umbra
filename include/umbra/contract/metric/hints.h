@@ -210,8 +210,8 @@ struct NodeLink {
   // The TCP segments the coordinator node sent the render node over the frame,
   // those sent again included. Then the segments among them that were sent
   // again. Both are 0 over a transport in memory.
-  std::uint64_t segments_sent = 0;
-  std::uint64_t segments_retransmitted = 0;
+  base::quantity::SegmentCount segments_sent;
+  base::quantity::SegmentCount segments_retransmitted;
   // The size umbra wants for each buffer of the connection: the
   // bandwidth-delay product that umbra sizes the buffers for.
   base::quantity::Bytes buffer_wanted{0};
@@ -262,14 +262,14 @@ struct PassSpread {
   // The frame's passes: each product's samples per pixel, summed.
   base::quantity::PassTotal passes;
   // The devices the frame's render data fit, over every render node.
-  std::uint64_t devices = 0;
+  base::quantity::DeviceCount devices;
   // The time the frame took to render, from its announcement to its last
   // partial film folded.
   PhaseTime render{};
   // The devices that each render node of the frame announced as it joined,
   // in the order the render nodes joined. The remedy counts from these the
   // render nodes that suffice.
-  std::vector<std::uint64_t> announced;
+  std::vector<base::quantity::DeviceCount> announced;
 };
 
 // Returns the too-few-passes hint of `spread`. None when the frame has at
@@ -319,7 +319,7 @@ struct FilmBudget {
   // The longest film interval that the budget asked for this render node
   // over the frame. Then the number of render nodes it was asked among.
   PhaseTime wanted{};
-  std::uint64_t render_nodes = 0;
+  base::quantity::RenderNodeCount render_nodes;
   // The longest film interval there is, at which the render node was held.
   PhaseTime longest{};
   // The share of the coordinator node's time that the films may take.

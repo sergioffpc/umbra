@@ -49,6 +49,8 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/frame.h"
 #include "umbra/network/transport/message.h"
@@ -82,11 +84,19 @@ struct Received {
   std::span<const std::byte> payload;
 };
 
+// Is the tag of the messages a connection sends or receives.
+struct Message {
+  using Rep = std::uint64_t;
+};
+
+// How many messages crossed a connection.
+using MessageCount = base::quantity::Count<Message>;
+
 // What has crossed a connection since it opened. The figures include the
 // greetings and every frame's header.
 struct ConnectionFigures {
   // The messages that Send wrote whole.
-  std::uint64_t sent_messages = 0;
+  MessageCount sent_messages;
   // The bytes that Send has written, headers included. Each byte counts as
   // it leaves. So the count includes the bytes of a message still on its
   // way, and of a Send that failed. Over TCP, a byte leaves once the
@@ -97,7 +107,7 @@ struct ConnectionFigures {
   // buffer, once the link or the peer falls behind.
   std::chrono::nanoseconds send_time{0};
   // The messages that Receive returned whole.
-  std::uint64_t received_messages = 0;
+  MessageCount received_messages;
   // The bytes that Receive read, headers included.
   base::quantity::Bytes received_bytes{0};
   // The time spent in Receive while a message arrived, from its first byte
@@ -135,9 +145,9 @@ struct ProcessLinkFigures {
 struct LinkFigures {
   // The segments sent since the connection opened, retransmissions
   // included.
-  std::uint64_t segments_sent = 0;
+  base::quantity::SegmentCount segments_sent;
   // The segments sent again.
-  std::uint64_t segments_retransmitted = 0;
+  base::quantity::SegmentCount segments_retransmitted;
   // The kernel's smoothed round trip.
   std::chrono::microseconds round_trip{0};
   // The largest that a connection's send buffer may grow on this machine,
@@ -227,8 +237,7 @@ class Connection {
     // Bytes, quiet or ended. Only kBytes has a nonzero `bytes`.
     Stream stream = Stream::kQuiet;
     // How many bytes arrived: at least 1 when stream is kBytes.
-    // NOLINTNEXTLINE(umbra-unit-field): a count of the span's elements.
-    std::size_t bytes = 0;
+    base::quantity::Bytes bytes{0};
   };
 
  private:
@@ -255,7 +264,7 @@ class Connection {
       UMBRA_REQUIRES(send_mutex_);
   // Writes a message's header, then its parts, under send_mutex_.
   [[nodiscard]] std::expected<void, base::core::Error> WriteMessage(
-      MessageKind kind, std::uint64_t length,
+      MessageKind kind, base::quantity::Bytes length,
       std::span<const std::span<const std::byte>> parts)
       UMBRA_REQUIRES(send_mutex_);
   // Reads into reader_ under receive_mutex_. It stops when the message is

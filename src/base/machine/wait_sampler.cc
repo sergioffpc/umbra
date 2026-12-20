@@ -59,6 +59,7 @@
 #include "cgroup.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/thread_wait.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/thread/thread_setup.h"
 
 namespace umbra::base::machine {
@@ -144,7 +145,7 @@ class Sample {
   // Looks at thread `tid`, and counts it when it waits on a FUSE mount.
   void Look(std::uint64_t tid) {
     const std::optional<int> descriptor =
-        ReadWaitedDescriptor(process_directory_, tid);
+        ReadWaitedDescriptor(process_directory_, ThreadId{tid});
     if (!descriptor.has_value()) {
       return;
     }
@@ -160,10 +161,10 @@ class Sample {
     }
     switch (WaitResourceOfFile(file, *mountinfo_)) {
       case WaitResource::kDisk:
-        ++waiting_.disk;
+        waiting_.disk += WaitingThreadCount(1);
         break;
       case WaitResource::kNetwork:
-        ++waiting_.network;
+        waiting_.network += WaitingThreadCount(1);
         break;
       case WaitResource::kNone:
         break;
@@ -193,7 +194,8 @@ WaitingThreads TakeSample(const std::string& process_directory,
       continue;
     }
     sample.Look(tid);
-    if (sample.waiting().disk > 0 && sample.waiting().network > 0) {
+    if (sample.waiting().disk > WaitingThreadCount() &&
+        sample.waiting().network > WaitingThreadCount()) {
       break;
     }
   }
@@ -202,20 +204,21 @@ WaitingThreads TakeSample(const std::string& process_directory,
 
 }  // namespace
 
-std::optional<std::chrono::milliseconds> SamplingInterval(std::size_t phases,
-                                                          std::size_t renders) {
-  if (phases > 0) {
+std::optional<std::chrono::milliseconds> SamplingInterval(SpanCount phases,
+                                                          SpanCount renders) {
+  if (phases > SpanCount()) {
     return kPhaseInterval;
   }
-  if (renders > 0) {
+  if (renders > SpanCount()) {
     return kRenderInterval;
   }
   return std::nullopt;
 }
 
 std::optional<int> ReadWaitedDescriptor(const std::string& process_directory,
-                                        std::uint64_t tid) {
-  const std::string thread = ThreadDirectory(process_directory, tid);
+                                        ThreadId tid) {
+  const std::string thread =
+      ThreadDirectory(process_directory, std::to_underlying(tid));
   std::array<char, kTextBytes> syscall_text{};
   const std::string_view syscall = ReadStart(thread + "/syscall", syscall_text);
   const std::optional<ThreadSyscall> call = ParseThreadSyscall(syscall);
@@ -236,9 +239,9 @@ WaitSampler::WaitSampler(std::string process_directory)
 WaitSampler::~WaitSampler() {
   {
     const std::scoped_lock lock(mutex_);
-    phases_ = 0;
-    renders_ = 0;
-    ++changes_;
+    phases_ = SpanCount();
+    renders_ = SpanCount();
+    changes_ += PaceChangeCount(1);
   }
   changed_.notify_all();
 }
@@ -260,8 +263,8 @@ void WaitSampler::Open(SamplingPace pace) {
   bool has_source = false;
   {
     const std::scoped_lock lock(mutex_);
-    ++(pace == SamplingPace::kPhase ? phases_ : renders_);
-    ++changes_;
+    (pace == SamplingPace::kPhase ? phases_ : renders_) += SpanCount(1);
+    changes_ += PaceChangeCount(1);
     has_source = waits_.has_value();
   }
   changed_.notify_all();
@@ -276,11 +279,11 @@ void WaitSampler::Close(SamplingPace pace) {
   bool is_idle = false;
   {
     const std::scoped_lock lock(mutex_);
-    std::size_t& spans = pace == SamplingPace::kPhase ? phases_ : renders_;
-    UMBRA_ASSERT(spans > 0, "a span closes once, after it opened");
-    --spans;
-    ++changes_;
-    is_idle = phases_ == 0 && renders_ == 0;
+    SpanCount& spans = pace == SamplingPace::kPhase ? phases_ : renders_;
+    UMBRA_ASSERT(spans > SpanCount(), "a span closes once, after it opened");
+    spans -= SpanCount(1);
+    changes_ += PaceChangeCount(1);
+    is_idle = phases_ == SpanCount() && renders_ == SpanCount();
   }
   changed_.notify_all();
   if (is_idle && thread_.joinable()) {
@@ -320,16 +323,16 @@ void WaitSampler::Count(const WaitingThreads& waiting,
   if (!waits_.has_value()) {
     return;
   }
-  if (waiting.disk > 0) {
+  if (waiting.disk > WaitingThreadCount()) {
     waits_->disk += time;
   }
-  if (waiting.network > 0) {
+  if (waiting.network > WaitingThreadCount()) {
     waits_->network += time;
   }
 }
 
 void WaitSampler::SleepUntil(std::chrono::steady_clock::time_point wake,
-                             std::uint64_t changes) {
+                             PaceChangeCount changes) {
   const std::scoped_lock lock(mutex_);
   while (changes_ == changes) {
     if (changed_.wait_until(mutex_, wake) == std::cv_status::timeout) {

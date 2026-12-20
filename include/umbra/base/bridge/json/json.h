@@ -57,6 +57,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -116,6 +117,11 @@ class Value {
   // A size, written as its whole number of bytes with every digit. JSON has
   // no units, so the name of the member that holds the size says bytes.
   Value(quantity::Bytes size);
+  // A count, written as its number with every digit. The name of the
+  // member that holds it says what it counts.
+  template <quantity::Numbered Tag>
+  Value(quantity::Count<Tag> count)
+      : data_(std::in_place_type<std::uint64_t>, count.Value()) {}
   // A floating-point number, written with the fewest digits that read back
   // as the same double. JSON cannot express NaN and the infinities. They are
   // written as null.

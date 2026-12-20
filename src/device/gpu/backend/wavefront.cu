@@ -473,7 +473,7 @@ __device__ void FoldIntoFilm(const integrator::PixelSums& sums,
        .batch = sums.samples()},
       contract::film::PixelIndex(params.window, pixel.column, pixel.row),
       params.layout,
-      {reinterpret_cast<float*>(params.film), params.layout.floats});
+      {reinterpret_cast<float*>(params.film), params.layout.floats.Value()});
 }
 
 // The sampler of sample `sample` of the batch, at its pixel and its pass.

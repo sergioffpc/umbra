@@ -63,6 +63,7 @@
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -266,7 +267,7 @@ class ModuleBackedDevice final : public pipeline::Device {
               !launched.has_value()) {
             return launched;
           }
-          batches.Dropped(dropped);
+          batches.Dropped(base::quantity::SampleTotal(dropped));
           return hand_off.AfterBatch(batch, copy);
         },
         [&] { return hand_off.BeforeWait(copy); });

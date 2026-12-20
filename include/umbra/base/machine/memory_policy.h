@@ -36,12 +36,16 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::machine {
 
+// Is a memory policy's mode, by the kernel's MPOL_* number. It names a
+// mode, and means nothing as a number.
+enum class MemoryPolicyMode : int {};
+
 // A thread's memory policy, as BindThreadMemory saves it.
 struct MemoryPolicy {
   // The kernel's MPOL_* mode. It is MPOL_DEFAULT (0) for the default policy
   // and MPOL_BIND for a bound thread. Otherwise it is whatever policy the
   // thread had.
-  int mode = 0;
+  MemoryPolicyMode mode{};
   // The nodes the policy names, one bit each, for nodes 0 to 1023. Node n is
   // bit n % 64 of word n / 64. This is how a 64-bit Linux lays out its mask
   // of unsigned longs. MPOL_DEFAULT leaves it unused.

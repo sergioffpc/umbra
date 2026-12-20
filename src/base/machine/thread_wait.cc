@@ -32,6 +32,7 @@
 #include <optional>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/file_system.h"
@@ -91,12 +92,14 @@ WaitResource WaitResourceOf(const FileSystem& file_system) {
   return WaitResource::kNone;
 }
 
-bool IsFileSyscall(Architecture architecture, std::uint64_t number) {
+bool IsFileSyscall(Architecture architecture, SyscallNumber number) {
   switch (architecture) {
     case Architecture::kX64:
-      return std::ranges::binary_search(kX64FileSyscalls, number);
+      return std::ranges::binary_search(kX64FileSyscalls,
+                                        std::to_underlying(number));
     case Architecture::kArm64:
-      return std::ranges::binary_search(kArm64FileSyscalls, number);
+      return std::ranges::binary_search(kArm64FileSyscalls,
+                                        std::to_underlying(number));
   }
   UMBRA_UNREACHABLE("the switch names every architecture");
 }
@@ -126,7 +129,10 @@ std::optional<ThreadSyscall> ParseThreadSyscall(std::string_view syscall) {
   if (!first.has_value()) {
     return std::nullopt;
   }
-  return ThreadSyscall{.number = *number, .first_argument = *first};
+  return ThreadSyscall{
+      .number = SyscallNumber{*number},
+      .first_argument = *first,
+  };
 }
 
 std::optional<int> WaitedDescriptor(const ThreadTexts& texts,

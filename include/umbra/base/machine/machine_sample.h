@@ -87,6 +87,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/live_waits.h"
 #include "umbra/base/quantity/quantity.h"
@@ -127,8 +128,7 @@ struct BlockBytes {
 
 // Returns the CPUs umbra may use: the lesser of `quota`, when there is one,
 // and `affinity`, the CPUs it may run on.
-[[nodiscard]] double UsableCpus(std::optional<double> quota,
-                                std::uint64_t affinity);
+[[nodiscard]] double UsableCpus(std::optional<double> quota, CpuCount affinity);
 
 // Returns the limit in `text`, the text of memory.max. It returns none for
 // "max", no limit.

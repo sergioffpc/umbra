@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/io_wait.h"
 #include "umbra/base/machine/system_figures.h"
@@ -59,7 +60,7 @@ void PutIo(WireWriter& out, const base::machine::IoFigures& figures) {
 base::machine::IoFigures GetIo(WireReader& wire) {
   base::machine::IoFigures figures;
   figures.blocked = GetOptionalSeconds(wire);
-  figures.major_faults = wire.Get<std::uint64_t>();
+  figures.major_faults = wire.Get<base::machine::MajorFaultCount>();
   figures.read_bytes = GetBytes(wire);
   figures.written_bytes = GetBytes(wire);
   figures.network_read_bytes = GetOptionalBytes(wire);
@@ -81,10 +82,10 @@ void PutLoad(WireWriter& out, const contract::metric::LoadStatistics& load) {
 contract::metric::LoadStatistics GetLoad(WireReader& wire) {
   contract::metric::LoadStatistics load;
   load.time = GetSeconds(wire);
-  load.layers = wire.Get<std::uint64_t>();
-  load.prims = wire.Get<std::uint64_t>();
+  load.layers = wire.Get<contract::metric::LayerCount>();
+  load.prims = wire.Get<contract::metric::PrimCount>();
   load.layer_bytes = GetBytes(wire);
-  load.fileless_layers = wire.Get<std::uint64_t>();
+  load.fileless_layers = wire.Get<contract::metric::LayerCount>();
   load.io = GetIo(wire);
   return load;
 }
@@ -122,8 +123,8 @@ void PutSync(WireWriter& out, const contract::metric::SyncStatistics& sync) {
 contract::metric::SyncStatistics GetSync(WireReader& wire) {
   contract::metric::SyncStatistics sync;
   sync.time = GetSeconds(wire);
-  sync.prims = wire.Get<std::uint64_t>();
-  sync.triangles = wire.Get<std::uint64_t>();
+  sync.prims = wire.Get<contract::metric::PrimCount>();
+  sync.triangles = wire.Get<contract::metric::TriangleCount>();
   sync.host_copy_bytes = GetBytes(wire);
   contract::metric::HostCopyStatistics& copies = sync.host_copies;
   for (base::quantity::Bytes* const bytes : {
@@ -138,16 +139,16 @@ contract::metric::SyncStatistics GetSync(WireReader& wire) {
     *bytes = GetBytes(wire);
   }
   for (contract::metric::PrimSyncStatistics& type : sync.prim_types) {
-    type.prims = wire.Get<std::uint64_t>();
+    type.prims = wire.Get<contract::metric::PrimCount>();
     type.work = GetSeconds(wire);
   }
   contract::metric::DicingStatistics& dicing = sync.dicing;
-  dicing.meshes = wire.Get<std::uint64_t>();
+  dicing.meshes = wire.Get<contract::metric::DicedMeshCount>();
   dicing.work = GetSeconds(wire);
   dicing.wall = GetSeconds(wire);
   dicing.cpu = GetSeconds(wire);
-  dicing.cage_triangles = wire.Get<std::uint64_t>();
-  dicing.triangles = wire.Get<std::uint64_t>();
+  dicing.cage_triangles = wire.Get<contract::metric::TriangleCount>();
+  dicing.triangles = wire.Get<contract::metric::TriangleCount>();
   return sync;
 }
 
@@ -168,11 +169,11 @@ contract::metric::CommitFigures GetCommit(WireReader& wire) {
   commit.held_bytes = GetBytes(wire);
   commit.copied_bytes = GetBytes(wire);
   commit.copy_time = GetSeconds(wire);
-  commit.structures_kept = wire.Get<std::uint64_t>();
-  commit.structures_refit = wire.Get<std::uint64_t>();
-  commit.structures_rebuilt = wire.Get<std::uint64_t>();
+  commit.structures_kept = wire.Get<contract::metric::StructureCount>();
+  commit.structures_refit = wire.Get<contract::metric::StructureCount>();
+  commit.structures_rebuilt = wire.Get<contract::metric::StructureCount>();
   commit.structures_time = GetSeconds(wire);
-  commit.tlas_instances = wire.Get<std::uint64_t>();
+  commit.tlas_instances = wire.Get<contract::metric::TlasInstanceCount>();
   commit.tlas_time = GetSeconds(wire);
   return commit;
 }
@@ -191,13 +192,13 @@ void PutSystem(WireWriter& out, const base::machine::SystemFigures& system) {
 
 base::machine::SystemFigures GetSystem(WireReader& wire) {
   base::machine::SystemFigures system;
-  system.major_faults = wire.Get<std::uint64_t>();
+  system.major_faults = wire.Get<base::machine::MajorFaultCount>();
   system.memory_stalled = GetOptionalSeconds(wire);
   system.memory_limit = GetOptionalBytes(wire);
-  system.memory_limit_reached = wire.Get<std::uint64_t>();
+  system.memory_limit_reached = wire.Get<base::machine::MemoryLimitHitCount>();
   system.cpu_limit = GetOptional<double>(wire);
   system.throttled = GetSeconds(wire);
-  system.cpus = wire.Get<std::uint64_t>();
+  system.cpus = wire.Get<base::machine::CpuCount>();
   system.cpu_pressure = GetOptionalSeconds(wire);
   system.cpu_usage = GetOptionalSeconds(wire);
   return system;
@@ -234,7 +235,7 @@ DeviceFigures GetDevice(WireReader& wire) {
     rendered.batch_time = GetSeconds(wire);
     rendered.time = GetSeconds(wire);
     rendered.waiting = GetSeconds(wire);
-    rendered.dropped_samples = wire.Get<std::uint64_t>();
+    rendered.dropped_samples = wire.Get<base::quantity::SampleTotal>();
   }
   device.waiting = GetSeconds(wire);
   return device;

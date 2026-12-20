@@ -149,7 +149,7 @@ std::expected<void, Error> Connection::SendParts(
   }
   const std::scoped_lock lock(send_mutex_);
   const Clock::time_point start = Clock::now();
-  auto written = WriteMessage(kind, length, parts);
+  auto written = WriteMessage(kind, base::quantity::Bytes(length), parts);
   CountSince(send_nanoseconds_, start);
   if (!written.has_value()) {
     Close();
@@ -174,18 +174,20 @@ std::expected<void, Error> Connection::WriteAll(
 }
 
 std::expected<void, Error> Connection::WriteMessage(
-    MessageKind kind, std::uint64_t length,
+    MessageKind kind, base::quantity::Bytes length,
     std::span<const std::span<const std::byte>> parts) {
   if (closed_.load(std::memory_order_acquire)) {
     return std::unexpected(
         Error(ErrorCode::kUnavailable, "the connection is closed"));
   }
-  const FrameHeader header = EncodeFrameHeader(kind, length);
-  if (auto written = WriteAll(header, length == 0 ? Flush::kNow : Flush::kMore);
+  const FrameHeader header = EncodeFrameHeader(kind, length.Value());
+  if (auto written =
+          WriteAll(header, length == base::quantity::Bytes() ? Flush::kNow
+                                                             : Flush::kMore);
       !written.has_value()) {
     return written;
   }
-  std::uint64_t left = length;
+  std::uint64_t left = length.Value();
   for (const std::span<const std::byte> part : parts) {
     if (part.empty()) {
       continue;
@@ -229,9 +231,11 @@ std::expected<Received, Error> Connection::ReadMessage(
       return Stopped(chunk->stream);
     }
     clock.Start();
-    Count(received_bytes_, std::uint64_t{chunk->bytes});
-    Count(Sums().received_bytes, std::uint64_t{chunk->bytes});
-    if (auto advanced = reader_.Advance(chunk->bytes); !advanced.has_value()) {
+    Count(received_bytes_, chunk->bytes.Value());
+    Count(Sums().received_bytes, chunk->bytes.Value());
+    if (auto advanced =
+            reader_.Advance(static_cast<std::size_t>(chunk->bytes.Value()));
+        !advanced.has_value()) {
       return std::unexpected(advanced.error());
     }
   }
@@ -262,12 +266,14 @@ void Connection::Close() {
 
 ConnectionFigures Connection::figures() const {
   return {
-      .sent_messages = sent_messages_.load(std::memory_order_relaxed),
+      .sent_messages =
+          MessageCount(sent_messages_.load(std::memory_order_relaxed)),
       .sent_bytes =
           base::quantity::Bytes(sent_bytes_.load(std::memory_order_relaxed)),
       .send_time = std::chrono::nanoseconds(
           send_nanoseconds_.load(std::memory_order_relaxed)),
-      .received_messages = received_messages_.load(std::memory_order_relaxed),
+      .received_messages =
+          MessageCount(received_messages_.load(std::memory_order_relaxed)),
       .received_bytes = base::quantity::Bytes(
           received_bytes_.load(std::memory_order_relaxed)),
       .receive_time = std::chrono::nanoseconds(

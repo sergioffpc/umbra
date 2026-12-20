@@ -340,7 +340,8 @@ class PassCounter {
   [[nodiscard]] SharedPasses Shared() const {
     return {
         .left = feed_ != nullptr ? feed_->AtHand() : count_ - taken(),
-        .devices = devices_.load(std::memory_order_relaxed),
+        .devices = base::quantity::DeviceCount(
+            devices_.load(std::memory_order_relaxed)),
     };
   }
 

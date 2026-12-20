@@ -38,6 +38,7 @@
 #include "umbra/base/machine/network_mounts.h"
 #include "umbra/base/machine/thread_wait.h"
 #include "umbra/base/machine/wait_sampler.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 
@@ -56,8 +57,9 @@ std::string PressurePath() {
 }
 
 // Returns `end` − `start`, or 0 when the counter fell.
-std::uint64_t Growth(std::uint64_t start, std::uint64_t end) {
-  return end >= start ? end - start : 0;
+template <typename Counter>
+Counter Growth(Counter start, Counter end) {
+  return end >= start ? end - start : Counter();
 }
 
 // Returns a getrusage counter, which is never negative, as unsigned.
@@ -116,9 +118,8 @@ IoFigures IoMeter::Read() const {
   IoFigures figures{
       .blocked = std::nullopt,
       .major_faults = Growth(start_.major_faults, end.major_faults),
-      .read_bytes = kBlock * Growth(start_.read_blocks, end.read_blocks),
-      .written_bytes =
-          kBlock * Growth(start_.written_blocks, end.written_blocks),
+      .read_bytes = Growth(start_.read_bytes, end.read_bytes),
+      .written_bytes = Growth(start_.written_bytes, end.written_bytes),
       .network_read_bytes = std::nullopt,
       .network_written_bytes = std::nullopt,
       .sampled_disk_blocked = std::nullopt,
@@ -146,9 +147,9 @@ IoFigures IoMeter::Read() const {
 IoMeter::Sample IoMeter::Take(const std::string& pressure_path) {
   Sample sample{
       .stalled = internal::PsiSomeTotal(pressure_path),
-      .major_faults = 0,
-      .read_blocks = 0,
-      .written_blocks = 0,
+      .major_faults = MajorFaultCount(),
+      .read_bytes = quantity::Bytes(),
+      .written_bytes = quantity::Bytes(),
       .network = ReadNetworkMounts(),
       .sampled = ProcessWaitSampler().Read(),
   };
@@ -156,9 +157,9 @@ IoMeter::Sample IoMeter::Take(const std::string& pressure_path) {
   rusage usage{};
   if (getrusage(RUSAGE_SELF, &usage) == 0) {
     // NOLINTBEGIN(cppcoreguidelines-pro-type-union-access): glibc's ABI.
-    sample.major_faults = NonNegative(usage.ru_majflt);
-    sample.read_blocks = NonNegative(usage.ru_inblock);
-    sample.written_blocks = NonNegative(usage.ru_oublock);
+    sample.major_faults = MajorFaultCount(NonNegative(usage.ru_majflt));
+    sample.read_bytes = kBlock * NonNegative(usage.ru_inblock);
+    sample.written_bytes = kBlock * NonNegative(usage.ru_oublock);
     // NOLINTEND(cppcoreguidelines-pro-type-union-access)
   }
   return sample;

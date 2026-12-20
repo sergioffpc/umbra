@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "umbra/base/identity/network.h"
+#include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/io_wait.h"
 #include "umbra/base/machine/system_figures.h"
@@ -68,8 +69,8 @@ NodeLink HealthyLink() {
       .rendering = duration<double>(40.0),
       .film_wait = duration<double>(0.5),
       .received_bytes = base::quantity::Bytes(905'969'664),
-      .segments_sent = 128'402,
-      .segments_retransmitted = 2,
+      .segments_sent = base::quantity::SegmentCount(128'402),
+      .segments_retransmitted = base::quantity::SegmentCount(2),
       .buffer_wanted = kWanted,
       .buffer_ceiling = kWanted,
   };
@@ -87,8 +88,8 @@ LoadStatistics LoadOf(duration<double> time) {
 // for a frame after the first.
 HintContext HealthyContext() {
   HintContext context;
-  context.system.major_faults = 12;
-  context.system.cpus = 32;
+  context.system.major_faults = base::machine::MajorFaultCount(12);
+  context.system.cpus = base::machine::CpuCount(32);
   context.product_file_systems = {base::machine::FileSystem{}};
   return context;
 }
@@ -110,9 +111,9 @@ TEST(HintsTest, AMemoryLimitReachedWithMajorFaultsFires) {
   FrameStatistics frame = HealthyFrame();
   frame.peak_rss_bytes = base::quantity::Bytes(16'965'120'819);  // 15.8 GiB.
   HintContext context = HealthyContext();
-  context.system.major_faults = 18'400;
+  context.system.major_faults = base::machine::MajorFaultCount(18'400);
   context.system.memory_limit = 16U * kGiB;
-  context.system.memory_limit_reached = 37;
+  context.system.memory_limit_reached = base::machine::MemoryLimitHitCount(37);
   const std::vector<Hint> hints = HintsOf(frame, context);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.at(0).rule, "memory-limit");
@@ -131,9 +132,9 @@ TEST(HintsTest, AMemoryLimitReachedWithMajorFaultsFires) {
 // show. The case has 500 major faults.
 TEST(HintsTest, AMemoryLimitReachedWithFewMajorFaultsIsQuiet) {
   HintContext context = HealthyContext();
-  context.system.major_faults = 500;
+  context.system.major_faults = base::machine::MajorFaultCount(500);
   context.system.memory_limit = 16U * kGiB;
-  context.system.memory_limit_reached = 37;
+  context.system.memory_limit_reached = base::machine::MemoryLimitHitCount(37);
   EXPECT_TRUE(HintsOf(HealthyFrame(), context).empty());
 }
 
@@ -215,7 +216,7 @@ TEST(HintsTest, CpuPressureUnderACpuLimitOrWithoutUsageIsQuiet) {
 TEST(HintsTest, AMemoryStallWithMajorFaultsBelowTheLimitFires) {
   HintContext context = HealthyContext();
   context.system.memory_stalled = duration<double>(8.0);
-  context.system.major_faults = 18'400;
+  context.system.major_faults = base::machine::MajorFaultCount(18'400);
   const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.at(0).rule, "memory-stall");
@@ -234,15 +235,15 @@ TEST(HintsTest, AMemoryStallWithMajorFaultsBelowTheLimitFires) {
 TEST(HintsTest, AMemoryStallAtTheLimitOrWithFewFaultsIsQuiet) {
   HintContext limited = HealthyContext();
   limited.system.memory_stalled = duration<double>(8.0);
-  limited.system.major_faults = 18'400;
+  limited.system.major_faults = base::machine::MajorFaultCount(18'400);
   limited.system.memory_limit = 16U * kGiB;
-  limited.system.memory_limit_reached = 37;
+  limited.system.memory_limit_reached = base::machine::MemoryLimitHitCount(37);
   const std::vector<Hint> hints = HintsOf(HealthyFrame(), limited);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.at(0).rule, "memory-limit");
   HintContext few = HealthyContext();
   few.system.memory_stalled = duration<double>(8.0);
-  few.system.major_faults = 500;
+  few.system.major_faults = base::machine::MajorFaultCount(500);
   EXPECT_TRUE(HintsOf(HealthyFrame(), few).empty());
 }
 
@@ -569,7 +570,7 @@ TEST(HintsTest, ACappedBufferTheDevicesHardlyWaitedOnIsQuiet) {
 // 2,314 of 128,402 segments again, 1.8%.
 TEST(HintsTest, SegmentsSentAgainToARenderNodeFire) {
   NodeLink link = HealthyLink();
-  link.segments_retransmitted = 2'314;
+  link.segments_retransmitted = base::quantity::SegmentCount(2'314);
   const std::vector<Hint> hints = LinkHintsOf(link);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.at(0).rule, "retransmissions");
@@ -589,9 +590,11 @@ TEST(HintsTest, SegmentsSentAgainToARenderNodeFire) {
 TEST(HintsTest, FewerPassesThanDevicesFire) {
   const std::optional<Hint> hint = TooFewPassesHint({
       .passes = base::quantity::PassTotal(1),
-      .devices = 7,
+      .devices = base::quantity::DeviceCount(7),
       .render = duration<double>(2.5),
-      .announced = {2, 4, 1},
+      .announced = {base::quantity::DeviceCount(2),
+                    base::quantity::DeviceCount(4),
+                    base::quantity::DeviceCount(1)},
   });
   ASSERT_TRUE(hint.has_value());
   EXPECT_EQ(hint->rule, "too-few-passes");
@@ -618,9 +621,11 @@ TEST(HintsTest, FewerPassesThanDevicesFire) {
 TEST(HintsTest, TheRemedyCountsTheRenderNodesThatSuffice) {
   const std::optional<Hint> hint = TooFewPassesHint({
       .passes = base::quantity::PassTotal(5),
-      .devices = 7,
+      .devices = base::quantity::DeviceCount(7),
       .render = duration<double>(2.5),
-      .announced = {1, 4, 2},
+      .announced = {base::quantity::DeviceCount(1),
+                    base::quantity::DeviceCount(4),
+                    base::quantity::DeviceCount(2)},
   });
   ASSERT_TRUE(hint.has_value());
   EXPECT_EQ(hint->remedy,
@@ -634,14 +639,14 @@ TEST(HintsTest, TheRemedyCountsTheRenderNodesThatSuffice) {
 // render under a second is not worth the change.
 TEST(HintsTest, EnoughPassesOrAShortRenderAreQuiet) {
   EXPECT_FALSE(TooFewPassesHint({.passes = base::quantity::PassTotal(7),
-                                 .devices = 7,
+                                 .devices = base::quantity::DeviceCount(7),
                                  .render = duration<double>(30.0),
-                                 .announced = {7}})
+                                 .announced = {base::quantity::DeviceCount(7)}})
                    .has_value());
   EXPECT_FALSE(TooFewPassesHint({.passes = base::quantity::PassTotal(1),
-                                 .devices = 7,
+                                 .devices = base::quantity::DeviceCount(7),
                                  .render = duration<double>(0.5),
-                                 .announced = {7}})
+                                 .announced = {base::quantity::DeviceCount(7)}})
                    .has_value());
 }
 
@@ -656,7 +661,7 @@ TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheNetwork) {
       .film = duration<double>(2.0),
       .fold = duration<double>(0.1),
       .wanted = duration<double>(80.0),
-      .render_nodes = 4,
+      .render_nodes = base::quantity::RenderNodeCount(4),
       .longest = duration<double>(60.0),
       .budget = base::quantity::Fraction(0.1F),
       .frames = base::quantity::FrameCount(24),
@@ -696,7 +701,7 @@ TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheFold) {
       .film = duration<double>(2.0),
       .fold = duration<double>(1.5),
       .wanted = duration<double>(80.0),
-      .render_nodes = 4,
+      .render_nodes = base::quantity::RenderNodeCount(4),
       .longest = duration<double>(60.0),
       .budget = base::quantity::Fraction(0.1F),
       .frames = base::quantity::FrameCount(1),
@@ -723,7 +728,7 @@ TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
                         .film = duration<double>(0.3),
                         .fold = duration<double>(0.0),
                         .wanted = duration<double>(12.0),
-                        .render_nodes = 4,
+                        .render_nodes = base::quantity::RenderNodeCount(4),
                         .longest = duration<double>(60.0),
                         .budget = base::quantity::Fraction(0.1F),
                         .frames = base::quantity::FrameCount(1)})
@@ -733,7 +738,7 @@ TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
                         .film = duration<double>(0.0),
                         .fold = duration<double>(0.0),
                         .wanted = duration<double>(80.0),
-                        .render_nodes = 4,
+                        .render_nodes = base::quantity::RenderNodeCount(4),
                         .longest = duration<double>(60.0),
                         .budget = base::quantity::Fraction(0.1F),
                         .frames = base::quantity::FrameCount(1)})

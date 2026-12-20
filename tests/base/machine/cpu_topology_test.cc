@@ -169,7 +169,7 @@ TEST(ReadCpuNodesTest, CacheSizeIsUnknownWhenSysfsOmitsIt) {
   const CpuNode node = machine.Node();
   ASSERT_EQ(node.core_groups.size(), 1U);
   ASSERT_EQ(node.core_groups.front().caches.size(), 1U);
-  EXPECT_EQ(node.core_groups.front().caches.front().level, 1);
+  EXPECT_EQ(node.core_groups.front().caches.front().level, CacheDepth{1});
   EXPECT_EQ(node.core_groups.front().caches.front().size_bytes,
             quantity::Bytes());
 }

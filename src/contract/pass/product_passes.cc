@@ -21,7 +21,7 @@ namespace umbra::contract::pass {
 
 base::quantity::PassCount PartialFilms::Take(const FilmSink& send) {
   const std::scoped_lock lock(mutex_);
-  counts_.resize(static_cast<std::size_t>(layout_->pixels));
+  counts_.resize(static_cast<std::size_t>(layout_->pixels.Value()));
   const film::FilmBuffers buffers{.counts = counts_, .vars = vars_};
   film::PassRanges ranges;
   const base::quantity::PassCount taken =

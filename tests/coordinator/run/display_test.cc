@@ -199,7 +199,7 @@ void SendFilm(network::transport::Connection& connection,
   const std::vector<contract::product::FilmVar> planes{
       {.source = contract::product::VarSource::kColor,
        .pixels = means,
-       .channels = 1}};
+       .channels = base::quantity::ChannelCount(1)}};
   ASSERT_TRUE(network::protocol::SendFilm(connection, product, ranges,
                                           {.counts = counts, .vars = planes})
                   .has_value());

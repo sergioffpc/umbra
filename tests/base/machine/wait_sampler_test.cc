@@ -177,10 +177,10 @@ SampledWaits AwaitCaught(const WaitSampler& sampler, microseconds enough) {
 }
 
 TEST(SamplingInterval, IsTheShortestOfTheOpenSpans) {
-  EXPECT_EQ(SamplingInterval(0, 0), std::nullopt);
-  EXPECT_EQ(SamplingInterval(1, 0), milliseconds(10));
-  EXPECT_EQ(SamplingInterval(0, 1), milliseconds(100));
-  EXPECT_EQ(SamplingInterval(2, 3), milliseconds(10));
+  EXPECT_EQ(SamplingInterval(SpanCount(0), SpanCount(0)), std::nullopt);
+  EXPECT_EQ(SamplingInterval(SpanCount(1), SpanCount(0)), milliseconds(10));
+  EXPECT_EQ(SamplingInterval(SpanCount(0), SpanCount(1)), milliseconds(100));
+  EXPECT_EQ(SamplingInterval(SpanCount(2), SpanCount(3)), milliseconds(10));
 }
 
 TEST(WaitSampler, CountsAThreadAsleepInAReadOnVirtiofsTowardTheDisk) {
@@ -411,7 +411,7 @@ TEST(ReadWaitedDescriptor, ShowsAThreadBlockedInAReadOfAPipe) {
   while (descriptor != ends.at(0) && steady_clock::now() < deadline) {
     std::this_thread::sleep_for(milliseconds(1));
     if (tid.load() != 0) {
-      descriptor = ReadWaitedDescriptor("/proc/self", tid.load());
+      descriptor = ReadWaitedDescriptor("/proc/self", ThreadId{tid.load()});
     }
   }
   EXPECT_EQ(descriptor, ends.at(0));
@@ -424,9 +424,9 @@ TEST(ReadWaitedDescriptor, ShowsAThreadBlockedInAReadOfAPipe) {
 
 // A thread that runs, as the calling one does, waits on no descriptor.
 TEST(ReadWaitedDescriptor, IsNoneForTheCallingThread) {
-  EXPECT_EQ(
-      ReadWaitedDescriptor("/proc/self", static_cast<std::uint64_t>(gettid())),
-      std::nullopt);
+  EXPECT_EQ(ReadWaitedDescriptor(
+                "/proc/self", ThreadId{static_cast<std::uint64_t>(gettid())}),
+            std::nullopt);
 }
 
 // Returns how many threads of this process are named `name`, by their

@@ -245,7 +245,9 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
           .end = base::quantity::PassIndex(2),
       }},
       .samples = {2.0F},
-      .vars = {{.name = "color", .channels = 1, .means = {0.5F}}},
+      .vars = {{.name = "color",
+                .channels = base::quantity::ChannelCount(1),
+                .means = {0.5F}}},
   };
   const checkpoint::CheckpointFrame frame{
       .time_code = base::quantity::TimeCode(1001.0),

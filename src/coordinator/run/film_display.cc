@@ -49,12 +49,12 @@ FilmDisplay::FilmDisplay(image::Display& display,
         contract::product::RenderVarOf(slots.subspan(index, 1).front().source);
     if (traits.rendered.has_value()) {
       planes_.back() = Plane{
-          .offset = static_cast<std::size_t>(layout.storage.at(plane).offset),
+          .offset = layout.storage.at(plane).offset.Position(),
           .value = traits.film,
       };
       ++plane;
     }
-    pixels_.emplace_back(pixels * var.channels, 0.0F);
+    pixels_.emplace_back(pixels * var.channels.Value(), 0.0F);
   }
   for (std::size_t index = 0; index < product.vars.size(); ++index) {
     vars_.push_back(

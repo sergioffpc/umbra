@@ -20,7 +20,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <format>
 #include <string>
 #include <string_view>
@@ -28,14 +27,17 @@
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/plural.h"
 #include "umbra/base/machine/io_wait.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
+#include "umbra/contract/metric/frame_counts.h"
 #include "umbra/contract/metric/frame_statistics.h"
 
 namespace umbra::render::frontend::session {
 namespace {
 
 // A count with its noun, such as "1 light" or "3 lights".
-std::string Counted(std::uint64_t count, std::string_view singular,
+template <base::quantity::Numbered Tag>
+std::string Counted(base::quantity::Count<Tag> count, std::string_view singular,
                     std::string_view plural) {
   return std::format("{} {}", base::diagnostic::FormatCount(count),
                      base::diagnostic::Plural(count, singular, plural));
@@ -67,8 +69,9 @@ std::string SyncCountsLine(const contract::metric::SyncStatistics& sync) {
   for (std::size_t type = 0; type < contract::metric::kPrimTypes; ++type) {
     const contract::metric::PrimTypeName& name =
         contract::metric::kPrimTypeNames.at(type);
-    const std::uint64_t prims = sync.prim_types.at(type).prims;
-    if (prims == 0 && name.zero == contract::metric::ZeroSyncs::kOmitted) {
+    const contract::metric::PrimCount prims = sync.prim_types.at(type).prims;
+    if (prims == contract::metric::PrimCount() &&
+        name.zero == contract::metric::ZeroSyncs::kOmitted) {
       continue;
     }
     line += separator;
@@ -98,7 +101,7 @@ std::string SyncWorkLine(const contract::metric::SyncStatistics& sync) {
   std::string line = "sync work:";
   std::string_view separator = " ";
   for (const NamedSyncs& type : named) {
-    if (type.syncs.prims == 0) {
+    if (type.syncs.prims == contract::metric::PrimCount()) {
       continue;
     }
     line += std::format("{}{} {}", separator, type.name,

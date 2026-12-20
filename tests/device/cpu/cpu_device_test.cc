@@ -150,7 +150,7 @@ DepthFilm RenderDepth(std::int32_t tile_size) {
   const std::array vars = {
       contract::product::FilmVar{.source = contract::product::VarSource::kDepth,
                                  .pixels = film.depth,
-                                 .channels = 1}};
+                                 .channels = base::quantity::ChannelCount(1)}};
   const contract::product::FrameParameters frame{
       .shutter = {},
       .camera = contract::prim::CameraId{0},

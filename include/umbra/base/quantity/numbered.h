@@ -25,6 +25,12 @@
 // count of one product's passes becomes a term of a total through TotalOf,
 // and a total never becomes a count of one product's passes.
 //
+// A few other things are counted by several components, which share no
+// module below this one: a product's pixels and its channels, a device's
+// batches, the samples it dropped, a run's render nodes, and a connection's
+// TCP segments. This
+// file owns their tags too.
+//
 // The tags are single-source (include/umbra/base/core/single_source.h): a
 // device reads a batch of passes as the host wrote it.
 
@@ -71,9 +77,48 @@ struct Device {
   using Rep = std::uint32_t;
 };
 
+// Is the tag of the render nodes of a run. A render node itself is an
+// identity (include/umbra/base/identity/identity.h): this tag only counts
+// them.
+struct RenderNode {
+  using Rep = std::uint32_t;
+};
+
 // Is the tag of sample passes summed over several products, frames or
 // render nodes.
 struct SummedPass {
+  using Rep = std::uint64_t;
+};
+
+// Is the tag of the batches a device takes its passes in
+// (include/umbra/contract/pass/batch_size.h). A batch holds at least one
+// pass, so 32 bits hold every batch of a product.
+struct Batch {
+  using Rep = std::uint32_t;
+};
+
+// Is the tag of samples summed over pixels, such as the samples a device
+// dropped as not finite: one pass of one pixel each. A sum over every pixel
+// may outgrow 32 bits, so it is 64 bits wide.
+struct SummedSample {
+  using Rep = std::uint64_t;
+};
+
+// Is the tag of the pixels of an image: of a data window, or of a film.
+struct Pixel {
+  using Rep = std::uint64_t;
+};
+
+// Is the tag of the channels of a render var: the floats of its value at
+// one pixel. A depth has 1, a color 3 and a color with its alpha 4
+// (include/umbra/contract/product/render_vars.h).
+struct Channel {
+  using Rep = std::uint32_t;
+};
+
+// Is the tag of the TCP segments a connection sends
+// (include/umbra/network/transport/connection.h).
+struct TcpSegment {
   using Rep = std::uint64_t;
 };
 
@@ -93,6 +138,20 @@ using PassCount = Count<Pass>;
 using SampleCount = Count<Sample>;
 // A device's position among its render node's devices.
 using DeviceIndex = Index<Device>;
+// How many devices there are.
+using DeviceCount = Count<Device>;
+// How many render nodes there are.
+using RenderNodeCount = Count<RenderNode>;
+// How many batches there are.
+using BatchCount = Count<Batch>;
+// How many samples there are over several pixels.
+using SampleTotal = Count<SummedSample>;
+// How many pixels there are.
+using PixelCount = Count<Pixel>;
+// How many channels there are.
+using ChannelCount = Count<Channel>;
+// How many TCP segments there are.
+using SegmentCount = Count<TcpSegment>;
 // How many sample passes there are over several products, frames or render
 // nodes.
 using PassTotal = Count<SummedPass>;

@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
 
@@ -35,21 +36,21 @@ std::optional<FilmLayout> PlanFilm(const product::FrameParameters& frame) {
     return std::nullopt;
   }
   const product::PixelWindow& window = frame.image.window;
-  const std::uint64_t pixels =
+  const base::quantity::PixelCount pixels(
       static_cast<std::uint64_t>(std::max(window.width(), 0)) *
-      static_cast<std::uint64_t>(std::max(window.height(), 0));
+      static_cast<std::uint64_t>(std::max(window.height(), 0)));
   FilmLayout layout;
   layout.pixels = pixels;
-  layout.floats = pixels;
+  layout.floats = FloatsOf(pixels, base::quantity::ChannelCount(1));
   for (const product::FilmVar& var : frame.vars) {
-    layout.storage.at(layout.count) = {
-        .offset = layout.floats,
+    layout.storage.at(layout.count.Value()) = {
+        .offset = FilmFloatIndex() + layout.floats,
         .channels = var.channels,
         .source = var.source,
         .fold = var.fold,
     };
-    ++layout.count;
-    layout.floats += pixels * var.channels;
+    layout.count += PlaneCount(1);
+    layout.floats += FloatsOf(pixels, var.channels);
   }
   return layout;
 }

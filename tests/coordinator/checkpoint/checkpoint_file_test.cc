@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -73,7 +74,7 @@ CheckpointVar VarOf(std::string name, std::uint32_t channels,
                     std::size_t pixels, float offset) {
   CheckpointVar var{
       .name = std::move(name),
-      .channels = channels,
+      .channels = base::quantity::ChannelCount(channels),
       .value = contract::product::FilmValue::kAsShown,
       .means = std::vector<float>(pixels * channels),
   };
@@ -115,10 +116,11 @@ CheckpointFrame AFrame() {
   const std::vector<FileStamp> files = {
       {.path = "/textures/wood.exr",
        .bytes = base::quantity::kMiB,
-       .modified_ns = 1'700'000'000'123'456'789},
+       .modified = std::chrono::sys_time<std::chrono::nanoseconds>(
+           std::chrono::nanoseconds(1'700'000'000'123'456'789))},
       {.path = "/textures/<UDIM>.exr",
        .bytes = base::quantity::Bytes(),
-       .modified_ns = 0},
+       .modified = {}},
   };
   CheckpointProduct beauty{
       .file = "beauty.1001.exr",
@@ -168,8 +170,7 @@ void ExpectSameFrame(const CheckpointFrame& read,
   for (std::size_t index = 0; index < read.files.size(); ++index) {
     EXPECT_EQ(read.files.at(index).path, written.files.at(index).path);
     EXPECT_EQ(read.files.at(index).bytes, written.files.at(index).bytes);
-    EXPECT_EQ(read.files.at(index).modified_ns,
-              written.files.at(index).modified_ns);
+    EXPECT_EQ(read.files.at(index).modified, written.files.at(index).modified);
   }
   ASSERT_EQ(read.products.size(), written.products.size());
   for (std::size_t index = 0; index < read.products.size(); ++index) {

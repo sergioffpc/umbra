@@ -162,7 +162,7 @@ void BM_SessionOpen(benchmark::State& state, const std::string& scene) {
     const contract::metric::FrameStatistics& figures = (*session)->statistics();
     state.SetIterationTime((*session)->load_statistics().time.count() +
                            figures.sync.time.count());
-    triangles = static_cast<double>(figures.sync.triangles);
+    triangles = static_cast<double>(figures.sync.triangles.Value());
   }
   state.counters["triangles"] = benchmark::Counter(triangles);
   state.counters["mtris_per_second"] = benchmark::Counter(

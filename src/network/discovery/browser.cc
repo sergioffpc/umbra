@@ -64,12 +64,13 @@ constexpr hours kMaxQueryInterval{1};
 // The refresh queries of a record (section 5.2): the share of the TTL at
 // which each goes. The first goes at 80% of the TTL, then one every 5% up to
 // 95%.
-constexpr int kRefreshes = 4;
-constexpr std::array<base::quantity::Fraction, kRefreshes> kRefreshShares{
-    base::quantity::Fraction(0.80F),
-    base::quantity::Fraction(0.85F),
-    base::quantity::Fraction(0.90F),
-    base::quantity::Fraction(0.95F),
+constexpr Browser::RefreshCount kRefreshes(4);
+constexpr std::array<base::quantity::Fraction, kRefreshes.Value()>
+    kRefreshShares{
+        base::quantity::Fraction(0.80F),
+        base::quantity::Fraction(0.85F),
+        base::quantity::Fraction(0.90F),
+        base::quantity::Fraction(0.95F),
 };
 // The wait after the first failed try to connect, and the longest wait. The
 // wait doubles after each failed try
@@ -155,7 +156,7 @@ void Browser::Queried(Clock::time_point now) {
   // One query refreshes every record due. A late query skips the refreshes
   // that it overtakes.
   while (known_.has_value() && now >= RefreshDue()) {
-    ++known_->refreshes;
+    known_->refreshes += RefreshCount(1);
   }
 }
 
@@ -218,14 +219,14 @@ std::optional<BrowseEvent> Browser::Fold(const Message& message,
   if (known_.has_value()) {
     known_->heard = now;
     known_->ttl = records.srv_ttl;
-    known_->refreshes = 0;
+    known_->refreshes = RefreshCount();
     return std::nullopt;
   }
   known_.emplace(Known{
       .coordinator_node = std::move(coordinator_node),
       .heard = now,
       .ttl = records.srv_ttl,
-      .refreshes = 0,
+      .refreshes = RefreshCount(),
   });
   // A new coordinator node is tried at once.
   next_try_ = now;
@@ -269,7 +270,7 @@ Clock::time_point Browser::RefreshDue() const {
     return Clock::time_point::max();
   }
   const base::quantity::Fraction share =
-      kRefreshShares.at(static_cast<std::size_t>(known_->refreshes));
+      kRefreshShares.at(static_cast<std::size_t>(known_->refreshes.Value()));
   return known_->heard + std::chrono::duration_cast<Clock::duration>(
                              known_->ttl * double{share.Value()});
 }

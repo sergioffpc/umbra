@@ -14,10 +14,19 @@
 #include <cstdint>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::product {
+
+// Is the tag of the copy requests raised.
+struct RaisedCopy {
+  using Rep = std::uint64_t;
+};
+
+// How many copy requests were raised.
+using CopyRequestCount = base::quantity::Count<RaisedCopy>;
 
 // The copy request: how the host asks the devices for their films while
 // they render a product. On a render node, the FilmSchedule raises the
@@ -57,11 +66,11 @@ class CopyRequest {
   // Asks every device for its film.
   void Raise() { generation_.fetch_add(1, std::memory_order_acq_rel); }
 
-  // The number of the last request raised: 1 for the first, 0 before any.
-  // A device reads it once per batch. The device answers the request when
-  // the number has changed since the batch before.
-  [[nodiscard]] std::uint64_t generation() const [[clang::nonblocking]] {
-    return generation_.load(std::memory_order_acquire);
+  // The requests raised so far: 1 after the first, 0 before any. A device
+  // reads it once per batch. The device answers the request when the
+  // number has changed since the batch before.
+  [[nodiscard]] CopyRequestCount generation() const [[clang::nonblocking]] {
+    return CopyRequestCount(generation_.load(std::memory_order_acquire));
   }
 
  private:

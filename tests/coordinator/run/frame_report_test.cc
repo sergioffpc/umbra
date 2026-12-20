@@ -25,10 +25,13 @@
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/file_system.h"
+#include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/film/product_film.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
@@ -58,7 +61,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
   figures.commit = PhaseTime(0.5);
   figures.time = PhaseTime(32.0);
   figures.peak_rss_bytes = 2U * kGiB;
-  figures.system.cpus = 32;
+  figures.system.cpus = base::machine::CpuCount(32);
   for (std::uint32_t index = 0; index < devices; ++index) {
     const std::string name = contract::metric::DeviceName(
         base::identity::NumaNode{static_cast<std::int32_t>(index)});
@@ -70,16 +73,16 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
         .fit = contract::metric::CommitFit::kFits,
         .commit = {},
         .products = {{.passes = base::quantity::PassCount(passes),
-                      .batches = 4,
+                      .batches = base::quantity::BatchCount(4),
                       .batch_time = PhaseTime(7.25),
                       .time = PhaseTime(30.0),
                       .waiting = PhaseTime(1.0),
-                      .dropped_samples = 0}},
+                      .dropped_samples = base::quantity::SampleTotal(0)}},
         .waiting = PhaseTime(1.5),
     });
   }
   node.measures.passes = base::quantity::PassTotal(passes * devices);
-  node.measures.films = 3;
+  node.measures.films = contract::film::PartialFilmCount(3);
   node.measures.received_bytes = 3U * 64U * kKiB;
   node.measures.rate = static_cast<double>(passes * devices) / 30.0;
   node.measures.film_interval = std::chrono::duration<double>(12.0);
@@ -102,14 +105,14 @@ FrameReport ReportOf(std::uint32_t samples,
   report.end = PhaseTime(40.0);
   report.products.push_back(
       {.file = "beauty.exr",
-       .pixels = 4,
+       .pixels = base::quantity::PixelCount(4),
        .samples_per_pixel = base::quantity::SampleCount(samples),
-       .films = 6,
+       .films = contract::film::PartialFilmCount(6),
        .denoise = std::nullopt,
        .write = {}});
   report.render_nodes = std::move(nodes);
   report.peak_rss_bytes = kGiB;
-  report.system.cpus = 8;
+  report.system.cpus = base::machine::CpuCount(8);
   report.product_file_systems = {base::machine::FileSystem{}};
   return report;
 }
@@ -173,8 +176,9 @@ TEST(FrameReportTest, DevicesWaitingOnTheirFilmsOverACappedBufferFire) {
 TEST(FrameReportTest, ARenderNodesMemoryLimitFiresAboutIt) {
   RenderNodeFrame tight = NodeOf(1, "render-01", 1, 64, PhaseTime(2.0));
   tight.figures->system.memory_limit = 2U * kGiB;
-  tight.figures->system.memory_limit_reached = 3;
-  tight.figures->system.major_faults = 5000;
+  tight.figures->system.memory_limit_reached =
+      base::machine::MemoryLimitHitCount(3);
+  tight.figures->system.major_faults = base::machine::MajorFaultCount(5000);
   const std::vector<contract::metric::Hint> hints =
       ReportHints(ReportOf(64, {tight}));
   ASSERT_EQ(hints.size(), 1U);
@@ -272,12 +276,14 @@ TEST(FrameReportTest, ADroppedSampleIsCountedPerDeviceAndWarned) {
   EXPECT_FALSE(DroppedSamplesWarning(report).has_value());
   network::protocol::RenderNodeFigures& second =
       *report.render_nodes.at(1).figures;
-  second.devices.at(0).products.front().dropped_samples = 5;
-  second.devices.at(1).products.front().dropped_samples = 30;
+  second.devices.at(0).products.front().dropped_samples =
+      base::quantity::SampleTotal(5);
+  second.devices.at(1).products.front().dropped_samples =
+      base::quantity::SampleTotal(30);
   report.render_nodes.at(0)
       .figures->devices.at(1)
       .products.front()
-      .dropped_samples = 2;
+      .dropped_samples = base::quantity::SampleTotal(2);
   EXPECT_EQ(DroppedSamplesWarning(report),
             "Frame 1001: 37 samples dropped as NaN or infinite (most on "
             "render node 2 (render-02) cpu1)");
@@ -304,7 +310,7 @@ TEST(FrameReportTest, AFilmIntervalHeldAtTheLongestFires) {
   report.render_nodes.front().measures.film_cost =
       std::chrono::duration<double>(2.0);
   report.render_nodes.front().measures.film_interval_held =
-      FilmIntervalOf(PhaseTime(2.0), 4);
+      FilmIntervalOf(PhaseTime(2.0), base::quantity::RenderNodeCount(4));
   const std::vector<contract::metric::Hint> hints = ReportHints(report);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.front().rule, "film-interval");

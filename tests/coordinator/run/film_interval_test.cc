@@ -78,17 +78,20 @@ class FilmIntervalTest : public testing::Test {
 // 3. One render node of more than 6 s needs over 60 s, and is held at
 //    60 s.
 TEST_F(FilmIntervalTest, TheRuleKeepsTheFilmsWithinTheBudget) {
-  const FilmInterval twelve = FilmIntervalOf(duration<double>(0.3), 4);
+  const FilmInterval twelve =
+      FilmIntervalOf(duration<double>(0.3), base::quantity::RenderNodeCount(4));
   EXPECT_NEAR(twelve.interval.count(), 12.0, kNear);
   EXPECT_NEAR(twelve.wanted.count(), 12.0, kNear);
-  EXPECT_EQ(twelve.render_nodes, 4U);
+  EXPECT_EQ(twelve.render_nodes, base::quantity::RenderNodeCount(4));
   EXPECT_FALSE(twelve.IsHeld());
 
-  const FilmInterval fast = FilmIntervalOf(duration<double>(0.004), 4);
+  const FilmInterval fast = FilmIntervalOf(duration<double>(0.004),
+                                           base::quantity::RenderNodeCount(4));
   EXPECT_EQ(fast.interval, kShortestFilmInterval);
   EXPECT_FALSE(fast.IsHeld());
 
-  const FilmInterval slow = FilmIntervalOf(duration<double>(7.0), 1);
+  const FilmInterval slow =
+      FilmIntervalOf(duration<double>(7.0), base::quantity::RenderNodeCount(1));
   EXPECT_EQ(slow.interval, kLongestFilmInterval);
   EXPECT_NEAR(slow.wanted.count(), 70.0, kNear);
   EXPECT_TRUE(slow.IsHeld());

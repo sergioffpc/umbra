@@ -70,6 +70,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/metric/frame_counts.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -84,14 +85,14 @@ struct LoadStatistics {
   // The load's time: opening the stage, counting its prims included.
   PhaseTime time{};
   // The layers composed into the stage.
-  std::uint64_t layers = 0;
+  LayerCount layers;
   // The prims a render traverses: active, loaded, defined, not abstract.
-  std::uint64_t prims = 0;
+  PrimCount prims;
   // The on-disk sizes of the layers backed by a file, summed.
   base::quantity::Bytes layer_bytes{0};
   // The layers backed by no file (anonymous, in memory). They count 0 in
   // layer_bytes.
-  std::uint64_t fileless_layers = 0;
+  LayerCount fileless_layers;
   // The IO over the load's time: blocked on the disk, or parsing. OpenUSD
   // memory-maps a .usdc layer, so the layer's reads are the major faults
   // here.
@@ -193,7 +194,7 @@ inline constexpr std::array<PrimTypeName, kPrimTypes> kPrimTypeNames = {
 struct PrimSyncStatistics {
   // The syncs, one per prim that synced. On the first frame every prim of
   // the type syncs. On a later frame, those that changed sync.
-  std::uint64_t prims = 0;
+  PrimCount prims;
   // The syncs' times, summed. Hydra syncs prims in parallel, so this is
   // time of work summed across threads, not a span of the wall clock. It
   // may exceed the sync's own time.
@@ -205,7 +206,7 @@ struct PrimSyncStatistics {
 // that synced, and of those refined again for a new dicing view.
 struct DicingStatistics {
   // The meshes diced.
-  std::uint64_t meshes = 0;
+  DicedMeshCount meshes;
   // The dicings' times, summed across threads, as PrimSyncStatistics::work
   // is.
   PhaseTime work{};
@@ -220,9 +221,9 @@ struct DicingStatistics {
   PhaseTime cpu{};
   // The triangles of the meshes' cages, before dicing. Each face of n
   // corners is fanned into n − 2 triangles.
-  std::uint64_t cage_triangles = 0;
+  TriangleCount cage_triangles;
   // The triangles diced from the meshes' limit surfaces.
-  std::uint64_t triangles = 0;
+  TriangleCount triangles;
 };
 
 // The bytes the host copies hold as the commit starts
@@ -259,10 +260,10 @@ struct SyncStatistics {
   PhaseTime time{};
   // The prims counted: every prim on the first frame, those that synced
   // again on a later one.
-  std::uint64_t prims = 0;
+  PrimCount prims;
   // The triangles of the meshes' host copies, those of a subdivided mesh
   // after dicing.
-  std::uint64_t triangles = 0;
+  TriangleCount triangles;
   // The bytes the host copies hold: the sum of host_copies.
   base::quantity::Bytes host_copy_bytes{0};
   // host_copy_bytes by kind.
@@ -309,7 +310,7 @@ struct CommitStatistics {
   // is not the span to the last device's end.
   PhaseTime time{};
   // The devices committed to.
-  std::uint64_t devices = 0;
+  base::quantity::DeviceCount devices;
   // Each device's commit, in the order of the devices.
   std::vector<DeviceCommitStatistics> by_device;
 };
@@ -327,7 +328,7 @@ struct DeviceRenderStatistics {
   base::quantity::PassCount passes;
   // The batches the device took the passes in, each about 100 ms long
   // (include/umbra/contract/pass/batch_size.h).
-  std::uint32_t batches = 0;
+  base::quantity::BatchCount batches;
   // The mean time of a batch. Zero without any batch.
   PhaseTime batch_time{};
   // The device's time rendering, on the host thread that drives it: from
@@ -341,7 +342,7 @@ struct DeviceRenderStatistics {
   // The samples the device dropped as not finite: one pass of one pixel
   // each (include/umbra/render/backend/integrator/pixel_sums.h). A sample
   // dropped is a fault in a shader or the scene, so any is worth a warning.
-  std::uint64_t dropped_samples = 0;
+  base::quantity::SampleTotal dropped_samples;
 };
 
 // The render of a product: its sample passes, taken by every device from
@@ -356,7 +357,7 @@ struct RenderStatistics {
   // The sample passes rendered, one sample of every pixel each.
   base::quantity::SampleCount samples_per_pixel;
   // The pixels of the product's data window.
-  std::uint64_t pixels = 0;
+  base::quantity::PixelCount pixels;
   // One per device of the render, in their order.
   std::vector<DeviceRenderStatistics> devices;
 };
@@ -368,7 +369,7 @@ struct DenoiseStatistics {
   // the other denoised vars.
   PhaseTime time{};
   // The pixels denoised: the whole data window.
-  std::uint64_t pixels = 0;
+  base::quantity::PixelCount pixels;
   // Where Open Image Denoise ran: the GPU's name ("gpu0"), or "cpu" for
   // every core of the host.
   std::string device;
@@ -379,13 +380,13 @@ struct WriteStatistics {
   // The write's time: the OpenEXR file encoded and written.
   PhaseTime time{};
   // The files written.
-  std::uint64_t files = 0;
+  WrittenFileCount files;
   // The bytes of the files written, as they lie on disk: compressed.
   base::quantity::Bytes bytes{0};
   // The product's vars, each a layer of the file.
-  std::uint64_t vars = 0;
+  WrittenVarCount vars;
   // The channels of every layer.
-  std::uint64_t channels = 0;
+  base::quantity::ChannelCount channels;
   // How the file's pixels are compressed, as OpenImageIO names it ("zip").
   std::string compression;
   // The IO over the write's time: blocked on the disk, or encoding.
@@ -399,7 +400,7 @@ struct CheckpointStatistics {
   // product films, written, flushed and renamed into place.
   PhaseTime time{};
   // How many were written.
-  std::uint64_t written = 0;
+  CheckpointCount written;
   // The bytes of the files written, as they lie on disk, summed.
   base::quantity::Bytes bytes{0};
 };

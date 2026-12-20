@@ -153,8 +153,8 @@ base::quantity::PassCount RenderedPasses(
 
 // The mean time of a batch of `log`. It is zero without any batch.
 contract::metric::PhaseTime MeanBatchTime(const contract::pass::BatchLog& log) {
-  return log.batches() > 0
-             ? contract::metric::PhaseTime(log.time()) / log.batches()
+  return log.batches() > base::quantity::BatchCount()
+             ? contract::metric::PhaseTime(log.time()) / log.batches().Value()
              : contract::metric::PhaseTime{};
 }
 
@@ -220,7 +220,9 @@ std::vector<device::pipeline::DeviceRun> RunsOf(
   for (std::size_t index = 0; index < runs.size(); ++index) {
     device::pipeline::DeviceRun& run = runs.at(index);
     if (ShouldRecordBatches()) {
-      run.batches = contract::pass::BatchLog(passes.Value());
+      // A batch holds at least one pass.
+      run.batches =
+          contract::pass::BatchLog(base::quantity::BatchCount(passes.Value()));
     }
     run.batches.CountWaitsIn(devices.subspan(index).front()->waits());
   }
@@ -255,7 +257,7 @@ std::vector<contract::product::FilmVar> RenderedVarsOf(
       rendered.push_back({
           .source = *source,
           .pixels = buffer->pixels(),
-          .channels = buffer->channels(),
+          .channels = base::quantity::ChannelCount(buffer->channels()),
           .fold = FoldOf(*source),
       });
     }
@@ -528,7 +530,7 @@ void RenderPass::Conclude(Prepared& prepared, device::pipeline::ProductEnd end,
   statistics_->render = {
       .time = phase.FinishAt(returned, {{.value = pixels, .noun = "pixels"}}),
       .samples_per_pixel = base::quantity::SamplesIn(render.passes->count()),
-      .pixels = pixels,
+      .pixels = base::quantity::PixelCount(pixels),
       .devices = std::move(devices),
   };
 }

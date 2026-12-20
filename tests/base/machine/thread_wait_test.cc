@@ -87,7 +87,7 @@ TEST(ParseThreadSyscall, ReadsTheNumberAndTheFirstArgument) {
   const std::optional<ThreadSyscall> syscall =
       ParseThreadSyscall(kPread64OfSeven);
   ASSERT_TRUE(syscall.has_value());
-  EXPECT_EQ(syscall->number, 17U);
+  EXPECT_EQ(syscall->number, SyscallNumber{17});
   EXPECT_EQ(syscall->first_argument, 7U);
 }
 
@@ -150,14 +150,16 @@ constexpr std::array<NumberedSyscall, 14> kArm64FileSyscalls{{
 
 TEST(IsFileSyscall, HoldsTheReadsWritesAndSyncsOfX64) {
   for (const NumberedSyscall& syscall : kX64FileSyscalls) {
-    EXPECT_TRUE(IsFileSyscall(Architecture::kX64, syscall.number))
+    EXPECT_TRUE(
+        IsFileSyscall(Architecture::kX64, SyscallNumber{syscall.number}))
         << syscall.name;
   }
 }
 
 TEST(IsFileSyscall, HoldsTheReadsWritesAndSyncsOfArm64) {
   for (const NumberedSyscall& syscall : kArm64FileSyscalls) {
-    EXPECT_TRUE(IsFileSyscall(Architecture::kArm64, syscall.number))
+    EXPECT_TRUE(
+        IsFileSyscall(Architecture::kArm64, SyscallNumber{syscall.number}))
         << syscall.name;
   }
 }
@@ -168,18 +170,20 @@ TEST(IsFileSyscall, HoldsTheReadsWritesAndSyncsOfArm64) {
 // clock_nanosleep 115, epoll_pwait 22, openat 56 and ppoll 73.
 TEST(IsFileSyscall, LeavesOutTheCallsThatWaitOnNoFile) {
   for (const std::uint64_t number : {202U, 230U, 232U, 257U, 7U}) {
-    EXPECT_FALSE(IsFileSyscall(Architecture::kX64, number)) << number;
+    EXPECT_FALSE(IsFileSyscall(Architecture::kX64, SyscallNumber{number}))
+        << number;
   }
   for (const std::uint64_t number : {98U, 115U, 22U, 56U, 73U}) {
-    EXPECT_FALSE(IsFileSyscall(Architecture::kArm64, number)) << number;
+    EXPECT_FALSE(IsFileSyscall(Architecture::kArm64, SyscallNumber{number}))
+        << number;
   }
 }
 
 // Number 63 is read on arm64 and uname on x86-64. Number 17 is pread64 on
 // x86-64 and getcwd on arm64.
 TEST(IsFileSyscall, TakesNoNumberOfTheOtherArchitecture) {
-  EXPECT_FALSE(IsFileSyscall(Architecture::kX64, 63));
-  EXPECT_FALSE(IsFileSyscall(Architecture::kArm64, 17));
+  EXPECT_FALSE(IsFileSyscall(Architecture::kX64, SyscallNumber{63}));
+  EXPECT_FALSE(IsFileSyscall(Architecture::kArm64, SyscallNumber{17}));
 }
 
 TEST(WaitedDescriptor, IsTheDescriptorOfAThreadAsleepInAFileSyscall) {

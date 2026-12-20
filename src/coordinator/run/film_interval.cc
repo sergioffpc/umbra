@@ -26,10 +26,11 @@
 namespace umbra::coordinator::run {
 
 FilmInterval FilmIntervalOf(std::chrono::duration<double> cost,
-                            std::size_t render_nodes) {
-  const std::size_t counted = std::max<std::size_t>(render_nodes, 1);
+                            base::quantity::RenderNodeCount render_nodes) {
+  const base::quantity::RenderNodeCount counted =
+      std::max(render_nodes, base::quantity::RenderNodeCount(1));
   const std::chrono::duration<double> wanted =
-      cost * static_cast<double>(counted) / double{kFilmBudget.Value()};
+      cost * static_cast<double>(counted.Value()) / double{kFilmBudget.Value()};
   return {
       .interval =
           std::clamp(wanted, kShortestFilmInterval, kLongestFilmInterval),
