@@ -34,7 +34,9 @@ Public headers (`include/umbra/render/backend/light/`):
   `NormalAt` is the normal of the side that emits, at a point of the surface.
 - `emitter.h`: `Emitter` is one instance of a light, of one `EmitterKind`, as
   the hot path reads it. `AddEmitters` and `FinishEmitters` make the
-  `EmitterTable`, where a more powerful emitter is chosen more often.
+  `EmitterTable`, where a more powerful emitter is chosen more often. An
+  `EmitterIndex` names an emitter of the table, and a `PlacementIndex` and a
+  `PlacementCount` its placements.
   `SphereAround` gives the `SceneSphere` that sizes the power of an infinite
   emitter. `PlacementAt` is where an emitter is at a time of the shutter.
   `RadianceOf` is what the emitter sends along a direction. This file owns a
