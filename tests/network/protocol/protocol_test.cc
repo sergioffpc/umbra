@@ -145,6 +145,43 @@ TEST(ProtocolTest, LostPassesReadBackAsSent) {
   EXPECT_FALSE(ReadPassesLost(empty_range).has_value());
 }
 
+// The payload of a kPassesLost message of product frame (0, 0) whose
+// ranges are `ranges`, in that order, with no pass finished.
+std::vector<std::byte> LostPayloadOf(
+    std::initializer_list<contract::film::PassBatch> ranges) {
+  std::vector<std::byte> bytes(8);
+  const auto put = [&bytes](auto value) {
+    const auto raw = std::bit_cast<std::array<std::byte, sizeof(value)>>(value);
+    bytes.insert(bytes.end(), raw.begin(), raw.end());
+  };
+  put(static_cast<std::uint64_t>(ranges.size()));
+  for (const contract::film::PassBatch& range : ranges) {
+    put(range.first.Value());
+    put(range.end.Value());
+  }
+  put(std::uint64_t{0});
+  return bytes;
+}
+
+// Ranges cross sorted and apart, as a PassRanges holds them. Ranges that
+// come out of order, overlap or touch are malformed. So a payload of many
+// ranges reads in one pass over them.
+TEST(ProtocolTest, RangesOutOfOrderOverlappingOrTouchingAreMalformed) {
+  const auto apart =
+      ReadPassesLost(LostPayloadOf({Passes(0, 2), Passes(3, 4)}));
+  ASSERT_TRUE(apart.has_value()) << apart.error().message();
+  EXPECT_EQ(apart->ranges,
+            (contract::film::PassRanges{Passes(0, 2), Passes(3, 4)}));
+  EXPECT_FALSE(
+      ReadPassesLost(LostPayloadOf({Passes(3, 4), Passes(0, 2)})).has_value());
+  EXPECT_FALSE(
+      ReadPassesLost(LostPayloadOf({Passes(0, 3), Passes(2, 4)})).has_value());
+  EXPECT_FALSE(
+      ReadPassesLost(LostPayloadOf({Passes(0, 2), Passes(2, 4)})).has_value());
+  EXPECT_FALSE(
+      ReadPassesLost(LostPayloadOf({Passes(0, 4), Passes(1, 2)})).has_value());
+}
+
 // A run message reads back as sent. Its scene, settings, time codes and
 // current frame all arrive, an absent time code included.
 TEST(ProtocolTest, ARunReadsBackAsSent) {

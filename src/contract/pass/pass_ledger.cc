@@ -14,7 +14,11 @@
 //       ranges.
 // 3. Taking ranges off a list cuts each range by the ranges that overlap it.
 //    Both lists are sorted and disjoint.
-// 4. A pass is in one place at a time. So a block handed out adds all its
+// 4. A film's ranges are held when each of them lies inside one range the
+//    render node holds. Held ranges never touch, so no range of a film
+//    spans two of them. One walk over both sorted lists checks every
+//    range, so the check costs the sum of their lengths.
+// 5. A pass is in one place at a time. So a block handed out adds all its
 //    passes to what the render node holds. The passes a render node returns
 //    all add to the returned ranges too. The code asserts both, since a pass
 //    counted twice would weigh its samples twice.
@@ -22,6 +26,7 @@
 #include "umbra/contract/pass/pass_ledger.h"
 
 #include <algorithm>
+#include <span>
 #include <utility>
 
 #include "umbra/base/core/safety.h"
@@ -109,6 +114,26 @@ film::PassRanges PassLedger::Return(base::identity::RenderNodeId render_node,
                "a pass is in one place at a time: the passes returned were "
                "held by the render node, so none of them is returned yet");
   return returned;
+}
+
+bool PassLedger::IsHolding(base::identity::RenderNodeId render_node,
+                           const film::PassRanges& ranges) const {
+  const auto found = held_.find(render_node);
+  const std::span<const film::PassBatch> held =
+      found == held_.end() ? std::span<const film::PassBatch>()
+                           : found->second.ranges();
+  auto holder = held.begin();
+  for (const film::PassBatch& range : ranges.ranges()) {
+    // Skips the held ranges that end before this range starts.
+    while (holder != held.end() && holder->end <= range.first) {
+      ++holder;
+    }
+    if (holder == held.end() || range.first < holder->first ||
+        holder->end < range.end) {
+      return false;
+    }
+  }
+  return true;
 }
 
 base::quantity::PassCount PassLedger::PassesLeft() const {

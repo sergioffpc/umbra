@@ -53,7 +53,8 @@ and the cluster map. A run through `Coordinate` could not reach their edges.
   - Blocks of passes: each comes from a product frame's ledger. The render
     node's rate, measured from its partial films, and its T size the block.
   - Films: the coordinator node grants one film at a time per product, and
-    folds it as its chunks arrive.
+    folds it as its chunks arrive. A film that names a pass its render node
+    does not hold loses that render node.
   - Frames one after another: each frame is denoised and written while the
     next renders. The display and the progress lines follow the product
     frames.

@@ -328,7 +328,8 @@ struct NodeHeartbeat {
 struct FilmHead {
   // The product frame.
   ProductFrame product;
-  // The passes the film's means average, as ranges.
+  // The passes the film's means average, as ranges. They cross sorted and
+  // apart.
   contract::film::PassRanges ranges;
   // The floats of the count plane and the vars' planes. The film's chunks
   // carry them.

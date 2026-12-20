@@ -7,7 +7,7 @@
 //
 // 1. The ledger cuts blocks from the passes it has not handed out.
 // 2. A render node holds the passes of its blocks until a partial film of
-//    them folds.
+//    them folds. The ledger says whether it holds every pass of a film.
 // 3. A render node that is lost or gone returns exactly the passes it
 //    holds. So does a render node whose device lost some of them. The next
 //    blocks take those passes before any new pass.
@@ -102,6 +102,31 @@ TEST(PassLedgerTest, ARenderNodeHoldsWhatNoFilmOfItHasFolded) {
             (PassRanges{Batch(3, 4), Batch(6, 8)}));
   EXPECT_EQ(ledger.Return(RenderNode(2)), (PassRanges{Batch(4, 6)}));
   EXPECT_EQ(ledger.Return(RenderNode(3)), PassRanges());
+}
+
+// A render node holds the ranges of a film when it holds each of their
+// passes. Render node 1 takes passes 0 to 4 and 6 to 8, and render node 2
+// takes passes 4 to 6. Render node 1 holds 1 to 3 and 6 to 8 together, but
+// not 3 to 5, nor any pass of render node 2. Once 0 to 2 folds, render
+// node 1 no longer holds pass 0.
+TEST(PassLedgerTest, ARenderNodeHoldsRangesWhenItHoldsEachOfTheirPasses) {
+  PassLedger ledger(SampleCount(10));
+  static_cast<void>(ledger.Take(RenderNode(1), PassCount(4)));
+  static_cast<void>(ledger.Take(RenderNode(2), PassCount(2)));
+  static_cast<void>(ledger.Take(RenderNode(1), PassCount(2)));
+  EXPECT_TRUE(ledger.IsHolding(RenderNode(1), PassRanges()));
+  EXPECT_TRUE(ledger.IsHolding(RenderNode(1), PassRanges{Batch(0, 4)}));
+  EXPECT_TRUE(
+      ledger.IsHolding(RenderNode(1), PassRanges{Batch(1, 3), Batch(6, 8)}));
+  EXPECT_TRUE(ledger.IsHolding(RenderNode(2), PassRanges{Batch(4, 6)}));
+  EXPECT_FALSE(ledger.IsHolding(RenderNode(1), PassRanges{Batch(3, 5)}));
+  EXPECT_FALSE(
+      ledger.IsHolding(RenderNode(1), PassRanges{Batch(0, 1), Batch(4, 5)}));
+  EXPECT_FALSE(ledger.IsHolding(RenderNode(1), PassRanges{Batch(7, 9)}));
+  EXPECT_FALSE(ledger.IsHolding(RenderNode(3), PassRanges{Batch(0, 1)}));
+  ledger.Folded(RenderNode(1), PassRanges{Batch(0, 2)});
+  EXPECT_FALSE(ledger.IsHolding(RenderNode(1), PassRanges{Batch(0, 1)}));
+  EXPECT_TRUE(ledger.IsHolding(RenderNode(1), PassRanges{Batch(2, 4)}));
 }
 
 // A render node that is gone returns the passes it held, and they count as

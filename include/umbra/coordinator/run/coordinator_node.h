@@ -172,8 +172,8 @@
 // - the render node is silent for kSilence
 //   (include/umbra/network/protocol/liveness.h);
 // - a send to the render node makes no progress for kSilence;
-// - a message of the render node does not decode, or a film of it does not
-//   fit its product.
+// - a message of the render node does not decode, a film of it does not fit
+//   its product, or a film or a loss names a pass that is not its to name.
 //
 // The coordinator node warns of the last case. A malformed message thus costs
 // its sender, not the run. A thread of the coordinator node's own sends every

@@ -266,6 +266,14 @@ PassRanges ProductFilm::Drop(base::identity::RenderNodeId sender) {
   return interrupted;
 }
 
+PassRanges ProductFilm::ArrivingFrom(
+    base::identity::RenderNodeId sender) const {
+  if (!arriving_.has_value() || arriving_->sender != sender) {
+    return {};
+  }
+  return arriving_->ranges;
+}
+
 std::span<const float> ProductFilm::film() const {
   return std::span(BufferOf(current_))
       .first(static_cast<std::size_t>(layout_.floats.Value()));

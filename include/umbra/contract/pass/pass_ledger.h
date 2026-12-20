@@ -103,6 +103,13 @@ class PassLedger {
   [[nodiscard]] film::PassRanges Return(
       base::identity::RenderNodeId render_node, const film::PassRanges& lost);
 
+  // Whether `render_node` holds every pass of `ranges`. A partial film
+  // folds only when its render node holds each pass it names. A film that
+  // names any other pass would fold a pass handed to another render node,
+  // or one folded already.
+  [[nodiscard]] bool IsHolding(base::identity::RenderNodeId render_node,
+                               const film::PassRanges& ranges) const;
+
   // The passes left to hand out: returned, or never handed out.
   [[nodiscard]] base::quantity::PassCount PassesLeft() const;
 
