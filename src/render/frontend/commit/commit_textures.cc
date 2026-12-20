@@ -31,7 +31,7 @@ void Textures::Swap(std::vector<scene::Texture>& held,
 void Textures::Read(const std::vector<scene::Texture>& textures) {
   for (const scene::Texture& texture : textures) {
     const auto [held, added] = held_->Hold(texture);
-    ++held.second.readers;
+    held.second.readers += ReaderCount(1);
     if (added) {
       // The change set views the ledger's copy, which outlives the commit.
       changes_->AddTexture(held.second.id, held.first);
@@ -42,7 +42,11 @@ void Textures::Read(const std::vector<scene::Texture>& textures) {
 void Textures::Unread(const std::vector<scene::Texture>& textures) {
   for (const scene::Texture& texture : textures) {
     HeldTexture* const held = held_->Find(texture);
-    if (held == nullptr || --held->readers > 0) {
+    if (held == nullptr) {
+      continue;
+    }
+    held->readers -= ReaderCount(1);
+    if (held->readers > ReaderCount()) {
       continue;
     }
     held_->Remove(texture, [this](const HeldTexture& removed) {

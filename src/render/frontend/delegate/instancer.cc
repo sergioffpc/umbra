@@ -66,6 +66,7 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/prim/instance.h"
 #include "umbra/render/frontend/delegate/gf.h"
 #include "umbra/render/frontend/delegate/motion.h"
 #include "umbra/render/frontend/delegate/motion_samples.h"
@@ -298,9 +299,9 @@ PartTransforms InstanceTransformsAt(const PartSamples& samples,
 // that moves gets the same count.
 std::vector<TransformMotion<base::math::World, base::math::World>>
 InstanceMotion(const PartSamples& samples, const scene::Shutter& shutter,
-               std::size_t count) {
+               MotionSamples count) {
   std::vector<TransformMotion<base::math::World, base::math::World>> motion;
-  for (std::size_t index = 0; index < count; ++index) {
+  for (MotionSampleIndex index; index < MotionSampleIndex() + count; ++index) {
     const PartTransforms transforms =
         InstanceTransformsAt(samples, UniformTime(shutter, index, count));
     motion.resize(std::max(motion.size(), transforms.size()));
@@ -361,7 +362,7 @@ scene::Primvar ValueAt(const scene::Primvar& primvar, std::size_t index) {
   std::visit(
       [&](const auto& numbers) {
         const auto first = std::span(numbers).subspan(
-            index * primvar.components, primvar.components);
+            index * primvar.components.Value(), primvar.components.Value());
         element.values.template emplace<std::remove_cvref_t<decltype(numbers)>>(
             first.begin(), first.end());
       },
@@ -432,10 +433,10 @@ void InstancerPrim::Sync(pxr::HdSceneDelegate* delegate,
   if (synced_ == Synced::kNotSynced) {
     synced_ = Synced::kSynced;
     counter_->Add(1);
-    const std::size_t instances = CountInstances();
+    const contract::prim::InstanceCount instances = CountInstances();
     UMBRA_LOG_TRACE(kUsd, "synced {} ({} instance{})", GetId().GetString(),
-                    base::diagnostic::FormatCount(instances),
-                    instances == 1 ? "" : "s");
+                    base::diagnostic::FormatCount(instances.Value()),
+                    instances == contract::prim::InstanceCount(1) ? "" : "s");
   }
 }
 
@@ -474,25 +475,27 @@ void InstancerPrim::SampleMotion(pxr::HdSceneDelegate& delegate) {
   }
 }
 
-std::size_t InstancerPrim::CountInstances() const {
-  std::size_t count = 0;
+contract::prim::InstanceCount InstancerPrim::CountInstances() const {
+  contract::prim::InstanceCount count;
   for (const pxr::SdfPath& prototype :
        GetDelegate()->GetInstancerPrototypes(GetId())) {
-    count += GetDelegate()->GetInstanceIndices(GetId(), prototype).size();
+    count += contract::prim::InstanceCount(
+        GetDelegate()->GetInstanceIndices(GetId(), prototype).size());
   }
   return count;
 }
 
 FlatInstance<base::math::World> InstancerPrim::Instance(
-    std::size_t index) const {
+    contract::prim::InstanceIndex index) const {
+  const std::size_t position = index.Position();
   FlatInstance<base::math::World> instance;
   instance.transforms =
-      index < instance_transforms_.size()
-          ? ComposeMotion(instance_transforms_.at(index), transform_)
+      position < instance_transforms_.size()
+          ? ComposeMotion(instance_transforms_.at(position), transform_)
           : transform_;
   for (const scene::Primvar& primvar : primvars_) {
-    if (index < primvar.Count()) {
-      instance.primvars.push_back(ValueAt(primvar, index));
+    if (position < primvar.Count()) {
+      instance.primvars.push_back(ValueAt(primvar, position));
     }
   }
   return instance;
@@ -510,7 +513,8 @@ std::vector<FlatInstance<base::math::World>> InstancerPrim::OwnInstances(
   for (const int index : indices) {
     // A negative index names no instance.
     if (index >= 0) {
-      instances.push_back(Instance(static_cast<std::size_t>(index)));
+      instances.push_back(Instance(
+          contract::prim::InstanceIndex(static_cast<std::uint64_t>(index))));
     }
   }
   return instances;

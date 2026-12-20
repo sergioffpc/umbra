@@ -20,13 +20,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
+#include "umbra/base/quantity/quantity_format.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -34,6 +38,15 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::render::frontend::delegate {
 
 namespace pxr = PXR_NS;
+
+// Is the tag of a primvar's elements: the faces, points or face-vertices
+// that each take a value, or the one element of a constant primvar.
+struct Element {
+  using Rep = std::uint64_t;
+};
+
+// How many elements a primvar has, or needs.
+using ElementCount = base::quantity::Count<Element>;
 
 // A primvar of a mesh or an instancer, as Hydra gives it.
 struct SourcePrimvar {
@@ -49,7 +62,8 @@ struct SourcePrimvar {
   pxr::VtIntArray indices;
   // The number of values that make up each element, which may be several
   // per point, face or face-vertex. Only 1 is taken. A primvar with a larger
-  // size is dropped.
+  // size is dropped. It is Hydra's own number, read as Hydra gives it.
+  // NOLINTNEXTLINE(umbra-unit-field): Hydra's elementSize, an int.
   int element_size = 1;
 };
 
@@ -59,9 +73,9 @@ struct Values {
   // integer primvars, and float for every other.
   scene::Numbers numbers;
   // 1 for a scalar, 2 to 4 for a vector, 16 for a 4 × 4 matrix.
-  std::uint32_t components = 1;
+  contract::prim::ComponentCount components{1};
   // The count of elements. It is 1 for a value that is not an array.
-  std::size_t count = 0;
+  ElementCount count;
 };
 
 // A primvar of a mesh, classified: its rate and its values.
@@ -72,25 +86,38 @@ struct Classified {
   Values values;
 };
 
-// `indices` as unsigned, each checked below `count`. On failure, the error
-// names `what` and the first index out of range.
+// `indices` as unsigned, each checked below `count`, the things they index.
+// On failure, the error names `what` and the first index out of range.
+template <base::quantity::Numbered Tag>
 [[nodiscard]] std::expected<std::vector<std::uint32_t>, std::string>
-CheckedIndices(const pxr::VtIntArray& indices, std::size_t count,
-               std::string_view what);
+CheckedIndices(const pxr::VtIntArray& indices, base::quantity::Count<Tag> count,
+               std::string_view what) {
+  std::vector<std::uint32_t> checked;
+  checked.reserve(indices.size());
+  for (const int index : indices) {
+    if (std::cmp_less(index, 0) ||
+        std::cmp_greater_equal(index, count.Value())) {
+      return std::unexpected(
+          std::format("{}: index {} out of range, of {}", what, index, count));
+    }
+    checked.push_back(static_cast<std::uint32_t>(index));
+  }
+  return checked;
+}
 
 // The values of a primvar at a rate other than per corner, with its indices
 // applied. It needs exactly `needed` elements. A constant primvar needs at
 // least `needed`.
 [[nodiscard]] std::expected<Values, std::string> Elements(
     Values values, const SourcePrimvar& source, scene::PrimvarRate rate,
-    std::size_t needed);
+    ElementCount needed);
 
 // The index of the value of each face-vertex of a face-varying primvar. An
 // indexed primvar gives its checked indices. Otherwise each face-vertex has
 // its own value. It fails unless there is one per face-vertex.
 [[nodiscard]] std::expected<std::vector<std::uint32_t>, std::string>
 FaceVertexValues(const Values& values, const SourcePrimvar& source,
-                 std::size_t face_vertices);
+                 ElementCount face_vertices);
 
 // The rate and the values of `source`, a primvar of the mesh at `path`. A
 // mesh does not take a primvar in three cases, which give none and a debug

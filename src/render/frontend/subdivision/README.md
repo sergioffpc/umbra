@@ -22,8 +22,9 @@ Public headers (`include/umbra/render/frontend/subdivision/`):
   its limit surface. The file owns the theory of subdivision surfaces: the
   schemes, the creases and the limit surface.
 - `dicing.h`: how finely a surface is cut into triangles. An edge is cut
-  until it looks shorter than the dicing rate, in pixels, from the active
-  camera. `DicingViewOf` builds the dicing view: the camera and the images
+  until it looks shorter than the dicing rate from the active camera. Both
+  are lengths on screen, in `Pixels`. An edge's segments are counted as a
+  `SegmentCount`. `DicingViewOf` builds the dicing view: the camera and the images
   that the meshes are diced for.
 
 Sources (`src/render/frontend/subdivision/`), behind `subdivision.h`:

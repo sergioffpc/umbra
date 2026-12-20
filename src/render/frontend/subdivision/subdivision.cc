@@ -100,31 +100,32 @@ RefineStatistics StatisticsOf(const Cage& cage,
                                  : std::pair(std::ranges::min(edge_rates),
                                              std::ranges::max(edge_rates));
   return {
-      .faces = static_cast<std::uint32_t>(cage.face_vertex_counts.size()),
+      .faces = contract::prim::FaceCount(
+          static_cast<std::uint32_t>(cage.face_vertex_counts.size())),
       .cage_triangles = cage_triangles,
-      .min_edge_rate = least,
-      .max_edge_rate = most,
-      .rounds = rounds,
+      .min_edge_rate = SegmentCount(least),
+      .max_edge_rate = SegmentCount(most),
+      .rounds = RoundCount(rounds),
   };
 }
 
 }  // namespace
 
-double Refiner::Target(const FaceSurface& surface) const {
+Pixels<double> Refiner::Target(const FaceSurface& surface) const {
   // A triangle of a quad's tessellation has the cell's diagonal for an edge.
   // The diagonal is √2 times as long as the sides when the cells are square.
   // So the sides are held to r / √2, and the diagonal is held to r.
-  const double rate = surface_->dicing.rate;
+  const Pixels<double> rate = surface_->dicing.rate;
   return surface.GetParameterization().GetType() == bfr::Parameterization::TRI
              ? rate
              : rate / std::numbers::sqrt2;
 }
 
-double Refiner::EdgePixels(FaceWorkspace& workspace, int edge) const {
+Pixels<double> Refiner::EdgePixels(FaceWorkspace& workspace, int edge) const {
   const Dicing& dicing = surface_->dicing;
   const bfr::Parameterization parameterization =
       workspace.vertex.GetParameterization();
-  double pixels = 0.0;
+  Pixels<double> pixels(0.0);
   base::math::Pointd<base::math::World> previous;
   // kEdgeSamples + 1 points from one end of the edge to the other, equally
   // spaced in the edge's parameter.
@@ -152,13 +153,13 @@ void Refiner::RateFaceEdges(Index face, FaceWorkspace& workspace,
     return;
   }
   workspace.vertex_stencil.Bind(workspace.vertex);
-  const double target = Target(workspace.vertex);
+  const Pixels<double> target = Target(workspace.vertex);
   // Far's face edges are in the order of the face's vertices, as the
   // parameterization's edges are. So edge i of the face is edge i of its
   // parameterization.
   int edge = 0;
   for (std::uint32_t& rate : rates) {
-    rate = EdgeRate(EdgePixels(workspace, edge), target);
+    rate = EdgeRate(EdgePixels(workspace, edge), target).Value();
     ++edge;
   }
 }
@@ -199,10 +200,11 @@ void Refiner::RateEdges() {
 }
 
 std::size_t Refiner::CutFurther() {
-  const double rate = surface_->dicing.rate;
+  const Pixels<double> rate = surface_->dicing.rate;
   std::size_t cut = 0;
   for (Index face = 0; face < base_->GetNumFaces(); ++face) {
-    const double longest = face_longest_.at(static_cast<std::size_t>(face));
+    const Pixels<double> longest =
+        face_longest_.at(static_cast<std::size_t>(face));
     if (longest <= rate) {
       continue;
     }
@@ -212,7 +214,7 @@ std::size_t Refiner::CutFurther() {
     for (const Index edge : base_->GetFaceEdges(face)) {
       std::uint32_t& edge_rate = edge_rates_.at(static_cast<std::size_t>(edge));
       const std::uint32_t finer =
-          EdgeRate(static_cast<double>(edge_rate) * longest, rate);
+          EdgeRate(longest * static_cast<double>(edge_rate), rate).Value();
       cut += finer > edge_rate ? 1U : 0U;
       edge_rate = std::max(edge_rate, finer);
     }

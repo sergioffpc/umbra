@@ -15,11 +15,14 @@
 #include <pxr/usd/sdf/path.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <set>
 #include <string>
 #include <string_view>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
+#include "umbra/base/quantity/quantity_format.h"
 #include "umbra/render/frontend/delegate/light.h"
 #include "umbra/render/frontend/delegate/motion_samples.h"
 
@@ -44,6 +47,14 @@ class Warnings {
   std::set<std::string>* logged_;
 };
 
+// Is the tag of the prims a warning reports.
+struct WarnedPrim {
+  using Rep = std::uint64_t;
+};
+
+// How many prims a warning reports.
+using PrimCount = base::quantity::Count<WarnedPrim>;
+
 // The prims of one kind that a warning reports. It holds their count and
 // the first, with a detail of the first.
 class Tally {
@@ -53,7 +64,9 @@ class Tally {
   void Add(const pxr::SdfPath& path, std::string_view detail = {});
 
   // See count_.
-  [[nodiscard]] std::size_t count() const { return count_; }
+  [[nodiscard]] PrimCount count() const { return count_; }
+  // Whether it counts no prim.
+  [[nodiscard]] bool IsEmpty() const { return count_ == PrimCount(); }
   // Names the first prim: "/World/Car/Body" when there is one prim, and
   // "first /World/Car/Body" when there are more.
   [[nodiscard]] std::string First() const;
@@ -68,7 +81,7 @@ class Tally {
 
  private:
   // The prims counted, one per Add. A warning reports this number.
-  std::size_t count_ = 0;
+  PrimCount count_;
   // The path of the first prim counted.
   std::string first_;
   // The detail of the first prim counted.

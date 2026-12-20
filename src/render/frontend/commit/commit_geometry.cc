@@ -122,11 +122,12 @@ void Geometry::Add(const delegate::UnsupportedPrim& prim) {
 }
 
 void Geometry::Report(Warnings& warnings) const {
-  if (invalid_.count() > 0) {
-    warnings.Warn(std::format(
-        "{} {} invalid, dropped ({}: {})", invalid_.count(),
-        base::diagnostic::Plural(invalid_.count(), "mesh is", "meshes are"),
-        invalid_.First(), invalid_.detail()));
+  if (!invalid_.IsEmpty()) {
+    warnings.Warn(std::format("{} {} invalid, dropped ({}: {})",
+                              invalid_.count(),
+                              base::diagnostic::Plural(invalid_.count().Value(),
+                                                       "mesh is", "meshes are"),
+                              invalid_.First(), invalid_.detail()));
   }
   for (const auto& [type, tally] : unsupported_) {
     ReportUnsupported(type.GetString(), tally, warnings);

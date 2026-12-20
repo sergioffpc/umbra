@@ -187,7 +187,10 @@ Scene::Scene(
       .exposure_scale = 1.0F,
   };
 
-  changes_.ids = {.prototypes = 1, .lights = 1, .cameras = 1};
+  changes_.ids.prototypes =
+      contract::prim::IdCount<contract::prim::PrototypeId>(1);
+  changes_.ids.lights = contract::prim::IdCount<contract::prim::LightId>(1);
+  changes_.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
   changes_.prototypes.added = prototypes_;
   changes_.lights.added = lights_;
   changes_.cameras.added = cameras_;

@@ -238,20 +238,20 @@ void Lights::Report(Warnings& warnings) const {
   for (const auto& [issue, tally] : issues_) {
     ReportLightIssue(issue, tally, warnings);
   }
-  if (unguided_.count() > 0) {
+  if (!unguided_.IsEmpty()) {
     warnings.Warn(std::format(
         "{} {} in no rendered dome light's portals; left out ({})",
         unguided_.count(),
-        base::diagnostic::Plural(unguided_.count(), "PortalLight is",
+        base::diagnostic::Plural(unguided_.count().Value(), "PortalLight is",
                                  "PortalLights are"),
         unguided_.First()));
   }
-  if (not_portals_.count() > 0) {
+  if (!not_portals_.IsEmpty()) {
     warnings.Warn(std::format(
         "{} {} a prim that is not a PortalLight as a portal; ignored ({}: {})",
         not_portals_.count(),
-        base::diagnostic::Plural(not_portals_.count(), "dome light targets",
-                                 "dome lights target"),
+        base::diagnostic::Plural(not_portals_.count().Value(),
+                                 "dome light targets", "dome lights target"),
         not_portals_.First(), not_portals_.detail()));
   }
 }
@@ -265,12 +265,13 @@ void ReportLightLinking(const delegate::SyncedPrims& prims,
       linked.Add(path);
     }
   }
-  if (linked.count() > 0) {
+  if (!linked.IsEmpty()) {
     warnings.Warn(std::format(
         "{} {} geometry, which umbra does not: every light lights everything "
         "({})",
         linked.count(),
-        base::diagnostic::Plural(linked.count(), "light links", "lights link"),
+        base::diagnostic::Plural(linked.count().Value(), "light links",
+                                 "lights link"),
         linked.First()));
   }
 }

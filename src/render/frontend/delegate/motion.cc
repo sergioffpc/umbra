@@ -89,8 +89,8 @@ TimedSamples<base::math::Transformd<From, To>> Unit(
 // only the samples between them are new.
 template <typename From, typename To>
 TransformMotion<From, To> ResampleUniform(
-    const TransformMotion<From, To>& motion, std::size_t count) {
-  if (motion.size() == count) {
+    const TransformMotion<From, To>& motion, MotionSamples count) {
+  if (SamplesIn(motion) == count) {
     return motion;
   }
   return Resample(Unit(motion),
@@ -158,14 +158,14 @@ template <typename From, typename Between, typename To>
 TransformMotion<From, To> ComposeMotion(
     const TransformMotion<From, Between>& inner,
     const TransformMotion<Between, To>& outer) {
-  const std::size_t count = std::max(inner.size(), outer.size());
+  const MotionSamples count = std::max(SamplesIn(inner), SamplesIn(outer));
   const TransformMotion<From, Between> inner_samples =
       ResampleUniform(inner, count);
   const TransformMotion<Between, To> outer_samples =
       ResampleUniform(outer, count);
   TransformMotion<From, To> composed;
-  composed.reserve(count);
-  for (std::size_t index = 0; index < count; ++index) {
+  composed.reserve(count.Value());
+  for (std::size_t index = 0; index < count.Value(); ++index) {
     // Row vectors: the inner transform applies first, then the outer.
     composed.push_back(inner_samples.at(index) * outer_samples.at(index));
   }
@@ -178,7 +178,7 @@ TimedSamples<base::math::Transformd<From, To>> SampleTransform(
     const base::math::Transformd<From, To>& frame,
     const scene::Shutter& shutter) {
   if (IsMotionBlurred(shutter)) {
-    pxr::HdTimeSampleArray<pxr::GfMatrix4d, kMaxMotionSamples> sampled;
+    pxr::HdTimeSampleArray<pxr::GfMatrix4d, kMaxMotionSamples.Value()> sampled;
     delegate.SampleTransform(prim_id, HydraTimeOf(shutter.open),
                              HydraTimeOf(shutter.close), &sampled);
     TimedSamples<base::math::Transformd<From, To>> samples =
@@ -195,7 +195,7 @@ TimedSamples<pxr::VtValue> SamplePrimvar(pxr::HdSceneDelegate& delegate,
                                          const pxr::SdfPath& prim_id,
                                          const pxr::TfToken& name,
                                          const scene::Shutter& shutter) {
-  pxr::HdTimeSampleArray<pxr::VtValue, kMaxMotionSamples> sampled;
+  pxr::HdTimeSampleArray<pxr::VtValue, kMaxMotionSamples.Value()> sampled;
   delegate.SamplePrimvar(prim_id, name, HydraTimeOf(shutter.open),
                          HydraTimeOf(shutter.close), &sampled);
   return FromArray(sampled);
@@ -240,8 +240,9 @@ base::math::Transformd<From, To> TransformAtFrame(
       .values = motion,
   };
   samples.times.reserve(motion.size());
-  for (std::size_t index = 0; index < motion.size(); ++index) {
-    samples.times.push_back(UniformTime(shutter, index, motion.size()));
+  const MotionSamples count = SamplesIn(motion);
+  for (MotionSampleIndex index; index < MotionSampleIndex() + count; ++index) {
+    samples.times.push_back(UniformTime(shutter, index, count));
   }
   return ValueAt(samples, base::quantity::FrameOffset(),
                  BlendTransforms<From, To>);

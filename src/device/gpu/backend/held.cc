@@ -36,7 +36,7 @@ Result<HeldPrimvar> UploadPrimvar(const contract::prim::Primvar& primvar,
   HeldPrimvar held{
       .name = std::string(primvar.name),
       .rate = primvar.rate,
-      .components = primvar.components,
+      .components = primvar.components.Value(),
       .floats = {},
       .integers = {},
       .indices = {},

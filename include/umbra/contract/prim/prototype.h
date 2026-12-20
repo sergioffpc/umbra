@@ -20,6 +20,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/contract/prim/emission.h"
 #include "umbra/contract/prim/instance.h"
 #include "umbra/contract/prim/prim_id.h"
@@ -28,6 +29,25 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::prim {
+
+// Is the tag of a mesh's points. Point 0 is the first of each array of
+// Prototype::points.
+struct MeshPoint {
+  using Rep = std::uint32_t;
+};
+
+// Is the tag of a mesh's source faces, the polygons its triangles are cut
+// from. Face 0 is the first of Prototype::face_vertex_counts.
+struct SourceFace {
+  using Rep = std::uint32_t;
+};
+
+// A point's position among its mesh's points.
+using PointIndex = base::quantity::Index<MeshPoint>;
+// How many points a mesh has.
+using PointCount = base::quantity::Count<MeshPoint>;
+// How many source faces a mesh has.
+using FaceCount = base::quantity::Count<SourceFace>;
 
 // A point of a mesh, at the 16-byte stride that Embree and OptiX read. It is
 // the point's value, then a float of padding.

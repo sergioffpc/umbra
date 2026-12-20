@@ -84,7 +84,7 @@ Checked CheckCorners(const contract::prim::Primvar& primvar, std::size_t count,
 // integers, a whole number of values, and aligned.
 Checked CheckNumbers(const contract::prim::Primvar& primvar,
                      std::string_view owner, std::string_view what) {
-  if (primvar.components == 0) {
+  if (primvar.components == contract::prim::ComponentCount()) {
     return Inconsistent(std::format("{}: {} has no components", owner, what));
   }
   if (!primvar.floats.empty() && !primvar.integers.empty()) {
@@ -92,11 +92,11 @@ Checked CheckNumbers(const contract::prim::Primvar& primvar,
         std::format("{}: {} has both floats and integers", owner, what));
   }
   const std::size_t numbers = primvar.floats.size() + primvar.integers.size();
-  if (numbers % primvar.components != 0) {
+  if (numbers % primvar.components.Value() != 0) {
     return Inconsistent(
         std::format("{}: {} has {} numbers, not a multiple of its {} "
                     "components",
-                    owner, what, numbers, primvar.components));
+                    owner, what, numbers, primvar.components.Value()));
   }
   return CheckAligned(primvar.floats, owner, std::format("{} floats", what))
       .and_then([&] {
@@ -276,7 +276,8 @@ Checked CheckMaterials(const contract::prim::Prototype& prototype,
 Checked CheckNormals(const contract::prim::Primvar& normals,
                      const MeshShape& shape, std::string_view owner) {
   if (normals.rate == contract::prim::PrimvarRate::kConstant ||
-      normals.components != 3 || !normals.integers.empty()) {
+      normals.components != contract::prim::ComponentCount(3) ||
+      !normals.integers.empty()) {
     return Inconsistent(std::format(
         "{}: its normals are not three floats at a rate but constant", owner));
   }

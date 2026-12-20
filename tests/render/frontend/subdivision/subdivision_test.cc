@@ -55,6 +55,12 @@ std::uint32_t PointAt(std::uint32_t column, std::uint32_t row) {
   return (row * kSide) + column;
 }
 
+// See PointAt.
+contract::prim::PointIndex PointIndexAt(std::uint32_t column,
+                                        std::uint32_t row) {
+  return contract::prim::PointIndex(PointAt(column, row));
+}
+
 // The arrays a Surface views, which outlive it. The spans of Cage,
 // PointValues and FaceVaryingValues point into them.
 struct CageArrays {
@@ -143,28 +149,30 @@ void BuildCage(CageArrays& arrays) {
   // The texture coordinates are the points' own, shared at every vertex.
   arrays.uv_indices = arrays.indices;
   arrays.holes.push_back(5);
-  arrays.creases.push_back(
-      {.from = PointAt(3, 3), .to = PointAt(3, 4), .sharpness = 2.5F});
-  arrays.creases.push_back(
-      {.from = PointAt(3, 4), .to = PointAt(3, 5), .sharpness = 10.0F});
-  arrays.corners.push_back({.point = PointAt(6, 6), .sharpness = 10.0F});
+  arrays.creases.push_back({.from = PointIndexAt(3, 3),
+                            .to = PointIndexAt(3, 4),
+                            .sharpness = 2.5F});
+  arrays.creases.push_back({.from = PointIndexAt(3, 4),
+                            .to = PointIndexAt(3, 5),
+                            .sharpness = 10.0F});
+  arrays.corners.push_back({.point = PointIndexAt(6, 6), .sharpness = 10.0F});
   arrays.motion = {arrays.frame, arrays.later};
   arrays.point_values = {
       {
           .values = arrays.vertex_values,
-          .components = 3,
+          .components = contract::prim::ComponentCount(3),
           .smoothness = Smoothness::kSmooth,
       },
       {
           .values = arrays.varying_values,
-          .components = 1,
+          .components = contract::prim::ComponentCount(1),
           .smoothness = Smoothness::kLinear,
       },
   };
   arrays.face_varying = {
       {
           .values = arrays.uvs,
-          .components = 2,
+          .components = contract::prim::ComponentCount(2),
           .indices = arrays.uv_indices,
       },
   };
@@ -192,7 +200,7 @@ Surface SurfaceOf(const CageArrays& arrays) {
               .scale =
                   {
                       .projection = contract::prim::Projection::kPerspective,
-                      .pixels_per_unit = 200.0,
+                      .pixels_per_unit = Pixels<double>(200.0),
                       .near = base::quantity::Meters<double>(0.1),
                   },
               .viewpoint =
@@ -201,7 +209,7 @@ Surface SurfaceOf(const CageArrays& arrays) {
                       .eye =
                           base::math::Pointd<base::math::World>(0.5, 1.0, 1.0),
                   },
-              .rate = 2.0,
+              .rate = Pixels<double>(2.0),
           },
   };
 }
@@ -273,8 +281,8 @@ TEST(RefineTest, IsTheSameBitForBitOnAnyNumberOfThreads) {
                 Bits(serial->face_varying.at(channel)))
           << threads << " threads, face-varying channel " << channel;
     }
-    EXPECT_EQ(std::bit_cast<std::uint64_t>(parallel->longest_edge),
-              std::bit_cast<std::uint64_t>(serial->longest_edge))
+    EXPECT_EQ(std::bit_cast<std::uint64_t>(parallel->longest_edge.Value()),
+              std::bit_cast<std::uint64_t>(serial->longest_edge.Value()))
         << threads;
   }
 }

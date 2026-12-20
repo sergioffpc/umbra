@@ -41,7 +41,7 @@ namespace umbra::render::frontend::delegate {
 // ConvertMesh does. It fails too, with the reason, when OpenSubdiv cannot
 // refine the mesh.
 [[nodiscard]] std::expected<ConvertedMesh, std::string> RefineMesh(
-    const SourceMesh& source, double meters_per_unit,
+    const SourceMesh& source, MetersPerUnit meters_per_unit,
     const subdivision::DicingView& view,
     std::span<const scene::Instance> instances);
 

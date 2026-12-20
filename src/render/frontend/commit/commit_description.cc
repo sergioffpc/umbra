@@ -104,8 +104,9 @@ void CountKind(const contract::prim::MaterialNetwork& material,
             return node.kind == contract::prim::ShaderKind::kOsl;
           })) {
     ++kinds.osl;
-  } else if (material.nodes.subspan(material.surface.node).front().shader ==
-             "ND_UsdPreviewSurface_surfaceshader") {
+  } else if (material.nodes.subspan(material.surface.node.Position())
+                 .front()
+                 .shader == "ND_UsdPreviewSurface_surfaceshader") {
     ++kinds.preview_surface;
   } else {
     ++kinds.materialx;

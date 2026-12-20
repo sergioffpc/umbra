@@ -87,14 +87,13 @@ Viewpoint ClosestEye(
 
 }  // namespace
 
-// NOLINTNEXTLINE(umbra-unit-geometry): in pixels.
-double PixelLength(const ImageScale& scale,
-                   const base::math::Pointd<base::math::World>& eye,
-                   const base::math::Pointd<base::math::World>& from,
-                   const base::math::Pointd<base::math::World>& until) {
+Pixels<double> PixelLength(const ImageScale& scale,
+                           const base::math::Pointd<base::math::World>& eye,
+                           const base::math::Pointd<base::math::World>& from,
+                           const base::math::Pointd<base::math::World>& until) {
   const double length = Length(until - from);
   if (scale.projection == contract::prim::Projection::kOrthographic) {
-    return length * scale.pixels_per_unit;
+    return scale.pixels_per_unit * length;
   }
   // The nearer end keeps the segment from being underestimated. The near
   // plane, or else the least positive double, keeps d above 0.
@@ -103,16 +102,17 @@ double PixelLength(const ImageScale& scale,
       scale.near.Value(),
       std::numeric_limits<double>::min(),
   });
-  return length / distance * scale.pixels_per_unit;
+  return scale.pixels_per_unit * (length / distance);
 }
 
-std::uint32_t EdgeRate(double pixels, double dicing_rate) {
-  const double segments = std::ceil(pixels / dicing_rate);
+SegmentCount EdgeRate(Pixels<double> length, Pixels<double> dicing_rate) {
+  const double segments = std::ceil(length / dicing_rate);
   // NaN and infinite lengths are cut the most. A segment at the eye has one.
-  if (!(segments < static_cast<double>(kMaxEdgeRate))) {
+  if (!(segments < static_cast<double>(kMaxEdgeRate.Value()))) {
     return kMaxEdgeRate;
   }
-  return std::max(static_cast<std::uint32_t>(std::max(segments, 1.0)), 1U);
+  return SegmentCount(
+      std::max(static_cast<std::uint32_t>(std::max(segments, 1.0)), 1U));
 }
 
 Viewpoint ClosestViewpoint(
@@ -185,8 +185,8 @@ ImageScale ImageScaleOf(const scene::Camera& camera,
   const bool perspective = camera.projection == scene::Projection::kPerspective;
   return {
       .projection = camera.projection,
-      .pixels_per_unit =
-          perspective ? pixels * camera.focal_length.Value() : pixels,
+      .pixels_per_unit = Pixels<double>(
+          perspective ? pixels * camera.focal_length.Value() : pixels),
       .near = camera.clipping_range.at(0),
   };
 }
@@ -195,7 +195,7 @@ ImageScale ImageScaleOf(const scene::Camera& camera,
 
 DicingView DicingViewOf(const scene::Camera& camera,
                         std::span<const contract::product::Image> images,
-                        double rate) {
+                        Pixels<double> rate) {
   DicingView view{
       .scale = ImageScaleOf(camera, images),
       .eyes = {},

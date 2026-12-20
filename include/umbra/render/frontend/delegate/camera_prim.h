@@ -54,6 +54,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/render/frontend/delegate/meters.h"
 #include "umbra/render/frontend/delegate/motion_samples.h"
 #include "umbra/render/frontend/delegate/sync_counter.h"
 #include "umbra/render/frontend/scene/host_copy.h"
@@ -73,7 +74,7 @@ class CameraPrim final : public pxr::HdCamera {
   // Counts its sync into `counter`, unless it is a fallback prim. Its
   // lengths are scaled by `meters_per_unit`.
   CameraPrim(const pxr::SdfPath& prim_id, SyncCounter* UMBRA_NULLABLE counter,
-             double meters_per_unit);
+             MetersPerUnit meters_per_unit);
 
   // Syncs as HdCamera does, then samples its transform over its own shutter,
   // shutter:open to shutter:close. The render may use another shutter.
@@ -133,7 +134,7 @@ class CameraPrim final : public pxr::HdCamera {
   // Where it counts its syncs. Null for a fallback prim.
   SyncCounter* UMBRA_NULLABLE counter_;
   // The stage's meters per unit, by which its lengths become meters.
-  double meters_per_unit_;
+  MetersPerUnit meters_per_unit_;
   // See Changed.
   Changed changed_ = Changed::kNo;
   // Its exposure:fStop, which names the fault of an infinite exposure scale.

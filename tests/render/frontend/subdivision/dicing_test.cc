@@ -56,7 +56,7 @@ ObjectToWorld Translation(double offset_x, double offset_y, double offset_z) {
 // near plane at 0.1 m.
 constexpr ImageScale kPerspective{
     .projection = contract::prim::Projection::kPerspective,
-    .pixels_per_unit = 1000.0,
+    .pixels_per_unit = Pixels<double>(1000.0),
     .near = base::quantity::Meters<double>(0.1),
 };
 
@@ -65,10 +65,12 @@ constexpr ImageScale kPerspective{
 TEST(PixelLengthTest, IsTheLengthOverTheDistanceForAPerspectiveCamera) {
   // 0.01 m at 10 m spans a milliradian, which is a pixel.
   EXPECT_DOUBLE_EQ(PixelLength(kPerspective, {0.0, 0.0, 0.0}, {0.0, 0.0, -10.0},
-                               {0.01, 0.0, -10.0}),
+                               {0.01, 0.0, -10.0})
+                       .Value(),
                    1.0);
   EXPECT_DOUBLE_EQ(PixelLength(kPerspective, {0.0, 0.0, 0.0}, {0.0, 0.0, -5.0},
-                               {0.01, 0.0, -5.0}),
+                               {0.01, 0.0, -5.0})
+                       .Value(),
                    2.0);
 }
 
@@ -77,7 +79,8 @@ TEST(PixelLengthTest, IsTheLengthOverTheDistanceForAPerspectiveCamera) {
 TEST(PixelLengthTest, MeasuresFromTheEndClosestToTheEye) {
   // A segment along the view, from 1 m to 2 m away, counts as 1 m at 1 m.
   EXPECT_DOUBLE_EQ(PixelLength(kPerspective, {0.0, 0.0, 0.0}, {0.0, 0.0, -2.0},
-                               {0.0, 0.0, -1.0}),
+                               {0.0, 0.0, -1.0})
+                       .Value(),
                    1000.0);
 }
 
@@ -86,7 +89,8 @@ TEST(PixelLengthTest, MeasuresFromTheEndClosestToTheEye) {
 // 1000 · 0.001 / 0.1 = 10 pixels, not 100.
 TEST(PixelLengthTest, MeasuresNoCloserThanTheNearPlane) {
   EXPECT_DOUBLE_EQ(PixelLength(kPerspective, {0.0, 0.0, 0.0}, {0.0, 0.0, -0.01},
-                               {0.001, 0.0, -0.01}),
+                               {0.001, 0.0, -0.01})
+                       .Value(),
                    10.0);
 }
 
@@ -95,36 +99,45 @@ TEST(PixelLengthTest, MeasuresNoCloserThanTheNearPlane) {
 TEST(PixelLengthTest, IsTheLengthTimesThePixelsPerMeterWhenOrthographic) {
   const ImageScale orthographic{
       .projection = contract::prim::Projection::kOrthographic,
-      .pixels_per_unit = 200.0,
+      .pixels_per_unit = Pixels<double>(200.0),
       .near = base::quantity::Meters<double>(0.1),
   };
   EXPECT_DOUBLE_EQ(PixelLength(orthographic, {0.0, 0.0, 0.0},
-                               {0.0, 0.0, -100.0}, {0.5, 0.0, -100.0}),
+                               {0.0, 0.0, -100.0}, {0.5, 0.0, -100.0})
+                       .Value(),
                    100.0);
 }
 
 // The edge rate is ⌈p / r⌉. It rounds up, so that no segment exceeds r.
 TEST(EdgeRateTest, CutsAnEdgeIntoSegmentsNoLongerThanTheRate) {
-  EXPECT_EQ(EdgeRate(10.0, 1.0), 10U);
-  EXPECT_EQ(EdgeRate(10.5, 1.0), 11U);
-  EXPECT_EQ(EdgeRate(10.0, 4.0), 3U);
-  EXPECT_EQ(EdgeRate(0.5, 0.25), 2U);
+  EXPECT_EQ(EdgeRate(Pixels<double>(10.0), Pixels<double>(1.0)),
+            SegmentCount(10));
+  EXPECT_EQ(EdgeRate(Pixels<double>(10.5), Pixels<double>(1.0)),
+            SegmentCount(11));
+  EXPECT_EQ(EdgeRate(Pixels<double>(10.0), Pixels<double>(4.0)),
+            SegmentCount(3));
+  EXPECT_EQ(EdgeRate(Pixels<double>(0.5), Pixels<double>(0.25)),
+            SegmentCount(2));
 }
 
 // The edge rate is at least 1, so every edge survives. An edge of 0 pixels,
 // or shorter than the rate, is one segment.
 TEST(EdgeRateTest, CutsAnEdgeIntoOneSegmentAtLeast) {
-  EXPECT_EQ(EdgeRate(0.0, 1.0), 1U);
-  EXPECT_EQ(EdgeRate(0.2, 1.0), 1U);
+  EXPECT_EQ(EdgeRate(Pixels<double>(0.0), Pixels<double>(1.0)),
+            SegmentCount(1));
+  EXPECT_EQ(EdgeRate(Pixels<double>(0.2), Pixels<double>(1.0)),
+            SegmentCount(1));
 }
 
 // The edge rate is at most kMaxEdgeRate. Huge, infinite and NaN lengths all
 // get kMaxEdgeRate. An edge through the eye has such a length.
 TEST(EdgeRateTest, CutsAnEdgeIntoTheMostSegmentsAtMost) {
-  EXPECT_EQ(EdgeRate(1e9, 1.0), kMaxEdgeRate);
-  EXPECT_EQ(EdgeRate(std::numeric_limits<double>::infinity(), 1.0),
+  EXPECT_EQ(EdgeRate(Pixels<double>(1e9), Pixels<double>(1.0)), kMaxEdgeRate);
+  EXPECT_EQ(EdgeRate(Pixels<double>(std::numeric_limits<double>::infinity()),
+                     Pixels<double>(1.0)),
             kMaxEdgeRate);
-  EXPECT_EQ(EdgeRate(std::numeric_limits<double>::quiet_NaN(), 1.0),
+  EXPECT_EQ(EdgeRate(Pixels<double>(std::numeric_limits<double>::quiet_NaN()),
+                     Pixels<double>(1.0)),
             kMaxEdgeRate);
 }
 

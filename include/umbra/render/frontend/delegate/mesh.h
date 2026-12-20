@@ -91,6 +91,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/render/frontend/delegate/meters.h"
 #include "umbra/render/frontend/delegate/primvar.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 #include "umbra/render/frontend/subdivision/subdivision.h"
@@ -143,16 +144,16 @@ struct ConvertedMesh {
   // kComputed tells the prim to recompute normals when only the points
   // change.
   NormalsSource normals = NormalsSource::kAuthored;
-  // The longest edge of the triangles of a subdivided mesh, in pixels,
+  // The longest edge on screen of the triangles of a subdivided mesh,
   // measured as the dicing rate is. 0 for any other mesh.
-  double longest_edge = 0.0;
+  subdivision::Pixels<double> longest_edge{0.0};
   // How a subdivided mesh was refined. Zeros for any other mesh.
   subdivision::RefineStatistics refine{
-      .faces = 0,
+      .faces = {},
       .cage_triangles = 0,
-      .min_edge_rate = 0,
-      .max_edge_rate = 0,
-      .rounds = 0,
+      .min_edge_rate = {},
+      .max_edge_rate = {},
+      .rounds = {},
   };
 };
 
@@ -173,7 +174,7 @@ struct ConvertedMesh {
 // - an index out of range;
 // - a primvar whose size does not match its interpolation.
 [[nodiscard]] std::expected<ConvertedMesh, std::string> ConvertMesh(
-    const SourceMesh& source, double meters_per_unit);
+    const SourceMesh& source, MetersPerUnit meters_per_unit);
 
 // The points of a mesh, with their lengths scaled by `meters_per_unit`, one
 // array per motion sample. When the points move within the shutter, they
@@ -184,7 +185,7 @@ struct ConvertedMesh {
 ConvertPoints(
     const pxr::VtValue& points,
     std::span<const std::vector<base::math::Pointf<base::math::Object>>> motion,
-    double meters_per_unit);
+    MetersPerUnit meters_per_unit);
 
 // A polygon mesh's topology, checked.
 struct Polygons {
@@ -195,27 +196,38 @@ struct Polygons {
   std::vector<std::uint32_t> indices;
 };
 
+// The count of `points`, a mesh's points at one time. Fails beyond the 2³²
+// points that devices index in 32 bits.
+[[nodiscard]] std::expected<contract::prim::PointCount, std::string>
+CountPoints(std::span<const scene::Float3> points);
+
+// The count of the faces whose vertices `face_vertex_counts` counts, one
+// each. CheckTopology has checked that they fit 32 bits.
+[[nodiscard]] contract::prim::FaceCount FacesOf(
+    std::span<const std::uint32_t> face_vertex_counts);
+
 // Checks the topology of a mesh of `point_count` points. It checks the
 // counts, and that the count of face-vertices fits the uint32 indices
 // devices take. It checks that every face-vertex index names a point.
 [[nodiscard]] std::expected<Polygons, std::string> CheckTopology(
-    const pxr::HdMeshTopology& topology, std::size_t point_count);
+    const pxr::HdMeshTopology& topology,
+    contract::prim::PointCount point_count);
 
 // The faces of a mesh of `face_count` faces that are holes: those of `holes`
 // in range, in their order. Indices out of range are ignored, and do not
 // fail the mesh.
-[[nodiscard]] std::vector<std::uint32_t> HolesOf(const pxr::VtIntArray& holes,
-                                                 std::size_t face_count);
+[[nodiscard]] std::vector<std::uint32_t> HolesOf(
+    const pxr::VtIntArray& holes, contract::prim::FaceCount face_count);
 
 // The points of a mesh at the frame, in meters. Fails unless they are
 // point3f[], the type UsdGeomMesh gives them.
 [[nodiscard]] std::expected<scene::HostBuffer<scene::Float3>, std::string>
-PointsInMeters(const pxr::VtValue& value, double meters_per_unit);
+PointsInMeters(const pxr::VtValue& value, MetersPerUnit meters_per_unit);
 
 // The motion samples of the points of a mesh, `motion`, each in meters.
 [[nodiscard]] std::vector<scene::HostBuffer<scene::Float3>> MotionInMeters(
     std::span<const std::vector<base::math::Pointf<base::math::Object>>> motion,
-    double meters_per_unit);
+    MetersPerUnit meters_per_unit);
 
 }  // namespace umbra::render::frontend::delegate
 

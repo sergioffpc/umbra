@@ -54,11 +54,13 @@
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 
@@ -66,11 +68,30 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::frontend::delegate {
 
+// Is the tag of a value's motion samples over the shutter. Sample 0 is at
+// the shutter's open.
+struct MotionSample {
+  using Rep = std::uint32_t;
+};
+
+// A motion sample's position among a value's samples.
+using MotionSampleIndex = base::quantity::Index<MotionSample>;
+// How many motion samples a value has.
+using MotionSamples = base::quantity::Count<MotionSample>;
+
 // The most motion samples a prim gets, whatever Hydra gives. It is also the
 // capacity of the arrays the render delegate reads Hydra's time samples
 // into. A value with more samples is resampled down to this many, and a
 // warning reports it.
-inline constexpr std::size_t kMaxMotionSamples = 16;
+inline constexpr MotionSamples kMaxMotionSamples(16);
+
+// How many motion samples `samples` holds, one element each.
+template <typename T>
+[[nodiscard]] MotionSamples SamplesIn(const std::vector<T>& samples) {
+  UMBRA_ASSERT(samples.size() <= std::numeric_limits<std::uint32_t>::max(),
+               "motion samples are counted in 32 bits");
+  return MotionSamples(static_cast<std::uint32_t>(samples.size()));
+}
 
 // Whether there is motion blur: whether `shutter` spans an interval, with
 // open < close. A shutter of a single instant (both 0) renders the frame
@@ -121,7 +142,7 @@ struct TimedSamples {
 // How many motion samples a value gets, and whether it was resampled down.
 struct MotionSampleCount {
   // n, from 1 (still) to kMaxMotionSamples; never 0.
-  std::size_t count = 1;
+  MotionSamples count{1};
   // kResampledDown when k + 2 exceeds kMaxMotionSamples and n is capped.
   MotionOutcome outcome = MotionOutcome::kSampled;
 };
@@ -147,7 +168,8 @@ struct MotionSampleCount {
 // index count − 1 its close. When count is below 2, the time is the frame
 // itself, at no offset.
 [[nodiscard]] base::quantity::FrameOffset UniformTime(
-    const scene::Shutter& shutter, std::size_t index, std::size_t count);
+    const scene::Shutter& shutter, MotionSampleIndex index,
+    MotionSamples count);
 
 // The value of `samples` at `time`. `blend` mixes the two samples that
 // bracket `time`, at the weight w of the file's description. Outside the
@@ -180,11 +202,12 @@ T ValueAt(const TimedSamples<T>& samples, base::quantity::FrameOffset time,
 // times over `shutter`. It calls ValueAt at each UniformTime.
 template <typename T, typename Blend>
 std::vector<T> Resample(const TimedSamples<T>& samples,
-                        const scene::Shutter& shutter, std::size_t count,
+                        const scene::Shutter& shutter, MotionSamples count,
                         const Blend& blend) {
   std::vector<T> resampled;
-  resampled.reserve(count);
-  for (std::size_t index = 0; index < count; ++index) {
+  resampled.reserve(count.Value());
+  const MotionSampleIndex end = MotionSampleIndex() + count;
+  for (MotionSampleIndex index; index < end; ++index) {
     resampled.push_back(
         ValueAt(samples, UniformTime(shutter, index, count), blend));
   }
@@ -230,7 +253,7 @@ template <typename T, typename Blend>
 Motion<T> MotionOf(const TimedSamples<T>& samples,
                    const scene::Shutter& shutter, const Blend& blend) {
   const MotionSampleCount count = CountMotionSamples(samples.times, shutter);
-  if (count.count < 2) {
+  if (count.count < MotionSamples(2)) {
     return {};
   }
   std::vector<T> resampled = Resample(samples, shutter, count.count, blend);

@@ -106,22 +106,22 @@ Status ApplyKind(PrimKind kind, std::uint32_t count, const Changes& changes,
 
 // Applies the ids of `changes` to every table of `held`.
 Status ApplyAllIds(Held& held, const contract::prim::ChangeSet& changes) {
-  return ApplyKind(PrimKind::kPrototype, changes.ids.prototypes,
+  return ApplyKind(PrimKind::kPrototype, changes.ids.prototypes.Value(),
                    changes.prototypes, held.prototypes)
       .and_then([&] {
-        return ApplyKind(PrimKind::kLight, changes.ids.lights, changes.lights,
-                         held.lights);
+        return ApplyKind(PrimKind::kLight, changes.ids.lights.Value(),
+                         changes.lights, held.lights);
       })
       .and_then([&] {
-        return ApplyKind(PrimKind::kCamera, changes.ids.cameras,
+        return ApplyKind(PrimKind::kCamera, changes.ids.cameras.Value(),
                          changes.cameras, held.cameras);
       })
       .and_then([&] {
-        return ApplyKind(PrimKind::kMaterial, changes.ids.materials,
+        return ApplyKind(PrimKind::kMaterial, changes.ids.materials.Value(),
                          changes.materials, held.materials);
       })
       .and_then([&] {
-        return ApplyKind(PrimKind::kTexture, changes.ids.textures,
+        return ApplyKind(PrimKind::kTexture, changes.ids.textures.Value(),
                          changes.textures, held.textures);
       });
 }
@@ -441,12 +441,13 @@ render::backend::light::EmitterArrays PlaceLights(
 //   black.
 void ResolveColors(Held& held, const contract::prim::IdCounts& ids) {
   held.base_colors = memory::ValuesById(
-      held.materials, ids.materials, render::backend::material::kFallbackColor,
+      held.materials, ids.materials.Value(),
+      render::backend::material::kFallbackColor,
       [](const Copy<contract::prim::MaterialNetwork>& material) {
         return render::backend::material::BaseColorOf(material.view);
       });
   held.light_colors = memory::ValuesById(
-      held.lights, ids.lights, base::colorimetry::Color(),
+      held.lights, ids.lights.Value(), base::colorimetry::Color(),
       [](const LightRecord& light) { return light.copy.view.color; });
 }
 

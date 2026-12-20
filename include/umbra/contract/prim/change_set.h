@@ -214,11 +214,11 @@ struct PrototypeChanges {
 // kind. A device sizes its table of the kind by the count. Each count is
 // named as the member of ChangeSet that holds the kind's changes.
 struct IdCounts {
-  std::uint32_t prototypes = 0;
-  std::uint32_t lights = 0;
-  std::uint32_t materials = 0;
-  std::uint32_t cameras = 0;
-  std::uint32_t textures = 0;
+  IdCount<PrototypeId> prototypes;
+  IdCount<LightId> lights;
+  IdCount<MaterialId> materials;
+  IdCount<CameraId> cameras;
+  IdCount<TextureId> textures;
 };
 
 // The members of the id counts, in order (see

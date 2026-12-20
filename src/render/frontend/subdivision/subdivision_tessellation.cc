@@ -86,7 +86,7 @@ std::vector<std::function<void()>> PrimvarSizings(
   std::vector<std::function<void()>> sizings;
   sizings.reserve(arrays.size());
   for (std::size_t index = 0; index < arrays.size(); ++index) {
-    const std::size_t size = count * ElementOf(given, index).components;
+    const std::size_t size = count * ElementOf(given, index).components.Value();
     sizings.emplace_back(
         [&values = arrays.at(index), size] { Zeros(size, values); });
   }
@@ -244,7 +244,7 @@ void Refiner::Reset(std::size_t points, std::size_t corners,
       std::max<std::size_t>(surface.cage.point_motion.size(), 1));
   out_.point_values.resize(surface.point_values.size());
   out_.face_varying.resize(surface.face_varying.size());
-  face_longest_.assign(faces_.size(), 0.0);
+  face_longest_.assign(faces_.size(), Pixels<double>(0.0));
   // The arrays of a large surface run to gigabytes, which take a while to
   // zero. So each array is sized on a thread of its own.
   const std::vector<std::function<void()>> sizings =
@@ -326,8 +326,8 @@ void Refiner::EvaluatePoint(FaceWorkspace& workspace, std::uint32_t point,
     const Stencil& weights = values.smoothness == Smoothness::kLinear
                                  ? workspace.varying_stencil
                                  : stencil;
-    Store(weights.Weigh(values.values, values.components), values.components,
-          point, out_.point_values.at(index));
+    Store(weights.Weigh(values.values, values.components.Value()),
+          values.components.Value(), point, out_.point_values.at(index));
   }
 }
 
@@ -354,8 +354,8 @@ void Refiner::EvaluateCorner(FaceWorkspace& workspace, std::uint32_t corner,
         ElementOf(surface_->face_varying, channel);
     Stencil& stencil = workspace.face_varying_stencils.at(channel);
     stencil.At(surface, parameter);
-    Store(stencil.Weigh(values.values, values.components), values.components,
-          corner, out_.face_varying.at(channel));
+    Store(stencil.Weigh(values.values, values.components.Value()),
+          values.components.Value(), corner, out_.face_varying.at(channel));
   }
 }
 
@@ -413,10 +413,11 @@ void Refiner::EvaluateFace(Index face, FaceWorkspace& workspace,
   WriteTriangles(face, tessellation, workspace.facets);
 }
 
-double Refiner::LongestEdge(const FaceTessellation& tessellation) const {
+Pixels<double> Refiner::LongestEdge(
+    const FaceTessellation& tessellation) const {
   const Dicing& dicing = surface_->dicing;
   const std::span<const contract::prim::Float3> frame = FramePoints();
-  double longest = 0.0;
+  Pixels<double> longest(0.0);
   for (const contract::prim::Triangle& triangle :
        std::span(out_.triangles)
            .subspan(tessellation.first_triangle, tessellation.triangles)) {
@@ -461,9 +462,11 @@ void Refiner::Tessellate() {
     face_longest_.at(index) = LongestEdge(faces_.at(index));
   });
   // The longest edge of all faces. The caller reports it against the rate.
-  out_.longest_edge = std::ranges::fold_left(
-      face_longest_, 0.0,
-      [](double longest, double pixels) { return std::max(longest, pixels); });
+  out_.longest_edge =
+      std::ranges::fold_left(face_longest_, Pixels<double>(0.0),
+                             [](Pixels<double> longest, Pixels<double> length) {
+                               return std::max(longest, length);
+                             });
 }
 
 }  // namespace umbra::render::frontend::subdivision

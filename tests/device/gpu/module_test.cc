@@ -201,13 +201,13 @@ const std::array kMaterials = {
         .id = contract::prim::MaterialId{0},
         .path = "/Looks/Red",
         .nodes = kRedNodes,
-        .surface = {.node = 0, .name = "out"},
+        .surface = {.node = contract::prim::NodeIndex(0), .name = "out"},
     },
     contract::prim::MaterialNetwork{
         .id = contract::prim::MaterialId{1},
         .path = "/Looks/Blue",
         .nodes = kBlueNodes,
-        .surface = {.node = 0, .name = "out"},
+        .surface = {.node = contract::prim::NodeIndex(0), .name = "out"},
     },
 };
 // The ground is red. The cube's faces alternate red and blue, by the
@@ -311,7 +311,12 @@ class Scene {
     camera.clipping_range = {Meters(0.1), Meters(1000.0)};
     cameras_ = {camera};
     contract::prim::ChangeSet changes;
-    changes.ids = {.prototypes = 3, .lights = 2, .materials = 2, .cameras = 1};
+    changes.ids.prototypes =
+        contract::prim::IdCount<contract::prim::PrototypeId>(3);
+    changes.ids.lights = contract::prim::IdCount<contract::prim::LightId>(2);
+    changes.ids.materials =
+        contract::prim::IdCount<contract::prim::MaterialId>(2);
+    changes.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
     changes.prototypes.added = prototypes_;
     changes.lights.added = lights_;
     changes.materials.added = kMaterials;
@@ -327,7 +332,8 @@ class Scene {
     lights_.reserve(kAllLights);
     AddShapedLights();
     AddOtherLights();
-    changes.ids.lights = static_cast<std::uint32_t>(lights_.size());
+    changes.ids.lights = contract::prim::IdCount<contract::prim::LightId>(
+        static_cast<std::uint32_t>(lights_.size()));
     changes.lights.added = lights_;
     return changes;
   }

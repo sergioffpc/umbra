@@ -230,7 +230,7 @@ Result<HeldPrimvar> PackPrimvar(
     const contract::prim::Primvar& first,
     std::span<const contract::prim::Instance* const> ordered,
     cudaStream_t stream) {
-  const std::size_t width = first.components;
+  const std::size_t width = first.components.Value();
   const std::size_t numbers = width * ordered.size();
   std::vector<float> floats(first.floats.empty() ? 0 : numbers);
   std::vector<std::int32_t> integers(first.floats.empty() ? numbers : 0);
@@ -238,7 +238,8 @@ Result<HeldPrimvar> PackPrimvar(
   for (const contract::prim::Instance* const instance : ordered) {
     const auto own = std::ranges::find(instance->primvars, first.name,
                                        &contract::prim::Primvar::name);
-    if (own != instance->primvars.end() && own->components == width) {
+    if (own != instance->primvars.end() &&
+        own->components == first.components) {
       CopyValue(own->floats, floats, offset, width);
       CopyValue(own->integers, integers, offset, width);
     }

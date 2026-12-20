@@ -58,6 +58,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/device/validation/change_set_check.h"
@@ -83,7 +84,9 @@ class IdPool {
       free_.pop_back();
       return taken;
     }
-    return static_cast<Id>(count_++);
+    const auto taken = static_cast<Id>(count_.Value());
+    count_ += contract::prim::IdCount<Id>(1);
+    return taken;
   }
 
   // Frees `freed`. A later commit may take it again.
@@ -96,11 +99,11 @@ class IdPool {
   }
 
   // The number of ids. Every id taken is below it.
-  [[nodiscard]] std::uint32_t count() const { return count_; }
+  [[nodiscard]] contract::prim::IdCount<Id> count() const { return count_; }
 
  private:
   // One more than the highest id ever taken.
-  std::uint32_t count_ = 0;
+  contract::prim::IdCount<Id> count_;
   // The ids freed by earlier commits. Take reuses them, last freed first.
   std::vector<Id> free_;
   // The ids freed by this commit. Take does not reuse them until Recycle.
@@ -194,7 +197,9 @@ class HeldTable {
   [[nodiscard]] auto end() const UMBRA_LIFETIMEBOUND { return held_.end(); }
 
   // The number of ids. Every id taken is below it.
-  [[nodiscard]] std::uint32_t id_count() const { return ids_.count(); }
+  [[nodiscard]] contract::prim::IdCount<Id> id_count() const {
+    return ids_.count();
+  }
 
   // Makes the ids that this commit freed free for the next commit.
   void Recycle() { ids_.Recycle(); }
@@ -205,6 +210,16 @@ class HeldTable {
   // The ids of this kind.
   IdPool<Id> ids_;
 };
+
+// Is the tag of the reads of a held texture or material: each material or
+// light that reads a texture, and each prototype's entry that names a
+// material.
+struct Reader {
+  using Rep = std::uint64_t;
+};
+
+// How many reads a held texture or material has.
+using ReaderCount = base::quantity::Count<Reader>;
 
 // A camera that the devices hold. A camera reads nothing, so the commit
 // keeps only its id.
@@ -217,7 +232,7 @@ struct HeldTexture {
   contract::prim::TextureId id{};
   // The number of reads of the texture that materials and lights hold. The
   // commit removes the texture at 0.
-  std::size_t readers = 0;
+  ReaderCount readers;
 };
 
 // A prototype that the devices hold: its id, and the keys of its materials.
@@ -239,7 +254,7 @@ struct HeldMaterial {
   // The number of entries of the prototypes' materials that name the
   // material. The commit removes one of umbra's own materials at 0. It
   // removes a material prim only when Hydra destroys the prim.
-  std::size_t readers = 0;
+  ReaderCount readers;
 };
 
 // A light that the devices hold: its id, and the textures it reads.

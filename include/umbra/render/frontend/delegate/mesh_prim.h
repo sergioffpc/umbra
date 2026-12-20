@@ -139,7 +139,7 @@ class MeshPrim final : public pxr::HdMesh {
   // Counts the prim's syncs into `counter`, and scales its lengths by
   // `meters_per_unit`. `shutter` and `dicing` are chosen before it syncs.
   MeshPrim(const pxr::SdfPath& prim_id, SyncCounter& counter,
-           double meters_per_unit,
+           MetersPerUnit meters_per_unit,
            const scene::Shutter& shutter UMBRA_LIFETIMEBOUND,
            const subdivision::DicingView& dicing UMBRA_LIFETIMEBOUND);
 
@@ -195,7 +195,9 @@ class MeshPrim final : public pxr::HdMesh {
   }
   // The count of instances at the last placement. The host copy no longer
   // holds them once committed.
-  [[nodiscard]] std::size_t instance_count() const { return instance_count_; }
+  [[nodiscard]] contract::prim::InstanceCount instance_count() const {
+    return instance_count_;
+  }
   // Frees the host copy, once committed.
   void FreeHostCopy();
   // Refines the mesh again for a changed dicing view, through the scene
@@ -286,7 +288,7 @@ class MeshPrim final : public pxr::HdMesh {
   SyncCounter* counter_;
   // The stage's meters per unit, fixed for the prim's life. See
   // include/umbra/render/frontend/delegate/meters.h.
-  double meters_per_unit_;
+  MetersPerUnit meters_per_unit_;
   // The render delegate's shutter, chosen before the rprims sync. It changes
   // between frames.
   const scene::Shutter* shutter_;
@@ -308,9 +310,9 @@ class MeshPrim final : public pxr::HdMesh {
   DisplayColor display_color_ = DisplayColor::kAbsent;
   // The count of the host copy's points at the last conversion, refined
   // points when subdivided. A change of count needs a whole conversion.
-  std::size_t point_count_ = 0;
+  contract::prim::PointCount point_count_;
   // See instance_count().
-  std::size_t instance_count_ = 0;
+  contract::prim::InstanceCount instance_count_;
   // See changes().
   contract::prim::ChangeFlags changes_ = contract::prim::ChangeFlags::kNone;
   // The subdivisionScheme the mesh asks for, once synced. Empty for none.

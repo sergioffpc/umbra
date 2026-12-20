@@ -241,7 +241,7 @@ class Reader {
   // Reads the light at `prim_id` from `params`, and appends to `notes`.
   // `meters_per_unit` scales the light's lengths into meters.
   Reader(const Params& params UMBRA_LIFETIMEBOUND, pxr::SdfPath prim_id,
-         double meters_per_unit,
+         MetersPerUnit meters_per_unit,
          std::vector<LightNote>& notes UMBRA_LIFETIMEBOUND)
       : params_(&params),
         prim_id_(std::move(prim_id)),
@@ -315,7 +315,7 @@ class Reader {
   // The light's path. Errors name it as the owner of its assets.
   pxr::SdfPath prim_id_;
   // The stage's meters per unit. 1 for a mesh light, which has no length.
-  double meters_per_unit_;
+  MetersPerUnit meters_per_unit_;
   // Where the notes go, not owned.
   std::vector<LightNote>* notes_;
   // The first error that stops the render, if any.
@@ -610,7 +610,7 @@ std::optional<scene::Emission> ReadMeshLight(pxr::HdSceneDelegate& delegate,
   }
   const Params params(delegate, prim_id, PrimDataSource(delegate, prim_id));
   // The emission has no length, so the scale of meters is never read.
-  Reader reader(params, prim_id, 1.0, notes);
+  Reader reader(params, prim_id, MetersPerUnit(1.0), notes);
   scene::Emission emission;
   reader.ReadEmission(emission);
   reader.NoteArtisticControls();
@@ -619,7 +619,7 @@ std::optional<scene::Emission> ReadMeshLight(pxr::HdSceneDelegate& delegate,
 
 LightPrim::LightPrim(pxr::TfToken type_id, const pxr::SdfPath& prim_id,
                      SyncCounter* UMBRA_NULLABLE counter,
-                     double meters_per_unit, ies::UpAxis up_axis)
+                     MetersPerUnit meters_per_unit, ies::UpAxis up_axis)
     : pxr::HdLight(prim_id),
       type_(std::move(type_id)),
       counter_(counter),
@@ -658,7 +658,7 @@ void LightPrim::Read(pxr::HdSceneDelegate& delegate) {
   // Every read starts from nothing. What the previous sync read is gone.
   changed_ = Changed::kYes;
   state_ = LightState::kHidden;
-  instance_count_ = 0;
+  instance_count_ = contract::prim::InstanceCount();
   notes_.clear();
   fatal_.reset();
   portals_.clear();
@@ -725,7 +725,7 @@ void LightPrim::Place(const scene::Shutter& shutter,
   }
   if (std::ranges::find(render_tags, render_tag_) == render_tags.end()) {
     state_ = LightState::kHidden;
-    instance_count_ = 0;
+    instance_count_ = contract::prim::InstanceCount();
     return;
   }
   // An unsupported light is only counted. It places no instances.
@@ -736,7 +736,7 @@ void LightPrim::Place(const scene::Shutter& shutter,
       PlaceInstances<base::math::Light>(*delegate_, GetId(), GetInstancerId(),
                                         shutter);
   motion_outcome_ = placement.outcome;
-  instance_count_ = placement.instances.size();
+  instance_count_ = contract::prim::InstanceCount(placement.instances.size());
   // A light's instances carry no primvars, because nothing on a light reads
   // them.
   light_.instances = HostInstances<base::math::Light>(

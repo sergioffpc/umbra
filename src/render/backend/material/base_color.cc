@@ -23,7 +23,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdint>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -111,9 +110,10 @@ constexpr std::string_view kSurfaceBsdf = "bsdf";
 
 // The node of `material` at `index`. Null when the index is out of range.
 const contract::prim::MaterialNode* UMBRA_NULLABLE
-NodeAt(const contract::prim::MaterialNetwork& material, std::uint32_t index) {
-  return index < material.nodes.size()
-             ? &material.nodes.subspan(index, 1).front()
+NodeAt(const contract::prim::MaterialNetwork& material,
+       contract::prim::NodeIndex index) {
+  return index.Position() < material.nodes.size()
+             ? &material.nodes.subspan(index.Position(), 1).front()
              : nullptr;
 }
 

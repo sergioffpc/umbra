@@ -42,6 +42,7 @@
 #include "umbra/contract/product/settings_products.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
 #include "umbra/render/frontend/delegate/sync_counter.h"
+#include "umbra/render/frontend/subdivision/dicing.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -57,8 +58,8 @@ namespace pxr = PXR_NS;
 // The dicing rate of subdivision surfaces, umbra:dicingRate, as a
 // RenderSettings prim authors it.
 struct DicingRate {
-  // The rate in pixels. It is 1 when the rate is not authored, or invalid.
-  double pixels = 1.0;
+  // The rate. It is 1 pixel when the rate is not authored, or invalid.
+  subdivision::Pixels<double> rate{1.0};
   // Why the rate is invalid: it is not a float or double above 0. Empty when
   // the rate is valid.
   std::string invalid;

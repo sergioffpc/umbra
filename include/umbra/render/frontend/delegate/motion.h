@@ -147,7 +147,7 @@ template <typename From, typename Between, typename To>
 // values, copied out of the array's fixed-capacity storage.
 template <typename T>
 TimedSamples<T> FromArray(
-    const pxr::HdTimeSampleArray<T, kMaxMotionSamples>& sampled) {
+    const pxr::HdTimeSampleArray<T, kMaxMotionSamples.Value()>& sampled) {
   TimedSamples<T> samples;
   samples.times.reserve(sampled.count);
   samples.values.reserve(sampled.count);

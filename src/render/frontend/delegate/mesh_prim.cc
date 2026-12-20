@@ -61,6 +61,7 @@
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -73,10 +74,12 @@
 #include "umbra/base/math/values.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/prototype.h"
 #include "umbra/render/frontend/delegate/gf.h"
 #include "umbra/render/frontend/delegate/instancer.h"
 #include "umbra/render/frontend/delegate/light.h"
 #include "umbra/render/frontend/delegate/mesh.h"
+#include "umbra/render/frontend/delegate/meters.h"
 #include "umbra/render/frontend/delegate/motion.h"
 #include "umbra/render/frontend/delegate/motion_samples.h"
 #include "umbra/render/frontend/delegate/own_materials.h"
@@ -88,6 +91,14 @@
 
 namespace umbra::render::frontend::delegate {
 namespace {
+
+// The points of `points`, one motion sample of a converted mesh. Devices
+// index a mesh's points in 32 bits, so a mesh holds no more.
+contract::prim::PointCount PointsIn(std::span<const scene::Float3> points) {
+  UMBRA_ASSERT(points.size() <= std::numeric_limits<std::uint32_t>::max(),
+               "a mesh's points are indexed in 32 bits");
+  return contract::prim::PointCount(static_cast<std::uint32_t>(points.size()));
+}
 
 // Gives `bits` kDirtyEmission when `locators` hold a mesh's light data
 // source. MeshLightAPI authors that data source.
@@ -153,10 +164,10 @@ TimedSamples<pxr::VtValue> SampleComputedPoints(
     const pxr::HdExtComputationPrimvarDescriptor& computed,
     const scene::Shutter& shutter) {
   using Utils = pxr::HdExtComputationUtils;
-  Utils::SampledValueStore<kMaxMotionSamples> values;
+  Utils::SampledValueStore<kMaxMotionSamples.Value()> values;
   // Every time is computed, and none is dropped. More than kMaxMotionSamples
   // samples are resampled down, as a plain primvar's are.
-  Utils::SampleComputedPrimvarValues<kMaxMotionSamples>(
+  Utils::SampleComputedPrimvarValues<kMaxMotionSamples.Value()>(
       {computed}, &delegate, HydraTimeOf(shutter.open),
       HydraTimeOf(shutter.close), std::numeric_limits<std::size_t>::max(),
       &values);
@@ -242,7 +253,7 @@ void MapEmissionToDirtyBit() {
 }
 
 MeshPrim::MeshPrim(const pxr::SdfPath& prim_id, SyncCounter& counter,
-                   double meters_per_unit, const scene::Shutter& shutter,
+                   MetersPerUnit meters_per_unit, const scene::Shutter& shutter,
                    const subdivision::DicingView& dicing)
     : pxr::HdMesh(prim_id),
       counter_(&counter),
@@ -266,10 +277,11 @@ void MeshPrim::Sync(pxr::HdSceneDelegate* delegate,
   if ((bits & pxr::HdChangeTracker::DirtyMaterialId) != 0U) {
     SetMaterialId(delegate->GetMaterialId(GetId()));
   }
-  const bool placed = state_ == MeshState::kConverted && instance_count_ > 0;
+  const bool placed = state_ == MeshState::kConverted &&
+                      instance_count_ > contract::prim::InstanceCount();
   if (!IsVisible()) {
     state_ = MeshState::kInvisible;
-    instance_count_ = 0;
+    instance_count_ = contract::prim::InstanceCount();
   } else if (placed) {
     Update(*delegate, bits);
   } else {
@@ -286,11 +298,11 @@ void MeshPrim::LogSync() const {
     return;
   }
   const std::size_t triangles = mesh_.triangles.size();
-  UMBRA_LOG_TRACE(kUsd, "synced {} ({} triangle{}, {} instance{})",
-                  GetId().GetString(), base::diagnostic::FormatCount(triangles),
-                  triangles == 1 ? "" : "s",
-                  base::diagnostic::FormatCount(instance_count_),
-                  instance_count_ == 1 ? "" : "s");
+  UMBRA_LOG_TRACE(
+      kUsd, "synced {} ({} triangle{}, {} instance{})", GetId().GetString(),
+      base::diagnostic::FormatCount(triangles), triangles == 1 ? "" : "s",
+      base::diagnostic::FormatCount(instance_count_.Value()),
+      instance_count_ == contract::prim::InstanceCount(1) ? "" : "s");
 }
 
 void MeshPrim::LogDiced(const ConvertedMesh& diced,
@@ -301,11 +313,12 @@ void MeshPrim::LogDiced(const ConvertedMesh& diced,
       kUsd,
       "diced {}: {} face{}, rates {}–{}, {} round{}, {} triangle{}, the "
       "longest edge {:.3g} pixels for a dicing rate of {}, {}",
-      GetId().GetString(), base::diagnostic::FormatCount(refine.faces),
-      refine.faces == 1 ? "" : "s", refine.min_edge_rate, refine.max_edge_rate,
-      refine.rounds, refine.rounds == 1 ? "" : "s",
+      GetId().GetString(), base::diagnostic::FormatCount(refine.faces.Value()),
+      refine.faces == contract::prim::FaceCount(1) ? "" : "s",
+      refine.min_edge_rate, refine.max_edge_rate, refine.rounds,
+      refine.rounds == subdivision::RoundCount(1) ? "" : "s",
       base::diagnostic::FormatCount(triangles), triangles == 1 ? "" : "s",
-      diced.longest_edge, dicing_->rate,
+      diced.longest_edge.Value(), dicing_->rate.Value(),
       base::diagnostic::FormatDuration(time));
 }
 
@@ -361,7 +374,8 @@ void MeshPrim::Refine(pxr::HdSceneDelegate& delegate, pxr::HdDirtyBits bits) {
 }
 
 void MeshPrim::RefineForView() {
-  if (delegate_ == nullptr || !IsRefined() || instance_count_ == 0) {
+  if (delegate_ == nullptr || !IsRefined() ||
+      instance_count_ == contract::prim::InstanceCount()) {
     return;
   }
   // Hydra syncs the mesh after the tasks, and that sync refines it.
@@ -452,7 +466,7 @@ std::optional<contract::prim::ChangeFlags> MeshPrim::UpdateGeometry(
 std::optional<contract::prim::ChangeFlags> MeshPrim::ReconvertGeometry(
     pxr::HdSceneDelegate& delegate, contract::prim::ChangeFlags dirtied) {
   using contract::prim::ChangeFlags;
-  const std::size_t point_count = point_count_;
+  const contract::prim::PointCount point_count = point_count_;
   const DisplayColor display_color = display_color_;
   ConvertGeometry(delegate);
   if (state_ != MeshState::kConverted) {
@@ -518,14 +532,14 @@ void MeshPrim::ConvertGeometry(pxr::HdSceneDelegate& delegate) {
                        : Dice(source);
   if (!converted.has_value()) {
     state_ = MeshState::kInvalid;
-    instance_count_ = 0;
+    instance_count_ = contract::prim::InstanceCount();
     invalid_reason_ = std::move(converted.error());
     return;
   }
   state_ = MeshState::kConverted;
   mesh_ = std::move(converted->mesh);
   normals_ = converted->normals;
-  point_count_ = mesh_.points.front().size();
+  point_count_ = PointsIn(mesh_.points.front());
   ReadDisplayColor(delegate);
   ReadEmission(delegate);
   material_subsets_ = MaterialSubsets(source.topology);
@@ -564,7 +578,7 @@ MeshPrim::PointsConversion MeshPrim::ConvertPointsAlone(
     return PointsConversion::kWholeNeeded;
   }
   auto points = ConvertPoints(frame, motion.samples, meters_per_unit_);
-  if (!points.has_value() || points->front().size() != point_count_) {
+  if (!points.has_value() || PointsIn(points->front()) != point_count_) {
     return PointsConversion::kWholeNeeded;
   }
   mesh_.points = std::move(*points);
@@ -615,7 +629,7 @@ void MeshPrim::Place(pxr::HdSceneDelegate& delegate) {
   placement_outcome_ = placement.outcome;
   instances_ = HostInstances<base::math::Object>(
       placement.instances, meters_per_unit_, KeepPrimvars::kYes);
-  instance_count_ = instances_.size();
+  instance_count_ = contract::prim::InstanceCount(instances_.size());
 }
 
 void MeshPrim::ReadEmission(pxr::HdSceneDelegate& delegate) {

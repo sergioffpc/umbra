@@ -51,6 +51,9 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/contract/prim/prototype.h"
+#include "umbra/render/frontend/delegate/gf.h"
+#include "umbra/render/frontend/delegate/meters.h"
 #include "umbra/render/frontend/delegate/primvar.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 
@@ -105,9 +108,9 @@ std::expected<HostBuffer<std::uint32_t>, std::string> CheckedCounts(
 // Whether each face is a hole: 1 for a hole, 0 otherwise. Hole indices out
 // of range name no face.
 std::vector<std::uint8_t> HoleMarks(const pxr::VtIntArray& holes,
-                                    std::size_t face_count) {
-  std::vector<std::uint8_t> marks(face_count, 0);
-  for (const std::uint32_t hole : HolesOf(holes, face_count)) {
+                                    std::span<const std::uint32_t> counts) {
+  std::vector<std::uint8_t> marks(counts.size(), 0);
+  for (const std::uint32_t hole : HolesOf(holes, FacesOf(counts))) {
     marks.at(hole) = 1;
   }
   return marks;
@@ -119,7 +122,7 @@ void Fan(const pxr::HdMeshTopology& topology,
          const std::vector<std::uint32_t>& indices, Triangulation& out) {
   const bool flip = topology.GetOrientation() == pxr::HdTokens->leftHanded;
   const std::vector<std::uint8_t> holes =
-      HoleMarks(topology.GetHoleIndices(), out.face_vertex_counts.size());
+      HoleMarks(topology.GetHoleIndices(), out.face_vertex_counts);
   std::uint32_t first = 0;
   for (std::uint32_t face = 0; face < out.face_vertex_counts.size(); ++face) {
     const std::uint32_t count = out.face_vertex_counts.at(face);
@@ -141,7 +144,8 @@ void Fan(const pxr::HdMeshTopology& topology,
 // Checks the topology of a mesh of `point_count` points and fans it into
 // triangles.
 std::expected<Triangulation, std::string> Triangulate(
-    const pxr::HdMeshTopology& topology, std::size_t point_count) {
+    const pxr::HdMeshTopology& topology,
+    contract::prim::PointCount point_count) {
   auto polygons = CheckTopology(topology, point_count);
   if (!polygons.has_value()) {
     return std::unexpected(polygons.error());
@@ -149,25 +153,25 @@ std::expected<Triangulation, std::string> Triangulate(
   Triangulation triangulation;
   triangulation.face_vertex_counts = std::move(polygons->face_vertex_counts);
   triangulation.face_vertices = polygons->indices.size();
-  triangulation.points = point_count;
+  triangulation.points = point_count.Value();
   Fan(topology, polygons->indices, triangulation);
   return triangulation;
 }
 
 // The elements a primvar at `rate` needs on a mesh: 1, one per source face,
 // one per point, or one per face-vertex.
-std::size_t Needed(scene::PrimvarRate rate, const Triangulation& shape) {
+ElementCount Needed(scene::PrimvarRate rate, const Triangulation& shape) {
   switch (rate) {
     case scene::PrimvarRate::kConstant:
-      return 1;
+      return ElementCount(1);
     case scene::PrimvarRate::kPerFace:
-      return shape.face_vertex_counts.size();
+      return ElementCount(shape.face_vertex_counts.size());
     case scene::PrimvarRate::kPerVertex:
-      return shape.points;
+      return ElementCount(shape.points);
     case scene::PrimvarRate::kPerCorner:
-      return shape.face_vertices;
+      return ElementCount(shape.face_vertices);
   }
-  return 0;
+  return {};
 }
 
 // The index of the value of each triangle corner of a face-varying primvar.
@@ -177,7 +181,7 @@ std::expected<HostBuffer<std::uint32_t>, std::string> CornerIndices(
     const Values& values, const SourcePrimvar& source,
     const Triangulation& shape) {
   const auto face_vertex_values =
-      FaceVertexValues(values, source, shape.face_vertices);
+      FaceVertexValues(values, source, ElementCount(shape.face_vertices));
   if (!face_vertex_values.has_value()) {
     return std::unexpected(face_vertex_values.error());
   }
@@ -226,13 +230,13 @@ std::expected<std::optional<scene::Primvar>, std::string> ConvertPrimvar(
 // `source`, points in the stage's units, converted to meters at the stride
 // devices read.
 HostBuffer<scene::Float3> InMeters(const pxr::VtVec3fArray& source,
-                                   double meters_per_unit) {
-  const auto scale = static_cast<float>(meters_per_unit);
+                                   MetersPerUnit meters_per_unit) {
   HostBuffer<scene::Float3> points;
   points.reserve(source.size());
   for (const pxr::GfVec3f& point : source) {
     points.push_back({
-        .value = {point.x * scale, point.y * scale, point.z * scale},
+        .value = PointInMeters(PointOf<base::math::Object, float>(point),
+                               meters_per_unit),
         .padding = 0.0F,
     });
   }
@@ -243,13 +247,12 @@ HostBuffer<scene::Float3> InMeters(const pxr::VtVec3fArray& source,
 // meters.
 HostBuffer<scene::Float3> InMeters(
     std::span<const base::math::Pointf<base::math::Object>> source,
-    double meters_per_unit) {
-  const auto scale = static_cast<float>(meters_per_unit);
+    MetersPerUnit meters_per_unit) {
   HostBuffer<scene::Float3> points;
   points.reserve(source.size());
   for (const base::math::Pointf<base::math::Object>& point : source) {
     points.push_back({
-        .value = {point.x() * scale, point.y() * scale, point.z() * scale},
+        .value = PointInMeters(point, meters_per_unit),
         .padding = 0.0F,
     });
   }
@@ -287,7 +290,7 @@ scene::Primvar SmoothNormals(const HostBuffer<scene::Float3>& points,
   return {
       .name = "normals",
       .rate = scene::PrimvarRate::kPerVertex,
-      .components = 3,
+      .components = contract::prim::ComponentCount(3),
       .values = std::move(numbers),
       .indices = {},
   };
@@ -298,7 +301,7 @@ scene::Primvar SmoothNormals(const HostBuffer<scene::Float3>& points,
 // direction. So it is not taken.
 bool IsNormals(const scene::Primvar& primvar) {
   return primvar.rate != scene::PrimvarRate::kConstant &&
-         primvar.components == 3 &&
+         primvar.components == contract::prim::ComponentCount(3) &&
          std::holds_alternative<HostBuffer<float>>(primvar.values);
 }
 
@@ -352,11 +355,26 @@ std::expected<std::optional<scene::Primvar>, std::string> ConvertPrimvars(
 
 }  // namespace
 
+std::expected<contract::prim::PointCount, std::string> CountPoints(
+    std::span<const scene::Float3> points) {
+  if (points.size() > std::numeric_limits<std::uint32_t>::max()) {
+    return std::unexpected(std::string("more than 2^32 points"));
+  }
+  return contract::prim::PointCount(static_cast<std::uint32_t>(points.size()));
+}
+
+contract::prim::FaceCount FacesOf(
+    std::span<const std::uint32_t> face_vertex_counts) {
+  return contract::prim::FaceCount(
+      static_cast<std::uint32_t>(face_vertex_counts.size()));
+}
+
 std::vector<std::uint32_t> HolesOf(const pxr::VtIntArray& holes,
-                                   std::size_t face_count) {
+                                   contract::prim::FaceCount face_count) {
   std::vector<std::uint32_t> faces;
   for (const int hole : holes) {
-    if (std::cmp_greater_equal(hole, 0) && std::cmp_less(hole, face_count)) {
+    if (std::cmp_greater_equal(hole, 0) &&
+        std::cmp_less(hole, face_count.Value())) {
       faces.push_back(static_cast<std::uint32_t>(hole));
     }
   }
@@ -364,7 +382,8 @@ std::vector<std::uint32_t> HolesOf(const pxr::VtIntArray& holes,
 }
 
 std::expected<Polygons, std::string> CheckTopology(
-    const pxr::HdMeshTopology& topology, std::size_t point_count) {
+    const pxr::HdMeshTopology& topology,
+    contract::prim::PointCount point_count) {
   const pxr::VtIntArray& face_vertex_indices = topology.GetFaceVertexIndices();
   auto counts =
       CheckedCounts(topology.GetFaceVertexCounts(), face_vertex_indices.size());
@@ -386,7 +405,7 @@ std::expected<Polygons, std::string> CheckTopology(
 }
 
 std::expected<HostBuffer<scene::Float3>, std::string> PointsInMeters(
-    const pxr::VtValue& value, double meters_per_unit) {
+    const pxr::VtValue& value, MetersPerUnit meters_per_unit) {
   if (!value.IsHolding<pxr::VtVec3fArray>()) {
     return std::unexpected(
         std::format("points of type {}, not point3f[]", value.GetTypeName()));
@@ -396,7 +415,7 @@ std::expected<HostBuffer<scene::Float3>, std::string> PointsInMeters(
 
 std::vector<HostBuffer<scene::Float3>> MotionInMeters(
     std::span<const std::vector<base::math::Pointf<base::math::Object>>> motion,
-    double meters_per_unit) {
+    MetersPerUnit meters_per_unit) {
   std::vector<HostBuffer<scene::Float3>> samples;
   samples.reserve(motion.size());
   for (const std::vector<base::math::Pointf<base::math::Object>>& sample :
@@ -411,13 +430,17 @@ bool IsSubdivided(const pxr::HdMeshTopology& topology) {
   return !scheme.IsEmpty() && scheme != pxr::PxOsdOpenSubdivTokens->none;
 }
 
-std::expected<ConvertedMesh, std::string> ConvertMesh(const SourceMesh& source,
-                                                      double meters_per_unit) {
+std::expected<ConvertedMesh, std::string> ConvertMesh(
+    const SourceMesh& source, MetersPerUnit meters_per_unit) {
   auto points = PointsInMeters(source.points, meters_per_unit);
   if (!points.has_value()) {
     return std::unexpected(points.error());
   }
-  auto triangulation = Triangulate(source.topology, points->size());
+  const auto point_count = CountPoints(*points);
+  if (!point_count.has_value()) {
+    return std::unexpected(point_count.error());
+  }
+  auto triangulation = Triangulate(source.topology, *point_count);
   if (!triangulation.has_value()) {
     return std::unexpected(triangulation.error());
   }
@@ -446,7 +469,7 @@ std::expected<std::vector<HostBuffer<scene::Float3>>, std::string>
 ConvertPoints(
     const pxr::VtValue& points,
     std::span<const std::vector<base::math::Pointf<base::math::Object>>> motion,
-    double meters_per_unit) {
+    MetersPerUnit meters_per_unit) {
   if (!motion.empty()) {
     return MotionInMeters(motion, meters_per_unit);
   }

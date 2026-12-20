@@ -141,12 +141,12 @@ struct Descriptor {
 // Fills `arrays` with the creases and corners of `cage`.
 void DescribeSharpness(const Cage& cage, Descriptor& arrays) {
   for (const Crease& crease : cage.creases) {
-    arrays.crease_points.push_back(static_cast<int>(crease.from));
-    arrays.crease_points.push_back(static_cast<int>(crease.to));
+    arrays.crease_points.push_back(static_cast<int>(crease.from.Value()));
+    arrays.crease_points.push_back(static_cast<int>(crease.to.Value()));
     arrays.crease_weights.push_back(crease.sharpness);
   }
   for (const Corner& corner : cage.corners) {
-    arrays.corner_points.push_back(static_cast<int>(corner.point));
+    arrays.corner_points.push_back(static_cast<int>(corner.point.Value()));
     arrays.corner_weights.push_back(corner.sharpness);
   }
   far::TopologyDescriptor& descriptor = arrays.descriptor;
@@ -171,8 +171,8 @@ void DescribeFaceVarying(const Surface& surface, Descriptor& arrays) {
        ++channel) {
     const FaceVaryingValues& values = ElementOf(surface.face_varying, channel);
     far::TopologyDescriptor::FVarChannel described;
-    described.numValues = static_cast<int>(values.values.size() /
-                                           std::max(values.components, 1U));
+    described.numValues = static_cast<int>(
+        values.values.size() / std::max(values.components.Value(), 1U));
     described.valueIndices = arrays.value_indices.at(channel).data();
     arrays.channels.push_back(described);
   }

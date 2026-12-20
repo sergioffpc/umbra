@@ -112,6 +112,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
 
@@ -198,10 +199,9 @@ enum class Orientation : std::uint8_t {
 
 // A sharp edge of a cage, between two of its points.
 struct Crease {
-  // The edge's ends, as indices into the cage's points. Their order does
-  // not matter.
-  std::uint32_t from = 0;
-  std::uint32_t to = 0;
+  // The edge's ends, among the cage's points. Their order does not matter.
+  contract::prim::PointIndex from;
+  contract::prim::PointIndex to;
   // s, the steps for which the edge stays sharp. It may be fractional. 0 is
   // smooth, and 10 or more is infinitely sharp.
   float sharpness = 0.0F;
@@ -209,8 +209,8 @@ struct Crease {
 
 // A sharp point of a cage.
 struct Corner {
-  // An index into the cage's points.
-  std::uint32_t point = 0;
+  // The point, among the cage's points.
+  contract::prim::PointIndex point;
   // s, as a crease's. 0 is smooth, and 10 or more is infinitely sharp. An
   // infinitely sharp corner lies on the surface.
   float sharpness = 0.0F;
@@ -268,7 +268,7 @@ struct PointValues {
   // components × the cage's point count numbers, point by point.
   std::span<const float> values;
   // From 1 (a float) to 16 (a 4 × 4 matrix).
-  std::uint32_t components = 1;
+  contract::prim::ComponentCount components{1};
   // Whether the values are subdivided as the points are, or linearly.
   Smoothness smoothness = Smoothness::kSmooth;
 };
@@ -281,7 +281,7 @@ struct FaceVaryingValues {
   // and that makes the seam.
   std::span<const float> values;
   // From 1 to 16.
-  std::uint32_t components = 1;
+  contract::prim::ComponentCount components{1};
   // The value of each face-vertex, as an index into `values`.
   std::span<const std::uint32_t> indices;
 };
@@ -294,8 +294,8 @@ struct Dicing {
   ImageScale scale;
   // The instance transform and eye that edges are measured from.
   Viewpoint viewpoint;
-  // The dicing rate r, in pixels, positive.
-  double rate = 1.0;
+  // The dicing rate r, positive.
+  Pixels<double> rate{1.0};
 };
 
 // What Refine refines, and for what.
@@ -312,19 +312,29 @@ struct Surface {
   Dicing dicing;
 };
 
+// Is the tag of the tessellations a refinement takes. The first counts, and
+// so does each round that cuts edges finer.
+struct Round {
+  using Rep = std::uint32_t;
+};
+
+// How many tessellations a refinement took.
+using RoundCount = base::quantity::Count<Round>;
+
 // What a refinement took: the cage's size, and how finely it was cut.
 struct RefineStatistics {
   // The faces of the cage, holes included.
-  std::uint32_t faces = 0;
-  // The cage's triangles. Each face but the holes fans into n − 2.
+  contract::prim::FaceCount faces;
+  // The cage's triangles. Each face but the holes fans into n − 2. The
+  // frame's statistics sum it
+  // (include/umbra/contract/metric/frame_statistics.h).
   std::uint64_t cage_triangles = 0;
   // The least and the most segments any edge of the cage is cut into, from 1
   // to kMaxEdgeRate.
-  std::uint32_t min_edge_rate = 1;
-  std::uint32_t max_edge_rate = 1;
-  // The tessellations it took, from 1 to the most Refine allows. The first
-  // counts, and so does each round that cut edges finer.
-  std::uint32_t rounds = 0;
+  SegmentCount min_edge_rate{1};
+  SegmentCount max_edge_rate{1};
+  // The tessellations it took, from 1 to the most Refine allows.
+  RoundCount rounds;
 };
 
 // A surface refined into triangles on its limit surface, wound
@@ -352,9 +362,9 @@ struct Refinement {
   std::vector<std::vector<float>> point_values;
   // The values of each FaceVaryingValues, at each corner.
   std::vector<std::vector<float>> face_varying;
-  // The longest edge of a triangle, in pixels. It is measured as the dicing
+  // The longest edge of a triangle on screen. It is measured as the dicing
   // rate is: on the closest instance, at the frame.
-  double longest_edge = 0.0;
+  Pixels<double> longest_edge{0.0};
   // How the surface was refined.
   RefineStatistics statistics;
 };

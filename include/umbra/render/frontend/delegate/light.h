@@ -172,6 +172,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/contract/prim/render_data.h"
+#include "umbra/render/frontend/delegate/meters.h"
 #include "umbra/render/frontend/delegate/motion_samples.h"
 #include "umbra/render/frontend/delegate/sync_counter.h"
 #include "umbra/render/frontend/ies/ies_tilt.h"
@@ -287,7 +288,7 @@ class LightPrim final : public pxr::HdLight {
   // `meters_per_unit` scales the light's lengths into meters. Its instances
   // incline from the down direction of a stage whose up axis is `up_axis`.
   LightPrim(pxr::TfToken type_id, const pxr::SdfPath& prim_id,
-            SyncCounter* UMBRA_NULLABLE counter, double meters_per_unit,
+            SyncCounter* UMBRA_NULLABLE counter, MetersPerUnit meters_per_unit,
             ies::UpAxis up_axis);
 
   // Returns every bit, because a light reads all its parameters at each
@@ -336,7 +337,8 @@ class LightPrim final : public pxr::HdLight {
   [[nodiscard]] bool IsChanged() const { return changed_ == Changed::kYes; }
   // Whether the light is converted, with an instance or more, once placed.
   [[nodiscard]] bool IsPlaced() const {
-    return state_ == LightState::kConverted && instance_count_ > 0;
+    return state_ == LightState::kConverted &&
+           instance_count_ > contract::prim::InstanceCount();
   }
   // Whether the light is a PortalLight, once synced, visible or not.
   [[nodiscard]] bool IsPortal() const { return role_ == Role::kPortal; }
@@ -378,7 +380,7 @@ class LightPrim final : public pxr::HdLight {
   SyncCounter* UMBRA_NULLABLE counter_;
   // The stage's meters per unit, which turns the light's lengths into
   // meters.
-  double meters_per_unit_;
+  MetersPerUnit meters_per_unit_;
   // The stage's up axis. The instances' inclinations, for their tilt
   // factors, are measured from it.
   ies::UpAxis up_axis_;
@@ -403,7 +405,7 @@ class LightPrim final : public pxr::HdLight {
   MotionOutcome motion_outcome_ = MotionOutcome::kSampled;
   // The count of instances placed at the last sync. The host copy no longer
   // holds them once committed.
-  std::size_t instance_count_ = 0;
+  contract::prim::InstanceCount instance_count_;
   // See Changed.
   Changed changed_ = Changed::kNo;
   // See Role.

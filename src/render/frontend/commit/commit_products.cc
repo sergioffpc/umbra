@@ -25,6 +25,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
@@ -70,10 +71,10 @@ using ::umbra::base::core::ErrorCode;
 //   /Render/beauty); left out
 void ReportVars(const Tally& vars, std::string_view what,
                 std::string_view consequence, Warnings& warnings) {
-  const std::size_t count = vars.count();
-  if (count == 0) {
+  if (vars.IsEmpty()) {
     return;
   }
+  const std::uint64_t count = vars.count().Value();
   warnings.Warn(std::format(
       "{} {} {} ({}, {}in {}); {}", count,
       base::diagnostic::Plural(count, "render var", "render vars"), what,

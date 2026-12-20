@@ -43,7 +43,7 @@ constexpr base::quantity::Radians<double> Angle(double degrees) {
 // A lamp whose output falls from 1 when it hangs down, to 0.6 when level,
 // to 0.2 when it points up.
 const IesTilt kTilt{
-    .geometry = 1,
+    .geometry = LampGeometry::kVertical,
     .angles = {Angle(0.0), Angle(90.0), Angle(180.0)},
     .factors = {1.0F, 0.6F, 0.2F},
 };
@@ -68,7 +68,7 @@ TEST(IesTiltFactorTest, InterpolatesLinearlyBetweenTiltAngles) {
 // and above 60° the last.
 TEST(IesTiltFactorTest, HoldsTheFactorOfTheFirstOrLastAngleBeyondThem) {
   const IesTilt tilt{
-      .geometry = 1,
+      .geometry = LampGeometry::kVertical,
       .angles = {Angle(30.0), Angle(60.0)},
       .factors = {0.5F, 0.7F},
   };
@@ -79,7 +79,9 @@ TEST(IesTiltFactorTest, HoldsTheFactorOfTheFirstOrLastAngleBeyondThem) {
 // A table of one angle gives one factor at every inclination. The case is
 // 0° and 120°, on either side of the single angle at 45°.
 TEST(IesTiltFactorTest, IsConstantForASingleAngle) {
-  const IesTilt tilt{.geometry = 2, .angles = {Angle(45.0)}, .factors = {0.8F}};
+  const IesTilt tilt{.geometry = LampGeometry::kHorizontalAlongAxis,
+                     .angles = {Angle(45.0)},
+                     .factors = {0.8F}};
   EXPECT_FLOAT_EQ(IesTiltFactor(tilt, Angle(0.0)), 0.8F);
   EXPECT_FLOAT_EQ(IesTiltFactor(tilt, Angle(120.0)), 0.8F);
 }
