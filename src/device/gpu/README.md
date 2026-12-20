@@ -14,7 +14,9 @@ Public headers (`include/umbra/device/gpu/`):
   - `CreateDevice` makes the `pipeline::Device` of a GPU, `gpu<ordinal>`.
     The device commits and renders through the module.
   - The device's host thread takes a product's sample passes from the
-    counter, in batches of about `kBatchTarget`. The module renders each
+    counter, in batches of about `kBatchTarget`. The device keeps its
+    `BatchSize`, and so its time per sample, for the whole run. The module
+    renders each
     batch in waves of launches on the device's stream. The host thread waits
     once for the batch before it takes the next one. So the host records each
     batch into the device's `BatchLog`.

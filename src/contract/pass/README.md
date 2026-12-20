@@ -44,11 +44,24 @@ Public headers (`include/umbra/contract/pass/`):
   passes in place of the counter's own, and `FeedIdle`, what a device does
   before its feed waits.
 - `batch_size.h`: `BatchSize`, how many passes a device's next batch takes.
-  A batch lasts about `kBatchTarget`, 100 ms. The first batch is one pass.
-  Each later batch is the target over the device's time per pass, smoothed
-  over its batches. A batch takes no more than the device's share of the
-  passes left while other devices take from them
+  Each device keeps one for the whole run. A batch lasts about
+  `kBatchTarget`, 100 ms. The run's first batch is one pass. Each later
+  batch is the target over the device's time per pass: its time per
+  sample, smoothed over its batches, times the product's pixels. A batch
+  takes no more than the device's share of the passes left while other
+  devices take from them
   (`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`).
+  Nor does it take more than the device finishes before the others finish
+  the rest, which may be none
+  (`docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md`).
+- `takers.h`: `Takers`, the devices that take a product's passes now, and
+  the time per pass each shows the others, lock-free. A device the limit
+  gives no pass steps aside: it leaves a counter of its own, and waits on a
+  feed (`PassFeed::AwaitChange`). The last device that takes never steps
+  aside. A device that starts a product before every device the counter
+  expects has joined (`ExpectDevices`) takes one pass first.
+- `idle_call.h`: `IdleCall`, what the loop has a device do before its feed
+  waits: hand its film over, and time the wait.
 - `batch_log.h`: `BatchLog`, a device's record of the batches it renders of
   a product. It records each batch's first pass, passes and time, for the
   trace that the render pass writes after the render. It also sums their

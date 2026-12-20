@@ -78,6 +78,14 @@ class NodeFeed final : public contract::pass::PassFeed,
   [[nodiscard]] contract::film::PassBatch TakeOrIdle(
       base::quantity::PassCount size, contract::pass::FeedIdle& idle) override;
 
+  // Works as BlockFeed's, and marks the film due before the device waits,
+  // as TakeOrIdle does.
+  [[nodiscard]] contract::pass::AfterRefusal AwaitChange(
+      contract::pass::FeedIdle& idle) override;
+
+  // See BlockFeed.
+  void OnTakersChanged() override { blocks_.OnTakersChanged(); }
+
   // Halts the render, as a failing device does. The devices take nothing
   // more.
   void OnCounterStopped() override { blocks_.Leave(); }

@@ -167,6 +167,8 @@ std::expected<std::chrono::steady_clock::duration, base::core::Error>
 TimeRender(const RenderTargets& targets,
            const contract::product::FrameParameters& frame) {
   contract::pass::PassCounter passes(frame.samples_per_pixel);
+  passes.ExpectDevices(base::quantity::DeviceCount(
+      static_cast<std::uint32_t>(targets.devices.size())));
   const auto render = [&](Device& device) {
     const auto index = static_cast<std::size_t>(
         std::ranges::find(targets.devices, &device) - targets.devices.begin());

@@ -50,8 +50,8 @@ PassCounter::PassCounter(
     base::quantity::SampleCount samples_per_pixel, const film::PassRanges& held,
     base::diagnostic::ProgressPhase* UMBRA_NULLABLE progress)
     : count_(PassesToCount(samples_per_pixel)),
-      progress_(progress),
-      held_(held.passes()) {
+      held_(held.passes()),
+      progress_(progress) {
   // The pass after the product's last.
   const base::quantity::PassIndex end = base::quantity::PassIndex() + count_;
   // The complement of `held` within [0, end), in order.

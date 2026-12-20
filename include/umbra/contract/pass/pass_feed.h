@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <cstdint>
+
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
@@ -35,6 +37,15 @@ class FeedIdle {
   // and is about to wait for one. Runs on the device's thread, between two
   // batches.
   virtual void BeforeWait() = 0;
+};
+
+// What a device does once PassFeed::AwaitChange returns.
+enum class AfterRefusal : std::uint8_t {
+  // The passes at hand changed, or the devices that take did. The device
+  // sizes its batch again.
+  kLookAgain,
+  // The device leaves the product, as from a counter of its own.
+  kLeave,
 };
 
 // Where a render node's devices take passes, in place of the counter's own
@@ -89,6 +100,22 @@ class PassFeed {
   [[nodiscard]] bool HasAtHand() const {
     return AtHand() > base::quantity::PassCount();
   }
+
+  // Has `idle` hand the device film over, then waits until what the device
+  // refused may be its own. A device calls it when it leaves the passes at
+  // hand to faster devices
+  // (docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md).
+  // It returns once a block arrives, the passes at hand run out, the
+  // devices that take change (OnTakersChanged), or the feed ends. A feed
+  // that never waits gives kLeave at once.
+  [[nodiscard]] virtual AfterRefusal AwaitChange(FeedIdle& /*idle*/) {
+    return AfterRefusal::kLeave;
+  }
+
+  // Says that the devices that take from the feed changed: one left, or
+  // stepped aside. A device that waits in AwaitChange looks again. Callable
+  // from any thread. A feed that never waits ignores it.
+  virtual void OnTakersChanged() {}
 
   // Says that the counter this feed feeds is stopped. A Take that waits
   // stops waiting, and gives nothing. Callable from any thread. A feed that

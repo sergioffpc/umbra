@@ -21,16 +21,19 @@
 //
 // The smoothed time. Something other than its passes may slow a batch, such
 // as a copy of the film or another process. So an exponential moving
-// average smooths the time per pass. With t the time per pass of the newest
-// batch, in seconds, and α its weight, the average a becomes
+// average smooths the time. With t the time per sample of the newest batch,
+// in seconds, and α its weight, the average a becomes
 //
 //   a ← a + α·(t − a)
 //
-// The first batch sets a. A device knows nothing of a product before it
-// renders some of it, so its first batch is one pass. At α = 1/2, the
-// average keeps at least half of its value. So batches grow at most twofold
-// at a time. One batch measured too fast cannot make the next one last many
-// times the target.
+// A sample is one pass of one pixel. A device keeps a for the whole run,
+// from one product to the next and from one frame to the next. A product's
+// time per pass is a times its pixels. So a product of another resolution
+// starts from what the device measured before. The first batch of the run
+// sets a. The device knows nothing before it renders, so that batch is one
+// pass. At α = 1/2, the average keeps at least half of its value. So
+// batches grow at most twofold at a time. One batch measured too fast
+// cannot make the next one last many times the target.
 //
 // The end of a product. Near the end, the target alone is too much. Say the
 // passes left are fewer than what the devices render in 100 ms. Then the
@@ -39,6 +42,25 @@
 // share of those left. The share is one part in 2D, for D devices. Batches
 // then shrink as the passes run out, down to single passes. The devices end
 // close together, whatever their speeds, which the share ignores.
+//
+// The tail. A product ends with its last pass. So the slowest device's last
+// batch sets the product's time, and the faster devices wait for it. A
+// device of time per pass t takes b passes only if it finishes them before
+// the other devices finish the rest
+// (docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md):
+//
+//   b·t ≤ (L − b)/R,  so  b ≤ L / (1 + t·R)
+//
+// L is the passes left, and R the rate of the other devices that take,
+// summed, in passes per second. A device alone has no such limit. Nor has
+// the fastest device: no device would take the passes it leaves sooner.
+// When the limit gives no pass, the device takes none. It leaves the passes
+// to the others (include/umbra/contract/pass/takers.h).
+//
+// A device that starts a product before every device it expects has
+// joined cannot tell how fast the rest will go. So its first batch of the
+// product is one pass, as a blind batch is. Then the others have joined,
+// and the limit applies.
 //
 // Guided self-scheduling gives each processor 1/D of the iterations left
 // (Polychronopoulos and Kuck). Factoring gives half of that (Hummel,
@@ -72,9 +94,31 @@ namespace umbra::contract::pass {
 inline constexpr std::chrono::duration<double> kBatchTarget =
     std::chrono::milliseconds(100);
 
-// α: the weight of a device's newest batch in its smoothed time per pass,
+// α: the weight of a device's newest batch in its smoothed time per sample,
 // from 0 to 1.
 inline constexpr double kPassTimeWeight = 0.5;
+
+// Whether every device a product expects has joined it. Until then, the
+// devices a device sees are not all those that will take.
+enum class Company : std::uint8_t {
+  // Every device the product expects has joined.
+  kHere,
+  // Devices the product expects are still to come.
+  kToCome,
+};
+
+// The other devices that take passes of the product now, as they timed
+// themselves. Devices that have no time yet count in neither.
+struct OtherDevices {
+  // 1/R: the time the other devices take for one pass between them, at the
+  // summed rate R of their passes. Zero when no other device shows a time.
+  std::chrono::duration<double> pass_time_together{};
+  // The time per pass of the fastest other device. Zero when no other
+  // device shows a time.
+  std::chrono::duration<double> fastest_pass_time{};
+  // Whether devices the product expects are still to come.
+  Company company = Company::kHere;
+};
 
 // What a device shares when it sizes a batch.
 struct SharedPasses {
@@ -83,11 +127,14 @@ struct SharedPasses {
   base::quantity::PassCount left;
   // The devices taking passes of the product now, this one included.
   base::quantity::DeviceCount devices{1};
+  // The devices taking passes of the product now, this one excluded.
+  OtherDevices others;
 };
 
-// The size of one device's batches of one product. The device asks it
-// before each batch, and tells it the time of each rendered batch. It reads
-// no clock: whoever renders the batches measures them.
+// The size of one device's batches, over the whole run. The device tells
+// it each product's pixels, asks it before each batch, and tells it the
+// time of each rendered batch. It reads no clock: whoever renders the
+// batches measures them.
 class BatchSize {
  public:
   // Batches of about kBatchTarget each, after a first one of one pass.
@@ -95,72 +142,142 @@ class BatchSize {
 
   // Batches of `passes` passes, at least 1, whatever time they take. A test
   // uses it, since a test must not depend on how fast its machine runs. A
-  // benchmark uses it as a baseline to compare with.
+  // benchmark uses it as a baseline to compare with. It still times the
+  // batches, for the other devices to see (PassTime).
   [[nodiscard]] static BatchSize Fixed(base::quantity::PassCount passes) {
     BatchSize size;
     size.fixed_ = std::max(passes, base::quantity::PassCount(1));
     return size;
   }
 
-  // The passes of the next batch, out of `shared`. At least 1, and at most
-  // the most a film counts. When other devices take from `shared` too, at
-  // most the device's share. The counter or the feed then cuts the batch at
-  // the passes it has at hand.
+  // Sizes the batches of a product of `pixels` pixels from now on, at least
+  // 1. The device calls it as each product starts.
+  void ForProduct(base::quantity::PixelCount pixels) {
+    pixels_ = std::max(pixels, base::quantity::PixelCount(1));
+  }
+
+  // Starts the device's batches of a product, or its return to one. Until
+  // its next batch, the device may be ahead of the others (Company).
+  // PassCounter::ForEachBatch calls it as it starts.
+  void Begin() { product_ = Product::kStarting; }
+
+  // The time per pass of the product, at the smoothed time per sample. None
+  // before the first batch of the run.
+  [[nodiscard]] std::optional<std::chrono::duration<double>> PassTime() const {
+    if (!sample_time_.has_value()) {
+      return std::nullopt;
+    }
+    return *sample_time_ * static_cast<double>(pixels_.Value());
+  }
+
+  // The passes of the next batch, out of `shared`, at most the most a film
+  // counts. The first batch of the run is one pass. When other devices take
+  // from `shared` too, at most the device's share, and no more than it
+  // finishes before the others finish the rest. That may be none: the
+  // device then leaves the passes to the others. The counter or the feed
+  // cuts the batch at the passes it has at hand.
   [[nodiscard]] base::quantity::PassCount Next(SharedPasses shared) const {
     if (fixed_.has_value()) {
       return *fixed_;
     }
-    return std::min(ForTheTarget(), ShareOf(shared));
+    const std::optional<std::chrono::duration<double>> pass_time = PassTime();
+    // A device that starts a product before the others have joined takes
+    // one pass, as it would blind. It cannot tell how fast the devices to
+    // come take the rest, and a larger batch could end after them.
+    if (!pass_time.has_value() || (product_ == Product::kStarting &&
+                                   shared.others.company == Company::kToCome)) {
+      return base::quantity::PassCount(1);
+    }
+    return std::min({
+        ForTheTarget(*pass_time),
+        ShareOf(shared),
+        InTime(shared, *pass_time),
+    });
   }
 
-  // Folds into the smoothed time per pass the `time` that a batch of
-  // `passes` passes took. `passes` is at least 1.
+  // Folds into the smoothed time per sample the `time` that a batch of
+  // `passes` passes of the product took. `passes` is at least 1.
   void Rendered(base::quantity::PassCount passes,
                 std::chrono::duration<double> time) {
-    const std::chrono::duration<double> newest = time / passes.Value();
-    if (!pass_time_.has_value()) {
-      pass_time_ = newest;
+    const std::chrono::duration<double> newest =
+        time / (static_cast<double>(passes.Value()) *
+                static_cast<double>(pixels_.Value()));
+    product_ = Product::kStarted;
+    if (!sample_time_.has_value()) {
+      sample_time_ = newest;
       return;
     }
-    *pass_time_ += kPassTimeWeight * (newest - *pass_time_);
+    *sample_time_ += kPassTimeWeight * (newest - *sample_time_);
   }
 
  private:
+  // The most passes a batch holds: as many as a film counts samples.
+  [[nodiscard]] static constexpr base::quantity::PassCount Most() {
+    return base::quantity::PassesOf(film::kMostSamplesCounted);
+  }
+
   // The most passes a device takes of `shared`: one part in 2D of those
   // left, rounded up, for D devices. No limit for a device alone, which no
   // other device waits for. No limit either before any pass is at hand.
   [[nodiscard]] static base::quantity::PassCount ShareOf(SharedPasses shared) {
     if (shared.devices <= base::quantity::DeviceCount(1) ||
         shared.left == base::quantity::PassCount()) {
-      return base::quantity::PassesOf(film::kMostSamplesCounted);
+      return Most();
     }
     const std::uint64_t parts = std::uint64_t{2} * shared.devices.Value();
     return base::quantity::PassCount(
         static_cast<std::uint32_t>((shared.left.Value() + parts - 1) / parts));
   }
 
-  // The passes that last kBatchTarget at the smoothed time per pass. 1
-  // before the first batch.
-  [[nodiscard]] base::quantity::PassCount ForTheTarget() const {
-    if (!pass_time_.has_value()) {
-      return base::quantity::PassCount(1);
-    }
-    // The most passes a batch holds: as many as a film counts samples.
-    const base::quantity::PassCount most =
-        base::quantity::PassesOf(film::kMostSamplesCounted);
+  // The passes that last kBatchTarget at `pass_time`, at least 1.
+  [[nodiscard]] static base::quantity::PassCount ForTheTarget(
+      std::chrono::duration<double> pass_time) {
     // Compares before it divides. A time of zero, from a clock too coarse
     // for the batch, asks for the most.
-    if (*pass_time_ * most.Value() <= kBatchTarget) {
-      return most;
+    if (pass_time * Most().Value() <= kBatchTarget) {
+      return Most();
     }
     return base::quantity::PassCount(
-        std::max(static_cast<std::uint32_t>(kBatchTarget / *pass_time_), 1U));
+        std::max(static_cast<std::uint32_t>(kBatchTarget / pass_time), 1U));
+  }
+
+  // The most passes b of `shared` that a device of `pass_time` finishes
+  // before the others finish the rest: b ≤ L / (1 + t·R), which may be 0.
+  // With T = 1/R, the others' time for a pass together, that is
+  // b ≤ L·T / (T + t). No limit for the fastest device, nor before any pass
+  // is at hand.
+  [[nodiscard]] static base::quantity::PassCount InTime(
+      SharedPasses shared, std::chrono::duration<double> pass_time) {
+    const OtherDevices& others = shared.others;
+    if (shared.left == base::quantity::PassCount() ||
+        others.fastest_pass_time <= std::chrono::duration<double>::zero() ||
+        pass_time <= others.fastest_pass_time) {
+      return Most();
+    }
+    // The passes the device finishes in time, as a real number. A batch
+    // that ends just as the others' passes do counts as in time. The
+    // rounding of the times is far below a thousandth of a pass.
+    const double passes =
+        static_cast<double>(shared.left.Value()) *
+        (others.pass_time_together / (others.pass_time_together + pass_time));
+    constexpr double kRounding = 1e-3;
+    return base::quantity::PassCount(
+        static_cast<std::uint32_t>(passes + kRounding));
   }
 
   // The size of every batch, when it is fixed.
   std::optional<base::quantity::PassCount> fixed_;
-  // The smoothed time per pass. None before the first batch.
-  std::optional<std::chrono::duration<double>> pass_time_;
+  // The pixels of the product the device renders.
+  base::quantity::PixelCount pixels_{1};
+  // The smoothed time per sample: one pass of one pixel. None before the
+  // first batch of the run.
+  std::optional<std::chrono::duration<double>> sample_time_;
+  // Whether the device has rendered a batch since Begin.
+  enum class Product : std::uint8_t {
+    kStarting,
+    kStarted,
+  };
+  Product product_ = Product::kStarting;
 };
 
 }  // namespace umbra::contract::pass

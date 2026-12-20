@@ -253,8 +253,9 @@ std::expected<void, base::core::Error> RenderBatches(
   const TileRange tiles(
       0, TilesAcross(state.inputs.window.height(), state.tile_size.y()), 0,
       TilesAcross(state.inputs.window.width(), state.tile_size.x()));
+  state.batch_size.ForProduct(state.inputs.layout.pixels);
   auto result = passes.counter->ForEachBatch(
-      contract::pass::BatchSize(), *passes.log,
+      state.batch_size, *passes.log,
       [&](const contract::film::PassBatch& batch)
           -> std::expected<void, base::core::Error> {
         // Between two batches. The tiles read the batch's passes and counts

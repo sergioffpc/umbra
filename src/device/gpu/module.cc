@@ -254,8 +254,9 @@ class ModuleBackedDevice final : public pipeline::Device {
     const auto copy = [this](std::span<float> into) {
       return ResultOf(api_->copy_film(held_, into));
     };
+    batch_size_.ForProduct(layout.pixels);
     auto result = passes.ForEachBatch(
-        contract::pass::BatchSize(), batches,
+        batch_size_, batches,
         [&](const contract::film::PassBatch& batch)
             -> std::expected<void, Error> {
           hand_off.Rendering(batch);
@@ -296,6 +297,9 @@ class ModuleBackedDevice final : public pipeline::Device {
   std::string name_;
   // What the module counted of the last commit.
   contract::metric::CommitFigures last_commit_;
+  // The size of the GPU's batches. It keeps the GPU's time per sample from
+  // one product to the next, for the whole run.
+  contract::pass::BatchSize batch_size_;
 };
 
 }  // namespace

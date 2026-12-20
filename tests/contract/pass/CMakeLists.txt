@@ -8,6 +8,7 @@ umbra_add_test(
   blocks_test.cc
   pass_counter_test.cc
   pass_ledger_test.cc
+  takers_test.cc
   DEPENDS
   base::core
   base::identity
