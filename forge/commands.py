@@ -968,7 +968,7 @@ def descriptions(options: Options) -> list[Step]:
 
 
 def modules(options: Options) -> list[Step]:
-    """Returns the step that checks that the target graph is acyclic."""
+    """Returns the step that checks the target graph and the includes."""
     del options  # Unused: the check takes no options.
     return [Call("forge.modules")]
 
@@ -2288,8 +2288,10 @@ LINT = Command(
         Flavor(
             "Run one check: descriptions, that every C++ file in scope opens"
             " with a description block; modules, that the target graph is"
-            " acyclic; tense, that comments and documents say what the code"
-            " is; readability, a report of their sentences' length;"
+            " acyclic and keeps the layers, and that each module includes"
+            " only the modules it depends on; tense, that comments and"
+            " documents say what the code is; readability, a report of their"
+            " sentences' length;"
             " comment-only, that a change since --since changes no code.",
             lint,
             "--only descriptions",
@@ -2306,7 +2308,9 @@ LINT = Command(
                 " tests/ and benchmarks/; only its presence is checked, review"
                 " judges what it says. The target graph is the one CMake"
                 " writes, modules, executables and tests: CMake accepts cycles"
-                " between static libraries. tense fails on issue numbers in"
+                " between static libraries. A loadable module's edges are the"
+                " modules whose headers it sees or whose sources it compiles."
+                " tense fails on issue numbers in"
                 " code and on phrases about the past or the future. The ADRs,"
                 " CHANGELOG.md and ROADMAP.md are exempt, and the default lint"
                 " runs it too. readability never fails; with --long it also"

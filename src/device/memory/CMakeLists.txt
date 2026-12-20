@@ -8,6 +8,7 @@ umbra_add_module(
   held_prims.cc
   DEPENDS
   base::core
+  base::quantity
   contract::prim
   contract::product
   render::backend::camera)

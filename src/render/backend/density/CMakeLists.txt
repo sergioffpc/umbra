@@ -7,4 +7,5 @@ umbra_add_module(
   render/backend/density
   DEPENDS
   base::core
-  base::math)
+  base::math
+  base::quantity)

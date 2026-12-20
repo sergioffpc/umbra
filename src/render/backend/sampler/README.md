@@ -7,8 +7,8 @@ estimator, importance sampling, stratification and quasi-Monte Carlo points.
 Every other module that samples points to it for that theory.
 
 The module is header-only and single-source. clang compiles it into the CPU
-devices, and nvcc into the GPU devices' kernels. It depends on `core` and
-OpenQMC only. It knows nothing of cameras, films or devices: the caller
+devices, and nvcc into the GPU devices' kernels. It depends on `core`,
+`quantity` and OpenQMC only. It knows nothing of cameras, films or devices: the caller
 decides what each sample is for
 (`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`).
 The densities that samples are drawn with are `density`'s
