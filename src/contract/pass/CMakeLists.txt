@@ -5,6 +5,7 @@ umbra_add_module(
   contract/pass
   SOURCES
   blocks.cc
+  other_devices.cc
   pass_counter.cc
   pass_ledger.cc
   product_passes.cc

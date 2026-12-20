@@ -6,9 +6,11 @@
 //
 // 1. A Taker joins: it adds one to the count, and holds the first free
 //    seat, by a compare-and-swap from free.
-// 2. After each batch, the device stores its time per pass in its seat.
-// 3. Before each batch, the device reads every other seat. It sums the
-//    rates of those that show a time, and finds the fastest.
+// 2. As it renders a batch, the device stores when the batch should end,
+//    from its time per pass. After the batch, it stores its new time per
+//    pass in its seat, and that it renders none.
+// 3. Before each batch, the device reads every other seat that shows a
+//    time, and how long its device still renders (OtherDevices).
 //    A device also sees whether devices it expects are still to come.
 // 4. A step aside takes one from the count only while the count is above
 //    one, in a compare-and-swap loop. The seat then shows no time.
@@ -19,7 +21,6 @@
 
 #include "umbra/contract/pass/takers.h"
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -27,7 +28,8 @@
 #include <optional>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/pass/batch_size.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/pass/other_devices.h"
 #include "umbra/contract/pass/pass_feed.h"
 
 namespace umbra::contract::pass {
@@ -69,6 +71,7 @@ Taker::Taker(Takers& takers,
 
 Taker::~Taker() {
   if (seat_.has_value()) {
+    takers_->ends_.at(*seat_).store(0, std::memory_order_relaxed);
     takers_->seats_.at(*seat_).store(kFree, std::memory_order_relaxed);
   }
   if (state_ == State::kTaking) {
@@ -85,9 +88,23 @@ void Taker::Wake() const {
 
 void Taker::Show(std::optional<std::chrono::duration<double>> pass_time) {
   if (seat_.has_value()) {
+    takers_->ends_.at(*seat_).store(0, std::memory_order_relaxed);
     takers_->seats_.at(*seat_).store(SeatOf(pass_time),
                                      std::memory_order_relaxed);
   }
+}
+
+void Taker::Renders(std::chrono::steady_clock::time_point start,
+                    base::quantity::PassCount passes,
+                    std::optional<std::chrono::duration<double>> pass_time) {
+  if (!seat_.has_value() || !pass_time.has_value()) {
+    return;
+  }
+  const auto end =
+      start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                  *pass_time * static_cast<double>(passes.Value()));
+  takers_->ends_.at(*seat_).store(end.time_since_epoch().count(),
+                                  std::memory_order_relaxed);
 }
 
 void Taker::Publish(std::optional<std::chrono::duration<double>> pass_time) {
@@ -97,31 +114,24 @@ void Taker::Publish(std::optional<std::chrono::duration<double>> pass_time) {
 }
 
 OtherDevices Taker::Others() const {
-  // The summed rate, in passes per second, and the fastest time per pass,
-  // in seconds. The seats hold seconds, so the sums stay in them.
-  double rate = 0.0;
-  double fastest = 0.0;
+  OtherDevices others(Coming());
+  const auto now = std::chrono::steady_clock::now();
   for (std::size_t seat = 0; seat < takers_->seats_.size(); ++seat) {
     const double time =
         takers_->seats_.at(seat).load(std::memory_order_relaxed);
     if (seat == seat_ || time <= kFree) {
       continue;
     }
-    rate += 1.0 / time;
-    fastest = fastest == 0.0 ? time : std::min(fastest, time);
+    const std::int64_t end =
+        takers_->ends_.at(seat).load(std::memory_order_relaxed);
+    const std::chrono::duration<double> busy =
+        end == 0 ? std::chrono::duration<double>{}
+                 : std::chrono::steady_clock::time_point(
+                       std::chrono::steady_clock::duration(end)) -
+                       now;
+    others.Add(std::chrono::duration<double>(time), busy);
   }
-  if (rate == 0.0) {
-    return {
-        .pass_time_together = {},
-        .fastest_pass_time = {},
-        .company = Coming(),
-    };
-  }
-  return {
-      .pass_time_together = std::chrono::duration<double>(1.0 / rate),
-      .fastest_pass_time = std::chrono::duration<double>(fastest),
-      .company = Coming(),
-  };
+  return others;
 }
 
 Company Taker::Coming() const {

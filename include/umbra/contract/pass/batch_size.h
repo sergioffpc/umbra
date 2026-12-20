@@ -39,9 +39,15 @@
 // passes left are fewer than what the devices render in 100 ms. Then the
 // first device to come back would take them all, and the others would wait
 // for it. So while several devices share the passes, none takes more than a
-// share of those left. The share is one part in 2D, for D devices. Batches
-// then shrink as the passes run out, down to single passes. The devices end
-// close together, whatever their speeds, which the share ignores.
+// share of those left. The share follows the device's rate r = 1/t beside
+// the others' summed rate R:
+//
+//   share = ⌈L·r / (r + R)⌉
+//
+// L is the passes left. Two devices of one speed take half each, and a GPU
+// beside a much slower CPU takes nearly all. Until every device that takes
+// shows a time, the share is one part in 2D, for D devices. Batches then
+// shrink as the passes run out, down to single passes.
 //
 // The tail. A product ends with its last pass. So the slowest device's last
 // batch sets the product's time, and the faster devices wait for it. A
@@ -49,13 +55,16 @@
 // the other devices finish the rest
 // (docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md):
 //
-//   b·t ≤ (L − b)/R,  so  b ≤ L / (1 + t·R)
+//   b·t ≤ E(L − b)
 //
-// L is the passes left, and R the rate of the other devices that take,
-// summed, in passes per second. A device alone has no such limit. Nor has
-// the fastest device: no device would take the passes it leaves sooner.
-// When the limit gives no pass, the device takes none. It leaves the passes
-// to the others (include/umbra/contract/pass/takers.h).
+// E(k) is the time the others need for k passes, in whole passes
+// (include/umbra/contract/pass/other_devices.h). Near the end, the others
+// cannot split the few passes left finer than one each. So E(k) is at
+// least the fastest other's pass, where a rate would see them done sooner.
+// A device alone has no such limit. Nor has the fastest device: no device
+// would take the passes it leaves sooner. When the limit gives no pass, the
+// device takes none. It leaves the passes to the others
+// (include/umbra/contract/pass/takers.h).
 //
 // A device that starts a product before every device it expects has
 // joined cannot tell how fast the rest will go. So its first batch of the
@@ -65,7 +74,9 @@
 // Guided self-scheduling gives each processor 1/D of the iterations left
 // (Polychronopoulos and Kuck). Factoring gives half of that (Hummel,
 // Schonberg and Flynn). Half keeps the first takers from ending last, when
-// they are the slow ones.
+// they are the slow ones. Once every device shows a time, the share weighs
+// each device by its rate instead, and the tail limit keeps a slow device
+// from ending last.
 //
 // Sources:
 //
@@ -79,12 +90,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/pass/other_devices.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -97,28 +110,6 @@ inline constexpr std::chrono::duration<double> kBatchTarget =
 // α: the weight of a device's newest batch in its smoothed time per sample,
 // from 0 to 1.
 inline constexpr double kPassTimeWeight = 0.5;
-
-// Whether every device a product expects has joined it. Until then, the
-// devices a device sees are not all those that will take.
-enum class Company : std::uint8_t {
-  // Every device the product expects has joined.
-  kHere,
-  // Devices the product expects are still to come.
-  kToCome,
-};
-
-// The other devices that take passes of the product now, as they timed
-// themselves. Devices that have no time yet count in neither.
-struct OtherDevices {
-  // 1/R: the time the other devices take for one pass between them, at the
-  // summed rate R of their passes. Zero when no other device shows a time.
-  std::chrono::duration<double> pass_time_together{};
-  // The time per pass of the fastest other device. Zero when no other
-  // device shows a time.
-  std::chrono::duration<double> fastest_pass_time{};
-  // Whether devices the product expects are still to come.
-  Company company = Company::kHere;
-};
 
 // What a device shares when it sizes a batch.
 struct SharedPasses {
@@ -176,7 +167,8 @@ class BatchSize {
   // finishes before the others finish the rest. That may be none: the
   // device then leaves the passes to the others. The counter or the feed
   // cuts the batch at the passes it has at hand.
-  [[nodiscard]] base::quantity::PassCount Next(SharedPasses shared) const {
+  [[nodiscard]] base::quantity::PassCount Next(
+      const SharedPasses& shared) const {
     if (fixed_.has_value()) {
       return *fixed_;
     }
@@ -184,13 +176,14 @@ class BatchSize {
     // A device that starts a product before the others have joined takes
     // one pass, as it would blind. It cannot tell how fast the devices to
     // come take the rest, and a larger batch could end after them.
-    if (!pass_time.has_value() || (product_ == Product::kStarting &&
-                                   shared.others.company == Company::kToCome)) {
+    if (!pass_time.has_value() ||
+        (product_ == Product::kStarting &&
+         shared.others.company() == Company::kToCome)) {
       return base::quantity::PassCount(1);
     }
     return std::min({
         ForTheTarget(*pass_time),
-        ShareOf(shared),
+        ShareOf(shared, *pass_time),
         InTime(shared, *pass_time),
     });
   }
@@ -216,17 +209,39 @@ class BatchSize {
     return base::quantity::PassesOf(film::kMostSamplesCounted);
   }
 
-  // The most passes a device takes of `shared`: one part in 2D of those
-  // left, rounded up, for D devices. No limit for a device alone, which no
-  // other device waits for. No limit either before any pass is at hand.
-  [[nodiscard]] static base::quantity::PassCount ShareOf(SharedPasses shared) {
+  // The most passes a device of `pass_time` takes of `shared`: its part of
+  // those left by its rate, rounded up, at least 1. Until every device that
+  // takes shows a time, one part in 2D instead, for D devices. No limit for
+  // a device alone, which no other device waits for. No limit either before
+  // any pass is at hand.
+  [[nodiscard]] static base::quantity::PassCount ShareOf(
+      const SharedPasses& shared, std::chrono::duration<double> pass_time) {
     if (shared.devices <= base::quantity::DeviceCount(1) ||
         shared.left == base::quantity::PassCount()) {
       return Most();
     }
+    if (shared.others.timed() + base::quantity::DeviceCount(1) ==
+        shared.devices) {
+      return ByRate(shared, pass_time);
+    }
     const std::uint64_t parts = std::uint64_t{2} * shared.devices.Value();
     return base::quantity::PassCount(
         static_cast<std::uint32_t>((shared.left.Value() + parts - 1) / parts));
+  }
+
+  // L·r/(r + R), rounded up, at least 1: the part of the L passes left at
+  // the device's rate r = 1/t, beside the others' summed rate R. With
+  // T = 1/R, that is L·T/(T + t). A part that ends just past a whole pass,
+  // by a thousandth of one, rounds down.
+  [[nodiscard]] static base::quantity::PassCount ByRate(
+      const SharedPasses& shared, std::chrono::duration<double> pass_time) {
+    const std::chrono::duration<double> together =
+        shared.others.PassTimeTogether();
+    const double part = static_cast<double>(shared.left.Value()) *
+                        (together / (together + pass_time));
+    constexpr double kRounding = 1e-3;
+    return base::quantity::PassCount(
+        std::max(static_cast<std::uint32_t>(std::ceil(part - kRounding)), 1U));
   }
 
   // The passes that last kBatchTarget at `pass_time`, at least 1.
@@ -242,27 +257,35 @@ class BatchSize {
   }
 
   // The most passes b of `shared` that a device of `pass_time` finishes
-  // before the others finish the rest: b ≤ L / (1 + t·R), which may be 0.
-  // With T = 1/R, the others' time for a pass together, that is
-  // b ≤ L·T / (T + t). No limit for the fastest device, nor before any pass
-  // is at hand.
+  // before the others finish the other L − b passes, which may be 0. No
+  // limit for the fastest device, nor before any pass is at hand.
+  //
+  // The others finish the rest later as b grows, and the device later
+  // still. So b passes are in time up to some b, and not past it. A
+  // bisection finds that b.
   [[nodiscard]] static base::quantity::PassCount InTime(
-      SharedPasses shared, std::chrono::duration<double> pass_time) {
+      const SharedPasses& shared, std::chrono::duration<double> pass_time) {
     const OtherDevices& others = shared.others;
     if (shared.left == base::quantity::PassCount() ||
-        others.fastest_pass_time <= std::chrono::duration<double>::zero() ||
-        pass_time <= others.fastest_pass_time) {
+        others.timed() == base::quantity::DeviceCount() ||
+        pass_time <= others.Fastest()) {
       return Most();
     }
-    // The passes the device finishes in time, as a real number. A batch
-    // that ends just as the others' passes do counts as in time. The
-    // rounding of the times is far below a thousandth of a pass.
-    const double passes =
-        static_cast<double>(shared.left.Value()) *
-        (others.pass_time_together / (others.pass_time_together + pass_time));
-    constexpr double kRounding = 1e-3;
-    return base::quantity::PassCount(
-        static_cast<std::uint32_t>(passes + kRounding));
+    const std::uint32_t left = shared.left.Value();
+    // No pass is always in time. The bisection keeps `in_time` in time, and
+    // `late` and every b above it late.
+    std::uint32_t in_time = 0;
+    std::uint32_t late = left + 1;
+    while (late - in_time > 1) {
+      const std::uint32_t passes = in_time + ((late - in_time) / 2);
+      if (others.CanFinishBefore(base::quantity::PassCount(left - passes),
+                                 pass_time * static_cast<double>(passes))) {
+        late = passes;
+      } else {
+        in_time = passes;
+      }
+    }
+    return base::quantity::PassCount(in_time);
   }
 
   // The size of every batch, when it is fixed.

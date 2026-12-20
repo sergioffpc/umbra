@@ -303,6 +303,7 @@ class PassCounter {
         return waiting.result();
       }
       const auto start = std::chrono::steady_clock::now();
+      taking.Renders(start, batch.size(), size.PassTime());
       if (auto rendered = render(batch); !rendered.has_value()) {
         return rendered;
       }
@@ -390,7 +391,7 @@ class PassCounter {
         const SharedPasses alone{
             .left = shared.left,
             .devices = base::quantity::DeviceCount(1),
-            .others = {},
+            .others = OtherDevices(),
         };
         return Next(size.Next(alone), idle);
       }

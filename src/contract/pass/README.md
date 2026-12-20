@@ -49,13 +49,19 @@ Public headers (`include/umbra/contract/pass/`):
   batch is the target over the device's time per pass: its time per
   sample, smoothed over its batches, times the product's pixels. A batch
   takes no more than the device's share of the passes left while other
-  devices take from them
+  devices take from them. The share follows the device's rate once every
+  device shows a time, and is one part in 2D before
   (`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`).
   Nor does it take more than the device finishes before the others finish
   the rest, which may be none
   (`docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md`).
+- `other_devices.h`: `OtherDevices`, what a device sees of the others'
+  times: their summed rate, the fastest, and the time they need for k
+  passes. That time counts whole passes, after the batches the others
+  render.
 - `takers.h`: `Takers`, the devices that take a product's passes now, and
-  the time per pass each shows the others, lock-free. A device the limit
+  the time per pass each shows the others, and when its batch ends,
+  lock-free. A device the limit
   gives no pass steps aside: it leaves a counter of its own, and waits on a
   feed (`PassFeed::AwaitChange`). The last device that takes never steps
   aside. A device that starts a product before every device the counter
