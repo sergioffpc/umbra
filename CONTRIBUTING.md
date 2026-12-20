@@ -721,6 +721,14 @@ enforce these rules.
     modules but `discovery`.
 
   An exception is a `NOLINT` with its reason.
+- `umbra-raw-arithmetic` fails on every raw arithmetic member or parameter
+  of a public header in `include/umbra/`, whatever its name. A raw
+  arithmetic type is a builtin number or a reference to one, character
+  types included; `bool` has its own rules. The rule exempts the bridges,
+  `base/quantity` and the encoders of the wire and of the files. Its other
+  exceptions are listed in `checks/queries/umbra-raw-arithmetic.query`,
+  each with its reason. A `NOLINT` does not suppress it: a new exception is
+  a new entry in that list, reviewed with its pull request.
 
 #### Shadowed names
 
@@ -914,10 +922,12 @@ it is different: `#pragma once` below.
 - Every `NOLINT` names the check and gives a reason, for example
   `// NOLINT(bugprone-narrowing-conversions): <reason>`. The clang-query
   rules are in `checks/queries/`: `umbra-bool-parameter`,
-  `umbra-bool-field`, `umbra-predicate-name`, and the unit rules,
-  `umbra-unit-*`. They honor `NOLINT(umbra-<rule>)` on the line, or
-  `NOLINTNEXTLINE(umbra-<rule>)` on the line above. They honor it only when
-  it carries a reason.
+  `umbra-bool-field`, `umbra-predicate-name`, the unit rules,
+  `umbra-unit-*`, and `umbra-raw-arithmetic`. They honor
+  `NOLINT(umbra-<rule>)` on the line, or `NOLINTNEXTLINE(umbra-<rule>)` on
+  the line above. They honor it only when it carries a reason.
+  `umbra-raw-arithmetic` honors none: its exceptions are listed in its
+  query file.
 - Comments and documents say what the code is ([Writing](#writing)).
   `checks/tense.py`, one of the shared validators, checks it. It fails on:
   - an issue number in a C++ or Python comment or docstring;

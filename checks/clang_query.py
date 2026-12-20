@@ -4,7 +4,7 @@
 
 Each rule file checks/queries/umbra-<rule>.query binds its matches to the
 rule's name, umbra-<rule>. A match in umbra's own code is an error, unless
-a NOLINT suppresses it:
+a NOLINT suppresses it (RAW_RULE takes none):
 
 - ``// NOLINT(umbra-<rule>): <reason>`` on the line;
 - ``// NOLINTNEXTLINE(umbra-<rule>): <reason>`` on the line before it.
@@ -27,6 +27,12 @@ rules for those declarations there. It says nothing in the other modules,
 where the general rules warn of the same names. The unit rules exempt the
 bridges of base/bridge/ and the encoders of the wire and of the files. A raw
 number is what those boundaries take.
+
+umbra-raw-arithmetic, RAW_RULE, fails on every raw arithmetic member or
+parameter of a public header, whatever its name. It exempts the bridges,
+base/quantity, which implements the typed numbers, and the encoders. Its
+other exceptions are the reviewed list of its query file, each with its
+reason. A NOLINT does not suppress it, so that list is the only one.
 
 Usage: python3 -m checks.clang_query [-p BUILD_DIR] TU...
 """
@@ -71,6 +77,9 @@ MESSAGES = {
     "umbra-unit-identity": "raw integer named for an identity, an index or a "
     "count of the run; use an Index or a Count of its tag, or an enum class "
     "identity",
+    "umbra-raw-arithmetic": "raw arithmetic member or parameter of a public "
+    "header; use a Quantity, an Index, a Count, a Fraction or an enum class, "
+    "or list it with its reason in checks/queries/umbra-raw-arithmetic.query",
 }
 # The rule of the angles and the lengths.
 GEOMETRY_RULE = "umbra-unit-geometry"
@@ -154,6 +163,11 @@ UNIT_EXEMPT = (
     "src/network/protocol/wire.h",
     "src/coordinator/checkpoint/checkpoint_file.cc",
 )
+# The rule of every raw arithmetic member and parameter of a public header.
+RAW_RULE = "umbra-raw-arithmetic"
+# What RAW_RULE exempts: what the unit rules exempt, and base/quantity, whose
+# Quantity, Count and Index hold the raw numbers that the rest types.
+RAW_EXEMPT = UNIT_EXEMPT + ("include/umbra/base/quantity/",)
 # Code that is not umbra's own: the build trees and the dependencies.
 FOREIGN_DIRS = ("build/", "third_party/")
 
@@ -211,7 +225,12 @@ def own_path(file: str) -> str | None:
 
 
 def is_suppressed(path: str, line: int, rule: str) -> bool:
-    """Returns whether a NOLINT with a reason suppresses a rule on a line."""
+    """Returns whether a NOLINT with a reason suppresses a rule on a line.
+
+    RAW_RULE takes no NOLINT: its exceptions are listed in its query file.
+    """
+    if rule == RAW_RULE:
+        return False
     lines = (git.REPO_ROOT / path).read_text(encoding="utf-8").splitlines()
     current = lines[line - 1] if line <= len(lines) else ""
     previous = lines[line - 2] if 2 <= line <= len(lines) + 1 else ""
@@ -220,6 +239,8 @@ def is_suppressed(path: str, line: int, rule: str) -> bool:
 
 def is_exempt(path: str, rule: str) -> bool:
     """Returns whether a rule leaves a file of umbra's out."""
+    if rule == RAW_RULE:
+        return path.startswith(RAW_EXEMPT)
     return rule in UNIT_RULES and path.startswith(UNIT_EXEMPT)
 
 
