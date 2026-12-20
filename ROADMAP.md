@@ -141,10 +141,13 @@ umbra shades light end to end on `cpu0`.
    stochastic presence decided in traversal ([#593](https://github.com/sergioffpc/umbra/issues/593), [ADR 0047](docs/adr/0047-opacity-is-decided-in-traversal-by-a-presence-program.md)), Ptex
    textures through a cache per CPU device ([#61](https://github.com/sergioffpc/umbra/issues/61)), and subsurface
    scattering through a random walk ([#580](https://github.com/sergioffpc/umbra/issues/580)).
+3. The shadow terminator of low-polygon meshes smoothed
+   ([#1114](https://github.com/sergioffpc/umbra/issues/1114)).
 
 ### [0.8.0: lights, geometry and volumes](https://github.com/sergioffpc/umbra/milestone/4)
 
-1. Lights: emissive meshes sampled as emitters ([#88](https://github.com/sergioffpc/umbra/issues/88)).
+1. Lights: emissive meshes sampled as emitters ([#88](https://github.com/sergioffpc/umbra/issues/88)), and many
+   emitters sampled through a hierarchy of them ([#1113](https://github.com/sergioffpc/umbra/issues/1113)).
 2. Geometry: displacement ([#96](https://github.com/sergioffpc/umbra/issues/96)), basis curves ([#91](https://github.com/sergioffpc/umbra/issues/91)) with a hair
    BSDF ([#594](https://github.com/sergioffpc/umbra/issues/594)), and points ([#92](https://github.com/sergioffpc/umbra/issues/92)).
 3. Volumes ([#93](https://github.com/sergioffpc/umbra/issues/93)).
@@ -222,7 +225,6 @@ given in place of RGB ([#614](https://github.com/sergioffpc/umbra/issues/614), [
 - A time limit of its own: the scheduler that runs umbra on a farm limits
   a run's time by SIGTERM, which suspends it
   ([ADR 0053](docs/adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md)).
-- Many-light sampling, for now ([#100](https://github.com/sergioffpc/umbra/issues/100)).
 - Light controls with no physical counterpart, such as light filters, a
   light's per-lobe weights or colored shadows
   ([ADR 0010](docs/adr/0010-lights-are-physical.md)), or per-object
