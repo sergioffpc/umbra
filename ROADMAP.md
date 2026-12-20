@@ -129,6 +129,10 @@ umbra shades light end to end on `cpu0`.
 
 ### [0.6.0: every device](https://github.com/sergioffpc/umbra/milestone/2)
 
+**Released on 2026-12-20.**
+
+umbra renders on every device of a machine at once: its CPUs and its GPUs.
+
 1. Run the path tracer on the GPU through OptiX ([#103](https://github.com/sergioffpc/umbra/issues/103)).
 2. Render on every device at once, the work split by each device's speed
    ([#104](https://github.com/sergioffpc/umbra/issues/104)).
