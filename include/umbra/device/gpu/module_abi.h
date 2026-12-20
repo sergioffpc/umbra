@@ -31,14 +31,17 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <span>
 #include <string_view>
+#include <utility>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
@@ -51,12 +54,37 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu {
 
-// The version of the ABI: the first 32 bits of a SHA-256 hash, which the
-// build computes. The hash covers the headers that define the ABI: this one
-// and those it includes. The version changes whenever one of them changes,
-// such as a type of the change set, of the frame parameters or of the
-// commit's figures. The loader and the module of one build share it.
-inline constexpr std::uint32_t kModuleAbiVersion = UMBRA_MODULE_ABI_VERSION;
+// A version of the ABI: the first 32 bits of a SHA-256 hash, which the build
+// computes. The hash covers the headers that define the ABI: this one and
+// those it includes. The version changes whenever one of them changes, such
+// as a type of the change set, of the frame parameters or of the commit's
+// figures. Two versions only compare. It is written as its number.
+enum class ModuleAbiVersion : std::uint32_t {};
+
+// The version of the ABI of this build. The loader and the module of one
+// build share it.
+inline constexpr ModuleAbiVersion kModuleAbiVersion{UMBRA_MODULE_ABI_VERSION};
+
+// A version of the CUDA driver's API, as cudaDriverGetVersion encodes it:
+// 1000 × major + 10 × minor, 13040 for CUDA 13.4. It is written "13.4".
+enum class CudaVersion : std::int32_t {};
+
+// A version of OptiX, as OPTIX_VERSION encodes it: 10000 × major + 100 ×
+// minor + micro, 90100 for OptiX 9.1.0. It is written "9.1.0".
+enum class OptixVersion : std::int32_t {};
+
+// A GPU's compute capability: the generation of its architecture and the
+// revision within it, 12 and 0 for sm_120. A later architecture orders after
+// an earlier one. It is written "sm_120".
+struct ComputeCapability {
+  // The generation.
+  std::int32_t major = 0;
+  // The revision within the generation.
+  std::int32_t minor = 0;
+
+  friend constexpr auto operator<=>(const ComputeCapability&,
+                                    const ComputeCapability&) = default;
+};
 
 // The name of the exported entry point, of type ModuleEntryPoint.
 inline constexpr const char* kModuleEntryPoint = "umbra_gpu_module";
@@ -121,9 +149,8 @@ struct GpuDescription {
   base::identity::CudaOrdinal ordinal{};
   // Whether the module can run on it, or why not.
   GpuUsability usability = GpuUsability::kUsable;
-  // Its compute capability, sm_<major><minor>.
-  std::int32_t sm_major = 0;
-  std::int32_t sm_minor = 0;
+  // Its compute capability.
+  ComputeCapability capability{};
   // Its total memory.
   base::quantity::Bytes memory_bytes{0};
   // The product name, NUL-terminated, truncated to fit.
@@ -137,16 +164,21 @@ struct GpuDescription {
 // A GPU past it is not described.
 inline constexpr std::size_t kMaxGpus = 64;
 
+// Is the tag of the GPUs an inventory describes, in CUDA order.
+struct DescribedGpu {
+  using Rep = std::uint32_t;
+};
+
 // Every GPU the CUDA runtime sees, in CUDA order, and what they run on.
 struct GpuInventory {
   // How many of `gpus` are described, from 0 to kMaxGpus.
-  std::int32_t count = 0;
+  base::quantity::Count<DescribedGpu> count;
   // The first `count` entries are the GPUs. DescribedGpus gives them.
   std::array<GpuDescription, kMaxGpus> gpus{};
-  // cudaDriverGetVersion: 13040 for CUDA 13.4.
-  std::int32_t cuda_driver_version = 0;
-  // OPTIX_VERSION of the module: 90100 for OptiX 9.1.0.
-  std::int32_t optix_version = 0;
+  // The version of the CUDA driver's API, or 0 when the driver does not say.
+  CudaVersion cuda_driver_version{};
+  // The OptiX version the module is built against.
+  OptixVersion optix_version{};
   // Why OptiX cannot be used, for the GPUs that are kNoOptix.
   // NUL-terminated.
   std::array<char, 256> optix_error{};
@@ -159,13 +191,13 @@ constexpr std::string_view TextOf(const std::array<char, N>& text) {
   return {text.begin(), std::ranges::find(text, '\0')};
 }
 
-// The GPUs that `inventory` describes: its first `count`. A count below 0
-// reads as 0, and one above kMaxGpus as kMaxGpus. A bad module thus cannot
-// make the loader read past the array.
+// The GPUs that `inventory` describes: its first `count`. A count above
+// kMaxGpus reads as kMaxGpus. A bad module thus cannot make the loader read
+// past the array.
 inline std::span<const GpuDescription> DescribedGpus(
     const GpuInventory& inventory) {
   return std::span(inventory.gpus)
-      .first(std::min(static_cast<std::size_t>(std::max(inventory.count, 0)),
+      .first(std::min(static_cast<std::size_t>(inventory.count.Value()),
                       kMaxGpus));
 }
 
@@ -212,7 +244,7 @@ using CreateDeviceFunction = ModuleDevice* UMBRA_NULLABLE (*)(
 struct ModuleApi {
   // kModuleAbiVersion of the build that produced the module. The loader
   // checks it before it calls anything else.
-  std::uint32_t abi_version;
+  ModuleAbiVersion abi_version;
 
   // Hands the module umbra's log function and the gpu component's threshold.
   // With the threshold, the module formats only the messages that are shown.
@@ -292,5 +324,63 @@ using ModuleEntryPoint = const ModuleApi* UMBRA_NULLABLE (*)();
 // this declaration.
 extern "C" const umbra::device::gpu::ModuleApi*
 umbra_gpu_module();  // NOLINT(readability-identifier-naming): C symbol.
+
+// Writes a CUDA version major.minor: "13.4" for 13040.
+template <>
+struct std::formatter<umbra::device::gpu::CudaVersion, char>
+    : std::formatter<std::string_view, char> {
+  // Writes `version` into the context's output.
+  template <typename Context>
+  Context::iterator format(umbra::device::gpu::CudaVersion version,
+                           Context& context) const {
+    constexpr std::int32_t kMajor = 1000;
+    constexpr std::int32_t kMinor = 10;
+    const std::int32_t number = std::to_underlying(version);
+    return std::format_to(context.out(), "{}.{}", number / kMajor,
+                          number % kMajor / kMinor);
+  }
+};
+
+// Writes an OptiX version major.minor.micro: "9.1.0" for 90100.
+template <>
+struct std::formatter<umbra::device::gpu::OptixVersion, char>
+    : std::formatter<std::string_view, char> {
+  // Writes `version` into the context's output.
+  template <typename Context>
+  Context::iterator format(umbra::device::gpu::OptixVersion version,
+                           Context& context) const {
+    constexpr std::int32_t kMajor = 10000;
+    constexpr std::int32_t kMinor = 100;
+    const std::int32_t number = std::to_underlying(version);
+    return std::format_to(context.out(), "{}.{}.{}", number / kMajor,
+                          number / kMinor % kMinor, number % kMinor);
+  }
+};
+
+// Writes a compute capability as its architecture: "sm_120".
+template <>
+struct std::formatter<umbra::device::gpu::ComputeCapability, char>
+    : std::formatter<std::string_view, char> {
+  // Writes `capability` into the context's output.
+  template <typename Context>
+  Context::iterator format(umbra::device::gpu::ComputeCapability capability,
+                           Context& context) const {
+    return std::format_to(context.out(), "sm_{}{}", capability.major,
+                          capability.minor);
+  }
+};
+
+// Writes an ABI version as its number.
+template <>
+struct std::formatter<umbra::device::gpu::ModuleAbiVersion, char>
+    : std::formatter<std::uint32_t, char> {
+  // Writes `version` into the context's output.
+  template <typename Context>
+  Context::iterator format(umbra::device::gpu::ModuleAbiVersion version,
+                           Context& context) const {
+    return std::formatter<std::uint32_t, char>::format(
+        std::to_underlying(version), context);
+  }
+};
 
 UMBRA_ASSUME_NONNULL_END

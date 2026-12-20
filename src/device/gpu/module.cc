@@ -162,8 +162,7 @@ GpuDevice DeviceOf(const GpuDescription& gpu) {
       .ordinal = gpu.ordinal,
       .usability = gpu.usability,
       .name = std::string(TextOf(gpu.name)),
-      .sm_major = gpu.sm_major,
-      .sm_minor = gpu.sm_minor,
+      .capability = gpu.capability,
       .memory_bytes = gpu.memory_bytes,
       .numa_node = NumaNodeOf(std::string(TextOf(gpu.pci_bus_id))),
   };
@@ -342,7 +341,8 @@ std::expected<Module, Error> Module::Load(const std::filesystem::path& path) {
   const auto entry_point = reinterpret_cast<ModuleEntryPoint>(symbol);
   const ModuleApi* const api = entry_point();
   // Read before dlclose, which unmaps the table.
-  const std::uint32_t abi_version = api == nullptr ? 0 : api->abi_version;
+  const ModuleAbiVersion abi_version =
+      api == nullptr ? ModuleAbiVersion{} : api->abi_version;
   if (abi_version != kModuleAbiVersion) {
     dlclose(handle);
     return std::unexpected(

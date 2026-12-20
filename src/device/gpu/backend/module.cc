@@ -45,6 +45,7 @@
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
@@ -76,13 +77,13 @@ void LogDevice(const GpuDescription& gpu) {
   const std::string_view name = TextOf(gpu.name);
   switch (gpu.usability) {
     case GpuUsability::kUsable:
-      Log(base::diagnostic::LogLevel::kDebug, "device {}: {} (sm_{}{})",
-          gpu.ordinal, name, gpu.sm_major, gpu.sm_minor);
+      Log(base::diagnostic::LogLevel::kDebug, "device {}: {} ({})", gpu.ordinal,
+          name, gpu.capability);
       return;
     case GpuUsability::kTooOld:
       Log(base::diagnostic::LogLevel::kDebug,
-          "device {}: {} (sm_{}{}), skipped: older than sm_{}0", gpu.ordinal,
-          name, gpu.sm_major, gpu.sm_minor, kMinComputeCapabilityMajor);
+          "device {}: {} ({}), skipped: older than sm_{}0", gpu.ordinal, name,
+          gpu.capability, kMinComputeCapabilityMajor);
       return;
     case GpuUsability::kNoOptix:
       Log(base::diagnostic::LogLevel::kDebug,
@@ -110,8 +111,7 @@ GpuDescription Describe(base::identity::CudaOrdinal ordinal) {
       .usability = properties.major < kMinComputeCapabilityMajor
                        ? GpuUsability::kTooOld
                        : GpuUsability::kUsable,
-      .sm_major = properties.major,
-      .sm_minor = properties.minor,
+      .capability = {.major = properties.major, .minor = properties.minor},
       .memory_bytes = base::quantity::Bytes(properties.totalGlobalMem),
       .name = {},
       .pci_bus_id = {},
@@ -127,22 +127,24 @@ GpuDescription Describe(base::identity::CudaOrdinal ordinal) {
   return gpu;
 }
 
-// Logs the versions of the driver and of OptiX that the module runs on. The
-// driver gives 1000 × major + 10 × minor. OPTIX_VERSION is
-// 10000 × major + 100 × minor + micro.
-void LogVersions() {
-  const int driver =
+// The version of the driver's CUDA API, or 0 when the driver does not say.
+CudaVersion DriverVersion() {
+  const int version =
       base::bridge::cuda::DriverVersion("cannot read the driver's version")
           .value_or(0);
-  Log(base::diagnostic::LogLevel::kDebug, "CUDA driver {}.{}, OptiX {}.{}.{}",
-      driver / 1000, driver % 1000 / 10, OPTIX_VERSION / 10000,
-      OPTIX_VERSION / 100 % 100, OPTIX_VERSION % 100);
+  return CudaVersion{version};
+}
+
+// Logs the versions of the driver and of OptiX that the module runs on.
+void LogVersions() {
+  Log(base::diagnostic::LogLevel::kDebug, "CUDA driver {}, OptiX {}",
+      DriverVersion(), OptixVersion{OPTIX_VERSION});
 }
 
 // The described GPUs of `inventory`, to change.
 std::span<GpuDescription> GpusOf(GpuInventory& inventory) {
   return std::span(inventory.gpus)
-      .first(static_cast<std::size_t>(inventory.count));
+      .first(static_cast<std::size_t>(inventory.count.Value()));
 }
 
 // Marks the usable GPUs kNoOptix when the driver's OptiX cannot be used,
@@ -189,15 +191,14 @@ ModuleStatus DescribeDevices(GpuInventory* const inventory) {
     inventory->gpus.at(static_cast<std::size_t>(number)) =
         Describe(base::identity::CudaOrdinal{number});
   }
-  inventory->count = count;
+  inventory->count =
+      base::quantity::Count<DescribedGpu>(static_cast<std::uint32_t>(count));
   CheckOptix(*inventory);
   for (const GpuDescription& gpu : DescribedGpus(*inventory)) {
     LogDevice(gpu);
   }
-  inventory->cuda_driver_version =
-      base::bridge::cuda::DriverVersion("cannot read the driver's version")
-          .value_or(0);
-  inventory->optix_version = OPTIX_VERSION;
+  inventory->cuda_driver_version = DriverVersion();
+  inventory->optix_version = OptixVersion{OPTIX_VERSION};
   return {};
 }
 
