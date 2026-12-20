@@ -60,7 +60,7 @@ TEST(CountMotionSamplesTest, KeepsTheTimeWithinTheShutterBetweenItsEnds) {
   const MotionSampleCount count =
       CountMotionSamples(OffsetsOf(kTimes), kCentered);
 
-  EXPECT_EQ(count.count, 3U);
+  EXPECT_EQ(count.count, MotionSamples(3));
   EXPECT_EQ(count.outcome, MotionOutcome::kSampled);
 }
 
@@ -70,7 +70,8 @@ TEST(CountMotionSamplesTest, GivesTheShuttersEndsWithNoTimeWithinIt) {
   // Hydra gives the shutter's ends as sample times for some values.
   constexpr std::array<float, 2> kTimes{-0.25F, 0.25F};
 
-  EXPECT_EQ(CountMotionSamples(OffsetsOf(kTimes), kCentered).count, 2U);
+  EXPECT_EQ(CountMotionSamples(OffsetsOf(kTimes), kCentered).count,
+            MotionSamples(2));
 }
 
 // A shutter of one instant has no motion blur, so a value gets 1 sample.
@@ -78,13 +79,15 @@ TEST(CountMotionSamplesTest, GivesTheShuttersEndsWithNoTimeWithinIt) {
 TEST(CountMotionSamplesTest, GivesOneWithoutMotionBlur) {
   constexpr std::array<float, 3> kTimes{-1.0F, 0.0F, 1.0F};
 
-  EXPECT_EQ(CountMotionSamples(OffsetsOf(kTimes), scene::Shutter{}).count, 1U);
+  EXPECT_EQ(CountMotionSamples(OffsetsOf(kTimes), scene::Shutter{}).count,
+            MotionSamples(1));
 }
 
 // Times over the shutter [0, 1]: `within` times equally spaced strictly
 // inside it, bracketed by 0 and 1.
-std::array<FrameOffset, kMaxMotionSamples + 1> TimesWithin(std::size_t within) {
-  std::array<float, kMaxMotionSamples + 1> times{};
+std::array<FrameOffset, kMaxMotionSamples.Value() + 1> TimesWithin(
+    std::size_t within) {
+  std::array<float, kMaxMotionSamples.Value() + 1> times{};
   for (std::size_t index = 0; index < within + 2; ++index) {
     times.at(index) =
         static_cast<float>(index) / static_cast<float>(within + 1);
@@ -95,7 +98,7 @@ std::array<FrameOffset, kMaxMotionSamples + 1> TimesWithin(std::size_t within) {
 // The cap is inclusive. Exactly kMaxMotionSamples − 2 inner times reach the
 // cap without resampling down.
 TEST(CountMotionSamplesTest, KeepsTheMostTimesWithinTheShutterThatFit) {
-  constexpr std::size_t kWithin = kMaxMotionSamples - 2;
+  constexpr std::size_t kWithin = kMaxMotionSamples.Value() - 2;
   const auto times = TimesWithin(kWithin);
 
   const MotionSampleCount count =
@@ -109,7 +112,7 @@ TEST(CountMotionSamplesTest, KeepsTheMostTimesWithinTheShutterThatFit) {
 // the warning. Here one inner time too many keeps the count at
 // kMaxMotionSamples.
 TEST(CountMotionSamplesTest, ResamplesDownMoreTimesWithinTheShutter) {
-  constexpr std::size_t kWithin = kMaxMotionSamples - 1;
+  constexpr std::size_t kWithin = kMaxMotionSamples.Value() - 1;
   const auto times = TimesWithin(kWithin);
 
   const MotionSampleCount count = CountMotionSamples(times, kUnit);

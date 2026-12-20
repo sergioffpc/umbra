@@ -58,6 +58,7 @@
 #include "umbra/render/frontend/delegate/gf.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
 #include "umbra/render/frontend/delegate/sync_counter.h"
+#include "umbra/render/frontend/subdivision/dicing.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
@@ -147,11 +148,11 @@ DicingRate ReadDicingRate(const pxr::HdContainerDataSourceHandle& prim) {
   // negated comparison also rejects NaN.
   if (!(pixels > 0.0) || !std::isfinite(pixels)) {
     return {
-        .pixels = 1.0,
+        .rate = subdivision::Pixels<double>(1.0),
         .invalid = "umbra:dicingRate must be a float above 0",
     };
   }
-  return {.pixels = pixels, .invalid = {}};
+  return {.rate = subdivision::Pixels<double>(pixels), .invalid = {}};
 }
 
 // A data window, in NDC, as xmin, ymin, xmax, ymax.

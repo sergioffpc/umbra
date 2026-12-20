@@ -194,7 +194,7 @@ class Refiner {
  private:
   // The pixels a segment along an edge of `surface`'s face may span. The
   // triangles' edges then stay within the dicing rate.
-  [[nodiscard]] double Target(const FaceSurface& surface) const;
+  [[nodiscard]] Pixels<double> Target(const FaceSurface& surface) const;
   // Writes into `rates` the rates the edges of `face` need for their lengths
   // on screen, one per edge in the face's order. Writes nothing when the
   // face has no vertex surface.
@@ -205,7 +205,8 @@ class Refiner {
   // The closest viewpoint's transform carries them to world space, and
   // PixelLength measures each. `edge` is the edge's index within the face,
   // from 0.
-  [[nodiscard]] double EdgePixels(FaceWorkspace& workspace, int edge) const;
+  [[nodiscard]] Pixels<double> EdgePixels(FaceWorkspace& workspace,
+                                          int edge) const;
   // The pattern Bfr tessellates `face` with at its edges' rates, over its
   // vertex surface `surface`. Invalid when Bfr cannot build it.
   [[nodiscard]] bfr::Tessellation Pattern(Index face,
@@ -270,7 +271,8 @@ class Refiner {
   // The longest edge in pixels of the triangles of `tessellation`. It is
   // measured on the evaluated points as the dicing rate is: from the
   // closest viewpoint, at the frame.
-  [[nodiscard]] double LongestEdge(const FaceTessellation& tessellation) const;
+  [[nodiscard]] Pixels<double> LongestEdge(
+      const FaceTessellation& tessellation) const;
   // The points at the frame, in object space. These are frame_, or the
   // Refinement's own when the points do not move.
   [[nodiscard]] std::span<const contract::prim::Float3> FramePoints() const {
@@ -302,8 +304,8 @@ class Refiner {
   // when the points do not move, since the Refinement's own points are then
   // the frame's.
   std::vector<contract::prim::Float3> frame_;
-  // The longest triangle edge of each face, in pixels.
-  std::vector<double> face_longest_;
+  // The longest triangle edge of each face.
+  std::vector<Pixels<double>> face_longest_;
   // What the last Tessellate made.
   Refinement out_;
 };

@@ -61,10 +61,10 @@ Checked CheckParameter(const contract::prim::Parameter& parameter,
 Checked CheckNode(const contract::prim::MaterialNode& node, std::size_t nodes,
                   const Textures& textures, std::string_view name) {
   for (const contract::prim::Connection& connection : node.connections) {
-    if (connection.node >= nodes) {
+    if (connection.node.Position() >= nodes) {
       return Inconsistent(std::format("{}: input {} comes from node {}, of {}",
-                                      name, connection.input, connection.node,
-                                      nodes));
+                                      name, connection.input,
+                                      connection.node.Position(), nodes));
     }
   }
   for (const contract::prim::Parameter& parameter : node.parameters) {
@@ -123,9 +123,9 @@ Checked CheckMaterial(const contract::prim::MaterialNetwork& material,
   const std::string owner = std::format(
       "material {} ({})", std::to_underlying(material.id), material.path);
   const std::size_t nodes = material.nodes.size();
-  if (material.surface.node >= nodes) {
+  if (material.surface.node.Position() >= nodes) {
     return Inconsistent(std::format("{}: its surface is node {}, of {}", owner,
-                                    material.surface.node, nodes));
+                                    material.surface.node.Position(), nodes));
   }
   for (const contract::prim::MaterialNode& node : material.nodes) {
     if (auto checked = CheckNode(node, nodes, textures,

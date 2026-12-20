@@ -47,13 +47,6 @@
 namespace umbra::render::frontend::commit {
 namespace {
 
-// Converts `index`, an index into an array of a host copy, into an index of
-// a view. The GPU module takes such an index as 32 bits. No network has 2³²
-// nodes.
-std::uint32_t IndexOf(std::size_t index) {
-  return static_cast<std::uint32_t>(index);
-}
-
 // The view of the IES profile `profile`, if any. Its TILT data stays on the
 // host. The commit has already turned that data into each instance's tilt
 // factor (include/umbra/render/frontend/ies/ies_tilt.h).
@@ -234,7 +227,7 @@ contract::prim::MaterialNode ChangeSetBuilder::NodeOf(
   for (const scene::Connection& connection : node.connections) {
     connections.push_back({
         .input = connection.input,
-        .node = IndexOf(connection.node),
+        .node = connection.node,
         .output = connection.output,
     });
   }
@@ -260,7 +253,7 @@ contract::prim::MaterialNetwork ChangeSetBuilder::MaterialOf(
       .nodes = Keep(std::move(nodes)),
       .surface =
           {
-              .node = IndexOf(network.surface.node),
+              .node = network.surface.node,
               .name = network.surface.name,
           },
   };

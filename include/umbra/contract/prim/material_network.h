@@ -18,6 +18,7 @@
 
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/contract/prim/prim_id.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -50,12 +51,21 @@ struct Parameter {
   return std::tie(name, value);
 }
 
+// Is the tag of a material network's nodes, in the order of
+// MaterialNetwork::nodes.
+struct Node {
+  using Rep = std::uint32_t;
+};
+
+// A node's position in MaterialNetwork::nodes.
+using NodeIndex = base::quantity::Index<Node>;
+
 // An input of a node connected to the output of another node.
 struct Connection {
   // The input it feeds.
   std::string_view input;
-  // The node it comes from: an index into MaterialNetwork::nodes.
-  std::uint32_t node = 0;
+  // The node it comes from.
+  NodeIndex node;
   // The output of that node ("out", "rgb").
   std::string_view output;
 };
@@ -99,8 +109,8 @@ struct MaterialNode {
 
 // The output of a node.
 struct NodeOutput {
-  // An index into MaterialNetwork::nodes.
-  std::uint32_t node = 0;
+  // The node whose output it is.
+  NodeIndex node;
   // Its name ("out", "surface").
   std::string_view name;
 };

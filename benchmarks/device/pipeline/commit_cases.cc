@@ -60,7 +60,9 @@ constexpr float kStride = 0.01F;
 // change set is valid while the scene lives.
 contract::prim::ChangeSet WithoutLight(const fixtures::Scene& scene) {
   contract::prim::ChangeSet changes;
-  changes.ids = {.prototypes = 1, .cameras = 1};
+  changes.ids.prototypes =
+      contract::prim::IdCount<contract::prim::PrototypeId>(1);
+  changes.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
   changes.prototypes.added = scene.changes().prototypes.added;
   changes.cameras.added = scene.changes().cameras.added;
   return changes;
@@ -129,7 +131,9 @@ class ManyPrototypes {
       added.id = contract::prim::PrototypeId{index};
       added.path = paths_.back();
     }
-    changes_.ids = {.prototypes = count, .cameras = 1};
+    changes_.ids.prototypes =
+        contract::prim::IdCount<contract::prim::PrototypeId>(count);
+    changes_.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
     changes_.prototypes.added = prototypes_;
     changes_.cameras.added = scene.changes().cameras.added;
   }

@@ -65,7 +65,9 @@ class LeaningTriangle {
     prototypes_.front().face_vertex_counts = face_vertex_counts_;
     prototypes_.front().sidedness = contract::prim::Sidedness::kDoubleSided;
     prototypes_.front().instances = instances_;
-    changes_.ids = {.prototypes = 1, .cameras = 1};
+    changes_.ids.prototypes =
+        contract::prim::IdCount<contract::prim::PrototypeId>(1);
+    changes_.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
     changes_.prototypes.added = prototypes_;
     changes_.cameras.added = cameras_;
   }

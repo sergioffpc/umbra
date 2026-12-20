@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 
 #include "umbra/base/quantity/shutter_time.h"
@@ -39,13 +40,16 @@ MotionSampleCount CountMotionSamples(
       }));
   // The count is the shutter's two ends plus the times between them.
   const std::size_t count = within + 2;
-  if (count > kMaxMotionSamples) {
+  if (count > kMaxMotionSamples.Value()) {
     return {
         .count = kMaxMotionSamples,
         .outcome = MotionOutcome::kResampledDown,
     };
   }
-  return {.count = count, .outcome = MotionOutcome::kSampled};
+  return {
+      .count = MotionSamples(static_cast<std::uint32_t>(count)),
+      .outcome = MotionOutcome::kSampled,
+  };
 }
 
 MotionSampleCount Merge(const MotionSampleCount& lhs,
@@ -57,12 +61,13 @@ MotionSampleCount Merge(const MotionSampleCount& lhs,
 }
 
 base::quantity::FrameOffset UniformTime(const scene::Shutter& shutter,
-                                        std::size_t index, std::size_t count) {
-  if (count < 2) {
+                                        MotionSampleIndex index,
+                                        MotionSamples count) {
+  if (count < MotionSamples(2)) {
     return {};
   }
-  const double fraction =
-      static_cast<double>(index) / static_cast<double>(count - 1);
+  const double fraction = static_cast<double>(index.Value()) /
+                          static_cast<double>(count.Value() - 1);
   return shutter.open + ((shutter.close - shutter.open) * fraction);
 }
 

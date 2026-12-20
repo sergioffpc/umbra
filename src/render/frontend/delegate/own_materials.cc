@@ -23,6 +23,8 @@
 #include "color_space.h"
 #include "scene_index.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/contract/prim/material_network.h"
+#include "umbra/contract/prim/primvar.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 
 namespace umbra::render::frontend::delegate {
@@ -55,11 +57,12 @@ scene::MaterialNetwork FallbackMaterial() {
       .value = scene::Color{.rgb = {kGray, kGray, kGray}},
   });
   scene::MaterialNode surface = MaterialXNode("surface", "ND_surface");
-  surface.connections.push_back({.input = "bsdf", .node = 0, .output = "out"});
+  surface.connections.push_back(
+      {.input = "bsdf", .node = contract::prim::NodeIndex(0), .output = "out"});
   return {
       .path = std::string(kFallbackMaterial),
       .nodes = {std::move(bsdf), std::move(surface)},
-      .surface = {.node = 1, .name = "out"},
+      .surface = {.node = contract::prim::NodeIndex(1), .name = "out"},
   };
 }
 
@@ -75,15 +78,19 @@ scene::MaterialNetwork DisplayColorMaterial() {
   // The reader gives a vector3, which MaterialX does not connect to a color.
   scene::MaterialNode color =
       MaterialXNode("color", "ND_convert_vector3_color3");
-  color.connections.push_back({.input = "in", .node = 0, .output = "out"});
+  color.connections.push_back(
+      {.input = "in", .node = contract::prim::NodeIndex(0), .output = "out"});
   scene::MaterialNode surface =
       MaterialXNode("surface", "ND_UsdPreviewSurface_surfaceshader");
-  surface.connections.push_back(
-      {.input = "diffuseColor", .node = 1, .output = "out"});
+  surface.connections.push_back({
+      .input = "diffuseColor",
+      .node = contract::prim::NodeIndex(1),
+      .output = "out",
+  });
   return {
       .path = std::string(kDisplayColorMaterial),
       .nodes = {std::move(reader), std::move(color), std::move(surface)},
-      .surface = {.node = 2, .name = "out"},
+      .surface = {.node = contract::prim::NodeIndex(2), .name = "out"},
   };
 }
 
@@ -93,7 +100,8 @@ void ConvertDisplayColor(pxr::HdSceneDelegate& delegate,
   // Only a float displayColor of three components is a color to convert.
   const auto display =
       std::ranges::find_if(primvars, [](const scene::Primvar& primvar) {
-        return primvar.name == kDisplayColor && primvar.components == 3 &&
+        return primvar.name == kDisplayColor &&
+               primvar.components == contract::prim::ComponentCount(3) &&
                std::holds_alternative<std::vector<float>>(primvar.values);
       });
   if (display == primvars.end()) {

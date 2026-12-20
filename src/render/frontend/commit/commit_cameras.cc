@@ -41,7 +41,7 @@ using ::umbra::base::core::ErrorCode;
 // device's fixed array is at least as long as the most samples the render
 // delegate resamples a prim to.
 static_assert(backend::camera::kMaxCameraSamples >=
-              delegate::kMaxMotionSamples);
+              delegate::kMaxMotionSamples.Value());
 
 std::expected<contract::prim::CameraId, Error> Cameras::Index(
     const pxr::SdfPath& path, std::string_view owner) {

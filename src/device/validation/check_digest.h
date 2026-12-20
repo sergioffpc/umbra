@@ -28,6 +28,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/wrapping.h"
 #include "umbra/contract/prim/members.h"
@@ -116,7 +117,7 @@ struct Digested {
 // Digests a value of the change set, member by member through the member
 // lists of its structs. Each member is hashed by its type alone:
 //
-// - a number, a quantity or an enum, as its bytes;
+// - a number, a quantity, a count, an index or an enum, as its bytes;
 // - an id, as its place among the ids met;
 // - a string, an array, an optional or a variant, with its count, presence
 //   or index first;
@@ -141,6 +142,18 @@ class Digester {
   template <base::quantity::Unit U, typename Rep>
   void Hash(base::quantity::Quantity<U, Rep> quantity) {
     Hash(quantity.Value());
+  }
+
+  // A count, as its number. Its tag is fixed by its member.
+  template <base::quantity::Numbered Tag>
+  void Hash(base::quantity::Count<Tag> count) {
+    Hash(count.Value());
+  }
+
+  // An index, as its number. Its tag is fixed by its member.
+  template <base::quantity::Numbered Tag>
+  void Hash(base::quantity::Index<Tag> index) {
+    Hash(index.Value());
   }
 
   // An id, as its place among the ids met. The digester keeps the id.

@@ -63,6 +63,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/frontend/delegate/camera_prim.h"
 #include "umbra/render/frontend/delegate/instancer.h"
@@ -195,7 +196,7 @@ subdivision::DicingView RenderDelegate::DicingOf(
     return {};
   }
   const RenderSettingsPrim& prim = *found->second;
-  const double rate = prim.dicing_rate().pixels;
+  const subdivision::Pixels<double> rate = prim.dicing_rate().rate;
   const auto camera = prims_.cameras.find(prim.CameraPath());
   if (camera == prims_.cameras.end()) {
     return {.scale = {}, .eyes = {}, .rate = rate};
@@ -500,11 +501,11 @@ void RenderDelegate::FreeHostCopies() {
 }
 
 void RenderDelegate::CommitResources(pxr::HdChangeTracker* /*tracker*/) {
-  if (commits_ == 0) {
+  if (commits_ == base::quantity::Count<ResourceCommit>()) {
     CountNotSynced();
   }
   committed_ = committer_(prims_);
-  ++commits_;
+  commits_ += base::quantity::Count<ResourceCommit>(1);
 }
 
 }  // namespace umbra::render::frontend::delegate

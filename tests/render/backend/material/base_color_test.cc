@@ -36,7 +36,7 @@ contract::prim::MaterialNetwork NetworkOf(
       .id = {},
       .path = "/Looks/Test",
       .nodes = nodes,
-      .surface = {.node = surface, .name = "out"},
+      .surface = {.node = contract::prim::NodeIndex(surface), .name = "out"},
   };
 }
 
@@ -116,7 +116,9 @@ TEST(BaseColorTest, FollowsASurfaceToItsBsdf) {
           .value = base::colorimetry::Color{.rgb = {0.2F, 0.4F, 0.6F}}},
   };
   const std::array connections = {
-      contract::prim::Connection{.input = "bsdf", .node = 0, .output = "out"},
+      contract::prim::Connection{.input = "bsdf",
+                                 .node = contract::prim::NodeIndex(0),
+                                 .output = "out"},
   };
   const std::array nodes = {
       NodeOf("ND_oren_nayar_diffuse_bsdf", parameters),
@@ -131,8 +133,9 @@ TEST(BaseColorTest, IsGrayWhenTheColorIsConnected) {
   // The network has the shape of the displayColor material: a primvar reader
   // feeds the diffuse color.
   const std::array connections = {
-      contract::prim::Connection{
-          .input = "diffuseColor", .node = 0, .output = "out"},
+      contract::prim::Connection{.input = "diffuseColor",
+                                 .node = contract::prim::NodeIndex(0),
+                                 .output = "out"},
   };
   const std::array nodes = {
       NodeOf("ND_UsdPrimvarReader_vector3"),
@@ -145,7 +148,9 @@ TEST(BaseColorTest, IsGrayWhenTheColorIsConnected) {
 // The case is an image that feeds a standard surface's base.
 TEST(BaseColorTest, IsGrayWhenTheWeightIsConnected) {
   const std::array connections = {
-      contract::prim::Connection{.input = "base", .node = 0, .output = "out"},
+      contract::prim::Connection{.input = "base",
+                                 .node = contract::prim::NodeIndex(0),
+                                 .output = "out"},
   };
   const std::array nodes = {
       NodeOf("ND_image_float"),

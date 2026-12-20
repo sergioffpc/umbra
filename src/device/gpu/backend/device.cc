@@ -132,7 +132,7 @@ std::vector<base::colorimetry::Color> LightColorsOf(
     const memory::IdTable<backend::GpuLight, contract::prim::LightId>& lights,
     const contract::prim::IdCounts& ids) {
   return memory::ValuesById(
-      lights, ids.lights, base::colorimetry::Color(),
+      lights, ids.lights.Value(), base::colorimetry::Color(),
       [](const backend::GpuLight& held) { return held.color; });
 }
 
@@ -143,7 +143,7 @@ std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
         prototypes,
     const contract::prim::IdCounts& ids) {
   return memory::ValuesById(
-      prototypes, ids.prototypes, backend::PrototypeMaterials(),
+      prototypes, ids.prototypes.Value(), backend::PrototypeMaterials(),
       [](const backend::GpuPrototype& held) {
         return backend::PrototypeMaterials{
             .materials = held.materials.address(),
@@ -165,7 +165,8 @@ std::vector<base::colorimetry::Color> BaseColorsOf(
         materials,
     const contract::prim::IdCounts& ids) {
   return memory::ValuesById(
-      materials, ids.materials, render::backend::material::kFallbackColor,
+      materials, ids.materials.Value(),
+      render::backend::material::kFallbackColor,
       [](const base::colorimetry::Color& color) { return color; });
 }
 
@@ -479,7 +480,8 @@ Result<void> ModuleDevice::UploadAndBuild(
             return built;
           })
           .and_then([&] { return UploadEmitters(); })
-          .and_then([&] { return UploadLightShapes(changes.ids.lights); })
+          .and_then(
+              [&] { return UploadLightShapes(changes.ids.lights.Value()); })
           .and_then([&] { return UploadTables(changes.ids); });
   // The wait stays outside the chain, which an error ends. A queued copy
   // reads its host memory only when the stream reaches it
@@ -510,22 +512,23 @@ Result<void> ModuleDevice::ApplyPrims(
         return Result<base::colorimetry::Color>(
             render::backend::material::BaseColorOf(material));
       };
-  return ApplyPrototypes(changes.prototypes, changes.ids.prototypes)
+  return ApplyPrototypes(changes.prototypes, changes.ids.prototypes.Value())
       .and_then([&] {
-        return ApplyWhole(changes.lights, changes.ids.lights, lights_,
+        return ApplyWhole(changes.lights, changes.ids.lights.Value(), lights_,
                           PrimKind::kLight, upload_light);
       })
       .and_then([&] {
-        return ApplyWhole(changes.cameras, changes.ids.cameras, cameras_,
-                          PrimKind::kCamera, upload_camera);
+        return ApplyWhole(changes.cameras, changes.ids.cameras.Value(),
+                          cameras_, PrimKind::kCamera, upload_camera);
       })
       .and_then([&] {
-        return ApplyWhole(changes.materials, changes.ids.materials, materials_,
-                          PrimKind::kMaterial, resolve_material);
+        return ApplyWhole(changes.materials, changes.ids.materials.Value(),
+                          materials_, PrimKind::kMaterial, resolve_material);
       })
       .and_then([&] {
-        return memory::ApplyKindIds(changes.textures, changes.ids.textures,
-                                    textures_, PrimKind::kTexture);
+        return memory::ApplyKindIds(changes.textures,
+                                    changes.ids.textures.Value(), textures_,
+                                    PrimKind::kTexture);
       });
 }
 
@@ -556,12 +559,13 @@ Result<void> ModuleDevice::UploadTables(const contract::prim::IdCounts& ids) {
       PrototypeMaterialsOf(prototypes_, ids);
   const std::vector<base::math::Boxf<base::math::Object>> boxes =
       memory::ValuesById(
-          prototypes_, ids.prototypes, base::math::Boxf<base::math::Object>(),
+          prototypes_, ids.prototypes.Value(),
+          base::math::Boxf<base::math::Object>(),
           [](const backend::GpuPrototype& held) { return held.bounds; });
   const std::vector<base::colorimetry::Color> base_colors =
       BaseColorsOf(materials_, ids);
-  prototype_count_ = ids.prototypes;
-  base_color_count_ = ids.materials;
+  prototype_count_ = ids.prototypes.Value();
+  base_color_count_ = ids.materials.Value();
   return base::bridge::cuda::Replace(
              light_colors_,
              std::span<const base::colorimetry::Color>(light_colors),

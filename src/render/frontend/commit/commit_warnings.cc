@@ -197,15 +197,15 @@ void Warnings::Warn(std::string message) {
 }
 
 void Tally::Add(const pxr::SdfPath& path, std::string_view detail) {
-  if (count_ == 0) {
+  if (IsEmpty()) {
     first_ = path.GetString();
     detail_ = detail;
   }
-  ++count_;
+  count_ += PrimCount(1);
 }
 
 std::string Tally::First() const {
-  return count_ == 1 ? first_ : "first " + first_;
+  return count_ == PrimCount(1) ? first_ : "first " + first_;
 }
 
 void MotionTallies::Add(const pxr::SdfPath& path,
@@ -223,23 +223,24 @@ void MotionTallies::Add(const pxr::SdfPath& path,
 }
 
 void MotionTallies::Report(Warnings& warnings) const {
-  if (changing_.count() > 0) {
+  if (!changing_.IsEmpty()) {
     warnings.Warn(std::format(
         "{} {} topology within the shutter, rendered without motion blur "
         "({})",
         changing_.count(),
-        base::diagnostic::Plural(changing_.count(), "prim changes",
+        base::diagnostic::Plural(changing_.count().Value(), "prim changes",
                                  "prims change"),
         changing_.First()));
   }
-  if (resampled_.count() > 0) {
-    warnings.Warn(std::format(
-        "{} {} more than {} motion samples over the "
-        "shutter, resampled down to {} ({})",
-        resampled_.count(),
-        base::diagnostic::Plural(resampled_.count(), "prim has", "prims have"),
-        delegate::kMaxMotionSamples, delegate::kMaxMotionSamples,
-        resampled_.First()));
+  if (!resampled_.IsEmpty()) {
+    warnings.Warn(
+        std::format("{} {} more than {} motion samples over the "
+                    "shutter, resampled down to {} ({})",
+                    resampled_.count(),
+                    base::diagnostic::Plural(resampled_.count().Value(),
+                                             "prim has", "prims have"),
+                    delegate::kMaxMotionSamples, delegate::kMaxMotionSamples,
+                    resampled_.First()));
   }
 }
 
@@ -250,7 +251,7 @@ void ReportLightIssue(delegate::LightIssue issue, const Tally& tally,
   if (words == kIssueWords.end()) {
     return;
   }
-  const std::size_t form = tally.count() == 1 ? 0 : 1;
+  const std::size_t form = tally.count() == PrimCount(1) ? 0 : 1;
   warnings.Warn(std::format("{} {}{} {} ({}{}{})", tally.count(), prefix,
                             words->subject.at(form), words->predicate.at(form),
                             tally.First(), tally.detail().empty() ? "" : ": ",
@@ -261,7 +262,8 @@ void ReportUnsupported(std::string_view type, const Tally& tally,
                        Warnings& warnings) {
   warnings.Warn(std::format(
       "{} {} {} not supported yet; left out ({})", tally.count(), type,
-      base::diagnostic::Plural(tally.count(), "prim", "prims"), tally.First()));
+      base::diagnostic::Plural(tally.count().Value(), "prim", "prims"),
+      tally.First()));
 }
 
 }  // namespace umbra::render::frontend::commit

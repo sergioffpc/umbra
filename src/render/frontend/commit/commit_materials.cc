@@ -86,26 +86,26 @@ class MaterialTallies {
 };
 
 void MaterialTallies::ReportUntranslated(Warnings& warnings) const {
-  if (untranslated_.count() > 0) {
+  if (!untranslated_.IsEmpty()) {
     warnings.Warn(std::format(
         "{} {} not translate, rendered with the fallback material ({}: "
         "{})",
         untranslated_.count(),
-        base::diagnostic::Plural(untranslated_.count(), "material does",
+        base::diagnostic::Plural(untranslated_.count().Value(), "material does",
                                  "materials do"),
         untranslated_.First(), untranslated_.detail()));
   }
 }
 
 void MaterialTallies::ReportUnresolved(Warnings& warnings) const {
-  if (unresolved_.count() > 0) {
+  if (!unresolved_.IsEmpty()) {
     warnings.Warn(std::format(
         "{} {} not resolve, rendered with {} node's fallback value "
         "({}: {})",
         unresolved_.count(),
-        base::diagnostic::Plural(unresolved_.count(), "texture does",
+        base::diagnostic::Plural(unresolved_.count().Value(), "texture does",
                                  "textures do"),
-        base::diagnostic::Plural(unresolved_.count(), "its", "their"),
+        base::diagnostic::Plural(unresolved_.count().Value(), "its", "their"),
         unresolved_.First(), unresolved_.detail()));
   }
 }
@@ -116,9 +116,10 @@ void MaterialTallies::ReportTerminals(Warnings& warnings) const {
         "{} {} a {}, which umbra does not render yet; {} "
         "surface is rendered ({})",
         tally.count(),
-        base::diagnostic::Plural(tally.count(), "material connects",
+        base::diagnostic::Plural(tally.count().Value(), "material connects",
                                  "materials connect"),
-        terminal, base::diagnostic::Plural(tally.count(), "its", "their"),
+        terminal,
+        base::diagnostic::Plural(tally.count().Value(), "its", "their"),
         tally.First()));
   }
 }
@@ -212,7 +213,7 @@ std::vector<contract::prim::MaterialId> Materials::Read(
                                               ? delegate::DisplayColorMaterial()
                                               : delegate::FallbackMaterial()));
     }
-    ++held->readers;
+    held->readers += ReaderCount(1);
     ids.push_back(held->id);
   }
   return ids;
@@ -220,14 +221,14 @@ std::vector<contract::prim::MaterialId> Materials::Read(
 
 void Materials::Unread(const std::vector<std::string>& keys) {
   for (const std::string& key : keys) {
-    --ledger_->materials.at(key).readers;
+    ledger_->materials.at(key).readers -= ReaderCount(1);
   }
 }
 
 void Materials::RemoveUnread() {
   ledger_->materials.RemoveIf(
       [this](const std::string& key, const HeldMaterial& held) {
-        return held.readers == 0 &&
+        return held.readers == ReaderCount() &&
                !prims_->materials.contains(pxr::SdfPath(key));
       },
       [this](const HeldMaterial& held) {

@@ -61,19 +61,23 @@ inline const std::array kTexture = {contract::prim::TextureId{0}};
 inline const std::array<FaultyChangeSet, 4> kFaultyChangeSets = [] {
   std::array<FaultyChangeSet, 4> cases;
   cases.at(0).name = "a prototype added twice";
-  cases.at(0).changes.ids.prototypes = 1;
+  cases.at(0).changes.ids.prototypes =
+      contract::prim::IdCount<contract::prim::PrototypeId>(1);
   cases.at(0).changes.prototypes.added = kTwoPrototypes;
   cases.at(0).message = "prototype 0 is added, but already held";
   cases.at(1).name = "a light updated and not held";
-  cases.at(1).changes.ids.lights = 1;
+  cases.at(1).changes.ids.lights =
+      contract::prim::IdCount<contract::prim::LightId>(1);
   cases.at(1).changes.lights.updated = kLight;
   cases.at(1).message = "light 0 is updated, but not held";
   cases.at(2).name = "a material past the material ids";
-  cases.at(2).changes.ids.materials = 1;
+  cases.at(2).changes.ids.materials =
+      contract::prim::IdCount<contract::prim::MaterialId>(1);
   cases.at(2).changes.materials.added = kMaterial;
   cases.at(2).message = "material 1 is not below the number of ids of its kind";
   cases.at(3).name = "a texture removed and not held";
-  cases.at(3).changes.ids.textures = 1;
+  cases.at(3).changes.ids.textures =
+      contract::prim::IdCount<contract::prim::TextureId>(1);
   cases.at(3).changes.textures.removed = kTexture;
   cases.at(3).message = "texture 0 is removed, but not held";
   return cases;

@@ -48,7 +48,7 @@ namespace umbra::render::frontend::delegate {
 
 CameraPrim::CameraPrim(const pxr::SdfPath& prim_id,
                        SyncCounter* UMBRA_NULLABLE counter,
-                       double meters_per_unit)
+                       MetersPerUnit meters_per_unit)
     : pxr::HdCamera(prim_id),
       counter_(counter),
       meters_per_unit_(meters_per_unit) {}

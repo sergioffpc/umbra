@@ -11,8 +11,10 @@
 
 #include <concepts>
 #include <cstdint>
+#include <type_traits>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -41,6 +43,17 @@ template <typename T>
 concept PrimId = std::same_as<T, PrototypeId> || std::same_as<T, LightId> ||
                  std::same_as<T, MaterialId> || std::same_as<T, CameraId> ||
                  std::same_as<T, TextureId>;
+
+// Is the tag of the ids of the kind `Id`. They are counted in the width of
+// the id itself.
+template <PrimId Id>
+struct IdsOf {
+  using Rep = std::underlying_type_t<Id>;
+};
+
+// How many ids of the kind `Id` there are. Every id in use is below it.
+template <PrimId Id>
+using IdCount = base::quantity::Count<IdsOf<Id>>;
 
 }  // namespace umbra::contract::prim
 

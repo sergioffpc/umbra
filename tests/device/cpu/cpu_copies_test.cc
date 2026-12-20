@@ -114,7 +114,8 @@ class Mesh {
 // nothing.
 contract::prim::ChangeSet Added(const contract::prim::Prototype& prototype) {
   contract::prim::ChangeSet changes;
-  changes.ids = {.prototypes = 1};
+  changes.ids.prototypes =
+      contract::prim::IdCount<contract::prim::PrototypeId>(1);
   changes.prototypes.added = std::span(&prototype, 1);
   return changes;
 }
@@ -149,7 +150,8 @@ TEST(CpuCopiesTest, CopiesOnlyThePointsOfAPointsUpdate) {
   updates.at(0).prototype.points = mesh.prototype().points;
   updates.at(0).changes = contract::prim::ChangeFlags::kPoints;
   contract::prim::ChangeSet update;
-  update.ids = {.prototypes = 1};
+  update.ids.prototypes =
+      contract::prim::IdCount<contract::prim::PrototypeId>(1);
   update.prototypes.updated = updates;
   ASSERT_TRUE(device.Commit(update).has_value());
 
@@ -170,7 +172,8 @@ TEST(CpuCopiesTest, ReleasesTheCopiesOfARemovedPrototype) {
   const std::array<contract::prim::PrototypeId, 1> removed = {
       contract::prim::PrototypeId{0}};
   contract::prim::ChangeSet removal;
-  removal.ids = {.prototypes = 1};
+  removal.ids.prototypes =
+      contract::prim::IdCount<contract::prim::PrototypeId>(1);
   removal.prototypes.removed = removed;
   ASSERT_TRUE(device.Commit(removal).has_value());
 

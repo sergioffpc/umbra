@@ -188,12 +188,14 @@ class Stage {
         },
     };
     contract::prim::ChangeSet changes;
-    changes.ids = {
-        .prototypes = static_cast<std::uint32_t>(prototypes_.size()),
-        .lights = static_cast<std::uint32_t>(lights_.size()),
-        .materials = 1,
-        .cameras = 1,
-    };
+    changes.ids.prototypes =
+        contract::prim::IdCount<contract::prim::PrototypeId>(
+            static_cast<std::uint32_t>(prototypes_.size()));
+    changes.ids.lights = contract::prim::IdCount<contract::prim::LightId>(
+        static_cast<std::uint32_t>(lights_.size()));
+    changes.ids.materials =
+        contract::prim::IdCount<contract::prim::MaterialId>(1);
+    changes.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
     changes.prototypes.added = prototypes_;
     changes.lights.added = lights_;
     changes.materials.added = kMaterials;
@@ -309,7 +311,7 @@ const std::array<contract::prim::MaterialNetwork, 1> Stage::kMaterials = {
         .id = contract::prim::MaterialId{0},
         .path = "/white",
         .nodes = kWhiteNodes,
-        .surface = {.node = 0, .name = "out"},
+        .surface = {.node = contract::prim::NodeIndex(0), .name = "out"},
     },
 };
 

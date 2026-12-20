@@ -86,7 +86,7 @@ class Geometry {
   // Whether `mesh` is a prototype: converted, with one instance or more.
   [[nodiscard]] static bool IsPlaced(const delegate::MeshPrim& mesh) {
     return mesh.state() == delegate::MeshState::kConverted &&
-           mesh.instance_count() > 0;
+           mesh.instance_count() > contract::prim::InstanceCount();
   }
 
   // The ledger, whose held prototypes this updates.

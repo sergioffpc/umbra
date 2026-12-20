@@ -205,21 +205,22 @@ std::size_t CountHeld(const memory::IdTable<Record, Id>& table) {
 // count. This is step 2 of a check. It stops at the first id that does not
 // apply.
 Checked ApplyAll(const contract::prim::ChangeSet& changes, State& state) {
-  return Apply("prototype", changes.ids.prototypes, changes.prototypes,
+  return Apply("prototype", changes.ids.prototypes.Value(), changes.prototypes,
                state.prototypes)
       .and_then([&] {
-        return Apply("light", changes.ids.lights, changes.lights, state.lights);
+        return Apply("light", changes.ids.lights.Value(), changes.lights,
+                     state.lights);
       })
       .and_then([&] {
-        return Apply("material", changes.ids.materials, changes.materials,
-                     state.materials);
+        return Apply("material", changes.ids.materials.Value(),
+                     changes.materials, state.materials);
       })
       .and_then([&] {
-        return Apply("camera", changes.ids.cameras, changes.cameras,
+        return Apply("camera", changes.ids.cameras.Value(), changes.cameras,
                      state.cameras);
       })
       .and_then([&] {
-        return Apply("texture", changes.ids.textures, changes.textures,
+        return Apply("texture", changes.ids.textures.Value(), changes.textures,
                      state.textures);
       });
 }

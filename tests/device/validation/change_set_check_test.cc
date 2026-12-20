@@ -86,7 +86,8 @@ contract::prim::Camera CameraAt(contract::prim::CameraId id,
 contract::prim::ChangeSet Adding(
     std::span<const contract::prim::Camera> cameras, std::uint32_t count) {
   contract::prim::ChangeSet changes;
-  changes.ids.cameras = count;
+  changes.ids.cameras =
+      contract::prim::IdCount<contract::prim::CameraId>(count);
   changes.cameras.added = cameras;
   return changes;
 }
@@ -134,12 +135,13 @@ TEST(ChangeSetCheckTest, FailsAMaterialThatReadsATextureNotHeld) {
           .id = contract::prim::MaterialId{0},
           .path = "/Looks/wood",
           .nodes = nodes,
-          .surface = {.node = 0, .name = "out"},
+          .surface = {.node = contract::prim::NodeIndex(0), .name = "out"},
       },
   };
   contract::prim::ChangeSet changes;
-  changes.ids.materials = 1;
-  changes.ids.textures = 1;
+  changes.ids.materials =
+      contract::prim::IdCount<contract::prim::MaterialId>(1);
+  changes.ids.textures = contract::prim::IdCount<contract::prim::TextureId>(1);
   changes.materials.added = materials;
   ChangeSetCheck check;
   const auto checked = check.Check(changes);
@@ -163,7 +165,7 @@ TEST(ChangeSetCheckTest, HoldsWhatItHeldBeforeAChangeSetThatFails) {
   ASSERT_FALSE(check.Check(Adding(again, 1)).has_value());
   EXPECT_EQ(check.HeldDigest(), held);
   contract::prim::ChangeSet update;
-  update.ids.cameras = 1;
+  update.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
   const std::array<contract::prim::Camera, 1> updated = {
       CameraAt(contract::prim::CameraId{0}, "/cam", Meters(0.035))};
   update.cameras.updated = updated;
@@ -221,7 +223,7 @@ contract::prim::Primvar PrimvarOf(std::string_view name,
   return {
       .name = name,
       .rate = rate,
-      .components = components,
+      .components = contract::prim::ComponentCount(components),
       .floats = floats,
       .integers = integers,
       .indices = indices,
@@ -247,7 +249,7 @@ contract::prim::MaterialNetwork MaterialAt(
       .id = id,
       .path = path,
       .nodes = nodes,
-      .surface = {.node = 0, .name = "out"},
+      .surface = {.node = contract::prim::NodeIndex(0), .name = "out"},
   };
 }
 
@@ -320,7 +322,8 @@ class PrimCheckTest : public ::testing::Test {
     const std::array<contract::prim::MaterialNetwork, 1> materials = {
         MaterialAt(contract::prim::MaterialId{0}, "/Looks/grey")};
     contract::prim::ChangeSet changes;
-    changes.ids.materials = 2;
+    changes.ids.materials =
+        contract::prim::IdCount<contract::prim::MaterialId>(2);
     changes.materials.added = materials;
     ExpectPassed(check_.Check(changes));
   }
@@ -338,7 +341,7 @@ class PrimCheckTest : public ::testing::Test {
             {
                 .name = "normals",
                 .rate = contract::prim::PrimvarRate::kPerVertex,
-                .components = 3,
+                .components = contract::prim::ComponentCount(3),
                 .floats = quad_.normals,
                 .integers = {},
                 .indices = {},
@@ -357,8 +360,10 @@ class PrimCheckTest : public ::testing::Test {
       const contract::prim::Prototype& prototype) {
     const std::array<contract::prim::Prototype, 1> added = {prototype};
     contract::prim::ChangeSet changes;
-    changes.ids.prototypes = 1;
-    changes.ids.materials = 2;
+    changes.ids.prototypes =
+        contract::prim::IdCount<contract::prim::PrototypeId>(1);
+    changes.ids.materials =
+        contract::prim::IdCount<contract::prim::MaterialId>(2);
     changes.prototypes.added = added;
     return check_.Check(changes);
   }
@@ -381,8 +386,10 @@ class PrimCheckTest : public ::testing::Test {
         contract::prim::UpdatedPrototype{.prototype = prototype,
                                          .changes = flags}};
     contract::prim::ChangeSet changes;
-    changes.ids.prototypes = 1;
-    changes.ids.materials = 2;
+    changes.ids.prototypes =
+        contract::prim::IdCount<contract::prim::PrototypeId>(1);
+    changes.ids.materials =
+        contract::prim::IdCount<contract::prim::MaterialId>(2);
     changes.prototypes.updated = updated;
     return check_.Check(changes);
   }
@@ -485,8 +492,10 @@ TEST_F(PrimCheckTest, PassesAPrimvarOfEachRate) {
       MaterialAt(contract::prim::MaterialId{0}, "/Looks/grey")};
   const std::array<contract::prim::Prototype, 1> added = {prototype};
   contract::prim::ChangeSet changes;
-  changes.ids.prototypes = 1;
-  changes.ids.materials = 1;
+  changes.ids.prototypes =
+      contract::prim::IdCount<contract::prim::PrototypeId>(1);
+  changes.ids.materials =
+      contract::prim::IdCount<contract::prim::MaterialId>(1);
   changes.materials.added = materials;
   changes.prototypes.added = added;
   ExpectPassed(fresh.Check(changes));
@@ -736,8 +745,10 @@ TEST_F(PrimCheckTest, FailsAMaterialRemovedThatAPrototypeKeptReads) {
   ASSERT_TRUE(Add(QuadPrototype()).has_value());
   const std::array removed = {contract::prim::MaterialId{0}};
   contract::prim::ChangeSet changes;
-  changes.ids.prototypes = 1;
-  changes.ids.materials = 2;
+  changes.ids.prototypes =
+      contract::prim::IdCount<contract::prim::PrototypeId>(1);
+  changes.ids.materials =
+      contract::prim::IdCount<contract::prim::MaterialId>(2);
   changes.materials.removed = removed;
   ExpectInconsistent(check_.Check(changes),
                      "prototype 0 (/quad): reads material 0, not held");
@@ -748,10 +759,11 @@ TEST_F(PrimCheckTest, FailsAMaterialRemovedThatAPrototypeKeptReads) {
 TEST_F(PrimCheckTest, FailsAMaterialWhoseSurfaceIsNoNode) {
   contract::prim::MaterialNetwork material =
       MaterialAt(contract::prim::MaterialId{1}, "/Looks/bad");
-  material.surface.node = 1;
+  material.surface.node = contract::prim::NodeIndex(1);
   const std::array<contract::prim::MaterialNetwork, 1> materials = {material};
   contract::prim::ChangeSet changes;
-  changes.ids.materials = 2;
+  changes.ids.materials =
+      contract::prim::IdCount<contract::prim::MaterialId>(2);
   changes.materials.added = materials;
   ExpectInconsistent(check_.Check(changes),
                      "material 1 (/Looks/bad): its surface is node 1, of 1");
@@ -761,8 +773,9 @@ TEST_F(PrimCheckTest, FailsAMaterialWhoseSurfaceIsNoNode) {
 // one node, fails.
 TEST_F(PrimCheckTest, FailsAnInputFromANodeNotOfTheMaterial) {
   const std::array<contract::prim::Connection, 1> connections = {
-      contract::prim::Connection{
-          .input = "base_color", .node = 2, .output = "out"}};
+      contract::prim::Connection{.input = "base_color",
+                                 .node = contract::prim::NodeIndex(2),
+                                 .output = "out"}};
   const std::array<contract::prim::MaterialNode, 1> nodes = {
       contract::prim::MaterialNode{
           .name = "surface",
@@ -774,7 +787,8 @@ TEST_F(PrimCheckTest, FailsAnInputFromANodeNotOfTheMaterial) {
   const std::array<contract::prim::MaterialNetwork, 1> materials = {
       MaterialAt(contract::prim::MaterialId{1}, "/Looks/bad", nodes)};
   contract::prim::ChangeSet changes;
-  changes.ids.materials = 2;
+  changes.ids.materials =
+      contract::prim::IdCount<contract::prim::MaterialId>(2);
   changes.materials.added = materials;
   ExpectInconsistent(
       check_.Check(changes),
@@ -800,7 +814,8 @@ TEST_F(PrimCheckTest, FailsAnArrayParameterNotAligned) {
   const std::array<contract::prim::MaterialNetwork, 1> materials = {
       MaterialAt(contract::prim::MaterialId{1}, "/Looks/bad", nodes)};
   contract::prim::ChangeSet changes;
-  changes.ids.materials = 2;
+  changes.ids.materials =
+      contract::prim::IdCount<contract::prim::MaterialId>(2);
   changes.materials.added = materials;
   ExpectInconsistent(
       check_.Check(changes),
@@ -832,8 +847,9 @@ TEST_F(PrimCheckTest, PassesAMaterialReadingATextureAddedWithIt) {
   const std::array<contract::prim::MaterialNetwork, 1> materials = {
       MaterialAt(contract::prim::MaterialId{1}, "/Looks/wood", nodes)};
   contract::prim::ChangeSet changes;
-  changes.ids.materials = 2;
-  changes.ids.textures = 1;
+  changes.ids.materials =
+      contract::prim::IdCount<contract::prim::MaterialId>(2);
+  changes.ids.textures = contract::prim::IdCount<contract::prim::TextureId>(1);
   changes.materials.added = materials;
   changes.textures.added = textures;
   ExpectPassed(check_.Check(changes));
@@ -846,8 +862,9 @@ TEST_F(PrimCheckTest, FailsATextureOfARelativeFile) {
                               .file = "wood.exr",
                               .color_space = "ACEScg"}};
   contract::prim::ChangeSet changes;
-  changes.ids.materials = 2;
-  changes.ids.textures = 1;
+  changes.ids.materials =
+      contract::prim::IdCount<contract::prim::MaterialId>(2);
+  changes.ids.textures = contract::prim::IdCount<contract::prim::TextureId>(1);
   changes.textures.added = textures;
   ExpectInconsistent(check_.Check(changes),
                      "texture 0 (wood.exr): its file is not absolute");
@@ -860,8 +877,9 @@ TEST_F(PrimCheckTest, FailsATextureWithoutColorSpace) {
                               .file = "/wood.exr",
                               .color_space = ""}};
   contract::prim::ChangeSet changes;
-  changes.ids.materials = 2;
-  changes.ids.textures = 1;
+  changes.ids.materials =
+      contract::prim::IdCount<contract::prim::MaterialId>(2);
+  changes.ids.textures = contract::prim::IdCount<contract::prim::TextureId>(1);
   changes.textures.added = textures;
   ExpectInconsistent(check_.Check(changes),
                      "texture 0 (/wood.exr): no color space");
@@ -874,8 +892,9 @@ TEST_F(PrimCheckTest, FailsACameraWithoutTransform) {
   camera.path = "/cam";
   const std::array<contract::prim::Camera, 1> cameras = {camera};
   contract::prim::ChangeSet changes;
-  changes.ids.materials = 2;
-  changes.ids.cameras = 1;
+  changes.ids.materials =
+      contract::prim::IdCount<contract::prim::MaterialId>(2);
+  changes.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
   changes.cameras.added = cameras;
   ExpectInconsistent(check_.Check(changes), "camera 0 (/cam): no transform");
 }
@@ -913,7 +932,8 @@ class LightCheckTest : public ::testing::Test {
   [[nodiscard]] std::expected<void, base::core::Error> Add(
       std::span<const contract::prim::Light> lights, std::uint32_t count = 1) {
     contract::prim::ChangeSet changes;
-    changes.ids.lights = count;
+    changes.ids.lights =
+        contract::prim::IdCount<contract::prim::LightId>(count);
     changes.lights.added = lights;
     return check_.Check(changes);
   }
@@ -976,8 +996,8 @@ TEST_F(LightCheckTest, FailsARectWhoseTextureIsNotHeld) {
                                       .texture = contract::prim::TextureId{0}}),
   };
   contract::prim::ChangeSet changes;
-  changes.ids.lights = 1;
-  changes.ids.textures = 1;
+  changes.ids.lights = contract::prim::IdCount<contract::prim::LightId>(1);
+  changes.ids.textures = contract::prim::IdCount<contract::prim::TextureId>(1);
   changes.lights.added = lights;
   ExpectInconsistent(check_.Check(changes),
                      "light 0 (/rect): texture 0 is not held");
@@ -1089,7 +1109,7 @@ TEST_F(LightCheckTest, FailsAPortalRemovedThatADomeKeptReads) {
   };
   ASSERT_TRUE(Add(lights, 2).has_value());
   contract::prim::ChangeSet changes;
-  changes.ids.lights = 2;
+  changes.ids.lights = contract::prim::IdCount<contract::prim::LightId>(2);
   changes.lights.removed = std::span(portals);
   ExpectInconsistent(check_.Check(changes),
                      "light 0 (/dome): its portal 1 is not a portal held");
@@ -1104,7 +1124,7 @@ TEST_F(LightCheckTest, FailsALightUpdatedTwice) {
   const std::array<contract::prim::Light, 2> twice = {light.front(),
                                                       light.front()};
   contract::prim::ChangeSet changes;
-  changes.ids.lights = 1;
+  changes.ids.lights = contract::prim::IdCount<contract::prim::LightId>(1);
   changes.lights.updated = twice;
   ExpectInconsistent(check_.Check(changes), "light 0: updated twice");
 }
@@ -1117,7 +1137,7 @@ TEST_F(LightCheckTest, FailsALightStillHeldPastItsCount) {
               contract::prim::Light::Sphere{.radius = Meters(0.5)})};
   ASSERT_TRUE(Add(light).has_value());
   contract::prim::ChangeSet changes;
-  changes.ids.lights = 0;
+  changes.ids.lights = contract::prim::IdCount<contract::prim::LightId>(0);
   ExpectInconsistent(
       check_.Check(changes),
       "light 0: still held, and its id is not below their count, 0");
@@ -1162,11 +1182,12 @@ TEST_F(PrimCheckTest, LogsWhatItChecksAtTrace) {
           .prototype = placed,
           .changes = contract::prim::ChangeFlags::kPlacement}};
   contract::prim::ChangeSet changes;
-  changes.ids = {.prototypes = 1,
-                 .lights = 1,
-                 .materials = 2,
-                 .cameras = 1,
-                 .textures = 1};
+  changes.ids = {
+      .prototypes = contract::prim::IdCount<contract::prim::PrototypeId>(1),
+      .lights = contract::prim::IdCount<contract::prim::LightId>(1),
+      .materials = contract::prim::IdCount<contract::prim::MaterialId>(2),
+      .cameras = contract::prim::IdCount<contract::prim::CameraId>(1),
+      .textures = contract::prim::IdCount<contract::prim::TextureId>(1)};
   changes.prototypes.updated = updated;
   changes.lights.added = lights;
   changes.materials.added = materials;

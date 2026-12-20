@@ -127,6 +127,7 @@
 #include "umbra/render/frontend/delegate/hydra.h"
 #include "umbra/render/frontend/delegate/light.h"
 #include "umbra/render/frontend/delegate/material_prim.h"
+#include "umbra/render/frontend/delegate/meters.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
 #include "umbra/render/frontend/delegate/sync_counter.h"
 #include "umbra/render/frontend/ies/ies_tilt.h"
@@ -385,7 +386,8 @@ std::expected<void, Error> BuildRenderIndex(
   state.delegate = std::make_unique<delegate::RenderDelegate>(
       state.counter, *state.stage,
       delegate::StageConventions{
-          .meters_per_unit = pxr::UsdGeomGetStageMetersPerUnit(state.stage),
+          .meters_per_unit = delegate::MetersPerUnit(
+              pxr::UsdGeomGetStageMetersPerUnit(state.stage)),
           .up_axis =
               pxr::UsdGeomGetStageUpAxis(state.stage) == pxr::UsdGeomTokens->z
                   ? ies::UpAxis::kZ

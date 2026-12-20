@@ -102,7 +102,8 @@ TEST(EmbreeMemoryTest, AGoneDevicesAccountIsChargedNoMore) {
     {
       CpuDevice device(base::identity::NumaNode{0});
       contract::prim::ChangeSet changes;
-      changes.ids = {.prototypes = 1};
+      changes.ids.prototypes =
+          contract::prim::IdCount<contract::prim::PrototypeId>(1);
       changes.prototypes.added = prototypes;
       ASSERT_TRUE(device.Commit(changes).has_value());
     }

@@ -59,12 +59,14 @@
 
 #include <cstdint>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/image.h"
@@ -74,10 +76,31 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::frontend::subdivision {
 
+// A pixel, as the unit of a length on screen. Dicing measures an edge's
+// length in the image by it, and the dicing rate is one too. A length on
+// screen has no direction, so it is no vector of the Raster plane.
+struct Pixel {
+  static constexpr base::quantity::UnitScaling kScaling =
+      base::quantity::UnitScaling::kFixed;
+  static constexpr std::string_view kSymbol = "px";
+};
+
+// A length on screen, in pixels.
+template <typename Rep>
+using Pixels = base::quantity::Quantity<Pixel, Rep>;
+
+// Is the tag of the segments an edge of the cage is cut into.
+struct EdgeSegment {
+  using Rep = std::uint32_t;
+};
+
+// How many segments an edge is cut into: its edge rate.
+using SegmentCount = base::quantity::Count<EdgeSegment>;
+
 // The most segments an edge is cut into, whatever its length on screen. It
 // bounds the triangles of a surface that reaches the camera to about
 // kMaxEdgeRate² per quad face of the cage.
-inline constexpr std::uint32_t kMaxEdgeRate = 1024;
+inline constexpr SegmentCount kMaxEdgeRate(1024);
 
 // How the active camera's image scales a length to pixels. The length is in
 // meters. A perspective camera divides it by its distance first.
@@ -85,11 +108,12 @@ struct ImageScale {
   // Whether the length is divided by its distance from the eye.
   contract::prim::Projection projection =
       contract::prim::Projection::kPerspective;
-  // The pixels a length spans. A perspective camera gives pixels per radian
-  // of its view (R · f / A above). An orthographic camera gives pixels per
-  // meter (R / A). The value is 0 when there is no camera, and every edge is
-  // then one segment.
-  double pixels_per_unit = 0.0;
+  // The pixels that one unit of the measure spans. A perspective camera
+  // measures ℓ / d, a number, and gives the pixels per radian of its view
+  // (R · f / A above). An orthographic camera measures ℓ in meters, and
+  // gives the pixels per meter (R / A). It is 0 when there is no camera,
+  // and every edge is then one segment.
+  Pixels<double> pixels_per_unit{0.0};
   // The distance of the camera's near clipping plane. Nothing nearer is
   // seen. A perspective length is divided by no d less than this, so a
   // point at the eye gives a finite length.
@@ -116,17 +140,17 @@ struct Viewpoint {
 // nearer end, no less than the near plane. An orthographic camera gives
 // p = pixels_per_unit · ℓ. The length ignores foreshortening, as the file
 // description explains.
-// NOLINTNEXTLINE(umbra-unit-geometry): in pixels.
-[[nodiscard]] double PixelLength(
+[[nodiscard]] Pixels<double> PixelLength(
     const ImageScale& scale, const base::math::Pointd<base::math::World>& eye,
     const base::math::Pointd<base::math::World>& from,
     const base::math::Pointd<base::math::World>& until);
 
-// The number of segments that an edge `pixels` long is cut into, so that
-// each is at most `dicing_rate` pixels long. The count is
-// ⌈pixels / dicing_rate⌉, at least 1 and at most kMaxEdgeRate. A NaN or
+// The number of segments that an edge `length` long on screen is cut into,
+// so that each is at most `dicing_rate` long. The count is
+// ⌈length / dicing_rate⌉, at least 1 and at most kMaxEdgeRate. A NaN or
 // infinite length gets kMaxEdgeRate. `dicing_rate` is positive.
-[[nodiscard]] std::uint32_t EdgeRate(double pixels, double dicing_rate);
+[[nodiscard]] SegmentCount EdgeRate(Pixels<double> length,
+                                    Pixels<double> dicing_rate);
 
 // The viewpoint of the instance closest to the camera over the shutter.
 // `instances` gives the motion samples of each instance's transform. `eyes`
@@ -158,20 +182,20 @@ struct DicingView {
   // The camera's position, in meters, at each motion sample of its
   // transform. Empty when there is no camera.
   std::vector<base::math::Pointd<base::math::World>> eyes;
-  // The dicing rate r, in pixels, from `umbra:dicingRate`. Positive.
-  double rate = 1.0;
+  // The dicing rate r, from `umbra:dicingRate`. Positive.
+  Pixels<double> rate{1.0};
 
   friend bool operator==(const DicingView&, const DicingView&) = default;
 };
 
-// The dicing view of `camera` over the shutter, for its `images` and a
-// dicing rate of `rate` pixels. It holds one camera position per motion
+// The dicing view of `camera` over the shutter, for its `images` and the
+// dicing rate `rate`. It holds one camera position per motion
 // sample of the camera's transform, and how the images scale a length. Of
 // several images, the one with the most pixels per unit of aperture sets
 // the scale. Then none of the images shows facets.
 [[nodiscard]] DicingView DicingViewOf(
     const scene::Camera& camera,
-    std::span<const contract::product::Image> images, double rate);
+    std::span<const contract::product::Image> images, Pixels<double> rate);
 
 }  // namespace umbra::render::frontend::subdivision
 

@@ -205,12 +205,17 @@ struct Committed {
 using Committer = std::function<std::expected<Committed, base::core::Error>(
     SyncedPrims& prims)>;
 
+// Is the tag of the render delegate's commits, one per CommitResources.
+struct ResourceCommit {
+  using Rep = std::uint64_t;
+};
+
 // The conventions of the stage the render delegate syncs: the length of its
 // unit, in meters, and its up axis.
 struct StageConventions {
   // The stage's metersPerUnit, above 0. A length of 1 in the stage is that
   // many meters (see include/umbra/render/frontend/delegate/meters.h).
-  double meters_per_unit = 1.0;
+  MetersPerUnit meters_per_unit{1.0};
   // The stage's upAxis, Y or Z. Its opposite is the down direction that the
   // lights' IES profiles tilt from (see
   // include/umbra/render/frontend/ies/ies_tilt.h).
@@ -369,7 +374,7 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   // render vars from it. It outlives the render delegate.
   const pxr::UsdStage* stage_;
   // The stage's conventions: see StageConventions.
-  double meters_per_unit_;
+  MetersPerUnit meters_per_unit_;
   ies::UpAxis up_axis_;
   // Called by each CommitResources.
   Committer committer_;
@@ -383,7 +388,7 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   SyncedPrims prims_;
   // The commits so far. It is 0 until the first frame commits. The first
   // commit counts the rprims not synced.
-  std::size_t commits_ = 0;
+  base::quantity::Count<ResourceCommit> commits_;
   // What the last CommitResources gave, until TakeCommitted takes it.
   std::optional<std::expected<Committed, base::core::Error>> committed_;
 };

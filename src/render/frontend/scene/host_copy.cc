@@ -107,7 +107,9 @@ std::size_t Primvar::Count() const {
       std::visit([](const auto& numbers) { return numbers.size(); }, values);
   // A primvar converted with no components holds no values. This guards
   // the division by zero.
-  return components == 0 ? 0 : numbers / components;
+  return components == contract::prim::ComponentCount()
+             ? 0
+             : numbers / components.Value();
 }
 
 void AddBytes(const Mesh& mesh, contract::metric::HostCopyStatistics& bytes) {

@@ -44,7 +44,10 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/contract/prim/primvar.h"
+#include "umbra/contract/prim/prototype.h"
 #include "umbra/render/frontend/delegate/mesh.h"
+#include "umbra/render/frontend/delegate/meters.h"
 #include "umbra/render/frontend/delegate/primvar.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
@@ -63,7 +66,7 @@ struct RefinedPrimvar {
   scene::PrimvarRate rate = scene::PrimvarRate::kPerVertex;
   // kLinear for varying, kSmooth for vertex. Unused per corner.
   subdivision::Smoothness smoothness = subdivision::Smoothness::kSmooth;
-  std::uint32_t components = 1;
+  contract::prim::ComponentCount components{1};
   // One element per point, with indices applied. For a faceVarying primvar,
   // the distinct values.
   HostBuffer<float> numbers;
@@ -101,13 +104,15 @@ std::expected<RefinedPrimvar, std::string> Refined(Values values,
       .indices = {},
   };
   if (rate == scene::PrimvarRate::kPerCorner) {
-    auto indices = FaceVertexValues(values, source, shape.indices.size());
+    auto indices =
+        FaceVertexValues(values, source, ElementCount(shape.indices.size()));
     if (!indices.has_value()) {
       return std::unexpected(indices.error());
     }
     refined.indices = std::move(*indices);
   } else {
-    auto elements = Elements(std::move(values), source, rate, points);
+    auto elements =
+        Elements(std::move(values), source, rate, ElementCount(points));
     if (!elements.has_value()) {
       return std::unexpected(elements.error());
     }
@@ -132,9 +137,9 @@ std::expected<void, std::string> SortPrimvar(const SourcePrimvar& source,
   Values& values = classified->values;
   if (rate == scene::PrimvarRate::kConstant ||
       rate == scene::PrimvarRate::kPerFace) {
-    const std::size_t needed = rate == scene::PrimvarRate::kConstant
-                                   ? 1
-                                   : shape.face_vertex_counts.size();
+    const ElementCount needed(rate == scene::PrimvarRate::kConstant
+                                  ? 1
+                                  : shape.face_vertex_counts.size());
     auto elements = Elements(std::move(values), source, rate, needed);
     if (!elements.has_value()) {
       return std::unexpected(elements.error());
@@ -270,8 +275,10 @@ std::vector<subdivision::Crease> CreaseEdges(const CreaseTags& tags,
       continue;
     }
     edges.push_back({
-        .from = static_cast<std::uint32_t>(tags.indices.at(edge - 1)),
-        .to = static_cast<std::uint32_t>(tags.indices.at(edge)),
+        .from = contract::prim::PointIndex(
+            static_cast<std::uint32_t>(tags.indices.at(edge - 1))),
+        .to = contract::prim::PointIndex(
+            static_cast<std::uint32_t>(tags.indices.at(edge))),
         .sharpness = tags.weights.at(weight),
     });
   }
@@ -311,7 +318,8 @@ std::vector<subdivision::Corner> CornersOf(const pxr::PxOsdSubdivTags& tags,
     const int point = indices.at(corner);
     if (IsPoint(point, points)) {
       corners.push_back({
-          .point = static_cast<std::uint32_t>(point),
+          .point =
+              contract::prim::PointIndex(static_cast<std::uint32_t>(point)),
           .sharpness = weights.at(corner),
       });
     }
@@ -369,18 +377,22 @@ subdivision::Cage CageOf(const SourceMesh& source, const CageArrays& arrays) {
 // Reads the cage of `source` into `arrays`, with its lengths scaled by
 // `meters_per_unit`. Fails as a polygon mesh's topology does.
 std::expected<void, std::string> ReadCage(const SourceMesh& source,
-                                          double meters_per_unit,
+                                          MetersPerUnit meters_per_unit,
                                           CageArrays& arrays) {
   auto frame = PointsInMeters(source.points, meters_per_unit);
   if (!frame.has_value()) {
     return std::unexpected(frame.error());
   }
-  auto shape = CheckTopology(source.topology, frame->size());
+  const auto points = CountPoints(*frame);
+  if (!points.has_value()) {
+    return std::unexpected(points.error());
+  }
+  auto shape = CheckTopology(source.topology, *points);
   if (!shape.has_value()) {
     return std::unexpected(shape.error());
   }
   arrays.holes = HolesOf(source.topology.GetHoleIndices(),
-                         shape->face_vertex_counts.size());
+                         FacesOf(shape->face_vertex_counts));
   arrays.creases = CreasesOf(source.subdiv_tags, frame->size());
   arrays.corners = CornersOf(source.subdiv_tags, frame->size());
   arrays.shape = std::move(*shape);
@@ -464,7 +476,7 @@ ConvertedMesh Assemble(const SourceMesh& source, Polygons shape,
   mesh.normals = {
       .name = "normals",
       .rate = scene::PrimvarRate::kPerCorner,
-      .components = 3,
+      .components = contract::prim::ComponentCount(3),
       .values = std::move(refinement.normals),
       .indices = std::move(refinement.corners),
   };
@@ -474,7 +486,7 @@ ConvertedMesh Assemble(const SourceMesh& source, Polygons shape,
 }  // namespace
 
 std::expected<ConvertedMesh, std::string> RefineMesh(
-    const SourceMesh& source, double meters_per_unit,
+    const SourceMesh& source, MetersPerUnit meters_per_unit,
     const subdivision::DicingView& view,
     std::span<const scene::Instance> instances) {
   CageArrays arrays;

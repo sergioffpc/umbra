@@ -130,7 +130,7 @@ struct Primvar {
   PrimvarRate rate = PrimvarRate::kConstant;
   // The components of each value: 1, 2, 3, 4, or 16 for a 4 × 4 matrix,
   // row-major.
-  std::uint32_t components = 1;
+  contract::prim::ComponentCount components{1};
   // The values, `components` numbers each, one after another.
   Numbers values;
   // For kPerCorner only: three indices per triangle, in the triangle's
@@ -188,9 +188,8 @@ struct Parameter {
 struct Connection {
   // The input's name on the node that holds the connection.
   std::string input;
-  // The node whose output the input reads, as an index into
-  // MaterialNetwork::nodes.
-  std::size_t node = 0;
+  // The node whose output the input reads, in MaterialNetwork::nodes.
+  contract::prim::NodeIndex node;
   // The output's name on that node.
   std::string output;
 };
@@ -212,8 +211,8 @@ struct MaterialNode {
 
 // The output of a node, by the node's index and the output's name.
 struct NodeOutput {
-  // An index into MaterialNetwork::nodes.
-  std::size_t node = 0;
+  // The node, in MaterialNetwork::nodes.
+  contract::prim::NodeIndex node;
   // The output's name on that node.
   std::string name;
 };
