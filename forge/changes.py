@@ -37,14 +37,12 @@ Some checks are jobs of the ci workflow, and others decide nothing there:
 - deps and vulnerabilities start by the ``paths`` of their own workflows,
   and ci-title-and-description runs on every pull request. The table names
   them so that it tells every check a component needs.
-- fuzz is the fuzz workflow's pull request job, whose ``paths`` choose the
-  pull requests that may fuzz. Of those, it fuzzes the ones that need fuzz.
 
 The step outputs:
 
 - one per check, its name with underscores, ``true`` when the change needs
   it: ``lint_cpp``, ``lint_python``, ``lint_workflows``, ``lint_docs``,
-  ``check_umbra_debug``, ``check_penumbra``, ``fuzz``, ``deps``,
+  ``check_umbra_debug``, ``check_penumbra``, ``deps``,
   ``deps_third_party``, ``vulnerabilities`` and
   ``ci_title_and_description``;
 - ``lint_cpp_scope``: ``changed`` or ``every``;
@@ -114,7 +112,6 @@ class Check(enum.Enum):
     LINT_DOCS = "lint-docs"
     CHECK_UMBRA_DEBUG = "check-umbra-debug"
     CHECK_PENUMBRA = "check-penumbra"
-    FUZZ = "fuzz"
     DEPS = "deps"
     DEPS_THIRD_PARTY = "deps-third-party"
     VULNERABILITIES = "vulnerabilities"
@@ -245,7 +242,6 @@ COMPONENTS = (
         {
             Check.LINT_CPP: Scope.CHANGED,
             Check.CHECK_UMBRA_DEBUG: Scope.EVERY,
-            Check.FUZZ: Scope.EVERY,
         },
         ("src/", "include/", "apps/umbra/", "tests/", "benchmarks/"),
     ),
@@ -254,7 +250,6 @@ COMPONENTS = (
         {
             Check.LINT_CPP: Scope.EVERY,
             Check.CHECK_UMBRA_DEBUG: Scope.EVERY,
-            Check.FUZZ: Scope.EVERY,
         },
         ("CMakeLists.txt", "cmake/", "CMakePresets.json", "sanitizers/"),
     ),
@@ -265,12 +260,12 @@ COMPONENTS = (
     ),
     Component(
         "fuzz targets",
-        {Check.LINT_CPP: Scope.CHANGED, Check.FUZZ: Scope.EVERY},
+        {Check.LINT_CPP: Scope.CHANGED},
         ("fuzz/", ".clusterfuzzlite/"),
     ),
     Component(
         "fuzz runner",
-        {Check.LINT_PYTHON: Scope.EVERY, Check.FUZZ: Scope.EVERY},
+        {Check.LINT_PYTHON: Scope.EVERY},
         ("forge/fuzz_code_change.py",),
     ),
     Component(
@@ -307,7 +302,6 @@ COMPONENTS = (
             Check.DEPS_THIRD_PARTY: Scope.EVERY,
             Check.LINT_CPP: Scope.EVERY,
             Check.CHECK_UMBRA_DEBUG: Scope.EVERY,
-            Check.FUZZ: Scope.EVERY,
         },
         ("third_party/", ".gitmodules"),
     ),
@@ -316,7 +310,6 @@ COMPONENTS = (
         {
             Check.LINT_PYTHON: Scope.EVERY,
             Check.CHECK_UMBRA_DEBUG: Scope.EVERY,
-            Check.FUZZ: Scope.EVERY,
         },
         entries=BUILD_ENTRIES,
     ),

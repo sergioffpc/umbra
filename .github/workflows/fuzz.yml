@@ -6,9 +6,6 @@ name: fuzz
 # files, with their libFuzzer targets (fuzz/), built in the image of
 # .clusterfuzzlite/:
 #
-# - a pull request that changes a parser, its targets or their build fuzzes
-#   each target for a short while, under ASan, starting from the corpus
-#   that the batch runs keep;
 # - every day, a batch run on develop fuzzes each target at length, under
 #   ASan, and keeps the corpus it grows as an artifact of the run, which the
 #   next runs start from;
@@ -22,6 +19,9 @@ name: fuzz
 #   nightly and release profiles. The nightly run starts from the corpus
 #   that the day's batch run keeps.
 #
+# No pull request into develop fuzzes: the nightly run fuzzes what it
+# merged.
+#
 # A crash fails the job, and its input is an artifact of the run.
 #
 # ClusterFuzzLite's build_fuzzers builds the targets in every job. The batch
@@ -31,64 +31,6 @@ name: fuzz
 # exhaust the API's rate limit, which every workflow shares. forge makes two
 # requests for each target (forge/fuzz_code_change.py).
 on:
-  pull_request:
-    # What the fuzz targets are built from: the parsers, the headers they
-    # include and the CMake modules their configure reads, not the rest of
-    # the build. The root CMakeLists.txt is left out, since a pull request
-    # changes it to add a module, which the fuzz build returns before; a
-    # change to its fuzz path is caught by the next batch run. forge builds
-    # the targets with fuzz --oss-fuzz on the builder's Python 3.11, so its
-    # modules and those of checks it imports are here, their tests left out.
-    paths:
-      - .clusterfuzzlite/**
-      - .github/workflows/fuzz.yml
-      - checks/__init__.py
-      - checks/git.py
-      - forge/*.py
-      - '!forge/*_test.py'
-      - cmake/UmbraBuildInfo.cmake
-      - cmake/UmbraCompiler.cmake
-      - cmake/UmbraCoverage.cmake
-      - cmake/UmbraHardening.cmake
-      - cmake/UmbraSafety.cmake
-      - cmake/UmbraSanitizers.cmake
-      - cmake/UmbraWarnings.cmake
-      - include/umbra/base/bridge/mdns/records.h
-      - include/umbra/base/bridge/oiio/oiio.h
-      - include/umbra/base/colorimetry/**
-      - include/umbra/base/core/error.h
-      - include/umbra/base/core/safety.h
-      - include/umbra/base/core/single_source.h
-      - include/umbra/base/diagnostic/log.h
-      - include/umbra/base/identity/**
-      - include/umbra/base/machine/**
-      - include/umbra/base/math/**
-      - include/umbra/base/quantity/index.h
-      - include/umbra/base/quantity/numbered.h
-      - include/umbra/base/quantity/quantity.h
-      - include/umbra/contract/**
-      - include/umbra/coordinator/checkpoint/**
-      - include/umbra/network/protocol/protocol.h
-      - include/umbra/network/protocol/render_node_figures.h
-      - include/umbra/network/transport/**
-      - include/umbra/render/frontend/ies/**
-      - src/base/bridge/mdns/records.cc
-      - src/base/core/error.cc
-      - src/base/diagnostic/log.cc
-      - src/contract/film/pass_ranges.cc
-      - src/coordinator/checkpoint/checkpoint_file.cc
-      - src/coordinator/checkpoint/resume.cc
-      - src/network/protocol/figures_wire.*
-      - src/network/protocol/protocol.cc
-      - src/network/protocol/wire.h
-      - src/network/transport/**
-      - src/render/frontend/ies/ies_photometry.cc
-      - src/render/frontend/ies/ies_tilt.cc
-      - fuzz/**
-      - sanitizers/ubsan_ignorelist.txt
-      - third_party/Imath
-      - third_party/OpenUSD
-      - third_party/mdns
   # The jobs tell the two runs apart by the cron. So the cron of the ci
   # workflow's nightly run, which calls this workflow, differs from both.
   schedule:
@@ -108,87 +50,15 @@ permissions: {}
 
 # The group names this workflow itself. In a called run, github.workflow is
 # the caller's name, and the group would be the caller's own. A called run
-# has a group of its own, so that no run of this workflow on the same pull
-# request cancels it.
+# has a group of its own, so that no scheduled or dispatched run of this
+# workflow on the same branch cancels it.
 concurrency:
-  group: fuzz-${{ inputs.release && 'release-' || '' }}${{ github.event.pull_request.number || github.event.schedule || github.ref }}
+  group: fuzz-${{ inputs.release && 'release-' || '' }}${{ github.event.schedule || github.ref }}
   cancel-in-progress: true
 
 # Each job's timeout-minutes is its build and its fuzzing time with margin,
 # so that a hang ends the job instead of holding the runner for six hours.
 jobs:
-  # Whether the pull request changes a component that fuzz checks, and not only
-  # its comments (forge/changes.py, which owns the table). A change to comments
-  # alone cannot change what a fuzz target finds. A pull request into main is a
-  # release or a hotfix, which fuzz-release fuzzes.
-  ci-changes:
-    if: github.event_name == 'pull_request' && github.base_ref != 'main'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      fuzz: ${{ steps.files.outputs.fuzz }}
-    steps:
-      # A depth of 2 holds the merge commit's first parent, the base
-      # branch's tip, which a file's change is compared with.
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-
-      - name: Changed files
-        id: files
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -m forge ci --changes
-
-  fuzz-pull-request:
-    name: fuzz-pull-request (address)
-    needs: ci-changes
-    if: needs.ci-changes.outputs.fuzz == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      # Downloads the corpus that the batch runs keep as artifacts.
-      actions: read
-    steps:
-      # forge runs from the checkout. build_fuzzers clones the repository
-      # on its own, and writes the targets to build-out/ in the checkout.
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Every target is kept. To drop the targets a pull request does not
-      # affect, ClusterFuzzLite reads a coverage report, which no job here
-      # writes. Its search for one lists the repository's artifacts. It may
-      # request pages until the API's rate limit, which every workflow shares.
-      - name: Build the fuzz targets
-        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
-        with:
-          language: c++
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          keep-unaffected-fuzz-targets: true
-          sanitizer: address
-
-      # Two minutes in all, shared by the targets.
-      - name: Fuzz
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -m forge fuzz --code-change address --total-seconds 120
-
-      - name: Upload the crash
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: fuzz-crash-address
-          path: build/fuzz/crashes/
-          if-no-files-found: ignore
-
   # The run of a release, and of a night: each target under each sanitizer,
   # from the corpus that the batch runs keep. Only the ci workflow starts it,
   # by calling this workflow from its nightly and release profiles.
@@ -211,7 +81,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # Every target is kept, as in fuzz-pull-request.
+      # Every target is kept. To drop the targets a change does not affect,
+      # ClusterFuzzLite reads a coverage report, which no job here writes.
+      # Its search for one lists the repository's artifacts. It may request
+      # pages until the API's rate limit, which every workflow shares.
       - name: Build the fuzz targets
         uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
