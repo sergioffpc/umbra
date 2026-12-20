@@ -111,7 +111,10 @@ film::PassBatch PassCounter::TakeMissing(base::quantity::PassCount size) {
     // On failure, the exchange reloads `next`, and the loop cuts the batch
     // again from there.
     if (next_.compare_exchange_weak(next, end, std::memory_order_relaxed)) {
-      return Batch(first, end);
+      return {
+          .first = base::quantity::PassIndex(first),
+          .end = base::quantity::PassIndex(end),
+      };
     }
   }
 }

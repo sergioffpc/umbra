@@ -78,6 +78,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/pass_counter.h"
@@ -106,6 +107,12 @@ class FeedBoard {
   // The passes each feed holds, by its product's position; 0 for a feed
   // never set.
   std::vector<base::quantity::PassCount> held_ UMBRA_GUARDED_BY(mutex_);
+};
+
+// Is the tag of a feed's changes: a block that arrives, or a change of the
+// devices that take.
+struct FeedChangeTag {
+  using Rep = std::uint64_t;
 };
 
 // The blocks that the coordinator node hands a render node for one render
@@ -246,7 +253,7 @@ class BlockFeed final : public PassFeed {
   // How many times a block arrived or the devices that take changed. A
   // device in AwaitChange waits for it to move. It wraps around, which
   // only a wait as long as 2⁶⁴ changes would miss.
-  std::uint64_t changes_ UMBRA_GUARDED_BY(mutex_) = 0;
+  base::quantity::Count<FeedChangeTag> changes_ UMBRA_GUARDED_BY(mutex_);
 };
 
 }  // namespace umbra::contract::pass
