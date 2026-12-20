@@ -933,7 +933,7 @@ TEST_F(EndToEndTest, TheRunDirectoryOptionsAreUnknown) {
     EXPECT_TRUE(ended.errors.contains("unknown option"))
         << option << ": " << ended.errors;
   }
-  EXPECT_FALSE(std::filesystem::exists(SettingsOf("run")));
+  EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
 }
 
 // A cancelled render exits with 130 and leaves no checkpoint. A first
@@ -1236,6 +1236,22 @@ TEST_F(EndToEndTest, ADryRunRefusesSettingsThatAreNotThere) {
   EXPECT_EQ(old.status, 2) << old.errors;
   EXPECT_TRUE(old.errors.contains("unknown option '--settings'")) << old.errors;
   EXPECT_TRUE(old_output.empty()) << old_output;
+}
+
+// A render and an encode refuse a name that no RenderSettings prim has,
+// as a dry run does. Both exit with the usage status, and name the name.
+TEST_F(EndToEndTest, ARenderRefusesSettingsThatAreNotThere) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  const Ended render =
+      Render("run", scene, {"--devices=cpu0", "--render-settings=draft"})
+          ->Wait();
+  EXPECT_EQ(render.status, 2) << render.errors;
+  EXPECT_TRUE(render.errors.contains("'draft'")) << render.errors;
+  EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
+  const Ended encode =
+      Encode("run", scene, {"--render-settings=draft"})->Wait();
+  EXPECT_EQ(encode.status, 2) << encode.errors;
+  EXPECT_TRUE(encode.errors.contains("'draft'")) << encode.errors;
 }
 
 // --render-settings names the settings by their prim's name, as the run

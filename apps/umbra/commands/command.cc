@@ -55,6 +55,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/network/discovery/cluster.h"
 #include "umbra/network/transport/token.h"
+#include "umbra/render/frontend/session/session.h"
 
 namespace umbra::commands {
 
@@ -106,6 +107,23 @@ std::expected<std::string_view, Error> SceneOf(
                           command.name(), scenes.size(), command.name())));
   }
   return scenes.front();
+}
+
+std::expected<render::frontend::session::RenderPlan, int> ReadScenePlan(
+    std::string_view scene, std::string_view settings) {
+  const auto found =
+      render::frontend::session::FindRenderSettings(scene, settings);
+  if (!found.has_value()) {
+    return std::unexpected(Failure(found.error()));
+  }
+  if (!found->has_value()) {
+    return std::unexpected(UsageError(found->error()));
+  }
+  auto plan = render::frontend::session::ReadRenderPlan(scene, **found);
+  if (!plan.has_value()) {
+    return std::unexpected(Failure(plan.error()));
+  }
+  return std::move(*plan);
 }
 
 namespace {

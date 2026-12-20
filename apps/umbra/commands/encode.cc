@@ -148,13 +148,13 @@ struct EncodePlan {
 // The plan of `request`. PlanEncode reads the scene's render settings. It
 // finds the completed run directories, and each product's frames in them.
 // It checks all of them before anything is encoded. On failure, PlanEncode
-// reports the error and returns the exit status. Refused runs or frames
-// are usage errors. A scene or file that cannot be read is a failure.
+// reports the error and returns the exit status. Settings that the name
+// does not choose, and refused runs or frames, are usage errors. A scene or
+// file that cannot be read is a failure.
 std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
-  const auto plan = render::frontend::session::ReadRenderPlan(request.scene,
-                                                              request.settings);
+  const auto plan = ReadScenePlan(request.scene, request.settings);
   if (!plan.has_value()) {
-    return std::unexpected(Failure(plan.error()));
+    return std::unexpected(plan.error());
   }
   const std::filesystem::path settings =
       coordinator::directory::SettingsDirectory(request.root, request.scene,

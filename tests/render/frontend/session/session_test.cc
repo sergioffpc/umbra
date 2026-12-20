@@ -94,6 +94,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <limits>
@@ -1895,11 +1896,48 @@ TEST(SessionTest, AnExceptionInsideOpenUsdReadingThePlanIsAnError) {
   auto render = StageRender::Open(OrthographicStageWith(""));
   ASSERT_TRUE(render.has_value()) << render.error().message();
   const ThrowingListener listener;
-  const auto plan = ReadRenderPlan((*render)->scene().string(), "");
+  const auto plan =
+      ReadRenderPlan((*render)->scene().string(), "/Render/settings");
   ASSERT_FALSE(plan.has_value());
   EXPECT_EQ(plan.error().code(), base::core::ErrorCode::kInternal);
   EXPECT_TRUE(plan.error().message().contains("listener failed"))
       << plan.error().message();
+}
+
+// FindRenderSettings finds the settings by their prim's name. Without a
+// name, it takes the stage's renderSettingsPrimPath.
+TEST(SessionTest, TheSettingsAreFoundByTheirName) {
+  auto render = StageRender::Open(OrthographicStageWith(""));
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  const std::string scene = (*render)->scene().string();
+  for (const std::string_view name : {"settings", ""}) {
+    const auto found = FindRenderSettings(scene, name);
+    ASSERT_TRUE(found.has_value()) << found.error().message();
+    ASSERT_TRUE(found->has_value()) << found->error().message();
+    EXPECT_EQ(**found, "/Render/settings") << name;
+  }
+}
+
+// A name that no RenderSettings prim has is the user's error, the inner
+// one. The stage itself is read.
+TEST(SessionTest, ANameThatNoSettingsHaveIsTheInnerError) {
+  auto render = StageRender::Open(OrthographicStageWith(""));
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  const auto found = FindRenderSettings((*render)->scene().string(), "draft");
+  ASSERT_TRUE(found.has_value()) << found.error().message();
+  ASSERT_FALSE(found->has_value());
+  EXPECT_EQ(found->error().code(), base::core::ErrorCode::kInvalidArgument);
+  EXPECT_TRUE(found->error().message().contains("'draft'"))
+      << found->error().message();
+}
+
+// A file that cannot be read is the outer error, whatever the name.
+TEST(SessionTest, AFileThatCannotBeReadIsTheOuterError) {
+  const std::filesystem::path missing =
+      std::filesystem::path(::testing::TempDir()) / "missing.usda";
+  const auto found = FindRenderSettings(missing.string(), "draft");
+  ASSERT_FALSE(found.has_value());
+  EXPECT_FALSE(found.error().message().empty());
 }
 
 }  // namespace

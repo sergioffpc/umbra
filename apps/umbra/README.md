@@ -454,6 +454,8 @@ leaves it out with a warning. Settings without products render
 `umbra encode` fails with a usage error (exit status 2) before it encodes
 anything, when:
 
+- no RenderSettings prim has the name of `--render-settings`, or several
+  have it;
 - there is no run directory of frames;
 - a run directory holds a `checkpoint`: its run is suspended, failed or
   still rendering, so it has not completed;
@@ -1193,7 +1195,7 @@ came too few, or too slowly, to keep the device busy.
 | --- | --- |
 | 0 | Success. |
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
-| 2 | Usage error. It is one of: an unknown command or option; a bad value; a bad `UMBRA_LOG`; `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` other than 1 (see [The environment umbra needs](#the-environment-umbra-needs)); a run directory that holds files and no checkpoint (see [Where a render writes](#where-a-render-writes)); a checkpoint of a run that changed or cannot be read (see [Resuming a render](#resuming-a-render)); several frames into a product without a frame token; frames or a movie that `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
+| 2 | Usage error. It is one of: an unknown command or option; a bad value; a `--render-settings` name that no RenderSettings prim has, or that several have; a stage and command line that name no render settings; a bad `UMBRA_LOG`; `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` other than 1 (see [The environment umbra needs](#the-environment-umbra-needs)); a run directory that holds files and no checkpoint (see [Where a render writes](#where-a-render-writes)); a checkpoint of a run that changed or cannot be read (see [Resuming a render](#resuming-a-render)); several frames into a product without a frame token; frames or a movie that `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
 | 75 | A run suspended by SIGTERM or SIGTSTP. Its frame in progress is in its checkpoint. |
 | 130 | A run cancelled by SIGINT, confirmed by a second SIGINT within 5 seconds. |
 | 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](diagnostics.md#when-umbra-crashes)). As 131, umbra was ended by SIGQUIT (Ctrl-\\), after it wrote its threads' stacks (see [Where umbra is working](diagnostics.md#where-umbra-is-working)). |
