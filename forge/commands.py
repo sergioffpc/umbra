@@ -42,8 +42,8 @@ import subprocess
 import sys
 
 from checks import git
-from checks import readability as sentence_lengths
 from checks import report as failures
+from checks import sentence_limit
 from forge import bench as bench_module
 from forge import github
 from forge import layer_image as layer_image_module
@@ -1949,7 +1949,7 @@ LONG = switch(
     "--long",
     "long",
     "with --only readability, also list every sentence over"
-    f" {sentence_lengths.LIMIT} words, with its file and line",
+    f" {sentence_limit.LIMIT} words, with its file and line",
 )
 
 JSON = Arg(
@@ -2310,7 +2310,7 @@ LINT = Command(
                 " code and on phrases about the past or the future. The ADRs,"
                 " CHANGELOG.md and ROADMAP.md are exempt, and the default lint"
                 " runs it too. readability never fails; with --long it also"
-                f" lists each sentence over {sentence_lengths.LIMIT} words, by"
+                f" lists each sentence over {sentence_limit.LIMIT} words, by"
                 " file and line. comment-only reads"
                 " --since, origin/develop by default, and compares HEAD with"
                 " its merge base. It fails when a C++ file's tokens change, or"

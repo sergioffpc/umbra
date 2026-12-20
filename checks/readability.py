@@ -42,10 +42,11 @@ import re
 import sys
 
 from checks import prose
+from checks import sentence_limit
 from checks import sources
 
 # A sentence over this many words breaks the rule (CONTRIBUTING.md, Writing).
-LIMIT = 30
+LIMIT = sentence_limit.LIMIT
 # A sentence over this many words is very long.
 VERY_LONG = 50
 # The words of a long sentence that --long prints.
