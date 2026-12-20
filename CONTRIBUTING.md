@@ -1990,10 +1990,10 @@ A change runs only the checks of the components it touches, and
 it):
 
 - documents, and comments alone: `lint-docs` only;
-- C++ code and fuzz targets: `lint-cpp` on what changes,
-  `check-umbra-debug` and `fuzz`;
+- C++ code: `lint-cpp` on what changes, and `check-umbra-debug`;
+- fuzz targets: `lint-cpp` on what changes;
 - the build, the submodules and the C++ lint rules: `lint-cpp` on every
-  file, and the build and `fuzz` for the first two;
+  file, and the build for the first two;
 - reference images: `check-umbra-debug` and `ci-title-and-description`;
 - example scenes: `check-umbra-debug`;
 - Python: `lint-python`, and `check-umbra-debug` for the Python the build
