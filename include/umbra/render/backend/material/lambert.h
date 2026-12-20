@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // Lambert's BSDF, the BSDF of an ideally matte surface. It is the BSDF of
-// the fallback material. A CPU device shades every surface with it, in the
+// the fallback material. Every device shades every surface with it, in the
 // base color of the surface's material. The code is single-source, runs on the
 // hot path, and does not allocate
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).

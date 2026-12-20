@@ -6,9 +6,9 @@ module has two parts:
 - The base color of a material network. The base color is the share of the
   light that a matte surface of that material sends back. The denoiser reads
   it as the albedo.
-- The BSDF of the fallback material, an ideally matte surface. A CPU device
-  shades every surface with this BSDF, in the base color of the surface's
-  material.
+- The BSDF of the fallback material, an ideally matte surface. Every device,
+  CPU or GPU, shades every surface with this BSDF, in the base color of the
+  surface's material.
 
 The base color is host code. Each device resolves it once per material, at
 each commit. The device then looks it up by material id as it renders. The GPU

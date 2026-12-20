@@ -28,7 +28,7 @@
 //    a. It prepares the product once.
 //    b. It takes batches of about contract::pass::kBatchTarget from the
 //       counter.
-//    c. It renders each batch in one launch over the whole data window.
+//    c. It renders each batch over the whole data window, in waves of paths.
 //    d. It has the module copy the device film into the host's copy after a
 //       batch when a copy request asks, and once after the last batch.
 //    e. When a launch or a copy fails, it tells the counter the passes lost
@@ -228,8 +228,8 @@ class ModuleBackedDevice final : public pipeline::Device {
   // OptiX may fail on one GPU while the other devices render on.
   [[nodiscard]] bool CanSitOut() const override { return true; }
 
-  // Takes batches of about kBatchTarget. It renders each in one launch, and
-  // waits for the launch before it takes the next batch. It has the module
+  // Takes batches of about kBatchTarget. It renders each in waves of paths,
+  // and waits for the batch before it takes the next one. It has the module
   // copy the film into `film` as a FilmHandOff decides:
   // - after the batch that follows a copy request;
   // - before the feed waits for passes, on a render node;

@@ -6,6 +6,10 @@ A batch gains a third limit: the device must finish it before the others
 finish the rest. Once every device shows a time, the share of the passes
 at hand follows each device's rate. A device's time lasts the run.
 
+Built since this record: the lights of the sky. A ray that leaves the scene
+adds the light of the domes and distant lights it sees, weighed by MIS
+(`include/umbra/render/backend/integrator/light_met.h`).
+
 This decision revises four records:
 
 - docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md. Under

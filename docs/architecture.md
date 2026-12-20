@@ -420,8 +420,9 @@ structures and in how they split a batch:
   data window cut into square tiles (`kTileSize`). oneTBB hands the tiles
   to its arena's threads. Each thread renders every pass of the batch in
   its tile.
-- The GPU device builds OptiX GAS and IAS. It renders a batch of passes per
-  launch, over the whole data window.
+- The GPU device builds OptiX GAS and IAS. It renders a batch of passes
+  over the whole data window, in waves of paths. Each stage of a wave is an
+  OptiX launch.
 
 Both run the same single-source code for camera rays, the pixel filter, the
 sampler, a path's wavelengths and the film. clang compiles that code for the
@@ -1434,7 +1435,7 @@ Each device's figures go to the debug log, one line per device.
  render node: the product's counter, fed by its blocks (BlockFeed)
  cpu0 ── take batch (~100 ms) ─► render into its device film ─► take batch ─► …
  cpu1 ── take batch (~100 ms) ─► render into its device film ─► …
- gpu0 ── take batch (~100 ms, one launch) ─► render into its device film ─► …
+ gpu0 ── take batch (~100 ms, in waves) ─► render into its device film ─► …
               │ a partial film due, or a device waiting for passes:
               │ after the batch rendering, each hands its device film over
               ▼   and restarts it at zero passes
