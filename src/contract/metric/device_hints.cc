@@ -22,10 +22,12 @@
 //
 //    The combined case of BM_Render measures δ: the GPU's rate beside the
 //    CPU against its rate alone
-//    (benchmarks/device/pipeline/render_throughput.h). kPaidRatio stays just
-//    under the δ / (1 − δ) it measured, so the hint fires only for a device
-//    that surely does not pay. The remedy lists the devices that pay, for
-//    --devices. umbra never leaves a device out on its own
+//    (benchmarks/device/pipeline/render_throughput.h). kPaidRatio is the
+//    middle of the δ / (1 − δ) it measured. A device near it is about even:
+//    leaving it out changes the render node's speed by a few percent either
+//    way. A device far under it costs more than it renders. The remedy lists
+//    the devices that pay, for --devices. umbra never leaves a device out on
+//    its own
 //    (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 //
 //    A device is weighed against the fastest, not the render node's total.
@@ -59,8 +61,9 @@ constexpr Fraction kSlowedShare(0.1F);
 
 // The ratio of a device's passes to the fastest device's below which it
 // does not pay for what it costs the other devices. The combined case of
-// BM_Render measured δ / (1 − δ) at 5.4% to 6.5% (see the file's
-// description).
+// BM_Render measured δ / (1 − δ) at 3.5% to 6.5%, with a CPU of 64 threads
+// beside one GPU, over the plane and the cloud at 1080p and 256 passes (see
+// the file's description).
 constexpr Fraction kPaidRatio(0.05F);
 
 // The fewest passes of the fastest device from which the rule tells a
