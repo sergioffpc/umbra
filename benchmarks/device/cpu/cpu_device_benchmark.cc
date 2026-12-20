@@ -53,6 +53,8 @@
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
 
@@ -101,8 +103,9 @@ MadeDevice MakeCommitted(pipeline::RenderedScene scene,
       !initialized.has_value()) {
     return std::unexpected(initialized.error());
   }
-  auto device =
-      std::make_unique<CpuDevice>(base::identity::NumaNode{0}, tile_size);
+  auto device = std::make_unique<CpuDevice>(
+      base::identity::NumaNode{0},
+      base::math::Vector2i<base::math::Raster>(tile_size, tile_size));
   if (auto committed = pipeline::CommitScene(*device, scene);
       !committed.has_value()) {
     return std::unexpected(committed.error());
@@ -143,7 +146,7 @@ void RenderOnTiles(benchmark::State& state, pipeline::RenderedScene scene,
 // Measures the render throughput of the device of node 0, with tiles of
 // kTileSize, over `scene`.
 void BM_Render(benchmark::State& state, pipeline::RenderedScene scene) {
-  RenderOnTiles(state, scene, kTileSize);
+  RenderOnTiles(state, scene, kTileSize.x());
 }
 BENCHMARK_CAPTURE(BM_Render, plane, pipeline::RenderedScene::kPlane)
     ->Apply(pipeline::RenderThroughputCases);

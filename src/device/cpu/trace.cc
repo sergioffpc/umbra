@@ -189,7 +189,7 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
       .kind = placement.kind,
       .id = placement.id,
       .instance = placement.instance,
-      .placement = ray_hit.hit.instID[0],
+      .placement = TlasIndex(ray_hit.hit.instID[0]),
       .side = facing.side,
       // A light's user geometry has one primitive.
       .primitive = prototype ? ray_hit.hit.primID : 0U,
@@ -220,7 +220,9 @@ bool IsOccluded(RTCScene UMBRA_NULLABLE top,
 
 const Placement& PlacementOf(const Held& held, const Hit& hit)
     [[clang::nonblocking]] {
-  return std::span(held.placements).subspan(hit.placement, 1).front();
+  return std::span(held.placements)
+      .subspan(hit.placement.Position(), 1)
+      .front();
 }
 
 base::colorimetry::Color BaseColorOf(const Held& held, const Hit& hit)
