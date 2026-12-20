@@ -21,9 +21,10 @@
 // (include/umbra/contract/metric/commit_figures.h). The loader's memory holds
 // that data, so nothing is allocated across the boundary.
 //
-// The GPU renders a batch of sample passes in one launch over the whole data
-// window. include/umbra/contract/pass/pass_counter.h defines sample passes.
-// src/device/gpu/backend/pipeline.h says how the GPU traces rays with OptiX.
+// The GPU renders a batch of sample passes over the whole data window, in
+// waves of paths. include/umbra/contract/pass/pass_counter.h defines sample
+// passes. src/device/gpu/backend/pipeline.h says how the GPU traces rays with
+// OptiX.
 
 #pragma once
 
@@ -293,11 +294,11 @@ struct ModuleApi {
   ModuleStatus (*prepare_render)(
       ModuleDevice* gpu, const contract::product::FrameParameters* frame);
 
-  // Renders the passes of `batch` in one launch over every pixel of the data
-  // window, into the device film of the prepared product. The device film
-  // holds a running mean over the `rendered` passes. Each pixel folds its
-  // mean of the batch into that running mean. The call waits for the
-  // launch. It writes into *counted the samples the launch dropped as not
+  // Renders the passes of `batch` over every pixel of the data window, in
+  // waves of paths, into the device film of the prepared product. The device
+  // film holds a running mean over the `rendered` passes. Each pixel folds
+  // its mean of the batch into that running mean. The call waits for the
+  // batch. It writes into *counted the samples the batch dropped as not
   // finite, and the rays it traced.
   ModuleStatus (*render_passes)(ModuleDevice* gpu,
                                 contract::film::PassBatch batch,
