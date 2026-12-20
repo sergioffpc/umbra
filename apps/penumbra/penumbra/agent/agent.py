@@ -16,13 +16,13 @@ The agent takes one step every heartbeat period H:
    agent removes the container. A running container becomes the host's
    one invocation. An agent that restarts thus finds its invocations by
    their labels, and loses no exit status.
-3. **Beat.** The agent sends the invocation's new output, as ``podman logs
-   --timestamps`` gives it. It also sends the farm's mounts that the host
-   lacks. The answer may order the invocation stopped. The agent then runs
-   ``podman stop``: SIGTERM, which suspends umbra with 75, then SIGKILL
-   after the grace period. The answer also names the images of the
-   unfinished jobs. The agent removes the other images of the repositories
-   it ran.
+3. **Beat.** The agent sends the invocation's new output, each line with
+   its time stamp, as podman's log gives it. It also sends the farm's
+   mounts that the host lacks. The answer may order the invocation
+   stopped. The agent then has podman stop it: SIGTERM, which suspends
+   umbra with 75, then SIGKILL after the grace period. The answer also
+   names the images of the unfinished jobs. The agent removes the other
+   images of the repositories it ran.
 4. **Fence.** After F seconds without reaching the engine, the agent stops
    the invocation as above. It starts nothing until the engine answers
    again. The engine queues the task again only after L. L is longer than

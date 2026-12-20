@@ -10,9 +10,14 @@ penumbra must be of the CMake project version, for two reasons:
 - An engine refuses an agent of another version
   (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
 
+The image is chiseled
+(docs/adr/0079-the-agent-drives-podman-through-its-rest-api.md). Its one
+program is Python, which runs penumbra. It has no shell, no package manager
+and no container engine: the agent speaks to the host's podman through its
+REST API. /var/lib/penumbra is a directory of user 65532.
+
 With no network, the command then runs penumbra's ``--version``,
-``engine --help`` and ``agent --help``. It also runs ``podman --version``,
-the podman client that the agent drives.
+``engine --help`` and ``agent --help``.
 
 The command needs docker. It pulls the image when docker does not have it.
 It checks the image on the machine's own architecture.
@@ -23,7 +28,9 @@ Usage: python3 -m forge release --penumbra-image IMAGE
 import argparse
 from collections.abc import Sequence
 import json
+import re
 import subprocess
+import tarfile
 
 from checks import git
 from forge import github
@@ -37,6 +44,14 @@ CONFIG = {
     "Cmd": ["--help"],
     "WorkingDir": "/var/lib/penumbra",
 }
+# The image's one program, Python, which runs penumbra.
+PYTHON = "usr/bin/python3.14"
+# The directory of the engine's data, which penumbra's user owns.
+DATA = "var/lib/penumbra"
+# A program of a container engine, which the agent reaches on the host.
+CONTAINER_ENGINE = re.compile(
+    r"(^|/)(podman|crun|runc|conmon|netavark|aardvark-dns)$"
+)
 
 
 def config_errors(config: dict) -> list[str]:
@@ -48,16 +63,59 @@ def config_errors(config: dict) -> list[str]:
     ]
 
 
-def run(image: str, *args: str, entrypoint: str | None = None) -> str | None:
+def file_system_errors(entries: dict[str, tarfile.TarInfo]) -> list[str]:
+    """Returns how the image's file system breaks the contract.
+
+    Args:
+        entries: The entries of the file system, by path.
+    """
+    errors = []
+    if PYTHON not in entries:
+        errors.append(f"the image has no /{PYTHON}")
+    programs = sorted(
+        path
+        for path, entry in entries.items()
+        if release_image.PROGRAM.match(path)
+        and not entry.isdir()
+        and path != PYTHON
+    )
+    if programs:
+        errors.append("the image has programs: " + " ".join(programs))
+    others = sorted(
+        path
+        for path, entry in entries.items()
+        if (
+            not entry.isdir()
+            and (
+                release_image.SHELL_OR_PACKAGE_MANAGER.search(path)
+                or CONTAINER_ENGINE.search(path)
+            )
+        )
+        or release_image.PACKAGE_MANAGER_STATE.search(path)
+    )
+    if others:
+        errors.append(
+            "the image has a shell, a package manager or a container"
+            " engine: " + " ".join(others)
+        )
+    data = entries.get(DATA)
+    if data is None:
+        errors.append(f"the image has no /{DATA}")
+    elif not data.isdir() or (data.uid, data.gid) != (UID, UID):
+        errors.append(
+            f"/{DATA} is not a directory owned by {UID}"
+            f" ({data.uid}:{data.gid})"
+        )
+    return errors
+
+
+def run(image: str, *args: str) -> str | None:
     """Runs the image with no network, and returns its standard output.
 
     Returns None when the run fails.
     """
-    command = ["docker", "run", "--rm", "--network=none"]
-    if entrypoint:
-        command.append(f"--entrypoint={entrypoint}")
     result = subprocess.run(
-        [*command, image, *args],
+        ["docker", "run", "--rm", "--network=none", image, *args],
         stdout=subprocess.PIPE,
         text=True,
         check=False,
@@ -68,7 +126,7 @@ def run(image: str, *args: str, entrypoint: str | None = None) -> str | None:
 
 
 def start_errors(image: str, version: str) -> list[str]:
-    """Returns how penumbra and podman fail to start in the image."""
+    """Returns how penumbra fails to start in the image."""
     errors = []
     printed = run(image, "--version")
     if printed is None:
@@ -81,8 +139,6 @@ def start_errors(image: str, version: str) -> list[str]:
     for command in ("engine", "agent"):
         if run(image, command, "--help") is None:
             errors.append(f"penumbra {command} --help fails")
-    if run(image, "--version", entrypoint="podman") is None:
-        errors.append("podman --version fails")
     return errors
 
 
@@ -106,12 +162,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "image", "inspect", "--format", "{{json .Config}}", image
             )
         )
+        entries = release_image.file_system(image)
     except github.StepError as error:
         github.error(str(error))
         return 1
     cmake_lists = git.REPO_ROOT / "CMakeLists.txt"
     version = release.project_version(cmake_lists.read_text(encoding="utf-8"))
-    errors = [*config_errors(config), *start_errors(image, version)]
+    errors = [
+        *config_errors(config),
+        *file_system_errors(entries),
+        *start_errors(image, version),
+    ]
     for message in errors:
         github.error(message)
     if errors:

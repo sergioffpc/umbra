@@ -649,8 +649,9 @@ jobs:
           tags: ${{ env.PENUMBRA }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
 
-      # Its user, entrypoint, command and working directory, and penumbra,
-      # of the CMake project version, and podman starting in it.
+      # Its user, entrypoint, command and working directory, Python as its
+      # one program, with no shell and no container engine, and penumbra,
+      # of the CMake project version, starting in it.
       - name: penumbra's contract and start
         run: python3 -m forge release --penumbra-image "$PENUMBRA"
 

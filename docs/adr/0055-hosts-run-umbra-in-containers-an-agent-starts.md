@@ -1,5 +1,9 @@
 # Hosts run umbra in containers an agent starts
 
+Revised by docs/adr/0079-the-agent-drives-podman-through-its-rest-api.md.
+The agent speaks podman's REST API over the host's socket, and the penumbra
+image is chiseled, with no podman in it.
+
 This decision revises docs/adr/0005-releases-are-a-chiseled-image.md. A
 release also carries the `penumbra` image and the wheel of penumbra's
 command line.

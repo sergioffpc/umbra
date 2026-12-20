@@ -4,10 +4,10 @@
 
 The files are under the engine's data directory, never in the database.
 An agent sends its invocation's new output with each heartbeat, as lines of
-``podman logs --timestamps``. The engine appends the lines, as they came,
-to ``<data>/output/<invocation>.log``. The file is the invocation's whole
-output, which ``penumbra log`` shows. The engine deletes the file with its
-job once the retention period is over.
+podman's log, each with its time stamp. The engine appends the lines, as
+they came, to ``<data>/output/<invocation>.log``. The file is the
+invocation's whole output, which ``penumbra log`` shows. The engine
+deletes the file with its job once the retention period is over.
 """
 
 from collections.abc import Iterable
