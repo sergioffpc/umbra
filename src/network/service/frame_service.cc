@@ -409,6 +409,7 @@ protocol::RenderNodeFigures FrameService::FiguresOf(
         DeviceFiguresOf(stage, index, contract::metric::PhaseTime(tail)));
   }
   figures.film_wait = feeds_->film_wait();
+  figures.aside_wait = feeds_->aside_wait();
   if (const auto link = connection_->link(); link.has_value()) {
     figures.send_buffer_ceiling = link->send_buffer_ceiling;
   }

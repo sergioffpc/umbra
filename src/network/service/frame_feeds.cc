@@ -4,7 +4,7 @@
 // How a render node's feeds ask for passes and send their partial films.
 // src/network/service/frame_feeds.h says what the feeds are. Within the render
 // node's run, they take steps 4 to 6 of src/network/service/render_node.cc, and
-// the film wait of step 8.
+// the film wait and aside wait of step 8.
 //
 // Two rules keep the devices from waiting on a send:
 // 1. One lock guards all the feeds' state. A device's take holds it only to
@@ -27,6 +27,7 @@
 #include <optional>
 #include <utility>
 
+#include "film_waits.h"
 #include "outbox.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
@@ -86,7 +87,7 @@ void FrameFeeds::Begin(base::quantity::FrameIndex frame,
   asking_ = Asking::kNo;
   commit_ = Commit::kPending;
   fit_ = 0;
-  film_wait_ = {};
+  waits_.NewFrame();
 }
 
 void FrameFeeds::Committed(std::uint32_t fit) {
@@ -130,20 +131,24 @@ void FrameFeeds::Give(const protocol::PassBlock& block) {
   AskIfDue();
 }
 
-FrameFeeds::Mark FrameFeeds::SendMark() const {
+FilmWaits::Mark FrameFeeds::SendMark() const {
   const std::scoped_lock lock(mutex_);
-  return MarkAt(std::chrono::steady_clock::now());
+  return waits_.MarkAt(std::chrono::steady_clock::now());
 }
 
-void FrameFeeds::WaitedSince(const Mark& start) {
+void FrameFeeds::WaitedSince(const FilmWaits::Mark& start, WaitKind kind) {
   const std::scoped_lock lock(mutex_);
-  const Mark now = MarkAt(std::chrono::steady_clock::now());
-  film_wait_ += now.sending - start.sending;
+  waits_.Waited(start, std::chrono::steady_clock::now(), kind);
 }
 
 std::chrono::steady_clock::duration FrameFeeds::film_wait() const {
   const std::scoped_lock lock(mutex_);
-  return film_wait_;
+  return waits_.film_wait();
+}
+
+std::chrono::steady_clock::duration FrameFeeds::aside_wait() const {
+  const std::scoped_lock lock(mutex_);
+  return waits_.aside_wait();
 }
 
 protocol::NodeHeartbeat FrameFeeds::Heartbeat() const {
@@ -457,27 +462,14 @@ std::optional<base::quantity::ProductIndex> FrameFeeds::FirstGranted() const {
       static_cast<std::uint32_t>(found - film_feeds_.begin()));
 }
 
-FrameFeeds::Mark FrameFeeds::MarkAt(
-    std::chrono::steady_clock::time_point when) const {
-  return {
-      .when = when,
-      .sending = sent_time_ + (sending_since_.has_value()
-                                   ? when - *sending_since_
-                                   : std::chrono::steady_clock::duration{}),
-  };
-}
-
 void FrameFeeds::StartSending() {
   const std::scoped_lock lock(mutex_);
-  sending_since_ = std::chrono::steady_clock::now();
+  waits_.StartSending(std::chrono::steady_clock::now());
 }
 
 void FrameFeeds::EndSending() {
   const std::scoped_lock lock(mutex_);
-  if (sending_since_.has_value()) {
-    sent_time_ += std::chrono::steady_clock::now() - *sending_since_;
-    sending_since_.reset();
-  }
+  waits_.EndSending(std::chrono::steady_clock::now());
 }
 
 void FrameFeeds::SendTaken(contract::pass::PartialFilms& partial,
@@ -529,13 +521,16 @@ namespace {
 // finds it wanted. It marks it again once the device has handed it over:
 // see HandedOverWaiting. Then it marks where the wait began, on the clock
 // of the films' sends. The part of the wait that a film spent going out
-// counts as the film wait.
+// counts as the film wait, or as the aside wait for a device that stepped
+// aside (src/network/service/film_waits.h).
 class Waiting final : public contract::pass::FeedIdle {
  public:
+  // The wait of a device of the `index`th product, for `kind`.
   Waiting(FrameFeeds& owner UMBRA_LIFETIME_CAPTURE_BY_THIS,
           base::quantity::ProductIndex index,
-          contract::pass::FeedIdle& idle UMBRA_LIFETIME_CAPTURE_BY_THIS)
-      : owner_(&owner), index_(index), idle_(&idle) {}
+          contract::pass::FeedIdle& idle UMBRA_LIFETIME_CAPTURE_BY_THIS,
+          WaitKind kind)
+      : owner_(&owner), index_(index), idle_(&idle), kind_(kind) {}
   void BeforeWait() override {
     owner_->Waiting(index_);
     idle_->BeforeWait();
@@ -548,7 +543,7 @@ class Waiting final : public contract::pass::FeedIdle {
   // Tells the owner how long the device waited, if it waited.
   void Done() const {
     if (start_.has_value()) {
-      owner_->WaitedSince(*start_);
+      owner_->WaitedSince(*start_, kind_);
     }
   }
 
@@ -556,8 +551,9 @@ class Waiting final : public contract::pass::FeedIdle {
   FrameFeeds* owner_;
   base::quantity::ProductIndex index_;
   contract::pass::FeedIdle* idle_;
+  WaitKind kind_;
   // Where the wait began, if it began.
-  std::optional<FrameFeeds::Mark> start_;
+  std::optional<FilmWaits::Mark> start_;
 };
 
 }  // namespace
@@ -565,7 +561,7 @@ class Waiting final : public contract::pass::FeedIdle {
 contract::film::PassBatch NodeFeed::TakeOrIdle(base::quantity::PassCount size,
                                                contract::pass::FeedIdle& idle) {
   owner_->AskIfDue();
-  Waiting waiting(*owner_, index_, idle);
+  Waiting waiting(*owner_, index_, idle, WaitKind::kForPasses);
   const contract::film::PassBatch batch = blocks_.TakeOrIdle(size, waiting);
   waiting.Done();
   owner_->AskIfDue();
@@ -575,7 +571,7 @@ contract::film::PassBatch NodeFeed::TakeOrIdle(base::quantity::PassCount size,
 contract::pass::AfterRefusal NodeFeed::AwaitChange(
     contract::pass::FeedIdle& idle) {
   owner_->AskIfDue();
-  Waiting waiting(*owner_, index_, idle);
+  Waiting waiting(*owner_, index_, idle, WaitKind::kAside);
   const contract::pass::AfterRefusal after = blocks_.AwaitChange(waiting);
   waiting.Done();
   owner_->AskIfDue();

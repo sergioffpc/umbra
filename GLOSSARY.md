@@ -347,6 +347,17 @@ T with each block
 (docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md).
 _Avoid:_ partial-film interval
 
+**Film wait**:
+The film wait is the time a render node's devices waited for passes, with
+none at hand, during a partial film's send. It is summed over the devices.
+The frame may lose that time to its partial films.
+
+**Aside wait**:
+The aside wait is the time a render node's devices waited after they stepped
+aside, during a partial film's send. It is summed over the devices. The faster devices render meanwhile, so the frame goes on
+(docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md).
+_Avoid:_ idle wait, tail wait
+
 ## The render farm
 
 **Engine**:

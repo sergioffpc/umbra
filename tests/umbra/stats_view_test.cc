@@ -53,7 +53,7 @@ using ::umbra::stats::RunText;
 std::string Report(std::string_view frame, double seconds,
                    std::string_view nodes = {}, std::string_view members = {}) {
   return std::format(
-      R"({{"schema":3,"run":{{"umbra":"0.5.0","commit":null,)"
+      R"({{"schema":4,"run":{{"umbra":"0.5.0","commit":null,)"
       R"("scene":"examples/cornell_box.usda","settings":"/Render/final"}},)"
       R"("frame":{},"seconds":{},"end_seconds":9.3,"render_seconds":8.5,)"
       R"("peak_rss_bytes":568365056,)"
@@ -87,7 +87,7 @@ std::string Report(std::string_view frame, double seconds,
       R"("products":[{{"passes":256,"batches":126,"batch_seconds":0.067,)"
       R"("seconds":8.47,"waiting_seconds":0.0084}}],)"
       R"("waiting_seconds":0.933}}],)"
-      R"("film_wait_seconds":0.0045,)"
+      R"("film_wait_seconds":0.0045,"aside_wait_seconds":0.012,)"
       R"("system":{{"major_faults":1,"memory_stalled_seconds":0.0,)"
       R"("memory_limit_bytes":null,"memory_limit_reached":0,)"
       R"("cpu_limit":null,"throttled_seconds":0.0,"cpus":12}},)"
@@ -151,6 +151,8 @@ TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
            "  passes: 256, 30.2 passes/s",
            "  films: 9 films, 108 MiB received, 13.3 MB/s, every 1.00 s, "
            "cost 21 ms",
+           "  film wait: 5 ms",
+           "  aside wait: 12 ms",
            "  time: 9.33 s",
            "  load: 4 ms, 1 layer, 35 prims, 8.79 KiB",
            "  load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written",

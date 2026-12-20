@@ -33,6 +33,7 @@
 #include <utility>
 #include <vector>
 
+#include "film_waits.h"
 #include "outbox.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
@@ -188,23 +189,25 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // frame's count past 32 bits (include/umbra/contract/film/film_layout.h).
   void Give(const protocol::PassBlock& block) UMBRA_EXCLUDES(mutex_);
 
-  // An instant on the clock of the films' sends. It holds when the instant
-  // was, and the time films had spent going out by then.
-  struct Mark {
-    std::chrono::steady_clock::time_point when;
-    std::chrono::steady_clock::duration sending{};
-  };
-
   // Now, on the clock of the films' sends.
-  [[nodiscard]] Mark SendMark() const UMBRA_EXCLUDES(mutex_);
+  [[nodiscard]] FilmWaits::Mark SendMark() const UMBRA_EXCLUDES(mutex_);
 
-  // Records that a device waited for passes from `start` until now. The
-  // time a film went out meanwhile counts into the frame's film wait.
-  void WaitedSince(const Mark& start) UMBRA_EXCLUDES(mutex_);
+  // Records that a device waited for passes, for `kind`, from `start` until
+  // now. The time a film went out meanwhile counts into that kind's sum
+  // (src/network/service/film_waits.h).
+  void WaitedSince(const FilmWaits::Mark& start, WaitKind kind)
+      UMBRA_EXCLUDES(mutex_);
 
-  // The film wait: the time the devices waited for passes while a film was
-  // going out, since the frame began, summed over the devices.
+  // The film wait: the time the devices waited for passes, with none at
+  // hand, while a film was going out, since the frame began, summed over
+  // the devices.
   [[nodiscard]] std::chrono::steady_clock::duration film_wait() const
+      UMBRA_EXCLUDES(mutex_);
+
+  // The aside wait: the time the devices waited after they stepped aside,
+  // while a film was going out, since the frame began, summed over the
+  // devices.
+  [[nodiscard]] std::chrono::steady_clock::duration aside_wait() const
       UMBRA_EXCLUDES(mutex_);
 
   // The heartbeat: the frame, and the passes finished of each of its
@@ -383,10 +386,6 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   [[nodiscard]] std::optional<base::quantity::ProductIndex> FirstGranted() const
       UMBRA_REQUIRES(mutex_);
 
-  // The mark of `when`, on the clock of the films' sends.
-  [[nodiscard]] Mark MarkAt(std::chrono::steady_clock::time_point when) const
-      UMBRA_REQUIRES(mutex_);
-
   // Records that a film is going out from now.
   void StartSending() UMBRA_EXCLUDES(mutex_);
 
@@ -447,14 +446,9 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // Whether the render node leaves. No feed hands out a pass after.
   enum class Leaving : std::uint8_t { kNo, kYes };
   Leaving leaving_ UMBRA_GUARDED_BY(mutex_) = Leaving::kNo;
-  // The time the films sent whole spent going out. The film going out, if
-  // any, goes since sending_since_. Both are real time, as a device waits
-  // in real time.
-  std::chrono::steady_clock::duration sent_time_ UMBRA_GUARDED_BY(mutex_){};
-  std::optional<std::chrono::steady_clock::time_point> sending_since_
-      UMBRA_GUARDED_BY(mutex_);
-  // See film_wait().
-  std::chrono::steady_clock::duration film_wait_ UMBRA_GUARDED_BY(mutex_){};
+  // The films' sends, and the devices' waits that overlapped them. Both
+  // are in real time, as a device waits in real time.
+  FilmWaits waits_ UMBRA_GUARDED_BY(mutex_);
   // Signalled when film_feeds_ or stopped_ changes. It waits on mutex_ itself.
   std::condition_variable_any films_changed_;
   // The films' thread. It is last, so it starts once the rest is made.

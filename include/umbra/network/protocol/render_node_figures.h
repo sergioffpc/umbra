@@ -110,10 +110,17 @@ struct RenderNodeFigures {
   contract::metric::PhaseTime commit{};
   // Each device of the render node, in the order its join gave them.
   std::vector<DeviceFigures> devices;
-  // The time the devices waited for passes while a partial film of theirs
-  // was still going out, summed over the devices. The network-buffer hint
-  // reads it (include/umbra/contract/metric/hints.h).
+  // The film wait: the time the devices waited for passes, with none at
+  // hand, while a partial film of theirs was still going out, summed over
+  // the devices. The network-buffer hint reads it
+  // (include/umbra/contract/metric/hints.h).
   contract::metric::PhaseTime film_wait{};
+  // The aside wait: the time the devices waited after they stepped aside,
+  // while a partial film of theirs was still going out, summed over the
+  // devices
+  // (docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md).
+  // The other devices rendered meanwhile, so no hint reads it.
+  contract::metric::PhaseTime aside_wait{};
   // The largest size the kernel lets the connection's send buffer grow to.
   // The send buffer carries the partial films. It is empty over a
   // transport in memory, or when the kernel's limits cannot be read.

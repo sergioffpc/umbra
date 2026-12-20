@@ -200,9 +200,10 @@ struct NodeLink {
   // The time the render node's devices spent rendering the frame, summed
   // over its devices.
   PhaseTime rendering{};
-  // The part of `rendering` that the devices waited for passes while a film
-  // of theirs was still being sent, summed over the devices. A film still
-  // on its way holds up the next one, and the product's end with it.
+  // The film wait, summed over the devices: the part of `rendering` they
+  // waited for passes with none at hand, while a film of theirs went out. A
+  // film still on its way holds up the next one, and the product's end with
+  // it. A device that stepped aside adds nothing to it.
   PhaseTime film_wait{};
   // The bytes the coordinator node received from the render node over the
   // frame, mostly its films.
