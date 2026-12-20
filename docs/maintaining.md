@@ -715,8 +715,9 @@ To cut a release:
       it the penumbra image, `docker/penumbra.Dockerfile`.
    6. `python3 -m forge release --penumbra-image` checks the penumbra
       image. It runs as UID 65532 from `/var/lib/penumbra`, and penumbra is
-      of the CMake project version. The engine, the agent and podman start
-      in it.
+      of the CMake project version. Its one program is Python, with no
+      shell, no package manager and no container engine. The engine and
+      the agent start in it.
    7. `python3 -m forge release --penumbra-sbom` writes the penumbra
       image's SBOM. The assets keep it with the wheel, as the run's
       `release-penumbra-assets-<arch>` artifact.

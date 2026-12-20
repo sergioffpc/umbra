@@ -321,8 +321,8 @@ def create_app(
         responses=NOT_FOUND,
         response_class=responses.PlainTextResponse,
         summary="An invocation's output",
-        description="Everything it wrote, as `podman logs --timestamps`"
-        " gave it.",
+        description="Everything it wrote, each line with its time stamp,"
+        " as podman's log gave it.",
     )
     def invocation_output(invocation: int) -> responses.PlainTextResponse:
         farm.invocation(invocation)

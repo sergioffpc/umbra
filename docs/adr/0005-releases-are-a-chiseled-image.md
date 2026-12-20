@@ -1,12 +1,15 @@
 # Releases are a chiseled OCI image
 
-This decision is revised by two ADRs:
+This decision is revised by three ADRs:
 
 - docs/adr/0029-linux-arm64-is-a-native-target.md makes the image a
   manifest list of `linux/amd64` and `linux/arm64`.
 - docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md adds to a
   release the `penumbra` image, tagged as umbra's is. It also adds the
   wheel of penumbra's command line to the GitHub Release's assets.
+- docs/adr/0079-the-agent-drives-podman-through-its-rest-api.md chisels the
+  `penumbra` image too, from the same Ubuntu release and slices. Its one
+  program is Python.
 
 A release of umbra is one container image, `ghcr.io/sergioffpc/umbra`, and
 nothing else to run. Its tag's GitHub Release carries the notes and the

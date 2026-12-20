@@ -120,8 +120,9 @@ digest it was submitted with, its resumes included.
 
 As the farm's user on the host, start the user's podman socket, then the
 agent. The agent reaches the engine and the socket, and sees the farm's
-mounts and the GPUs. It introduces the host to the engine under the host's
-name:
+mounts and the GPUs. It speaks podman's REST API over the socket, so the
+tasks' containers run in the user's podman. It introduces the host to the
+engine under the host's name:
 
 ```sh
 systemctl --user enable --now podman.socket
