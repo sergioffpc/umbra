@@ -23,10 +23,14 @@
 // 5. Release moves the film's two vectors out, and clears its passes. Reuse
 //    moves them in only when both vectors are empty and the film holds no
 //    pass. A refused storage is freed as Reuse returns, after the lock.
+// 6. Every call that changes a film's ranges stores their passes in the
+//    film's atomic count before it releases the lock. So once the lock is
+//    free, the count is the passes of the ranges.
 
 #include "umbra/contract/film/host_film.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <mutex>
 #include <ranges>
@@ -146,10 +150,15 @@ base::quantity::PassCount MergeFilm(const FilmView& film,
 FilmStorage HostFilm::Release() {
   const std::scoped_lock lock(mutex_);
   ranges_.Clear();
+  Publish();
   return {
       .means = std::exchange(means_, {}),
       .added = std::exchange(added_, {}),
   };
+}
+
+void HostFilm::Publish() {
+  passes_.store(ranges_.passes(), std::memory_order_release);
 }
 
 void HostFilm::Reuse(FilmStorage storage) {

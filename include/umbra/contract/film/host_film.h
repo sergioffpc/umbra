@@ -64,6 +64,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -156,8 +157,8 @@ struct FilmStorage {
 // thread. The render pass, or a render node's films' thread, reads it. A GPU
 // writes it through a device-to-host copy. A lock guards the copy. A device
 // takes the lock once per copy of its film, outside the hot path. So a
-// reader never sees half a copy. One HostFilm serves one device for one
-// render product.
+// reader never sees half a copy. Its passes are read without the lock
+// (passes()). One HostFilm serves one device for one render product.
 class HostFilm {
  public:
   // Replaces what it holds with a film laid out as `layout`, which averages
@@ -175,6 +176,7 @@ class HostFilm {
     std::expected<void, base::core::Error> copied =
         copy(std::span<float>(means_));
     ranges_ = copied.has_value() ? ranges : PassRanges();
+    Publish();
     return copied;
   }
 
@@ -204,6 +206,7 @@ class HostFilm {
       FoldFilm(means_, added_, layout);
     }
     ranges_.Add(ranges);
+    Publish();
     return copied;
   }
 
@@ -230,6 +233,13 @@ class HostFilm {
         .ranges = &ranges_,
     });
     ranges_.Clear();
+    Publish();
+  }
+
+  // The passes it holds, read without the lock, so it never waits for a
+  // copy. While a call holds the lock, it gives the passes from before it.
+  [[nodiscard]] base::quantity::PassCount passes() const {
+    return passes_.load(std::memory_order_acquire);
   }
 
   // Gives up its memory, under the lock. It then holds no memory and no
@@ -245,6 +255,9 @@ class HostFilm {
   void Reuse(FilmStorage storage) UMBRA_EXCLUDES(mutex_);
 
  private:
+  // Copies the passes of ranges_ into passes_, after each change of ranges_.
+  void Publish() UMBRA_REQUIRES(mutex_);
+
   // Held while the film is written or read.
   mutable std::mutex mutex_;
   // The film's means, as large as its layout's floats.
@@ -253,6 +266,9 @@ class HostFilm {
   PassRanges ranges_ UMBRA_GUARDED_BY(mutex_);
   // Where Add copies a film handed over, before Add folds it into means_.
   std::vector<float> added_ UMBRA_GUARDED_BY(mutex_);
+  // The passes of ranges_, stored under the lock. See passes().
+  std::atomic<base::quantity::PassCount> passes_;
+  static_assert(std::atomic<base::quantity::PassCount>::is_always_lock_free);
 };
 
 // The hand-off: what a device's loop over its batches gives the host.

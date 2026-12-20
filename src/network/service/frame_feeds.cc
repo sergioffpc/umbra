@@ -6,14 +6,30 @@
 // node's run, they take steps 4 to 6 of src/network/service/render_node.cc, and
 // the film wait and aside wait of step 8.
 //
-// Two rules keep the devices from waiting on a send:
+// Three rules keep the devices from waiting on a send or on each other:
 // 1. One lock guards all the feeds' state. A device's take holds it only to
 //    read and update that state. A request for passes or a kFilmReady is
 //    posted to the Outbox once the lock is released. The films' thread
-//    sends a film with the lock released.
+//    sends a film with the lock released. Under the lock, the feeds count
+//    the passes handed over without any film's lock
+//    (PartialFilms::HandedOver). So no thread holds the feeds' lock while it
+//    waits for a device's hand-over.
 // 2. A product frame keeps its partial films until its last film is out.
 //    Finished waits for the film in flight, if any. A frame begins only once
 //    every product of the frame before has finished.
+// 3. A count of the passes handed over may miss a hand-over in progress on
+//    another device. It never holds passes a take has taken. So:
+//    a. No film is lost. Each device, once its hand-over returns, counts on
+//       its own thread under the lock (ReadyIfHandedOver, HandedOverWaiting).
+//       When it finds a film due already, that film's take comes after the
+//       hand-over and takes its passes. When it finds a film being sent, the
+//       films' thread counts after it, under the lock, as that film is out.
+//    b. No film is said due for passes already sent. A film is said due
+//       only while none is due. A take runs only while its film is due. It
+//       empties the films before the films' thread, under the lock, says
+//       that film is out.
+//    c. Finished counts once every device has returned, with no hand-over
+//       in progress. So its count is exact.
 
 #include "frame_feeds.h"
 

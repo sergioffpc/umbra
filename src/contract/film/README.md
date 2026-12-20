@@ -42,6 +42,8 @@ Public headers (`include/umbra/contract/film/`):
     `HostFilm` through a `FilmHandOff`. It does so after its last batch. It
     also does so after a batch when a render node's partial film raises a
     `CopyRequest` (`include/umbra/contract/product/film_schedule.h`).
+  - A `HostFilm` keeps the count of the passes it holds beside its lock. A
+    thread reads the count without waiting for a hand-over.
   - `TakeFilms` merges the device films, in the devices' order, into the
     render buffers and a count plane. Each pixel is the mean of the films'
     means, weighted by their counts of the pixel. Each plane folds as its
