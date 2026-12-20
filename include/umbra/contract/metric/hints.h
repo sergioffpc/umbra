@@ -6,6 +6,9 @@
 // when the render waited on something outside umbra: the disk, the
 // network, the memory or the CPU limits of a container. The hint says what
 // held the render back, and which setting of the system would lift it.
+// umbra also gives a hint when a setting of its own held the render back:
+// too many devices or render nodes for the frame's passes, or a device that
+// renders too little to pay for itself.
 //
 // A hint names three things:
 // 1. What was measured: the figures of the run that show the problem
@@ -22,9 +25,9 @@
 // kernel caps are a hint. Each threshold of a rule is a constant of
 // umbra's, chosen to stay quiet on a healthy machine. Most rules ignore a
 // phase shorter than a second: cpu-limit, cpu-pressure, memory-stall,
-// load-io, write-io, checkpoint-io, device-throttled, network-buffer and
-// too-few-passes. Such a phase is too short to be worth a change of the
-// system.
+// load-io, write-io, checkpoint-io, device-throttled, device-share,
+// network-buffer and too-few-passes. Such a phase is too short to be worth a
+// change of the system.
 //
 // The rules, by the name the report gives them:
 //
@@ -52,6 +55,10 @@
 //                    (base::machine::BlockedOn).
 //   device-throttled a device's clocks were slowed down, by heat or by its
 //                    power cap, 10% of its render time or more
+//   device-share     a device rendered under 5% as many of the frame's
+//                    passes as the fastest device of its render node, which
+//                    rendered 20 or more, and they rendered for a second or
+//                    more
 //   network-buffer   a render node's devices waited for a film of theirs
 //                    still being sent 10% of their render time or more,
 //                    while a kernel caps the connection's buffer below the
@@ -74,6 +81,8 @@
 // - checkpoint-io once for the coordinator node, which writes the checkpoints;
 // - device-throttled once per device of a render node, on the slowdowns
 //   its heartbeats said;
+// - device-share once per device of a render node that the frame fit, on
+//   the passes each of them rendered;
 // - network-buffer, retransmissions and film-interval once per render
 //   node's connection;
 // - too-few-passes once per frame.
@@ -82,6 +91,12 @@
 // keep every CPU it may run on busy. Then its own threads outnumber the
 // CPUs, and no other process causes the pressure. The margin of 10% keeps
 // the rule quiet for a frame whose CPUs are all but busy.
+//
+// device-share reads only figures of the run: each device's passes. The
+// pull of the passes gives each device passes in the ratio of its speed. So
+// few passes beside the fastest device's are a slow device. Its threshold
+// is what the fastest device loses to it, measured by the combined case of
+// BM_Render (src/contract/metric/device_hints.cc).
 //
 // film-interval reads only two figures of the run: the budget's T and the
 // bound that held it. What it finds is umbra's own choice
@@ -260,6 +275,34 @@ struct PassSpread {
 // Returns the too-few-passes hint of `spread`. None when the frame has at
 // least as many passes as devices, or rendered in less than a second.
 [[nodiscard]] std::optional<Hint> TooFewPassesHint(const PassSpread& spread);
+
+// The passes one device rendered of a frame, as the device-share rule reads
+// them.
+struct DevicePasses {
+  // The device, by its name on its render node ("cpu0").
+  std::string device;
+  // The passes it rendered, summed over the frame's products.
+  base::quantity::PassTotal passes;
+};
+
+// A render node's devices and the passes each rendered of a frame, as the
+// device-share rule reads them.
+struct DeviceShares {
+  // The render node, by its host's name.
+  base::identity::HostName render_node;
+  // The longest time one of its devices spent rendering the frame, summed
+  // over the products.
+  PhaseTime rendering{};
+  // Each device the frame fit, in the render node's order of its devices.
+  std::vector<DevicePasses> devices;
+};
+
+// Returns the device-share hints of `shares`, one per device that rendered
+// under 5% as many passes as the fastest device, in the devices' order.
+// Each remedy names the --devices that leaves out every such device. None
+// for a render node of one device, one whose fastest device rendered fewer
+// than 20 passes, or one whose devices rendered for less than a second.
+[[nodiscard]] std::vector<Hint> DeviceShareHints(const DeviceShares& shares);
 
 // A render node's partial films against the coordinator node's budget for them,
 // as the film-interval rule reads them. See

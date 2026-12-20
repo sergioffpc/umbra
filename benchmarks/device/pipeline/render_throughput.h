@@ -2,8 +2,11 @@
 // Copyright The Umbra Authors
 //
 // The render throughput cases measure how many samples per second a device
-// renders. Every kind of device runs them. A case times Device::Render of one
-// render product over a PassCounter, and the device takes every pass alone.
+// renders, alone or with others. Every kind of device runs them. A case times
+// Device::Render of one render product over a PassCounter. A device alone
+// takes every pass, and renders on the case's thread. Several devices take
+// the passes from one counter, each on a host thread of its own, as a render
+// node's devices do (include/umbra/device/pipeline/device_threads.h).
 // include/umbra/device/pipeline/device.h owns devices and products.
 // include/umbra/contract/pass/pass_counter.h owns sample passes.
 //
@@ -14,10 +17,11 @@
 //   w·h·s / rate seconds
 //
 // The scene is committed once, before any case times it. It stays committed
-// while the cases render it. Only the call to Render is timed. That time holds
-// every batch the device takes from the counter, its renders, and its copy of
-// the film to the host. It is what a frame's render phase costs a device,
-// beyond the merge.
+// while the cases render it. Only the call to Render is timed, from the
+// first device's start to the last device's return. That time holds every
+// batch the devices take from the counter, their renders, and their copies
+// of the film to the host. It is what a frame's render phase costs a render
+// node, beyond the merge.
 //
 // The cases cross four arguments:
 //
@@ -38,8 +42,30 @@
 //
 // - samples: the samples per second, w·h·s over the time;
 // - passes: the samples per pixel, s;
-// - batches: the batches the device took, from a render that records them;
-// - allocs_per_batch: the allocations of one render over its batches.
+// - batches: the batches the devices took, summed, in one render;
+// - allocs_per_batch: the allocations of one render over its batches;
+// - occupancy: the share of the render's time that the devices spent on
+//   batches, their batches' time summed over D devices times the render's
+//   time;
+// - waiting: the seconds of a render that a device spent outside its
+//   batches, the mean over the devices.
+//
+// A device waits as the product starts and ends on it: it prepares the
+// product, and copies its film to the host. Beside several devices, it
+// also waits for the last batches of the others, once the counter has no
+// pass left. That wait is the product's tail
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+//
+// A case of several devices also reports each device's figures, under its
+// name:
+//
+// - <device>_share: the share of the passes that the device rendered;
+// - <device>_waiting: the seconds of a render it spent outside its batches.
+//
+// The shares show whether a device pays for itself beside the others
+// (the device-share hint, include/umbra/contract/metric/hints.h). Google
+// Benchmark's allocs_per_iter counts each render's allocations, the host
+// threads of several devices included.
 //
 // The allocs_per_batch figure is informative. A render may allocate as it
 // starts and ends, between batches, but never inside one
@@ -60,6 +86,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <span>
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
@@ -90,6 +117,12 @@ inline constexpr std::uint32_t kCloudTriangles = 1'000'000;
 // arguments give its window, passes and vars. `device` holds the case's scene,
 // already committed (see the file's description).
 void RenderThroughput(benchmark::State& state, Device& device);
+
+// Times the render throughput case `state` names on `devices`, which take
+// the passes from one counter. Each device holds the case's scene, already
+// committed.
+void RenderThroughput(benchmark::State& state,
+                      std::span<Device* const> devices);
 
 // Registers `benchmark`'s cases over the windows, passes and vars of the
 // run's suite (bench::FullSuite). RenderThroughput times them, with the micro

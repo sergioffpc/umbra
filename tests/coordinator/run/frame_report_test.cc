@@ -341,6 +341,27 @@ TEST(FrameReportTest, ADeviceSlowedDownFiresAboutItAndIsReported) {
   EXPECT_NE(line->find(R"("device":"cpu1")"), std::string::npos) << *line;
 }
 
+// A device that rendered too small a share of its render node's passes
+// fires device-share, about its render node and itself. A device that sat
+// the frame out counts for neither. The case renders 2 passes on cpu0 and
+// 62 on cpu1, and cpu2 sits out.
+TEST(FrameReportTest, ADeviceOfASmallShareFiresAboutIt) {
+  RenderNodeFrame node = NodeOf(1, "render-01", 3, 62, PhaseTime(2.0));
+  node.figures->devices.at(0).products.front().passes =
+      base::quantity::PassCount(2);
+  node.figures->devices.at(2).fit = contract::metric::CommitFit::kSatOut;
+  node.figures->devices.at(2).products.front().passes =
+      base::quantity::PassCount(0);
+  const std::vector<contract::metric::Hint> hints =
+      ReportHints(ReportOf(64, {node}));
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.front().rule, "device-share");
+  EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-01"));
+  EXPECT_EQ(hints.front().device, "cpu0");
+  EXPECT_TRUE(hints.front().remedy.ends_with("--devices=cpu1"))
+      << hints.front().remedy;
+}
+
 // The coordinator node's checkpoints fire checkpoint-io as its writes fire
 // write-io. The frame's line holds each checkpoint written, and the
 // coordinator node's own machine with its CPU figures. The case blocks 3 s of a

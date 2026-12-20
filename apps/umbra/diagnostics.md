@@ -739,12 +739,15 @@ does not know reads every file of the same `schema`.
 
 A render that waited on something outside umbra ends with hints. Each hint
 says what held the render back, the figures that show it, and which setting
-of the system would lift it. The coordinator node reads every hint:
+of the system would lift it. A render whose own settings held it back ends
+with hints too: too many devices for its passes, or a device that renders
+too little to pay for itself. The coordinator node reads every hint:
 
 - the hints of a machine, once for the coordinator node's own machine, and
   once for each render node, from the figures it sent;
 - `checkpoint-io`, for the checkpoints the coordinator node wrote;
-- `device-throttled`, once for each device of each render node;
+- `device-throttled` and `device-share`, once for each device of each
+  render node;
 - the hints of the network and `film-interval`, once for each render node's
   connection;
 - `too-few-passes`, once per frame.
@@ -777,6 +780,7 @@ the names the report gives them:
 | `write-io` | Writing a product was blocked on IO half its time or more, under the same conditions as `load-io`, with umbra writing. | As `load-io`, for the file written. On a network mount: a local disk for the run, or `dd` and `ethtool`. On an other mount: a local disk for the run, or `dd`. On a disk: `w_await`. |
 | `checkpoint-io` | Writing a checkpoint was blocked on IO half its time or more, under the same conditions as `write-io`, its other mount included. A frame fires it once, for the first of its checkpoints that does. | As `write-io`: a run directory on a local disk. On a network mount, `dd` and `ethtool`. On an other mount, `dd`. On a disk, `iostat -x 1`'s `w_await`. |
 | `device-throttled` | A device's clocks were slowed down 10% of its render time or more, as its render node's heartbeats said. The hint names the device, its render node and the reason that slowed it down longest: `thermal`, too hot, or `power`, at its power cap or under a power brake. | `thermal`: the machine's cooling, `sensors` or `nvidia-smi -q -d TEMPERATURE`. `power`: the GPU's power limit, `nvidia-smi -q -d POWER`, raised with `nvidia-smi -pl` up to its maximum. |
+| `device-share` | A device rendered under 5% as many of the frame's passes as the fastest device of its render node, among the devices the frame fit. The fastest device rendered 20 passes or more, and the render node's devices rendered for a second or more. Each device takes passes as fast as it renders them, so few passes are a slow device. Its host thread, its cores and its film then cost the fastest device more than it renders. The figures are the `device_passes`, the `fastest_device_passes`, the `render_node_passes` and the `render_seconds`. The hint names the device and its render node. | The render node's other devices alone: `--devices=gpu0`, on `umbra render` or on `umbra join` of that render node. umbra never leaves a device out on its own. |
 | `network-buffer` | A render node's devices waited for passes 10% of their render time or more, while a partial film of theirs was still being sent. Meanwhile the render node's kernel or the coordinator node's caps the connection's buffer below the size umbra wants for it. | The kernel's limits raised to that size, on the coordinator node's machine and the render node's: `sysctl -w net.core.rmem_max=6250000 net.core.wmem_max=6250000`. |
 | `retransmissions` | 1% or more of the TCP segments sent to a render node in the frame, and 100 or more, were sent again. | The commands that find the link's errors: `ethtool -S`, `ip link show` and `tracepath` to the render node. |
 | `film-interval` | Keeping a render node's partial films within a tenth of the coordinator node's time needed a film interval beyond a minute. The coordinator node held the interval at a minute, so the partial films took more of its time. The figures are the mean `film_seconds` of a partial film, and `fold_seconds`, its part spent folding. The rest went to receiving. The figures also give `film_interval_wanted_seconds` and the `render_nodes` the interval was chosen among. The hint says whether receiving or folding took most of a partial film's time. | For a render of several frames, a render farm: the frames split across machines or smaller clusters, each rendering its own with `--frames=A..B`. For a render of one frame, fewer render nodes joined to `--cluster`: as many as keep the partial films within a tenth of the coordinator node's time. |

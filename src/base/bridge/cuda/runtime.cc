@@ -72,6 +72,10 @@ Result<void> SetDevice(identity::CudaOrdinal ordinal,
   return Check(cudaSetDevice(std::to_underlying(ordinal)), what);
 }
 
+Result<void> SleepWhileWaiting(const core::LazyFormat& what) {
+  return Check(cudaSetDeviceFlags(cudaDeviceScheduleBlockingSync), what);
+}
+
 Result<void> Synchronize(cudaStream_t stream, const core::LazyFormat& what) {
   return Check(cudaStreamSynchronize(stream), what);
 }

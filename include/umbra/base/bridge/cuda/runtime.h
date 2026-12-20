@@ -2,10 +2,10 @@
 // Copyright The Umbra Authors
 //
 // The calls the GPU module makes into the CUDA runtime. They describe the
-// GPUs, make one current, wait for a stream, and copy between the host and
-// a GPU. Each call fails with the runtime's message. A call that succeeds
-// formats no message. Part of the CUDA bridge
-// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
+// GPUs, make one current, choose how a host thread waits for it, wait for a
+// stream, and copy between the host and a GPU. Each call fails with the
+// runtime's message. A call that succeeds formats no message. Part of the CUDA
+// bridge (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
 #pragma once
 
@@ -100,6 +100,19 @@ template <typename... Args>
                                      const Args&... args) {
   return SetDevice(
       ordinal, core::LazyFormat(what.get(), std::make_format_args(args...)));
+}
+
+// Has every host thread that waits for the current GPU sleep until the work
+// it waits for is done, instead of spinning on a core. A wait wakes some
+// microseconds later than a spin would see the work done. It applies to the
+// GPU's primary context, which every device made on the GPU shares.
+[[nodiscard]] Result<void> SleepWhileWaiting(const core::LazyFormat& what);
+
+template <typename... Args>
+[[nodiscard]] Result<void> SleepWhileWaiting(std::format_string<Args...> what,
+                                             const Args&... args) {
+  return SleepWhileWaiting(
+      core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
 // Waits for the work queued on `stream`.

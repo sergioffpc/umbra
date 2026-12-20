@@ -365,6 +365,15 @@ Result<std::unique_ptr<ModuleDevice>> ModuleDevice::Create(
       !usable.has_value()) {
     return std::unexpected(usable.error());
   }
+  // The host thread sleeps while a batch renders, and leaves its core to the
+  // CPU devices. A GPU whose waits cannot sleep still renders, and its host
+  // thread spins while it waits.
+  if (auto sleeps = base::bridge::cuda::SleepWhileWaiting(
+          "cannot have its host thread sleep while it waits");
+      !sleeps.has_value()) {
+    Log(base::diagnostic::LogLevel::kWarning, "{}: {}",
+        contract::metric::DeviceName(ordinal), sleeps.error());
+  }
   auto stream = base::bridge::cuda::Stream::Create("cannot create a stream");
   if (!stream.has_value()) {
     return std::unexpected(stream.error());

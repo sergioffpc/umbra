@@ -789,6 +789,154 @@ TEST(HintsTest, ADeviceSlowedDownByHeatFiresAndASeldomOneIsQuiet) {
   EXPECT_FALSE(DeviceThrottledHint(short_render).has_value());
 }
 
+// device-share fires for a device that rendered too few passes beside the
+// fastest device of its render node. The hint names the device and its
+// render node, and the --devices that leaves it out. The case renders 1,024
+// passes in 40 s: gpu0 renders 1,014 of them and cpu0 renders 10, 1.0% as
+// many.
+TEST(HintsTest, ADeviceOfASmallShareFires) {
+  const std::vector<Hint> hints = DeviceShareHints(DeviceShares{
+      .render_node = base::identity::HostName("render-02"),
+      .rendering = duration<double>(40.0),
+      .devices =
+          {
+              {.device = "cpu0", .passes = base::quantity::PassTotal(10)},
+              {.device = "gpu0", .passes = base::quantity::PassTotal(1014)},
+          },
+  });
+  ASSERT_EQ(hints.size(), 1U);
+  const Hint& hint = hints.front();
+  EXPECT_EQ(hint.rule, "device-share");
+  EXPECT_EQ(hint.render_node, base::identity::HostName("render-02"));
+  EXPECT_EQ(hint.device, "cpu0");
+  ASSERT_EQ(hint.figures.size(), 4U);
+  EXPECT_EQ(hint.figures.at(0).name, "device_passes");
+  EXPECT_EQ(hint.figures.at(0).value, 10.0);
+  EXPECT_EQ(hint.figures.at(1).name, "fastest_device_passes");
+  EXPECT_EQ(hint.figures.at(1).value, 1014.0);
+  EXPECT_EQ(hint.figures.at(2).name, "render_node_passes");
+  EXPECT_EQ(hint.figures.at(2).value, 1024.0);
+  EXPECT_EQ(hint.figures.at(3).name, "render_seconds");
+  EXPECT_EQ(hint.figures.at(3).value, 40.0);
+  EXPECT_EQ(hint.finding,
+            "cpu0 of render-02 rendered 10 of the frame's passes, 1.0% as "
+            "many as gpu0's 1,014: too few to pay for what it costs the other "
+            "devices.");
+  EXPECT_EQ(hint.remedy,
+            "Render on the other devices alone, with umbra render or umbra "
+            "join on render-02:\n--devices=gpu0");
+}
+
+// device-share fires once for each device below the threshold, and each
+// remedy leaves every one of them out. The case renders 1,000 passes on two
+// NUMA nodes and two GPUs: cpu0 and cpu1 render 10 each.
+TEST(HintsTest, EachDeviceOfASmallShareFiresAndEveryOneIsLeftOut) {
+  const std::vector<Hint> hints = DeviceShareHints(DeviceShares{
+      .render_node = base::identity::HostName("render-01"),
+      .rendering = duration<double>(60.0),
+      .devices =
+          {
+              {.device = "cpu0", .passes = base::quantity::PassTotal(10)},
+              {.device = "cpu1", .passes = base::quantity::PassTotal(10)},
+              {.device = "gpu0", .passes = base::quantity::PassTotal(490)},
+              {.device = "gpu1", .passes = base::quantity::PassTotal(490)},
+          },
+  });
+  ASSERT_EQ(hints.size(), 2U);
+  EXPECT_EQ(hints.at(0).device, "cpu0");
+  EXPECT_EQ(hints.at(1).device, "cpu1");
+  for (const Hint& hint : hints) {
+    EXPECT_EQ(hint.remedy,
+              "Render on the other devices alone, with umbra render or umbra "
+              "join on render-01:\n--devices=gpu0,gpu1");
+  }
+}
+
+// device-share draws the line at 5% of the fastest device's passes. The
+// cases render 20 and 19 passes on cpu0 beside 400 on gpu0.
+TEST(HintsTest, ADeviceFiresBelowATwentiethOfTheFastest) {
+  DeviceShares shares{
+      .render_node = base::identity::HostName("render-01"),
+      .rendering = duration<double>(40.0),
+      .devices =
+          {
+              {.device = "cpu0", .passes = base::quantity::PassTotal(20)},
+              {.device = "gpu0", .passes = base::quantity::PassTotal(400)},
+          },
+  };
+  EXPECT_TRUE(DeviceShareHints(shares).empty());
+  shares.devices.front().passes = base::quantity::PassTotal(19);
+  EXPECT_EQ(DeviceShareHints(shares).size(), 1U);
+}
+
+// device-share compares each device with the fastest, so many devices of
+// one speed are quiet, however small each one's share. The case renders
+// 960 passes on 24 GPUs, 40 each: 4.2% of the passes each.
+TEST(HintsTest, ManyDevicesOfOneSpeedAreQuiet) {
+  DeviceShares shares{
+      .render_node = base::identity::HostName("render-01"),
+      .rendering = duration<double>(40.0),
+      .devices = {},
+  };
+  for (int gpu = 0; gpu < 24; ++gpu) {
+    shares.devices.push_back({.device = "gpu" + std::to_string(gpu),
+                              .passes = base::quantity::PassTotal(40)});
+  }
+  EXPECT_TRUE(DeviceShareHints(shares).empty());
+}
+
+// device-share stays quiet when the fastest device rendered fewer than 20
+// passes: then one pass is more than 5% of them, and a device with none may
+// have had no pass to take. The cases render 1 and 19 passes on gpu0 and
+// none on cpu0, as a frame of too few passes does. At 20, cpu0 fires.
+TEST(HintsTest, TooFewPassesToTellAreQuiet) {
+  DeviceShares shares{
+      .render_node = base::identity::HostName("render-01"),
+      .rendering = duration<double>(2.0),
+      .devices =
+          {
+              {.device = "cpu0", .passes = base::quantity::PassTotal(0)},
+              {.device = "gpu0", .passes = base::quantity::PassTotal(1)},
+          },
+  };
+  EXPECT_TRUE(DeviceShareHints(shares).empty());
+  shares.devices.back().passes = base::quantity::PassTotal(19);
+  EXPECT_TRUE(DeviceShareHints(shares).empty());
+  shares.devices.back().passes = base::quantity::PassTotal(20);
+  EXPECT_EQ(DeviceShareHints(shares).size(), 1U);
+}
+
+// device-share stays quiet where every device pays, where the render node
+// has one device or rendered no pass, and where its render is short. The
+// shares of the first case are 30% and 70%.
+TEST(HintsTest, DevicesThatEachPayOrAShortRenderAreQuiet) {
+  const DeviceShares balanced{
+      .render_node = base::identity::HostName("render-01"),
+      .rendering = duration<double>(40.0),
+      .devices =
+          {
+              {.device = "cpu0", .passes = base::quantity::PassTotal(300)},
+              {.device = "gpu0", .passes = base::quantity::PassTotal(700)},
+          },
+  };
+  EXPECT_TRUE(DeviceShareHints(balanced).empty());
+  DeviceShares alone = balanced;
+  alone.devices = {
+      {.device = "gpu0", .passes = base::quantity::PassTotal(700)},
+  };
+  EXPECT_TRUE(DeviceShareHints(alone).empty());
+  DeviceShares none = balanced;
+  none.devices = {
+      {.device = "cpu0", .passes = base::quantity::PassTotal(0)},
+      {.device = "gpu0", .passes = base::quantity::PassTotal(0)},
+  };
+  EXPECT_TRUE(DeviceShareHints(none).empty());
+  DeviceShares short_render = balanced;
+  short_render.devices.front().passes = base::quantity::PassTotal(1);
+  short_render.rendering = duration<double>(0.5);
+  EXPECT_TRUE(DeviceShareHints(short_render).empty());
+}
+
 // The case has a remedy of two lines.
 TEST(HintsTest, ALineIndentsItsRemedyUnderItsFinding) {
   const Hint hint{

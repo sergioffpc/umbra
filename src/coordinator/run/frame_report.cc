@@ -13,7 +13,9 @@
 //       its sync, commit and peak RSS over its span. They are read with its
 //       system and its load, and each hint names the render node.
 //    c. Each device's slowdowns, from the render node's heartbeats, against
-//       the device's render time from its figures.
+//       the device's render time from its figures. Then each device's passes,
+//       against those of the render node's fastest device that the frame
+//       fit.
 //    d. Each connection's link: the devices' render time and film wait,
 //       against the smaller of the two kernels' buffer ceilings.
 //    e. Each render node's films against the coordinator node's budget for
@@ -179,6 +181,30 @@ std::vector<contract::metric::Hint> ThrottledHintsOf(
   return hints;
 }
 
+// The passes each device of `node` that the frame fit rendered, as the
+// device-share rule reads them. `node` sent `figures`.
+contract::metric::DeviceShares SharesOf(const RenderNodeFrame& node,
+                                        const RenderNodeFigures& figures) {
+  contract::metric::DeviceShares shares{
+      .render_node = node.host,
+      .rendering = {},
+      .devices = {},
+  };
+  for (const network::protocol::DeviceFigures& device : figures.devices) {
+    if (device.fit != contract::metric::CommitFit::kFits) {
+      continue;
+    }
+    base::quantity::PassTotal passes;
+    for (const network::protocol::DeviceProductFigures& product :
+         device.products) {
+      passes += base::quantity::TotalOf(product.passes);
+    }
+    shares.devices.push_back({.device = device.name, .passes = passes});
+    shares.rendering = std::max(shares.rendering, RenderingOf(device));
+  }
+  return shares;
+}
+
 // The hints about the machine of `node`, its devices and its connection.
 // Each hint names the render node.
 std::vector<contract::metric::Hint> NodeHintsOf(const RenderNodeFrame& node) {
@@ -201,6 +227,8 @@ std::vector<contract::metric::Hint> NodeHintsOf(const RenderNodeFrame& node) {
     hints.push_back(std::move(hint));
   }
   std::ranges::move(ThrottledHintsOf(node, figures), std::back_inserter(hints));
+  std::ranges::move(contract::metric::DeviceShareHints(SharesOf(node, figures)),
+                    std::back_inserter(hints));
   for (contract::metric::Hint& hint :
        contract::metric::LinkHintsOf(LinkOf(node, figures))) {
     hints.push_back(std::move(hint));
