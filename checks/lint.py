@@ -27,7 +27,7 @@ ctcache caches only clean runs, so it analyzes a translation unit with
 findings again every time.
 
 The clang-query rules run through a cache of their own, beside it
-(``checks.clang_query``).
+(``checks.clang_query_cache``).
 
 With --since BASE, the files are those changed between BASE and HEAD. A
 renamed file counts by both names. A pull request's CI lints its changes

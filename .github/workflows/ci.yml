@@ -1246,12 +1246,13 @@ jobs:
   # whose first parent is the base (see checks/lint.py). Otherwise it
   # analyzes every file, and the nightly run keeps the cache of develop that
   # the pull requests start from. The caches of clang-tidy and of the
-  # clang-query rules are restored from the latest ones of the image, on the
-  # branch or else its base branch, and saved even when the job fails. In
-  # the nightly and release profiles it runs on both architectures, so that
-  # the code only arm64 compiles is linted too, each with its own caches:
-  # the image ref names one manifest list for both. Only C++ differs between the two architectures,
-  # so the other lint jobs run on amd64 alone.
+  # clang-query rules start from the image's latest ones. Those come from the
+  # branch, or else from its base branch. The job saves them even when it
+  # fails. In the nightly and release profiles it runs on both
+  # architectures, so that the code only arm64 compiles is linted too, each
+  # with its own caches: the image ref names one manifest list for both.
+  # Only C++ differs between the two architectures, so the other lint jobs
+  # run on amd64 alone.
   lint-cpp:
     name: lint-cpp (${{ matrix.arch }})
     needs: [ci-changes, image-deps]

@@ -9,7 +9,7 @@ as after an image update, starts from an empty cache. Preparing a binary's
 directory removes the directories of the tool's other binaries.
 
 clang-tidy (``checks.lint``) and the clang-query rules
-(``checks.clang_query``) keep their caches here.
+(``checks.clang_query_cache``) keep their caches here.
 """
 
 import hashlib

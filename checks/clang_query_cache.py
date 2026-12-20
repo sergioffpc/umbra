@@ -9,20 +9,26 @@ is unchanged. The key is a digest of:
 - the unit's preprocessed source, with its line markers, so that a match's
   line stays right;
 - the unit's compile command;
-- every rule file of ``checks/queries/``.
+- every rule file of ``checks/queries/``;
+- the pattern that picks the lines of clang-query's output to keep
+  (``checks.clang_query.MATCH``).
 
 The clang-query binary picks the cache's directory (``checks.tool_cache``),
 under ``$XDG_CACHE_HOME/umbra/clang-query``.
 
 Preprocessing drops the comments. A NOLINT is a comment, so it is not in
-the key. The cache keeps clang-query's matches before any filtering, and
-``checks.clang_query`` filters them on every lint: its exemptions, its
-NOLINTs and its replaced rules. A NOLINT thus takes effect at the next lint,
-without a miss.
+the key. The cache keeps clang-query's matches unfiltered.
+``checks.clang_query`` filters them on every lint, by its exemptions, NOLINTs
+and replaced rules. A NOLINT thus takes effect at the next lint, without a
+miss.
 
-The key and the matches hold paths relative to the tree's root, so every
-worktree of a machine shares the cache. A unit whose compile command is
-unknown, or whose preprocessing fails, runs without the cache. A run that
+Preprocessing also collapses the whitespace within a line. An edit that only
+respaces a line keeps the key, so a kept match may give an old column. Its
+file, line and rule stay right.
+
+The key and the matches hold paths relative to the checked-out tree's root.
+So every worktree of a machine shares the cache. A unit whose compile command
+is unknown, or whose preprocessing fails, runs without the cache. A run that
 clang-query fails is not kept.
 """
 
@@ -83,7 +89,7 @@ def compile_commands(build_dir: pathlib.Path) -> dict[str, Command]:
     return commands
 
 
-def preprocessing(arguments: Sequence[str]) -> list[str]:
+def preprocessing_command(arguments: Sequence[str]) -> list[str]:
     """Returns a compile command that preprocesses to standard output."""
     kept: list[str] = []
     skipped = 0
@@ -97,9 +103,16 @@ def preprocessing(arguments: Sequence[str]) -> list[str]:
     return [*kept, "-E", "-o", "-"]
 
 
-def rules_digest(rule_files: Sequence[pathlib.Path]) -> bytes:
-    """Returns a digest of the rule files' names and contents."""
-    digest = hashlib.sha256()
+def inputs_digest(rule_files: Sequence[pathlib.Path], pattern: str) -> bytes:
+    """Returns a digest of the rule files and the pattern of the kept lines.
+
+    Args:
+        rule_files: The rule files clang-query runs; their names and
+            contents count.
+        pattern: The pattern that picks the lines of clang-query's output
+            to keep.
+    """
+    digest = hashlib.sha256(pattern.encode() + b"\0")
     for path in rule_files:
         digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
     return digest.digest()
@@ -111,20 +124,23 @@ class QueryCache:
     def __init__(
         self,
         directory: pathlib.Path,
-        rules: bytes,
+        salt: bytes,
         commands: dict[str, Command],
     ):
         """Opens the cache.
 
         Args:
             directory: The cache directory of the clang-query binary.
-            rules: The digest of the rule files.
+            salt: The digest of the rule files and of the pattern of the
+                kept lines (inputs_digest), which every key folds in.
             commands: Each translation unit's compile command.
         """
         self.directory = directory
-        self.rules = rules
+        self.salt = salt
         self.commands = commands
-        self.root = f"{git.PACKAGE_ROOT}/"
+        # The checked-out tree's root, which the translation units and the
+        # matched files are relative to.
+        self.root = f"{git.REPO_ROOT}/"
 
     def key(self, translation_unit: str) -> str | None:
         """Returns a translation unit's key.
@@ -142,7 +158,7 @@ class QueryCache:
         if command is None:
             return None
         preprocessed = subprocess.run(
-            preprocessing(command.arguments),
+            preprocessing_command(command.arguments),
             cwd=command.directory,
             capture_output=True,
             check=False,
@@ -150,7 +166,7 @@ class QueryCache:
         if preprocessed.returncode:
             return None
         root = self.root.encode()
-        digest = hashlib.sha256(self.rules)
+        digest = hashlib.sha256(self.salt)
         digest.update(shlex.join(command.arguments).encode().replace(root, b""))
         digest.update(b"\0" + preprocessed.stdout.replace(root, b""))
         return digest.hexdigest()
@@ -171,25 +187,36 @@ class QueryCache:
         """Keeps the matches of a key.
 
         The file is written whole, then renamed into place. So a lint that
-        runs at once never reads half of it.
+        runs at once never reads half of it. When the file cannot be written,
+        as on a full disk, the matches are not kept and the lint goes on.
         """
         path = self.path(key)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            "w", encoding="utf-8", dir=path.parent, delete=False
-        ) as written:
-            written.write(matches.replace(self.root, ROOT_MARK))
-        os.replace(written.name, path)
+        written_name = None
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", dir=path.parent, delete=False
+            ) as written:
+                written_name = written.name
+                written.write(matches.replace(self.root, ROOT_MARK))
+            os.replace(written_name, path)
+        except OSError:
+            if written_name is not None:
+                pathlib.Path(written_name).unlink(missing_ok=True)
 
 
 def open_cache(
-    build_dir: pathlib.Path, rule_files: Sequence[pathlib.Path]
+    build_dir: pathlib.Path,
+    rule_files: Sequence[pathlib.Path],
+    pattern: str,
 ) -> QueryCache | None:
     """Opens the cache of the clang-query on PATH.
 
     Args:
         build_dir: The build tree holding compile_commands.json.
         rule_files: The rule files clang-query runs.
+        pattern: The pattern that picks the lines of clang-query's output
+            to keep.
 
     Returns:
         The cache, or None when PATH has no clang-query or the build tree
@@ -200,4 +227,4 @@ def open_cache(
     if found is None or not commands:
         return None
     directory = tool_cache.prepare("clang-query", pathlib.Path(found).resolve())
-    return QueryCache(directory, rules_digest(rule_files), commands)
+    return QueryCache(directory, inputs_digest(rule_files, pattern), commands)

@@ -191,14 +191,14 @@ def matches_of(output: str) -> str:
 def query(
     translation_unit: str,
     build_dir: pathlib.Path,
-    cache: clang_query_cache.QueryCache | None = None,
+    cache: clang_query_cache.QueryCache | None,
 ) -> tuple[str, report.Failure | None]:
     """Runs every rule over one translation unit.
 
     Args:
         translation_unit: The source file, relative to the repository root.
         build_dir: The build tree holding compile_commands.json.
-        cache: The matches kept from earlier runs, if any. A unit whose key
+        cache: The matches kept from earlier runs, or None. A unit whose key
             it holds is not parsed again. A clean run is kept in it.
 
     Returns:
@@ -355,7 +355,7 @@ def run(translation_units: Sequence[str], build_dir: pathlib.Path) -> int:
         The process exit status: 0 when every match is a warning, 1 otherwise.
     """
     found: set[report.Failure] = set()
-    cache = clang_query_cache.open_cache(build_dir, rule_files())
+    cache = clang_query_cache.open_cache(build_dir, rule_files(), MATCH.pattern)
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         for output, error in pool.map(
             lambda tu: query(tu, build_dir, cache), translation_units
