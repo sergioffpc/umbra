@@ -37,6 +37,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/device/gpu/module_abi.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -84,9 +85,9 @@ class Renderer {
   // once. The batch's samples run through the stages in waves (paths.h).
   // Each wave folds its samples of a pixel into the running mean of the
   // `rendered` passes the device film holds, and of the batch's passes
-  // before the wave's. Gives the samples the batch dropped as not finite. Fails
-  // when no product is prepared.
-  [[nodiscard]] Result<std::uint64_t> RenderPasses(
+  // before the wave's. Gives the samples the batch dropped as not finite, and
+  // the rays it traced. Fails when no product is prepared.
+  [[nodiscard]] Result<RenderedBatch> RenderPasses(
       const contract::film::PassBatch& batch,
       base::quantity::PassCount rendered, cudaStream_t stream);
 

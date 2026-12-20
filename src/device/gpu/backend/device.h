@@ -121,8 +121,8 @@ class ModuleDevice {
   // Renders the passes of `batch` in waves of paths, and waits for them
   // once. The samples go into the device film of the product prepared.
   // That device film already holds `rendered` passes. Gives the samples
-  // dropped as not finite.
-  [[nodiscard]] backend::Result<std::uint64_t> RenderPasses(
+  // dropped as not finite, and the rays traced.
+  [[nodiscard]] backend::Result<RenderedBatch> RenderPasses(
       const contract::film::PassBatch& batch,
       base::quantity::PassCount rendered);
 

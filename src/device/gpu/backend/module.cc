@@ -256,12 +256,12 @@ ModuleStatus PrepareRender(
 ModuleStatus RenderPasses(ModuleDevice* const gpu,
                           contract::film::PassBatch batch,
                           base::quantity::PassCount rendered,
-                          std::uint64_t* const dropped) {
-  const auto dropped_samples = gpu->RenderPasses(batch, rendered);
-  if (!dropped_samples.has_value()) {
-    return FailedStatus(dropped_samples.error());
+                          RenderedBatch* const counted) {
+  const auto rendered_batch = gpu->RenderPasses(batch, rendered);
+  if (!rendered_batch.has_value()) {
+    return FailedStatus(rendered_batch.error());
   }
-  *dropped = *dropped_samples;
+  *counted = *rendered_batch;
   return {};
 }
 

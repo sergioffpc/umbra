@@ -22,6 +22,8 @@
 //   the whole of it, camera included, is scaled, turned and moved. The
 //   samples of each pixel are the same, so one lost shadow ray shows.
 // - A camera sees a light from its front, and a black shape from its back.
+// - The device counts the rays it traces, by kind. A wide ground seen from
+//   above sends each path's ray back to the sky after one bounce.
 //
 // tests/render/backend/integrator/form_factors.h owns form factors, and the
 // tolerance of a mean of samples.
@@ -52,6 +54,7 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -168,6 +171,34 @@ class Stage {
   [[nodiscard]] std::vector<float> Render(
       const View& view, std::int32_t side, std::uint32_t samples,
       std::int32_t tile_size = kTileSize.x()) const {
+    contract::pass::BatchLog unrecorded;
+    return Render(view, {.side = side, .samples = samples}, tile_size,
+                  unrecorded);
+  }
+
+  // The rays a device traces to render the image of `side` pixels a side
+  // that Render renders, with `samples` samples a pixel.
+  [[nodiscard]] contract::pass::RayCounts RaysOf(const View& view,
+                                                 std::int32_t side,
+                                                 std::uint32_t samples) const {
+    contract::pass::BatchLog log;
+    const std::vector<float> color =
+        Render(view, {.side = side, .samples = samples}, kTileSize.x(), log);
+    EXPECT_FALSE(color.empty());
+    return log.rays();
+  }
+
+ private:
+  // A square image: its pixels a side, and its samples a pixel.
+  struct Image {
+    std::int32_t side = 0;
+    std::uint32_t samples = 0;
+  };
+
+  // Render, with the device's batches counted into `log`.
+  [[nodiscard]] std::vector<float> Render(const View& view, const Image& image,
+                                          std::int32_t tile_size,
+                                          contract::pass::BatchLog& log) const {
     const std::array camera_to_world = {
         base::math::Transformd<base::math::Camera, base::math::World>() *
             view.placed * world_,
@@ -203,10 +234,9 @@ class Stage {
     CpuDevice device(base::identity::NumaNode{0}, {tile_size, tile_size});
     const auto committed = device.Commit(changes);
     EXPECT_TRUE(committed.has_value()) << committed.error().message();
-    return RenderFilm(device, side, samples);
+    return RenderFilm(device, image, log);
   }
 
- private:
   // A square's arrays, which its prototype views.
   struct Square {
     std::array<contract::prim::Float3, 4> points{};
@@ -222,9 +252,12 @@ class Stage {
     std::array<contract::prim::LightInstance, 1> instances;
   };
 
-  // Renders the camera of `device` and returns its color.
-  static std::vector<float> RenderFilm(CpuDevice& device, std::int32_t side,
-                                       std::uint32_t samples) {
+  // Renders the camera of `device` and returns its color. The device counts
+  // its batches into `log`.
+  static std::vector<float> RenderFilm(CpuDevice& device, const Image& image,
+                                       contract::pass::BatchLog& log) {
+    const std::int32_t side = image.side;
+    const std::uint32_t samples = image.samples;
     const auto pixels =
         static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
     std::vector<float> color(3 * pixels);
@@ -255,9 +288,7 @@ class Stage {
     };
     contract::pass::PassCounter passes(frame.samples_per_pixel);
     std::array<contract::film::HostFilm, 1> films;
-    contract::pass::BatchLog unrecorded;
-    const auto rendered =
-        device.Render(frame, passes, films.front(), unrecorded);
+    const auto rendered = device.Render(frame, passes, films.front(), log);
     EXPECT_TRUE(rendered.has_value()) << rendered.error().message();
     EXPECT_EQ(
         contract::film::TakeFilms(films,
@@ -407,6 +438,44 @@ TEST_F(CpuPathTracerTest, IsBlackWithoutLights) {
   Stage stage;
   stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
   EXPECT_THAT(stage.Render(AtTheOrigin(), 8, 64), testing::Each(0.0F));
+}
+
+// A path traces one camera ray, and one ray after each surface it meets.
+// The case is a wide ground with no light, seen from above. Each camera ray
+// meets the ground, and the path goes on to the sky, which it leaves by. With
+// no light, no path casts a shadow ray. So each sample traces two rays.
+TEST_F(CpuPathTracerTest, CountsACameraAndABounceRayOfEachPathToTheSky) {
+  Stage stage;
+  stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
+  constexpr std::int32_t kSide = 8;
+  constexpr std::uint32_t kSamples = 16;
+  constexpr contract::pass::RayCount kSampled(kSide * kSide * kSamples);
+  EXPECT_EQ(stage.RaysOf(AtTheOrigin(), kSide, kSamples),
+            (contract::pass::RayCounts{
+                .camera = kSampled,
+                .bounce = kSampled,
+                .shadow = contract::pass::RayCount(0),
+            }));
+}
+
+// A path casts one shadow ray at each surface it meets, to the light it
+// samples. The case is the ground under a disk light, seen from above. Each
+// camera ray meets the ground, and casts one shadow ray to the disk. The path
+// goes on, and its next ray meets the disk or leaves by the sky. Either ends
+// it. So each sample traces three rays, one of each kind.
+TEST_F(CpuPathTracerTest, CountsAShadowRayOfEachSurfaceUnderALight) {
+  Stage stage;
+  stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
+  AddDisk(stage);
+  constexpr std::int32_t kSide = 8;
+  constexpr std::uint32_t kSamples = 16;
+  constexpr contract::pass::RayCount kSampled(kSide * kSide * kSamples);
+  EXPECT_EQ(stage.RaysOf(AtTheOrigin(), kSide, kSamples),
+            (contract::pass::RayCounts{
+                .camera = kSampled,
+                .bounce = kSampled,
+                .shadow = kSampled,
+            }));
 }
 
 // Every pixel inside a closed box of lights of luminance 1 has a luminance

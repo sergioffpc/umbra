@@ -9,9 +9,10 @@
 //
 // Traced or not, the log also counts the batches, their passes and their
 // time. It counts the time the device waited for passes its feed did not
-// have yet, too, and the samples it dropped as not finite
-// (include/umbra/render/backend/integrator/pixel_sums.h). A render node reports
-// these counts to its coordinator node for each device
+// have yet, too, the samples it dropped as not finite
+// (include/umbra/render/backend/integrator/pixel_sums.h), and the rays it
+// traced (include/umbra/contract/pass/ray_counts.h). A render node reports
+// all but the rays to its coordinator node for each device
 // (include/umbra/network/protocol/render_node_figures.h). See
 // include/umbra/contract/pass/pass_counter.h for sample passes and the batches
 // devices take them in.
@@ -27,6 +28,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/pass/ray_counts.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -133,6 +135,9 @@ class BatchLog {
     dropped_ += samples;
   }
 
+  // Adds `rays` to the rays the device traced.
+  void Traced(const RayCounts& rays) [[clang::nonblocking]] { rays_ += rays; }
+
   // The batches the device rendered of the product, kept or not.
   [[nodiscard]] base::quantity::BatchCount batches() const { return batches_; }
 
@@ -148,6 +153,11 @@ class BatchLog {
   // The samples the device dropped of the product, as not finite. Each was
   // one pass of one pixel.
   [[nodiscard]] base::quantity::SampleTotal dropped() const { return dropped_; }
+
+  // The rays the device traced for the product, by kind.
+  [[nodiscard]] const RayCounts& rays() const UMBRA_LIFETIMEBOUND {
+    return rays_;
+  }
 
   // The time the device waited for passes of the product. On a render node,
   // the device waits for blocks from the coordinator node, or for the product's
@@ -174,6 +184,8 @@ class BatchLog {
   std::chrono::steady_clock::duration waited_{};
   // See dropped().
   base::quantity::SampleTotal dropped_;
+  // See rays().
+  RayCounts rays_;
   // The device's clock of waits, or null for none.
   base::machine::WaitClock* UMBRA_NULLABLE clock_ = nullptr;
 };

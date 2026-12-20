@@ -53,7 +53,11 @@ Public headers (`include/umbra/contract/pass/`):
   a product. It records each batch's first pass, passes and time, for the
   trace that the render pass writes after the render. It also sums their
   counts and times, and the samples the device dropped as not finite, for
-  the frame's figures.
+  the frame's figures. It sums the rays the device traced too, for
+  `BM_Render`.
+- `ray_counts.h`: `RayCounts`, the rays a device traced, by kind: camera,
+  bounce and shadow rays. Each device counts them per batch, and adds them
+  to its `BatchLog`.
 - `product_passes.h`: where a frame's render products take their passes when
   another machine hands the passes out, as on a render node.
   `ProductPasses` gives each product's feed of passes, and receives its

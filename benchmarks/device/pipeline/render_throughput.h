@@ -41,6 +41,9 @@
 // Each case reports these figures beside the time:
 //
 // - samples: the samples per second, w·h·s over the time;
+// - rays: the rays per second the devices traced, of every kind;
+// - camera_rays, bounce_rays and shadow_rays: the rays per second of each
+//   kind (include/umbra/contract/pass/ray_counts.h);
 // - passes: the samples per pixel, s;
 // - batches: the batches the devices took, summed, in one render;
 // - allocs_per_batch: the allocations of one render over its batches;
@@ -49,6 +52,10 @@
 //   time;
 // - waiting: the seconds of a render that a device spent outside its
 //   batches, the mean over the devices.
+//
+// The rays tell how deep the paths go, which the samples hide
+// (include/umbra/contract/pass/ray_counts.h). The rays are counted in the
+// one render that counts the batches and the allocations.
 //
 // A device waits as the product starts and ends on it: it prepares the
 // product, and copies its film to the host. Beside several devices, it

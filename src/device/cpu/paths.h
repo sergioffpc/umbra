@@ -72,6 +72,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/integrator/direct_light.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
@@ -153,6 +154,9 @@ struct PathBuffer {
   // The samples the thread dropped as not finite since the device last
   // read the count. Each thread counts its own, so no count is shared.
   std::uint64_t dropped = 0;
+  // The rays the thread traced since the device last read the counts, by
+  // kind. Each stage adds the rays of its queue at once.
+  contract::pass::RayCounts traced;
 };
 
 static_assert(sizeof(PathBuffer) <= kMostPathBytes,
