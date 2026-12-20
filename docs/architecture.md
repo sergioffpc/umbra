@@ -678,9 +678,13 @@ share a frame.
     thread of its own. It sends them whatever the thread that runs the
     render is doing, joining the last frame's write included. It judges
     silence only when nothing waits on the connection.
-  - A send to it makes no progress for 5 s. A watchdog thread of the
-    coordinator node watches the sends. It closes the connection to end such
-    a send.
+  - A send to it makes no progress for 5 s. Each render node in the run
+    has an outbox of its own on the coordinator node, with a thread that
+    sends what is posted to it (`src/coordinator/run/member_outbox.h`). A
+    send that stalls holds up only that thread. The other render nodes'
+    messages and heartbeats go on, and only the stalled render node is
+    lost. A watchdog thread of the coordinator node watches every outbox.
+    It closes the connection to end such a send.
   - A message of it does not decode, or a film of it does not fit its
     product. A film fits only when its sender holds every pass it names.
     The passes a failed GPU lost (`kPassesLost`) are malformed when they
@@ -2383,9 +2387,11 @@ The coordinator node's threads are these:
 
 - the thread that runs the render answers its render nodes;
 - `accept` accepts render nodes;
-- `heartbeat` sends its heartbeats, and takes turns with the render's
-  thread to send, one whole message at a time;
-- `send watch` watches its sends;
+- `heartbeat` posts its heartbeats to the outboxes;
+- `outbox`, one per render node in the run, sends what the render's thread
+  and `heartbeat` post to that render node, so that neither waits on a
+  send;
+- `send watch` watches the outboxes' sends;
 - `write` writes each frame while the next renders;
 - `checkpoint` writes its periodic checkpoints;
 - `announcer` announces its cluster.

@@ -15,26 +15,28 @@
 // thread of its own, since a handshake over TCP may take seconds. A connection
 // the listener opens waits for the next round, which sends it the run.
 //
-// Liveness (include/umbra/network/protocol/liveness.h). Four threads keep the
-// render nodes and the coordinator node alive to each other:
+// Liveness (include/umbra/network/protocol/liveness.h). These threads keep
+// the render nodes and the coordinator node alive to each other:
 //
 // - The coordinator node's thread holds a render node lost once it has heard
 //   nothing from it for kSilence, joining or accepted. It judges this when
 //   the render node's connection has nothing waiting. A joining render node
 //   beats while it opens its stage, so a slow stage loses no render node. A
 //   joining render node that hangs is lost, and holds the run no longer.
-// - A heartbeat thread sends every render node in the run a heartbeat every
+// - A heartbeat thread posts every render node in the run a heartbeat every
 //   kHeartbeatInterval, whatever the coordinator node's thread is doing. The
 //   coordinator node's thread may spend longer than kSilence joining the last
 //   frame's write. Without the heartbeat thread, every render node would
 //   then hold the coordinator node lost.
-// - The coordinator node's thread and the heartbeat thread take turns to send,
-//   one whole message at a time. No two sends to a connection interleave,
-//   and at most one send is under way at a time.
-// - A watchdog thread looks at the send under way. It closes the connection
-//   of a send that has made no progress for kSilence. Closing ends the send,
-//   and loses the render node. A render node that stopped reading thus holds
-//   up no other.
+// - Each render node in the run has an outbox, with a thread of its own
+//   (src/coordinator/run/member_outbox.h). The coordinator node's thread and
+//   the heartbeat thread post to it, and never send themselves. A send that
+//   stalls on one render node's connection thus holds up no message to any
+//   other, and neither thread waits on it.
+// - A watchdog thread looks at every outbox. It closes the connection of an
+//   outbox whose sends have made no progress for kSilence. Closing ends the
+//   send, and loses the render node. So only the render node that stopped
+//   reading is lost.
 
 #pragma once
 
@@ -43,7 +45,6 @@
 #include <cstdint>
 #include <deque>
 #include <expected>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -53,6 +54,7 @@
 #include <thread>
 #include <vector>
 
+#include "member_outbox.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
@@ -92,12 +94,14 @@ struct Member {
   // When the render node was last heard from. It is first when the render
   // node was sent the run, from which it beats.
   std::chrono::steady_clock::time_point heard;
-  // Guards `closed`, which the heartbeat thread writes too.
-  std::mutex closed_mutex;
-  // Why the render node's connection was closed under it, once it was. A
-  // send to the render node failed, or made no progress.
-  std::string closed UMBRA_GUARDED_BY(closed_mutex);
+  // What the coordinator node sends the render node, from its acceptance
+  // on. It is made once, before the heartbeat and watchdog threads see the
+  // render node, and stays. It is declared after `link`, so it stops before
+  // the connection goes.
+  std::optional<MemberOutbox> outbox;
 
+  // The render node's outbox, which it has once it is accepted.
+  [[nodiscard]] MemberOutbox& Outbox();
   // How the coordinator node's log lines name the render node: "render node 2
   // (render-02)". One whose hello named no host: "render node 2 (joining)".
   [[nodiscard]] std::string Name() const;
@@ -132,7 +136,7 @@ struct MemberEvent {
 
 // The render nodes of a run, as the file's description says. Members is not
 // thread-safe. Only its own threads run alongside its caller: the listener,
-// heartbeat and watchdog threads.
+// heartbeat and watchdog threads, and each outbox's.
 class Members {
  public:
   // The render nodes that connect to `listener`. `clock` times their
@@ -182,19 +186,18 @@ class Members {
   // Fails with the listener's error when the listener fails.
   [[nodiscard]] std::expected<MemberEvent, base::core::Error> Next();
 
-  // Sends `message` to `member`, under the watchdog's eye. A send that
-  // fails closes the connection. The next look at the connection gives the
-  // render node as lost.
+  // Sends a copy of `message` to `member`, accepted, through its outbox,
+  // and returns at once. A send that fails, or that the watchdog ends,
+  // closes the connection. The next look at the connection gives the render
+  // node as lost.
   template <typename Message>
-  void Send(Member& member, const Message& message)
-      UMBRA_EXCLUDES(wire_mutex_) {
-    Sent(member, [&](network::transport::Connection& connection) {
+  void Send(Member& member, const Message& message) {
+    Post(member, [message](network::transport::Connection& connection) {
       return network::protocol::Send(connection, message);
     });
   }
   // Sends a message of `kind`, with no payload, to `member`, as Send does.
-  void SendEmpty(Member& member, network::transport::MessageKind kind)
-      UMBRA_EXCLUDES(wire_mutex_);
+  static void SendEmpty(Member& member, network::transport::MessageKind kind);
 
   // Removes `member`, accepted, which is gone from the run: lost or left.
   // Its connection closes. Nothing more is read from it, and no heartbeat
@@ -234,9 +237,10 @@ class Members {
     return turned_away_;
   }
 
-  // Ends the run, and says so to each render node in it (kEnd). Each
-  // connection stays open for the render node's last figures, until Close.
-  void End() UMBRA_EXCLUDES(wire_mutex_);
+  // Ends the run, and says so to each render node in it (kEnd). Returns
+  // once each kEnd has gone, or failed. Each connection stays open for the
+  // render node's last figures, until Close.
+  void End();
 
   // Closes every connection, which cuts the run short.
   void Close() UMBRA_EXCLUDES(in_run_mutex_);
@@ -286,23 +290,21 @@ class Members {
   void TurnAway(std::size_t position, std::string reason);
   // Accepts the connections the listener opens, until stopped.
   void Accept(const std::stop_token& stop);
-  // Sends a heartbeat to each render node in the run every
+  // Posts a heartbeat to each render node in the run every
   // kHeartbeatInterval of the clock, until stopped.
   void Beat(const std::stop_token& stop) UMBRA_EXCLUDES(in_run_mutex_);
-  // Has `send` send a message on `member`'s connection, once no other send
-  // is under way. The watchdog watches the send, as Send says.
-  void Sent(Member& member,
-            const std::function<std::expected<void, base::core::Error>(
-                network::transport::Connection&)>& send)
-      UMBRA_EXCLUDES(wire_mutex_);
+  // Posts `message` to the outbox of `member`, which is accepted.
+  static void Post(Member& member, MemberOutbox::Message message);
+  // A copy of in_run_, for the heartbeat and watchdog threads.
+  [[nodiscard]] std::vector<Member*> InRun() UMBRA_EXCLUDES(in_run_mutex_);
   // Looks at the connection of the render node at `position` of members_.
   // Gives what it means for the run when the connection has a message, is
   // closed, or is of a render node silent too long. Gives nothing when the
   // connection has nothing.
   [[nodiscard]] std::optional<MemberEvent> Look(std::size_t position);
-  // Watches the send under way, when there is one, until stopped. Closes
-  // the send's connection once it has made no progress for kSilence.
-  void Watch(const std::stop_token& stop);
+  // Watches the outbox of each render node in the run, until stopped
+  // (MemberOutbox::Watch).
+  void Watch(const std::stop_token& stop) UMBRA_EXCLUDES(in_run_mutex_);
 
   network::transport::Listener* listener_;
   // Whether Begin has been called.
@@ -333,25 +335,12 @@ class Members {
   std::optional<base::core::Error> failed_ UMBRA_GUARDED_BY(mutex_);
   // Guards in_run_.
   std::mutex in_run_mutex_;
-  // The render nodes the heartbeat thread beats for: accepted, and neither
-  // removed nor closed since. An accepted Member lives as long as Members.
-  // The heartbeat thread may thus send to a Member it copied from here,
-  // after the coordinator node's thread removed it. The send then fails on its
-  // closed connection.
+  // The render nodes the heartbeat and watchdog threads look after:
+  // accepted, and neither removed nor closed since. An accepted Member, and
+  // its outbox, live as long as Members. The heartbeat thread may thus post
+  // to a Member it copied from here, after the coordinator node's thread
+  // removed it. The send then fails on its closed connection.
   std::vector<Member*> in_run_ UMBRA_GUARDED_BY(in_run_mutex_);
-  // Held through each whole send, the coordinator node's and the heartbeat's,
-  // so that the two take turns. See the file's description.
-  std::mutex wire_mutex_;
-  // Guards the send under way, which the watchdog looks at.
-  std::mutex send_mutex_;
-  // The connection of the send under way, or null between sends.
-  network::transport::Connection* UMBRA_NULLABLE sending_
-      UMBRA_GUARDED_BY(send_mutex_) = nullptr;
-  // Counts the sends, so that the watchdog tells one send from the next.
-  std::uint64_t sends_ UMBRA_GUARDED_BY(send_mutex_) = 0;
-  // Whether the watchdog closed the connection of the send under way.
-  enum class Stalled : std::uint8_t { kNo, kYes };
-  Stalled stalled_ UMBRA_GUARDED_BY(send_mutex_) = Stalled::kNo;
   // The threads that accept, watch the sends, and beat. They are declared
   // last, so they stop before what they use is destroyed.
   std::jthread accepting_;

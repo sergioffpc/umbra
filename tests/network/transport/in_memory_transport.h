@@ -15,11 +15,11 @@
 // - the tests of transport, protocol, service and run;
 // - the connection benchmark.
 //
-// The transport in memory is deterministic. Nothing in it waits or reads a
-// clock. A Receive takes what the peer has sent, or times out at once,
-// whatever its timeout. So a test that steps both ends from one thread, with
-// its own clock, runs the same every time. Connect runs the handshake of both
-// ends in one call. Accept then gives the coordinator node's end of the Link.
+// The transport in memory is deterministic. Nothing in it reads a clock. A
+// Receive takes what the peer has sent, or times out at once, whatever its
+// timeout. So a test that steps both ends from one thread, with its own
+// clock, runs the same every time. Connect runs the handshake of both ends
+// in one call. Accept then gives the coordinator node's end of the Link.
 //
 // A test makes the failures of a network by hand:
 //
@@ -28,13 +28,16 @@
 //   Sends then fail.
 // - A peer that sends nothing is silent, like a machine that vanished with
 //   its connections open.
+// - A render node that stops reading stalls the coordinator node's sends to
+//   it, once its connection holds as many bytes as SetRoom allows. A send
+//   then waits for room, as over TCP once the socket's buffers fill. It is
+//   the one wait of the transport, and a close ends it.
 //
 // A close in memory is gentler than a TCP close. The end that closes drops
 // the bytes it has not read. Its peer still receives every byte that the end
 // sent. Over TCP, an end that closes with bytes unread sends a reset. The
-// reset may drop bytes still on their way to the peer. A Send in memory also
-// never waits for room. Over TCP, a peer that stops reading stalls the
-// sender.
+// reset may drop bytes still on their way to the peer. Without SetRoom, a
+// Send in memory never waits for room.
 
 #pragma once
 
@@ -52,6 +55,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -126,6 +130,13 @@ class InMemoryNetwork final : public Listener {
   // beyond the loopback.
   void SetPeerAddress(const base::identity::Ipv4Address& address);
 
+  // Makes the connections of later render nodes hold at most `room` bytes
+  // that the coordinator node sent and the render node has not read. A send
+  // of the coordinator node then waits for room while the render node reads
+  // nothing. A test uses it to play a render node that stops reading. The
+  // handshake runs before the limit holds, so the limit never stalls it.
+  void SetRoom(base::quantity::Bytes room);
+
   // Gives the next render node that connected, in the order of connection.
   // It gives none at once, whatever `timeout`, when no render node waits.
   // Listener describes the contract.
@@ -146,6 +157,9 @@ class InMemoryNetwork final : public Listener {
   // The address that the coordinator node sees for the next render node.
   base::identity::Ipv4Address peer_address_ UMBRA_GUARDED_BY(mutex_) =
       kLoopback;
+  // The most bytes that a later connection holds for its render node to
+  // read, or none for no limit.
+  std::optional<base::quantity::Bytes> room_ UMBRA_GUARDED_BY(mutex_);
   // The count of render nodes that tried to connect. It is also the port that
   // the coordinator node sees for the latest one.
   std::uint16_t render_nodes_ UMBRA_GUARDED_BY(mutex_) = 0;

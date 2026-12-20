@@ -130,9 +130,14 @@ Private headers (`src/coordinator/run/`):
     the members leaves the board too.
   - The coordinator node's thread receives in rounds over the connections,
     one message of each at a time.
-  - A thread of its own sends each render node heartbeats. A render node
+  - A thread of its own posts each render node heartbeats. A render node
     silent for too long is lost.
-  - A watchdog closes a connection whose send makes no progress.
+  - A watchdog closes a connection whose sends make no progress.
+- `member_outbox.h`: `MemberOutbox`, what the coordinator node sends one
+  render node in the run, on a thread of that render node's own. The
+  render's thread and the heartbeat thread post to it, and never wait on a
+  send. A send that stalls to one render node thus delays no message to
+  another, and loses only its own render node.
 - `checkpoints.h`: `Checkpoints`, the run's checkpoints on the coordinator
   node. The periodic checkpoint is written on a thread of its own, while the
   coordinator node answers its render nodes. The checkpoint as the run stops

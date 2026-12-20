@@ -28,6 +28,9 @@
 //    and stays in the run. Those passes go to the next block asked for. A
 //    render node that says it lost passes of the film it is sending is
 //    lost.
+// 8. A render node that stops reading is lost once a send to it makes no
+//    progress for 5 s. The sends to the other render nodes go on meanwhile,
+//    and their heartbeats keep coming every second.
 
 #include <gtest/gtest.h>
 
@@ -36,7 +39,9 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fake_render_node.h"
@@ -48,6 +53,8 @@
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
+#include "umbra/network/protocol/protocol.h"
+#include "umbra/network/transport/frame.h"
 #include "umbra/network/transport/message.h"
 
 namespace umbra::coordinator::run {
@@ -645,6 +652,62 @@ TEST_F(LossesTest, TheCoordinatorNodeSendsAHeartbeatEverySecond) {
   // The run loses its last render node, and ends.
   node.Vanish();
   EXPECT_FALSE(run.Result().has_value());
+}
+
+// A send that stalls to one render node delays no message to another. The
+// second of two render nodes holds a pass, and then stops reading, while
+// its heartbeats still come. Its connection holds two heartbeats, and the
+// coordinator node's sends to it then stall. The first render node asks
+// for passes while every pass is handed out, and its request waits. Each
+// second of the clock, the first render node still receives a heartbeat.
+// After 5 s without progress, the coordinator node loses the second render
+// node, and the pass it held answers the first one's request.
+TEST_F(LossesTest, AStalledSendLosesOnlyItsRenderNode) {
+  CoordinatorNodeRun run(2, 1);
+  FakeRenderNode other(run, 1, 0, "render-01");
+  FakeRenderNode stalled(run, 1, 0, "render-02");
+  ASSERT_TRUE(other.Join().has_value());
+  ASSERT_EQ(other.AwaitFrame(), 0U);
+  run.network().SetRoom(base::quantity::Bytes(
+      std::uint64_t{2 * network::transport::kFrameHeaderBytes}));
+  ASSERT_TRUE(stalled.Join().has_value());
+  ASSERT_EQ(stalled.AwaitFrame(), 0U);
+  EXPECT_EQ(other.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(stalled.Ask(0), (Passes{1, 2}));
+  other.SendFilm(0, 0, 1);
+  other.AskOnly(0);
+
+  // The stalled render node reads nothing from here on.
+  std::optional<scripted::Message> answer;
+  for (int second = 0; second < 30 && !answer.has_value(); ++second) {
+    run.clock().Advance(std::chrono::milliseconds(1000));
+    other.Beat(0);
+    // Its heartbeat fails once the coordinator node has lost it.
+    static_cast<void>(stalled.TryBeat(0));
+    scripted::Message next = other.NextAny();
+    if (next.kind == MessageKind::kBlock) {
+      answer = std::move(next);
+      next = other.NextAny();
+    }
+    ASSERT_EQ(next.kind, MessageKind::kHeartbeat) << "at second " << second;
+  }
+  ASSERT_TRUE(answer.has_value());
+  const auto block = network::protocol::ReadBlock(answer->payload);
+  ASSERT_TRUE(block.has_value());
+  EXPECT_EQ(block->passes.first.Value(), 1U);
+  EXPECT_EQ(block->passes.end.Value(), 2U);
+  other.SendFilm(0, 1, 2);
+  EXPECT_TRUE(other.NextBlock().IsEmpty());
+  EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectFoldedOnce(*figures, 2);
+  ASSERT_EQ(figures->render_nodes.size(), 2U);
+  EXPECT_TRUE(figures->render_nodes.at(0).gone.empty())
+      << figures->render_nodes.at(0).gone;
+  EXPECT_TRUE(figures->render_nodes.at(1).gone.contains("made no progress"))
+      << figures->render_nodes.at(1).gone;
 }
 
 }  // namespace

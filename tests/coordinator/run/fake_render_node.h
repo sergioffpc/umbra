@@ -490,16 +490,27 @@ class FakeRenderNode {
   // `devices`, the live figures of the render node's devices in order.
   void BeatWith(std::uint32_t frame,
                 std::vector<base::machine::LiveFigures> devices) {
-    EXPECT_TRUE(
-        network::protocol::Send(*control(),
-                                network::protocol::NodeHeartbeat{
-                                    .frame = base::quantity::FrameIndex(frame),
-                                    .finished = {base::quantity::PassCount(0)},
-                                    .devices = std::move(devices),
-                                    .sampled_disk = std::nullopt,
-                                    .sampled_network = std::nullopt,
-                                })
-            .has_value());
+    EXPECT_TRUE(TryBeatWith(frame, std::move(devices)));
+  }
+
+  // Sends a heartbeat as Beat does, and returns whether the send succeeds.
+  // It fails once the coordinator node has closed the connection.
+  bool TryBeat(std::uint32_t frame) { return TryBeatWith(frame, {}); }
+
+  // Sends a heartbeat as BeatWith does, and returns whether the send
+  // succeeds.
+  bool TryBeatWith(std::uint32_t frame,
+                   std::vector<base::machine::LiveFigures> devices) {
+    return network::protocol::Send(
+               *control(),
+               network::protocol::NodeHeartbeat{
+                   .frame = base::quantity::FrameIndex(frame),
+                   .finished = {base::quantity::PassCount(0)},
+                   .devices = std::move(devices),
+                   .sampled_disk = std::nullopt,
+                   .sampled_network = std::nullopt,
+               })
+        .has_value();
   }
 
   // Leaves the run, for `reason`, with `message` as the error, if any.

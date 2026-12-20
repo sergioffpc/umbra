@@ -9,21 +9,25 @@
 // reads from the other:
 //
 // 1. WriteSome appends every byte to the outgoing pipe, unless the pipe is
-//    closed.
+//    closed. A pipe with a room takes only what fits. When nothing fits,
+//    WriteSome waits until the reader takes some bytes or a close.
 // 2. ReadSome takes what the incoming pipe holds. When the pipe holds
 //    nothing, the stream has ended if the pipe is closed. Otherwise the
 //    stream is quiet. ReadSome never waits.
 // 3. Closing an end closes both pipes. What the end sent stays for the peer
-//    to read. What the end has not read is dropped.
+//    to read. What the end has not read is dropped. A WriteSome that waits
+//    wakes, and fails.
 //
 // Connect runs the steps of both ends' handshake in turn, in one thread.
 // Each step finds what the step before it sent. The greetings come first.
-// Then come the cluster token's challenge, answer and verdict.
+// Then come the cluster token's challenge, answer and verdict. The pipe to
+// the render node gets its room only after the handshake.
 
 #include "in_memory_transport.h"
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -41,6 +45,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -62,7 +67,7 @@ enum class PipeState : std::uint8_t {
 
 // A pipe holds the bytes that one end has sent and the other has yet to read.
 struct Pipe {
-  // Guards bytes, read and state, which both ends touch.
+  // Guards bytes, read, state and room, which both ends touch.
   std::mutex mutex;
   // The bytes sent. The first `read` of them are already read.
   std::vector<std::byte> bytes UMBRA_GUARDED_BY(mutex);
@@ -70,6 +75,23 @@ struct Pipe {
   std::size_t read UMBRA_GUARDED_BY(mutex) = 0;
   // Whether more bytes may come.
   PipeState state UMBRA_GUARDED_BY(mutex) = PipeState::kOpen;
+  // The most bytes the pipe holds unread, or none for no limit.
+  std::optional<base::quantity::Bytes> room UMBRA_GUARDED_BY(mutex);
+  // Signalled when the reader takes bytes, or the pipe closes. A writer
+  // that waits for room waits on it, under `mutex`.
+  std::condition_variable_any changed;
+
+  // How many bytes of `wanted` fit in the pipe now. Without a room, they
+  // all fit.
+  [[nodiscard]] std::size_t Fitting(std::size_t wanted) const
+      UMBRA_REQUIRES(mutex) {
+    if (!room.has_value()) {
+      return wanted;
+    }
+    const std::size_t held = bytes.size() - read;
+    const auto most = static_cast<std::size_t>(room->Value());
+    return held >= most ? 0 : std::min(wanted, most - held);
+  }
 };
 
 // An in-memory connection is one end of a connection in memory.
@@ -87,18 +109,24 @@ class InMemoryConnection final : public Connection {
   ~InMemoryConnection() override { ClosePipes(); }
 
  private:
-  // Writes every byte, flushed at once, as Connection describes. Send writes
-  // nothing once this end is closed. So a closed pipe here means that the
-  // peer closed it.
+  // Writes what fits of the bytes, flushed at once, as Connection
+  // describes. It waits while nothing fits. Send writes nothing once this
+  // end is closed. So a closed pipe here means that either end closed it.
   std::expected<std::size_t, Error> WriteSome(std::span<const std::byte> bytes,
                                               Flush /*flush*/) override {
-    const std::scoped_lock lock(outgoing_->mutex);
-    if (outgoing_->state == PipeState::kClosed) {
+    Pipe& pipe = *outgoing_;
+    const std::scoped_lock lock(pipe.mutex);
+    while (pipe.state == PipeState::kOpen && pipe.Fitting(bytes.size()) == 0) {
+      pipe.changed.wait(pipe.mutex);
+    }
+    if (pipe.state == PipeState::kClosed) {
       return std::unexpected(
           Error(ErrorCode::kPeerGone, "the connection is closed"));
     }
-    outgoing_->bytes.insert(outgoing_->bytes.end(), bytes.begin(), bytes.end());
-    return bytes.size();
+    const std::span<const std::byte> fitting =
+        bytes.first(pipe.Fitting(bytes.size()));
+    pipe.bytes.insert(pipe.bytes.end(), fitting.begin(), fitting.end());
+    return fitting.size();
   }
 
   // Reads what the incoming pipe holds, as Connection describes. It never
@@ -121,6 +149,7 @@ class InMemoryConnection final : public Connection {
       pipe.bytes.clear();
       pipe.read = 0;
     }
+    pipe.changed.notify_all();
     return Chunk{.stream = Stream::kBytes,
                  .bytes = base::quantity::Bytes(std::uint64_t{count})};
   }
@@ -128,16 +157,19 @@ class InMemoryConnection final : public Connection {
   // Closes both pipes, as Connection describes.
   void Shut() override { ClosePipes(); }
 
-  // Closes both pipes, and drops what this end has not read.
+  // Closes both pipes, drops what this end has not read, and wakes a
+  // WriteSome that waits on either pipe.
   void ClosePipes() {
     {
       const std::scoped_lock lock(outgoing_->mutex);
       outgoing_->state = PipeState::kClosed;
+      outgoing_->changed.notify_all();
     }
     const std::scoped_lock lock(incoming_->mutex);
     incoming_->state = PipeState::kClosed;
     incoming_->bytes.clear();
     incoming_->read = 0;
+    incoming_->changed.notify_all();
   }
 
   // The pipe to the peer, shared with it.
@@ -245,15 +277,27 @@ std::expected<base::identity::RenderNodeId, Error> Handshake(
   return render_node;
 }
 
-}  // namespace
-
-ConnectionPair MakeConnectionPair() {
-  const auto there = std::make_shared<Pipe>();
-  const auto back = std::make_shared<Pipe>();
+// The two ends of a connection over `there`, from the render node to the
+// coordinator node, and `back`, the other way.
+ConnectionPair PairOf(const std::shared_ptr<Pipe>& there,
+                      const std::shared_ptr<Pipe>& back) {
   return {
       .render_node = std::make_unique<InMemoryConnection>(there, back),
       .coordinator_node = std::make_unique<InMemoryConnection>(back, there),
   };
+}
+
+// Makes `pipe` hold at most `room` bytes unread, or lifts its limit when
+// `room` is none.
+void Limit(Pipe& pipe, std::optional<base::quantity::Bytes> room) {
+  const std::scoped_lock lock(pipe.mutex);
+  pipe.room = room;
+}
+
+}  // namespace
+
+ConnectionPair MakeConnectionPair() {
+  return PairOf(std::make_shared<Pipe>(), std::make_shared<Pipe>());
 }
 
 std::expected<Link, Error> InMemoryNetwork::Connect(
@@ -279,7 +323,8 @@ std::expected<Link, Error> InMemoryNetwork::ConnectAs(
       MakeGreeting(kControlRole, base::identity::kNoRenderNode, build, host);
   const Greeting welcome =
       MakeGreeting(kControlRole, next_render_node_, coordinator_node_build_);
-  ConnectionPair control = MakeConnectionPair();
+  const auto back = std::make_shared<Pipe>();
+  ConnectionPair control = PairOf(std::make_shared<Pipe>(), back);
   const auto render_node =
       Handshake(control,
                 {
@@ -292,6 +337,7 @@ std::expected<Link, Error> InMemoryNetwork::ConnectAs(
   if (!render_node.has_value()) {
     return std::unexpected(render_node.error());
   }
+  Limit(*back, room_);
   next_render_node_ =
       base::identity::RenderNodeId{std::to_underlying(next_render_node_) + 1};
   accepted_.push_back({
@@ -312,6 +358,11 @@ void InMemoryNetwork::SetPeerAddress(
     const base::identity::Ipv4Address& address) {
   const std::scoped_lock lock(mutex_);
   peer_address_ = address;
+}
+
+void InMemoryNetwork::SetRoom(base::quantity::Bytes room) {
+  const std::scoped_lock lock(mutex_);
+  room_ = room;
 }
 
 std::expected<std::optional<Link>, Error> InMemoryNetwork::Accept(
