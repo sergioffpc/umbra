@@ -34,6 +34,11 @@ base/quantity, which implements the typed numbers, and the encoders. Its
 other exceptions are the reviewed list of its query file, each with its
 reason. A NOLINT does not suppress it, so that list is the only one.
 
+The rules run through a cache (``checks.clang_query_cache``). A
+translation unit whose preprocessed source, compile command, rules and
+clang-query are unchanged is not parsed again. The cache keeps the matches
+before this module filters them, so a NOLINT counts at the next lint.
+
 Usage: python3 -m checks.clang_query [-p BUILD_DIR] TU...
 """
 
@@ -45,6 +50,7 @@ import pathlib
 import re
 import sys
 
+from checks import clang_query_cache
 from checks import git
 from checks import nolint
 from checks import report
@@ -177,33 +183,47 @@ def rule_files() -> list[pathlib.Path]:
     return sorted(RULES_DIR.glob("umbra-*.query"))
 
 
+def matches_of(output: str) -> str:
+    """Returns the lines of clang-query's output that bind a rule."""
+    return "".join(f"{match.group(0)}\n" for match in MATCH.finditer(output))
+
+
 def query(
-    translation_unit: str, build_dir: pathlib.Path
+    translation_unit: str,
+    build_dir: pathlib.Path,
+    cache: clang_query_cache.QueryCache | None,
 ) -> tuple[str, report.Failure | None]:
     """Runs every rule over one translation unit.
 
     Args:
         translation_unit: The source file, relative to the repository root.
         build_dir: The build tree holding compile_commands.json.
+        cache: The matches kept from earlier runs, or None. A unit whose key
+            it holds is not parsed again. A clean run is kept in it.
 
     Returns:
-        clang-query's standard output, and the failure of the run when it
-        failed (None otherwise).
+        The lines of clang-query's output that bind a rule, and the failure
+        of the run when it failed (None otherwise).
     """
+    key = cache.key(translation_unit) if cache is not None else None
+    if key is not None and (kept := cache.load(key)) is not None:
+        return kept, None
     files = [arg for path in rule_files() for arg in ("-f", str(path))]
     result = git.call(
         ["clang-query", "-p", str(build_dir), *files, translation_unit],
         capture=True,
     )
-    error = None
+    matches = matches_of(result.stdout)
     if result.returncode:
-        error = report.Failure(
+        return matches, report.Failure(
             "clang-query",
             f"clang-query exited with status {result.returncode}: "
             f"{result.stderr.strip()}",
             translation_unit,
         )
-    return result.stdout, error
+    if key is not None:
+        cache.store(key, matches)
+    return matches, None
 
 
 def own_path(file: str) -> str | None:
@@ -335,9 +355,10 @@ def run(translation_units: Sequence[str], build_dir: pathlib.Path) -> int:
         The process exit status: 0 when every match is a warning, 1 otherwise.
     """
     found: set[report.Failure] = set()
+    cache = clang_query_cache.open_cache(build_dir, rule_files(), MATCH.pattern)
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         for output, error in pool.map(
-            lambda tu: query(tu, build_dir), translation_units
+            lambda tu: query(tu, build_dir, cache), translation_units
         ):
             found |= violations(output)
             if error:

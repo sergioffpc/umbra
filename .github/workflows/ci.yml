@@ -1245,13 +1245,14 @@ jobs:
   # affect: the checkout is the merge of the pull request into its base,
   # whose first parent is the base (see checks/lint.py). Otherwise it
   # analyzes every file, and the nightly run keeps the cache of develop that
-  # the pull requests start from. clang-tidy's cache is restored from the
-  # latest one of the image, on the branch or else its base branch, and
-  # saved even when the job fails. In the nightly and release profiles it
-  # runs on both architectures, so that the code only arm64 compiles is
-  # linted too, each with its own clang-tidy cache: the image ref names one
-  # manifest list for both. Only C++ differs between the two architectures,
-  # so the other lint jobs run on amd64 alone.
+  # the pull requests start from. The caches of clang-tidy and of the
+  # clang-query rules start from the image's latest ones. Those come from the
+  # branch, or else from its base branch. The job saves them even when it
+  # fails. In the nightly and release profiles it runs on both
+  # architectures, so that the code only arm64 compiles is linted too, each
+  # with its own caches: the image ref names one manifest list for both.
+  # Only C++ differs between the two architectures, so the other lint jobs
+  # run on amd64 alone.
   lint-cpp:
     name: lint-cpp (${{ matrix.arch }})
     needs: [ci-changes, image-deps]
@@ -1286,12 +1287,14 @@ jobs:
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Restore the clang-tidy cache
+      - name: Restore the C++ linters' caches
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/umbra/clang-tidy
-          key: clang-tidy-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: clang-tidy-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-
+          path: |
+            ~/.cache/umbra/clang-tidy
+            ~/.cache/umbra/clang-query
+          key: lint-cpp-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: lint-cpp-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-
 
       - name: Lint the C++ code
         id: lint
@@ -1320,12 +1323,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Save the clang-tidy cache
+      - name: Save the C++ linters' caches
         if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/umbra/clang-tidy
-          key: clang-tidy-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ~/.cache/umbra/clang-tidy
+            ~/.cache/umbra/clang-query
+          key: lint-cpp-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       # The target graph (modules, executables, tests) must be acyclic. CMake
       # accepts cycles between static libraries, so forge checks the graph
