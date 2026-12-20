@@ -1,23 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks that a GPU device, loaded through the GPU module, traces the same
-// first hits as the CPU device. The depth, the geometric normal and the base
-// color, as the albedo, agree in every pixel but a few on edges.
-//
-// The color of the two devices differs. A CPU device path traces direct and
-// indirect light. A GPU device runs the placeholder
-// (include/umbra/render/backend/integrator/placeholder.h), which shows each
-// base color as light. So the test computes that single-source code on the
-// host, for the first hits of the CPU's device film, and compares the GPU's
-// color with it. This checks the GPU's uplift, its wavelengths and its
-// reduction to XYZ.
+// Checks that a GPU device, loaded through the GPU module, renders the light
+// of the CPU device. The depth, the geometric normal and the base color, as
+// the albedo, agree in every pixel but a few on edges. The color, the light
+// that each path carries, agrees in most pixels to rounding, and over the
+// image within noise.
 //
 // The two devices trace with independent ray tracers: Embree on the CPU
 // (src/device/cpu/trace.h), and OptiX on the GPU
-// (src/device/gpu/backend/pipeline.h). Both start from the same single-source
-// camera rays and the same sampler, so each sample's ray is the same on both.
-// The scene holds every kind of geometry that a device traces:
+// (src/device/gpu/backend/pipeline.h). The rest of a path's math is
+// single-source, and both devices draw each sample from the same sampler. So
+// each sample's camera ray and path are the same on both, until a ray grazes
+// an edge. The scene holds every kind of geometry that a device traces:
 // - instancing;
 // - instances that move within the shutter;
 // - points that deform within the shutter;
@@ -26,11 +21,19 @@
 // each has built its BVHs right. Each has carried rays through instance
 // transforms, interpolated motion at each ray's time, and turned normals to
 // world space right. An error in either would show as a region of pixels
-// that differ, not as scattered edge pixels. The comparison is the
-// integrator's test of two device films
+// that differ, not as scattered edge pixels. The comparisons are the
+// integrator's tests of two device films
 // (tests/render/backend/integrator/device_agreement.h).
 //
-// A second render compares the single-source camera rays
+// A second scene holds every kind of light that a path samples. They are a
+// sphere, a rect, a disk, a cylinder, a point and a spot. A distant light
+// with an angle, one without, and a dome light it too. Each device joins the
+// lights' emitters into one table, and chooses among them by their power.
+//
+// A third render is of a product with more pixels than a GPU's paths. The GPU
+// renders it in waves, which split each pass.
+//
+// A fourth render compares the single-source camera rays
 // (include/umbra/render/backend/camera/camera_rays.h) as each compiler builds
 // them. It looks through a thin lens, from a camera that moves within the
 // shutter. The lens samples and the shutter's time take the branches of
@@ -52,6 +55,7 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <numbers>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -74,14 +78,6 @@
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/pipeline/device.h"
-#include "umbra/render/backend/camera/camera_model.h"
-#include "umbra/render/backend/camera/camera_rays.h"
-#include "umbra/render/backend/integrator/camera_samples.h"
-#include "umbra/render/backend/integrator/placeholder.h"
-#include "umbra/render/backend/pixel/accumulation.h"
-#include "umbra/render/backend/sampler/sampler.h"
-#include "umbra/render/backend/spectrum/spectral_tables.h"
-#include "umbra/render/backend/spectrum/uplift.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -274,6 +270,7 @@ class Scene {
     rect_instances_ = {
         contract::prim::LightInstance{.to_world = rect_at_, .primvars = {}},
     };
+    PlaceOtherLights();
     cube_keys_ = {kCubePoints};
     ground_keys_ = {kGroundPoints};
     deforming_keys_ = {kCubePoints, kRaisedPoints};
@@ -321,6 +318,19 @@ class Scene {
     changes.cameras.added = cameras_;
     return changes;
   }
+  // The change set of Changes, lit instead by every kind of light that a
+  // path samples. Each light has a color of its own.
+  [[nodiscard]] contract::prim::ChangeSet AllLightsChanges() {
+    contract::prim::ChangeSet changes = Changes();
+    lights_.clear();
+    // Reserved, so that no light moves as the next is added.
+    lights_.reserve(kAllLights);
+    AddShapedLights();
+    AddOtherLights();
+    changes.ids.lights = static_cast<std::uint32_t>(lights_.size());
+    changes.lights.added = lights_;
+    return changes;
+  }
   // The change set of Changes, seen instead by a 35 mm camera at f/1. Its
   // lens is 1.75 cm in radius, focused on the still cube 7 m away. The
   // camera moves 0.4 m right and 0.2 m up within the shutter.
@@ -353,6 +363,93 @@ class Scene {
   }
 
   // Light `number` at `path`, of `shape`, with its instances.
+  // The lights of AllLightsChanges.
+  static constexpr std::size_t kAllLights = 9;
+
+  // The instance of a light placed by `to_world`.
+  static std::vector<contract::prim::LightInstance> InstanceAt(
+      std::span<
+          const base::math::Transformd<base::math::Light, base::math::World>>
+          to_world) {
+    return {
+        contract::prim::LightInstance{.to_world = to_world, .primvars = {}}};
+  }
+
+  // Places the lights that only AllLightsChanges adds. A light faces along
+  // its −Z axis, so a turn by −π/2 about X turns it down, toward −Y.
+  void PlaceOtherLights() {
+    down_at_ = {RotationX(-std::numbers::pi / 2, -3.0, 2.0, 1.0)};
+    side_at_ = {Translation<base::math::Light>(-1.5, 1.5, 2.0)};
+    point_at_ = {Translation<base::math::Light>(1.5, 1.2, 2.5)};
+    spot_at_ = {RotationX(-std::numbers::pi / 2, 0.0, 2.5, -1.0)};
+    slanted_at_ = {RotationX(-1.0, 0.0, 0.0, 0.0)};
+    sun_at_ = {RotationX(-1.2, 0.0, 0.0, 0.0)};
+    sky_at_ = {Translation<base::math::Light>(0.0, 0.0, 0.0)};
+    down_instances_ = InstanceAt(down_at_);
+    side_instances_ = InstanceAt(side_at_);
+    point_instances_ = InstanceAt(point_at_);
+    spot_instances_ = InstanceAt(spot_at_);
+    slanted_instances_ = InstanceAt(slanted_at_);
+    sun_instances_ = InstanceAt(sun_at_);
+    sky_instances_ = InstanceAt(sky_at_);
+  }
+
+  // Adds a light of `shape` at `path`, of `color`, placed by `at`, to
+  // `lights_`.
+  contract::prim::Light& AddLight(
+      std::string_view path, const contract::prim::Light::Shape& shape,
+      std::span<const contract::prim::LightInstance> at,
+      const base::colorimetry::Color& color) {
+    contract::prim::Light light =
+        Light(static_cast<std::uint32_t>(lights_.size()), path, shape, at);
+    light.color = color;
+    lights_.push_back(light);
+    return lights_.back();
+  }
+
+  // Adds the lights of AllLightsChanges that have an area: a sphere, a rect,
+  // a disk and a cylinder.
+  void AddShapedLights() {
+    AddLight("/sphere", contract::prim::Light::Sphere{.radius = Meters(0.4)},
+             sphere_instances_, kSphereColor);
+    AddLight("/rect",
+             contract::prim::Light::Rect{
+                 .width = Meters(2.0),
+                 .height = Meters(1.0),
+                 .texture = {},
+             },
+             rect_instances_, kRectColor);
+    AddLight("/disk", contract::prim::Light::Disk{.radius = Meters(0.5)},
+             down_instances_, {.rgb = {0.9F, 0.5F, 0.3F}});
+    AddLight("/cylinder",
+             contract::prim::Light::Cylinder{.length = Meters(1.0),
+                                             .radius = Meters(0.1)},
+             side_instances_, {.rgb = {0.3F, 0.9F, 0.4F}});
+  }
+
+  // Adds the lights of AllLightsChanges that have no area, or lie infinitely
+  // far: a point, a spot, a distant light with and without an angle, and a
+  // dome.
+  void AddOtherLights() {
+    AddLight("/point",
+             contract::prim::Light::Sphere{
+                 .radius = Meters(0.1),
+                 .kind = contract::prim::SphereKind::kPoint,
+             },
+             point_instances_, {.rgb = {1.0F, 1.0F, 1.0F}});
+    AddLight("/spot", contract::prim::Light::Sphere{.radius = Meters(0.05)},
+             spot_instances_, {.rgb = {1.0F, 0.8F, 0.6F}})
+        .cone_angle = base::quantity::Radians<float>(0.6F);
+    AddLight("/distant", contract::prim::Light::Distant{}, slanted_instances_,
+             {.rgb = {0.2F, 0.2F, 0.25F}});
+    AddLight("/sun",
+             contract::prim::Light::Distant{
+                 .angular_diameter = base::quantity::Radians<double>(0.1)},
+             sun_instances_, {.rgb = {0.5F, 0.45F, 0.4F}});
+    AddLight("/sky", contract::prim::Light::Dome{}, sky_instances_,
+             {.rgb = {0.05F, 0.07F, 0.1F}});
+  }
+
   static contract::prim::Light Light(
       std::uint32_t number, std::string_view path,
       const contract::prim::Light::Shape& shape,
@@ -371,7 +468,8 @@ class Scene {
       still_, other_, moving_, origin_, deforming_at_;
   // The transforms of each light's instance.
   std::vector<base::math::Transformd<base::math::Light, base::math::World>>
-      sphere_at_, rect_at_;
+      sphere_at_, rect_at_, down_at_, side_at_, point_at_, spot_at_,
+      slanted_at_, sun_at_, sky_at_;
   // The camera's still transform, and the transforms of the camera of
   // LensChanges, one per motion sample.
   std::vector<base::math::Transformd<base::math::Camera, base::math::World>>
@@ -380,7 +478,9 @@ class Scene {
   std::vector<contract::prim::Instance> cube_instances_, ground_instances_,
       deforming_instances_;
   // The instances of each light.
-  std::vector<contract::prim::LightInstance> sphere_instances_, rect_instances_;
+  std::vector<contract::prim::LightInstance> sphere_instances_, rect_instances_,
+      down_instances_, side_instances_, point_instances_, spot_instances_,
+      slanted_instances_, sun_instances_, sky_instances_;
   // The points of each prototype, one span per motion sample. The deforming
   // cube has two.
   std::vector<std::span<const Float3>> cube_keys_, ground_keys_,
@@ -399,25 +499,43 @@ constexpr std::array<std::int32_t, 2> kResolution = {200, 130};
 constexpr std::size_t kPixels =
     static_cast<std::size_t>(kResolution.at(0)) * kResolution.at(1);
 
-// The render buffers of a render. On a GPU device, every var comes from the
-// first hit alone:
+// What a render renders: its image's resolution, and its samples per pixel.
+struct Product {
+  std::array<std::int32_t, 2> resolution = kResolution;
+  std::uint32_t samples = kSamples;
+  // The frame's number in the run.
+  std::uint32_t number = 0;
+
+  // The pixels of the image.
+  [[nodiscard]] std::size_t pixels() const {
+    return static_cast<std::size_t>(resolution.at(0)) *
+           static_cast<std::size_t>(resolution.at(1));
+  }
+};
+
+// The render buffers of a render:
 // - the depth in meters, +∞ on a miss;
 // - the normal in world space;
 // - the base color as the albedo;
-// - the color that the base color shows as light.
+// - the color, the light that the paths carry.
 struct Buffers {
-  std::vector<float> depth = std::vector<float>(kPixels);
-  std::vector<float> normal = std::vector<float>(3 * kPixels);
-  std::vector<float> color = std::vector<float>(3 * kPixels);
-  std::vector<float> albedo = std::vector<float>(3 * kPixels);
+  explicit Buffers(std::size_t pixels)
+      : depth(pixels),
+        normal(3 * pixels),
+        color(3 * pixels),
+        albedo(3 * pixels) {}
+
+  std::vector<float> depth;
+  std::vector<float> normal;
+  std::vector<float> color;
+  std::vector<float> albedo;
 };
 
 // Renders the scene committed to `device` into new buffers. The device alone
-// takes every pass, of frame `number` of a run. It renders 4 samples per
-// pixel over a shutter from −0.25 to 0.25. Its device film merges into the
-// buffers as the render pass merges it.
-Buffers Render(pipeline::Device& device, std::uint32_t number = 0) {
-  Buffers buffers;
+// takes every pass of `product`, over a shutter from −0.25 to 0.25. Its
+// device film merges into the buffers as the render pass merges it.
+Buffers Render(pipeline::Device& device, const Product& product = {}) {
+  Buffers buffers(product.pixels());
   const std::array vars = {
       contract::product::FilmVar{
           .source = contract::product::VarSource::kDepth,
@@ -441,7 +559,7 @@ Buffers Render(pipeline::Device& device, std::uint32_t number = 0) {
       },
   };
   const contract::product::FrameParameters frame{
-      .number = base::quantity::FrameIndex(number),
+      .number = base::quantity::FrameIndex(product.number),
       .shutter =
           {
               .open = base::quantity::FrameOffset(-0.25),
@@ -450,14 +568,14 @@ Buffers Render(pipeline::Device& device, std::uint32_t number = 0) {
       .camera = contract::prim::CameraId{0},
       .image =
           {
-              .resolution = kResolution,
+              .resolution = product.resolution,
               .window =
                   {
-                      .x_end = kResolution.at(0),
-                      .y_end = kResolution.at(1),
+                      .x_end = product.resolution.at(0),
+                      .y_end = product.resolution.at(1),
                   },
           },
-      .samples_per_pixel = base::quantity::SampleCount(kSamples),
+      .samples_per_pixel = base::quantity::SampleCount(product.samples),
       .vars = vars,
   };
   contract::pass::PassCounter passes(frame.samples_per_pixel);
@@ -488,127 +606,54 @@ std::unique_ptr<pipeline::Device> UsableGpu(const Module& module) {
   return created.has_value() ? *std::move(created) : nullptr;
 }
 
-// What a pixel's base color is the color of. It is a light's when it equals
-// one of the scene's lights' colors, and a surface's otherwise.
-render::backend::spectrum::SpectralKind KindOf(
-    const base::colorimetry::Color& base_color) {
-  const auto is = [&](const base::colorimetry::Color& light) {
-    return std::ranges::equal(
-        base_color.rgb, light.rgb,
-        [](float lhs, float rhs) { return std::abs(lhs - rhs) <= 1e-5F; });
-  };
-  return is(kSphereColor) || is(kRectColor)
-             ? render::backend::spectrum::SpectralKind::kIlluminant
-             : render::backend::spectrum::SpectralKind::kReflectance;
-}
-
-// The color that the placeholder gives frame `number` for the first hits of
-// `films`, computed on the host. In each pixel, every sample meets the
-// pixel's mean albedo. The GPU must render that color, except in the pixels
-// whose samples meet more than one base color.
-std::vector<float> PlaceholderColor(const Buffers& films,
-                                    std::uint32_t number) {
-  std::vector<std::byte> cache(render::backend::sampler::kSamplerCacheSize);
-  render::backend::sampler::InitializeSamplerCache(cache);
-  const auto tables =
-      std::make_unique<render::backend::spectrum::SpectralTables>();
-  render::backend::spectrum::InitializeSpectralTables(*tables);
-  // The color depends on no camera ray. The trace below ignores the ray.
-  Scene scene;
-  const contract::prim::ChangeSet changes = scene.Changes();
-  const render::backend::camera::CameraModel camera =
-      render::backend::camera::MakeCameraModel(
-          changes.cameras.added.front(),
-          {
-              .shutter =
-                  {
-                      .open = base::quantity::FrameOffset(-0.25),
-                      .close = base::quantity::FrameOffset(0.25),
-                  },
-              .camera = contract::prim::CameraId{0},
-              .image = {.resolution = kResolution, .window = {}},
-              .samples_per_pixel = base::quantity::SampleCount(kSamples),
-              .vars = {},
-          });
-  const render::backend::integrator::PixelSampling sampling{
-      .camera = &camera,
-      .sampler_cache = cache.data(),
-      .spectral_tables = tables.get(),
-      .frame = base::quantity::FrameIndex(number),
-      .passes = {.first = base::quantity::PassIndex(0),
-                 .end = base::quantity::PassIndex(kSamples)},
-  };
-  std::vector<float> color;
-  for (std::int32_t row = 0; row < kResolution.at(1); ++row) {
-    for (std::int32_t column = 0; column < kResolution.at(0); ++column) {
-      const std::size_t first = color.size();
-      const base::colorimetry::Color base_color{
-          .rgb =
-              {
-                  films.albedo.at(first),
-                  films.albedo.at(first + 1),
-                  films.albedo.at(first + 2),
-              },
-      };
-      const render::backend::pixel::PixelValue value =
-          render::backend::integrator::PlaceholderPixel(
-              sampling, column, row,
-              [&](const render::backend::camera::CameraRay& /*ray*/) {
-                return render::backend::integrator::FirstHit{
-                    .distance = base::quantity::Meters<float>(1.0F),
-                    .base_color = base_color,
-                    .kind = KindOf(base_color),
-                };
-              })
-              .Mean();
-      std::ranges::copy(value.color.xyz, std::back_inserter(color));
-    }
-  }
-  return color;
-}
-
-// How closely the GPU's color must match the placeholder's on the host. A
-// pixel whose samples meet two base colors shows the mean of two spectra,
-// not the spectrum of their mean. Such pixels lie on the edges between the
-// scene's colors, at most one in ten.
-constexpr render::backend::integrator::testing::Agreement kColorAgreement{
-    .most_mismatches = kPixels / 10,
-};
+// How closely the light of the device films must agree: to rounding in
+// most pixels, and within noise over the image.
+const render::backend::integrator::testing::LightAgreement kLightAgreement =
+    render::backend::integrator::testing::PathAgreement(kPixels);
 
 // How closely the device films must agree: to rounding, but for the edge
 // pixels.
 constexpr render::backend::integrator::testing::Agreement kAgreement =
     render::backend::integrator::testing::EdgeAgreement(kPixels);
 
-// The GPU traces the first hits that the CPU traces. Its depth, normals and
-// albedos match the CPU's within kAgreement. Its colors match the
-// placeholder's on the host. The image is one where most rays hit.
-TEST(GpuRenderTest, RendersTheFirstHitsOfTheCpuDevice) {
+// Commits `changes` to a CPU device and to `gpu`, and renders `product` on
+// both. Gives the CPU's buffers, then the GPU's.
+std::pair<Buffers, Buffers> RenderOnBoth(
+    const contract::prim::ChangeSet& changes, pipeline::Device& gpu,
+    const Product& product = {}) {
+  const auto embree = base::bridge::embree::Initialize();
+  EXPECT_TRUE(embree.has_value()) << embree.error().message();
+  cpu::CpuDevice cpu(base::identity::NumaNode{0});
+  const auto cpu_committed = cpu.Commit(changes);
+  EXPECT_TRUE(cpu_committed.has_value()) << cpu_committed.error().message();
+  const auto gpu_committed = gpu.Commit(changes);
+  EXPECT_TRUE(gpu_committed.has_value()) << gpu_committed.error().message();
+  Buffers expected = Render(cpu, product);
+  return {std::move(expected), Render(gpu, product)};
+}
+
+// The GPU traces the first hits that the CPU traces, and the light of its
+// paths. Its depth, normals and albedos match the CPU's within kAgreement,
+// and its colors within kLightAgreement. The image is one where most rays
+// hit.
+TEST(GpuRenderTest, RendersTheLightOfTheCpuDevice) {
   auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
   ASSERT_TRUE(module.has_value()) << module.error().message();
   const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
   if (gpu == nullptr) {
     GTEST_SKIP() << "no usable GPU";
   }
-  const auto embree = base::bridge::embree::Initialize();
-  ASSERT_TRUE(embree.has_value()) << embree.error().message();
-  cpu::CpuDevice cpu(base::identity::NumaNode{0});
   Scene scene;
-  const contract::prim::ChangeSet changes = scene.Changes();
-  const auto cpu_committed = cpu.Commit(changes);
-  ASSERT_TRUE(cpu_committed.has_value()) << cpu_committed.error().message();
-  const auto gpu_committed = gpu->Commit(changes);
-  ASSERT_TRUE(gpu_committed.has_value()) << gpu_committed.error().message();
-
-  const Buffers expected = Render(cpu);
-  const Buffers actual = Render(*gpu);
+  const auto [expected, actual] = RenderOnBoth(scene.Changes(), *gpu);
 
   using render::backend::integrator::testing::FilmsAgree;
+  using render::backend::integrator::testing::LightAgrees;
   EXPECT_TRUE(FilmsAgree(expected.depth, actual.depth, 1, kAgreement));
   EXPECT_TRUE(FilmsAgree(expected.normal, actual.normal, 3, kAgreement));
   EXPECT_TRUE(FilmsAgree(expected.albedo, actual.albedo, 3, kAgreement));
-  EXPECT_TRUE(FilmsAgree(PlaceholderColor(expected, 0), actual.color, 3,
-                         kColorAgreement));
+  EXPECT_TRUE(LightAgrees(expected.color, actual.color, 3, kLightAgreement));
+  // The scene is lit: the light is not black.
+  EXPECT_GT(std::ranges::max(expected.color), 0.0F);
   // The base colors are those of the materials and lights, not all one. The
   // ground's red covers part of the image.
   EXPECT_NE(std::ranges::min(expected.albedo),
@@ -617,6 +662,88 @@ TEST(GpuRenderTest, RendersTheFirstHitsOfTheCpuDevice) {
   EXPECT_GT(std::ranges::count_if(
                 expected.depth, [](float depth) { return !std::isinf(depth); }),
             static_cast<std::ptrdiff_t>(kPixels / 4));
+}
+
+// Every kind of light that a path samples lights the GPU's paths as it
+// lights the CPU's. Their colors match within kLightAgreement.
+TEST(GpuRenderTest, SamplesEveryKindOfLightAsTheCpuDevice) {
+  auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
+  ASSERT_TRUE(module.has_value()) << module.error().message();
+  const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
+  if (gpu == nullptr) {
+    GTEST_SKIP() << "no usable GPU";
+  }
+  Scene scene;
+  const auto [expected, actual] = RenderOnBoth(scene.AllLightsChanges(), *gpu);
+  EXPECT_TRUE(render::backend::integrator::testing::LightAgrees(
+      expected.color, actual.color, 3, kLightAgreement));
+  // The scene is lit: the light is not black.
+  EXPECT_GT(std::ranges::max(expected.color), 0.0F);
+}
+
+// A product of more pixels than a GPU's paths renders in waves. A pass
+// splits over two waves. The GPU's light matches the CPU's within the
+// agreement of the product's pixels.
+TEST(GpuRenderTest, RendersAProductLargerThanItsPaths) {
+  auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
+  ASSERT_TRUE(module.has_value()) << module.error().message();
+  const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
+  if (gpu == nullptr) {
+    GTEST_SKIP() << "no usable GPU";
+  }
+  // 1100 × 960 pixels, more than the 2²⁰ paths a GPU holds.
+  const Product large{.resolution = {1100, 960}, .samples = 2, .number = 0};
+  Scene scene;
+  const auto [expected, actual] = RenderOnBoth(scene.Changes(), *gpu, large);
+  using render::backend::integrator::testing::FilmsAgree;
+  EXPECT_TRUE(FilmsAgree(
+      expected.depth, actual.depth, 1,
+      render::backend::integrator::testing::EdgeAgreement(large.pixels())));
+  EXPECT_TRUE(render::backend::integrator::testing::LightAgrees(
+      expected.color, actual.color, 3,
+      render::backend::integrator::testing::PathAgreement(large.pixels())));
+}
+
+// The bytes that `device` holds after a commit of no change to `scene`.
+base::quantity::Bytes HeldBytes(pipeline::Device& device,
+                                const contract::prim::ChangeSet& scene) {
+  contract::prim::ChangeSet unchanged;
+  unchanged.ids = scene.ids;
+  const auto committed = device.Commit(unchanged);
+  EXPECT_TRUE(committed.has_value()) << committed.error().message();
+  return device.last_commit().held_bytes;
+}
+
+// A GPU's paths take the same memory whatever the product, and a render
+// allocates nothing once a product has rendered. A product renders twice,
+// and the device holds the same bytes after each. A larger product grows
+// only the device film, by the bytes of its pixels.
+TEST(GpuRenderTest, HoldsTheSameMemoryForProductsOfAnySize) {
+  auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
+  ASSERT_TRUE(module.has_value()) << module.error().message();
+  const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
+  if (gpu == nullptr) {
+    GTEST_SKIP() << "no usable GPU";
+  }
+  Scene scene;
+  const contract::prim::ChangeSet changes = scene.Changes();
+  const auto committed = gpu->Commit(changes);
+  ASSERT_TRUE(committed.has_value()) << committed.error().message();
+  const Product large{.resolution = {1100, 960}, .samples = 2, .number = 0};
+  Render(*gpu);
+  const base::quantity::Bytes small_held = HeldBytes(*gpu, changes);
+  Render(*gpu);
+  EXPECT_EQ(HeldBytes(*gpu, changes), small_held);
+  Render(*gpu, large);
+  const base::quantity::Bytes large_held = HeldBytes(*gpu, changes);
+  Render(*gpu, large);
+  EXPECT_EQ(HeldBytes(*gpu, changes), large_held);
+  // The film's planes: the count, the depth, and three channels each of
+  // the normal, the color and the albedo.
+  constexpr std::size_t kFilmFloats = 11;
+  EXPECT_EQ(
+      large_held - small_held,
+      base::quantity::BytesOf<float>(kFilmFloats * (large.pixels() - kPixels)));
 }
 
 // Both devices cast the same camera rays, from the same points of the lens
@@ -643,8 +770,8 @@ TEST(GpuRenderTest, CastsTheCameraRaysOfTheCpuDevice) {
   using render::backend::integrator::testing::FilmsAgree;
   std::vector<std::vector<float>> depths;
   for (const std::uint32_t number : {0U, 5U}) {
-    const Buffers expected = Render(cpu, number);
-    const Buffers actual = Render(*gpu, number);
+    const Buffers expected = Render(cpu, {.number = number});
+    const Buffers actual = Render(*gpu, {.number = number});
     EXPECT_TRUE(FilmsAgree(expected.depth, actual.depth, 1, kAgreement))
         << "frame " << number;
     EXPECT_TRUE(FilmsAgree(expected.albedo, actual.albedo, 3, kAgreement))

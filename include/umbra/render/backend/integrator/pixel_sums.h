@@ -48,6 +48,10 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/render/backend/pixel/accumulation.h"
+#include "umbra/render/backend/spectrum/observer.h"
+#include "umbra/render/backend/spectrum/sampled_spectrum.h"
+#include "umbra/render/backend/spectrum/spectral_tables.h"
+#include "umbra/render/backend/spectrum/wavelengths.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -77,6 +81,18 @@ struct PathSample {
   // What the path's camera ray meets first.
   FirstSurface first;
 };
+
+// The sample of a path that ends with `light` at `wavelengths`, and whose
+// camera ray met `first`. The observer sees the light in CIE XYZ.
+UMBRA_HOST_DEVICE [[nodiscard]] inline PathSample PathSampleOf(
+    const spectrum::SampledSpectrum& light,
+    const spectrum::PathWavelengths& wavelengths, const FirstSurface& first,
+    const spectrum::SpectralTables& tables) UMBRA_NONBLOCKING {
+  return {
+      .seen = spectrum::ToXyz(light, wavelengths, tables),
+      .first = first,
+  };
+}
 
 namespace pixel_sums_internal {
 

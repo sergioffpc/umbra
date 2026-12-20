@@ -261,7 +261,7 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
   UMBRA_EXPECTS(own.before + own.batch <= contract::film::kMostSamplesCounted,
                 "PlanFilm refuses more samples per pixel than a film counts");
   // The loop runs by index up to `count`. On a GPU, `layout` lies in
-  // constant memory (src/device/gpu/backend/placeholder.cu). OptiX
+  // constant memory (src/device/gpu/backend/wavefront.cu). OptiX
   // miscompiles a loop that ends when a pointer reaches the end of the
   // planes, as a range-for over Planes() does. The PTX of nvcc runs over
   // every plane, but the program OptiX makes stops after the first one.

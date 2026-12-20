@@ -16,8 +16,9 @@
 // types of umbra::base::math and Imath. Imath marks its own functions
 // IMATH_HOSTDEVICE. clang compiles this code into the CPU devices. nvcc
 // compiles it into the GPU devices' kernels.
-// src/render/backend/integrator/single_source_check.cu keeps it compiling under
-// nvcc.
+// The GPU's path tracer (src/device/gpu/backend/wavefront.cu) and
+// src/render/backend/integrator/single_source_check.cu keep it compiling
+// under nvcc.
 //
 // Single-source code holds to what a GPU kernel can run:
 //

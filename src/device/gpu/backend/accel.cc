@@ -35,23 +35,19 @@ using base::bridge::cuda::DeviceBuffer;
 
 namespace {
 
-// Runs a build or an update of `inputs` into `output`, with the scratch
-// memory `temp`, and waits for it. Returns the handle once the GPU has
-// finished. The caller frees `temp` as soon as Run returns.
-Result<OptixTraversableHandle> Run(const Gpu& gpu,
-                                   const OptixAccelBuildOptions& options,
-                                   std::span<const OptixBuildInput> inputs,
-                                   const DeviceBuffer& temp,
-                                   const DeviceBuffer& output) {
-  auto handle = base::bridge::optix::AccelBuild(
-      gpu.context, gpu.stream,
-      {
-          .options = options,
-          .inputs = inputs,
-          .temp = {.address = temp.address(), .size = temp.size()},
-          .output = {.address = output.address(), .size = output.size()},
-      },
-      "cannot build an acceleration structure");
+// The memory that `buffer` holds, as a build takes it.
+base::bridge::optix::DeviceMemory MemoryOf(const DeviceBuffer& buffer) {
+  return {.address = buffer.address(), .size = buffer.size()};
+}
+
+// Runs the build or the update that `request` describes, and waits for it.
+// Returns the handle once the GPU has finished. The caller frees the scratch
+// memory as soon as Run returns.
+Result<OptixTraversableHandle> Run(
+    const Gpu& gpu, const base::bridge::optix::AccelBuildRequest& request) {
+  auto handle =
+      base::bridge::optix::AccelBuild(gpu.context, gpu.stream, request,
+                                      "cannot build an acceleration structure");
   if (!handle.has_value()) {
     return handle;
   }
@@ -67,7 +63,8 @@ Result<OptixTraversableHandle> Run(const Gpu& gpu,
 Result<void> BuildUncounted(const Gpu& gpu,
                             const OptixAccelBuildOptions& options,
                             std::span<const OptixBuildInput> inputs,
-                            AccelStructure& accel) {
+                            AccelStructure& accel,
+                            std::span<const OptixAccelEmitDesc> emitted) {
   const auto sizes = base::bridge::optix::AccelMemoryUsage(
       gpu.context, options, inputs, "cannot size an acceleration structure");
   if (!sizes.has_value()) {
@@ -81,10 +78,19 @@ Result<void> BuildUncounted(const Gpu& gpu,
   if (!temp.has_value()) {
     return std::unexpected(temp.error());
   }
+  const auto run = [&](const DeviceBuffer& output) {
+    return Run(gpu, {
+                        .options = options,
+                        .inputs = inputs,
+                        .temp = MemoryOf(*temp),
+                        .output = MemoryOf(output),
+                        .emitted = emitted,
+                    });
+  };
   if (updates) {
-    return Run(gpu, options, inputs, *temp, accel.memory)
-        .transform(
-            [&](OptixTraversableHandle handle) { accel.handle = handle; });
+    return run(accel.memory).transform([&](OptixTraversableHandle handle) {
+      accel.handle = handle;
+    });
   }
   // A build anew goes into memory of its own, which replaces the old one
   // only once the build succeeds.
@@ -92,19 +98,19 @@ Result<void> BuildUncounted(const Gpu& gpu,
   if (!output.has_value()) {
     return std::unexpected(output.error());
   }
-  return Run(gpu, options, inputs, *temp, *output)
-      .transform([&](OptixTraversableHandle handle) {
-        accel = {.memory = std::move(*output), .handle = handle};
-      });
+  return run(*output).transform([&](OptixTraversableHandle handle) {
+    accel = {.memory = std::move(*output), .handle = handle};
+  });
 }
 
 }  // namespace
 
 Result<void> BuildAccel(const Gpu& gpu, const OptixAccelBuildOptions& options,
                         std::span<const OptixBuildInput> inputs,
-                        AccelStructure& accel) {
+                        AccelStructure& accel,
+                        std::span<const OptixAccelEmitDesc> emitted) {
   const auto start = std::chrono::steady_clock::now();
-  Result<void> built = BuildUncounted(gpu, options, inputs, accel);
+  Result<void> built = BuildUncounted(gpu, options, inputs, accel, emitted);
   if (built.has_value() && gpu.tally != nullptr) {
     BuildTally& tally = *gpu.tally;
     if (options.operation == OPTIX_BUILD_OPERATION_UPDATE) {

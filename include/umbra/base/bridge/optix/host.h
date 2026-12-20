@@ -223,6 +223,9 @@ struct AccelBuildRequest {
   DeviceMemory temp;
   // Where the structure is built, or the structure an update refits.
   DeviceMemory output;
+  // The properties the build writes once it has run, such as the structure's
+  // box, each into GPU memory of its own. None by default.
+  std::span<const OptixAccelEmitDesc> emitted;
 };
 
 // Queues on `stream` the build that `request` describes, and returns the

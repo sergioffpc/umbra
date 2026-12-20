@@ -2,17 +2,15 @@
 // Copyright The Umbra Authors
 //
 // Tests that a render end to end
-// (include/umbra/render/frontend/session/session.h) meets the same surfaces on
+// (include/umbra/render/frontend/session/session.h) gives the same image on
 // the GPU as on the CPU. The test syncs the example Cornell box,
 // examples/cornell_box.usda, through Hydra into each device. It compares the
-// albedo, the normal and the depth of what the camera rays meet first. It
-// leaves the color out: a GPU device gives its placeholder's color
-// (include/umbra/render/backend/integrator/placeholder.h), and a CPU device
-// direct light.
+// albedo, the normal and the depth of what the camera rays meet first, and
+// the color, the light that the paths carry.
 //
 // The two renders share all but each device's own part: the same stage, the
 // same sync, the same single-source camera rays and sampler. So their device
-// films agree within the integrator's test of two device films
+// films agree within the integrator's tests of two device films
 // (tests/render/backend/integrator/device_agreement.h). Its reasons hold here
 // as for the device's own comparison (tests/device/gpu/module_test.cc). This
 // test adds what a stage brings: the materials, lights and camera as the render
@@ -50,11 +48,16 @@ constexpr std::size_t kPixels = 128 * 128;
 constexpr backend::integrator::testing::Agreement kAgreement =
     backend::integrator::testing::EdgeAgreement(kPixels);
 
+// How closely the light of the device films must agree: to rounding in most
+// pixels, and within noise over the image.
+const backend::integrator::testing::LightAgreement kLightAgreement =
+    backend::integrator::testing::PathAgreement(kPixels);
+
 // A layer over the example Cornell box, built as the reference scene
 // tests/references/cornell_box.usda is. The example's stage is its
 // sublayer, by absolute path, since the layer is written elsewhere. Render
 // settings of its own render it at the test's resolution and samples, into
-// its albedo, normal and depth.
+// its color, albedo, normal and depth.
 std::string CornellBox() {
   const std::filesystem::path example =
       std::filesystem::path(UMBRA_EXAMPLES_DIR) / "cornell_box.usda";
@@ -80,8 +83,13 @@ over Scope "Render"
     def RenderProduct "devices_product"
     {{
         token productName = "cornell_box.exr"
-        rel orderedVars = [</Render/albedo>, </Render/normal>,
-                           </Render/depth>]
+        rel orderedVars = [</Render/color>, </Render/albedo>,
+                           </Render/normal>, </Render/depth>]
+    }}
+
+    def RenderVar "color"
+    {{
+        uniform string sourceName = "color"
     }}
 
     def RenderVar "albedo"
@@ -103,8 +111,9 @@ over Scope "Render"
                      example.string());
 }
 
-// The GPU and the CPU meet the same surfaces. The case: the GPU finds the
-// example's albedo, normals and depth as the CPU does, within kAgreement.
+// The GPU and the CPU meet the same surfaces, and carry the same light. The
+// case: the GPU finds the example's albedo, normals and depth as the CPU
+// does, within kAgreement, and its color within kLightAgreement.
 TEST(SessionGpuTest, RendersTheCornellBoxAsTheCpuDoes) {
   const std::string usda = CornellBox();
   const auto initialized = StageRender::Initialize();
@@ -137,6 +146,11 @@ TEST(SessionGpuTest, RendersTheCornellBoxAsTheCpuDoes) {
         expected, actual, expected.size() / kPixels, kAgreement))
         << var;
   }
+  const std::span<const float> expected = (*on_cpu)->Pixels("color");
+  ASSERT_FALSE(expected.empty());
+  EXPECT_TRUE(backend::integrator::testing::LightAgrees(
+      expected, (*on_gpu)->Pixels("color"), expected.size() / kPixels,
+      kLightAgreement));
 }
 
 }  // namespace

@@ -34,6 +34,8 @@
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/math/box.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -75,8 +77,9 @@ class ModuleDevice {
   // 2. Builds or refits the GAS of each prototype, as its change flags ask.
   // 3. Builds the GAS of each light with a shape it uploads.
   // 4. Rebuilds the IAS. Every commit rebuilds it.
-  // 5. Waits for all of this work, failed or not.
-  // `changes` is a view of the render delegate's host copies. Step 5 lets
+  // 5. Joins the emitters of every light into one table.
+  // 6. Waits for all of this work, failed or not.
+  // `changes` is a view of the render delegate's host copies. Step 6 lets
   // `changes` end once Commit returns. Of each material, the device holds
   // the base color (include/umbra/render/backend/material/base_color.h). Of
   // each texture, it holds the id alone. Fails at the first id that does not
@@ -114,10 +117,10 @@ class ModuleDevice {
   [[nodiscard]] backend::Result<void> PrepareRender(
       const contract::product::FrameParameters& frame);
 
-  // Renders the passes of `batch` in one launch, and waits for the launch.
-  // The samples go into the device film of the product prepared. That device
-  // film already holds `rendered` passes. Gives the samples dropped as not
-  // finite.
+  // Renders the passes of `batch` in waves of paths, and waits for them
+  // once. The samples go into the device film of the product prepared.
+  // That device film already holds `rendered` passes. Gives the samples
+  // dropped as not finite.
   [[nodiscard]] backend::Result<std::uint64_t> RenderPasses(
       const contract::film::PassBatch& batch,
       base::quantity::PassCount rendered);
@@ -147,9 +150,9 @@ class ModuleDevice {
   [[nodiscard]] backend::Result<void> ApplyPrims(
       const contract::prim::ChangeSet& changes);
   // Rebuilds the IAS from the instance records of every prototype, then of
-  // every light with a shape. Empties the IAS when there are none. Counts
-  // the IAS's instances into the last commit's figures, not into the tally
-  // of GAS builds. The caller times the build.
+  // every light with a shape, and keeps its box. Empties the IAS when there
+  // are none. Counts the IAS's instances into the last commit's figures,
+  // not into the tally of GAS builds. The caller times the build.
   [[nodiscard]] backend::Result<void> BuildIas();
   // Does the work of Commit. It uploads what `changes` gives into the GPU's
   // memory, and builds the acceleration structures from it. It times the
@@ -158,13 +161,18 @@ class ModuleDevice {
   // then reads `changes` after it returns.
   [[nodiscard]] backend::Result<void> UploadAndBuild(
       const contract::prim::ChangeSet& changes);
+  // Joins the emitters of every light, finishes them with the sphere around
+  // the IAS's box, and uploads them. Uploads the emitter of each record of
+  // the IAS too. The closest-hit program of the lights' shapes reads it by
+  // the record's index.
+  [[nodiscard]] backend::Result<void> UploadEmitters();
   // Uploads the shape of each light, by light id, for `lights` ids. The
   // intersection program reads the shapes by instance id.
   [[nodiscard]] backend::Result<void> UploadLightShapes(std::uint32_t lights);
-  // Uploads what the closest-hit programs read to color a hit, by id, for
-  // the counts of `ids`. That is each light's color, each prototype's
-  // materials, and each material's base color.
-  [[nodiscard]] backend::Result<void> UploadColors(
+  // Uploads what the stages read of a hit, by id, for the counts of `ids`.
+  // That is each light's color, each prototype's materials and box, and
+  // each material's base color.
+  [[nodiscard]] backend::Result<void> UploadTables(
       const contract::prim::IdCounts& ids);
   // Makes the device's GPU current on the calling thread. Each call does
   // this first, since the CUDA runtime keeps a current GPU per thread.
@@ -188,8 +196,8 @@ class ModuleDevice {
   // linear RGB in ACEScg.
   memory::IdTable<base::colorimetry::Color, contract::prim::MaterialId>
       materials_;
-  // The ids of the textures, each holding nothing. The placeholder
-  // integrator reads no texture. A light's record names its texture by id
+  // The ids of the textures, each holding nothing. The path tracer reads no
+  // texture. A light's record names its texture by id
   // (src/device/gpu/backend/light.h). The device applies the ids as every
   // device does. A texture id that does not apply thus fails the commit here
   // as it does on a CPU.
@@ -197,14 +205,23 @@ class ModuleDevice {
   // The root of the traversable graph, rebuilt at every commit. Its handle
   // is 0 when there is nothing to trace.
   backend::AccelStructure ias_;
+  // The box of every instance of the IAS over the whole shutter, as its
+  // build gives it. It is empty when the IAS is.
+  base::math::Boxf<base::math::World> world_box_;
+  // The emitters of every light, joined into one table.
+  backend::HeldEmitters emitters_;
+  // The emitter of each record of the IAS, a std::uint32_t each.
+  base::bridge::cuda::DeviceBuffer instance_emitters_;
   // The shape of each light, by light id: zeros for a light without one.
   base::bridge::cuda::DeviceBuffer light_shapes_;
-  // What UploadColors uploads:
+  // What UploadTables uploads:
   // - a base::colorimetry::Color per light id;
-  // - a backend::PrototypeMaterials per prototype id, with its count;
+  // - a backend::PrototypeMaterials and a box per prototype id, with their
+  //   count;
   // - a base::colorimetry::Color per material id, with its count.
   base::bridge::cuda::DeviceBuffer light_colors_;
   base::bridge::cuda::DeviceBuffer prototype_materials_;
+  base::bridge::cuda::DeviceBuffer prototype_boxes_;
   std::uint32_t prototype_count_ = 0;
   base::bridge::cuda::DeviceBuffer base_colors_;
   std::uint32_t base_color_count_ = 0;

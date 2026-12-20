@@ -58,7 +58,8 @@ struct Gpu {
 // The visibility masks of the instances of the IAS, one bit each. A ray
 // meets an instance only when the ray's mask and the instance's mask share
 // a bit. Geometry and lights each have a bit of their own. A ray can thus
-// see one and not the other. The placeholder integrator's rays see both.
+// see one and not the other. A path's rays and its shadow rays see both, as
+// a CPU's do.
 inline constexpr std::uint32_t kGeometryMask = 1U << 0U;
 inline constexpr std::uint32_t kLightMask = 1U << 1U;
 
@@ -93,11 +94,13 @@ struct AccelStructure {
 // structure built with OPTIX_BUILD_FLAG_ALLOW_UPDATE. Waits for the build,
 // so that the inputs may be freed when it returns. Counts the build, and
 // its time, into the GPU's tally, if there is one. Fails with OptiX's or
-// CUDA's message. A build anew that fails leaves `accel` as it was.
-[[nodiscard]] Result<void> BuildAccel(const Gpu& gpu,
-                                      const OptixAccelBuildOptions& options,
-                                      std::span<const OptixBuildInput> inputs,
-                                      AccelStructure& accel);
+// CUDA's message. A build anew that fails leaves `accel` as it was. The build
+// writes the properties that `emitted` asks for, such as its box, into the
+// GPU memory each names.
+[[nodiscard]] Result<void> BuildAccel(
+    const Gpu& gpu, const OptixAccelBuildOptions& options,
+    std::span<const OptixBuildInput> inputs, AccelStructure& accel,
+    std::span<const OptixAccelEmitDesc> emitted = {});
 
 // The options of a build of `flags` (OptixBuildFlags), as `operation`, with
 // `keys` motion keys over the shutter (MotionOptions).

@@ -18,8 +18,8 @@
 //
 // with E the light's exposure in stops. See
 // include/umbra/render/frontend/delegate/light.h for the units of light. A GPU
-// holds the emission, but the placeholder integrator does not shade with it.
-// The placeholder shows only the light's color where a ray meets its shape.
+// joins the lights' emitters into one table, as a CPU does, and its paths
+// draw lights from it (include/umbra/render/backend/light/emitter.h).
 // light_record.h owns what a program reads of a light's parameters.
 
 #pragma once
@@ -35,6 +35,7 @@
 #include "accel.h"
 #include "held.h"
 #include "instances.h"
+#include "launch.h"
 #include "light_record.h"
 #include "support.h"
 #include "umbra/base/bridge/cuda/owners.h"
@@ -44,6 +45,7 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/prim/render_data.h"
+#include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -75,11 +77,19 @@ struct GpuLight {
   AccelStructure gas;
   // The records of the light's instances in the IAS, pointing to `gas`.
   InstanceRecords instances;
+  // The index among the light's instances of the instance of each record,
+  // in the order of the records. A hit on a record thus finds its emitter.
+  std::vector<std::uint32_t> record_instances;
+  // An emitter per instance, in the order of the instances, unless the
+  // light is a portal (include/umbra/render/backend/light/emitter.h). The
+  // commit joins every light's emitters into the device's table.
+  render::backend::light::EmitterArrays emitters;
 };
 
-// Uploads `light`. When the light has a shape, also builds its GAS and the
-// records of its instances. Waits for all of it, so `light` may end when
-// UploadLight returns. A light is uploaded whole at each update.
+// Uploads `light`, and makes its emitters. When the light has a shape, also
+// builds its GAS and the records of its instances. Waits for all of it, so
+// `light` may end when UploadLight returns. A light is uploaded whole at each
+// update.
 [[nodiscard]] Result<GpuLight> UploadLight(const contract::prim::Light& light,
                                            const Gpu& gpu);
 
@@ -91,6 +101,25 @@ struct GpuLight {
 [[nodiscard]] Result<void> CopyInstances(
     const GpuLight& held, base::bridge::cuda::DeviceBuffer& input,
     std::uint32_t first, cudaStream_t stream);
+
+// The table of emitters of every light, in a GPU's memory
+// (include/umbra/render/backend/light/emitter.h).
+struct HeldEmitters {
+  // The arrays of the table, uploaded.
+  base::bridge::cuda::DeviceBuffer emitters;
+  base::bridge::cuda::DeviceBuffer placements;
+  base::bridge::cuda::DeviceBuffer cumulative;
+  base::bridge::cuda::DeviceBuffer infinite;
+  // Where the arrays lie, and their counts, as the stages read them.
+  EmitterAddresses table;
+};
+
+// Uploads the arrays of `arrays` into `held`, and points its table at them.
+// The uploads are queued on `stream`. The caller waits for the stream
+// before `arrays` ends.
+[[nodiscard]] Result<void> UploadEmitters(
+    const render::backend::light::EmitterArrays& arrays, HeldEmitters& held,
+    cudaStream_t stream);
 
 // A camera's parameters, in a GPU's memory, in float. See
 // contract::prim::Camera (include/umbra/contract/prim/camera.h) for each, and

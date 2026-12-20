@@ -35,7 +35,7 @@ inline constexpr double kDeviations = 5.0;
 // tests/render/backend/spectrum/uplift_test.cc allows the uplift that error.
 inline constexpr double kUpliftError = 0.01;
 
-// What the placeholder integrator makes of one color, in X, Y and Z.
+// What a path makes of one color seen at four wavelengths, in X, Y and Z.
 struct SpectralNoise {
   // The color's own XYZ. A pixel converges to it, but for kUpliftError.
   base::colorimetry::Xyz limit;

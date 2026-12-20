@@ -187,6 +187,32 @@ Result<void> DeviceBuffer::Write(std::span<const std::byte> bytes,
       "cannot upload {} bytes", bytes.size());
 }
 
+Result<void> DeviceBuffer::Read(std::span<std::byte> bytes,
+                                quantity::Bytes offset,
+                                cudaStream_t stream) const {
+  if (bytes.empty()) {
+    return {};
+  }
+  if (auto fits = CheckFits(quantity::Bytes(bytes.size()), offset, size());
+      !fits.has_value()) {
+    return fits;
+  }
+  return Check(
+      cudaMemcpyAsync(bytes.data(), PointerOf(address() + offset.Value()),
+                      bytes.size(), cudaMemcpyDeviceToHost, stream),
+      "cannot download {} bytes", bytes.size());
+}
+
+// NOLINTNEXTLINE(readability-make-member-function-const): writes its memory.
+Result<void> DeviceBuffer::Zero(cudaStream_t stream) {
+  if (size() == quantity::Bytes()) {
+    return {};
+  }
+  // cudaMemsetAsync takes the size as a size_t of bytes.
+  return Check(cudaMemsetAsync(PointerOf(address()), 0, size().Value(), stream),
+               "cannot zero {} bytes", size().Value());
+}
+
 // NOLINTNEXTLINE(readability-make-member-function-const): writes its memory.
 Result<void> DeviceBuffer::CopyFrom(const DeviceBuffer& source,
                                     quantity::Bytes offset,

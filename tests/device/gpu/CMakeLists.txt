@@ -10,6 +10,7 @@ umbra_add_test(
   SOURCES
   light_record_test.cc
   nvml_test.cc
+  paths_test.cc
   "${PROJECT_SOURCE_DIR}/src/device/gpu/backend/light_record.cc"
   "${PROJECT_SOURCE_DIR}/src/device/gpu/backend/nvml.cc"
   "${PROJECT_SOURCE_DIR}/src/device/gpu/backend/rows.cc"
@@ -19,7 +20,11 @@ umbra_add_test(
   base::machine
   base::math
   base::quantity
-  contract::prim)
+  contract::prim
+  render::backend::integrator
+  render::backend::light
+  render::backend::sampler
+  render::backend::spectrum)
 target_include_directories(umbra_device_gpu_tests PRIVATE
                            "${PROJECT_SOURCE_DIR}/src/device/gpu/backend")
 

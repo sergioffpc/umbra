@@ -175,7 +175,8 @@ Result<OptixTraversableHandle> AccelBuild(OptixDeviceContext context,
                    static_cast<unsigned>(request.inputs.size()),
                    request.temp.address, request.temp.size.Value(),
                    request.output.address, request.output.size.Value(), &handle,
-                   nullptr, 0),
+                   request.emitted.data(),
+                   static_cast<unsigned>(request.emitted.size())),
                what)
       .transform([&] { return handle; });
 }

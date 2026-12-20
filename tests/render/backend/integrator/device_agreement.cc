@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The comparison of two device films of device_agreement.h, pixel by pixel.
+// The comparisons of two device films of device_agreement.h: pixel by
+// pixel, and for the light, by the mean of each channel too.
 
 #include "device_agreement.h"
 
@@ -41,7 +42,76 @@ bool PixelAgrees(std::span<const float> cpu, std::span<const float> gpu,
   return true;
 }
 
+// Whether `actual` agrees with `expected` within `tolerance`, relative to
+// the larger of the two.
+bool LightValuesAgree(float expected, float actual, float tolerance) {
+  return std::fabs(expected - actual) <=
+         tolerance * std::fmax(std::fabs(expected), std::fabs(actual));
+}
+
+// The pixels of `cpu` and `gpu` that differ by more than `tolerance` in a
+// channel, relative to their larger value.
+std::size_t DivergedPixels(std::span<const float> cpu,
+                           std::span<const float> gpu, std::size_t channels,
+                           float tolerance) {
+  std::size_t diverged = 0;
+  for (std::size_t pixel = 0; pixel < cpu.size() / channels; ++pixel) {
+    for (std::size_t channel = 0; channel < channels; ++channel) {
+      const std::size_t at = (pixel * channels) + channel;
+      if (!LightValuesAgree(cpu.subspan(at, 1).front(),
+                            gpu.subspan(at, 1).front(), tolerance)) {
+        ++diverged;
+        break;
+      }
+    }
+  }
+  return diverged;
+}
+
+// The mean of channel `channel` of `film`, of `channels` channels.
+double MeanOf(std::span<const float> film, std::size_t channels,
+              std::size_t channel) {
+  double sum = 0.0;
+  for (std::size_t at = channel; at < film.size(); at += channels) {
+    sum += static_cast<double>(film.subspan(at, 1).front());
+  }
+  return sum / static_cast<double>(film.size() / channels);
+}
+
 }  // namespace
+
+::testing::AssertionResult LightAgrees(std::span<const float> cpu,
+                                       std::span<const float> gpu,
+                                       std::size_t channels,
+                                       const LightAgreement& agreement) {
+  if (channels == 0 || cpu.size() != gpu.size() || cpu.size() % channels != 0) {
+    return ::testing::AssertionFailure()
+           << "films of " << cpu.size() << " and " << gpu.size()
+           << " values are not alike films of " << channels << " channels";
+  }
+  const std::size_t diverged =
+      DivergedPixels(cpu, gpu, channels, agreement.tolerance);
+  if (diverged > agreement.most_diverged) {
+    return ::testing::AssertionFailure()
+           << diverged << " pixels differ by more than " << agreement.tolerance
+           << " of their value, more than the " << agreement.most_diverged
+           << " allowed";
+  }
+  for (std::size_t channel = 0; channel < channels; ++channel) {
+    const double expected = MeanOf(cpu, channels, channel);
+    const double actual = MeanOf(gpu, channels, channel);
+    if (std::fabs(expected - actual) >
+        static_cast<double>(agreement.mean_tolerance) *
+            std::fmax(std::fabs(expected), std::fabs(actual))) {
+      return ::testing::AssertionFailure()
+             << "channel " << channel << " has a mean of " << expected
+             << " on the CPU and " << actual << " on the GPU";
+    }
+  }
+  return ::testing::AssertionSuccess()
+         << diverged << " pixels differ, of at most "
+         << agreement.most_diverged;
+}
 
 ::testing::AssertionResult FilmsAgree(std::span<const float> cpu,
                                       std::span<const float> gpu,

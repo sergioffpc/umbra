@@ -252,10 +252,6 @@ void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
   std::format_to(std::back_inserter(text), "\n{}{}CUDA {}, OptiX {}\n", kIndent,
                  driver, CudaVersion(gpus.cuda_driver_version),
                  OptixVersion(gpus.optix_version));
-  if (!CanRender(DeviceKind::kGpu)) {
-    std::format_to(std::back_inserter(text),
-                   "{}left out of renders: it computes no light\n", kIndent);
-  }
 }
 
 // Appends the lines of every GPU, or one "gpu  none" line. That line gives

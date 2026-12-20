@@ -61,6 +61,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <span>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
@@ -108,8 +109,9 @@ class Reach {
 
  private:
   template <typename Space, typename T>
-  friend Reach ReachOf(const Boxf<Space>& box,
-                       const Transform<Space, World, T>& to_world);
+  UMBRA_HOST_DEVICE friend Reach ReachOf(
+      const Boxf<Space>& box,
+      const Transform<Space, World, T>& to_world) UMBRA_NONBLOCKING;
 
   // A reach of `x_size`, `y_size` and `z_size`, none negative.
   UMBRA_HOST_DEVICE constexpr Reach(float x_size, float y_size,
@@ -128,22 +130,26 @@ class Reach {
 
 // The reach of every point of `box`, placed in the world by `to_world`. It
 // adds up the absolute values of the products of the transform. So numbers
-// that cancel still count. It is host code: a device runs it as it commits
-// its instances.
+// that cancel still count. A CPU device runs it as it commits its instances.
+// A GPU device runs it where a ray meets an instance, with the instance's
+// transform at the ray's time.
 template <typename Space, typename T>
-[[nodiscard]] Reach ReachOf(const Boxf<Space>& box,
-                            const Transform<Space, World, T>& to_world) {
+UMBRA_HOST_DEVICE [[nodiscard]] Reach ReachOf(
+    const Boxf<Space>& box,
+    const Transform<Space, World, T>& to_world) UMBRA_NONBLOCKING {
   const auto farthest = [](float low, float high) {
     return std::fmax(std::fabs(low), std::fabs(high));
   };
   const float x_far = farthest(box.Min().x(), box.Max().x());
   const float y_far = farthest(box.Min().y(), box.Max().y());
   const float z_far = farthest(box.Min().z(), box.Max().z());
-  const auto& rows = to_world.Rows();
+  const std::span<const T, 16> rows(to_world.Rows());
   // The sizes of column `axis`: the numbers that add up to one coordinate.
+  // Device code has no at(). The indices stay below 16.
   const auto along = [&](std::size_t axis) {
     const auto size = [&](std::size_t row) {
-      return std::fabs(static_cast<float>(rows.at((row * 4) + axis)));
+      return std::fabs(
+          static_cast<float>(rows.subspan((row * 4) + axis, 1).front()));
     };
     return (x_far * size(0)) + (y_far * size(1)) + (z_far * size(2)) + size(3);
   };
