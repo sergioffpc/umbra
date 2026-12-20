@@ -53,7 +53,7 @@ contract::product::FrameParameters FrameOf(contract::prim::CameraId camera) {
 // orthographic camera, so the model is orthographic.
 TEST(FrameCameraModelTest, MakesTheModelOfTheFramesCamera) {
   IdTable<contract::prim::Camera, contract::prim::CameraId> cameras;
-  cameras.Reserve(2);
+  cameras.Reserve(contract::prim::IdCount<contract::prim::CameraId>(2));
   contract::prim::Camera camera;
   camera.id = contract::prim::CameraId{1};
   camera.projection = contract::prim::Projection::kOrthographic;
@@ -72,7 +72,7 @@ TEST(FrameCameraModelTest, MakesTheModelOfTheFramesCamera) {
 // empty.
 TEST(FrameCameraModelTest, MakesNoneWithoutTheFramesCamera) {
   IdTable<contract::prim::Camera, contract::prim::CameraId> cameras;
-  cameras.Reserve(2);
+  cameras.Reserve(contract::prim::IdCount<contract::prim::CameraId>(2));
 
   EXPECT_FALSE(
       FrameCameraModel(cameras, FrameOf(contract::prim::CameraId{1}), Itself)

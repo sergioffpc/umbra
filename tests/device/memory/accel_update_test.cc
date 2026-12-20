@@ -25,18 +25,23 @@
 #include <array>
 #include <span>
 
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/prototype.h"
 #include "umbra/contract/prim/render_data.h"
 
 namespace umbra::device::memory {
 namespace {
 
 // The points of a prototype that moves: two motion samples of three points.
-constexpr AccelPoints kPoints{.motion_samples = 2, .count = 3};
+constexpr AccelPoints kPoints{
+    .motion_samples = base::quantity::MotionSampleCount(2),
+    .count = contract::prim::PointCount(3),
+};
 
 // A refittable acceleration structure built from kPoints, and refitted
 // `refits` times since.
-HeldAccel RefittableAfter(int refits) {
+HeldAccel RefittableAfter(RefitCount refits) {
   return {
       .kind = AccelKind::kRefittable,
       .points = kPoints,
@@ -64,7 +69,7 @@ TEST(AccelPointsOfTest, CountsNothingWithoutPoints) {
 // An update that moves no point keeps the structure. A primvar changes no
 // box, so the device touches no structure.
 TEST(PlanAccelUpdateTest, KeepsItWhenNeitherTopologyNorPointsChange) {
-  EXPECT_EQ(PlanAccelUpdate(RefittableAfter(0),
+  EXPECT_EQ(PlanAccelUpdate(RefittableAfter(RefitCount()),
                             contract::prim::ChangeFlags::kPrimvars, kPoints),
             AccelUpdate::kKeep);
 }
@@ -72,7 +77,7 @@ TEST(PlanAccelUpdateTest, KeepsItWhenNeitherTopologyNorPointsChange) {
 // A topology change rebuilds, whatever else changed. New triangles come
 // with new points, and the topology wins over the points.
 TEST(PlanAccelUpdateTest, RebuildsItWhenTheTopologyChanges) {
-  EXPECT_EQ(PlanAccelUpdate(RefittableAfter(0),
+  EXPECT_EQ(PlanAccelUpdate(RefittableAfter(RefitCount()),
                             contract::prim::ChangeFlags::kTopology |
                                 contract::prim::ChangeFlags::kPoints,
                             kPoints),
@@ -85,7 +90,7 @@ TEST(PlanAccelUpdateTest, RebuildsAStaticOneToBeRefitted) {
   const HeldAccel held{
       .kind = AccelKind::kStatic,
       .points = kPoints,
-      .refits = 0,
+      .refits = RefitCount(),
   };
   EXPECT_EQ(
       PlanAccelUpdate(held, contract::prim::ChangeFlags::kPoints, kPoints),
@@ -95,10 +100,10 @@ TEST(PlanAccelUpdateTest, RebuildsAStaticOneToBeRefitted) {
 // A refittable structure whose points move is refitted. This holds from
 // the first refit up to the last one kMaxRefits allows.
 TEST(PlanAccelUpdateTest, RefitsARefittableOne) {
-  EXPECT_EQ(PlanAccelUpdate(RefittableAfter(0),
+  EXPECT_EQ(PlanAccelUpdate(RefittableAfter(RefitCount()),
                             contract::prim::ChangeFlags::kPoints, kPoints),
             AccelUpdate::kRefit);
-  EXPECT_EQ(PlanAccelUpdate(RefittableAfter(kMaxRefits - 1),
+  EXPECT_EQ(PlanAccelUpdate(RefittableAfter(kMaxRefits - RefitCount(1)),
                             contract::prim::ChangeFlags::kPoints, kPoints),
             AccelUpdate::kRefit);
 }
@@ -107,8 +112,10 @@ TEST(PlanAccelUpdateTest, RefitsARefittableOne) {
 // samples become one, and the device rebuilds.
 TEST(PlanAccelUpdateTest, RebuildsItWhenTheMotionSamplesChange) {
   EXPECT_EQ(
-      PlanAccelUpdate(RefittableAfter(0), contract::prim::ChangeFlags::kPoints,
-                      {.motion_samples = 1, .count = 3}),
+      PlanAccelUpdate(RefittableAfter(RefitCount()),
+                      contract::prim::ChangeFlags::kPoints,
+                      {.motion_samples = base::quantity::MotionSampleCount(1),
+                       .count = contract::prim::PointCount(3)}),
       AccelUpdate::kRebuildPoints);
 }
 
@@ -116,8 +123,10 @@ TEST(PlanAccelUpdateTest, RebuildsItWhenTheMotionSamplesChange) {
 // become four, and the device rebuilds.
 TEST(PlanAccelUpdateTest, RebuildsItWhenThePointCountChanges) {
   EXPECT_EQ(
-      PlanAccelUpdate(RefittableAfter(0), contract::prim::ChangeFlags::kPoints,
-                      {.motion_samples = 2, .count = 4}),
+      PlanAccelUpdate(RefittableAfter(RefitCount()),
+                      contract::prim::ChangeFlags::kPoints,
+                      {.motion_samples = base::quantity::MotionSampleCount(2),
+                       .count = contract::prim::PointCount(4)}),
       AccelUpdate::kRebuildPoints);
 }
 

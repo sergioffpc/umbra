@@ -22,7 +22,11 @@
 
 #include "umbra/device/memory/accel_update.h"
 
+#include <cstdint>
+
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/prototype.h"
 #include "umbra/contract/prim/render_data.h"
 
 namespace umbra::device::memory {
@@ -31,8 +35,10 @@ AccelPoints AccelPointsOf(const contract::prim::Prototype& prototype) {
   // Every motion sample has as many points as the first
   // (include/umbra/contract/prim/prototype.h).
   return {
-      .motion_samples = prototype.points.size(),
-      .count = prototype.points.empty() ? 0 : prototype.points.front().size(),
+      .motion_samples = base::quantity::MotionSampleCount(
+          static_cast<std::uint32_t>(prototype.points.size())),
+      .count = contract::prim::PointCount(static_cast<std::uint32_t>(
+          prototype.points.empty() ? 0 : prototype.points.front().size())),
   };
 }
 

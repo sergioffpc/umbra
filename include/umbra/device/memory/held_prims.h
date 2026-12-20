@@ -45,6 +45,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/contract/prim/prim_id.h"
 #include "umbra/device/memory/id_table.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -79,8 +80,8 @@ enum class PrimKind : std::uint8_t {
 // not apply.
 template <typename Changes, typename T, typename Id>
 [[nodiscard]] std::expected<void, std::string> ApplyKindIds(
-    const Changes& changes, std::uint32_t count, IdTable<T, Id>& table,
-    PrimKind kind) {
+    const Changes& changes, contract::prim::IdCount<Id> count,
+    IdTable<T, Id>& table, PrimKind kind) {
   return ApplyIds(changes, count, table)
       .transform_error(
           [kind](const IdError& error) { return MessageOf(error, kind); });
@@ -107,12 +108,12 @@ template <typename T, typename Id>
 // is left out.
 template <typename Value, typename T, typename Id, typename ValueOf>
 [[nodiscard]] std::vector<Value> ValuesById(const IdTable<T, Id>& table,
-                                            std::uint32_t count,
+                                            contract::prim::IdCount<Id> count,
                                             const Value& none,
                                             const ValueOf& value_of) {
-  std::vector<Value> values(count, none);
+  std::vector<Value> values(count.Value(), none);
   table.ForEach([&](Id key, const T& held) {
-    if (const auto index = std::to_underlying(key); index < count) {
+    if (const auto index = std::to_underlying(key); index < count.Value()) {
       values.at(index) = value_of(held);
     }
   });

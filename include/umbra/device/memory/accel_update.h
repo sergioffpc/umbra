@@ -118,18 +118,30 @@
 #include <cstdint>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/prototype.h"
 #include "umbra/contract/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::memory {
 
+// Is the tag of the refits of an acceleration structure in a row, since it
+// was last built.
+struct RefitTag {
+  using Rep = std::uint32_t;
+};
+
+// How many refits came in a row.
+using RefitCount = base::quantity::Count<RefitTag>;
+
 // The refits in a row after which a device rebuilds a prototype's
 // acceleration structure, rather than refit it again. Every refit loosens
 // the bounds. A rebuild restores a tree whose splits fit the current
 // points. A constant of umbra's, not an option.
-inline constexpr int kMaxRefits = 8;
+inline constexpr RefitCount kMaxRefits(8);
 
 // How a prototype's acceleration structure was built.
 enum class AccelKind : std::uint8_t {
@@ -149,9 +161,9 @@ enum class AccelKind : std::uint8_t {
 struct AccelPoints {
   // The number of motion samples, equally spaced over the shutter. 1 for a
   // prototype that does not move, 0 for one with no points.
-  std::size_t motion_samples = 0;
+  base::quantity::MotionSampleCount motion_samples;
   // The number of points in each motion sample.
-  std::size_t count = 0;
+  contract::prim::PointCount count;
 
   friend bool operator==(const AccelPoints&, const AccelPoints&) = default;
 };
@@ -172,7 +184,7 @@ struct HeldAccel {
   AccelPoints points;
   // The refits in a row since the last build: 0 right after a build. The
   // looseness of the boxes grows with this count.
-  int refits = 0;
+  RefitCount refits;
 };
 
 // What a device does to a prototype's acceleration structure at an update.

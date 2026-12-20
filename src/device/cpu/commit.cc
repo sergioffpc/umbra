@@ -98,30 +98,30 @@ Error InternalError(std::string message) {
 // `table`. It fails at the first id that does not apply, with the message a
 // GPU device gives too (include/umbra/device/memory/held_prims.h).
 template <typename Changes, typename T, typename Id>
-Status ApplyKind(PrimKind kind, std::uint32_t count, const Changes& changes,
-                 memory::IdTable<T, Id>& table) {
+Status ApplyKind(PrimKind kind, contract::prim::IdCount<Id> count,
+                 const Changes& changes, memory::IdTable<T, Id>& table) {
   return memory::ApplyKindIds(changes, count, table, kind)
       .transform_error(InternalError);
 }
 
 // Applies the ids of `changes` to every table of `held`.
 Status ApplyAllIds(Held& held, const contract::prim::ChangeSet& changes) {
-  return ApplyKind(PrimKind::kPrototype, changes.ids.prototypes.Value(),
+  return ApplyKind(PrimKind::kPrototype, changes.ids.prototypes,
                    changes.prototypes, held.prototypes)
       .and_then([&] {
-        return ApplyKind(PrimKind::kLight, changes.ids.lights.Value(),
-                         changes.lights, held.lights);
+        return ApplyKind(PrimKind::kLight, changes.ids.lights, changes.lights,
+                         held.lights);
       })
       .and_then([&] {
-        return ApplyKind(PrimKind::kCamera, changes.ids.cameras.Value(),
+        return ApplyKind(PrimKind::kCamera, changes.ids.cameras,
                          changes.cameras, held.cameras);
       })
       .and_then([&] {
-        return ApplyKind(PrimKind::kMaterial, changes.ids.materials.Value(),
+        return ApplyKind(PrimKind::kMaterial, changes.ids.materials,
                          changes.materials, held.materials);
       })
       .and_then([&] {
-        return ApplyKind(PrimKind::kTexture, changes.ids.textures.Value(),
+        return ApplyKind(PrimKind::kTexture, changes.ids.textures,
                          changes.textures, held.textures);
       });
 }
@@ -144,7 +144,7 @@ Status Rebuild(PrototypeRecord& record, RTCDevice device,
     return std::unexpected(std::move(bvh.error()));
   }
   record.bvh = *std::move(bvh);
-  record.refits = 0;
+  record.refits = {};
   record.event = event;
   return {};
 }
@@ -186,7 +186,7 @@ Status BuildPlanned(PrototypeRecord& record, RTCDevice device) {
     case memory::AccelUpdate::kKeep:
       return {};
     case memory::AccelUpdate::kRefit:
-      ++record.refits;
+      record.refits += memory::RefitCount(1);
       return RefitPrototype(device, record.bvh, record.copy.view);
     case memory::AccelUpdate::kRebuildToRefit:
       // The points changed while the BVH was built for tracing alone. The
@@ -443,13 +443,12 @@ render::backend::light::EmitterArrays PlaceLights(
 //   black.
 void ResolveColors(Held& held, const contract::prim::IdCounts& ids) {
   held.base_colors = memory::ValuesById(
-      held.materials, ids.materials.Value(),
-      render::backend::material::kFallbackColor,
+      held.materials, ids.materials, render::backend::material::kFallbackColor,
       [](const Copy<contract::prim::MaterialNetwork>& material) {
         return render::backend::material::BaseColorOf(material.view);
       });
   held.light_colors = memory::ValuesById(
-      held.lights, ids.lights.Value(), base::colorimetry::Color(),
+      held.lights, ids.lights, base::colorimetry::Color(),
       [](const LightRecord& light) { return light.copy.view.color; });
 }
 

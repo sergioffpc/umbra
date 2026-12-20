@@ -48,7 +48,7 @@ struct PrototypeRecord {
   BvhKind kind = BvhKind::kStatic;
   // The refits in a row since the BVH was built, up to memory::kMaxRefits.
   // Each refit loosens the BVH's boxes.
-  int refits = 0;
+  memory::RefitCount refits;
   // What the last commit did to the BVH. It is none when that commit added
   // the prototype, and so built the BVH.
   std::optional<memory::AccelUpdate> event;
