@@ -123,9 +123,34 @@ measured two more causes:
 ## Measured
 
 Release builds, medians of 5 interleaved rounds, each started with the
-1-minute load under 4. Before is develop with ADR 0071's two limits.
+1-minute load under 4. The first build limited the slower device alone,
+with the share of one part in 2D and the others' time as k/R. The second
+added the share by rate and the time in whole passes.
 
-MEASUREMENTS
+| Case | GPU alone | First build | Second build |
+|---|---|---|---|
+| `BM_Render` plane, 512², 16 passes | 11.8 ms | 12.8 ms | 12.8 ms |
+| `BM_Render` cloud, 512², 16 passes | 16.2 ms | 18.3 ms | 18.5 ms |
+| `BM_Render` plane, 1080p, 256 passes | 1407 ms | 1220 ms | 1230 ms |
+| `BM_Render` cloud, 1080p, 256 passes | 1797 ms | 1678 ms | 1685 ms |
+| `umbra render` Cornell box, 512², 16 spp | 278 ms | 301 ms | 298 ms |
+
+Before this decision, combined took 16.8 ms on the plane and 30.7 ms on
+the cloud at 512² and 16 passes. Both builds hold the CPU to 3 or 4 passes
+of that product. Most of the gap left on `umbra render` goes with the CPU's
+film as it is handed over and sent (#1120).
+
+`BM_PassTail`, 256 passes of 1 ms, adaptive batches, occupancy:
+
+| Devices | First build | Second build |
+|---|---|---|
+| 2 | 0.93 | 0.95 |
+| 4 | 0.95 | 0.98 |
+| 16 | 0.83 | 0.94 |
+| 64 | 0.46 | 0.84 |
+
+With 64 devices, the wall time drops from 3.6 ms to 2.1 ms. With 4 devices
+and 16 passes of 20 ms, it drops from 40 ms to 35 ms. No case is slower.
 
 ## Rejected
 
