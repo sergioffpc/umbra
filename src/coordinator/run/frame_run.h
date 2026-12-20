@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -191,6 +192,14 @@ class FrameRun {
     return abandoned_;
   }
 
+  // When the coordinator node received the frame's first kCommitted, from
+  // any render node. The frame's render phase starts there. None while no
+  // render node has committed the frame.
+  [[nodiscard]] std::optional<std::chrono::steady_clock::time_point>
+  first_committed() const {
+    return first_committed_;
+  }
+
   // The render nodes that took part in the frame, as FrameMeasures::Result
   // gives them.
   [[nodiscard]] std::vector<RenderNodeFrame> Result();
@@ -335,6 +344,8 @@ class FrameRun {
   Suspending suspending_ = Suspending::kNo;
   // Why the run has no render node left, once it has none and no cluster.
   std::optional<base::core::Error> abandoned_;
+  // See first_committed().
+  std::optional<std::chrono::steady_clock::time_point> first_committed_;
   // What the coordinator node measures of each render node, and the frame's
   // passes. The passes record their measures into `measures_`.
   FrameMeasures measures_;

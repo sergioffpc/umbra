@@ -23,6 +23,7 @@
 #include "frame_run.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -288,6 +289,9 @@ std::expected<void, Fault> FrameRun::Committed(
   UMBRA_LOG_DEBUG(kCluster, "commit: {}, frame {}: {}", member.Name(),
                   committed->frame, line);
   if (committed->frame == frame_) {
+    if (!first_committed_.has_value()) {
+      first_committed_ = std::chrono::steady_clock::now();
+    }
     member.fit = static_cast<std::uint32_t>(std::ranges::count(
         committed->devices, network::protocol::DeviceFit::kFits,
         &network::protocol::DeviceCommit::fit));

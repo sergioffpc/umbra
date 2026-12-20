@@ -22,6 +22,7 @@ umbra_add_test(
   frame_report_test.cc
   losses_test.cc
   product_progress_test.cc
+  render_phase_test.cc
   layer_registry.cc
   "${PROJECT_SOURCE_DIR}/tests/render/frontend/session/stage_render.cc"
   DEPENDS

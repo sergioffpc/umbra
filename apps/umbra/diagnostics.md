@@ -528,7 +528,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `frame` | The frame's time code. It is null for the default time of a stage without time codes. |
 | `seconds` | The frame's whole time on the coordinator node, from its announcement to the end of its last write. |
 | `end_seconds` | When the frame ended, at the end of its last write, in seconds from the start of the run. The difference between two frames' values is the wall time between their ends. |
-| `render_seconds` | The frame's render, from its announcement to its last partial film folded. |
+| `render_seconds` | The frame's render, from the first commit of the frame that the coordinator node receives, from any render node, to its last partial film folded. The wait for a render node to join, its start, the stage's load and the frame's sync come before the commit, and count in `seconds` alone. It is 0 when no render node commits the frame. |
 | `peak_rss_bytes` | The peak memory the coordinator node held since it started, at the frame's end. |
 | `system` | The coordinator node's machine over the frame, from the frame's announcement to its report. It holds the figures of `render_nodes[].system`, below. |
 | `products` | The frame's render products, in the render settings' order. |

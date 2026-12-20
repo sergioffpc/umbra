@@ -56,7 +56,7 @@
 //
 // A render node's time in a frame is that of its device longest in the
 // frame. A render node may be lost in a frame before it sends figures of
-// it. Then its time is the frame's render, from the frame's announcement to
+// it. Then its time is the frame's render, from the frame's first commit to
 // its last folded film. A render node's row sums its devices' waits, and
 // their times.
 

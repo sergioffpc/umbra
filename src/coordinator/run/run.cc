@@ -107,6 +107,7 @@
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/contract/metric/peak_rss.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -505,7 +506,14 @@ std::expected<Run::FrameRan, Error> Run::RunFrame(
   if (!ended.has_value()) {
     return std::unexpected(ended.error());
   }
-  pending.report.render = std::chrono::steady_clock::now() - pending.announced;
+  // The render phase starts at the frame's first commit, so that what comes
+  // before it, such as a render node's start, counts in the frame's time
+  // alone. A frame that no render node committed rendered nothing.
+  const std::optional<std::chrono::steady_clock::time_point> committed =
+      run.first_committed();
+  pending.report.render = committed.has_value()
+                              ? std::chrono::steady_clock::now() - *committed
+                              : contract::metric::PhaseTime::zero();
   pending.report.render_nodes = run.Result();
   return FrameRan{
       .end = *ended,
