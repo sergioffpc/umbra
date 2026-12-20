@@ -23,7 +23,6 @@
 #pragma once
 
 #include <array>
-#include <cstdint>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
