@@ -9,6 +9,7 @@ umbra_add_test(
   other_devices_test.cc
   pass_counter_test.cc
   pass_ledger_test.cc
+  product_passes_test.cc
   takers_test.cc
   DEPENDS
   base::core

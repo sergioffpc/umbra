@@ -7,6 +7,10 @@
 // A take holds one lock while it sizes the count plane for the layout,
 // merges the device films, and sends the merge. So no other take writes the
 // render buffers or the counts while they are sent.
+//
+// HandedOver sums each film's count of passes, which the film keeps beside
+// its lock (HostFilm::passes). It takes no lock. So a thread that holds
+// another lock may call it, and waits for no device's hand-over.
 
 #include "umbra/contract/pass/product_passes.h"
 
@@ -35,7 +39,7 @@ base::quantity::PassCount PartialFilms::Take(const FilmSink& send) {
 base::quantity::PassCount PartialFilms::HandedOver() const {
   base::quantity::PassCount passes;
   for (const film::HostFilm& film : films_) {
-    film.Read([&passes](const film::FilmView& view) { passes += view.passes; });
+    passes += film.passes();
   }
   return passes;
 }

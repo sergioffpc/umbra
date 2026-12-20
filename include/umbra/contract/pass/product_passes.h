@@ -53,7 +53,7 @@ using FilmSink = std::function<void(const film::FilmBuffers& film,
 //   films, so each pass reaches one partial film only.
 //
 // PartialFilms is thread-safe. Takes are serialized, and a device may hand
-// over while a take merges.
+// over while a take merges. HandedOver waits for neither.
 class PartialFilms {
  public:
   // The partial films of the devices' `films`, laid out as `layout`. They
@@ -80,7 +80,10 @@ class PartialFilms {
   base::quantity::PassCount Take(const FilmSink& send) UMBRA_EXCLUDES(mutex_);
 
   // The passes the devices have handed over since the last take. The next
-  // take sends these, and any handed over meanwhile.
+  // take sends these, and any handed over meanwhile. It takes no lock, so it
+  // never waits for a hand-over or a take. It counts each hand-over and take
+  // that happens before it. While one is in progress on another thread, it
+  // counts that film's passes from before it.
   [[nodiscard]] base::quantity::PassCount HandedOver() const;
 
  private:

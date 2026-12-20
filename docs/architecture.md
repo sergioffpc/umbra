@@ -2360,6 +2360,13 @@ The render node's other threads are these:
 - `outbox` sends every small message posted, its devices' block requests
   and film requests included, so that no device waits on a send.
 
+The render node's feeds share one lock. A device takes it before and after
+each batch, only to read and update the feeds' state. Under it, the feeds
+decide whether a partial film is due from the passes handed over. Each host
+film keeps the count of its passes beside its own lock. So the feeds read it
+without waiting for a device that hands its film over, and no device waits
+for another's hand-over.
+
 The coordinator node's threads are these:
 
 - the thread that runs the render answers its render nodes;

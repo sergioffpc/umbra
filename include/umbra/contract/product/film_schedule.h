@@ -53,10 +53,10 @@ using CopyRequestCount = base::quantity::Count<RaisedCopy>;
 //   heartbeat's thread.
 //
 // The thread that holds the render node's lock may count the passes every
-// device has handed over, to decide whether a film is due. It takes each
-// HostFilm's lock in turn. So it may wait while the host takes one of those
-// films into a merge. The devices behind it on the render node's lock then
-// wait as long.
+// device has handed over, to decide whether a film is due. It reads each
+// HostFilm's count of passes, which takes no lock. So it never waits for a
+// hand-over or a merge, and the devices behind it on the render node's lock
+// never wait for one either.
 //
 // A device never waits on a send. What a device asks for is queued, and
 // another thread sends it. A partial film is sent only once its merge has
