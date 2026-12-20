@@ -367,9 +367,10 @@ file:
   (`release-umbra-image`, `release-penumbra-image`).
 - A file that no component names needs every check, so a gap in the table
   costs minutes, never a missing check.
-- A change of comments only needs `lint-docs` alone. That is a modified C++
-  or Python file whose code, the C++ tokens or the Python syntax tree
-  without docstrings, is the same as before the change. An added, deleted
+- A change of comments only needs `lint-docs` alone. That is a modified
+  C++, Python or CMake file whose code is the same as before the change:
+  the C++ tokens, the Python syntax tree without docstrings, or the CMake
+  code without comments, its spacing outside arguments made one space. An added, deleted
   or renamed file keeps the checks of its path.
 - `check-umbra-debug` always runs every test. `audit` checks the GPU module
   of the whole build tree, so the build cannot be narrowed.

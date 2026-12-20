@@ -110,6 +110,13 @@ def is_header(path: str) -> bool:
     return path.endswith(HEADER_SUFFIXES)
 
 
+def is_cmake(path: str) -> bool:
+    """Returns whether the file is CMake: a CMakeLists.txt or a module."""
+    return (
+        path.endswith(".cmake") or path.rpartition("/")[2] == "CMakeLists.txt"
+    )
+
+
 def is_python(path: str) -> bool:
     """Returns whether the file is a Python script or module."""
     return path.endswith(".py") or path.startswith(HOOKS_DIR)

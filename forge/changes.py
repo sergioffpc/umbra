@@ -22,9 +22,10 @@ names needs every check, so a mistake in the table costs minutes, never a
 missing check.
 
 A change of comments only needs lint-docs alone. Only a file that the change
-modifies can be one, and only C++ or Python. The comment-only guard decides
-it (``checks.comment_only.same_code``): the C++ tokens, or the Python syntax
-tree without its docstrings, are the same before and after. A file that the
+modifies can be one, and only C++, Python or CMake. The comment-only guard
+decides it (``checks.comment_only.same_code``): the C++ tokens, the Python
+syntax tree without its docstrings, or the CMake code without its comments,
+are the same before and after. A file that the
 change adds, deletes or renames, or one the guard cannot read, keeps the
 checks its path gives, so an unsure case still builds.
 
@@ -97,7 +98,6 @@ from typing import Any
 
 from checks import comment_only
 from checks import git
-from checks import prose
 from checks import sources
 from forge import github
 from forge import pull_request
@@ -477,10 +477,10 @@ def is_comment_change(path: str, base: str) -> bool:
         base: The commit the change starts from, which the checkout holds.
 
     Returns:
-        Whether it is C++ or Python and holds the same code before and
-        after. False when either version cannot be read or parsed.
+        Whether it is C++, Python or CMake and holds the same code before
+        and after. False when either version cannot be read or parsed.
     """
-    if not prose.is_code(path):
+    if not comment_only.is_code(path):
         return False
     try:
         before = git.run("show", f"{base}:{path}")
