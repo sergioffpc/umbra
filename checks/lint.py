@@ -22,10 +22,12 @@ ctcache hashes paths relative to the tree's root, so every worktree of a
 machine shares the cache.
 
 The cache lives under ``$XDG_CACHE_HOME/umbra/clang-tidy`` (``~/.cache`` by
-default). Each clang-tidy binary has its own directory, so another
-clang-tidy starts from an empty cache. This module removes the directories
-of other binaries. ctcache caches only clean runs, so it analyzes a
-translation unit with findings again every time.
+default), a directory per clang-tidy binary (``checks.tool_cache``).
+ctcache caches only clean runs, so it analyzes a translation unit with
+findings again every time.
+
+The clang-query rules run through a cache of their own, beside it
+(``checks.clang_query``).
 
 With --since BASE, the files are those changed between BASE and HEAD. A
 renamed file counts by both names. A pull request's CI lints its changes
@@ -61,7 +63,6 @@ Usage: python3 -m checks.lint [-p BUILD_DIR] [--kind KIND] [--json FILE]
 
 import argparse
 from collections.abc import Sequence
-import hashlib
 import os
 import pathlib
 import posixpath
@@ -77,6 +78,7 @@ from checks import formatting
 from checks import git
 from checks import report
 from checks import sources
+from checks import tool_cache
 
 # ctcache's client, which the image installs.
 CTCACHE_CLIENT = pathlib.Path("/opt/ctcache/clang_tidy_cache.py")
@@ -161,23 +163,6 @@ class ClangTidyCache(NamedTuple):
     environment: dict[str, str]
 
 
-def clang_tidy_cache_root() -> pathlib.Path:
-    """Returns the directory that holds clang-tidy's caches."""
-    base = os.environ.get("XDG_CACHE_HOME") or str(
-        pathlib.Path.home() / ".cache"
-    )
-    return pathlib.Path(base) / "umbra" / "clang-tidy"
-
-
-def binary_digest(path: pathlib.Path) -> str:
-    """Returns a short digest of the contents of a file."""
-    digest = hashlib.sha256()
-    with path.open("rb") as binary:
-        for chunk in iter(lambda: binary.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()[:16]
-
-
 def prepare_clang_tidy_cache() -> ClangTidyCache:
     """Prepares the cache of the clang-tidy on PATH, which ctcache runs.
 
@@ -192,13 +177,7 @@ def prepare_clang_tidy_cache() -> ClangTidyCache:
     if not CTCACHE_CLIENT.is_file() or found is None:
         return ClangTidyCache([], {})
     binary = pathlib.Path(found).resolve()
-    root = clang_tidy_cache_root()
-    directory = root / binary_digest(binary)
-    if root.is_dir():
-        for other in root.iterdir():
-            if other != directory and other.is_dir():
-                shutil.rmtree(other, ignore_errors=True)
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = tool_cache.prepare("clang-tidy", binary)
     return ClangTidyCache(
         ["-clang-tidy-binary", str(CLANG_TIDY_CACHE)],
         {

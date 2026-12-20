@@ -233,9 +233,9 @@ The issue is kept as follows:
 `audit` checks the GPU module on both architectures. In the `nightly` and
 `release` profiles, `lint-cpp` runs on both architectures. The code only
 arm64 compiles, such as its CPU check, is then linted too. Each
-architecture keeps its own clang-tidy cache. Only amd64 checks the target
-graph, which is the same on arm64. `ci-conventions` and the other jobs run
-on amd64 only.
+architecture keeps its own caches of clang-tidy and of the clang-query
+rules. Only amd64 checks the target graph, which is the same on arm64.
+`ci-conventions` and the other jobs run on amd64 only.
 
 Every job of the workflows sets `timeout-minutes` to its usual duration,
 with margin. The usual duration includes a cold compiler cache. A hang then
@@ -327,8 +327,9 @@ preset and architecture, the size of one build (`forge/ci_caches.py`):
 
 `develop` then holds eleven ccaches, about 1 GB in all: five presets on two
 architectures, and `coverage-umbra`'s on amd64. A pull request holds one,
-the debug preset's on amd64. clang-tidy's caches sit beside them. The
-nightly run saves those of `develop`, which the pull requests start from.
+the debug preset's on amd64. The caches of clang-tidy and of the
+clang-query rules sit beside them, under one key a run. The nightly run
+saves those of `develop`, which the pull requests start from.
 
 A change runs only the checks of the components it touches
 (`forge/changes.py`, which holds the table). A file takes the checks of

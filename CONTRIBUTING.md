@@ -890,6 +890,10 @@ it is different: `#pragma once` below.
   devcontainer image. ctcache skips a translation unit whose inputs match
   an earlier clean run. `checks/lint.py` describes what it compares and
   where the cache lives. CI keeps the cache between runs.
+- The clang-query rules run through a cache of their own. It skips a
+  translation unit whose preprocessed source, compile command, rules and
+  clang-query match an earlier clean run. `checks/clang_query_cache.py`
+  describes it. CI keeps it beside clang-tidy's.
 - Google naming: `CamelCase` types and functions, `lower_case` variables,
   trailing underscore for class members, `kConstants`, `UMBRA_` macros.
 - Every header, device code's `.cuh` included, is included once by
