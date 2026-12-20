@@ -540,6 +540,7 @@ Render node 1 (render-01)
   passes: 256, 30.2 passes/s
   films: 9 films, 108 MiB received, 13.3 MB/s, every 1.00 s, cost 21 ms
   film wait: 5 ms
+  aside wait: 0 ms
   time: 9.33 s
   load: 4 ms, 1 layer, 35 prims, 8.79 KiB
   load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written

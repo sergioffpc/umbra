@@ -648,6 +648,10 @@ Object FiguresOf(const RenderNodeFigures& figures,
            {.name = "commit_seconds", .value = SecondsOf(figures.commit)},
            {.name = "devices", .value = std::move(devices)},
            {.name = "film_wait_seconds", .value = SecondsOf(figures.film_wait)},
+           {
+               .name = "aside_wait_seconds",
+               .value = SecondsOf(figures.aside_wait),
+           },
            {.name = "system", .value = SystemOf(figures.system)},
            {
                .name = "scene_file_system",

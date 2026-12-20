@@ -61,7 +61,7 @@ class StatsFilesTest : public testing::Test {
 
   // The report of the frame `frame`, a JSON number or null, of schema
   // `schema`.
-  static std::string Report(std::string_view frame, int schema = 3) {
+  static std::string Report(std::string_view frame, int schema = 4) {
     return std::format(R"({{"schema":{},"frame":{},"seconds":1.0}})", schema,
                        frame);
   }
@@ -74,7 +74,7 @@ TEST_F(StatsFilesTest, ReadsTheFilesInTheOrderOfTheirFrames) {
   Write("stats.0012.json", Report("12"));
   Write("stats.0002.5.json", Report("2.5"));
   Write("stats.0010.json", Report("10"));
-  Write("stats.0011.json.tmp", R"({"schema":3,"fr)");
+  Write("stats.0011.json.tmp", R"({"schema":4,"fr)");
   Write("beauty.0010.exr", "");
   const auto frames = ReadStats(directory_);
   ASSERT_TRUE(frames.has_value()) << frames.error().message();
@@ -112,7 +112,7 @@ TEST_F(StatsFilesTest, RefusesAPathThatDoesNotExist) {
 }
 
 TEST_F(StatsFilesTest, RefusesAFileThatIsNotJson) {
-  Write("stats.json", R"({"schema":3,)");
+  Write("stats.json", R"({"schema":4,)");
   const auto frames = ReadStats(directory_);
   ASSERT_FALSE(frames.has_value());
   EXPECT_EQ(frames.error().code(), ErrorCode::kInvalidArgument);
@@ -122,12 +122,12 @@ TEST_F(StatsFilesTest, RefusesAFileThatIsNotJson) {
 }
 
 TEST_F(StatsFilesTest, RefusesAFileOfAnotherSchema) {
-  Write("stats.json", Report("null", 2));
+  Write("stats.json", Report("null", 3));
   const auto frames = ReadStats(directory_);
   ASSERT_FALSE(frames.has_value());
   EXPECT_EQ(frames.error().code(), ErrorCode::kInvalidArgument);
   EXPECT_NE(frames.error().message().find(
-                "is of schema 2; this umbra reads schema 3"),
+                "is of schema 3; this umbra reads schema 4"),
             std::string::npos)
       << frames.error().message();
 }

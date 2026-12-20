@@ -1008,7 +1008,7 @@ TEST_F(EndToEndTest, FarmTasksSharingARootRenderAndEncodeAsOne) {
         << frames << " " << frame;
     const std::string stats = Contents(RunOf("farm", frames) /
                                        std::format("stats.{:04}.json", frame));
-    EXPECT_TRUE(stats.starts_with("{\"schema\":3,")) << stats;
+    EXPECT_TRUE(stats.starts_with("{\"schema\":4,")) << stats;
     EXPECT_TRUE(stats.contains(std::format("\"frame\":{},", frame))) << stats;
     EXPECT_TRUE(stats.ends_with("}\n")) << stats;
   }

@@ -59,7 +59,7 @@ namespace umbra {
 
 // The version of the schema that the files follow. apps/umbra/diagnostics.md
 // documents the schema.
-inline constexpr int kStatsSchema = 3;
+inline constexpr int kStatsSchema = 4;
 
 // What a run is. It is the same in the file of each of the run's frames.
 struct RunIdentity {

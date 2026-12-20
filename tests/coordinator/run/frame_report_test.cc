@@ -171,6 +171,24 @@ TEST(FrameReportTest, DevicesWaitingOnTheirFilmsOverACappedBufferFire) {
   EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-02"));
 }
 
+// Devices that stepped aside while their films went out fire nothing, over
+// the same capped buffer. The faster devices rendered meanwhile. The line
+// holds both waits.
+TEST(FrameReportTest, DevicesWaitingAsideFireNoHintAndAreReported) {
+  RenderNodeFrame aside = NodeOf(2, "render-02", 2, 16, PhaseTime(3.0));
+  aside.figures->film_wait = PhaseTime(0.25);
+  aside.figures->aside_wait = PhaseTime(9.0);
+  aside.measures.receive_buffer_ceiling = 208U * kKiB;
+  const FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0)), aside});
+  EXPECT_TRUE(ReportHints(report).empty());
+  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("film_wait_seconds":0.25,"aside_wait_seconds":9.0,)"),
+            std::string::npos)
+      << *line;
+}
+
 // A render node whose machine reaches its container's memory limit fires
 // memory-limit, about that render node.
 TEST(FrameReportTest, ARenderNodesMemoryLimitFiresAboutIt) {

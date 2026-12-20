@@ -30,9 +30,11 @@
 //    mount or an other mount (base::machine::FileSystemOf). No counter
 //    holds the bytes of an other mount, so its blocked share alone fires
 //    the hint.
-// 6. network-buffer. A render node's devices waited for passes, while a
-//    film of theirs was still being sent, for a share of their render time.
-//    A kernel caps the connection's buffer below the size umbra wants.
+// 6. network-buffer. A render node's devices waited for passes, with none at
+//    hand, while a film of theirs was still being sent, for a share of their
+//    render time. A kernel caps the connection's buffer below the size umbra
+//    wants. A device that stepped aside waits by choice, so its wait does
+//    not count.
 //    a. The coordinator node receives one film at a time per product frame. A
 //       product ends only once every pass of it is folded. So a film that
 //       crawls holds the devices up.

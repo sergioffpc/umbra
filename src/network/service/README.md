@@ -46,6 +46,9 @@ Public headers (`include/umbra/network/service/`):
 
 Private headers (`src/network/service/`):
 
+- `film_waits.h`: how a render node counts its devices' waits against its
+  partial films' sends. A wait with no pass at hand counts into the film
+  wait. A wait after a device stepped aside counts into the aside wait.
 - `frame_feeds.h`: the feeds of the frames a render node renders, one per
   product frame. The feeds ask for passes and send the partial films. They
   take back the passes a failed GPU lost, and send them to the coordinator

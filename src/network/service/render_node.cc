@@ -93,17 +93,18 @@
 //    - the stage's figures of the frame finished last;
 //    - each device's figures, by its name. Its waits for passes add the
 //      wait from the finish to the announcement;
-//    - the feeds' film wait;
+//    - the feeds' film wait and aside wait;
 //    - the peak RSS;
 //    - the machine's state over the span from the frame's sync on. A
 //      SystemMeter starts as the sync starts.
-//    The film wait works by marks. A device waiting for passes marks, once
-//    its device film is handed over, the time partial films had spent going
-//    out so far. As the device is given passes, the time they spent going
-//    out since is its film wait. As the run ends (kEnd), the last frame's
-//    figures go the same way. The render node then waits for the
-//    coordinator node to close. A clean leave carries the figures in its
-//    kBye.
+//    Both waits work by marks. A device waiting for passes marks, once its
+//    device film is handed over, the time partial films had spent going out
+//    so far. As the device is given passes, the time they spent going out
+//    since is its film wait. It is its aside wait instead when the device
+//    stepped aside (src/network/service/film_waits.h). As the run ends
+//    (kEnd), the last frame's figures go the same way. The render node then
+//    waits for the coordinator node to close. A clean leave carries the figures
+//    in its kBye.
 
 #include "umbra/network/service/render_node.h"
 

@@ -321,6 +321,7 @@ std::string SceneFileSystemText(const Value& node) {
 // Adds what a render node measured of its own work on the frame.
 void AddRenderNodeWork(Lines& lines, const Value& node) {
   lines.Add(1, "film wait", DurationPart(TimeOf(node, "film_wait_seconds")));
+  lines.Add(1, "aside wait", DurationPart(TimeOf(node, "aside_wait_seconds")));
   lines.Add(1, "time", DurationPart(TimeOf(node, "seconds")));
   if (const Value* const load = Child(node, "load")) {
     AddLoad(lines, *load);

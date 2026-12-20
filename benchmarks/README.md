@@ -231,7 +231,9 @@ network. To measure a real link, render on two machines with umbra itself:
 3. Read the `stats.<frame>.json` files in the run directory. Under
    `render_nodes[]`, `received_bytes` gives the films' bytes.
    `film_wait_seconds` gives the time the render node's devices waited for
-   a film still being sent, which a faster link shortens. Note both
+   a film still being sent, with no pass at hand, which a faster link
+   shortens. `aside_wait_seconds` gives the same wait for devices that
+   stepped aside, which the faster devices fill. Note both
    machines and the link (`ethtool <interface>`) beside the numbers.
 
 ## Profiling a device

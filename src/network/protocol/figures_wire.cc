@@ -256,6 +256,7 @@ void PutFigures(WireWriter& out, const RenderNodeFigures& figures) {
     PutDevice(out, device);
   }
   PutDuration(out, figures.film_wait);
+  PutDuration(out, figures.aside_wait);
   PutOptionalBytes(out, figures.send_buffer_ceiling);
   PutDuration(out, figures.time);
   PutBytes(out, figures.peak_rss_bytes);
@@ -280,6 +281,7 @@ RenderNodeFigures GetFigures(WireReader& wire) {
     figures.devices.push_back(GetDevice(wire));
   }
   figures.film_wait = GetSeconds(wire);
+  figures.aside_wait = GetSeconds(wire);
   figures.send_buffer_ceiling = GetOptionalBytes(wire);
   figures.time = GetSeconds(wire);
   figures.peak_rss_bytes = GetBytes(wire);
