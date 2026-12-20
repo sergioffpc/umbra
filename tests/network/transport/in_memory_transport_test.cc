@@ -19,6 +19,9 @@
 // The transport in memory runs the handshake of both ends in one call, from
 // one thread. So these tests are deterministic. A peer that closes or sends
 // garbage needs a socket, so tcp_transport_test.cc tests those failures.
+//
+// The last test checks the room that SetRoom gives a connection. Over it, a
+// test plays a render node that stops reading.
 
 #include "in_memory_transport.h"
 
@@ -28,6 +31,8 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <future>
 #include <string>
 #include <string_view>
 
@@ -36,7 +41,9 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/connection.h"
+#include "umbra/network/transport/frame.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
 
@@ -213,6 +220,40 @@ TEST(InMemoryTransportTest, IsRefusedByACoordinatorNodeOfAnotherBuild) {
   const auto accepted = network.Accept(kNow);
   ASSERT_TRUE(accepted.has_value()) << accepted.error().message();
   EXPECT_FALSE(accepted->has_value());
+}
+
+// A send to a render node that reads nothing waits for room, as over TCP.
+// The connection holds one message of no payload. The coordinator node's
+// first heartbeat fits, and its second waits. The render node's read of the
+// first frees room for the second. A third send waits until the render node
+// closes, and then fails.
+TEST(InMemoryTransportTest, ASendWaitsForRoomUntilARead) {
+  InMemoryNetwork network;
+  network.SetRoom(base::quantity::Bytes(std::uint64_t{kFrameHeaderBytes}));
+  auto render_node = network.Connect(kCoordinatorNode);
+  ASSERT_TRUE(render_node.has_value()) << render_node.error().message();
+  auto accepted = network.Accept(kNow);
+  if (!accepted.has_value() || !accepted->has_value()) {
+    FAIL() << "the render node's connections were not accepted";
+  }
+  Connection& coordinator_node = *(*accepted)->control;
+  const auto beat = [&coordinator_node] {
+    return coordinator_node.Send(MessageKind::kHeartbeat, {}).has_value();
+  };
+  ASSERT_TRUE(beat());
+
+  auto second = std::async(std::launch::async, beat);
+  constexpr std::chrono::milliseconds kWhile{200};
+  EXPECT_EQ(second.wait_for(kWhile), std::future_status::timeout);
+  const auto first = render_node->control->Receive(kNow);
+  ASSERT_TRUE(first.has_value()) << first.error().message();
+  EXPECT_EQ(first->kind, MessageKind::kHeartbeat);
+  EXPECT_TRUE(second.get());
+
+  auto third = std::async(std::launch::async, beat);
+  EXPECT_EQ(third.wait_for(kWhile), std::future_status::timeout);
+  render_node->control->Close();
+  EXPECT_FALSE(third.get());
 }
 
 }  // namespace

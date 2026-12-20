@@ -38,17 +38,18 @@
 //    its silence counts from the moment it is sent the run, joining or
 //    accepted.
 // 6. The heartbeat thread reads the clock every kBeatPoll. Once
-//    kHeartbeatInterval has passed since the last heartbeat, it sends one
+//    kHeartbeatInterval has passed since the last heartbeat, it posts one
 //    to each render node in the run. Those render nodes are the accepted
 //    ones, kept apart in in_run_ under a lock of their own. The heartbeat
 //    thread thus never reads the round's state, which belongs to the
-//    coordinator node's thread alone.
-// 7. Every message to a render node goes through Sent, on either thread.
-//    Sent holds wire_mutex_ for the whole send, so the two threads take
-//    turns. Sent also marks the send under way for the watchdog thread.
-//    Every kWatch, the watchdog looks at how many bytes the connection has
-//    written (ProgressWatch, liveness.h). It closes the connection once the
-//    count has not moved for kSilence.
+//    coordinator node's thread alone. The next heartbeat is due
+//    kHeartbeatInterval after the clock's reading that found this one due.
+// 7. Every message to an accepted render node goes through its outbox, on
+//    either thread (member_outbox.h). A render node gets its outbox as it
+//    is accepted, after the kAccepted that the coordinator node's thread
+//    sends itself. Every kWatch, the watchdog looks at each outbox of the
+//    render nodes in the run. An outbox closes its connection once its
+//    sends have made no progress for kSilence.
 // 8. A render node goes from joining to accepted in Join, and from accepted
 //    to gone in Remove. It never goes back. Each move asserts the state it
 //    leaves. Next likewise asserts that Begin gave it the run.
@@ -61,11 +62,9 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
-#include <cstdint>
 #include <deque>
 #include <expected>
 #include <format>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -76,6 +75,7 @@
 #include <utility>
 #include <vector>
 
+#include "member_outbox.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
@@ -171,6 +171,13 @@ std::string Member::Name() const {
              : std::format("render node {} ({})", figures.number, figures.host);
 }
 
+MemberOutbox& Member::Outbox() {
+  UMBRA_ASSERT(outbox.has_value(),
+               "the coordinator node gives a render node its outbox as it "
+               "accepts it, and sends through it only from then on");
+  return *outbox;
+}
+
 Members::Members(network::transport::Listener& listener,
                  const network::protocol::Clock& clock)
     : listener_(&listener),
@@ -180,8 +187,8 @@ Members::Members(network::transport::Listener& listener,
       beating_([this](const std::stop_token& stop) { Beat(stop); }) {}
 
 Members::~Members() {
-  // Stop the heartbeat thread first. The watchdog still runs, and ends a
-  // heartbeat send that makes no progress.
+  // The threads stop first. Each outbox stops as its Member goes, once its
+  // closed connection has ended the send under way.
   beating_.request_stop();
   if (beating_.joinable()) {
     beating_.join();
@@ -268,13 +275,13 @@ std::optional<MemberEvent> Members::Look(std::size_t position) {
 MemberEvent Members::Lost(std::size_t position) {
   Member& member = *members_.at(position);
   if (member.state == Member::State::kAccepted) {
-    const std::scoped_lock lock(member.closed_mutex);
+    std::string closed = member.Outbox().WhyClosed();
     return {
         .kind = MemberEvent::Kind::kLost,
         .member = &member,
         .received = {},
-        .reason = member.closed.empty() ? std::string("its connection closed")
-                                        : member.closed,
+        .reason = closed.empty() ? std::string("its connection closed")
+                                 : std::move(closed),
     };
   }
   ForgetJoining(position, "its connection closed");
@@ -415,6 +422,7 @@ MemberEvent Members::Join(std::size_t position,
                  member.figures.number, member.figures.host, devices,
                  base::diagnostic::Plural(devices, "device", "devices"));
   member.state = Member::State::kAccepted;
+  member.outbox.emplace(*member.link.control, *clock_, member.Name());
   accepted_.push_back(&member);
   {
     const std::scoped_lock lock(in_run_mutex_);
@@ -499,81 +507,37 @@ void Members::Beat(const std::stop_token& stop) {
   base::thread::ConfigureThread("heartbeat");
   auto next = (*clock_)() + network::protocol::kHeartbeatInterval;
   while (ShouldLookAgain(stop, kBeatPoll)) {
-    if ((*clock_)() < next) {
+    const auto now = (*clock_)();
+    if (now < next) {
       continue;
     }
-    std::vector<Member*> in_run;
-    {
-      const std::scoped_lock lock(in_run_mutex_);
-      in_run = in_run_;
-    }
-    for (Member* const member : in_run) {
+    for (Member* const member : InRun()) {
       SendEmpty(*member, MessageKind::kHeartbeat);
     }
-    next = (*clock_)() + network::protocol::kHeartbeatInterval;
+    next = now + network::protocol::kHeartbeatInterval;
   }
 }
 
+std::vector<Member*> Members::InRun() {
+  const std::scoped_lock lock(in_run_mutex_);
+  return in_run_;
+}
+
 void Members::SendEmpty(Member& member, MessageKind kind) {
-  Sent(member, [kind](network::transport::Connection& connection) {
+  Post(member, [kind](network::transport::Connection& connection) {
     return connection.Send(kind, {});
   });
 }
 
-void Members::Sent(Member& member,
-                   const std::function<std::expected<void, base::core::Error>(
-                       network::transport::Connection&)>& send) {
-  network::transport::Connection& connection = *member.link.control;
-  const std::scoped_lock turn(wire_mutex_);
-  {
-    const std::scoped_lock lock(send_mutex_);
-    sending_ = &connection;
-    ++sends_;
-    stalled_ = Stalled::kNo;
-  }
-  const auto sent = send(connection);
-  Stalled stalled = Stalled::kNo;
-  {
-    const std::scoped_lock lock(send_mutex_);
-    sending_ = nullptr;
-    stalled = stalled_;
-  }
-  if (sent.has_value()) {
-    return;
-  }
-  UMBRA_LOG_DEBUG(kCluster, "a message to {} not sent: {}", member.Name(),
-                  sent.error().message());
-  const std::scoped_lock lock(member.closed_mutex);
-  if (member.closed.empty()) {
-    member.closed =
-        stalled == Stalled::kYes
-            ? std::format("a send to it made no progress for {} s",
-                          network::protocol::kSilence.count())
-            : std::format("a send to it failed: {}", sent.error().message());
-  }
-  connection.Close();
+void Members::Post(Member& member, MemberOutbox::Message message) {
+  member.Outbox().Post(std::move(message));
 }
 
 void Members::Watch(const std::stop_token& stop) {
   base::thread::ConfigureThread("send watch");
-  network::protocol::ProgressWatch progress(*clock_);
-  std::uint64_t watched = 0;
   while (ShouldLookAgain(stop, kWatch)) {
-    const std::scoped_lock lock(send_mutex_);
-    if (sending_ == nullptr) {
-      progress.Look(network::protocol::Backlog::kEmpty, {});
-      continue;
-    }
-    // A new send since the last look. Its time runs from now.
-    if (sends_ != watched) {
-      watched = sends_;
-      progress.Look(network::protocol::Backlog::kEmpty, {});
-    }
-    progress.Look(network::protocol::Backlog::kPending,
-                  sending_->figures().sent_bytes);
-    if (progress.IsLong() && stalled_ == Stalled::kNo) {
-      stalled_ = Stalled::kYes;
-      sending_->Close();
+    for (Member* const member : InRun()) {
+      member->Outbox().Watch();
     }
   }
 }
@@ -582,6 +546,13 @@ void Members::End() {
   for (Member* const member : accepted_) {
     if (member->IsLive()) {
       SendEmpty(*member, MessageKind::kEnd);
+    }
+  }
+  // Close must not cut a kEnd off. The outboxes send in parallel, so the
+  // wait lasts as long as the slowest, at most kSilence of no progress.
+  for (Member* const member : accepted_) {
+    if (member->IsLive()) {
+      member->Outbox().AwaitSent();
     }
   }
 }

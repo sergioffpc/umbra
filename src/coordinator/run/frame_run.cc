@@ -176,7 +176,7 @@ void FrameRun::StartSuspending() {
                  "Suspending: each render node sends its films and leaves");
   for (Member* const member : members_->accepted()) {
     if (member->IsLive()) {
-      members_->SendEmpty(*member, MessageKind::kStop);
+      Members::SendEmpty(*member, MessageKind::kStop);
     }
   }
 }
@@ -218,7 +218,7 @@ void FrameRun::Handle(const MemberEvent& event) {
       measures_.StartTaking(*event.member);
       measures_.Retime();
       if (suspending_ == Suspending::kYes) {
-        members_->SendEmpty(*event.member, MessageKind::kStop);
+        Members::SendEmpty(*event.member, MessageKind::kStop);
       } else {
         Announce(*event.member);
       }
