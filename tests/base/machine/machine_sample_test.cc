@@ -103,9 +103,9 @@ TEST(ParseCpuMax, GivesNoneWithoutAQuota) {
 }
 
 TEST(UsableCpus, IsTheLesserOfTheQuotaAndTheAffinity) {
-  EXPECT_EQ(UsableCpus(std::nullopt, 12), 12.0);
-  EXPECT_EQ(UsableCpus(2.5, 12), 2.5);
-  EXPECT_EQ(UsableCpus(16.0, 12), 12.0);
+  EXPECT_EQ(UsableCpus(std::nullopt, CpuCount(12)), 12.0);
+  EXPECT_EQ(UsableCpus(2.5, CpuCount(12)), 2.5);
+  EXPECT_EQ(UsableCpus(16.0, CpuCount(12)), 12.0);
 }
 
 TEST(ParseMemoryMax, GivesTheLimit) {

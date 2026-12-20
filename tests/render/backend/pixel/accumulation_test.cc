@@ -44,7 +44,9 @@ contract::film::PassCounts Counts(std::uint32_t before, std::uint32_t batch) {
 // A var of `source` and `channels`, with no render buffer.
 contract::product::FilmVar VarOf(contract::product::VarSource source,
                                  std::uint32_t channels) {
-  return {.source = source, .pixels = {}, .channels = channels};
+  return {.source = source,
+          .pixels = {},
+          .channels = base::quantity::ChannelCount(channels)};
 }
 
 // The frame of a product over `window`, with `vars`.
@@ -82,7 +84,7 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
   };
   const contract::film::FilmLayout layout =
       Planned(FrameOf({.x_end = 2, .y_end = 1}, vars));
-  std::vector<float> film(layout.floats, -1.0F);
+  std::vector<float> film(layout.floats.Value(), -1.0F);
   const PixelValue value{
       .color = {.xyz = {0.1F, 0.2F, 0.3F}},
       .alpha = 1.0F,
@@ -109,7 +111,7 @@ TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
   const std::array vars = {VarOf(contract::product::VarSource::kDepth, 1)};
   const contract::film::FilmLayout layout =
       Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
-  std::vector<float> film(layout.floats, 0.0F);
+  std::vector<float> film(layout.floats.Value(), 0.0F);
   AccumulatePixel({.color = {},
                    .alpha = 0.0F,
                    .albedo = {},
@@ -131,7 +133,7 @@ TEST(AccumulatePixelTest, TakesTheInfiniteDepthOfARayThatMeetsNothing) {
   const std::array vars = {VarOf(contract::product::VarSource::kDepth, 1)};
   const contract::film::FilmLayout layout =
       Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
-  std::vector<float> film(layout.floats, 0.0F);
+  std::vector<float> film(layout.floats.Value(), 0.0F);
   constexpr float kInfinity = std::numeric_limits<float>::infinity();
   AccumulatePixel({.color = {},
                    .alpha = 0.0F,
@@ -158,7 +160,7 @@ TEST(AccumulatePixelDeathTest, AbortsOnAValueThatIsNotFinite) {
   const std::array vars = {VarOf(contract::product::VarSource::kColor, 4)};
   const contract::film::FilmLayout layout =
       Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
-  std::vector<float> film(layout.floats, 0.0F);
+  std::vector<float> film(layout.floats.Value(), 0.0F);
   PixelValue infinite_color;
   infinite_color.color.xyz.at(1) = std::numeric_limits<float>::infinity();
   PixelValue nan_depth;

@@ -181,13 +181,13 @@ constexpr std::size_t kFloats = kPixels + kMeans;
 contract::film::FilmLayout LayoutOfFilm() {
   contract::film::FilmLayout layout;
   layout.storage.at(0) = {
-      .offset = kPixels,
-      .channels = 2,
+      .offset = contract::film::FilmFloatIndex(kPixels),
+      .channels = base::quantity::ChannelCount(2),
       .source = contract::product::VarSource::kColor,
   };
-  layout.count = 1;
-  layout.pixels = kPixels;
-  layout.floats = kFloats;
+  layout.count = contract::film::PlaneCount(1);
+  layout.pixels = base::quantity::PixelCount(kPixels);
+  layout.floats = contract::film::FilmFloatCount(kFloats);
   return layout;
 }
 
@@ -214,7 +214,7 @@ struct ProductRender {
       : vars{contract::product::FilmVar{
             .source = contract::product::VarSource::kColor,
             .pixels = buffer,
-            .channels = 2,
+            .channels = base::quantity::ChannelCount(2),
         }},
         partial(hosts, layout, vars, requests) {}
 
@@ -555,14 +555,15 @@ class HeldConnection final : public transport::Connection {
       return Chunk{.stream = incoming_->end == PipeEnd::kClosed
                                  ? Stream::kEnded
                                  : Stream::kQuiet,
-                   .bytes = 0};
+                   .bytes = base::quantity::Bytes(0)};
     }
     const std::size_t count = std::min(incoming_->bytes.size(), into.size());
     std::ranges::copy(std::span(incoming_->bytes).first(count), into.begin());
     incoming_->bytes.erase(
         incoming_->bytes.begin(),
         incoming_->bytes.begin() + static_cast<std::ptrdiff_t>(count));
-    return Chunk{.stream = Stream::kBytes, .bytes = count};
+    return Chunk{.stream = Stream::kBytes,
+                 .bytes = base::quantity::Bytes(count)};
   }
 
   void Shut() override {
@@ -765,7 +766,7 @@ class RenderNodeRun {
       } else if (message.kind == MessageKind::kFilmHeader) {
         auto head = protocol::ReadFilmHead(message.payload);
         EXPECT_TRUE(head.has_value());
-        EXPECT_EQ(head->floats, kFloats);
+        EXPECT_EQ(head->floats.Value(), kFloats);
         arriving = Film{.ranges = head->ranges, .means = {}};
       } else if (message.kind == MessageKind::kFilmChunk) {
         const auto chunk = protocol::ReadFilmChunk(message.payload);
@@ -837,7 +838,8 @@ class RenderNodeRun {
   // before it receives the next. So by then it has acted on all messages
   // but the last.
   void AwaitReceived() {
-    const std::uint64_t sent = coordinator_node_->figures().sent_messages;
+    const network::transport::MessageCount sent =
+        coordinator_node_->figures().sent_messages;
     const auto start = std::chrono::steady_clock::now();
     while (link_.control->figures().received_messages < sent &&
            std::chrono::steady_clock::now() - start < kPatience) {

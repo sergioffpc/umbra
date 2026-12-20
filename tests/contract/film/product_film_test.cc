@@ -46,6 +46,8 @@ constexpr std::size_t kPixels = 2;
 constexpr std::uint32_t kChannels = 3;
 // The floats of a film: the count plane's floats, then the var plane's.
 constexpr std::size_t kFloats = kPixels + (kPixels * kChannels);
+// The same floats, as a film counts them.
+constexpr FilmFloatCount kFilmFloats(kFloats);
 
 // The render node of id `id`.
 base::identity::RenderNodeId RenderNode(std::uint32_t id) {
@@ -62,10 +64,11 @@ PassBatch Passes(std::uint32_t first, std::uint32_t end) {
 // kChannels channels. The count plane comes first, then the var's plane.
 FilmLayout TwoPixels() {
   FilmLayout layout;
-  layout.storage.at(0) = {.offset = kPixels, .channels = kChannels};
-  layout.count = 1;
-  layout.pixels = kPixels;
-  layout.floats = kFloats;
+  layout.storage.at(0) = {.offset = FilmFloatIndex(kPixels),
+                          .channels = base::quantity::ChannelCount(kChannels)};
+  layout.count = PlaneCount(1);
+  layout.pixels = base::quantity::PixelCount(kPixels);
+  layout.floats = kFilmFloats;
   return layout;
 }
 
@@ -101,7 +104,9 @@ TestFilm FilmOf(const PassRanges& ranges, float base) {
 // end. Expects every step to succeed.
 void SendWhole(ProductFilm& fold, base::identity::RenderNodeId sender,
                const TestFilm& film, std::span<const std::size_t> ends) {
-  ASSERT_TRUE(fold.Begin(sender, film.ranges, film.floats.size()).has_value());
+  ASSERT_TRUE(
+      fold.Begin(sender, film.ranges, FilmFloatCount(film.floats.size()))
+          .has_value());
   const std::span<const float> floats(film.floats);
   std::size_t first = 0;
   for (const std::size_t end : ends) {
@@ -158,7 +163,7 @@ void ExpectFilm(const ProductFilm& fold, const std::vector<double>& expected) {
 
 // Returns a product film with room for two films of TwoPixels, started.
 ProductFilm Started() {
-  auto fold = ProductFilm::Reserve(kFloats);
+  auto fold = ProductFilm::Reserve(kFilmFloats);
   EXPECT_TRUE(fold.has_value());
   EXPECT_TRUE(fold->Start(TwoPixels()).has_value());
   return *std::move(fold);
@@ -190,7 +195,7 @@ TEST(ProductFilmTest, FoldsInAnyOrderToTheMeanWeightedByCounts) {
       ++cut;
     }
     EXPECT_EQ(fold.folded(), PassRanges({Passes(0, 10)}));
-    EXPECT_EQ(fold.films(), 3U);
+    EXPECT_EQ(fold.films().Value(), 3U);
     ExpectFilm(fold, expected);
   }
 }
@@ -227,7 +232,7 @@ TEST(ProductFilmTest, RefusesAChunkThatEndsWithinAPixel) {
   ProductFilm fold = Started();
   const TestFilm film = FilmOf({Passes(0, 1)}, 1.0F);
   ASSERT_EQ(fold.Ready(RenderNode(1)), ProductFilm::Answer::kSend);
-  ASSERT_TRUE(fold.Begin(RenderNode(1), film.ranges, kFloats).has_value());
+  ASSERT_TRUE(fold.Begin(RenderNode(1), film.ranges, kFilmFloats).has_value());
   const std::span<const float> floats(film.floats);
   // The counts fold. A chunk that ends on the var's second channel does
   // not.
@@ -273,7 +278,7 @@ TEST(ProductFilmTest, AFilmCutShortLeavesTheFoldIntactAndItsPassesToRedo) {
   // drops.
   const TestFilm cut = FilmOf({Passes(4, 7)}, 50.0F);
   ASSERT_EQ(fold.Ready(RenderNode(2)), ProductFilm::Answer::kSend);
-  ASSERT_TRUE(fold.Begin(RenderNode(2), cut.ranges, kFloats).has_value());
+  ASSERT_TRUE(fold.Begin(RenderNode(2), cut.ranges, kFilmFloats).has_value());
   ASSERT_TRUE(
       fold.Fold(RenderNode(2), std::as_bytes(std::span(cut.floats).first(5)))
           .has_value());
@@ -299,7 +304,7 @@ TEST(ProductFilmTest, TheRestFoldsIntoAResumedFilmAsOneFilmOfItsPasses) {
   ASSERT_TRUE(fold.Resume(checkpoint.ranges, checkpoint.floats).has_value());
   EXPECT_EQ(fold.folded(), checkpoint.ranges);
   EXPECT_TRUE(std::ranges::equal(fold.film(), checkpoint.floats));
-  EXPECT_EQ(fold.films(), 0U);
+  EXPECT_EQ(fold.films().Value(), 0U);
 
   const TestFilm rest = FilmOf({Passes(5, 8)}, -1.0F);
   ASSERT_EQ(fold.Ready(RenderNode(1)), ProductFilm::Answer::kSend);
@@ -327,8 +332,8 @@ TEST(ProductFilmTest, GrantsOneFilmAtATimeInTheOrderAsked) {
 
   // No other partial film begins while render node 1's is arriving.
   const TestFilm film = FilmOf({Passes(0, 1)}, 1.0F);
-  EXPECT_FALSE(fold.Begin(RenderNode(3), film.ranges, kFloats).has_value());
-  ASSERT_TRUE(fold.Begin(RenderNode(1), film.ranges, kFloats).has_value());
+  EXPECT_FALSE(fold.Begin(RenderNode(3), film.ranges, kFilmFloats).has_value());
+  ASSERT_TRUE(fold.Begin(RenderNode(1), film.ranges, kFilmFloats).has_value());
   ASSERT_TRUE(
       fold.Fold(RenderNode(1), std::as_bytes(std::span(film.floats).first(2)))
           .has_value());
@@ -361,10 +366,13 @@ TEST(ProductFilmTest, RefusesAFilmThatDoesNotFold) {
   // The product film refuses a partial film of another size, or of a pass
   // folded already.
   EXPECT_FALSE(
-      fold.Begin(RenderNode(1), {Passes(2, 3)}, kFloats - 1).has_value());
-  EXPECT_FALSE(fold.Begin(RenderNode(1), {Passes(1, 3)}, kFloats).has_value());
+      fold.Begin(RenderNode(1), {Passes(2, 3)}, kFilmFloats - FilmFloatCount(1))
+          .has_value());
+  EXPECT_FALSE(
+      fold.Begin(RenderNode(1), {Passes(1, 3)}, kFilmFloats).has_value());
   // It refuses chunks beyond the partial film's floats.
-  ASSERT_TRUE(fold.Begin(RenderNode(1), {Passes(2, 3)}, kFloats).has_value());
+  ASSERT_TRUE(
+      fold.Begin(RenderNode(1), {Passes(2, 3)}, kFilmFloats).has_value());
   const std::vector<float> beyond(kFloats + 1, 1.0F);
   EXPECT_FALSE(
       fold.Fold(RenderNode(1), std::as_bytes(std::span(beyond))).has_value());
@@ -374,13 +382,13 @@ TEST(ProductFilmTest, RefusesAFilmThatDoesNotFold) {
 // layout larger than that. 100 floats reserve 800 bytes. A layout of 101
 // floats does not start.
 TEST(ProductFilmTest, ReservesTwoFilmsOfTheLargestFrame) {
-  auto fold = ProductFilm::Reserve(100);
+  auto fold = ProductFilm::Reserve(FilmFloatCount(100));
   ASSERT_TRUE(fold.has_value());
   EXPECT_EQ(fold->reserved_bytes(), base::quantity::BytesOf<float>(2U * 100U));
   FilmLayout layout = TwoPixels();
   EXPECT_TRUE(fold->Start(layout).has_value());
   EXPECT_EQ(fold->film().size(), kFloats);
-  layout.floats = 101;
+  layout.floats = FilmFloatCount(101);
   EXPECT_FALSE(fold->Start(layout).has_value());
 }
 
@@ -388,7 +396,8 @@ TEST(ProductFilmTest, ReservesTwoFilmsOfTheLargestFrame) {
 // abort.
 TEST(ProductFilmTest, AReservationBeyondMemoryFails) {
   EXPECT_FALSE(
-      ProductFilm::Reserve(std::numeric_limits<std::uint64_t>::max() / 2)
+      ProductFilm::Reserve(
+          FilmFloatCount(std::numeric_limits<std::uint64_t>::max() / 2))
           .has_value());
 }
 

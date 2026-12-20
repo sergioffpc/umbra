@@ -246,6 +246,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/product_film.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -378,8 +379,7 @@ struct ProductFrameFigures {
   // The sum of the passes that the folded films held. It equals folded's
   // count when no pass was folded twice.
   base::quantity::PassCount passes_folded;
-  // The number of partial films folded.
-  std::uint64_t films = 0;
+  contract::film::PartialFilmCount films;  // The partial films folded.
 };
 
 // What the coordinator node keeps over the run of a render node that took part

@@ -233,7 +233,7 @@ class Stage {
         contract::product::FilmVar{
             .source = contract::product::VarSource::kColor,
             .pixels = color,
-            .channels = 3,
+            .channels = base::quantity::ChannelCount(3),
         },
     };
     const contract::product::FrameParameters frame{

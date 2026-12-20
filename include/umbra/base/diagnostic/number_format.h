@@ -27,6 +27,7 @@
 #include <string_view>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -54,6 +55,12 @@ namespace umbra::base::diagnostic {
 // decimal ("18.4M"). From the count that rounds to 1000.0M, it is in
 // billions ("1.2G").
 [[nodiscard]] std::string FormatCount(std::uint64_t count);
+
+// Writes `count` as the count above, whatever it counts.
+template <quantity::Numbered Tag>
+[[nodiscard]] std::string FormatCount(quantity::Count<Tag> count) {
+  return FormatCount(std::uint64_t{count.Value()});
+}
 
 }  // namespace umbra::base::diagnostic
 

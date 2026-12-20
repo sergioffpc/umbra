@@ -332,7 +332,7 @@ struct FilmHead {
   contract::film::PassRanges ranges;
   // The floats of the count plane and the vars' planes. The film's chunks
   // carry them.
-  std::uint64_t floats = 0;
+  contract::film::FilmFloatCount floats;
 };
 
 // kFilmChunk: the next bytes of a partial film's planes.

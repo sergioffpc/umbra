@@ -58,6 +58,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/thread_wait.h"
+#include "umbra/base/quantity/index.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -73,13 +74,21 @@ struct SampledWaits {
   std::chrono::microseconds network{0};
 };
 
+// Is the tag of the threads a sample catches waiting.
+struct WaitingThread {
+  using Rep = std::uint32_t;
+};
+
+// How many threads a sample caught waiting.
+using WaitingThreadCount = quantity::Count<WaitingThread>;
+
 // The threads that one sample caught waiting, by the resource each wait
 // counts toward.
 struct WaitingThreads {
   // The threads asleep in a file system call on a virtiofs mount.
-  std::uint32_t disk = 0;
+  WaitingThreadCount disk;
   // The threads asleep in a file system call on a FUSE network mount.
-  std::uint32_t network = 0;
+  WaitingThreadCount network;
 };
 
 // How often a span has the sampler sample.
@@ -89,6 +98,23 @@ enum class SamplingPace : std::uint8_t {
   // Every kRenderInterval: the devices' render.
   kRender,
 };
+
+// Is the tag of the spans open on a sampler.
+struct SamplingSpan {
+  using Rep = std::uint64_t;
+};
+
+// How many spans are open on a sampler.
+using SpanCount = quantity::Count<SamplingSpan>;
+
+// Is the tag of the spans opened and closed on a sampler, since it was
+// made: each opening or closing is one change of its pace.
+struct PaceChange {
+  using Rep = std::uint64_t;
+};
+
+// How many times a sampler's pace changed.
+using PaceChangeCount = quantity::Count<PaceChange>;
 
 // The time between two samples at each pace. A phase lasts seconds, and
 // its hint needs its blocked share within a few percent. A render lasts
@@ -100,7 +126,7 @@ inline constexpr std::chrono::milliseconds kRenderInterval{100};
 // `renders` spans of kRender are open: the shortest interval among them.
 // It returns none when no span is open.
 [[nodiscard]] std::optional<std::chrono::milliseconds> SamplingInterval(
-    std::size_t phases, std::size_t renders);
+    SpanCount phases, SpanCount renders);
 
 // Returns the file descriptor that thread `tid` waits on now, by the
 // thread's files under `process_directory`, a process's directory of /proc.
@@ -108,7 +134,7 @@ inline constexpr std::chrono::milliseconds kRenderInterval{100};
 // (WaitedDescriptor). It returns none for a thread that waits on no file,
 // or whose files cannot be read.
 [[nodiscard]] std::optional<int> ReadWaitedDescriptor(
-    const std::string& process_directory, std::uint64_t tid);
+    const std::string& process_directory, ThreadId tid);
 
 // Samples the threads of one process while a span is open. The file's
 // description says what a sample counts.
@@ -159,7 +185,7 @@ class WaitSampler {
     // The time to the next sample. None when no span is open.
     std::optional<std::chrono::milliseconds> interval;
     // The spans opened and closed so far.
-    std::uint64_t changes = 0;
+    PaceChangeCount changes;
   };
 
   // Counts one more span of `pace`, and starts the thread if none runs.
@@ -179,7 +205,7 @@ class WaitSampler {
   // Sleeps until `wake`. It returns sooner when a span opens or closes
   // after the pace's changes numbered `changes`.
   void SleepUntil(std::chrono::steady_clock::time_point wake,
-                  std::uint64_t changes) UMBRA_EXCLUDES(mutex_);
+                  PaceChangeCount changes) UMBRA_EXCLUDES(mutex_);
 
   // The process's directory of /proc.
   std::string process_directory_;
@@ -189,11 +215,11 @@ class WaitSampler {
   // Guards what follows.
   mutable std::mutex mutex_;
   // The open spans of kPhase.
-  std::size_t phases_ UMBRA_GUARDED_BY(mutex_) = 0;
+  SpanCount phases_ UMBRA_GUARDED_BY(mutex_);
   // The open spans of kRender.
-  std::size_t renders_ UMBRA_GUARDED_BY(mutex_) = 0;
+  SpanCount renders_ UMBRA_GUARDED_BY(mutex_);
   // The spans opened and closed so far. A change ends the thread's sleep.
-  std::uint64_t changes_ UMBRA_GUARDED_BY(mutex_) = 0;
+  PaceChangeCount changes_ UMBRA_GUARDED_BY(mutex_);
   // The time caught so far. None without a source.
   std::optional<SampledWaits> waits_ UMBRA_GUARDED_BY(mutex_);
   // Signalled when a span opens or closes. It waits on mutex_ itself.

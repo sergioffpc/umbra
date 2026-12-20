@@ -56,6 +56,7 @@
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -96,12 +97,13 @@ Error Refused(std::string message) {
 // The plane that holds the float `offset` of a film laid out as `layout`.
 // The count plane counts as a plane. None past the film's last float.
 std::optional<FilmPlane> PlaneAt(const FilmLayout& layout,
-                                 std::uint64_t offset) {
-  if (offset < layout.pixels) {
+                                 FilmFloatIndex offset) {
+  if (offset < FilmFloatIndex() +
+                   FloatsOf(layout.pixels, base::quantity::ChannelCount(1))) {
     return FilmLayout::CountPlane();
   }
   for (const FilmPlane& plane : layout.Planes()) {
-    if (offset < plane.offset + (layout.pixels * plane.channels)) {
+    if (offset < plane.offset + FloatsOf(layout.pixels, plane.channels)) {
       return plane;
     }
   }
@@ -110,23 +112,25 @@ std::optional<FilmPlane> PlaneAt(const FilmLayout& layout,
 
 // Whether the float `end` of a film laid out as `layout` starts a pixel of
 // its plane, or ends the film. A chunk may end only there.
-bool IsPixelBoundary(const FilmLayout& layout, std::uint64_t end) {
+bool IsPixelBoundary(const FilmLayout& layout, FilmFloatIndex end) {
   const std::optional<FilmPlane> plane = PlaneAt(layout, end);
   return !plane.has_value() ||
-         (end - plane->offset) % std::max(plane->channels, 1U) == 0;
+         (end - plane->offset).Value() %
+                 std::max<std::uint64_t>(plane->channels.Value(), 1) ==
+             0;
 }
 
 }  // namespace
 
-std::expected<ProductFilm, Error> ProductFilm::Reserve(std::uint64_t floats) {
+std::expected<ProductFilm, Error> ProductFilm::Reserve(FilmFloatCount floats) {
   const Error refused(
       ErrorCode::kOutOfRange,
       std::format("cannot reserve two buffers of {} floats", floats));
-  if (floats > std::vector<float>{}.max_size() / 2 ||
-      base::quantity::BytesOf<float>(2 * floats) > MachineMemory()) {
+  if (floats.Value() > std::vector<float>{}.max_size() / 2 ||
+      base::quantity::BytesOf<float>(2 * floats.Value()) > MachineMemory()) {
     return std::unexpected(refused);
   }
-  const auto size = static_cast<std::size_t>(floats);
+  const auto size = static_cast<std::size_t>(floats.Value());
   return ProductFilm({
       std::vector<float>(size, 0.0F),
       std::vector<float>(size, 0.0F),
@@ -138,17 +142,17 @@ base::quantity::Bytes ProductFilm::reserved_bytes() const {
 }
 
 std::expected<void, Error> ProductFilm::Start(const FilmLayout& layout) {
-  if (layout.floats > buffers_.front().size()) {
+  if (layout.floats.Value() > buffers_.front().size()) {
     return std::unexpected(Refused(
         std::format("a frame's film of {} floats beyond the {} reserved",
                     layout.floats, buffers_.front().size())));
   }
   layout_ = layout;
-  std::ranges::fill(std::span(buffers_.at(current_))
-                        .first(static_cast<std::size_t>(layout.pixels)),
+  std::ranges::fill(std::span(BufferOf(current_))
+                        .first(static_cast<std::size_t>(layout.pixels.Value())),
                     0.0F);
   folded_ = {};
-  films_ = 0;
+  films_ = PartialFilmCount();
   granted_.reset();
   waiting_.clear();
   arriving_.reset();
@@ -157,7 +161,7 @@ std::expected<void, Error> ProductFilm::Start(const FilmLayout& layout) {
 
 std::expected<void, Error> ProductFilm::Resume(const PassRanges& folded,
                                                std::span<const float> film) {
-  if (film.size() != layout_.floats) {
+  if (film.size() != layout_.floats.Value()) {
     return std::unexpected(
         Refused(std::format("a checkpoint's film of {} floats, the frame's {}",
                             film.size(), layout_.floats)));
@@ -166,7 +170,7 @@ std::expected<void, Error> ProductFilm::Resume(const PassRanges& folded,
     return std::unexpected(
         Refused("a checkpoint's film after the frame's first film"));
   }
-  std::ranges::copy(film, buffers_.at(current_).begin());
+  std::ranges::copy(film, BufferOf(current_).begin());
   folded_ = folded;
   return {};
 }
@@ -191,7 +195,7 @@ std::optional<base::identity::RenderNodeId> ProductFilm::GrantNext() {
 
 std::expected<void, Error> ProductFilm::Begin(
     base::identity::RenderNodeId sender, const PassRanges& ranges,
-    std::uint64_t floats) {
+    FilmFloatCount floats) {
   if (granted_ != sender || arriving_.has_value()) {
     return std::unexpected(Refused(
         std::format("a film from render node {}, not granted", sender)));
@@ -209,7 +213,11 @@ std::expected<void, Error> ProductFilm::Begin(
                             "already",
                             sender)));
   }
-  arriving_ = Arriving{.sender = sender, .ranges = ranges, .folded_floats = 0};
+  arriving_ = Arriving{
+      .sender = sender,
+      .ranges = ranges,
+      .folded_floats = FilmFloatCount(),
+  };
   return {};
 }
 
@@ -220,9 +228,10 @@ std::expected<bool, Error> ProductFilm::Fold(
         std::format("a chunk from render node {}, with no film", sender)));
   }
   Arriving& arriving = *arriving_;
-  const std::uint64_t count = bytes.size() / sizeof(float);
-  const std::uint64_t start = arriving.folded_floats;
-  if (bytes.size() % sizeof(float) != 0 || count > layout_.floats - start ||
+  const FilmFloatCount count(bytes.size() / sizeof(float));
+  const FilmFloatIndex start = FilmFloatIndex() + arriving.folded_floats;
+  if (bytes.size() % sizeof(float) != 0 ||
+      count > layout_.floats - arriving.folded_floats ||
       !IsPixelBoundary(layout_, start + count)) {
     return std::unexpected(
         Refused(std::format("a chunk of {} bytes beyond the film's floats, or "
@@ -235,9 +244,9 @@ std::expected<bool, Error> ProductFilm::Fold(
   if (arriving.folded_floats < layout_.floats) {
     return false;
   }
-  current_ = 1 - current_;
+  current_ = Other(current_);
   AddFolded(arriving.ranges, folded_);
-  ++films_;
+  films_ += PartialFilmCount(1);
   arriving_.reset();
   granted_.reset();
   return true;
@@ -258,8 +267,8 @@ PassRanges ProductFilm::Drop(base::identity::RenderNodeId sender) {
 }
 
 std::span<const float> ProductFilm::film() const {
-  return std::span(buffers_.at(current_))
-      .first(static_cast<std::size_t>(layout_.floats));
+  return std::span(BufferOf(current_))
+      .first(static_cast<std::size_t>(layout_.floats.Value()));
 }
 
 void ProductFilm::CopyChunk(std::span<const std::byte> bytes) {
@@ -274,9 +283,9 @@ void ProductFilm::CopyChunk(std::span<const std::byte> bytes) {
   }
 }
 
-void ProductFilm::FoldChunk(std::uint64_t start) {
-  const std::uint64_t end = start + chunk_.size();
-  std::uint64_t offset = start;
+void ProductFilm::FoldChunk(FilmFloatIndex start) {
+  const FilmFloatIndex end = start + FilmFloatCount(chunk_.size());
+  FilmFloatIndex offset = start;
   while (offset < end) {
     // Fold checked that the chunk is within the film. So some plane holds
     // the float.
@@ -284,13 +293,14 @@ void ProductFilm::FoldChunk(std::uint64_t start) {
     if (!plane.has_value()) {
       return;
     }
-    const std::uint64_t segment_end =
-        std::min(end, plane->offset + (layout_.pixels * plane->channels));
+    const FilmFloatIndex segment_end = std::min(
+        end, plane->offset + FloatsOf(layout_.pixels, plane->channels));
     const std::span<const float> segment =
         std::span<const float>(chunk_).subspan(
-            static_cast<std::size_t>(offset - start),
-            static_cast<std::size_t>(segment_end - offset));
-    if (plane->offset == 0 && layout_.pixels > 0) {
+            static_cast<std::size_t>((offset - start).Value()),
+            static_cast<std::size_t>((segment_end - offset).Value()));
+    if (plane->offset == FilmFloatIndex() &&
+        layout_.pixels > base::quantity::PixelCount()) {
       FoldCounts(offset, segment);
     } else {
       FoldMeans(*plane, offset, segment);
@@ -299,11 +309,11 @@ void ProductFilm::FoldChunk(std::uint64_t start) {
   }
 }
 
-void ProductFilm::FoldCounts(std::uint64_t offset,
+void ProductFilm::FoldCounts(FilmFloatIndex offset,
                              std::span<const float> chunk) {
-  const auto first = static_cast<std::size_t>(offset);
-  const std::span<const float> current(buffers_.at(current_));
-  const std::span<float> second(buffers_.at(1 - current_));
+  const std::size_t first = offset.Position();
+  const std::span<const float> current(BufferOf(current_));
+  const std::span<float> second(BufferOf(Other(current_)));
   for (const auto& [into, held, added] :
        std::views::zip(second.subspan(first, chunk.size()),
                        current.subspan(first, chunk.size()), chunk)) {
@@ -311,14 +321,14 @@ void ProductFilm::FoldCounts(std::uint64_t offset,
   }
 }
 
-void ProductFilm::FoldMeans(const FilmPlane& plane, std::uint64_t offset,
+void ProductFilm::FoldMeans(const FilmPlane& plane, FilmFloatIndex offset,
                             std::span<const float> chunk) {
-  const std::span<const float> current(buffers_.at(current_));
-  const std::span<float> second(buffers_.at(1 - current_));
-  const auto first = static_cast<std::size_t>(offset);
-  const auto channels = static_cast<std::size_t>(std::max(plane.channels, 1U));
-  const std::size_t pixel =
-      (first - static_cast<std::size_t>(plane.offset)) / channels;
+  const std::span<const float> current(BufferOf(current_));
+  const std::span<float> second(BufferOf(Other(current_)));
+  const std::size_t first = offset.Position();
+  const auto channels =
+      static_cast<std::size_t>(std::max(plane.channels.Value(), 1U));
+  const std::size_t pixel = (first - plane.offset.Position()) / channels;
   const std::size_t pixels = chunk.size() / channels;
   const std::span<const float> held = current.subspan(pixel, pixels);
   added_.resize(pixels);

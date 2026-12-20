@@ -463,7 +463,8 @@ std::vector<float> VarOf(const base::bridge::oiio::ExrReadPart& part,
                          contract::product::RenderVarSource source,
                          std::uint32_t channels) {
   std::vector<std::size_t> columns;
-  for (const std::string_view name : image::ChannelNames(source, channels)) {
+  for (const std::string_view name :
+       image::ChannelNames(source, base::quantity::ChannelCount(channels))) {
     const std::string wanted = std::string(var) + "." + std::string(name);
     const auto found = std::ranges::find(part.channels, wanted);
     EXPECT_NE(found, part.channels.end()) << wanted;
@@ -795,7 +796,7 @@ TEST_F(CoordinatorNodeTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
   EXPECT_EQ(ended, (std::vector<std::uint32_t>{0, 1}));
   ASSERT_EQ(figures->frames.size(), 2U);
 
-  std::vector<std::uint64_t> synced;
+  std::vector<contract::metric::PrimCount> synced;
   for (const FrameReport& report : figures->frames) {
     ASSERT_EQ(report.render_nodes.size(), 1U);
     const RenderNodeFrame& part = report.render_nodes.front();
@@ -823,12 +824,13 @@ TEST_F(CoordinatorNodeTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
     EXPECT_GT(own.peak_rss_bytes, base::quantity::Bytes());
     ASSERT_EQ(report.products.size(), 2U);
     EXPECT_EQ(report.products.at(0).samples_per_pixel.Value(), 6U);
-    EXPECT_EQ(report.products.at(0).write.files, 1U);
+    EXPECT_EQ(report.products.at(0).write.files,
+              contract::metric::WrittenFileCount(1));
     EXPECT_GT(report.products.at(0).write.bytes, base::quantity::Bytes());
   }
   ASSERT_EQ(synced.size(), 2U);
   EXPECT_GT(synced.at(0), synced.at(1));
-  EXPECT_GT(synced.at(1), 0U);
+  EXPECT_GT(synced.at(1), contract::metric::PrimCount());
 }
 
 // A CPU device that runs out of memory at its commit number `runs_out`,
@@ -1277,10 +1279,10 @@ TEST_F(CoordinatorNodeTest,
 
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 2U);
-  EXPECT_EQ(figures->products.at(0).films, 2U);
+  EXPECT_EQ(figures->products.at(0).films.Value(), 2U);
   EXPECT_EQ(figures->products.at(0).folded,
             contract::film::PassRanges({BatchOf(0, 6)}));
-  EXPECT_EQ(figures->products.at(1).films, 1U);
+  EXPECT_EQ(figures->products.at(1).films.Value(), 1U);
 }
 
 // The coordinator node grants no film of a product while it writes that

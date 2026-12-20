@@ -48,7 +48,8 @@ constexpr PassCount kMostPasses =
     base::quantity::PassesOf(film::kMostSamplesCounted);
 
 // A device alone with more passes than any batch of these tests takes.
-constexpr SharedPasses kAlone{.left = kMostPasses, .devices = 1};
+constexpr SharedPasses kAlone{.left = kMostPasses,
+                              .devices = base::quantity::DeviceCount(1)};
 
 // The size of the next batch, after one pass that took `pass`.
 PassCount SizeAt(std::chrono::duration<double> pass) {
@@ -129,10 +130,18 @@ TEST(BatchSizeTest, GrowsAtMostTwofoldAtATime) {
 TEST(BatchSizeTest, TakesAtMostItsShareOfThePassesLeftWhileOthersTake) {
   BatchSize size;
   size.Rendered(PassCount(1), microseconds(2500));
-  EXPECT_EQ(size.Next({.left = PassCount(1000), .devices = 4}), PassCount(40));
-  EXPECT_EQ(size.Next({.left = PassCount(100), .devices = 4}), PassCount(13));
-  EXPECT_EQ(size.Next({.left = PassCount(8), .devices = 4}), PassCount(1));
-  EXPECT_EQ(size.Next({.left = PassCount(1), .devices = 4}), PassCount(1));
+  EXPECT_EQ(size.Next({.left = PassCount(1000),
+                       .devices = base::quantity::DeviceCount(4)}),
+            PassCount(40));
+  EXPECT_EQ(size.Next({.left = PassCount(100),
+                       .devices = base::quantity::DeviceCount(4)}),
+            PassCount(13));
+  EXPECT_EQ(size.Next({.left = PassCount(8),
+                       .devices = base::quantity::DeviceCount(4)}),
+            PassCount(1));
+  EXPECT_EQ(size.Next({.left = PassCount(1),
+                       .devices = base::quantity::DeviceCount(4)}),
+            PassCount(1));
 }
 
 // The share applies only when it is needed. No other device waits for a
@@ -141,8 +150,12 @@ TEST(BatchSizeTest, TakesAtMostItsShareOfThePassesLeftWhileOthersTake) {
 TEST(BatchSizeTest, SharesNothingAloneNorBeforeAnyPassIsAtHand) {
   BatchSize size;
   size.Rendered(PassCount(1), microseconds(2500));
-  EXPECT_EQ(size.Next({.left = PassCount(8), .devices = 1}), PassCount(40));
-  EXPECT_EQ(size.Next({.left = PassCount(0), .devices = 4}), PassCount(40));
+  EXPECT_EQ(size.Next({.left = PassCount(8),
+                       .devices = base::quantity::DeviceCount(1)}),
+            PassCount(40));
+  EXPECT_EQ(size.Next({.left = PassCount(0),
+                       .devices = base::quantity::DeviceCount(4)}),
+            PassCount(40));
 }
 
 // A fixed size ignores the time. A batch of 4 passes that takes 1 s leaves
@@ -160,7 +173,7 @@ TEST(BatchSizeTest, AFixedSizeFollowsNoTime) {
 TEST(BatchSizeTest, SizesTheLoopADeviceRendersWith) {
   constexpr std::uint32_t kPasses = 64;
   PassCounter passes{SampleCount(kPasses)};
-  BatchLog log(kPasses);
+  BatchLog log{base::quantity::BatchCount(kPasses)};
   const std::expected<void, std::string> rendered =
       passes.ForEachBatch(BatchSize(), log, [](film::PassBatch /*batch*/) {
         return std::expected<void, std::string>();
@@ -169,7 +182,7 @@ TEST(BatchSizeTest, SizesTheLoopADeviceRendersWith) {
   ASSERT_FALSE(log.records().empty());
   EXPECT_EQ(log.records().front().passes, PassCount(1));
   EXPECT_EQ(log.passes(), PassCount(kPasses));
-  EXPECT_EQ(log.batches(), log.records().size());
+  EXPECT_EQ(log.batches().Value(), log.records().size());
 }
 
 // The loop leaves passes for the other devices. Another device holds its

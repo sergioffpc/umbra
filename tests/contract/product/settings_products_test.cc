@@ -83,7 +83,7 @@ TEST(SettingsProductsTest, ExpandsTheFileAndFindsTheWindow) {
   ASSERT_EQ(product.vars.size(), 1U);
   EXPECT_EQ(product.vars.at(0).source, RenderVarSource::kColor);
   EXPECT_EQ(product.vars.at(0).type, ChannelType::kHalf);
-  EXPECT_EQ(product.vars.at(0).channels, 4U);
+  EXPECT_EQ(product.vars.at(0).channels.Value(), 4U);
 }
 
 // A product's samples per pixel default to 64 when neither the product nor

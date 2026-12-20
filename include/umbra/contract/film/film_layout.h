@@ -81,6 +81,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
 #include "umbra/base/math/scalar.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
@@ -99,13 +100,39 @@ inline constexpr std::uint32_t kMaxFilmPlanes = 16;
 inline constexpr base::quantity::SampleCount kMostSamplesCounted(
     std::uint32_t{1} << 24U);
 
+// Is the tag of a film's floats: its count plane's, then its var planes'.
+struct FilmFloat {
+  using Rep = std::uint64_t;
+};
+
+// Is the tag of a film's var planes, one per render var.
+struct Plane {
+  using Rep = std::uint32_t;
+};
+
+// A float's position in a film, from its first: an index, not a byte
+// offset.
+using FilmFloatIndex = base::quantity::Index<FilmFloat>;
+// How many floats a film, or a part of it, takes.
+using FilmFloatCount = base::quantity::Count<FilmFloat>;
+// How many var planes a film holds.
+using PlaneCount = base::quantity::Count<Plane>;
+
+// The floats that `pixels` take in a plane of `channels` floats per pixel:
+// w·h·c. The count plane has one channel.
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr FilmFloatCount FloatsOf(
+    base::quantity::PixelCount pixels,
+    base::quantity::ChannelCount channels) UMBRA_NONBLOCKING {
+  return FilmFloatCount(pixels.Value() * channels.Value());
+}
+
 // Where a plane lies in the film, and what it holds.
 struct FilmPlane {
-  // The plane's first float in the film: an index, not a byte offset.
-  std::uint64_t offset = 0;
+  // The plane's first float in the film.
+  FilmFloatIndex offset;
   // c, the floats per pixel the plane's render buffer takes: 4 for an RGBA
   // color, 1 for a depth or a count, and what the product asks otherwise.
-  std::uint32_t channels = 1;
+  base::quantity::ChannelCount channels{1};
   // The quantity the plane holds. It is meaningless for the count plane.
   product::VarSource source = product::VarSource::kColor;
   // How the plane folds with the same plane of another film.
@@ -119,20 +146,20 @@ struct FilmLayout {
   // Room for kMaxFilmPlanes planes. The first `count` are the vars' planes.
   std::array<FilmPlane, kMaxFilmPlanes> storage{};
   // The number of var planes, one per var, at most kMaxFilmPlanes.
-  std::uint32_t count = 0;
+  PlaneCount count;
   // The pixels of the data window, w·h. This is also the floats of the
   // count plane, which starts the film. So the vars' planes start at this
   // index.
-  std::uint64_t pixels = 0;
+  base::quantity::PixelCount pixels;
   // The floats the whole film takes: the count plane's w·h and every var
   // plane's w·h·c. This is the size of the device's allocation.
-  std::uint64_t floats = 0;
+  FilmFloatCount floats;
 
   // The vars' planes, the first `count` of storage. Cheap. Host code only.
   // Device code walks the planes by index, for the reason AccumulatePixel
   // gives.
   [[nodiscard]] std::span<const FilmPlane> Planes() const UMBRA_NONBLOCKING {
-    return std::span(storage).first(count);
+    return std::span(storage).first(count.Value());
   }
 
   // The count plane: one float per pixel, at the film's start. FilmPlane's

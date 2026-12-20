@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/image.h"
@@ -35,17 +36,17 @@ namespace {
 
 // The vars of a film of 4: the color, then what a denoiser reads beside it.
 constexpr std::array<contract::film::FilmPlane, 4> kFourVars = {{
-    {.offset = 0,
-     .channels = 4,
+    {.offset = contract::film::FilmFloatIndex(),
+     .channels = base::quantity::ChannelCount(4),
      .source = contract::product::VarSource::kColor},
-    {.offset = 0,
-     .channels = 3,
+    {.offset = contract::film::FilmFloatIndex(),
+     .channels = base::quantity::ChannelCount(3),
      .source = contract::product::VarSource::kAlbedo},
-    {.offset = 0,
-     .channels = 1,
+    {.offset = contract::film::FilmFloatIndex(),
+     .channels = base::quantity::ChannelCount(1),
      .source = contract::product::VarSource::kDepth},
-    {.offset = 0,
-     .channels = 3,
+    {.offset = contract::film::FilmFloatIndex(),
+     .channels = base::quantity::ChannelCount(3),
      .source = contract::product::VarSource::kNormal},
 }};
 
@@ -62,15 +63,15 @@ contract::film::FilmLayout FilmLayoutOf(std::uint32_t height,
       std::uint64_t{height} * 16 / 9 * std::uint64_t{height};
   const std::size_t count = vars == kFourVars.size() ? kFourVars.size() : 1;
   contract::film::FilmLayout layout;
-  layout.pixels = pixels;
-  layout.floats = pixels;
+  layout.pixels = base::quantity::PixelCount(pixels);
+  layout.floats = contract::film::FilmFloatCount(pixels);
   for (std::size_t index = 0; index < count; ++index) {
     contract::film::FilmPlane plane = kFourVars.at(index);
-    plane.offset = layout.floats;
+    plane.offset = contract::film::FilmFloatIndex() + layout.floats;
     layout.storage.at(index) = plane;
-    layout.floats += pixels * plane.channels;
+    layout.floats += contract::film::FloatsOf(layout.pixels, plane.channels);
   }
-  layout.count = static_cast<std::uint32_t>(count);
+  layout.count = contract::film::PlaneCount(static_cast<std::uint32_t>(count));
   return layout;
 }
 
@@ -79,12 +80,14 @@ std::vector<contract::product::FilmVar> FilmVarsOver(
   std::vector<contract::product::FilmVar> vars;
   const std::span<const contract::film::FilmPlane> planes = layout.Planes();
   for (std::size_t index = 0; index < planes.size(); ++index) {
-    const std::uint64_t end =
-        index + 1 < planes.size() ? planes[index + 1].offset : layout.floats;
+    const contract::film::FilmFloatIndex end =
+        index + 1 < planes.size()
+            ? planes[index + 1].offset
+            : contract::film::FilmFloatIndex() + layout.floats;
     vars.push_back({
         .source = planes[index].source,
-        .pixels =
-            buffer.subspan(planes[index].offset, end - planes[index].offset),
+        .pixels = buffer.subspan(planes[index].offset.Position(),
+                                 (end - planes[index].offset).Value()),
         .channels = planes[index].channels,
     });
   }

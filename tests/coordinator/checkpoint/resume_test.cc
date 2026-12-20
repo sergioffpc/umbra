@@ -66,14 +66,13 @@ CheckpointIdentity RunIdentity() {
 FileStamp StampOf(const std::filesystem::path& path) {
   struct stat status{};
   EXPECT_EQ(stat(path.c_str(), &status), 0) << path;
-  constexpr std::int64_t kNanosecondsPerSecond = 1'000'000'000;
   return {
       .path = path.string(),
       .bytes =
           base::quantity::Bytes(static_cast<std::uint64_t>(status.st_size)),
-      .modified_ns = (static_cast<std::int64_t>(status.st_mtim.tv_sec) *
-                      kNanosecondsPerSecond) +
-                     static_cast<std::int64_t>(status.st_mtim.tv_nsec),
+      .modified = std::chrono::sys_time<std::chrono::nanoseconds>(
+          std::chrono::seconds(status.st_mtim.tv_sec) +
+          std::chrono::nanoseconds(status.st_mtim.tv_nsec)),
   };
 }
 

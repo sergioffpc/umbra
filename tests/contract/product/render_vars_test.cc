@@ -74,14 +74,14 @@ TEST(RenderVarOfTest, HasTheDevicesRenderOnlyColorDepthNormalAndAlbedo) {
 // Each source has the channels its quantity needs: 4 for color and
 // denoised, 3 for normal, albedo and lpe, 1 for depth.
 TEST(RenderVarOfTest, GivesTheChannelsOfEachSource) {
-  EXPECT_EQ(RenderVarOf(RenderVarSource::kColor).channels, 4U);
-  EXPECT_EQ(RenderVarOf(RenderVarSource::kDenoisedColor).channels, 4U);
-  EXPECT_EQ(RenderVarOf(RenderVarSource::kDepth).channels, 1U);
-  EXPECT_EQ(RenderVarOf(RenderVarSource::kNormal).channels, 3U);
-  EXPECT_EQ(RenderVarOf(RenderVarSource::kAlbedo).channels, 3U);
-  EXPECT_EQ(RenderVarOf(RenderVarSource::kLpe).channels, 3U);
+  EXPECT_EQ(RenderVarOf(RenderVarSource::kColor).channels.Value(), 4U);
+  EXPECT_EQ(RenderVarOf(RenderVarSource::kDenoisedColor).channels.Value(), 4U);
+  EXPECT_EQ(RenderVarOf(RenderVarSource::kDepth).channels.Value(), 1U);
+  EXPECT_EQ(RenderVarOf(RenderVarSource::kNormal).channels.Value(), 3U);
+  EXPECT_EQ(RenderVarOf(RenderVarSource::kAlbedo).channels.Value(), 3U);
+  EXPECT_EQ(RenderVarOf(RenderVarSource::kLpe).channels.Value(), 3U);
   // A primvar var takes the components of its dataType, so its row holds 0.
-  EXPECT_EQ(RenderVarOf(RenderVarSource::kPrimvar).channels, 0U);
+  EXPECT_EQ(RenderVarOf(RenderVarSource::kPrimvar).channels.Value(), 0U);
 }
 
 // The denoise reads the color, the normal and the albedo, in the table's
@@ -147,9 +147,12 @@ TEST(SourceOfTest, KeepsLpeAndPrimvarVarsAndNoIntrinsicOne) {
 // channels ignores its dataType. texCoord2f gives 2, quath gives 4, and
 // matrix4d, with 16, has no render buffer.
 TEST(VarChannelsTest, GivesAPrimvarTheComponentsOfItsDataType) {
-  EXPECT_EQ(VarChannels(RenderVarSource::kColor, "float"), 4U);
-  EXPECT_EQ(VarChannels(RenderVarSource::kPrimvar, "texCoord2f"), 2U);
-  EXPECT_EQ(VarChannels(RenderVarSource::kPrimvar, "quath"), 4U);
+  EXPECT_EQ(VarChannels(RenderVarSource::kColor, "float"),
+            base::quantity::ChannelCount(4));
+  EXPECT_EQ(VarChannels(RenderVarSource::kPrimvar, "texCoord2f"),
+            base::quantity::ChannelCount(2));
+  EXPECT_EQ(VarChannels(RenderVarSource::kPrimvar, "quath"),
+            base::quantity::ChannelCount(4));
   EXPECT_EQ(VarChannels(RenderVarSource::kPrimvar, "matrix4d"), std::nullopt);
 }
 

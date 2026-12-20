@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -23,6 +24,14 @@ namespace umbra::base::diagnostic {
                                                 std::string_view singular,
                                                 std::string_view plural) {
   return count == 1 ? singular : plural;
+}
+
+// The word that follows `count`, as above, whatever it counts.
+template <quantity::Numbered Tag>
+[[nodiscard]] constexpr std::string_view Plural(quantity::Count<Tag> count,
+                                                std::string_view singular,
+                                                std::string_view plural) {
+  return Plural(static_cast<std::size_t>(count.Value()), singular, plural);
 }
 
 }  // namespace umbra::base::diagnostic

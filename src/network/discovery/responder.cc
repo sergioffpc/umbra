@@ -70,7 +70,7 @@ using ::umbra::network::discovery::internal::FirstLabel;
 // How many probes claim a name, and the time between them (RFC 6762,
 // section 8.1). The same time follows the last probe. An answer within it
 // means a conflict.
-constexpr int kProbes = 3;
+constexpr Responder::ProbeCount kProbes(3);
 constexpr milliseconds kProbeInterval{250};
 // The longest random wait before the first probe (section 8.1).
 constexpr milliseconds kMaxProbeDelay{250};
@@ -79,7 +79,7 @@ constexpr milliseconds kMaxProbeDelay{250};
 constexpr seconds kTieBreakDelay{1};
 // How many unsolicited announcements follow the probes, and the time
 // between them (section 8.3).
-constexpr int kAnnouncements = 2;
+constexpr Responder::AnnouncementCount kAnnouncements(2);
 constexpr seconds kAnnouncementInterval{1};
 // The shortest time between two answers, and between two answers to probes
 // (section 6.2).
@@ -304,7 +304,7 @@ std::optional<Outgoing> Responder::Poll(Clock::time_point now) {
         return std::nullopt;
       }
       if (probes_sent_ < kProbes) {
-        ++probes_sent_;
+        probes_sent_ += ProbeCount(1);
         next_ = now + kProbeInterval;
         return Outgoing::kProbe;
       }
@@ -329,7 +329,7 @@ std::optional<Outgoing> Responder::PollAnnouncements(Clock::time_point now) {
     return std::nullopt;
   }
   if (unsolicited) {
-    ++announcements_sent_;
+    announcements_sent_ += AnnouncementCount(1);
     if (announcements_sent_ < kAnnouncements) {
       next_ = now + kAnnouncementInterval;
     } else {
@@ -398,7 +398,7 @@ void Responder::ReceiveQuery(const Message& message, Clock::time_point now) {
     if (!theirs.empty() &&
         std::lexicographical_compare_three_way(
             own.begin(), own.end(), theirs.begin(), theirs.end()) < 0) {
-      probes_sent_ = 0;
+      probes_sent_ = ProbeCount();
       next_ = now + kTieBreakDelay;
     }
     return;

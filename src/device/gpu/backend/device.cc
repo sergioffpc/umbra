@@ -458,12 +458,15 @@ Result<void> ModuleDevice::Commit(const contract::prim::ChangeSet& changes) {
       base::bridge::cuda::CountsOf(ordinal_);
   last_commit_.held_bytes = after.held_bytes;
   last_commit_.copied_bytes = after.uploaded_bytes - before.uploaded_bytes;
-  last_commit_.structures_refit = tally_.refits;
-  last_commit_.structures_rebuilt = tally_.builds;
+  last_commit_.structures_refit =
+      contract::metric::StructureCount(tally_.refits);
+  last_commit_.structures_rebuilt =
+      contract::metric::StructureCount(tally_.builds);
   last_commit_.structures_time = tally_.time;
   const std::uint64_t built = tally_.refits + tally_.builds;
   const std::uint64_t gases = CountGases(prototypes_) + CountGases(lights_);
-  last_commit_.structures_kept = gases > built ? gases - built : 0;
+  last_commit_.structures_kept =
+      contract::metric::StructureCount(gases > built ? gases - built : 0);
   last_commit_.SetTotalTime(Clock::now() - start);
   return committed;
 }
@@ -679,7 +682,7 @@ Result<void> ModuleDevice::UploadEmitters() {
 Result<void> ModuleDevice::BuildIas() {
   const IasCounts counts = CountIas(prototypes_, lights_);
   const std::uint32_t total = counts.instances + counts.lights;
-  last_commit_.tlas_instances = total;
+  last_commit_.tlas_instances = contract::metric::TlasInstanceCount(total);
   world_box_ = {};
   if (total == 0) {
     ias_ = {};

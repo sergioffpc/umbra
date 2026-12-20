@@ -387,7 +387,7 @@ class FakeRenderNode {
     const std::array planes = {contract::product::FilmVar{
         .source = contract::product::VarSource::kColor,
         .pixels = means,
-        .channels = 4,
+        .channels = base::quantity::ChannelCount(4),
     }};
     EXPECT_TRUE(network::protocol::SendFilm(*control(), product, ranges,
                                             {.counts = counts, .vars = planes})
@@ -431,7 +431,7 @@ class FakeRenderNode {
     const std::array planes = {contract::product::FilmVar{
         .source = contract::product::VarSource::kColor,
         .pixels = means,
-        .channels = 4,
+        .channels = base::quantity::ChannelCount(4),
     }};
     EXPECT_TRUE(network::protocol::SendFilm(*control(), product, ranges,
                                             {.counts = counts, .vars = planes})
@@ -456,7 +456,7 @@ class FakeRenderNode {
     const std::array planes = {contract::product::FilmVar{
         .source = contract::product::VarSource::kColor,
         .pixels = means,
-        .channels = 4,
+        .channels = base::quantity::ChannelCount(4),
     }};
     network::protocol::FilmSender film(product, ranges, counts, planes);
     EXPECT_TRUE(film.SendNext(*control()).has_value());

@@ -118,7 +118,7 @@ struct FilmInterval {
   // node's smoothed costs over its products.
   std::chrono::duration<double> cost{0.0};
   // N: the render nodes in the run.
-  std::size_t render_nodes = 0;
+  base::quantity::RenderNodeCount render_nodes;
 
   // Whether the longest T prevails over the budget. Then the films take
   // more than f of the coordinator node's time.
@@ -129,8 +129,9 @@ struct FilmInterval {
 
 // The T of a render node among `render_nodes` render nodes, N. Its film cost
 // per T is `cost`, C. T is N·C/f, clamped to the bounds.
-[[nodiscard]] FilmInterval FilmIntervalOf(std::chrono::duration<double> cost,
-                                          std::size_t render_nodes);
+[[nodiscard]] FilmInterval FilmIntervalOf(
+    std::chrono::duration<double> cost,
+    base::quantity::RenderNodeCount render_nodes);
 
 // One render node's film costs, smoothed per product.
 class FilmCosts {

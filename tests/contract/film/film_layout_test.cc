@@ -38,7 +38,9 @@ constexpr float kInfinite = std::numeric_limits<float>::infinity();
 
 // A var of `source` and `channels`, with no render buffer.
 product::FilmVar VarOf(product::VarSource source, std::uint32_t channels) {
-  return {.source = source, .pixels = {}, .channels = channels};
+  return {.source = source,
+          .pixels = {},
+          .channels = base::quantity::ChannelCount(channels)};
 }
 
 // The frame of a product over `window`, with `vars`.
@@ -79,12 +81,12 @@ TEST(PlanFilmTest, LaysThePlanesOutOneAfterAnother) {
   const FilmLayout layout = Planned(
       FrameOf({.x_min = -1, .y_min = -1, .x_end = 3, .y_end = 2}, vars));
   ASSERT_EQ(layout.Planes().size(), 3U);
-  EXPECT_EQ(layout.pixels, 12U);
-  EXPECT_EQ(FilmLayout::CountPlane().offset, 0U);
-  EXPECT_EQ(layout.storage.at(0).offset, 12U);
-  EXPECT_EQ(layout.storage.at(1).offset, 60U);
-  EXPECT_EQ(layout.storage.at(2).offset, 72U);
-  EXPECT_EQ(layout.floats, 108U);
+  EXPECT_EQ(layout.pixels.Value(), 12U);
+  EXPECT_EQ(FilmLayout::CountPlane().offset.Value(), 0U);
+  EXPECT_EQ(layout.storage.at(0).offset.Value(), 12U);
+  EXPECT_EQ(layout.storage.at(1).offset.Value(), 60U);
+  EXPECT_EQ(layout.storage.at(2).offset.Value(), 72U);
+  EXPECT_EQ(layout.floats.Value(), 108U);
   for (std::size_t index = 0; index < vars.size(); ++index) {
     EXPECT_EQ(layout.storage.at(index).source, vars.at(index).source);
     EXPECT_EQ(layout.storage.at(index).channels, vars.at(index).channels);
@@ -124,8 +126,8 @@ TEST(PlanFilmTest, TakesNoFloatsForAnEmptyWindow) {
   const FilmLayout layout =
       Planned(FrameOf({.x_min = 2, .y_min = 2, .x_end = 1, .y_end = 4}, vars));
   EXPECT_EQ(layout.Planes().size(), 1U);
-  EXPECT_EQ(layout.pixels, 0U);
-  EXPECT_EQ(layout.floats, 0U);
+  EXPECT_EQ(layout.pixels.Value(), 0U);
+  EXPECT_EQ(layout.floats.Value(), 0U);
 }
 
 // A layout holds at most kMaxFilmPlanes var planes. A product with exactly

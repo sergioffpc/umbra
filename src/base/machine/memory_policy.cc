@@ -70,9 +70,10 @@ std::expected<void, core::Error> GetMempolicy(
 // kMaskBits, or null for MPOL_DEFAULT. The kernel reads one bit fewer than
 // it is told, so the call passes kMaskBits + 1.
 std::expected<void, core::Error> SetMempolicy(
-    int mode, const std::uint64_t* UMBRA_NULLABLE nodes) {
+    MemoryPolicyMode mode, const std::uint64_t* UMBRA_NULLABLE nodes) {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): syscall(2) is variadic.
-  if (syscall(SYS_set_mempolicy, mode, nodes, kMaskBits + 1) != 0) {
+  if (syscall(SYS_set_mempolicy, std::to_underlying(mode), nodes,
+              kMaskBits + 1) != 0) {
     return std::unexpected(KernelError("set_mempolicy"));
   }
   return {};
@@ -89,11 +90,13 @@ std::expected<MemoryPolicy, core::Error> BindThreadMemory(
                                        std::format("no NUMA node {}", node)));
   }
   MemoryPolicy before;
-  if (auto got = GetMempolicy(&before.mode, before.nodes.data(), nullptr, 0);
+  int mode = 0;
+  if (auto got = GetMempolicy(&mode, before.nodes.data(), nullptr, 0);
       !got.has_value()) {
     return std::unexpected(got.error());
   }
-  MemoryPolicy bound{.mode = MPOL_BIND, .nodes = {}};
+  before.mode = MemoryPolicyMode{mode};
+  MemoryPolicy bound{.mode = MemoryPolicyMode{MPOL_BIND}, .nodes = {}};
   const auto bit = static_cast<std::size_t>(number);
   bound.nodes.at(bit / kWordBits) = std::uint64_t{1} << (bit % kWordBits);
   return SetMempolicy(bound.mode, bound.nodes.data()).transform([&] {
@@ -104,8 +107,10 @@ std::expected<MemoryPolicy, core::Error> BindThreadMemory(
 void RestoreThreadMemory(const MemoryPolicy& policy) {
   // The policy was the thread's own, and the kernel took it before. So the
   // call cannot fail for the policy's sake.
-  std::ignore = SetMempolicy(
-      policy.mode, policy.mode == MPOL_DEFAULT ? nullptr : policy.nodes.data());
+  std::ignore =
+      SetMempolicy(policy.mode, policy.mode == MemoryPolicyMode{MPOL_DEFAULT}
+                                    ? nullptr
+                                    : policy.nodes.data());
 }
 
 std::expected<identity::NumaNode, core::Error> NodeOfPage(const void* address) {

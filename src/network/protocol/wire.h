@@ -132,7 +132,9 @@ class WireWriter {
   // Writes `batches`, a count of batches of a product frame, in 64 bits.
   // GetBatches reads it. A batch holds at least one pass, so there are no
   // more batches than passes.
-  void PutBatches(std::uint32_t batches) { Put<std::uint64_t>(batches); }
+  void PutBatches(base::quantity::BatchCount batches) {
+    Put<std::uint64_t>(batches.Value());
+  }
 
   // Writes `bytes` as they are, with no count. Large spans are viewed in
   // place. `bytes` is one of two things:
@@ -270,7 +272,9 @@ class WireReader {
 
   // The next count of batches of a product frame, as PutBatches wrote it in
   // 64 bits. A count that 32 bits do not hold fails the reader.
-  [[nodiscard]] std::uint32_t GetBatches() { return GetNarrowed(); }
+  [[nodiscard]] base::quantity::BatchCount GetBatches() {
+    return base::quantity::BatchCount(GetNarrowed());
+  }
 
   // The next 64 bits, as the 32-bit number they hold. A larger number fails
   // the reader.

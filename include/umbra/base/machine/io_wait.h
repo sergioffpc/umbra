@@ -67,6 +67,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/network_mounts.h"
+#include "umbra/base/machine/system_figures.h"
 #include "umbra/base/machine/wait_sampler.h"
 #include "umbra/base/quantity/quantity.h"
 
@@ -80,7 +81,7 @@ struct IoFigures {
   // stalled on IO. None when the cgroup's PSI cannot be read.
   std::optional<std::chrono::duration<double>> blocked;
   // The page faults of umbra's threads that read their page from the disk.
-  std::uint64_t major_faults = 0;
+  MajorFaultCount major_faults;
   // The bytes umbra's threads read from the block layer. Reads the page
   // cache served do not count.
   quantity::Bytes read_bytes{0};
@@ -146,12 +147,12 @@ class IoMeter {
     // The `some` total of the cgroup's io.pressure. None without PSI.
     std::optional<std::chrono::microseconds> stalled;
     // getrusage's ru_majflt: the major page faults since umbra started.
-    std::uint64_t major_faults = 0;
-    // getrusage's ru_inblock: the blocks read since then, of 512 bytes each.
-    std::uint64_t read_blocks = 0;
-    // getrusage's ru_oublock: the blocks written since then, of 512 bytes
+    MajorFaultCount major_faults;
+    // getrusage's ru_inblock, the blocks read since then, of 512 bytes each.
+    quantity::Bytes read_bytes{0};
+    // getrusage's ru_oublock, the blocks written since then, of 512 bytes
     // each.
-    std::uint64_t written_blocks = 0;
+    quantity::Bytes written_bytes{0};
     // The bytes each NFS and SMB mount of the machine moved since it was
     // mounted.
     NetworkMountBytes network;

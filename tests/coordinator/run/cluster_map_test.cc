@@ -46,6 +46,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -102,16 +103,18 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
         base::identity::NumaNode{static_cast<std::int32_t>(index)});
     node.devices.push_back(
         {.name = name, .kind = DeviceKind::kCpu, .memory_bytes = Bytes()});
+    contract::metric::CommitFigures device_commit;
+    device_commit.held_bytes = held;
     figures.devices.push_back({
         .name = name,
         .fit = contract::metric::CommitFit::kFits,
-        .commit = {.held_bytes = held},
+        .commit = device_commit,
         .products = {{.passes = base::quantity::PassCount(one.passes),
-                      .batches = 1,
+                      .batches = base::quantity::BatchCount(1),
                       .batch_time = PhaseTime(one.seconds - one.waiting),
                       .time = PhaseTime(one.seconds),
                       .waiting = PhaseTime(one.waiting),
-                      .dropped_samples = 0}},
+                      .dropped_samples = base::quantity::SampleTotal(0)}},
         .waiting = PhaseTime(one.waiting),
     });
     node.measures.passes += base::quantity::PassTotal(one.passes);

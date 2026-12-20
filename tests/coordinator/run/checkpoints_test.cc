@@ -149,13 +149,13 @@ TEST_F(CheckpointsTest,
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->stopped, checkpoint::RunStop::kNone);
-  EXPECT_GE(figures->checkpoints.written, 1U);
+  EXPECT_GE(figures->checkpoints.written.Value(), 1U);
   EXPECT_FALSE(std::filesystem::exists(checkpoint));
   // The frame's report holds each checkpoint written while it rendered,
   // with its bytes, for the checkpoint-io hint.
   ASSERT_EQ(figures->frames.size(), 1U);
   const FrameReport& report = figures->frames.front();
-  ASSERT_EQ(report.checkpoints.size(), figures->checkpoints.written);
+  ASSERT_EQ(report.checkpoints.size(), figures->checkpoints.written.Value());
   EXPECT_GT(report.checkpoints.front().bytes, base::quantity::Bytes());
 }
 
@@ -208,7 +208,7 @@ TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
   // The run writes two checkpoints: the periodic one and the suspend's.
-  EXPECT_EQ(figures->checkpoints.written, 2U);
+  EXPECT_EQ(figures->checkpoints.written.Value(), 2U);
   EXPECT_EQ(PassesIn(checkpoint), PassRanges({BatchOf(0, 1)}));
 }
 
@@ -352,18 +352,18 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
            .layers = {{.identifier = "shot.usda", .sha1 = "0"}}},
           checkpoint::CheckpointFrame{
               .time_code = base::quantity::TimeCode(1.0),
-              .products = {{.file = "beauty.exr",
-                            .resolution = {2, 2},
-                            .data_origin = {0, 0},
-                            .data_size = {2, 2},
-                            .samples_per_pixel = base::quantity::SampleCount(8),
-                            .ranges = PassRanges({BatchOf(0, 1)}),
-                            .samples = std::vector<float>(4, 1.0F),
-                            .vars = {{.name = "color",
-                                      .channels = 4,
-                                      .value =
-                                          contract::product::FilmValue::kXyz,
-                                      .means = std::vector<float>(16, 0.5F)}}}},
+              .products =
+                  {{.file = "beauty.exr",
+                    .resolution = {2, 2},
+                    .data_origin = {0, 0},
+                    .data_size = {2, 2},
+                    .samples_per_pixel = base::quantity::SampleCount(8),
+                    .ranges = PassRanges({BatchOf(0, 1)}),
+                    .samples = std::vector<float>(4, 1.0F),
+                    .vars = {{.name = "color",
+                              .channels = base::quantity::ChannelCount(4),
+                              .value = contract::product::FilmValue::kXyz,
+                              .means = std::vector<float>(16, 0.5F)}}}},
               .files = {},
           })
           .has_value());

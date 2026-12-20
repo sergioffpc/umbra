@@ -460,11 +460,13 @@ std::vector<CacheLevel> GroupCaches(const CoreMap& core_map,
     }
     const CpuCache& cache = first.at(index);
     levels.push_back({
-        .level = cache.level,
+        .level = CacheDepth{static_cast<std::uint8_t>(cache.level)},
         .type = cache.type,
         .size_bytes = cache.size_bytes,
-        .cores_per_instance = CoresSharing(core_map, cache.shared_cpus),
-        .instances = static_cast<int>(instances.size()),
+        .cores_per_instance = CoreCount(static_cast<CoreCount::Rep>(
+            CoresSharing(core_map, cache.shared_cpus))),
+        .instances = CacheInstanceCount(
+            static_cast<CacheInstanceCount::Rep>(instances.size())),
     });
   }
   return levels;
@@ -492,7 +494,7 @@ std::vector<CoreGroup> GroupCores(const CoreMap& core_map,
   result.reserve(groups.size());
   for (const std::vector<NodeCore>& group : groups) {
     result.push_back({
-        .cores = static_cast<int>(group.size()),
+        .cores = CoreCount(static_cast<CoreCount::Rep>(group.size())),
         .caches = GroupCaches(core_map, group),
     });
   }
@@ -511,8 +513,8 @@ CpuNode ReadNode(const fs::path& root, identity::NumaNode node,
   return {
       .node = node,
       .model = model == models.end() ? "unknown CPU" : model->second,
-      .cores = static_cast<int>(cores.size()),
-      .threads = static_cast<int>(cpus.size()),
+      .cores = CoreCount(static_cast<CoreCount::Rep>(cores.size())),
+      .threads = CpuCount(cpus.size()),
       .memory_bytes = NodeMemory(root, node),
       .cache_line_bytes =
           quantity::Bytes(ReadText(CpuDirectory(root, cpus.front()) /

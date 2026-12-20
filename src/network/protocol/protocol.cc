@@ -143,7 +143,7 @@ void PutRanges(WireWriter& out, const contract::film::PassRanges& ranges) {
 contract::film::PassRanges GetRanges(WireReader& wire) {
   contract::film::PassRanges ranges;
   const std::uint64_t count = wire.GetCount(kRangeBytes);
-  ranges.Reserve(static_cast<std::size_t>(count));
+  ranges.Reserve(contract::film::RangeCount(count));
   for (std::uint64_t index = 0; index < count && !wire.HasFailed(); ++index) {
     const contract::film::PassBatch range{
         .first = wire.Get<base::quantity::PassIndex>(),
@@ -435,7 +435,8 @@ FilmSender::FilmSender(ProductFrame product, contract::film::PassRanges ranges,
   for (const contract::product::FilmVar& plane : vars) {
     rest_.push_back({
         .rest = std::as_bytes(std::span<const float>(plane.pixels)),
-        .pixel = std::max<std::size_t>(plane.channels, 1) * sizeof(float),
+        .pixel =
+            std::max<std::size_t>(plane.channels.Value(), 1) * sizeof(float),
     });
   }
   SkipSent();
@@ -673,7 +674,7 @@ std::expected<FilmHead, Error> ReadFilmHead(
   FilmHead head;
   head.product = GetProduct(wire);
   head.ranges = GetRanges(wire);
-  head.floats = wire.Get<std::uint64_t>();
+  head.floats = wire.Get<contract::film::FilmFloatCount>();
   return Whole(wire, std::move(head), MessageKind::kFilmHeader);
 }
 

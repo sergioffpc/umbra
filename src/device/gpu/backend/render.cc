@@ -119,13 +119,14 @@ Result<void> CopyPlane(const contract::film::FilmPlane& plane,
     return {};
   }
   const base::quantity::Bytes row_bytes = base::quantity::BytesOf<float>(
-      static_cast<std::uint64_t>(window.width()) * plane.channels);
+      static_cast<std::uint64_t>(window.width()) * plane.channels.Value());
+  const std::size_t offset = plane.offset.Position();
   return base::bridge::cuda::Copy2DAsync(
       {
-          .to = film.subspan(plane.offset).data(),
+          .to = film.subspan(offset).data(),
           .to_pitch = row_bytes,
           .from = base::bridge::cuda::PointerOf(launch.film +
-                                                (plane.offset * sizeof(float))),
+                                                (offset * sizeof(float))),
           .from_pitch = row_bytes,
           .row_bytes = row_bytes,
           .rows = static_cast<std::size_t>(window.height()),
@@ -228,7 +229,7 @@ Result<void> Renderer::Prepare(const contract::product::FrameParameters& frame,
                                        contract::film::kMaxFilmPlanes,
                                        frame.vars.size()));
   }
-  return Reserve(film_, base::quantity::BytesOf<float>(layout->floats))
+  return Reserve(film_, base::quantity::BytesOf<float>(layout->floats.Value()))
       .and_then([&] {
         return Reserve(params_, base::quantity::BytesOf<LaunchParams>(1));
       })
@@ -326,10 +327,10 @@ Result<std::uint64_t> Renderer::RenderPasses(
 
 Result<void> Renderer::CopyFilm(std::span<float> film,
                                 cudaStream_t stream) const {
-  if (!pipeline_.has_value() || film.size() < launch_.layout.floats) {
+  if (!pipeline_.has_value() || film.size() < launch_.layout.floats.Value()) {
     return std::unexpected(
         std::format("cannot copy a film of {} floats into {}",
-                    launch_.layout.floats, film.size()));
+                    launch_.layout.floats.Value(), film.size()));
   }
   if (auto copied = CopyPlane(contract::film::FilmLayout::CountPlane(), launch_,
                               film, stream);

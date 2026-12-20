@@ -105,7 +105,7 @@ TEST_F(BlocksTest, SizesABlockToRenderInTAtTheMeasuredRate) {
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 1U);
-  EXPECT_EQ(figures->products.front().films, 4U);
+  EXPECT_EQ(figures->products.front().films.Value(), 4U);
 }
 
 // With no rate yet, the first block holds one pass per device that fits
@@ -214,7 +214,7 @@ TEST_F(BlocksTest, AnyRenderNodeThatAsksGetsABlockWhileTheFrameHasPasses) {
             base::identity::HostName("render-02"));
   ASSERT_EQ(figures->products.size(), 1U);
   EXPECT_EQ(figures->products.front().passes_folded.Value(), 3U);
-  EXPECT_EQ(figures->products.front().films, 2U);
+  EXPECT_EQ(figures->products.front().films.Value(), 2U);
 }
 
 // A request at the frame's end waits for the next frame. The render node

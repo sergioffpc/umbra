@@ -30,28 +30,32 @@
 #include <string_view>
 
 #include "cgroup.h"
+#include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::machine {
 namespace {
 
 // Returns `end` − `start`, or 0 when the counter fell.
-std::uint64_t Growth(std::uint64_t start, std::uint64_t end) {
-  return end >= start ? end - start : 0;
+template <quantity::Numbered Tag>
+quantity::Count<Tag> Growth(quantity::Count<Tag> start,
+                            quantity::Count<Tag> end) {
+  return end >= start ? end - start : quantity::Count<Tag>();
 }
 
 // Returns the page faults of umbra's threads that read from the disk, since
 // umbra started. It returns 0 when they cannot be read.
-std::uint64_t MajorFaults() {
+MajorFaultCount MajorFaults() {
   // NOLINTNEXTLINE(misc-include-cleaner): <sys/resource.h> declares it.
   rusage usage{};
   if (getrusage(RUSAGE_SELF, &usage) != 0) {
-    return 0;
+    return {};
   }
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access): glibc's ABI.
   const auto faults = usage.ru_majflt;
-  return faults < 0 ? 0 : static_cast<std::uint64_t>(faults);
+  return MajorFaultCount(faults < 0 ? 0 : static_cast<std::uint64_t>(faults));
 }
 
 // Returns `end` − `start`, or no time when the counter fell.
@@ -113,7 +117,7 @@ SystemFigures SystemMeter::Read() const {
           Growth(start_.memory_limit_reached, end.memory_limit_reached),
       .cpu_limit = CpuLimit(directory_),
       .throttled = Growth(start_.throttled, end.throttled),
-      .cpus = internal::AffinityCpus(),
+      .cpus = CpuCount(internal::AffinityCpus()),
       .cpu_pressure = GrowthOf(start_.cpu_pressure, end.cpu_pressure),
       .cpu_usage = GrowthOf(start_.cpu_usage, end.cpu_usage),
   };
@@ -126,9 +130,9 @@ SystemMeter::Sample SystemMeter::Take(const std::string& directory) {
       .major_faults = MajorFaults(),
       .memory_stalled =
           internal::PsiSomeTotal(FileOf(directory, "memory.pressure")),
-      .memory_limit_reached =
+      .memory_limit_reached = MemoryLimitHitCount(
           internal::KeyedValue(FileOf(directory, "memory.events"), "max")
-              .value_or(0),
+              .value_or(0)),
       .throttled =
           Microseconds(internal::KeyedValue(FileOf(directory, "cpu.stat"),
                                             "throttled_usec"))

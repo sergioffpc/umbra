@@ -14,6 +14,7 @@
 #include <optional>
 #include <string_view>
 
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/render_product.h"
 
 namespace umbra::contract::product {
@@ -71,10 +72,13 @@ std::uint32_t ComponentsOf(std::string_view data_type) {
   return square ? count * count : count;
 }
 
-std::optional<std::uint32_t> VarChannels(RenderVarSource source,
-                                         std::string_view data_type) {
-  const std::uint32_t fixed = RenderVarOf(source).channels;
-  const std::uint32_t channels = fixed != 0 ? fixed : ComponentsOf(data_type);
+std::optional<base::quantity::ChannelCount> VarChannels(
+    RenderVarSource source, std::string_view data_type) {
+  const base::quantity::ChannelCount fixed = RenderVarOf(source).channels;
+  const base::quantity::ChannelCount channels =
+      fixed != base::quantity::ChannelCount()
+          ? fixed
+          : base::quantity::ChannelCount(ComponentsOf(data_type));
   if (channels > kMaxChannels) {
     return std::nullopt;
   }

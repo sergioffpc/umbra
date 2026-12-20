@@ -132,7 +132,7 @@ void BM_TakeFilms(benchmark::State& state) {
                              static_cast<std::uint32_t>(state.range(2)));
   const bool with_ranges = state.range(3) != 0;
   const base::quantity::Bytes film_bytes =
-      base::quantity::BytesOf<float>(layout.floats);
+      base::quantity::BytesOf<float>(layout.floats.Value());
   if (!fixtures::Affordable((count + 1U) * film_bytes)) {
     state.SkipWithMessage("its films do not fit in half the memory available");
     return;
@@ -146,8 +146,8 @@ void BM_TakeFilms(benchmark::State& state) {
     const auto samples = static_cast<float>(passes.passes().Value());
     const std::expected<void, base::core::Error> written =
         films[index].Write(layout, passes, [&](std::span<float> into) {
-          std::ranges::fill(into.first(layout.pixels), samples);
-          std::ranges::fill(into.subspan(layout.pixels), value);
+          std::ranges::fill(into.first(layout.pixels.Value()), samples);
+          std::ranges::fill(into.subspan(layout.pixels.Value()), value);
           return std::expected<void, base::core::Error>();
         });
     if (!written.has_value()) {
@@ -155,11 +155,11 @@ void BM_TakeFilms(benchmark::State& state) {
       return;
     }
   }
-  std::vector<float> buffers(layout.floats);
+  std::vector<float> buffers(layout.floats.Value());
   const std::vector<contract::product::FilmVar> vars =
       fixtures::FilmVarsOver(layout, buffers);
   const contract::film::FilmBuffers into{
-      .counts = std::span(buffers).first(layout.pixels),
+      .counts = std::span(buffers).first(layout.pixels.Value()),
       .vars = vars,
   };
 

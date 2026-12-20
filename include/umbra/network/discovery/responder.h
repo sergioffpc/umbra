@@ -90,6 +90,7 @@
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/network/discovery/cluster.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -142,6 +143,19 @@ struct Rival {
 // to its last answer. It is not thread-safe: one thread drives it.
 class Responder {
  public:
+  // Is the tag of the probes that claim a name.
+  struct Probe {
+    using Rep = std::uint32_t;
+  };
+  // Is the tag of the unsolicited announcements that follow the probes.
+  struct Announcement {
+    using Rep = std::uint32_t;
+  };
+  // How many probes went out.
+  using ProbeCount = base::quantity::Count<Probe>;
+  // How many unsolicited announcements went out.
+  using AnnouncementCount = base::quantity::Count<Announcement>;
+
   // Claims `instance`, whose name is the cluster's, starting at `now`.
   // `seed` draws the random delays. A test fixes the seed so that the delays
   // repeat. The responder never compares `instance`'s addresses, and they
@@ -218,9 +232,9 @@ class Responder {
   // Where the coordinator node stands in claiming its name.
   ResponderState state_ = ResponderState::kProbing;
   // The probes sent since probing last started, from 0 to 3.
-  int probes_sent_ = 0;
+  ProbeCount probes_sent_;
   // The unsolicited announcements sent, from 0 to 2.
-  int announcements_sent_ = 0;
+  AnnouncementCount announcements_sent_;
   // When the next probe or unsolicited announcement is due. After the third
   // probe, it is when probing ends. It is time_point::max() once announced.
   Clock::time_point next_;

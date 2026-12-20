@@ -25,7 +25,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <ranges>
 #include <span>
 
@@ -43,9 +42,10 @@ namespace {
 // `held`. The spans hold a plane of means with `channels` values per pixel.
 // They hold as many pixels as `counts` gives. Each pixel is weighted by its
 // counts.
-void FoldMeans(std::uint32_t channels, std::span<const float> held,
-               std::span<const float> added, const PixelCounts& counts,
-               std::span<float> into) {
+void FoldMeans(base::quantity::ChannelCount channels,
+               std::span<const float> held, std::span<const float> added,
+               const PixelCounts& counts, std::span<float> into) {
+  const std::size_t floats = channels.Value();
   std::size_t first = 0;
   for (const auto& [before, batch_count] :
        std::views::zip(counts.held, counts.added)) {
@@ -54,11 +54,11 @@ void FoldMeans(std::uint32_t channels, std::span<const float> held,
         .batch = SamplesOf(batch_count),
     };
     for (const auto& [out, mean, batch] : std::views::zip(
-             into.subspan(first, channels), held.subspan(first, channels),
-             added.subspan(first, channels))) {
+             into.subspan(first, floats), held.subspan(first, floats),
+             added.subspan(first, floats))) {
       out = UpdateMean(mean, batch, weights);
     }
-    first += channels;
+    first += floats;
   }
 }
 
@@ -89,14 +89,15 @@ void FoldPixels(const FilmPlane& plane, std::span<const float> held,
 
 void FoldFilm(std::span<float> into, std::span<const float> added,
               const FilmLayout& layout) {
-  const auto pixels = static_cast<std::size_t>(layout.pixels);
+  const auto pixels = static_cast<std::size_t>(layout.pixels.Value());
   const PixelCounts counts{
       .held = into.first(pixels),
       .added = added.first(pixels),
   };
   for (const FilmPlane& plane : layout.Planes()) {
-    const auto offset = static_cast<std::size_t>(plane.offset);
-    const std::size_t floats = pixels * plane.channels;
+    const std::size_t offset = plane.offset.Position();
+    const auto floats = static_cast<std::size_t>(
+        FloatsOf(layout.pixels, plane.channels).Value());
     FoldPixels(plane, into.subspan(offset, floats),
                added.subspan(offset, floats), counts,
                into.subspan(offset, floats));
@@ -109,18 +110,18 @@ base::quantity::PassCount MergeFilm(const FilmView& film,
                                     const FilmLayout& layout,
                                     const FilmBuffers& into) {
   constexpr base::quantity::PassCount kNone;
-  const auto pixels = static_cast<std::size_t>(layout.pixels);
+  const auto pixels = static_cast<std::size_t>(layout.pixels.Value());
   if (film.passes == kNone || film.means.size() < pixels ||
       into.counts.size() < pixels) {
     return kNone;
   }
   const std::span<const float> counts = film.means.first(pixels);
   for (const auto& [var, plane] : std::views::zip(into.vars, layout.Planes())) {
-    if (plane.offset + var.pixels.size() > film.means.size()) {
+    if (plane.offset.Position() + var.pixels.size() > film.means.size()) {
       continue;
     }
     const std::span<const float> means =
-        film.means.subspan(plane.offset, var.pixels.size());
+        film.means.subspan(plane.offset.Position(), var.pixels.size());
     if (merged == kNone) {
       std::ranges::copy(means, var.pixels.begin());
     } else {

@@ -485,16 +485,16 @@ void CountBuilt(const Held& held, const Prototypes& prototypes,
     }
     // A record with no event is a prototype added, whose BVH was built.
     if (record->event == memory::AccelUpdate::kRefit) {
-      ++figures.structures_refit;
+      figures.structures_refit += contract::metric::StructureCount(1);
     } else if (record->event != memory::AccelUpdate::kKeep) {
-      ++figures.structures_rebuilt;
+      figures.structures_rebuilt += contract::metric::StructureCount(1);
     }
   }
 }
 
 // Returns the number of BLASes `held` holds: one per prototype with
 // triangles, and one per shaped light.
-std::uint64_t CountStructures(const Held& held) {
+contract::metric::StructureCount CountStructures(const Held& held) {
   std::uint64_t structures = 0;
   held.prototypes.ForEach(
       [&](contract::prim::PrototypeId /*prim*/, const PrototypeRecord& record) {
@@ -504,7 +504,7 @@ std::uint64_t CountStructures(const Held& held) {
       [&](contract::prim::LightId /*prim*/, const LightRecord& record) {
         structures += record.shape.has_value() ? 1 : 0;
       });
-  return structures;
+  return contract::metric::StructureCount(structures);
 }
 
 // Counts into `figures` what the commit of `changes` built in `held`: the
@@ -517,15 +517,18 @@ void CountCommit(const Held& held, const contract::prim::ChangeSet& changes,
        {changes.lights.added, changes.lights.updated}) {
     for (const contract::prim::Light& light : lights) {
       const LightRecord* const record = held.lights.Find(light.id);
-      figures.structures_rebuilt +=
-          record != nullptr && record->shape.has_value() ? 1 : 0;
+      figures.structures_rebuilt += contract::metric::StructureCount(
+          record != nullptr && record->shape.has_value() ? 1U : 0U);
     }
   }
-  const std::uint64_t built =
+  const contract::metric::StructureCount built =
       figures.structures_refit + figures.structures_rebuilt;
-  const std::uint64_t structures = CountStructures(held);
-  figures.structures_kept = structures > built ? structures - built : 0;
-  figures.tlas_instances = held.placements.size();
+  const contract::metric::StructureCount structures = CountStructures(held);
+  figures.structures_kept = structures > built
+                                ? structures - built
+                                : contract::metric::StructureCount();
+  figures.tlas_instances =
+      contract::metric::TlasInstanceCount(held.placements.size());
 }
 
 // Returns the bytes of the records of `table`, and of the copies they hold.

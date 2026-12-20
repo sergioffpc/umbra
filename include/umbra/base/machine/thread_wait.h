@@ -112,10 +112,18 @@ inline constexpr Architecture kBuildArchitecture = Architecture::kArm64;
 inline constexpr Architecture kBuildArchitecture = Architecture::kX64;
 #endif
 
+// Is a system call, by its number on one architecture. The kernel names a
+// call by its number, and the number means nothing else.
+enum class SyscallNumber : std::uint64_t {};
+
+// Is a thread of the machine, by its Linux thread ID: the tid of gettid(2)
+// and of /proc/<pid>/task/<tid>.
+enum class ThreadId : std::uint64_t {};
+
 // Whether `number` is a file system call on `architecture`: a read, a
 // write or a sync whose first argument is a file descriptor.
 [[nodiscard]] bool IsFileSyscall(Architecture architecture,
-                                 std::uint64_t number);
+                                 SyscallNumber number);
 
 // Returns the state of the thread whose /proc/self/task/<tid>/stat is
 // `stat`: `R`, `S`, `D` or another letter of proc(5). The state follows
@@ -126,8 +134,9 @@ inline constexpr Architecture kBuildArchitecture = Architecture::kX64;
 // The system call a thread sleeps in.
 struct ThreadSyscall {
   // The system call's number, on the machine's architecture.
-  std::uint64_t number = 0;
-  // The call's first argument, as the thread passed it.
+  SyscallNumber number{};
+  // The call's first argument, as the thread passed it. It is a register's
+  // bits: what they mean depends on the call.
   std::uint64_t first_argument = 0;
 };
 

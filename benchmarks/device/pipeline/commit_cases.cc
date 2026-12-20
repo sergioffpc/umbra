@@ -170,9 +170,11 @@ fixtures::Scene MakeScene(const benchmark::State& state, SceneKind kind) {
 // a commit of a scene of one prototype.
 bool DidStep(const contract::metric::CommitFigures& figures, Step step) {
   if (step == Step::kRefit) {
-    return figures.structures_refit == 1 && figures.structures_rebuilt == 0;
+    return figures.structures_refit.Value() == 1 &&
+           figures.structures_rebuilt.Value() == 0;
   }
-  return figures.structures_rebuilt == 1 && figures.structures_refit == 0;
+  return figures.structures_rebuilt.Value() == 1 &&
+         figures.structures_refit.Value() == 0;
 }
 
 // The commits of `step` in order: the untimed ones before it, then itself.
@@ -314,7 +316,7 @@ void RunCopyCase(benchmark::State& state, const DeviceMaker& make) {
       return;
     }
     const contract::metric::CommitFigures figures = device->last_commit();
-    if (figures.structures_rebuilt != count) {
+    if (figures.structures_rebuilt.Value() != count) {
       state.SkipWithError("the commit did not build every prototype");
       return;
     }

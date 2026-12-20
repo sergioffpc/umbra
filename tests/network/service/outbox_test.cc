@@ -165,7 +165,7 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
   const std::vector<contract::product::FilmVar> planes{
       {.source = contract::product::VarSource::kColor,
        .pixels = color,
-       .channels = 4},
+       .channels = base::quantity::ChannelCount(4)},
   };
   const contract::film::PassRanges ranges{BatchOf(0, 1)};
   Outbox outbox(*pair.render_node);
@@ -208,7 +208,7 @@ TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
   const std::vector<contract::product::FilmVar> planes{
       {.source = contract::product::VarSource::kDepth,
        .pixels = depth,
-       .channels = 1},
+       .channels = base::quantity::ChannelCount(1)},
   };
   Outbox outbox(*pair.render_node);
   ASSERT_TRUE(outbox

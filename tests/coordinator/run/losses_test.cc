@@ -255,7 +255,7 @@ TEST_F(LossesTest, ALostRenderNodesEntryHoldsTheCoordinatorNodesMeasuresOnly) {
   EXPECT_EQ(gone.lost, RenderNodeFrame::Lost::kYes);
   EXPECT_FALSE(gone.figures.has_value());
   EXPECT_EQ(gone.measures.passes.Value(), 1U);
-  EXPECT_EQ(gone.measures.films, 1U);
+  EXPECT_EQ(gone.measures.films.Value(), 1U);
   EXPECT_EQ(gone.measures.passes_returned.Value(), 1U);
   EXPECT_GT(gone.measures.received_bytes, base::quantity::Bytes());
   const auto line = base::bridge::json::Serialize(RenderNodeOf(gone));

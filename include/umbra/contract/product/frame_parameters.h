@@ -66,7 +66,7 @@ struct FilmVar {
   // var's channels in the render product's file. They may be fewer or more
   // than the var's quantity has (see
   // include/umbra/contract/film/film_layout.h).
-  std::uint32_t channels = 1;
+  base::quantity::ChannelCount channels{1};
   // How the var's plane folds, as the product's layout gives it (see
   // FoldKind in include/umbra/contract/film/film_layout.h).
   FoldKind fold = FoldKind::kMean;

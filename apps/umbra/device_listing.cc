@@ -32,6 +32,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -64,13 +65,13 @@ constexpr std::string_view kIndent = "      ";
 std::string CacheName(const CacheLevel& cache) {
   switch (cache.type) {
     case CacheType::kData:
-      return std::format("L{}d", cache.level);
+      return std::format("L{}d", std::to_underlying(cache.level));
     case CacheType::kInstruction:
-      return std::format("L{}i", cache.level);
+      return std::format("L{}i", std::to_underlying(cache.level));
     case CacheType::kUnified:
-      return std::format("L{}", cache.level);
+      return std::format("L{}", std::to_underlying(cache.level));
   }
-  return std::format("L{}", cache.level);
+  return std::format("L{}", std::to_underlying(cache.level));
 }
 
 // A cache's name and size, "L2 512 KiB". The name stands alone when the
@@ -87,7 +88,7 @@ std::string NamedCache(const CacheLevel& cache) {
 std::string PerCoreCaches(const CoreGroup& group) {
   std::string text;
   for (const CacheLevel& cache : group.caches) {
-    if (cache.cores_per_instance == 1) {
+    if (cache.cores_per_instance == base::machine::CoreCount(1)) {
       std::format_to(std::back_inserter(text), "{}{}", text.empty() ? "" : ", ",
                      NamedCache(cache));
     }
@@ -101,7 +102,7 @@ std::string PerCoreCaches(const CoreGroup& group) {
 //   "L3 32 MiB shared by 8 cores"                  one slice
 //   "L3 per 4 cores, 8 slices"                     size unknown
 std::string SharedCache(const CacheLevel& cache) {
-  if (cache.instances == 1) {
+  if (cache.instances == base::machine::CacheInstanceCount(1)) {
     return std::format("{} shared by {} cores", NamedCache(cache),
                        cache.cores_per_instance);
   }
@@ -109,11 +110,10 @@ std::string SharedCache(const CacheLevel& cache) {
     return std::format("{} per {} cores, {} slices", CacheName(cache),
                        cache.cores_per_instance, cache.instances);
   }
-  return std::format(
-      "{} per {} cores, {} in {} slices", NamedCache(cache),
-      cache.cores_per_instance,
-      cache.size_bytes * static_cast<std::uint64_t>(cache.instances),
-      cache.instances);
+  return std::format("{} per {} cores, {} in {} slices", NamedCache(cache),
+                     cache.cores_per_instance,
+                     cache.size_bytes * std::uint64_t{cache.instances.Value()},
+                     cache.instances);
 }
 
 // The caches of `group` shared by more than one core, one SharedCache line
@@ -121,7 +121,7 @@ std::string SharedCache(const CacheLevel& cache) {
 std::vector<std::string> SharedCaches(const CoreGroup& group) {
   std::vector<std::string> lines;
   for (const CacheLevel& cache : group.caches) {
-    if (cache.cores_per_instance > 1) {
+    if (cache.cores_per_instance > base::machine::CoreCount(1)) {
       lines.push_back(SharedCache(cache));
     }
   }

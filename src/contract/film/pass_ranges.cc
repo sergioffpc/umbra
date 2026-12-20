@@ -112,7 +112,9 @@ void PassRanges::Add(PassBatch batch) {
                "ranges were apart before, so the merge touches no other");
 }
 
-void PassRanges::Reserve(std::size_t ranges) { ranges_.reserve(ranges); }
+void PassRanges::Reserve(RangeCount ranges) {
+  ranges_.reserve(static_cast<std::size_t>(ranges.Value()));
+}
 
 void PassRanges::Clear() {
   ranges_.clear();

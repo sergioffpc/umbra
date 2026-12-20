@@ -89,6 +89,7 @@
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/network/discovery/cluster.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -117,6 +118,13 @@ struct BrowseEvent {
 // thread-safe: one thread drives it.
 class Browser {
  public:
+  // Is the tag of the queries that refresh a record before it expires.
+  struct RefreshQuery {
+    using Rep = std::uint32_t;
+  };
+  // How many refresh queries went out.
+  using RefreshCount = base::quantity::Count<RefreshQuery>;
+
   // Looks for the coordinator node of `cluster`, starting at `now`. `seed`
   // draws the random delays. A test fixes the seed so that the delays
   // repeat.
@@ -189,7 +197,7 @@ class Browser {
     Clock::duration ttl{};
     // How many refresh queries went out since `heard`, from 0 to 4. They go
     // at 80%, 85%, 90% and 95% of the TTL.
-    int refreshes = 0;
+    RefreshCount refreshes;
   };
 
   // Folds the SRV record of the cluster's instance in `message` into the

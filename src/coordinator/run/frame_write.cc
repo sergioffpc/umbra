@@ -45,6 +45,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/metric/frame_counts.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/product/buffer_layout.h"
 #include "umbra/contract/product/film_value.h"
@@ -97,7 +98,7 @@ FrameBuffers BuffersOf(const ProductFrameState& product_frame,
   buffers.converted.reserve(product_frame.slots.size());
   std::size_t plane = 0;
   for (const contract::product::BufferSlot& slot : product_frame.slots) {
-    const std::size_t floats = pixels * slot.channels;
+    const std::size_t floats = pixels * slot.channels.Value();
     const contract::product::RenderVarTraits& var =
         contract::product::RenderVarOf(slot.source);
     if (!var.rendered.has_value()) {
@@ -108,7 +109,7 @@ FrameBuffers BuffersOf(const ProductFrameState& product_frame,
         product_frame.layout.storage.at(plane);
     ++plane;
     std::span<const float> shown =
-        planes.subspan(static_cast<std::size_t>(placed.offset), floats);
+        planes.subspan(placed.offset.Position(), floats);
     if (var.film != contract::product::FilmValue::kAsShown) {
       std::vector<float>& converted = buffers.converted.emplace_back(floats);
       image::ShowPlane(var.film, shown, converted);
@@ -160,11 +161,11 @@ std::expected<contract::metric::DenoiseStatistics, Error> DenoiseFilm(
               std::format("{}: no buffer to denoise", product.file)));
   }
   const std::span<float> output = buffers.denoised.front();
-  const std::uint64_t pixels =
+  const base::quantity::PixelCount pixels(
       static_cast<std::uint64_t>(product.window.width()) *
-      static_cast<std::uint64_t>(product.window.height());
+      static_cast<std::uint64_t>(product.window.height()));
   base::diagnostic::ProgressPhase phase(
-      std::format("Denoising {}", product.file), "pixels", pixels);
+      std::format("Denoising {}", product.file), "pixels", pixels.Value());
   if (auto denoised = denoiser.Denoise(
           {
               .width = product.window.width(),
@@ -215,10 +216,12 @@ std::expected<contract::metric::WriteStatistics, Error> Write(
   }
   contract::metric::WriteStatistics statistics{
       .time = std::chrono::steady_clock::now() - start,
-      .files = 1,
+      .files = contract::metric::WrittenFileCount(1),
       .bytes = written->bytes,
-      .vars = product_frame.product.vars.size(),
-      .channels = written->channels,
+      .vars =
+          contract::metric::WrittenVarCount(product_frame.product.vars.size()),
+      .channels = base::quantity::ChannelCount(
+          static_cast<std::uint32_t>(written->channels)),
       .compression = std::string(base::bridge::oiio::kExrCompression),
       .io = meter.Read(),
   };
@@ -239,9 +242,9 @@ std::expected<ProductReport, Error> Finish(
       BuffersOf(product_frame, product_frame.product_film->film());
   ProductReport report{
       .file = product_frame.product.file,
-      .pixels =
+      .pixels = base::quantity::PixelCount(
           static_cast<std::uint64_t>(product_frame.product.window.width()) *
-          static_cast<std::uint64_t>(product_frame.product.window.height()),
+          static_cast<std::uint64_t>(product_frame.product.window.height())),
       .samples_per_pixel = product_frame.product.samples_per_pixel,
       .films = product_frame.product_film->films(),
       .denoise = std::nullopt,

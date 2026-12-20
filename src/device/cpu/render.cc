@@ -165,8 +165,9 @@ void PrepareFilm(Film& film, const contract::film::FilmLayout& layout,
     render::backend::spectrum::InitializeSpectralTables(*film.spectral_tables);
     LogNode(name, "spectral tables", film.spectral_tables.get());
   }
-  if (film.planes.size() < layout.floats) {
-    film.planes = std::vector<float>(layout.floats);
+  if (film.planes.size() < layout.floats.Value()) {
+    film.planes =
+        std::vector<float>(static_cast<std::size_t>(layout.floats.Value()));
     LogNode(name, "film", film.planes.data());
   }
 }
@@ -253,7 +254,7 @@ std::expected<void, base::core::Error> RenderBatches(
         tbb::parallel_for(tiles, [&read, film](const TileRange& range) {
           RenderTiles(read, PathsOfThisThread(read), film, range);
         });
-        passes.log->Dropped(TakeDropped(state));
+        passes.log->Dropped(base::quantity::SampleTotal(TakeDropped(state)));
         return hand_off.AfterBatch(batch, copy);
       },
       [&] { return hand_off.BeforeWait(copy); });

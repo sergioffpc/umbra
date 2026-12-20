@@ -101,7 +101,7 @@ Batches TakeAll(contract::pass::PassCounter& passes, std::uint32_t size) {
 // A full log keeps its first batches and still counts every batch. A log
 // with room for 2 batches, handed 3, keeps the first 2 and counts all 3.
 TEST(BatchLogTest, KeepsTheFirstBatchesOnceFull) {
-  contract::pass::BatchLog log(2);
+  contract::pass::BatchLog log(base::quantity::BatchCount(2));
   log.Allocate();
   for (std::uint32_t first = 0; first < 3; ++first) {
     log.Record({.first = PassIndex(first),
@@ -110,7 +110,7 @@ TEST(BatchLogTest, KeepsTheFirstBatchesOnceFull) {
   }
   ASSERT_EQ(log.records().size(), 2U);
   EXPECT_EQ(log.records()[1].first, PassIndex(1));
-  EXPECT_EQ(log.batches(), 3U);
+  EXPECT_EQ(log.batches().Value(), 3U);
   EXPECT_EQ(log.passes(), PassCount(3));
   EXPECT_EQ(log.time(), std::chrono::seconds(3));
 }
@@ -168,7 +168,7 @@ TEST(BatchLogTest, CountsThePassesAndTheWaitsForTheFeedWithoutRecording) {
   ASSERT_TRUE(rendered.has_value());
   EXPECT_EQ(idles, 2);
   EXPECT_EQ(unrecorded.passes(), PassCount(6));
-  EXPECT_EQ(unrecorded.batches(), 3U);
+  EXPECT_EQ(unrecorded.batches().Value(), 3U);
   EXPECT_GE(unrecorded.waited(), 2 * kWait);
   EXPECT_TRUE(unrecorded.records().empty());
 }
@@ -325,13 +325,13 @@ constexpr std::size_t kMeans = 4;
 contract::film::FilmLayout TwoPixels() {
   contract::film::FilmLayout layout;
   layout.storage.at(0) = {
-      .offset = kPixels,
-      .channels = 2,
+      .offset = contract::film::FilmFloatIndex(kPixels),
+      .channels = base::quantity::ChannelCount(2),
       .source = contract::product::VarSource::kColor,
   };
-  layout.count = 1;
-  layout.pixels = kPixels;
-  layout.floats = kPixels + kMeans;
+  layout.count = contract::film::PlaneCount(1);
+  layout.pixels = base::quantity::PixelCount(kPixels);
+  layout.floats = contract::film::FilmFloatCount(kPixels + kMeans);
   return layout;
 }
 
@@ -339,7 +339,7 @@ contract::film::FilmLayout TwoPixels() {
 contract::product::FilmVar ColorOf(std::span<float> buffer) {
   return {.source = contract::product::VarSource::kColor,
           .pixels = buffer,
-          .channels = 2};
+          .channels = base::quantity::ChannelCount(2)};
 }
 
 // The render buffers of a film of TwoPixels: each pixel's count, and the
@@ -527,11 +527,11 @@ TEST(HostFilmTest, HoldsNoPassAfterAFailedCopy) {
 // 2.
 TEST(CopyRequestTest, NumbersEveryRequest) {
   contract::product::CopyRequest copies;
-  EXPECT_EQ(copies.generation(), 0U);
+  EXPECT_EQ(copies.generation(), contract::product::CopyRequestCount(0));
   copies.Raise();
-  EXPECT_EQ(copies.generation(), 1U);
+  EXPECT_EQ(copies.generation(), contract::product::CopyRequestCount(1));
   copies.Raise();
-  EXPECT_EQ(copies.generation(), 2U);
+  EXPECT_EQ(copies.generation(), contract::product::CopyRequestCount(2));
 }
 
 // Pass ranges that touch merge into one, whatever the order they come in.
@@ -753,7 +753,7 @@ TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
   const contract::film::FilmLayout layout = TwoPixels();
   const auto device = [&](contract::film::HostFilm& host, std::uint32_t size) {
     contract::film::FilmHandOff hand_off(frame, layout, host);
-    std::vector<float> film(layout.floats, 0.0F);
+    std::vector<float> film(layout.floats.Value(), 0.0F);
     contract::pass::BatchLog unrecorded;
     const auto copy = [&](std::span<float> into) {
       std::ranges::copy(film, into.begin());
@@ -872,7 +872,7 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
   contract::pass::PartialFilms partial(films, layout, vars, requests);
   const auto device = [&](contract::film::HostFilm& host, std::uint32_t size) {
     contract::film::FilmHandOff hand_off(frame, layout, host);
-    std::vector<float> film(layout.floats, -1.0F);
+    std::vector<float> film(layout.floats.Value(), -1.0F);
     contract::pass::BatchLog unrecorded;
     const auto copy = [&](std::span<float> into) {
       std::ranges::copy(film, into.begin());

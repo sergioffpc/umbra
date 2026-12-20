@@ -39,7 +39,7 @@ RenderVar Var(std::string name, RenderVarSource source,
       .source = source,
       .source_name = {},
       .type = ChannelType::kFloat,
-      .channels = channels,
+      .channels = base::quantity::ChannelCount(channels),
   };
 }
 
@@ -68,8 +68,10 @@ TEST(LayoutOfTest, GivesABufferPerVarInItsOrderOverTheDataWindow) {
   EXPECT_EQ(layout.width, 100);
   EXPECT_EQ(layout.height, 50);
   const std::vector<BufferSlot> expected = {
-      {.source = RenderVarSource::kColor, .channels = 4},
-      {.source = RenderVarSource::kDepth, .channels = 1},
+      {.source = RenderVarSource::kColor,
+       .channels = base::quantity::ChannelCount(4)},
+      {.source = RenderVarSource::kDepth,
+       .channels = base::quantity::ChannelCount(1)},
   };
   EXPECT_EQ(layout.slots, expected);
 }
@@ -102,10 +104,14 @@ TEST(LayoutOfTest, AddsTheDenoiseInputsTheProductHasNoVarOf) {
   });
 
   const std::vector<BufferSlot> expected = {
-      {.source = RenderVarSource::kDenoisedColor, .channels = 4},
-      {.source = RenderVarSource::kColor, .channels = 4},
-      {.source = RenderVarSource::kNormal, .channels = 3},
-      {.source = RenderVarSource::kAlbedo, .channels = 3},
+      {.source = RenderVarSource::kDenoisedColor,
+       .channels = base::quantity::ChannelCount(4)},
+      {.source = RenderVarSource::kColor,
+       .channels = base::quantity::ChannelCount(4)},
+      {.source = RenderVarSource::kNormal,
+       .channels = base::quantity::ChannelCount(3)},
+      {.source = RenderVarSource::kAlbedo,
+       .channels = base::quantity::ChannelCount(3)},
   };
   EXPECT_EQ(LayoutOf(product).slots, expected);
 }
@@ -120,10 +126,14 @@ TEST(LayoutOfTest, AddsAnRgbaColorToADenoiseWithNoColorVar) {
   });
 
   const std::vector<BufferSlot> expected = {
-      {.source = RenderVarSource::kDenoisedColor, .channels = 4},
-      {.source = RenderVarSource::kNormal, .channels = 3},
-      {.source = RenderVarSource::kColor, .channels = 4},
-      {.source = RenderVarSource::kAlbedo, .channels = 3},
+      {.source = RenderVarSource::kDenoisedColor,
+       .channels = base::quantity::ChannelCount(4)},
+      {.source = RenderVarSource::kNormal,
+       .channels = base::quantity::ChannelCount(3)},
+      {.source = RenderVarSource::kColor,
+       .channels = base::quantity::ChannelCount(4)},
+      {.source = RenderVarSource::kAlbedo,
+       .channels = base::quantity::ChannelCount(3)},
   };
   EXPECT_EQ(LayoutOf(product).slots, expected);
 }
@@ -162,7 +172,7 @@ TEST(LayoutOfTest, ChangesWithTheVars) {
       Var("primvar", RenderVarSource::kPrimvar, 2),
   });
   RenderProduct channels = first;
-  channels.vars.front().channels = 3;
+  channels.vars.front().channels = base::quantity::ChannelCount(3);
   RenderProduct added = first;
   added.vars.push_back(Var("depth", RenderVarSource::kDepth, 1));
 

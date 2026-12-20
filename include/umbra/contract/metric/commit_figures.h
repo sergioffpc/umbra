@@ -35,11 +35,29 @@
 #include <cstdint>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::metric {
+
+// Is the tag of a device's bottom-level acceleration structures (BLASes):
+// one for each prototype's geometry and each light's shape.
+struct Structure {
+  using Rep = std::uint64_t;
+};
+
+// Is the tag of the instances of a top-level acceleration structure (TLAS):
+// each places a BLAS in the world.
+struct TlasInstance {
+  using Rep = std::uint64_t;
+};
+
+// How many BLASes there are.
+using StructureCount = base::quantity::Count<Structure>;
+// How many instances a TLAS holds.
+using TlasInstanceCount = base::quantity::Count<TlasInstance>;
 
 // What a device's last commit did, as the device counted it. It is zeros
 // before the first commit, and for a device that counts nothing.
@@ -62,17 +80,17 @@ struct CommitFigures {
   std::chrono::duration<double> copy_time{};
   // The BLASes the device holds after the commit that it neither refitted
   // nor rebuilt.
-  std::uint64_t structures_kept = 0;
+  StructureCount structures_kept;
   // The BLASes the commit refitted to new points.
-  std::uint64_t structures_refit = 0;
+  StructureCount structures_refit;
   // The BLASes the commit built anew: built for the first time, or rebuilt
   // for any of the reasons of device::memory::AccelUpdate.
-  std::uint64_t structures_rebuilt = 0;
+  StructureCount structures_rebuilt;
   // The time the refits and the builds took, on the host's clock. Those
   // that run in parallel count once.
   std::chrono::duration<double> structures_time{};
   // The instances of the TLAS, of prototypes and of lights.
-  std::uint64_t tlas_instances = 0;
+  TlasInstanceCount tlas_instances;
   // The time of the TLAS's build.
   std::chrono::duration<double> tlas_time{};
 

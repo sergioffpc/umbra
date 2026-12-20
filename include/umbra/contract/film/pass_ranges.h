@@ -18,12 +18,21 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::film {
+
+// Is the tag of the ranges of a PassRanges.
+struct PassRange {
+  using Rep = std::uint64_t;
+};
+
+// How many ranges a PassRanges holds, or has room for.
+using RangeCount = base::quantity::Count<PassRange>;
 
 // The passes a film holds: a set of pass numbers, kept as sorted, disjoint
 // ranges [first, end). A device takes its passes in batches. Between two of
@@ -52,7 +61,7 @@ class PassRanges {
   void Add(const PassRanges& other);
   // Makes room for `ranges` ranges. Adding batches then allocates nothing
   // until the set holds more ranges.
-  void Reserve(std::size_t ranges);
+  void Reserve(RangeCount ranges);
   // Empties the set, and keeps its room for ranges. So a device film
   // restarted at zero passes gains its next ranges without allocating.
   void Clear();

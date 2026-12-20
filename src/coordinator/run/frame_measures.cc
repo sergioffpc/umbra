@@ -35,6 +35,7 @@
 #include "members.h"
 #include "product_frame_state.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/plural.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
@@ -67,6 +68,14 @@ void CountSlowdown(NodeMeasures& measures, const std::string& device,
   } else if (slowdown == base::machine::Slowdown::kPower) {
     found->power += since;
   }
+}
+
+// The segments counted from `start` to `end`. The kernel counts them in 32
+// bits, which wrap, and a replaced connection counts from 0 again. A count
+// that fell gives 0.
+base::quantity::SegmentCount Growth(base::quantity::SegmentCount start,
+                                    base::quantity::SegmentCount end) {
+  return end >= start ? end - start : base::quantity::SegmentCount();
 }
 
 }  // namespace
@@ -132,9 +141,9 @@ void FrameMeasures::StopTaking(const Member& member, Taking& taking) {
       connection.figures().received_bytes - taking.received;
   if (const auto link = connection.link(); link.has_value()) {
     const network::transport::LinkFigures before = taking.link.value_or(*link);
-    measures.segments_sent = link->segments_sent - before.segments_sent;
+    measures.segments_sent = Growth(before.segments_sent, link->segments_sent);
     measures.segments_retransmitted =
-        link->segments_retransmitted - before.segments_retransmitted;
+        Growth(before.segments_retransmitted, link->segments_retransmitted);
     measures.receive_buffer_ceiling = link->receive_buffer_ceiling;
   }
   if (taking.rated > std::chrono::duration<double>::zero()) {
@@ -237,8 +246,8 @@ void FrameMeasures::Cost(Member& member,
 }
 
 void FrameMeasures::Retime() {
-  const auto live = static_cast<std::size_t>(
-      std::ranges::count_if(members_->accepted(), &Member::IsLive));
+  const base::quantity::RenderNodeCount live(static_cast<std::uint32_t>(
+      std::ranges::count_if(members_->accepted(), &Member::IsLive)));
   for (Member* const member : members_->accepted()) {
     const auto cost = member->film_costs.PerInterval();
     if (!member->IsLive() || !cost.has_value()) {
@@ -261,7 +270,8 @@ void FrameMeasures::LogInterval(const Member& member,
   UMBRA_LOG_DEBUG(kCluster,
                   "film interval: {}, film cost {:.3g} s, {} {}, T {:.3g} s{}",
                   member.Name(), chosen.cost.count(), chosen.render_nodes,
-                  chosen.render_nodes == 1 ? "render node" : "render nodes",
+                  base::diagnostic::Plural(chosen.render_nodes, "render node",
+                                           "render nodes"),
                   chosen.interval.count(), held);
 }
 

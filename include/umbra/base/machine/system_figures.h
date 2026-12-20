@@ -55,16 +55,34 @@
 #include <string>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/machine/cpu_topology.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::machine {
 
+// Is the tag of the major page faults of umbra's threads: the faults that
+// read their page from the disk.
+struct MajorFault {
+  using Rep = std::uint64_t;
+};
+
+// Is the tag of the times a cgroup's memory reached its limit.
+struct MemoryLimitHit {
+  using Rep = std::uint64_t;
+};
+
+// How many major page faults there were.
+using MajorFaultCount = quantity::Count<MajorFault>;
+// How many times a cgroup's memory reached its limit.
+using MemoryLimitHitCount = quantity::Count<MemoryLimitHit>;
+
 // The state of the system over a span of a run, a frame.
 struct SystemFigures {
   // The page faults of umbra's threads that read their page from the disk.
-  std::uint64_t major_faults = 0;
+  MajorFaultCount major_faults;
   // The wall time during which a task of umbra's cgroup waited for memory.
   // None when the cgroup's PSI cannot be read.
   std::optional<std::chrono::duration<double>> memory_stalled;
@@ -72,7 +90,7 @@ struct SystemFigures {
   // limit cannot be read.
   std::optional<quantity::Bytes> memory_limit;
   // The times the cgroup's memory reached that limit.
-  std::uint64_t memory_limit_reached = 0;
+  MemoryLimitHitCount memory_limit_reached;
   // The cgroup's CPU limit, in CPUs: 2.5 for a quota of 250 ms in each
   // period of 100 ms. None when the cgroup has no limit or the limit
   // cannot be read.
@@ -80,7 +98,7 @@ struct SystemFigures {
   // The wall time during which that limit held umbra's threads back.
   std::chrono::duration<double> throttled{0};
   // The CPUs umbra may run on, or 0 when they cannot be read.
-  std::uint64_t cpus = 0;
+  CpuCount cpus;
   // The wall time during which a task of umbra's cgroup was ready to run
   // and had no CPU. None when the cgroup's PSI cannot be read.
   std::optional<std::chrono::duration<double>> cpu_pressure;
@@ -104,11 +122,11 @@ class SystemMeter {
   // The counters at one instant.
   struct Sample {
     // getrusage's ru_majflt: the major page faults since umbra started.
-    std::uint64_t major_faults = 0;
+    MajorFaultCount major_faults;
     // The `some` total of memory.pressure. None without PSI.
     std::optional<std::chrono::microseconds> memory_stalled;
     // The `max` count of memory.events.
-    std::uint64_t memory_limit_reached = 0;
+    MemoryLimitHitCount memory_limit_reached;
     // The `throttled_usec` of cpu.stat.
     std::chrono::microseconds throttled{};
     // The `some` total of cpu.pressure. None without PSI.

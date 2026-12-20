@@ -135,10 +135,11 @@ using BatchHook = std::function<void(const contract::product::FrameParameters&,
 // one value.
 contract::film::FilmLayout OnePixel() {
   contract::film::FilmLayout layout;
-  layout.storage.at(0) = {.offset = 1, .channels = 1};
-  layout.count = 1;
-  layout.pixels = 1;
-  layout.floats = 2;
+  layout.storage.at(0) = {.offset = contract::film::FilmFloatIndex(1),
+                          .channels = base::quantity::ChannelCount(1)};
+  layout.count = contract::film::PlaneCount(1);
+  layout.pixels = base::quantity::PixelCount(1);
+  layout.floats = contract::film::FilmFloatCount(2);
   return layout;
 }
 
@@ -436,7 +437,7 @@ Merged Take(Product& product) {
       contract::product::FilmVar{
           .source = contract::product::VarSource::kColor,
           .pixels = std::span(&merged.value, 1),
-          .channels = 1,
+          .channels = base::quantity::ChannelCount(1),
       },
   };
   contract::film::TakeFilms(product.films, OnePixel(),

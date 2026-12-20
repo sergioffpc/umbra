@@ -68,6 +68,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/network/transport/connection.h"
@@ -441,8 +442,9 @@ std::optional<LinkFigures> TcpConnection::link() const {
     return std::nullopt;
   }
   return LinkFigures{
-      .segments_sent = info.tcpi_segs_out,
-      .segments_retransmitted = info.tcpi_total_retrans,
+      .segments_sent = base::quantity::SegmentCount(info.tcpi_segs_out),
+      .segments_retransmitted =
+          base::quantity::SegmentCount(info.tcpi_total_retrans),
       .round_trip = std::chrono::microseconds(info.tcpi_rtt),
       .send_buffer_ceiling =
           Ceiling(ReadLimits("core/wmem_max", "ipv4/tcp_wmem")),
@@ -491,7 +493,7 @@ std::expected<Connection::Chunk, Error> TcpConnection::ReadSome(
     return std::unexpected(ready.error());
   }
   if (!*ready) {
-    return Chunk{.stream = Stream::kQuiet, .bytes = 0};
+    return Chunk{.stream = Stream::kQuiet, .bytes = base::quantity::Bytes()};
   }
   return Take(into);
 }
@@ -503,14 +505,14 @@ std::expected<Connection::Chunk, Error> TcpConnection::Take(
     if (read > 0) {
       return Chunk{
           .stream = Stream::kBytes,
-          .bytes = static_cast<std::size_t>(read),
+          .bytes = base::quantity::Bytes(static_cast<std::uint64_t>(read)),
       };
     }
     if (read == 0) {
-      return Chunk{.stream = Stream::kEnded, .bytes = 0};
+      return Chunk{.stream = Stream::kEnded, .bytes = base::quantity::Bytes()};
     }
     if (errno == EAGAIN || errno == EWOULDBLOCK) {
-      return Chunk{.stream = Stream::kQuiet, .bytes = 0};
+      return Chunk{.stream = Stream::kQuiet, .bytes = base::quantity::Bytes()};
     }
     if (errno != EINTR) {
       return std::unexpected(SocketError("recv", errno));

@@ -500,7 +500,7 @@ void FramePasses::Folded(Member& member, ProductFrameState& into,
   into.ledger->Folded(number, into.arriving);
   NodeMeasures& measures = measures_->TakingOf(member).measures;
   measures.passes += base::quantity::TotalOf(into.arriving.passes());
-  ++measures.films;
+  measures.films += contract::film::PartialFilmCount(1);
   measures_->Measure(member, into);
   measures_->Cost(member, into);
   into.progress.Folded(number, into.product_film->folded().passes() - before);

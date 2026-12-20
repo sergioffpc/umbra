@@ -163,7 +163,7 @@ void KeepPlanes(const ProductFrameState& product_frame,
     std::ranges::copy(folded.first(pixels), out.samples.begin());
   }
   for (const SlotPlane& plane : PlanesOf(product_frame)) {
-    const std::size_t floats = pixels * plane.plane.channels;
+    const std::size_t floats = pixels * plane.plane.channels.Value();
     checkpoint::CheckpointVar& var =
         out.vars.emplace_back(checkpoint::CheckpointVar{
             .name = CheckpointVarName(product_frame, plane.slot),
@@ -172,9 +172,8 @@ void KeepPlanes(const ProductFrameState& product_frame,
             .means = std::vector<float>(floats, 0.0F),
         });
     if (!folded.empty()) {
-      std::ranges::copy(
-          folded.subspan(static_cast<std::size_t>(plane.plane.offset), floats),
-          var.means.begin());
+      std::ranges::copy(folded.subspan(plane.plane.offset.Position(), floats),
+                        var.means.begin());
     }
   }
 }
@@ -294,7 +293,7 @@ std::expected<void, Error> Resume(
     const contract::film::FilmPlane& plane = planes.at(index).plane;
     matches = var.channels == plane.channels &&
               var.value == FilmValueOf(product_frame, planes.at(index).slot) &&
-              var.means.size() == pixels * plane.channels;
+              var.means.size() == pixels * plane.channels.Value();
   }
   if (!matches) {
     return std::unexpected(NotResumable(
@@ -310,15 +309,15 @@ std::expected<void, Error> Resume(
 
 std::vector<float> ResumedFilmOf(const ProductFrameState& product_frame) {
   std::vector<float> floats(
-      static_cast<std::size_t>(product_frame.layout.floats), 0.0F);
+      static_cast<std::size_t>(product_frame.layout.floats.Value()), 0.0F);
   std::ranges::copy(product_frame.resumed->samples, floats.begin());
   const std::vector<SlotPlane> planes = PlanesOf(product_frame);
   for (std::size_t index = 0; index < planes.size(); ++index) {
     const std::vector<float>& means =
         product_frame.resumed->vars.at(index).means;
     std::ranges::copy(
-        means, floats.begin() +
-                   static_cast<std::ptrdiff_t>(planes.at(index).plane.offset));
+        means, floats.begin() + static_cast<std::ptrdiff_t>(
+                                    planes.at(index).plane.offset.Position()));
   }
   return floats;
 }

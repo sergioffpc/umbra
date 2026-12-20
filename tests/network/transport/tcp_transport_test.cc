@@ -713,7 +713,7 @@ TEST(TcpTransportTest, AStalledSendCountsItsStallWhileItLasts) {
   EXPECT_GE(sender.figures().send_stalled, std::chrono::milliseconds(300));
   EXPECT_GE(ReadProcessLinkFigures().send_stalled - before.send_stalled,
             std::chrono::milliseconds(300));
-  EXPECT_LT(sender.figures().sent_messages, std::uint64_t{kMessages});
+  EXPECT_LT(sender.figures().sent_messages.Value(), std::uint64_t{kMessages});
   sender.Close();
 }
 

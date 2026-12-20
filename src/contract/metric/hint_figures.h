@@ -15,6 +15,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
@@ -37,6 +38,13 @@ inline constexpr PhaseTime kShortestPhase{1.0};
 [[nodiscard]] inline HintFigure CountFigure(std::string name,
                                             std::uint64_t count) {
   return {.name = std::move(name), .value = static_cast<double>(count)};
+}
+
+// Returns `count` as a figure named `name`, whatever it counts.
+template <base::quantity::Numbered Tag>
+[[nodiscard]] HintFigure CountFigure(std::string name,
+                                     base::quantity::Count<Tag> count) {
+  return CountFigure(std::move(name), std::uint64_t{count.Value()});
 }
 
 // Returns `size` as a figure named `name`, in bytes.

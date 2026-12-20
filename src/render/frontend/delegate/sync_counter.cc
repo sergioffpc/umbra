@@ -28,6 +28,7 @@
 #include <limits>
 
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/contract/metric/frame_counts.h"
 #include "umbra/contract/metric/frame_statistics.h"
 
 namespace umbra::render::frontend::delegate {
@@ -107,7 +108,7 @@ void SyncCounter::Read(contract::metric::SyncStatistics& sync) const {
   }
   const std::uint64_t diced = diced_.load(std::memory_order_relaxed);
   sync.dicing = {
-      .meshes = diced,
+      .meshes = contract::metric::DicedMeshCount(diced),
       .work = SecondsOf(dicing_work_.load(std::memory_order_relaxed)),
       .wall = diced == 0
                   ? contract::metric::PhaseTime()
@@ -117,8 +118,10 @@ void SyncCounter::Read(contract::metric::SyncStatistics& sync) const {
                         : std::chrono::nanoseconds(
                               last_cpu_.load(std::memory_order_relaxed) -
                               first_cpu_.load(std::memory_order_relaxed)),
-      .cage_triangles = cage_triangles_.load(std::memory_order_relaxed),
-      .triangles = diced_triangles_.load(std::memory_order_relaxed),
+      .cage_triangles = contract::metric::TriangleCount(
+          cage_triangles_.load(std::memory_order_relaxed)),
+      .triangles = contract::metric::TriangleCount(
+          diced_triangles_.load(std::memory_order_relaxed)),
   };
 }
 

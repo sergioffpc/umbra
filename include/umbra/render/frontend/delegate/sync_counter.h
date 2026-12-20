@@ -87,7 +87,8 @@ class SyncTally {
   // it runs.
   [[nodiscard]] contract::metric::PrimSyncStatistics Read() const noexcept {
     return {
-        .prims = syncs_.load(std::memory_order_relaxed),
+        .prims =
+            contract::metric::PrimCount(syncs_.load(std::memory_order_relaxed)),
         .work = std::chrono::steady_clock::duration(
             work_.load(std::memory_order_relaxed)),
     };

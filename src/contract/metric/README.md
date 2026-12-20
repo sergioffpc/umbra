@@ -24,10 +24,14 @@ Public headers (`include/umbra/contract/metric/`):
   RSS. The render frontend keeps a render node's figures as each phase
   ends. The coordinator node keeps its own figures of the denoise, the
   writes and the checkpoints.
+- `frame_counts.h`: the tags of what those figures count: layers, prims,
+  diced meshes, triangles, written files and vars, and checkpoints. Each
+  names its count, such as `PrimCount`.
 - `commit_figures.h`: `CommitFigures`, what a device counts of its own
   commit. It counts the bytes its allocations hold after the commit, and
   the bytes it copied. It counts the BLASes it kept, refitted and rebuilt,
-  and its TLAS's instances. It times each part. The figures are plain data,
+  and its TLAS's instances, as a `StructureCount` and a
+  `TlasInstanceCount`. It times each part. The figures are plain data,
   and cross the GPU module's ABI as they are.
 - `device_kind.h`: `DeviceKind`, the two kinds of device, a NUMA node's
   cores and a GPU. `DeviceKindName` names a kind, `cpu` or `gpu`, as the
