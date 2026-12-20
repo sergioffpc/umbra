@@ -78,10 +78,13 @@ void HandOver(HostFilm& host, const PassRanges& ranges,
 
 // What `host` holds: its passes, and its floats.
 struct Held {
+  // The passes `host` holds, empty when it holds none.
   PassRanges ranges;
+  // The film's means, count plane first, as FilmView::means lays them out.
   std::vector<float> floats;
 };
 
+// Returns what `host` holds, copied under its lock.
 Held HeldBy(const HostFilm& host) {
   Held held;
   host.Read([&held](const FilmView& view) {

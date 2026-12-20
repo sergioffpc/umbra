@@ -27,7 +27,8 @@
 // A film that a device has handed over to before it is given the memory
 // keeps its own (HostFilm::Reuse). So the carry never holds two films'
 // memory for one device and product, and a render node's peak memory does
-// not change. The first frame of a product allocates its films as before.
+// not change. The first frame of a product finds no memory, and allocates
+// its films.
 
 #pragma once
 
