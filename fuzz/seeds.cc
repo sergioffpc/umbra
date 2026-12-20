@@ -306,7 +306,7 @@ network::protocol::RenderNodeFigures FiguresOfAFrame() {
       .fit = contract::metric::CommitFit::kFits,
       .commit = {},
       .products = {{.passes = PassCount(4),
-                    .batches = 1,
+                    .batches = base::quantity::BatchCount(1),
                     .batch_time = {},
                     .time = {},
                     .waiting = {}}},
@@ -416,7 +416,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
   const std::array planes = {contract::product::FilmVar{
       .source = contract::product::VarSource::kColor,
       .pixels = means,
-      .channels = 4,
+      .channels = base::quantity::ChannelCount(4),
   }};
   network::protocol::FilmSender film(
       product, contract::film::PassRanges{Passes(0, 2), Passes(4, 6)}, counts,

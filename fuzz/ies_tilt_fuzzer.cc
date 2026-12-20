@@ -42,10 +42,12 @@ using base::quantity::Radians;
 using render::frontend::ies::IesTilt;
 using render::frontend::ies::IesTiltFile;
 using render::frontend::ies::IesTiltLine;
+using render::frontend::ies::LampGeometry;
 
 // Checks `tilt`, parsed from an input, against the parsers' contract.
 void CheckTilt(const IesTilt& tilt) {
-  Require(tilt.geometry >= 1 && tilt.geometry <= 3,
+  Require(tilt.geometry >= LampGeometry::kVertical &&
+              tilt.geometry <= LampGeometry::kHorizontalAcrossAxis,
           "a lamp-to-luminaire geometry is 1, 2 or 3");
   Require(!tilt.angles.empty() && tilt.angles.size() == tilt.factors.size(),
           "TILT data has a factor for each of its angles");
