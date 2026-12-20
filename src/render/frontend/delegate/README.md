@@ -73,9 +73,10 @@ Public headers (`include/umbra/render/frontend/delegate/`):
     computes with umbra's types past that read
     (`docs/adr/0063-points-vectors-and-transforms-carry-their-space.md`).
   - `meters.h`: `SceneUnits`, a length in the stage's units as Hydra gives
-    it, and `ToMeters`, which converts it into meters, as the host copies
-    hold lengths. It also gives transforms with their translation in
-    meters.
+    it, and `MetersPerUnit`, the stage's scale. `ToMeters` converts a length
+    into meters, as the host copies hold lengths, and `PointInMeters` a
+    point. It also gives transforms with their translation in meters. It is
+    the one place the stage's scale is applied.
 - Motion:
   - `motion.h`: motion within the shutter. It reads the samples Hydra gives
     of a transform or of points, and resamples them over the shutter. It

@@ -35,19 +35,21 @@ Public headers (`include/umbra/contract/prim/`):
 
   `render_data.h` includes the views of each kind from a header of its own:
   - `prim_id.h`: the dense id of each kind of prim, and `PrimId`, any of
-    them.
+    them. `IdCount` counts the ids of one kind.
   - `primvar.h`: a primvar, and the rates its values map at: per point, per
-    face, per corner or for the whole mesh.
+    face, per corner or for the whole mesh. `ComponentCount` counts the
+    numbers of each value.
   - `instance.h`: an instance, a placement of a prototype or of a light.
     Its transforms are typed from the object's or the light's space to world
-    space.
+    space. `InstanceIndex` and `InstanceCount` number the instances.
   - `emission.h`: the light a mesh's surface emits, and whether an emission
     is normalized by its light's size.
   - `prototype.h`: a prototype, a triangle mesh with its instances, its
-    `Float3` points and its triangles.
+    `Float3` points and its triangles. `PointIndex`, `PointCount` and
+    `FaceCount` number a mesh's points and source faces.
   - `texture.h`: a texture, a file with the color space of its texels.
   - `material_network.h`: a material network, with its nodes, parameters and
-    connections.
+    connections. A `NodeIndex` names a node by its position.
   - `light.h`: a light, its six shapes, the portal, and its IES profile.
   - `camera.h`: a camera and its projection.
 
