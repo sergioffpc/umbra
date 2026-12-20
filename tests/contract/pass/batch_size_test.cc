@@ -174,6 +174,7 @@ TEST(BatchSizeTest, SharesNothingAloneNorBeforeAnyPassIsAtHand) {
 constexpr OtherDevices kOneGpu{
     .pass_time_together = milliseconds(1),
     .fastest_pass_time = milliseconds(1),
+    .company = Company::kHere,
 };
 
 // The passes `left` shared with one GPU of 1 ms a pass.
@@ -207,7 +208,8 @@ TEST(BatchSizeTest, TheOthersRatesAddUp) {
       .left = PassCount(22),
       .devices = base::quantity::DeviceCount(3),
       .others = {.pass_time_together = milliseconds(1),
-                 .fastest_pass_time = milliseconds(2)},
+                 .fastest_pass_time = milliseconds(2),
+                 .company = Company::kHere},
   };
   EXPECT_EQ(size.Next(shared), PassCount(2));
 }
@@ -222,7 +224,8 @@ TEST(BatchSizeTest, TheFastestDeviceTakesTheTail) {
       .left = PassCount(1),
       .devices = base::quantity::DeviceCount(2),
       .others = {.pass_time_together = milliseconds(10),
-                 .fastest_pass_time = milliseconds(10)},
+                 .fastest_pass_time = milliseconds(10),
+                 .company = Company::kHere},
   };
   EXPECT_EQ(size.Next(beside_a_cpu), PassCount(1));
   EXPECT_EQ(size.Next(WithOneGpu(PassCount(1))), PassCount(1));
@@ -244,6 +247,29 @@ TEST(BatchSizeTest, ADeviceAloneIsNeverLimited) {
                        .devices = base::quantity::DeviceCount(2),
                        .others = {}}),
             PassCount(2));
+}
+
+// A device that starts a product before the devices it expects has no one
+// to compare with. Its first batch of the product is one pass, as a blind
+// one. Its next batch, and the first of a product it starts with company,
+// last the target: 10 passes of 10 ms.
+TEST(BatchSizeTest, ADeviceAheadOfTheOthersTakesOnePassFirst) {
+  BatchSize size;
+  size.Rendered(PassCount(1), milliseconds(10));
+  size.ForProduct(base::quantity::PixelCount(1));
+  const SharedPasses ahead{
+      .left = PassCount(16),
+      .devices = base::quantity::DeviceCount(1),
+      .others = {.pass_time_together = {},
+                 .fastest_pass_time = {},
+                 .company = Company::kToCome},
+  };
+  EXPECT_EQ(size.Next(ahead), PassCount(1));
+  size.Rendered(PassCount(1), milliseconds(10));
+  EXPECT_EQ(size.Next(ahead), PassCount(10));
+
+  size.ForProduct(base::quantity::PixelCount(1));
+  EXPECT_EQ(size.Next(kAlone), PassCount(10));
 }
 
 // The time lasts the run, as a time per sample. The first product, of 1000

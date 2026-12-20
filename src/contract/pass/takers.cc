@@ -9,6 +9,7 @@
 // 2. After each batch, the device stores its time per pass in its seat.
 // 3. Before each batch, the device reads every other seat. It sums the
 //    rates of those that show a time, and finds the fastest.
+//    A device alone sees whether devices it expects are still to come.
 // 4. A step aside takes one from the count only while the count is above
 //    one, in a compare-and-swap loop. The seat then shows no time.
 // 5. The Taker leaves: it frees its seat, and takes one from the count
@@ -55,6 +56,7 @@ Taker::Taker(Takers& takers,
              PassFeed* UMBRA_NULLABLE feed)
     : takers_(&takers), feed_(feed) {
   takers.count_.fetch_add(1, std::memory_order_relaxed);
+  takers.joined_.fetch_add(1, std::memory_order_relaxed);
   for (std::size_t seat = 0; seat < takers.seats_.size(); ++seat) {
     double free = kFree;
     if (takers.seats_.at(seat).compare_exchange_strong(
@@ -109,12 +111,25 @@ OtherDevices Taker::Others() const {
     fastest = fastest == 0.0 ? time : std::min(fastest, time);
   }
   if (rate == 0.0) {
-    return {};
+    return {
+        .pass_time_together = {},
+        .fastest_pass_time = {},
+        .company = Coming(),
+    };
   }
   return {
       .pass_time_together = std::chrono::duration<double>(1.0 / rate),
       .fastest_pass_time = std::chrono::duration<double>(fastest),
+      .company = Company::kHere,
   };
+}
+
+Company Taker::Coming() const {
+  const std::uint32_t count = takers_->count_.load(std::memory_order_relaxed);
+  const std::uint32_t joined = takers_->joined_.load(std::memory_order_relaxed);
+  const std::uint32_t expected =
+      takers_->expected_.load(std::memory_order_relaxed);
+  return count <= 1 && joined < expected ? Company::kToCome : Company::kHere;
 }
 
 Aside Taker::StepAside() {

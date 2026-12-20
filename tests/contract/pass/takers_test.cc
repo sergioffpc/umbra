@@ -138,5 +138,26 @@ TEST(TakersTest, ADeviceAsideLeavesTheCountAsItIs) {
   EXPECT_DOUBLE_EQ(SeenBy(gpu).fastest, 5.0);
 }
 
+// A device alone sees company to come until every device the takers expect
+// has joined. A device that left does not come back as company to come.
+TEST(TakersTest, ADeviceAloneSeesTheDevicesToCome) {
+  Takers takers;
+  takers.Expect(DeviceCount(2));
+  const Taker cpu(takers, milliseconds(10));
+  EXPECT_EQ(cpu.Others().company, Company::kToCome);
+  {
+    const Taker gpu(takers, milliseconds(1));
+    EXPECT_EQ(cpu.Others().company, Company::kHere);
+  }
+  EXPECT_EQ(cpu.Others().company, Company::kHere);
+}
+
+// Takers that expect nothing see no company to come.
+TEST(TakersTest, TakersThatExpectNothingSeeNoneToCome) {
+  Takers takers;
+  const Taker cpu(takers, milliseconds(10));
+  EXPECT_EQ(cpu.Others().company, Company::kHere);
+}
+
 }  // namespace
 }  // namespace umbra::contract::pass

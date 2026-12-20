@@ -257,6 +257,7 @@ void BM_PassTail(benchmark::State& state) {
   double occupancy = 0.0;
   for (auto _ : state) {
     contract::pass::PassCounter counter{base::quantity::SampleCount(passes)};
+    counter.ExpectDevices(base::quantity::DeviceCount(devices));
     std::vector<SimulatedRun> runs(devices);
     // Every device starts once all are made, as a render starts them
     // together. The threads join as the block ends.

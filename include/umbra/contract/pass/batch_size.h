@@ -57,6 +57,10 @@
 // When the limit gives no pass, the device takes none. It leaves the passes
 // to the others (include/umbra/contract/pass/takers.h).
 //
+// A device that starts a product before the others it expects has no one
+// to compare with. So its first batch of the product is one pass, as a
+// blind batch is. The others then join, and the limit applies.
+//
 // Guided self-scheduling gives each processor 1/D of the iterations left
 // (Polychronopoulos and Kuck). Factoring gives half of that (Hummel,
 // Schonberg and Flynn). Half keeps the first takers from ending last, when
@@ -93,6 +97,15 @@ inline constexpr std::chrono::duration<double> kBatchTarget =
 // from 0 to 1.
 inline constexpr double kPassTimeWeight = 0.5;
 
+// Whether a device alone on a product waits for company: devices the
+// product expects that have not joined it yet.
+enum class Company : std::uint8_t {
+  // Every device the product expects has joined, or another device takes.
+  kHere,
+  // The device takes alone, and devices it expects are still to come.
+  kToCome,
+};
+
 // The other devices that take passes of the product now, as they timed
 // themselves. Devices that have no time yet count in neither.
 struct OtherDevices {
@@ -102,6 +115,8 @@ struct OtherDevices {
   // The time per pass of the fastest other device. Zero when no other
   // device shows a time.
   std::chrono::duration<double> fastest_pass_time{};
+  // Whether devices are still to come, while none takes.
+  Company company = Company::kHere;
 };
 
 // What a device shares when it sizes a batch.
@@ -138,6 +153,7 @@ class BatchSize {
   // 1. The device calls it as each product starts.
   void ForProduct(base::quantity::PixelCount pixels) {
     pixels_ = std::max(pixels, base::quantity::PixelCount(1));
+    product_ = Product::kStarting;
   }
 
   // The time per pass of the product, at the smoothed time per sample. None
@@ -160,7 +176,11 @@ class BatchSize {
       return *fixed_;
     }
     const std::optional<std::chrono::duration<double>> pass_time = PassTime();
-    if (!pass_time.has_value()) {
+    // A device that starts a product ahead of the others takes one pass,
+    // as it would blind. A larger batch could end after the others render
+    // every other pass.
+    if (!pass_time.has_value() || (product_ == Product::kStarting &&
+                                   shared.others.company == Company::kToCome)) {
       return base::quantity::PassCount(1);
     }
     return std::min({
@@ -177,6 +197,7 @@ class BatchSize {
     const std::chrono::duration<double> newest =
         time / (static_cast<double>(passes.Value()) *
                 static_cast<double>(pixels_.Value()));
+    product_ = Product::kStarted;
     if (!sample_time_.has_value()) {
       sample_time_ = newest;
       return;
@@ -246,6 +267,12 @@ class BatchSize {
   // The smoothed time per sample: one pass of one pixel. None before the
   // first batch of the run.
   std::optional<std::chrono::duration<double>> sample_time_;
+  // Whether the device has rendered a batch of the product.
+  enum class Product : std::uint8_t {
+    kStarting,
+    kStarted,
+  };
+  Product product_ = Product::kStarting;
 };
 
 }  // namespace umbra::contract::pass

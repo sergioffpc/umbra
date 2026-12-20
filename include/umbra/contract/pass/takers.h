@@ -39,7 +39,9 @@ namespace umbra::contract::pass {
 // The most devices whose times the takers of one product hold. A machine
 // has a few CPU NUMA nodes and GPUs. A device past them takes passes, and
 // counts among the devices that take, but the others do not see its time.
-inline constexpr base::quantity::DeviceCount kMostTimedTakers{64};
+// 63 seats end the takers, and the PassCounter that holds them, on a cache
+// line's end.
+inline constexpr base::quantity::DeviceCount kMostTimedTakers{63};
 
 // The devices that take a product's passes now. One PassCounter holds one.
 // Thread-safe, and lock-free.
@@ -51,6 +53,13 @@ class Takers {
   Takers(Takers&&) = delete;
   Takers& operator=(Takers&&) = delete;
   ~Takers() = default;
+
+  // Says that `devices` devices take the product's passes, unless some sit
+  // out. Called once, before any device joins. A device that takes alone
+  // while others are still to come sizes its first batch for that.
+  void Expect(base::quantity::DeviceCount devices) {
+    expected_.store(devices.Value(), std::memory_order_relaxed);
+  }
 
   // The devices that take now: those that joined, and have neither left nor
   // stepped aside. It may change as it is read.
@@ -71,6 +80,10 @@ class Takers {
   // reads and writes it in one read-modify-write. So two devices never both
   // see themselves as the last.
   std::atomic<std::uint32_t> count_{0};
+  // The devices Expect says, and those that ever joined, as raw numbers an
+  // atomic adds to. Relaxed: they size a batch, and publish no data.
+  std::atomic<std::uint32_t> expected_{0};
+  std::atomic<std::uint32_t> joined_{0};
 };
 
 // What a device's step aside did. See Taker::StepAside.
@@ -119,6 +132,10 @@ class Taker {
     kTaking,
     kAside,
   };
+
+  // Whether devices the takers expect are still to come, while no other
+  // device takes.
+  [[nodiscard]] Company Coming() const;
 
   // Wakes the devices that wait on the feed, if any.
   void Wake() const;

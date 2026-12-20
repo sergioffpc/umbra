@@ -398,6 +398,8 @@ struct RenderPass::Prepared {
     // The devices swap and zero into their host films. The films go as
     // partial films to whoever handed out the passes.
     frame.partial_films = &product_passes->Rendering(index, partial);
+    passes.ExpectDevices(base::quantity::DeviceCount(
+        static_cast<std::uint32_t>(pass.devices_.size())));
   }
 
   // The last of the partial films goes, because nothing renders into the
