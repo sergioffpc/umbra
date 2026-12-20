@@ -84,6 +84,12 @@ void PostDevicesOf(const Member& member,
       std::chrono::steady_clock::now());
 }
 
+// The T that a block carries for the chosen `interval`: its T, to the
+// nanosecond, as the protocol holds it.
+std::chrono::nanoseconds BlockIntervalOf(const FilmInterval& interval) {
+  return std::chrono::round<std::chrono::nanoseconds>(interval.interval);
+}
+
 }  // namespace
 
 bool FramePasses::IsStopping() const {
@@ -242,6 +248,8 @@ ProductFrameState* UMBRA_NULLABLE FramePasses::HandBlock(Member& member) {
 
 void FramePasses::SendEnd(Member& member,
                           const ProductFrameState& product_frame) {
+  const std::chrono::nanoseconds interval =
+      BlockIntervalOf(member.film_interval);
   members_->Send(member, network::protocol::PassBlock{
                              .product =
                                  {
@@ -249,7 +257,7 @@ void FramePasses::SendEnd(Member& member,
                                      .product = product_frame.figures.product,
                                  },
                              .passes = {},
-                             .film_interval = member.film_interval.interval,
+                             .film_interval = interval,
                          });
 }
 
@@ -306,7 +314,7 @@ void FramePasses::Hand(Member& member, ProductFrameState& product_frame,
                                      .product = product_frame.figures.product,
                                  },
                              .passes = passes,
-                             .film_interval = interval.interval,
+                             .film_interval = BlockIntervalOf(interval),
                          });
 }
 

@@ -2,10 +2,11 @@
 // Copyright The Umbra Authors
 //
 // Tests the messages of a render node's run as they cross a connection
-// (include/umbra/network/protocol/protocol.h). The tests check four
+// (include/umbra/network/protocol/protocol.h). The tests check five
 // properties:
 //
 // - each message reads back as it was sent;
+// - a message read from the wire is sent again as the same bytes;
 // - a partial film's planes arrive as one stream of floats in the film's
 //   order, however its chunks cut them;
 // - a payload of the wrong length is refused, not read as something else;
@@ -24,7 +25,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
-#include <limits>
 #include <optional>
 #include <span>
 #include <type_traits>
@@ -532,13 +532,14 @@ contract::metric::PhaseTime Nanoseconds(std::int64_t count) {
 }
 
 // Returns a render node's figures whose every duration has a value of its
-// own. Each is a second and a count of nanoseconds, from 1 on, in the order
-// the figures declare them. No double holds such a time exactly, so only a
-// field that crosses as its nanoseconds reads back with its count.
-RenderNodeFigures FiguresOfDurations() {
-  constexpr std::int64_t kSecond = 1'000'000'000;
-  std::int64_t count = 0;
-  const auto next = [&count] { return Nanoseconds(kSecond + ++count); };
+// own. The durations are `first` nanoseconds, then a `step` more each, in
+// the order the figures declare them.
+RenderNodeFigures FiguresOfDurations(std::int64_t first, std::int64_t step) {
+  std::int64_t count = first - step;
+  const auto next = [&count, step] {
+    count += step;
+    return Nanoseconds(count);
+  };
   RenderNodeFigures figures;
   contract::metric::LoadStatistics load;
   load.time = next();
@@ -617,11 +618,13 @@ std::vector<std::optional<contract::metric::PhaseTime>> DurationsOf(
 }
 
 // Every duration of a render node's figures reads back to the nanosecond.
-// Each of them is sent as a second and its own count of nanoseconds, and
-// reads back as that count.
+// Each of them is sent as a second and its own count of nanoseconds, from 1
+// on, and reads back as that count. No double holds such a time exactly, so
+// only a field that crosses as its nanoseconds reads back with its count.
 TEST(ProtocolTest, EveryDurationOfTheFiguresReadsBackToTheNanosecond) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  ASSERT_TRUE(Send(*pair.render_node, FiguresOfDurations()).has_value());
+  ASSERT_TRUE(Send(*pair.render_node, FiguresOfDurations(1'000'000'001, 1))
+                  .has_value());
   const auto figures =
       ReadFigures(Next(*pair.coordinator_node, MessageKind::kFigures));
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -637,6 +640,60 @@ TEST(ProtocolTest, EveryDurationOfTheFiguresReadsBackToTheNanosecond) {
                                  static_cast<std::int64_t>(index)))
         << index;
   }
+}
+
+// Figures read from the wire are sent again as the same bytes, whatever
+// count each duration has. A double of seconds holds a count of about 50
+// days only to the nearest few nanoseconds. Read, written and read again, a
+// count moves by none of them. Each duration here is 4 315 422 224 325 012
+// ns, then 217 ns more each. Rounded to the nanosecond nearest its double,
+// each such count would move by one at each round trip.
+TEST(ProtocolTest, FiguresReadFromTheWireAreSentAsTheSameBytes) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(
+      Send(*pair.render_node, FiguresOfDurations(4'315'422'224'325'012, 217))
+          .has_value());
+  const std::vector<std::byte> first =
+      Next(*pair.coordinator_node, MessageKind::kFigures);
+  const auto figures = ReadFigures(first);
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+
+  ASSERT_TRUE(Send(*pair.render_node, *figures).has_value());
+  const std::vector<std::byte> second =
+      Next(*pair.coordinator_node, MessageKind::kFigures);
+  EXPECT_EQ(second, first);
+  const auto again = ReadFigures(second);
+  ASSERT_TRUE(again.has_value()) << again.error().message();
+  ASSERT_TRUE(Send(*pair.render_node, *again).has_value());
+  EXPECT_EQ(Next(*pair.coordinator_node, MessageKind::kFigures), first);
+}
+
+// Figures whose duration would not cross again as its own count are
+// refused. The figures' time is sent as 2⁶² + 1024 ns, then its count is
+// changed to 2⁶² + 997 ns. That count reads as the same double, which
+// would cross again as 2⁶² + 1024 ns. So the figures do not read.
+TEST(ProtocolTest, FiguresWhoseDurationWouldNotCrossAgainAreRefused) {
+  constexpr std::int64_t kSent = (std::int64_t{1} << 62) + 1024;
+  RenderNodeFigures sent;
+  sent.time = std::chrono::nanoseconds(kSent);
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
+  std::vector<std::byte> bytes =
+      Next(*pair.coordinator_node, MessageKind::kFigures);
+  ASSERT_TRUE(ReadFigures(bytes).has_value());
+
+  const auto count = std::bit_cast<std::array<std::byte, 8>>(kSent);
+  const auto found = std::ranges::search(bytes, count);
+  ASSERT_FALSE(found.empty());
+  ASSERT_TRUE(
+      std::ranges::search(found.end(), bytes.end(), count.begin(), count.end())
+          .empty())
+      << "the count appears once";
+  const auto changed = std::bit_cast<std::array<std::byte, 8>>(kSent - 27);
+  std::ranges::copy(changed, found.begin());
+  const auto figures = ReadFigures(bytes);
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kInvalidArgument);
 }
 
 // A duration crosses as a whole count of nanoseconds. A time finer than a
@@ -787,8 +844,7 @@ TEST(ProtocolTest, ABlockReadsBackWithItsFilmInterval) {
 
 // A block's T crosses as its nanoseconds, in 64 bits, the last field of
 // the block. A T of 1.000000001 s is 1 000 000 001 on the wire, and reads
-// back to the nanosecond. A block with a T of zero, below zero, infinite or
-// NaN does not read.
+// back to the nanosecond. A block with a T of zero or below does not read.
 TEST(ProtocolTest, ABlocksFilmIntervalCrossesAsItsNanoseconds) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(
@@ -806,21 +862,19 @@ TEST(ProtocolTest, ABlocksFilmIntervalCrossesAsItsNanoseconds) {
   EXPECT_EQ(on_the_wire, 1'000'000'001);
   const auto block = ReadBlock(payload);
   ASSERT_TRUE(block.has_value()) << block.error().message();
-  EXPECT_EQ(std::chrono::round<std::chrono::nanoseconds>(block->film_interval),
-            std::chrono::nanoseconds(1'000'000'001));
+  EXPECT_EQ(block->film_interval, std::chrono::nanoseconds(1'000'000'001));
 
-  for (const double interval :
-       {0.0, -1.0, std::numeric_limits<double>::infinity(),
-        std::numeric_limits<double>::quiet_NaN()}) {
-    ASSERT_TRUE(Send(*pair.coordinator_node,
-                     PassBlock{.product = At(0, 0),
-                               .passes = Passes(0, 1),
-                               .film_interval =
-                                   std::chrono::duration<double>(interval)})
-                    .has_value());
+  for (const std::chrono::nanoseconds interval :
+       {std::chrono::nanoseconds(0), std::chrono::nanoseconds(-1),
+        std::chrono::nanoseconds::min()}) {
+    ASSERT_TRUE(
+        Send(*pair.coordinator_node, PassBlock{.product = At(0, 0),
+                                               .passes = Passes(0, 1),
+                                               .film_interval = interval})
+            .has_value());
     const auto refused =
         ReadBlock(Next(*pair.render_node, MessageKind::kBlock));
-    ASSERT_FALSE(refused.has_value()) << interval;
+    ASSERT_FALSE(refused.has_value()) << interval.count();
     EXPECT_EQ(refused.error().code(), base::core::ErrorCode::kInvalidArgument);
   }
 }
@@ -840,7 +894,7 @@ TEST(ProtocolTest, ABlockCrossesAsFourNumbersAndItsFilmInterval) {
   });
   const PassBlock sent{.product = At(0x04030201, 0x08070605),
                        .passes = Passes(0x0c0b0a09, 0x100f0e0d),
-                       .film_interval = std::chrono::duration<double>(12.5)};
+                       .film_interval = std::chrono::milliseconds(12500)};
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
   EXPECT_EQ(Next(*pair.render_node, MessageKind::kBlock), bytes);
@@ -853,40 +907,28 @@ TEST(ProtocolTest, ABlockCrossesAsFourNumbersAndItsFilmInterval) {
   EXPECT_EQ(block->film_interval, sent.film_interval);
 }
 
-// A block's T reads as a double of seconds, and a count past 2⁵¹ may not
-// survive it. 2⁶³ − 17 ns rounds to 2⁶³, and would cross again as the
-// largest count, which stands for a longer T. 2⁶² + 997 ns would cross
-// again as 2⁶² + 1024. Neither block reads, so every block that reads
-// crosses again as itself.
-TEST(ProtocolTest, ABlockWhoseFilmIntervalDoesNotSurviveTheDoubleIsMalformed) {
-  const std::vector<std::byte> header = BytesOf({
-      0x02,
-      0x00,
-      0x00,
-      0x00,  // The frame.
-      0x01,
-      0x00,
-      0x00,
-      0x00,  // The product.
-      0x00,
-      0x00,
-      0x00,
-      0x00,  // The first pass.
-      0x01,
-      0x00,
-      0x00,
-      0x00,  // The pass after.
+// A block keeps its T to the nanosecond, however long. A T of 2⁶³ − 17 ns
+// lies where a double of seconds rounds up to 2⁶³ ns, past the largest
+// count. The block reads, and sent again it crosses as the same bytes.
+TEST(ProtocolTest, ABlockOfTheLongestFilmIntervalIsSentAsItWasRead) {
+  const std::vector<std::byte> bytes = BytesOf({
+      0x07, 0x00, 0x00, 0x00,                          // Frame 7.
+      0x00, 0x00, 0x00, 0x00,                          // Product 0.
+      0x00, 0x00, 0x00, 0x00,                          // No pass, from 0
+      0x00, 0x00, 0x00, 0x00,                          // to 0.
+      0xef, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,  // 2⁶³ − 17 ns.
   });
-  for (const std::vector<std::byte>& interval : {
-           BytesOf({0xef, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f}),
-           BytesOf({0xe5, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40}),
-       }) {
-    std::vector<std::byte> bytes = header;
-    bytes.insert(bytes.end(), interval.begin(), interval.end());
-    const auto block = ReadBlock(bytes);
-    ASSERT_FALSE(block.has_value());
-    EXPECT_EQ(block.error().code(), base::core::ErrorCode::kInvalidArgument);
-  }
+  const auto block = ReadBlock(bytes);
+  ASSERT_TRUE(block.has_value()) << block.error().message();
+
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(Send(*pair.coordinator_node, *block).has_value());
+  const std::vector<std::byte> sent =
+      Next(*pair.render_node, MessageKind::kBlock);
+  EXPECT_EQ(sent, bytes);
+  const auto again = ReadBlock(sent);
+  ASSERT_TRUE(again.has_value()) << again.error().message();
+  EXPECT_EQ(again->film_interval, block->film_interval);
 }
 
 // A heartbeat's payload is its frame, a little-endian 32-bit number, then

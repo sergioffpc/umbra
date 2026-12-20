@@ -67,6 +67,10 @@ or an array. A frame's, a product's or a pass's index crosses as its
 number, in 32 bits. Every struct crosses member by member. The planes of a
 partial film cross where they lie, as their bytes. Every duration crosses
 as its nanoseconds, a signed count of 64 bits
-(`docs/adr/0057-the-protocol-has-no-version-of-its-own.md`).
+(`docs/adr/0057-the-protocol-has-no-version-of-its-own.md`). A message read
+from the wire is written again as the same bytes. So the messages of
+`protocol.h` hold each duration in whole nanoseconds. A render node's
+figures hold durations of fractional seconds. Each of those crosses as a
+count that reads back as the same duration (`wire.h`, `NanosecondsOf`).
 
 The tests are in `tests/network/protocol/`.

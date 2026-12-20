@@ -58,6 +58,11 @@ using ::umbra::render::frontend::session::StageRender;
 // computes. The budget f is a float, which rounds a T in its last digits.
 constexpr double kNear = 1e-5;
 
+// The T that `block` carries, in seconds.
+double SecondsOf(const network::protocol::PassBlock& block) {
+  return duration<double>(block.film_interval).count();
+}
+
 class FilmIntervalTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
@@ -122,7 +127,7 @@ TEST_F(FilmIntervalTest, FilmsOfAFewTenthsAmongFourRenderNodesSettleAtTwelve) {
   for (int film = 0; film < 3; ++film) {
     first.SendFilmCosting(0, block.passes, run.clock(), milliseconds(300));
     block = first.AskProduct(0);
-    EXPECT_NEAR(block.film_interval.count(), 12.0, kNear) << film;
+    EXPECT_NEAR(SecondsOf(block), 12.0, kNear) << film;
   }
 }
 
@@ -229,18 +234,18 @@ TEST_F(FilmIntervalTest, TIsChosenAgainAsRenderNodesJoinAndLeave) {
   network::protocol::PassBlock block = first.AskProduct(0);
   first.SendFilmCosting(0, block.passes, run.clock(), milliseconds(300));
   block = first.AskProduct(0);
-  EXPECT_NEAR(block.film_interval.count(), 3.0, kNear);
+  EXPECT_NEAR(SecondsOf(block), 3.0, kNear);
 
   // No partial film comes between. The join and the leave alone change T.
   FakeRenderNode second(run, 1, 0, "render-02");
   ASSERT_TRUE(second.Join().has_value());
   ASSERT_EQ(second.AwaitFrame(), 0U);
-  EXPECT_NEAR(first.AskProduct(0).film_interval.count(), 6.0, kNear);
+  EXPECT_NEAR(SecondsOf(first.AskProduct(0)), 6.0, kNear);
 
   second.Leave("asked to stop");
   // The coordinator node closes the connection of a render node that left.
   EXPECT_EQ(second.Next().kind, MessageKind::kNone);
-  EXPECT_NEAR(first.AskProduct(0).film_interval.count(), 3.0, kNear);
+  EXPECT_NEAR(SecondsOf(first.AskProduct(0)), 3.0, kNear);
 }
 
 }  // namespace

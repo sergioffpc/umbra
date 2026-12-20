@@ -58,7 +58,9 @@
 // The coordinator node chooses T, and may change it from one block to the next
 // (include/umbra/coordinator/run/film_interval.h). The render node schedules
 // its partial films by the T of the last block it received. Before its first
-// block, T is kFirstFilmInterval.
+// block, T is kFirstFilmInterval. A block holds T in whole nanoseconds, as
+// the wire carries it. So a block read from the wire is sent again as the
+// same bytes.
 //
 // Partial films. A partial film merges the render node's device films of a
 // product frame. It holds each pixel's count of samples, and the running
@@ -129,7 +131,8 @@ inline constexpr std::uint64_t kFilmChunkBytes =
 // coordinator node chooses (include/umbra/coordinator/run/film_interval.h). So
 // the render node's first film comes soon. The coordinator node's choice of T
 // waits on that film.
-inline constexpr std::chrono::duration<double> kFirstFilmInterval{1.0};
+inline constexpr std::chrono::nanoseconds kFirstFilmInterval =
+    std::chrono::seconds(1);
 
 // One render product at one frame, as the wire names it.
 struct ProductFrame {
@@ -284,7 +287,7 @@ struct PassBlock {
   // T, the render node's film interval, above 0. The coordinator node chose it
   // when it sized the block. From now on, the render node sends a partial
   // film of each product frame every T.
-  std::chrono::duration<double> film_interval{kFirstFilmInterval};
+  std::chrono::nanoseconds film_interval{kFirstFilmInterval};
 };
 
 // kFilmReady: the render node has a partial film of a product frame to
