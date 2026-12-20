@@ -87,7 +87,7 @@ struct PixelChannels {
   // The channels, `count` of them, then zeros.
   std::array<float, 4> values{};
   // How many channels the var has.
-  std::uint32_t count = 0;
+  base::quantity::ChannelCount count;
 };
 
 // The channels that `value` gives a var of `source`. Here the quantities
@@ -104,7 +104,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
                 std::get<1>(values),
                 std::get<2>(values),
             },
-        .count = 3,
+        .count = base::quantity::ChannelCount(3),
     };
   };
   switch (source) {
@@ -117,10 +117,13 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
                   std::get<2>(value.color.xyz),
                   value.alpha,
               },
-          .count = 4,
+          .count = base::quantity::ChannelCount(4),
       };
     case contract::product::VarSource::kDepth:
-      return {.values = {value.depth.Value()}, .count = 1};
+      return {
+          .values = {value.depth.Value()},
+          .count = base::quantity::ChannelCount(1),
+      };
     case contract::product::VarSource::kNormal:
       return three({value.normal.x(), value.normal.y(), value.normal.z()});
     case contract::product::VarSource::kAlbedo:
@@ -180,7 +183,7 @@ UMBRA_HOST_DEVICE inline void UpdatePixel(
     const PixelChannels& channels, const contract::film::PassCounts& counts,
     std::span<float> pixel) UMBRA_NONBLOCKING {
   const std::span<const float> given =
-      std::span(channels.values).first(channels.count);
+      std::span(channels.values).first(channels.count.Value());
   auto next = pixel.begin();
   for (const float channel :
        given.first(given.size() < pixel.size() ? given.size() : pixel.size())) {
