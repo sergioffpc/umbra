@@ -94,7 +94,7 @@ code and the GitHub issues:
 | Vertex connection and merging, photon mapping | Adds photon density estimation to BDPT, for caustics and specular-diffuse-specular paths. | [✓][M] §3.4 | [✓][rm-vcm] | — | ISSUE #587 |
 | Manifold next event estimation | Connects a shading point to a light through refractive interfaces, for caustics seen through glass. | [✓][M] §3.4 | [✓][rm-manifold] | — | ISSUE #583 |
 | Path guiding | Learns where indirect light comes from and samples toward it, mixed with BSDF sampling by MIS. | [✓][M] §3.4 (Vorba et al. 2014) | [✓][rm-guiding] | — | ISSUE #28 |
-| Many-light sampling | Chooses lights from a hierarchy, in proportion to their estimated contribution, so the cost does not grow with the number of lights. | [✓][M] §3.4 (light hierarchy) | — | [✓][a-gls] (Global Light Sampling) | RULED OUT (for now, #100) |
+| Many-light sampling | Chooses lights from a hierarchy, in proportion to their estimated contribution, so the cost does not grow with the number of lights. | [✓][M] §3.4 (light hierarchy) | — | [✓][a-gls] (Global Light Sampling) | ISSUE #1113 |
 | Ray depth limits | Caps path length, per lobe type in RenderMan and Arnold. | [✓][M] §4 | [✓][rm-tracedepth] | [✓][a-raydepth] | ISSUE #102 (a maximum depth only) |
 | Nested dielectrics | Resolves overlapping refractive volumes, such as liquid in a glass, by a priority per object. | [✓][M] §3.4 (volume priorities) | [✓][rm-nested] | [✓][a-nested] | ISSUE #592 |
 | Stochastic opacity and cutouts | Lets rays pass through a surface with a probability from its opacity or presence, as for leaves cut from cards. | [✓][M] §3.4 (transparency for occlusion rays) | [✓][rm-presence] | [✓][a-opacity] | ISSUE #593 |
