@@ -49,8 +49,10 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/prototype.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/device/memory/accel_update.h"
 
@@ -360,7 +362,7 @@ Result<void> RefitOrRebuild(GpuPrototype& held, memory::AccelUpdate update,
   return BuildGas(held, GasBuild::kRefit, gpu).transform([&] {
     Log(base::diagnostic::LogLevel::kTrace,
         "{}: refitted the GAS of {} ({} of {})", gpu.name, held.path,
-        held.refits, memory::kMaxRefits);
+        held.refits, memory::kMaxRefits.Value());
   });
 }
 
@@ -371,8 +373,13 @@ memory::HeldAccel HeldOf(const GpuPrototype& held) {
       .kind = held.deformation == Deformation::kDeforms
                   ? memory::AccelKind::kRefittable
                   : memory::AccelKind::kStatic,
-      .points = {.motion_samples = held.motion_keys, .count = held.point_count},
-      .refits = static_cast<int>(held.refits),
+      .points =
+          {
+              .motion_samples =
+                  base::quantity::MotionSampleCount(held.motion_keys),
+              .count = contract::prim::PointCount(held.point_count),
+          },
+      .refits = memory::RefitCount(held.refits),
   };
 }
 

@@ -125,7 +125,7 @@ __device__ light::EmitterTable Emitters() {
                      arrays.placement_count},
       .cumulative = {ArrayAt<const float>(arrays.cumulative),
                      arrays.cumulative_count},
-      .infinite = {ArrayAt<const std::uint32_t>(arrays.infinite),
+      .infinite = {ArrayAt<const light::EmitterIndex>(arrays.infinite),
                    arrays.infinite_count},
       .scene = arrays.scene,
   };
@@ -216,7 +216,7 @@ __device__ integrator::ArrivingPath ArrivingOf(std::uint32_t path,
       .throughput = paths.throughputs[path],
       .scattering = paths.scatterings[path],
       .wavelengths = paths.wavelengths[path],
-      .bounces = bounces,
+      .bounces = integrator::BounceCount(bounces),
   };
 }
 
@@ -310,17 +310,18 @@ struct Shaded {
 // `bounces` bounces.
 __device__ void AddEmitterLight(std::uint32_t path, std::uint32_t bounces,
                                 const PathRay& ray, const PathHit& hit) {
-  AddLight(path, integrator::EmitterLight(Emitters(), ArrivingOf(path, bounces),
-                                          {
-                                              .emitter = hit.element,
-                                              .side = hit.side,
-                                              .normal = hit.normal,
-                                              .origin = ray.origin,
-                                              .direction = ray.direction,
-                                              .time = ray.time,
-                                              .parameter = hit.parameter,
-                                          },
-                                          Tables()));
+  AddLight(path, integrator::EmitterLight(
+                     Emitters(), ArrivingOf(path, bounces),
+                     {
+                         .emitter = light::EmitterIndex(hit.element),
+                         .side = hit.side,
+                         .normal = hit.normal,
+                         .origin = ray.origin,
+                         .direction = ray.direction,
+                         .time = ray.time,
+                         .parameter = hit.parameter,
+                     },
+                     Tables()));
 }
 
 // Moves `path` on along `next`, the ray, the weight and the scattering of
@@ -365,7 +366,8 @@ __device__ Shaded ShadePath(std::uint32_t path, std::uint32_t bounces) {
                   .ratios = integrator::RatiosAfter(paths.scatterings[path]),
               },
       },
-      paths.samplers[path], Emitters(), Tables(), bounces);
+      paths.samplers[path], Emitters(), Tables(),
+      integrator::BounceCount(bounces));
   Shaded shaded;
   if (!integrator::IsBlack(shading.direct.light)) {
     paths.pending[path] = {.ray = shading.direct.shadow_ray,
@@ -458,9 +460,9 @@ __device__ void ReportHit(PathHit hit) {
 __device__ void FoldIntoFilm(const integrator::PixelSums& sums,
                              std::uint64_t sample) {
   // A sample is dropped only after a fault, so the atomic is rare.
-  if (sums.dropped() > 0) {
+  if (sums.dropped() > base::quantity::SampleCount()) {
     atomicAdd(reinterpret_cast<unsigned long long*>(&Control().dropped),
-              static_cast<unsigned long long>(sums.dropped()));
+              static_cast<unsigned long long>(sums.dropped().Value()));
   }
   const std::uint64_t pixels = PixelCount();
   const Pixel pixel = PixelAt(sample % pixels);
@@ -492,7 +494,7 @@ __device__ render::backend::sampler::Sampler SamplerOf(std::uint64_t sample) {
       .frame = params.frame,
       .passes = params.passes,
   };
-  return integrator::SamplerOf(sampling, pixel.column, pixel.row, pass);
+  return integrator::SamplerOf(sampling, {pixel.column, pixel.row}, pass);
 }
 
 }  // namespace
@@ -540,7 +542,7 @@ extern "C" __global__ void __raygen__camera() {
       backend::SamplerOf(sample);
   const umbra::render::backend::camera::CameraRay ray =
       umbra::render::backend::camera::GenerateRay(
-          params.camera, pixel.column, pixel.row,
+          params.camera, {pixel.column, pixel.row},
           integrator::DrawCameraSamples(sampler));
   const backend::PathArrays& paths = params.paths;
   paths.samplers[path] = sampler;

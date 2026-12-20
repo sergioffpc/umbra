@@ -58,6 +58,8 @@
 #include "paths.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
@@ -131,15 +133,17 @@ struct RenderState {
   // arena. They are made as the first product starts, and never read before
   // they are written.
   std::vector<std::unique_ptr<PathBuffer>> paths;
-  // The side of the device's tiles, in pixels. At least 1.
-  std::int32_t tile_size = kTileSize;
+  // The size of the device's tiles, in pixels across and down. At least 1
+  // each way.
+  base::math::Vector2i<base::math::Raster> tile_size = kTileSize;
 };
 
 // A device's render state that holds nothing yet, made on the arena of the
-// calling thread. Its tiles are `tile_size` pixels a side, at least 1. Logs
+// calling thread. Its tiles are `tile_size` pixels across and down, at least
+// 1 each way. Logs
 // the NUMA node the state lies on, as the device `name`, at debug level.
 [[nodiscard]] std::unique_ptr<RenderState> MakeRenderState(
-    std::string_view name, std::int32_t tile_size);
+    std::string_view name, base::math::Vector2i<base::math::Raster> tile_size);
 
 // Readies `state`, on the device's arena, to render the product that
 // `frame` describes. The product is seen by `camera`, and has a device film

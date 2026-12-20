@@ -57,7 +57,7 @@ TEST(PixelSumsTest, IsTheMeanOfItsSamples) {
   sums.Add(Miss());
   const pixel::PixelValue mean = sums.Mean();
   EXPECT_EQ(sums.samples(), base::quantity::SampleCount(2));
-  EXPECT_EQ(sums.dropped(), 0U);
+  EXPECT_EQ(sums.dropped(), base::quantity::SampleCount(0));
   EXPECT_EQ(mean.color.xyz, (std::array{2.5F, 3.0F, 3.5F}));
   EXPECT_EQ(mean.alpha, 1.0F);
   EXPECT_EQ(mean.albedo.rgb, (std::array{0.05F, 0.1F, 0.15F}));
@@ -86,7 +86,7 @@ TEST(PixelSumsTest, DropsASampleWithANaNInAnyChannel) {
     sums.Add(sample);
   }
   EXPECT_EQ(sums.samples(), base::quantity::SampleCount(1));
-  EXPECT_EQ(sums.dropped(), 4U);
+  EXPECT_EQ(sums.dropped(), base::quantity::SampleCount(4));
   const pixel::PixelValue mean = sums.Mean();
   const pixel::PixelValue expected = kept.Mean();
   EXPECT_EQ(mean.color.xyz, expected.color.xyz);
@@ -113,7 +113,7 @@ TEST(PixelSumsTest, DropsInfinitiesButTheDistanceOfAMiss) {
   sums.Add(behind);
   sums.Add(beyond);
   EXPECT_EQ(sums.samples(), base::quantity::SampleCount(1));
-  EXPECT_EQ(sums.dropped(), 3U);
+  EXPECT_EQ(sums.dropped(), base::quantity::SampleCount(3));
   EXPECT_EQ(sums.Mean().color.xyz, Hit().seen.xyz);
   EXPECT_EQ(sums.Mean().depth, kNoHitDistance);
 }

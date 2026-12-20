@@ -59,6 +59,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/quantity/index.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/device/memory/id_table.h"
@@ -123,13 +125,13 @@ std::unexpected<Error> Inconsistent(const memory::IdError& error,
 // - an id is added that `table` holds;
 // - an id not below `count` is still held once the ids are applied.
 template <typename Changes, typename Record, typename Id>
-Checked Apply(std::string_view kind, std::uint32_t count,
+Checked Apply(std::string_view kind, contract::prim::IdCount<Id> count,
               const Changes& changes, memory::IdTable<Record, Id>& table) {
   if (auto applied = memory::ApplyIds(changes, count, table).and_then([&] {
         return table.Shrink(count);
       });
       !applied.has_value()) {
-    return Inconsistent(applied.error(), kind, count);
+    return Inconsistent(applied.error(), kind, count.Value());
   }
   return {};
 }
@@ -205,22 +207,21 @@ std::size_t CountHeld(const memory::IdTable<Record, Id>& table) {
 // count. This is step 2 of a check. It stops at the first id that does not
 // apply.
 Checked ApplyAll(const contract::prim::ChangeSet& changes, State& state) {
-  return Apply("prototype", changes.ids.prototypes.Value(), changes.prototypes,
+  return Apply("prototype", changes.ids.prototypes, changes.prototypes,
                state.prototypes)
       .and_then([&] {
-        return Apply("light", changes.ids.lights.Value(), changes.lights,
-                     state.lights);
+        return Apply("light", changes.ids.lights, changes.lights, state.lights);
       })
       .and_then([&] {
-        return Apply("material", changes.ids.materials.Value(),
-                     changes.materials, state.materials);
+        return Apply("material", changes.ids.materials, changes.materials,
+                     state.materials);
       })
       .and_then([&] {
-        return Apply("camera", changes.ids.cameras.Value(), changes.cameras,
+        return Apply("camera", changes.ids.cameras, changes.cameras,
                      state.cameras);
       })
       .and_then([&] {
-        return Apply("texture", changes.ids.textures.Value(), changes.textures,
+        return Apply("texture", changes.ids.textures, changes.textures,
                      state.textures);
       });
 }
@@ -511,7 +512,7 @@ ChangeSetCheck::~ChangeSetCheck() = default;
 std::expected<void, Error> ChangeSetCheck::Check(
     const contract::prim::ChangeSet& changes) {
   // Step 1: log the change set, removals by the paths held before.
-  ++checked_;
+  checked_ += base::quantity::Count<ChangeSetTag>(1);
   UMBRA_LOG_DEBUG(kDevice,
                   "change set check: change set {}: {} added, {} updated, {} "
                   "removed",

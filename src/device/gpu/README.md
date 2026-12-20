@@ -47,6 +47,9 @@ Public headers (`include/umbra/device/gpu/`):
     `kResourceExhausted`.
   - `DescribeGpus` adds what the loader reads from sysfs: each GPU's NUMA
     node and the kernel driver's version.
+  - A GPU's `ComputeCapability`, the driver's `CudaVersion` and the
+    module's `OptixVersion` cross as the numbers CUDA and OptiX encode.
+    Each type's formatter writes the release: "sm_120", "13.4", "9.1.0".
 
 `backend/` is the module itself, built with `UMBRA_GPU` (see
 `cmake/UmbraCuda.cmake`). clang compiles its host code. nvcc compiles its

@@ -51,6 +51,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/prim_id.h"
 #include "umbra/contract/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -126,9 +127,9 @@ class IdTable {
 
   // Makes room for every id below `count`. It never shrinks. Every value
   // held stays at its address.
-  void Reserve(std::uint32_t count) {
-    if (count > slots_.size()) {
-      slots_.resize(count);
+  void Reserve(contract::prim::IdCount<Id> count) {
+    if (count.Value() > slots_.size()) {
+      slots_.resize(count.Value());
     }
   }
 
@@ -187,8 +188,8 @@ class IdTable {
   // the others. Otherwise it keeps what it holds, and fails with
   // kHeldOutOfRange and the first such id. It follows a kind's id count when
   // the count drops.
-  [[nodiscard]] IdStatus Shrink(std::uint32_t count) {
-    for (std::size_t index = count; index < slots_.size(); ++index) {
+  [[nodiscard]] IdStatus Shrink(contract::prim::IdCount<Id> count) {
+    for (std::size_t index = count.Value(); index < slots_.size(); ++index) {
       if (slots_.at(index) != nullptr) {
         return std::unexpected(IdError{
             .fault = IdFault::kHeldOutOfRange,
@@ -196,8 +197,8 @@ class IdTable {
         });
       }
     }
-    if (count < slots_.size()) {
-      slots_.resize(count);
+    if (count.Value() < slots_.size()) {
+      slots_.resize(count.Value());
     }
     return {};
   }
@@ -241,9 +242,11 @@ namespace internal {
 // Fails with kOutOfRange when `key` is not below `count`, the id count of
 // its kind. The table checks only its own size, which Reserve never
 // shrinks. So the count is checked apart.
-inline IdStatus CheckBelow(std::uint32_t key, std::uint32_t count) {
-  if (key >= count) {
-    return std::unexpected(IdError{.fault = IdFault::kOutOfRange, .id = key});
+template <typename Id>
+IdStatus CheckBelow(Id key, contract::prim::IdCount<Id> count) {
+  const auto index = std::to_underlying(key);
+  if (index >= count.Value()) {
+    return std::unexpected(IdError{.fault = IdFault::kOutOfRange, .id = index});
   }
   return {};
 }
@@ -251,12 +254,11 @@ inline IdStatus CheckBelow(std::uint32_t key, std::uint32_t count) {
 // Drops the ids `removed` from `table`. The table must hold them, and each
 // must be below `count`. This is step 1 of ApplyIds.
 template <typename T, typename Id>
-IdStatus RemoveIds(std::span<const Id> removed, std::uint32_t count,
-                   IdTable<T, Id>& table) {
+IdStatus RemoveIds(std::span<const Id> removed,
+                   contract::prim::IdCount<Id> count, IdTable<T, Id>& table) {
   for (const Id key : removed) {
-    if (auto done = CheckBelow(std::to_underlying(key), count).and_then([&] {
-          return table.Remove(key);
-        });
+    if (auto done =
+            CheckBelow(key, count).and_then([&] { return table.Remove(key); });
         !done.has_value()) {
       return done;
     }
@@ -268,14 +270,15 @@ IdStatus RemoveIds(std::span<const Id> removed, std::uint32_t count,
 // that no id comes twice. This is step 2 of ApplyIds. It changes nothing,
 // since the device fills the values of the updated ids itself.
 template <typename View, typename T, typename Id>
-IdStatus CheckUpdated(std::span<const View> updated, std::uint32_t count,
+IdStatus CheckUpdated(std::span<const View> updated,
+                      contract::prim::IdCount<Id> count,
                       const IdTable<T, Id>& table) {
   std::vector<std::uint32_t> ids;
   ids.reserve(updated.size());
   for (const View& view : updated) {
     const Id key = IdOf(view);
     const auto index = std::to_underlying(key);
-    if (auto below = CheckBelow(index, count); !below.has_value()) {
+    if (auto below = CheckBelow(key, count); !below.has_value()) {
       return below;
     }
     if (!table.Contains(key)) {
@@ -297,11 +300,11 @@ IdStatus CheckUpdated(std::span<const View> updated, std::uint32_t count,
 // table must not hold the id yet, and each id must be below `count`. This
 // is step 3 of ApplyIds.
 template <typename View, typename T, typename Id>
-IdStatus AddIds(std::span<const View> added, std::uint32_t count,
+IdStatus AddIds(std::span<const View> added, contract::prim::IdCount<Id> count,
                 IdTable<T, Id>& table) {
   for (const View& view : added) {
     const Id key = IdOf(view);
-    if (auto done = CheckBelow(std::to_underlying(key), count).and_then([&] {
+    if (auto done = CheckBelow(key, count).and_then([&] {
           return table.Add(key, T());
         });
         !done.has_value()) {
@@ -327,7 +330,8 @@ IdStatus AddIds(std::span<const View> added, std::uint32_t count,
 // not apply, and keeps what it applied before that id. A device that must
 // not keep a partial change set applies it to a copy of its table.
 template <typename Changes, typename T, typename Id>
-[[nodiscard]] IdStatus ApplyIds(const Changes& changes, std::uint32_t count,
+[[nodiscard]] IdStatus ApplyIds(const Changes& changes,
+                                contract::prim::IdCount<Id> count,
                                 IdTable<T, Id>& table) {
   table.Reserve(count);
   return internal::RemoveIds(changes.removed, count, table)

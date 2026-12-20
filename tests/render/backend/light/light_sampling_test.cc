@@ -114,7 +114,7 @@ class Sampled {
   // Returns the mean density with which At draws `point` of the emitter
   // `emitter`, at the time 0.
   [[nodiscard]] float DensityAt(
-      std::uint32_t emitter,
+      EmitterIndex emitter,
       const base::math::Pointf<base::math::World>& point) const {
     return DensityOf(arrays_.View(), {.point = {}, .time = {}}, emitter, point)
         .Mean()
@@ -235,10 +235,10 @@ TEST(SampleLightTest, ReturnsTheProbabilityOfTheChoiceInItsDensity) {
   const base::math::Point2f<base::math::UnitSquare> point(0.3F, 0.7F);
   const float density = DensityOf(alone.At({.choice = 0.5F, .point = point}));
   const LightSample first = both.At({.choice = 0.2F, .point = point});
-  EXPECT_EQ(first.emitter, 0U);
+  EXPECT_EQ(first.emitter, EmitterIndex(0));
   EXPECT_FLOAT_EQ(DensityOf(first), 0.25F * density);
   const LightSample second = both.At({.choice = 0.3F, .point = point});
-  EXPECT_EQ(second.emitter, 1U);
+  EXPECT_EQ(second.emitter, EmitterIndex(1));
   EXPECT_FLOAT_EQ(DensityOf(second), 0.75F * density);
   EXPECT_FLOAT_EQ(second.radiance.Lanes().front(),
                   3.0F * first.radiance.Lanes().front());
@@ -325,8 +325,8 @@ TEST(DensityOfTest, IsZeroForALightNeverChosen) {
   dark.light.intensity = base::quantity::Nits<float>(0.0F);
   const PlacedLight lit(kSquare, {ToWorld::Translation(1.0, 0.0, 1.0)});
   const Sampled sampled({&dark.light, &lit.light});
-  EXPECT_EQ(sampled.DensityAt(0, {0.0F, 0.0F, 1.0F}), 0.0F);
-  EXPECT_FLOAT_EQ(sampled.DensityAt(1, {1.0F, 0.0F, 1.0F}),
+  EXPECT_EQ(sampled.DensityAt(EmitterIndex(0), {0.0F, 0.0F, 1.0F}), 0.0F);
+  EXPECT_FLOAT_EQ(sampled.DensityAt(EmitterIndex(1), {1.0F, 0.0F, 1.0F}),
                   2.0F * std::numbers::sqrt2_v<float>);
 }
 
@@ -345,7 +345,7 @@ TEST(SampleLightTest, DrawsAPointAsADelta) {
   below.light.normalization = contract::prim::Normalization::kNormalized;
   const Sampled lights({&above.light, &below.light});
   const LightSample sample = lights.At({.choice = 0.2F, .point = {0.3F, 0.6F}});
-  EXPECT_EQ(sample.emitter, 0U);
+  EXPECT_EQ(sample.emitter, EmitterIndex(0));
   EXPECT_TRUE(sample.density.Visit(
       [](const density::SpectralDensity<Density>& /*density*/) {
         return false;
@@ -420,7 +420,7 @@ TEST(DensityTowardTest, IsTheDensityOfTheSample) {
     ASSERT_GT(density, 0.0F);
     EXPECT_NE(sample.radiance, spectrum::SampledSpectrum());
     float total = 0.0F;
-    for (const std::uint32_t emitter : lights.Table().infinite) {
+    for (const EmitterIndex emitter : lights.Table().infinite) {
       if (emitter == sample.emitter) {
         total = DensityToward(lights.Table(), emitter, {}, sample.direction)
                     .Mean()

@@ -143,7 +143,7 @@ DepthFilm RenderDepth(std::int32_t tile_size) {
   DepthFilm film{.depth = std::vector<float>(pixels),
                  .counts = std::vector<float>(pixels)};
   const LeaningTriangle scene;
-  CpuDevice device(base::identity::NumaNode{0}, tile_size);
+  CpuDevice device(base::identity::NumaNode{0}, {tile_size, tile_size});
   const auto committed = device.Commit(scene.changes());
   EXPECT_TRUE(committed.has_value()) << committed.error().message();
 
@@ -185,7 +185,7 @@ TEST(CpuDeviceRenderTest, IsTheSameImageWhateverTheTileSize) {
   EXPECT_THAT(whole.depth, testing::Contains(testing::Truly([](float depth) {
                 return std::isfinite(depth);
               })));
-  for (const std::int32_t tile_size : {1, 7, kTileSize}) {
+  for (const std::int32_t tile_size : {1, 7, kTileSize.x()}) {
     SCOPED_TRACE(tile_size);
     const DepthFilm tiled = RenderDepth(tile_size);
     EXPECT_THAT(tiled.counts,

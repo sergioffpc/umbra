@@ -30,7 +30,8 @@ Public headers (`include/umbra/render/backend/density/`):
   - `ToSpace`: carries a density through a transform.
 - `discrete_choice.h`:
   - `Choose`: draws one element of a finite set, a heavier one more often,
-    and returns its probability.
+    and returns its index and its probability. The caller names what the
+    elements are, by the tag of their `Index`.
   - `CumulativeOf`: makes the table `Choose` reads.
   - `ProbabilityOf`: the probability with which `Choose` draws one element.
 - `spectral_density.h`:

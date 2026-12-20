@@ -57,6 +57,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/memory_policy.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
@@ -74,26 +76,27 @@ namespace {
 // of tiles, numbered from the top left tile.
 using TileRange = tbb::blocked_range2d<std::int32_t>;
 
-// The number of tiles of side `tile_size` that cover `pixels` pixels. The
-// last tile covers pixels only in part when `tile_size` does not divide
+// The number of tiles `tile_size` pixels long that cover `pixels` pixels.
+// The last tile covers pixels only in part when `tile_size` does not divide
 // them. It is 0 for no pixel.
 std::int32_t TilesAcross(std::int32_t pixels, std::int32_t tile_size) {
   return pixels <= 0 ? 0 : ((pixels - 1) / tile_size) + 1;
 }
 
 // The pixels of the tile at `row` and `column` of the grid of tiles over
-// `window`, of side `tile_size`. The tile is a square, cut at the window's
-// right and bottom edges.
+// `window`, of size `tile_size`. The tile is cut at the window's right and
+// bottom edges.
 contract::product::PixelWindow TileAt(
-    const contract::product::PixelWindow& window, std::int32_t tile_size,
-    std::int32_t row, std::int32_t column) [[clang::nonblocking]] {
-  const std::int32_t x_min = window.x_min + (column * tile_size);
-  const std::int32_t y_min = window.y_min + (row * tile_size);
+    const contract::product::PixelWindow& window,
+    const base::math::Vector2i<base::math::Raster>& tile_size, std::int32_t row,
+    std::int32_t column) [[clang::nonblocking]] {
+  const std::int32_t x_min = window.x_min + (column * tile_size.x());
+  const std::int32_t y_min = window.y_min + (row * tile_size.y());
   return {
       .x_min = x_min,
       .y_min = y_min,
-      .x_end = x_min + std::min(tile_size, window.x_end - x_min),
-      .y_end = y_min + std::min(tile_size, window.y_end - y_min),
+      .x_end = x_min + std::min(tile_size.x(), window.x_end - x_min),
+      .y_end = y_min + std::min(tile_size.y(), window.y_end - y_min),
   };
 }
 
@@ -203,9 +206,9 @@ std::uint64_t TakeDropped(const RenderState& state) {
 
 }  // namespace
 
-std::unique_ptr<RenderState> MakeRenderState(std::string_view name,
-                                             std::int32_t tile_size) {
-  UMBRA_ASSERT(tile_size > 0,
+std::unique_ptr<RenderState> MakeRenderState(
+    std::string_view name, base::math::Vector2i<base::math::Raster> tile_size) {
+  UMBRA_ASSERT(tile_size.x() > 0 && tile_size.y() > 0,
                "a device's tile size is kTileSize, or one its maker chose, "
                "which CpuDevice requires to be at least 1");
   auto state = std::make_unique<RenderState>();
@@ -234,8 +237,8 @@ std::expected<void, base::core::Error> RenderBatches(
   const auto copy = CopyOf(state);
   const std::span<float> film(state.film.planes);
   const TileRange tiles(
-      0, TilesAcross(state.inputs.window.height(), state.tile_size), 0,
-      TilesAcross(state.inputs.window.width(), state.tile_size));
+      0, TilesAcross(state.inputs.window.height(), state.tile_size.y()), 0,
+      TilesAcross(state.inputs.window.width(), state.tile_size.x()));
   auto result = passes.counter->ForEachBatch(
       contract::pass::BatchSize(), *passes.log,
       [&](const contract::film::PassBatch& batch)

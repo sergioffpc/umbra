@@ -54,6 +54,7 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/prim/render_data.h"
@@ -246,7 +247,7 @@ CameraModel MakeCameraModel(const contract::prim::Camera& camera,
   CameraModel model{
       .projection = camera.projection,
       .camera_to_world = {},
-      .samples = 1,
+      .samples = base::quantity::MotionSampleCount(1),
       .resolution =
           {
               static_cast<float>(frame.image.resolution.at(0)),
@@ -275,8 +276,8 @@ CameraModel MakeCameraModel(const contract::prim::Camera& camera,
         return base::math::Transformf<base::math::Camera, base::math::World>(
             transform);
       });
-  model.samples =
-      static_cast<std::uint32_t>(std::max<std::size_t>(transforms.size(), 1));
+  model.samples = base::quantity::MotionSampleCount(
+      static_cast<std::uint32_t>(std::max<std::size_t>(transforms.size(), 1)));
   return model;
 }
 

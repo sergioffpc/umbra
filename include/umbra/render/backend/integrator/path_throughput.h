@@ -83,6 +83,7 @@
 #include "umbra/base/core/single_source.h"
 #include "umbra/base/math/scalar.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/hero_ratios.h"
 #include "umbra/render/backend/density/mis_weight.h"
@@ -99,12 +100,21 @@ namespace umbra::render::backend::integrator {
 // adds up its samples, so the bound leaves room for their sum in a float.
 inline constexpr float kMostLight = 1e30F;
 
+// Is the tag of a path's bounces: the surfaces it scattered from, after the
+// camera.
+struct BounceTag {
+  using Rep = std::uint32_t;
+};
+
+// How many bounces a path made.
+using BounceCount = base::quantity::Count<BounceTag>;
+
 // The bounces a path makes before Russian roulette may end it. Fewer add
 // noise, and more add time. The Cornell box (examples/cornell_box.usda)
 // measures the cost as an image's noise times its time. That cost is least
 // for 0 or 1. It grows by 5% for 2, and by 11% for 3. With 1, roulette never
 // cuts the light that reaches a surface by way of one other surface.
-inline constexpr std::uint32_t kBouncesBeforeRoulette = 1;
+inline constexpr BounceCount kBouncesBeforeRoulette(1);
 
 // The highest probability with which roulette lets a path go on.
 inline constexpr float kMostSurvival = 0.95F;
@@ -276,7 +286,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<Bounce> Scatter(
 // the result is the path with its throughput divided by its probability to
 // go on. Otherwise it is none.
 UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<PathWeight> Roulette(
-    const PathWeight& path, std::uint32_t bounces,
+    const PathWeight& path, BounceCount bounces,
     float uniform) UMBRA_NONBLOCKING {
   UMBRA_EXPECTS(base::math::IsWithinUnit(uniform),
                 "the sampler's uniforms lie in [0, 1)");

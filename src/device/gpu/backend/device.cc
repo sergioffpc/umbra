@@ -132,7 +132,7 @@ std::vector<base::colorimetry::Color> LightColorsOf(
     const memory::IdTable<backend::GpuLight, contract::prim::LightId>& lights,
     const contract::prim::IdCounts& ids) {
   return memory::ValuesById(
-      lights, ids.lights.Value(), base::colorimetry::Color(),
+      lights, ids.lights, base::colorimetry::Color(),
       [](const backend::GpuLight& held) { return held.color; });
 }
 
@@ -143,7 +143,7 @@ std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
         prototypes,
     const contract::prim::IdCounts& ids) {
   return memory::ValuesById(
-      prototypes, ids.prototypes.Value(), backend::PrototypeMaterials(),
+      prototypes, ids.prototypes, backend::PrototypeMaterials(),
       [](const backend::GpuPrototype& held) {
         return backend::PrototypeMaterials{
             .materials = held.materials.address(),
@@ -158,6 +158,17 @@ std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
       });
 }
 
+// The bounds of each prototype, by id, in its object space. An id that no
+// prototype holds has an empty box.
+std::vector<base::math::Boxf<base::math::Object>> BoundsOf(
+    const memory::IdTable<backend::GpuPrototype, contract::prim::PrototypeId>&
+        prototypes,
+    const contract::prim::IdCounts& ids) {
+  return memory::ValuesById(
+      prototypes, ids.prototypes, base::math::Boxf<base::math::Object>(),
+      [](const backend::GpuPrototype& held) { return held.bounds; });
+}
+
 // The base color of each material, by id. An id that no material holds has
 // the fallback material's color.
 std::vector<base::colorimetry::Color> BaseColorsOf(
@@ -165,8 +176,7 @@ std::vector<base::colorimetry::Color> BaseColorsOf(
         materials,
     const contract::prim::IdCounts& ids) {
   return memory::ValuesById(
-      materials, ids.materials.Value(),
-      render::backend::material::kFallbackColor,
+      materials, ids.materials, render::backend::material::kFallbackColor,
       [](const base::colorimetry::Color& color) { return color; });
 }
 
@@ -183,8 +193,9 @@ Result<void> UploadInto(T& held, const View& view, const Upload& upload) {
 // light or a camera. Each prim is added and updated whole.
 template <typename T, typename View, typename Id, typename Upload>
 Result<void> ApplyWhole(const contract::prim::Changes<View, Id>& changes,
-                        std::uint32_t count, memory::IdTable<T, Id>& table,
-                        PrimKind kind, const Upload& upload) {
+                        contract::prim::IdCount<Id> count,
+                        memory::IdTable<T, Id>& table, PrimKind kind,
+                        const Upload& upload) {
   const auto upload_into = [&](const View& view) {
     return memory::HeldIn(table, view.id, kind).and_then([&](T* held) {
       return UploadInto(*held, view, upload);
@@ -483,8 +494,7 @@ Result<void> ModuleDevice::UploadAndBuild(
             return built;
           })
           .and_then([&] { return UploadEmitters(); })
-          .and_then(
-              [&] { return UploadLightShapes(changes.ids.lights.Value()); })
+          .and_then([&] { return UploadLightShapes(changes.ids.lights); })
           .and_then([&] { return UploadTables(changes.ids); });
   // The wait stays outside the chain, which an error ends. A queued copy
   // reads its host memory only when the stream reaches it
@@ -515,27 +525,27 @@ Result<void> ModuleDevice::ApplyPrims(
         return Result<base::colorimetry::Color>(
             render::backend::material::BaseColorOf(material));
       };
-  return ApplyPrototypes(changes.prototypes, changes.ids.prototypes.Value())
+  return ApplyPrototypes(changes.prototypes, changes.ids.prototypes)
       .and_then([&] {
-        return ApplyWhole(changes.lights, changes.ids.lights.Value(), lights_,
+        return ApplyWhole(changes.lights, changes.ids.lights, lights_,
                           PrimKind::kLight, upload_light);
       })
       .and_then([&] {
-        return ApplyWhole(changes.cameras, changes.ids.cameras.Value(),
-                          cameras_, PrimKind::kCamera, upload_camera);
+        return ApplyWhole(changes.cameras, changes.ids.cameras, cameras_,
+                          PrimKind::kCamera, upload_camera);
       })
       .and_then([&] {
-        return ApplyWhole(changes.materials, changes.ids.materials.Value(),
-                          materials_, PrimKind::kMaterial, resolve_material);
+        return ApplyWhole(changes.materials, changes.ids.materials, materials_,
+                          PrimKind::kMaterial, resolve_material);
       })
       .and_then([&] {
-        return memory::ApplyKindIds(changes.textures,
-                                    changes.ids.textures.Value(), textures_,
-                                    PrimKind::kTexture);
+        return memory::ApplyKindIds(changes.textures, changes.ids.textures,
+                                    textures_, PrimKind::kTexture);
       });
 }
 
-Result<void> ModuleDevice::UploadLightShapes(std::uint32_t lights) {
+Result<void> ModuleDevice::UploadLightShapes(
+    contract::prim::IdCount<contract::prim::LightId> lights) {
   // The shapes are indexed by light id. A light without a shape, or an id
   // that no light holds, keeps zeros. Rays never reach those, since no
   // instance points there.
@@ -561,10 +571,7 @@ Result<void> ModuleDevice::UploadTables(const contract::prim::IdCounts& ids) {
   const std::vector<backend::PrototypeMaterials> prototypes =
       PrototypeMaterialsOf(prototypes_, ids);
   const std::vector<base::math::Boxf<base::math::Object>> boxes =
-      memory::ValuesById(
-          prototypes_, ids.prototypes.Value(),
-          base::math::Boxf<base::math::Object>(),
-          [](const backend::GpuPrototype& held) { return held.bounds; });
+      BoundsOf(prototypes_, ids);
   const std::vector<base::colorimetry::Color> base_colors =
       BaseColorsOf(materials_, ids);
   prototype_count_ = ids.prototypes.Value();
@@ -639,7 +646,8 @@ Result<void> ModuleDevice::CopyFilm(std::span<float> film) {
 }
 
 Result<void> ModuleDevice::ApplyPrototypes(
-    const contract::prim::PrototypeChanges& changes, std::uint32_t count) {
+    const contract::prim::PrototypeChanges& changes,
+    contract::prim::IdCount<contract::prim::PrototypeId> count) {
   const auto update = [&](const contract::prim::UpdatedPrototype& updated) {
     return memory::HeldIn(prototypes_, updated.prototype.id,
                           PrimKind::kPrototype)

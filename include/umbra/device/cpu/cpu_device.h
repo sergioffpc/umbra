@@ -28,9 +28,11 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/math/plane.h"
 #include "umbra/base/math/ray.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -85,6 +87,16 @@ enum class HitSide : std::uint8_t {
   kBack,
 };
 
+// Is the tag of the instances of a CPU device's TLAS, in the order the
+// device placed them (src/device/cpu/bvh.h). Embree names the instance a ray
+// meets by this order.
+struct TlasInstanceTag {
+  using Rep = std::uint32_t;
+};
+
+// An instance's position in the device's TLAS.
+using TlasIndex = base::quantity::Index<TlasInstanceTag>;
+
 // Where a ray first meets a prototype or a shaped light.
 struct Hit {
   // Whether `id` is a PrototypeId or a LightId.
@@ -95,7 +107,7 @@ struct Hit {
   std::uint32_t instance = 0;
   // Which instance of the TLAS the ray meets, by index into the device's
   // table of them (src/device/cpu/bvh.h).
-  std::uint32_t placement = 0;
+  TlasIndex placement;
   // The side the ray meets. A prototype's is always kFront.
   HitSide side = HitSide::kFront;
   // The triangle of a prototype, by index into its triangles. It is 0 for
@@ -113,9 +125,9 @@ struct Hit {
   std::optional<contract::prim::MaterialId> material;
 };
 
-// The side of a tile, in pixels. A CPU device cuts a batch's data window
-// into square tiles. A tile is what one thread renders before it takes
-// another.
+// The size of a tile, in pixels across and down. A CPU device cuts a batch's
+// data window into tiles of this size. A tile is what one thread renders
+// before it takes another.
 //
 // - A larger tile costs oneTBB fewer hand-outs.
 // - A smaller tile keeps its pixels, and the BVH nodes its rays meet, nearer
@@ -123,7 +135,7 @@ struct Hit {
 //
 // The value is measured: BM_RenderTiles
 // (benchmarks/device/cpu/cpu_device_benchmark.cc) sweeps it from 8 to 64.
-inline constexpr std::int32_t kTileSize = 16;
+inline constexpr base::math::Vector2i<base::math::Raster> kTileSize(16, 16);
 
 // The CPU device of a NUMA node, named "cpu<node>". Everything it does runs
 // on a oneTBB arena bound to the node's cores. So the memory it allocates
@@ -192,10 +204,12 @@ class CpuDevice final : public pipeline::Device {
   // base::bridge::embree::Initialize must run first, or every commit fails. Its
   // arena is bound to the node when oneTBB knows of the node. Otherwise the
   // arena covers every core, as on a machine without NUMA. Its tiles are
-  // `tile_size` pixels a side, at least 1. The image is the same at any
-  // size, so only a benchmark or a test has a reason to give one.
-  explicit CpuDevice(base::identity::NumaNode node,
-                     std::int32_t tile_size = kTileSize);
+  // `tile_size` pixels across and down, at least 1 each way. The image is the
+  // same at any size, so only a benchmark or a test has a reason to give
+  // one.
+  explicit CpuDevice(
+      base::identity::NumaNode node,
+      base::math::Vector2i<base::math::Raster> tile_size = kTileSize);
   CpuDevice(const CpuDevice&) = delete;
   CpuDevice& operator=(const CpuDevice&) = delete;
   CpuDevice(CpuDevice&&) = delete;

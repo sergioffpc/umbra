@@ -104,6 +104,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
 #include "umbra/base/math/scalar.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/render/backend/spectrum/observer.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
@@ -154,11 +155,22 @@ class SigmoidPolynomial {
 
 namespace uplift_internal {
 
+// Is the tag of the nodes along an axis of the table, from 0 to
+// kUpliftResolution − 1.
+struct NodeTag {
+  using Rep = std::uint32_t;
+};
+
+// A node's position along an axis of the table.
+using NodeIndex = base::quantity::Index<NodeTag>;
+
 // Where a value lies along an axis of the table: between a node and the
 // next one.
 struct AxisPosition {
-  std::size_t node;
-  float fraction;
+  // The node before the value.
+  NodeIndex node;
+  // How far the value lies from that node toward the next, within [0, 1].
+  float fraction = 0.0F;
 };
 
 // The position of `value`, within [0, 1], along an axis: u times N − 1.
@@ -166,11 +178,14 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline AxisPosition PositionOf(float value)
     UMBRA_NONBLOCKING {
   const float along = value < 0.5F ? std::sqrt(0.5F * value)
                                    : 1.0F - std::sqrt(0.5F * (1.0F - value));
-  constexpr std::size_t kLastCell = kUpliftResolution - 2;
+  constexpr auto kLastCell = static_cast<std::uint32_t>(kUpliftResolution - 2);
   const float position = along * static_cast<float>(kUpliftResolution - 1);
-  const auto floor = static_cast<std::size_t>(position);
-  const std::size_t node = floor < kLastCell ? floor : kLastCell;
-  return {.node = node, .fraction = position - static_cast<float>(node)};
+  const auto floor = static_cast<std::uint32_t>(position);
+  const std::uint32_t node = floor < kLastCell ? floor : kLastCell;
+  return {
+      .node = NodeIndex(node),
+      .fraction = position - static_cast<float>(node),
+  };
 }
 
 // The coefficients linear between `before` and `after`.
@@ -208,10 +223,18 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr float Clamped(float channel)
   return channel > 0.0F ? base::math::Clamp(channel, 0.0F, 1.0F) : 0.0F;
 }
 
+// The channel of a color that is the largest: the part of the table that
+// holds the color. The parts follow in this order.
+enum class LargestChannel : std::uint8_t {
+  kRed,
+  kGreen,
+  kBlue,
+};
+
 // A color seen from its largest channel, in the layout of the table's parts.
 struct LargestFirst {
-  // The part: 0 when red is the largest, 1 green, 2 blue.
-  std::size_t part;
+  // The part.
+  LargestChannel part;
   // The largest channel, then the two channels that follow it, in turn.
   float largest;
   float next;
@@ -225,12 +248,27 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr LargestFirst Ordered(
   const float green = Clamped(std::get<1>(color.rgb));
   const float blue = Clamped(std::get<2>(color.rgb));
   if (red >= green && red >= blue) {
-    return {.part = 0, .largest = red, .next = green, .after = blue};
+    return {
+        .part = LargestChannel::kRed,
+        .largest = red,
+        .next = green,
+        .after = blue,
+    };
   }
   if (green >= blue) {
-    return {.part = 1, .largest = green, .next = blue, .after = red};
+    return {
+        .part = LargestChannel::kGreen,
+        .largest = green,
+        .next = blue,
+        .after = red,
+    };
   }
-  return {.part = 2, .largest = blue, .next = red, .after = green};
+  return {
+      .part = LargestChannel::kBlue,
+      .largest = blue,
+      .next = red,
+      .after = green,
+  };
 }
 
 }  // namespace uplift_internal
@@ -256,11 +294,12 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline SigmoidPolynomial ReflectanceOf(
   // `layer` of `largest`, or the node past either.
   const auto along = [&](std::size_t row, std::size_t layer) {
     const std::size_t index =
-        (((((ordered.part * kUpliftResolution) + largest.node + layer) *
+        (((((static_cast<std::size_t>(ordered.part) * kUpliftResolution) +
+            largest.node.Position() + layer) *
            kUpliftResolution) +
-          after.node + row) *
+          after.node.Position() + row) *
          kUpliftResolution) +
-        next.node;
+        next.node.Position();
     const auto* const node = std::next(tables.polynomials.begin(),
                                        static_cast<std::ptrdiff_t>(index));
     return Between(*node, *std::next(node), next.fraction);

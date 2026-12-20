@@ -144,11 +144,11 @@ void StartPaths(const RenderState& state, const Wave& wave, PathBuffer& paths)
     const base::quantity::PassIndex pass =
         wave.first_pass + base::quantity::PassCount(path / wave.block.pixels);
     const render::backend::sampler::Sampler sampler =
-        render::backend::integrator::SamplerOf(sampling, pixel.column,
-                                               pixel.row, pass);
+        render::backend::integrator::SamplerOf(sampling,
+                                               {pixel.column, pixel.row}, pass);
     const render::backend::camera::CameraRay ray =
         render::backend::camera::GenerateRay(
-            *sampling.camera, pixel.column, pixel.row,
+            *sampling.camera, {pixel.column, pixel.row},
             render::backend::integrator::DrawCameraSamples(sampler));
     At(paths.samplers, path) = sampler;
     At(paths.rays, path) = {
@@ -203,7 +203,7 @@ render::backend::integrator::ArrivingPath ArrivingOf(const PathBuffer& paths,
       .throughput = At(paths.throughputs, path),
       .scattering = At(paths.scatterings, path),
       .wavelengths = At(paths.wavelengths, path),
-      .bounces = bounces,
+      .bounces = render::backend::integrator::BounceCount(bounces),
   };
 }
 
@@ -291,7 +291,8 @@ PathFate ShadeSurface(const RenderState& state, PathBuffer& paths,
                           At(paths.scatterings, path)),
                   },
           },
-          sampler, state.held.emitters.View(), TablesOf(state), bounces);
+          sampler, state.held.emitters.View(), TablesOf(state),
+          render::backend::integrator::BounceCount(bounces));
   const render::backend::integrator::DirectLight& direct = shading.direct;
   if (!render::backend::integrator::IsBlack(direct.light)) {
     Push(paths.pending, path,
@@ -376,7 +377,7 @@ void AccumulateBlock(const RenderState& state, PathBuffer& paths,
   for (std::uint32_t index = 0; index < block.pixels; ++index) {
     const Pixel pixel = PixelOf(block, index);
     const render::backend::integrator::PixelSums& sums = At(paths.sums, index);
-    paths.dropped += sums.dropped();
+    paths.dropped += sums.dropped().Value();
     render::backend::pixel::AccumulatePixel(
         render::backend::pixel::Exposed(sums.Mean(),
                                         inputs.camera.exposure_scale),

@@ -204,23 +204,6 @@ std::string UnusableReason(const GpuDevice& gpu, const GpuDevices& gpus) {
   return gpus.optix_error;
 }
 
-// A CUDA version written major.minor, such as "13.4" for 13040. CUDA
-// encodes it as 1000 × major + 10 × minor.
-std::string CudaVersion(int version) {
-  constexpr int kMajor = 1000;
-  constexpr int kMinor = 10;
-  return std::format("{}.{}", version / kMajor, version % kMajor / kMinor);
-}
-
-// An OptiX version written major.minor.micro, such as "9.1.0" for 90100.
-// OptiX encodes it as 10000 × major + 100 × minor + micro.
-std::string OptixVersion(int version) {
-  constexpr int kMajor = 10000;
-  constexpr int kMinor = 100;
-  return std::format("{}.{}.{}", version / kMajor, version / kMinor % kMinor,
-                     version % kMinor);
-}
-
 // Appends the lines of `gpu`, one of `gpus`. `gpus` gives the driver, CUDA
 // and OptiX versions. An unusable GPU has one line. A usable GPU has three,
 // and one more that says renders leave it out.
@@ -233,14 +216,13 @@ void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
     return;
   }
   if (gpu.usability != GpuUsability::kUsable) {
-    std::format_to(std::back_inserter(text), "{}{} (sm_{}{}): not usable, {}\n",
-                   NameColumn("-"), gpu.name, gpu.sm_major, gpu.sm_minor,
+    std::format_to(std::back_inserter(text), "{}{} ({}): not usable, {}\n",
+                   NameColumn("-"), gpu.name, gpu.capability,
                    UnusableReason(gpu, gpus));
     return;
   }
-  std::format_to(std::back_inserter(text), "{}{} (sm_{}{})\n",
-                 NameColumn(DeviceName(gpu.ordinal)), gpu.name, gpu.sm_major,
-                 gpu.sm_minor);
+  std::format_to(std::back_inserter(text), "{}{} ({})\n",
+                 NameColumn(DeviceName(gpu.ordinal)), gpu.name, gpu.capability);
   std::format_to(std::back_inserter(text), "{}{}", kIndent, gpu.memory_bytes);
   if (gpu.numa_node.has_value()) {
     std::format_to(std::back_inserter(text), ", NUMA node {}", *gpu.numa_node);
@@ -250,8 +232,7 @@ void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
           ? std::string()
           : std::format("driver {}, ", gpus.driver_version);
   std::format_to(std::back_inserter(text), "\n{}{}CUDA {}, OptiX {}\n", kIndent,
-                 driver, CudaVersion(gpus.cuda_driver_version),
-                 OptixVersion(gpus.optix_version));
+                 driver, gpus.cuda_driver_version, gpus.optix_version);
 }
 
 // Appends the lines of every GPU, or one "gpu  none" line. That line gives

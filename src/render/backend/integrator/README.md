@@ -40,7 +40,8 @@ Public headers (`include/umbra/render/backend/integrator/`):
   draws. `LightMet` weighs a light that a BSDF's ray meets. Both use multiple
   importance sampling. `Scatter` carries the path through a vertex.
   `Roulette` ends the path at random once it has bounced
-  `kBouncesBeforeRoulette` times.
+  `kBouncesBeforeRoulette` times. A path counts its bounces as a
+  `BounceCount`.
 - `indirect_light.h`: how a path goes on from a vertex. `ContinuePath` draws
   the BSDF's direction and carries the path through the vertex. It plays
   Russian roulette, and moves the new ray's origin off the surface.

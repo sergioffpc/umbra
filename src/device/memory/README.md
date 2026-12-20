@@ -26,7 +26,7 @@ Public headers (`include/umbra/device/memory/`):
     `IdTable`. It drops the ids removed. It checks that the table holds each
     id updated, once. It then holds each id added, which must be free, with
     a value made anew for the device to fill. Every id is below the count
-    of its kind.
+    of its kind, an `IdCount`.
   - `ApplyIds` fails with an `IdError`: the rule broken, an `IdFault`, and
     the id.
 - `held_prims.h`: how the CPU and GPU devices word what goes wrong with the

@@ -40,6 +40,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/prim_id.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi.h"
@@ -139,7 +140,8 @@ class ModuleDevice {
   // refits or rebuilds its GAS, as include/umbra/device/memory/accel_update.h
   // decides.
   [[nodiscard]] backend::Result<void> ApplyPrototypes(
-      const contract::prim::PrototypeChanges& changes, std::uint32_t count);
+      const contract::prim::PrototypeChanges& changes,
+      contract::prim::IdCount<contract::prim::PrototypeId> count);
   // Applies the prims of `changes`, kind after kind:
   // 1. the prototypes;
   // 2. the lights and cameras, uploaded whole;
@@ -168,7 +170,8 @@ class ModuleDevice {
   [[nodiscard]] backend::Result<void> UploadEmitters();
   // Uploads the shape of each light, by light id, for `lights` ids. The
   // intersection program reads the shapes by instance id.
-  [[nodiscard]] backend::Result<void> UploadLightShapes(std::uint32_t lights);
+  [[nodiscard]] backend::Result<void> UploadLightShapes(
+      contract::prim::IdCount<contract::prim::LightId> lights);
   // Uploads what the stages read of a hit, by id, for the counts of `ids`.
   // That is each light's color, each prototype's materials and box, and
   // each material's base color.

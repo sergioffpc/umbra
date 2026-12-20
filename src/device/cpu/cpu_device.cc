@@ -37,7 +37,6 @@
 #include <embree4/rtcore_device.h>
 
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <format>
 #include <memory>
@@ -61,6 +60,8 @@
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/node_figures.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
@@ -102,7 +103,8 @@ base::quantity::Bytes WorkingBytes(const internal::RenderState& render) {
 // arena then makes the render state. The rest is made on the thread that
 // makes the device, and no batch reads it.
 struct CpuDevice::State {
-  State(base::identity::NumaNode node, std::int32_t tile_size)
+  State(base::identity::NumaNode node,
+        base::math::Vector2i<base::math::Raster> tile_size)
       : name(contract::metric::DeviceName(node)),
         arena(node, name, embree_memory),
         meter(node) {
@@ -132,7 +134,8 @@ struct CpuDevice::State {
   base::machine::NodeMeter meter;
 };
 
-CpuDevice::CpuDevice(base::identity::NumaNode node, std::int32_t tile_size)
+CpuDevice::CpuDevice(base::identity::NumaNode node,
+                     base::math::Vector2i<base::math::Raster> tile_size)
     : state_(std::make_unique<State>(node, tile_size)) {}
 
 CpuDevice::~CpuDevice() = default;

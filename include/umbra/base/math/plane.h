@@ -19,6 +19,11 @@
 //   pixels.
 // - A pixel's sample lands on a point of the screen window.
 //
+// A pixel is a point of raster space in integers: its column and its row,
+// which name the pixel's top left corner. A column or a row may be negative
+// in a window that overscans the image. A tile of pixels has a size in
+// raster space, a vector in integers.
+//
 // As in 3D, a point is a position, and a vector is a displacement. The
 // difference of two points is a vector. A point plus a vector is a point.
 // Two points do not add. A value of one plane does not mix with a value of
@@ -32,6 +37,7 @@
 
 #include <Imath/ImathVec.h>
 
+#include <cstdint>
 #include <type_traits>
 
 #include "umbra/base/core/safety.h"
@@ -132,6 +138,13 @@ using Vector2f = Vector2<Space, float>;
 // See Point2f.
 template <typename Space>
 using Vector2d = Vector2<Space, double>;
+// The 2D values in integers, for whole pixels: a pixel's column and row, and
+// a size in pixels.
+template <typename Space>
+using Point2i = Point2<Space, std::int32_t>;
+// See Point2i.
+template <typename Space>
+using Vector2i = Vector2<Space, std::int32_t>;
 
 // The vector from `tail` to `head`.
 template <typename Space, typename T>
@@ -187,6 +200,8 @@ static_assert(values_internal::kLaysOutAs<Point2f<Raster>, Imath::V2f>);
 static_assert(values_internal::kLaysOutAs<Point2d<Raster>, Imath::V2d>);
 static_assert(values_internal::kLaysOutAs<Vector2f<Raster>, Imath::V2f>);
 static_assert(values_internal::kLaysOutAs<Vector2d<Raster>, Imath::V2d>);
+static_assert(values_internal::kLaysOutAs<Point2i<Raster>, Imath::V2i>);
+static_assert(values_internal::kLaysOutAs<Vector2i<Raster>, Imath::V2i>);
 
 }  // namespace umbra::base::math
 

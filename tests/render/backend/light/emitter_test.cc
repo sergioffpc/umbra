@@ -95,7 +95,7 @@ float SentAlong(const contract::prim::Light& light, const Direction& toward,
   const EmitterTable table = arrays.View();
   const spectrum::PathWavelengths wavelengths =
       spectrum::SampleWavelengths(0.4F);
-  const Emitter& emitter = EmitterAt(table, 0);
+  const Emitter& emitter = EmitterAt(table, EmitterIndex(0));
   const Placement to_world = PlacementAt(table, emitter, time);
   const spectrum::SampledSpectrum sent = RadianceOf(
       emitter, to_world,
@@ -211,9 +211,10 @@ TEST(EmitterTest, MovesWithinTheShutter) {
   const EmitterArrays arrays = ArraysOf({&rect.light});
   const EmitterTable table = arrays.View();
   const auto x_and_y_at = [&](float time) {
-    const base::math::Pointf<base::math::World> center = PlacementAt(
-        table, EmitterAt(table, 0), base::quantity::ShutterFraction(time))(
-        base::math::Pointf<base::math::Light>());
+    const base::math::Pointf<base::math::World> center =
+        PlacementAt(table, EmitterAt(table, EmitterIndex(0)),
+                    base::quantity::ShutterFraction(time))(
+            base::math::Pointf<base::math::Light>());
     return std::array{center.x(), center.y()};
   };
   EXPECT_EQ(x_and_y_at(0.0F), (std::array{0.0F, 0.0F}));
@@ -276,7 +277,8 @@ TEST(EmitterTest, ListsTheInfiniteEmittersThatRaysSee) {
   EXPECT_EQ(arrays.emitters.at(0).kind, EmitterKind::kDistant);
   EXPECT_EQ(arrays.emitters.at(2).kind, EmitterKind::kDome);
   EXPECT_EQ(arrays.emitters.at(3).kind, EmitterKind::kShape);
-  EXPECT_EQ(arrays.infinite, (std::vector<std::uint32_t>{1, 2}));
+  EXPECT_EQ(arrays.infinite,
+            (std::vector<EmitterIndex>{EmitterIndex(1), EmitterIndex(2)}));
 }
 
 // Emitters made light by light and appended are the emitters made of all the
@@ -306,7 +308,7 @@ TEST(EmitterTest, AppendsTheEmittersOfAnotherLight) {
   EXPECT_EQ(first.placements, all.placements);
   EXPECT_EQ(first.powers, all.powers);
   EXPECT_EQ(first.cumulative, all.cumulative);
-  EXPECT_EQ(first.infinite, (std::vector<std::uint32_t>{1}));
+  EXPECT_EQ(first.infinite, (std::vector<EmitterIndex>{EmitterIndex(1)}));
 }
 
 // A sphere treated as a point, or of radius 0, is a point. Its intensity is

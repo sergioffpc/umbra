@@ -180,7 +180,7 @@ fuzztest::Domain<CameraModel> CameraModels() {
         return CameraModel{
             .projection = optics.projection,
             .camera_to_world = motion.camera_to_world,
-            .samples = motion.samples,
+            .samples = base::quantity::MotionSampleCount(motion.samples),
             .resolution = screen.resolution,
             .screen_min = screen.screen_min,
             .screen_size = screen.screen_size,

@@ -31,10 +31,19 @@
 #include "seeded_uniforms.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/render/backend/density/density.h"
 
 namespace umbra::render::backend::density {
 namespace {
+
+// What the elements of these tables are.
+struct Element {
+  using Rep = std::uint32_t;
+};
+
+// An element's index among the weights.
+using ElementIndex = base::quantity::Index<Element>;
 
 // The probability `cumulative` gives each element, as its choice returns it:
 // the uniform at the start of each cell chooses it. 0 for an empty cell.
@@ -42,8 +51,8 @@ std::vector<float> ProbabilitiesOf(std::span<const float> cumulative) {
   std::vector<float> probabilities(cumulative.size() - 1, 0.0F);
   for (const float start : cumulative.first(cumulative.size() - 1)) {
     if (start < 1.0F) {
-      const Choice choice = Choose(cumulative, start);
-      probabilities.at(choice.index) = choice.probability.Value();
+      const Choice<Element> choice = Choose<Element>(cumulative, start);
+      probabilities.at(choice.index.Position()) = choice.probability.Value();
     }
   }
   return probabilities;
@@ -72,10 +81,10 @@ TEST(DiscreteChoiceTest, GivesTheProbabilityOfEachElement) {
   const std::vector<float> cumulative = CumulativeOf(weights);
   const std::vector<float> probabilities = ProbabilitiesOf(cumulative);
   for (std::uint32_t index = 0; index < weights.size(); ++index) {
-    EXPECT_EQ(ProbabilityOf(cumulative, index).Value(),
+    EXPECT_EQ(ProbabilityOf(cumulative, ElementIndex(index)).Value(),
               probabilities.at(index));
   }
-  EXPECT_EQ(ProbabilityOf({}, 0), Probability());
+  EXPECT_EQ(ProbabilityOf({}, ElementIndex(0)), Probability());
 }
 
 TEST(DiscreteChoiceTest, ProbabilitiesAreProportionalToTheWeights) {
@@ -96,7 +105,8 @@ TEST(DiscreteChoiceTest, FollowsItsProbabilities) {
   const auto sampler =
       [&](const base::math::Point2f<base::math::UnitSquare>& uniform) {
         return integrator::testing::ChartPoint(
-            static_cast<double>(Choose(cumulative, uniform.x()).index) +
+            static_cast<double>(
+                Choose<Element>(cumulative, uniform.x()).index.Value()) +
                 static_cast<double>(uniform.y()),
             0.5);
       };
@@ -120,10 +130,10 @@ TEST(DiscreteChoiceTest, FollowsItsProbabilities) {
 TEST(DiscreteChoiceTest, NeverChoosesAnElementOfNoWeight) {
   const std::vector<float> cumulative =
       CumulativeOf(std::vector<double>{0.0, 0.0, 2.0, 0.0, 6.0, 0.0});
-  EXPECT_EQ(Choose(cumulative, 0.0F).index, 2U);
-  EXPECT_EQ(Choose(cumulative, 0.25F).index, 4U);
-  EXPECT_EQ(Choose(cumulative, 1.0F).index, 4U);
-  EXPECT_FLOAT_EQ(Choose(cumulative, 1.0F).probability.Value(), 0.75F);
+  EXPECT_EQ(Choose<Element>(cumulative, 0.0F).index, ElementIndex(2));
+  EXPECT_EQ(Choose<Element>(cumulative, 0.25F).index, ElementIndex(4));
+  EXPECT_EQ(Choose<Element>(cumulative, 1.0F).index, ElementIndex(4));
+  EXPECT_FLOAT_EQ(Choose<Element>(cumulative, 1.0F).probability.Value(), 0.75F);
 }
 
 TEST(DiscreteChoiceTest, HasNothingToChooseWithoutAWeight) {

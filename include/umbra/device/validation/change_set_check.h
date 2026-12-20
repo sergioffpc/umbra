@@ -29,11 +29,17 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/contract/prim/change_set.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::validation {
+
+// Is the tag of the change sets a check has checked, consistent or not.
+struct ChangeSetTag {
+  using Rep = std::uint64_t;
+};
 
 // A record of the prims that every device holds once it has committed the
 // checked change sets. Of each prim, the record keeps:
@@ -92,7 +98,7 @@ class ChangeSetCheck final {
   std::unique_ptr<State> state_;
   // The number of change sets checked, consistent or not. The log numbers
   // each change set by it, from 1.
-  std::uint64_t checked_ = 0;
+  base::quantity::Count<ChangeSetTag> checked_;
 };
 
 }  // namespace umbra::device::validation

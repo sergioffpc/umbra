@@ -38,14 +38,14 @@ Boxf<Object> BoxAbout(float center) {
 TEST(ReachTest, CountsWhatCancels) {
   const Reach near =
       ReachOf(BoxAbout(0.0F), Transformd<Object, World>::Translation(0, 5, 0));
-  EXPECT_FLOAT_EQ(near.x(), 1.0F);
-  EXPECT_FLOAT_EQ(near.y(), 6.0F);
+  EXPECT_FLOAT_EQ(near.x().Value(), 1.0F);
+  EXPECT_FLOAT_EQ(near.y().Value(), 6.0F);
   // The box is modeled a kilometer away and moved back. It sits in the same
   // place, but its rounding is not the same.
   const Reach far = ReachOf(
       BoxAbout(1000.0F), Transformd<Object, World>::Translation(0, -1000, 0));
-  EXPECT_FLOAT_EQ(far.x(), 1001.0F);
-  EXPECT_FLOAT_EQ(far.y(), 2001.0F);
+  EXPECT_FLOAT_EQ(far.x().Value(), 1001.0F);
+  EXPECT_FLOAT_EQ(far.y().Value(), 2001.0F);
 }
 
 // A reach grows with the magnitudes of the transform, and reaches combine.
@@ -54,16 +54,16 @@ TEST(ReachTest, CountsWhatCancels) {
 TEST(ReachTest, GrowsWithTheTransform) {
   const Reach scaled =
       ReachOf(BoxAbout(0.0F), Transformd<Object, World>::Scaling(3, -2, 0));
-  EXPECT_FLOAT_EQ(scaled.x(), 3.0F);
-  EXPECT_FLOAT_EQ(scaled.y(), 2.0F);
-  EXPECT_FLOAT_EQ(scaled.z(), 0.0F);
+  EXPECT_FLOAT_EQ(scaled.x().Value(), 3.0F);
+  EXPECT_FLOAT_EQ(scaled.y().Value(), 2.0F);
+  EXPECT_FLOAT_EQ(scaled.z().Value(), 0.0F);
   const Reach sum = scaled + Reach(Pointf<World>(-1.0F, 1.0F, -4.0F));
-  EXPECT_FLOAT_EQ(sum.x(), 4.0F);
-  EXPECT_FLOAT_EQ(sum.z(), 4.0F);
+  EXPECT_FLOAT_EQ(sum.x().Value(), 4.0F);
+  EXPECT_FLOAT_EQ(sum.z().Value(), 4.0F);
   const Reach larger = Larger(scaled, Reach(Pointf<World>(-9.0F, 1.0F, 0.5F)));
-  EXPECT_FLOAT_EQ(larger.x(), 9.0F);
-  EXPECT_FLOAT_EQ(larger.y(), 2.0F);
-  EXPECT_FLOAT_EQ(larger.z(), 0.5F);
+  EXPECT_FLOAT_EQ(larger.x().Value(), 9.0F);
+  EXPECT_FLOAT_EQ(larger.y().Value(), 2.0F);
+  EXPECT_FLOAT_EQ(larger.z().Value(), 0.5F);
 }
 
 // The offset counts only the reach along the surface's normal. The floor is

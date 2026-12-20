@@ -51,7 +51,7 @@ struct ArrivingPath {
   // The wavelengths the path carries.
   spectrum::PathWavelengths wavelengths;
   // The bounces the path made before the ray: 0 for a camera ray.
-  std::uint32_t bounces = 0;
+  BounceCount bounces;
 };
 
 namespace light_met_internal {
@@ -78,16 +78,18 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum EscapedLight(
   spectrum::SampledSpectrum light;
   // By index: a range over a span of device memory is no cheaper.
   for (std::size_t index = 0; index < table.infinite.size(); ++index) {
-    const std::uint32_t emitter = table.infinite.subspan(index, 1).front();
+    const light::EmitterIndex emitter =
+        table.infinite.subspan(index, 1).front();
     const spectrum::SampledSpectrum radiance = light::InfiniteEmissionOf(
         table, emitter, escape, path.wavelengths, tables);
     if (IsBlack(radiance)) {
       continue;
     }
     const density::SpectralDensity<DirectionDensity> density =
-        path.bounces == 0 ? density::SpectralDensity(DirectionDensity())
-                          : light::DensityToward(table, emitter, escape.time,
-                                                 escape.direction);
+        path.bounces == BounceCount()
+            ? density::SpectralDensity(DirectionDensity())
+            : light::DensityToward(table, emitter, escape.time,
+                                   escape.direction);
     light = light + LightMet(light_met_internal::WeightOf(path),
                              path.scattering, radiance, density);
   }
@@ -97,7 +99,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum EscapedLight(
 // Where a path's ray meets the shape of an emitter.
 struct EmitterMet {
   // The emitter, by its index in the table.
-  std::uint32_t emitter = 0;
+  light::EmitterIndex emitter;
   // The side of the shape the ray meets.
   light::EmitterSide side = light::EmitterSide::kFront;
   // The normal of that side, facing the ray.
@@ -134,7 +136,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum EmitterLight(
     return {};
   }
   const density::SpectralDensity<DirectionDensity> density =
-      path.bounces == 0
+      path.bounces == BounceCount()
           ? density::SpectralDensity(DirectionDensity())
           : light::DensityOf(
                 table, {.point = met.origin, .time = met.time}, met.emitter,

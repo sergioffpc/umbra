@@ -54,10 +54,8 @@ struct GpuDevice {
   GpuUsability usability = GpuUsability::kUsable;
   // The product name the CUDA runtime gives.
   std::string name;
-  // Its compute capability, sm_<major><minor>: 12 and 0 for sm_120, the
-  // oldest the module runs on.
-  int sm_major = 0;
-  int sm_minor = 0;
+  // Its compute capability. sm_120 is the oldest the module runs on.
+  ComputeCapability capability{};
   // Its total memory.
   base::quantity::Bytes memory_bytes{0};
   // The NUMA node the GPU is attached to, when the machine says.
@@ -70,11 +68,11 @@ struct GpuDevices {
   std::vector<GpuDevice> gpus;
   // The kernel driver's version ("615.71"), or empty when unknown.
   std::string driver_version;
-  // The CUDA version the driver supports, as cudaDriverGetVersion gives
-  // it: 13040 for CUDA 13.4.
-  int cuda_driver_version = 0;
-  // The OptiX version the module is built against: 90100 for OptiX 9.1.0.
-  int optix_version = 0;
+  // The CUDA version the driver supports, or 0 when the driver does not
+  // say.
+  CudaVersion cuda_driver_version{};
+  // The OptiX version the module is built against.
+  OptixVersion optix_version{};
   // Why OptiX cannot be used, for GPUs that are kNoOptix.
   std::string optix_error;
 };

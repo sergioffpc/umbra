@@ -33,13 +33,14 @@ Public headers (`include/umbra/base/quantity/`):
     a device of a render node. A total of passes over several products or
     frames has a wider tag of its own. It also holds the tags of what
     several components count: a product's pixels and channels, a device's
-    batches and dropped samples, a run's render nodes, and a connection's
-    TCP segments. The file names each index and count: `FrameIndex`,
-    `FrameCount`, `ProductIndex`, `ProductCount`, `PassIndex`, `PassCount`,
-    `SampleCount`, `DeviceIndex`, `DeviceCount`, `PassTotal`, `PixelCount`,
-    `ChannelCount`, `BatchCount`, `SampleTotal`, `RenderNodeCount`,
-    `SegmentCount`. A module's own tags live beside the concept they
-    count, as `contract::film::FilmFloatIndex` does.
+    batches and dropped samples, a run's render nodes, a connection's TCP
+    segments, and the motion samples of a moving thing. The file names each
+    index and count: `FrameIndex`, `FrameCount`, `ProductIndex`,
+    `ProductCount`, `PassIndex`, `PassCount`, `SampleCount`, `DeviceIndex`,
+    `DeviceCount`, `PassTotal`, `PixelCount`, `ChannelCount`, `BatchCount`,
+    `SampleTotal`, `RenderNodeCount`, `SegmentCount`, `MotionSampleCount`. A
+    module's own tags live beside the concept they count, as
+    `contract::film::FilmFloatIndex` does.
   - `fraction.h`: `Fraction`, a share of a whole. An assertion keeps it
     within [0, 1]. `ShareOf` makes the share a part is of its whole.
     `FromHundredths` makes the share of a whole percentage, and

@@ -167,7 +167,7 @@ class Stage {
   // tiles are `tile_size` pixels a side.
   [[nodiscard]] std::vector<float> Render(
       const View& view, std::int32_t side, std::uint32_t samples,
-      std::int32_t tile_size = kTileSize) const {
+      std::int32_t tile_size = kTileSize.x()) const {
     const std::array camera_to_world = {
         base::math::Transformd<base::math::Camera, base::math::World>() *
             view.placed * world_,
@@ -200,7 +200,7 @@ class Stage {
     changes.lights.added = lights_;
     changes.materials.added = kMaterials;
     changes.cameras.added = cameras;
-    CpuDevice device(base::identity::NumaNode{0}, tile_size);
+    CpuDevice device(base::identity::NumaNode{0}, {tile_size, tile_size});
     const auto committed = device.Commit(changes);
     EXPECT_TRUE(committed.has_value()) << committed.error().message();
     return RenderFilm(device, side, samples);
@@ -589,7 +589,7 @@ TEST_F(CpuPathTracerTest, IsTheSameImageWhateverTheTileSize) {
       .placed = InWorld::Translation(0.0, 0.0, 4.0) * Turn(0.0, kPi / 3.0),
   };
   const std::vector<float> whole = stage.Render(view, 40, 10, 64);
-  for (const std::int32_t tile_size : {1, 7, kTileSize, 33}) {
+  for (const std::int32_t tile_size : {1, 7, kTileSize.x(), 33}) {
     SCOPED_TRACE(tile_size);
     EXPECT_THAT(stage.Render(view, 40, 10, tile_size),
                 testing::Pointwise(testing::FloatNear(1e-5F), whole));

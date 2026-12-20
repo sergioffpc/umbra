@@ -42,8 +42,8 @@ Public headers (`include/umbra/base/math/`):
   and meters, for a ray whose direction is a `Direction`.
 - `reach.h`: `OffSurface` moves a point off its surface, so that a ray does
   not meet the surface it leaves. `Reach` says how large the numbers that
-  placed the point are. That size bounds the rounding the offset must
-  cover.
+  placed the point are, in meters along each axis. That size bounds the
+  rounding the offset must cover.
 - `trigonometry.h`: `Sin`, `Cos` and `Acos`, which take and return
   `quantity::Radians`.
 - `transform.h`: `Transform<From, To>`, an affine transform for row
@@ -64,7 +64,8 @@ Public headers (`include/umbra/base/math/`):
   composed with a projection is a projection.
 - `plane.h`: `Point2` and `Vector2`, the two-dimensional values of a plane
   space, such as `Point2f<Screen>` and `Vector2f<Raster>`, and their
-  algebra.
+  algebra. In integers, `Point2i<Raster>` is a pixel's column and row, and
+  `Vector2i<Raster>` a size in pixels.
 - `box.h`: `Box`, an axis-aligned box of a space. A box is empty by
   default, and grows to hold points. The file also gives the point of a box
   closest to a point.
