@@ -221,10 +221,12 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline contract::film::PassCounts WeightsOf(
 // the plane's channels.
 UMBRA_HOST_DEVICE [[nodiscard]] inline std::span<float> PixelFloats(
     std::span<float> film, const contract::film::FilmPlane& plane,
-    std::uint64_t pixel) UMBRA_NONBLOCKING {
+    base::quantity::PixelIndex pixel) UMBRA_NONBLOCKING {
+  // The pixels before `pixel` in the plane, each of its channels.
+  const base::quantity::PixelCount before =
+      pixel - base::quantity::PixelIndex();
   const contract::film::FilmFloatIndex first =
-      plane.offset + contract::film::FloatsOf(base::quantity::PixelCount(pixel),
-                                              plane.channels);
+      plane.offset + contract::film::FloatsOf(before, plane.channels);
   return film.subspan(first.Position(), plane.channels.Value());
 }
 
@@ -232,7 +234,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::span<float> PixelFloats(
 
 // Takes `value`, the mean of a batch, into each plane of `layout` in
 // `film`, by UpdateMean. `pixel` is the pixel's index in the data window
-// (PixelIndex).
+// (PixelIndexOf).
 //
 // Each plane takes the first channels of its source, as many as the plane
 // has. It takes 0 into the channels it has beyond them. So a plane of three
@@ -252,7 +254,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::span<float> PixelFloats(
 // - `film` holds at least the floats of `layout`.
 UMBRA_HOST_DEVICE inline void AccumulatePixel(
     const PixelValue& value, const contract::film::PassCounts& counts,
-    std::uint64_t pixel, const contract::film::FilmLayout& layout,
+    base::quantity::PixelIndex pixel, const contract::film::FilmLayout& layout,
     std::span<float> film) UMBRA_NONBLOCKING {
   UMBRA_EXPECTS(accumulation_internal::IsFinite(value.color.xyz) &&
                     base::math::IsFinite(value.alpha) &&
@@ -262,12 +264,13 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
                 "a pixel's values are finite, but for the depth of a ray that "
                 "meets nothing");
   UMBRA_EXPECTS(
-      pixel < layout.pixels.Value() && film.size() >= layout.floats.Value(),
+      pixel - base::quantity::PixelIndex() < layout.pixels &&
+          film.size() >= layout.floats.Value(),
       "a device renders the pixels of the film it plans and allocates");
   UMBRA_EXPECTS(layout.count.Value() <= contract::film::kMaxFilmPlanes,
                 "PlanFilm refuses more vars than a layout has room for");
   // The count plane starts the film: the pixel's count lies at its index.
-  float& count = film.subspan(pixel, 1).front();
+  float& count = film.subspan(pixel.Position(), 1).front();
   const contract::film::PassCounts own{
       .before = accumulation_internal::SamplesBefore(counts, count),
       .batch = counts.batch,

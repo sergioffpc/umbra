@@ -68,6 +68,8 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -147,32 +149,36 @@ enum class DepthOfField : std::uint8_t {
   kDisabled,
 };
 
-// The pixels of a data window, as a half-open range of pixel coordinates.
-// x runs from x_min to x_end, and y from y_min to y_end, the ends excluded.
-// With overscan, the coordinates go below 0 or beyond the resolution.
+// The pixels of a data window, as a half-open range of pixels of raster
+// space. The columns run from first.x() to end.x(), and the rows from
+// first.y() to end.y(), the ends excluded. With overscan, the coordinates
+// go below 0 or beyond the resolution.
 struct PixelWindow {
-  // The first column, from the left.
-  std::int32_t x_min = 0;
-  // The first row, from the top.
-  std::int32_t y_min = 0;
-  // The column after the last.
-  std::int32_t x_end = 0;
-  // The row after the last.
-  std::int32_t y_end = 0;
+  // The first pixel: its column, from the left, and its row, from the top.
+  base::math::Point2i<base::math::Raster> first;
+  // The pixel after the last: the column after the last, and the row after
+  // the last.
+  base::math::Point2i<base::math::Raster> end;
 
   // Whether the window has no pixel: either end lies at or before its
   // start.
   UMBRA_HOST_DEVICE [[nodiscard]] bool IsEmpty() const UMBRA_NONBLOCKING {
-    return x_end <= x_min || y_end <= y_min;
+    return end.x() <= first.x() || end.y() <= first.y();
   }
   // The number of columns; 0 or negative when IsEmpty.
   UMBRA_HOST_DEVICE [[nodiscard]] std::int32_t width() const UMBRA_NONBLOCKING {
-    return x_end - x_min;
+    return end.x() - first.x();
   }
   // The number of rows; 0 or negative when IsEmpty.
   UMBRA_HOST_DEVICE [[nodiscard]] std::int32_t height() const
       UMBRA_NONBLOCKING {
-    return y_end - y_min;
+    return end.y() - first.y();
+  }
+  // The columns and the rows, as a vector of raster space; either is 0 or
+  // negative when IsEmpty.
+  UMBRA_HOST_DEVICE [[nodiscard]] base::math::Vector2i<base::math::Raster>
+  size() const UMBRA_NONBLOCKING {
+    return end - first;
   }
 
   friend bool operator==(const PixelWindow&, const PixelWindow&) = default;

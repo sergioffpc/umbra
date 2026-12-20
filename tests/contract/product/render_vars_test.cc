@@ -107,10 +107,8 @@ TEST(RenderVarsTest, DenoiseFromTheColorTheNormalAndTheAlbedo) {
 // policy keeps all four values.
 TEST(ImageOfTest, FramesTheImageOfAProduct) {
   constexpr PixelWindow kWindow = {
-      .x_min = 10,
-      .y_min = 20,
-      .x_end = 630,
-      .y_end = 460,
+      .first = {10, 20},
+      .end = {630, 460},
   };
   RenderProduct product;
   product.resolution = {640, 480};

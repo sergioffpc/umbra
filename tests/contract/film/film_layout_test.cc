@@ -78,8 +78,8 @@ TEST(PlanFilmTest, LaysThePlanesOutOneAfterAnother) {
       VarOf(product::VarSource::kNormal, 3),
   };
   // 4×3 pixels, overscanning the image on its left and top.
-  const FilmLayout layout = Planned(
-      FrameOf({.x_min = -1, .y_min = -1, .x_end = 3, .y_end = 2}, vars));
+  const FilmLayout layout =
+      Planned(FrameOf({.first = {-1, -1}, .end = {3, 2}}, vars));
   ASSERT_EQ(layout.Planes().size(), 3U);
   EXPECT_EQ(layout.pixels.Value(), 12U);
   EXPECT_EQ(FilmLayout::CountPlane().offset.Value(), 0U);
@@ -100,7 +100,8 @@ TEST(PlanFilmTest, RefusesAVarOfRankedEntries) {
   std::array vars = {VarOf(product::VarSource::kColor, 4),
                      VarOf(product::VarSource::kDepth, 1)};
   vars.at(1).fold = product::FoldKind::kRankedEntries;
-  EXPECT_FALSE(PlanFilm(FrameOf({.x_end = 2, .y_end = 2}, vars)).has_value());
+  EXPECT_FALSE(
+      PlanFilm(FrameOf({.first = {}, .end = {2, 2}}, vars)).has_value());
 }
 
 // A count is a float32, exact up to 2²⁴ samples, so a product of more has
@@ -108,7 +109,7 @@ TEST(PlanFilmTest, RefusesAVarOfRankedEntries) {
 // counts a NaN as 0.
 TEST(PlanFilmTest, CountsAtMostTheSamplesAFloatHoldsExactly) {
   const std::array vars = {VarOf(product::VarSource::kColor, 4)};
-  product::FrameParameters frame = FrameOf({.x_end = 2, .y_end = 2}, vars);
+  product::FrameParameters frame = FrameOf({.first = {}, .end = {2, 2}}, vars);
   frame.samples_per_pixel = kMostSamplesCounted;
   EXPECT_TRUE(PlanFilm(frame).has_value());
   frame.samples_per_pixel += base::quantity::SampleCount(1);
@@ -124,7 +125,7 @@ TEST(PlanFilmTest, CountsAtMostTheSamplesAFloatHoldsExactly) {
 TEST(PlanFilmTest, TakesNoFloatsForAnEmptyWindow) {
   const std::array vars = {VarOf(product::VarSource::kColor, 4)};
   const FilmLayout layout =
-      Planned(FrameOf({.x_min = 2, .y_min = 2, .x_end = 1, .y_end = 4}, vars));
+      Planned(FrameOf({.first = {2, 2}, .end = {1, 4}}, vars));
   EXPECT_EQ(layout.Planes().size(), 1U);
   EXPECT_EQ(layout.pixels.Value(), 0U);
   EXPECT_EQ(layout.floats.Value(), 0U);
@@ -133,7 +134,7 @@ TEST(PlanFilmTest, TakesNoFloatsForAnEmptyWindow) {
 // A layout holds at most kMaxFilmPlanes var planes. A product with exactly
 // that many vars has a film. A product with one more has none.
 TEST(PlanFilmTest, HoldsAtMostItsCapacityOfPlanes) {
-  const product::PixelWindow window{.x_end = 2, .y_end = 2};
+  const product::PixelWindow window{.first = {}, .end = {2, 2}};
   const std::vector<product::FilmVar> full(kMaxFilmPlanes);
   const FilmLayout layout = Planned(FrameOf(window, full));
   EXPECT_EQ(layout.Planes().size(), kMaxFilmPlanes);
@@ -145,12 +146,11 @@ TEST(PlanFilmTest, HoldsAtMostItsCapacityOfPlanes) {
 // 8-wide window whose top left is (−2, −1), the first pixel is 0. The end of
 // the first row is 7, the start of the second row 8, and the last pixel 47.
 TEST(PixelIndexTest, CountsRowByRowFromTheWindowsTopLeft) {
-  const product::PixelWindow window{
-      .x_min = -2, .y_min = -1, .x_end = 6, .y_end = 5};
-  EXPECT_EQ(PixelIndex(window, -2, -1), 0U);
-  EXPECT_EQ(PixelIndex(window, 5, -1), 7U);
-  EXPECT_EQ(PixelIndex(window, -2, 0), 8U);
-  EXPECT_EQ(PixelIndex(window, 5, 4), 47U);
+  const product::PixelWindow window{.first = {-2, -1}, .end = {6, 5}};
+  EXPECT_EQ(PixelIndexOf(window, {-2, -1}), base::quantity::PixelIndex(0));
+  EXPECT_EQ(PixelIndexOf(window, {5, -1}), base::quantity::PixelIndex(7));
+  EXPECT_EQ(PixelIndexOf(window, {-2, 0}), base::quantity::PixelIndex(8));
+  EXPECT_EQ(PixelIndexOf(window, {5, 4}), base::quantity::PixelIndex(47));
 }
 
 // With n = 0, the mean is the batch's mean, whatever the film held before.

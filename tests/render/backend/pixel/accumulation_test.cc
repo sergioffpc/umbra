@@ -83,7 +83,7 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
       VarOf(contract::product::VarSource::kAlbedo, 3),
   };
   const contract::film::FilmLayout layout =
-      Planned(FrameOf({.x_end = 2, .y_end = 1}, vars));
+      Planned(FrameOf({.first = {}, .end = {2, 1}}, vars));
   std::vector<float> film(layout.floats.Value(), -1.0F);
   const PixelValue value{
       .color = {.xyz = {0.1F, 0.2F, 0.3F}},
@@ -94,7 +94,8 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
   };
   // The first batch: the film takes the value as it is, and the pixel
   // counts its samples.
-  AccumulatePixel(value, Counts(0, 2), 1, layout, film);
+  AccumulatePixel(value, Counts(0, 2), base::quantity::PixelIndex(1), layout,
+                  film);
   const std::vector<float> expected = {
       -1.0F, 2.0F,                            // counts
       -1.0F, -1.0F, -1.0F, 0.1F, 0.2F, 0.3F,  // color
@@ -110,20 +111,20 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
 TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
   const std::array vars = {VarOf(contract::product::VarSource::kDepth, 1)};
   const contract::film::FilmLayout layout =
-      Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
+      Planned(FrameOf({.first = {}, .end = {1, 1}}, vars));
   std::vector<float> film(layout.floats.Value(), 0.0F);
   AccumulatePixel({.color = {},
                    .alpha = 0.0F,
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(2.0F),
                    .normal = {}},
-                  Counts(0, 4), 0, layout, film);
+                  Counts(0, 4), base::quantity::PixelIndex(0), layout, film);
   AccumulatePixel({.color = {},
                    .alpha = 0.0F,
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(4.0F),
                    .normal = {}},
-                  Counts(4, 4), 0, layout, film);
+                  Counts(4, 4), base::quantity::PixelIndex(0), layout, film);
   EXPECT_EQ(film, (std::vector<float>{8.0F, 3.0F}));
 }
 
@@ -132,7 +133,7 @@ TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
 TEST(AccumulatePixelTest, TakesTheInfiniteDepthOfARayThatMeetsNothing) {
   const std::array vars = {VarOf(contract::product::VarSource::kDepth, 1)};
   const contract::film::FilmLayout layout =
-      Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
+      Planned(FrameOf({.first = {}, .end = {1, 1}}, vars));
   std::vector<float> film(layout.floats.Value(), 0.0F);
   constexpr float kInfinity = std::numeric_limits<float>::infinity();
   AccumulatePixel({.color = {},
@@ -140,13 +141,13 @@ TEST(AccumulatePixelTest, TakesTheInfiniteDepthOfARayThatMeetsNothing) {
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(kInfinity),
                    .normal = {}},
-                  Counts(0, 4), 0, layout, film);
+                  Counts(0, 4), base::quantity::PixelIndex(0), layout, film);
   AccumulatePixel({.color = {},
                    .alpha = 0.0F,
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(4.0F),
                    .normal = {}},
-                  Counts(4, 4), 0, layout, film);
+                  Counts(4, 4), base::quantity::PixelIndex(0), layout, film);
   EXPECT_EQ(film, (std::vector<float>{8.0F, kInfinity}));
 }
 
@@ -159,7 +160,7 @@ TEST(AccumulatePixelDeathTest, AbortsOnAValueThatIsNotFinite) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   const std::array vars = {VarOf(contract::product::VarSource::kColor, 4)};
   const contract::film::FilmLayout layout =
-      Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
+      Planned(FrameOf({.first = {}, .end = {1, 1}}, vars));
   std::vector<float> film(layout.floats.Value(), 0.0F);
   PixelValue infinite_color;
   infinite_color.color.xyz.at(1) = std::numeric_limits<float>::infinity();
@@ -168,7 +169,8 @@ TEST(AccumulatePixelDeathTest, AbortsOnAValueThatIsNotFinite) {
       base::quantity::Meters<float>(std::numeric_limits<float>::quiet_NaN());
   for (const PixelValue& value : {infinite_color, nan_depth}) {
     EXPECT_DEATH(
-        AccumulatePixel(value, Counts(0, 1), 0, layout, film),
+        AccumulatePixel(value, Counts(0, 1), base::quantity::PixelIndex(0),
+                        layout, film),
         "fatal: invariant broken: precondition: a pixel's values are finite");
   }
 }
@@ -181,14 +183,14 @@ TEST(AccumulatePixelDeathTest, AbortsOnAValueThatIsNotFinite) {
 TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
   const std::array vars = {VarOf(contract::product::VarSource::kDepth, 1)};
   const contract::film::FilmLayout layout =
-      Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
+      Planned(FrameOf({.first = {}, .end = {1, 1}}, vars));
   std::vector<float> film = {1.0F, 4.0F};
   AccumulatePixel({.color = {},
                    .alpha = 0.0F,
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(0.0F),
                    .normal = {}},
-                  Counts(9, 3), 0, layout, film);
+                  Counts(9, 3), base::quantity::PixelIndex(0), layout, film);
   EXPECT_EQ(film, (std::vector<float>{4.0F, 1.0F}));
 }
 
@@ -198,17 +200,19 @@ TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
 TEST(AccumulatePixelTest, TakesNothingFromAPixelThatKeptNoSample) {
   const std::array vars = {VarOf(contract::product::VarSource::kDepth, 1)};
   const contract::film::FilmLayout layout =
-      Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
+      Planned(FrameOf({.first = {}, .end = {1, 1}}, vars));
   const PixelValue none{.color = {},
                         .alpha = 1.0F,
                         .albedo = {},
                         .depth = base::quantity::Meters<float>(0.0F),
                         .normal = {}};
   std::vector<float> held = {2.0F, 4.0F};
-  AccumulatePixel(none, Counts(2, 0), 0, layout, held);
+  AccumulatePixel(none, Counts(2, 0), base::quantity::PixelIndex(0), layout,
+                  held);
   EXPECT_EQ(held, (std::vector<float>{2.0F, 4.0F}));
   std::vector<float> stale = {2.0F, 4.0F};
-  AccumulatePixel(none, Counts(0, 0), 0, layout, stale);
+  AccumulatePixel(none, Counts(0, 0), base::quantity::PixelIndex(0), layout,
+                  stale);
   EXPECT_EQ(stale, (std::vector<float>{0.0F, 0.0F}));
 }
 

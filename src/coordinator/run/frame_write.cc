@@ -168,8 +168,7 @@ std::expected<contract::metric::DenoiseStatistics, Error> DenoiseFilm(
       std::format("Denoising {}", product.file), "pixels", pixels.Value());
   if (auto denoised = denoiser.Denoise(
           {
-              .width = product.window.width(),
-              .height = product.window.height(),
+              .size = product.window.size(),
               .color = color,
               .albedo = albedo,
               .normal = normal,

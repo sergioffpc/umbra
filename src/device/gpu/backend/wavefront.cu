@@ -148,8 +148,9 @@ __device__ Pixel PixelAt(std::uint64_t position) {
   const auto width = static_cast<std::uint64_t>(params.window.width());
   return {
       .column =
-          params.window.x_min + static_cast<std::int32_t>(position % width),
-      .row = params.window.y_min + static_cast<std::int32_t>(position / width),
+          params.window.first.x() + static_cast<std::int32_t>(position % width),
+      .row =
+          params.window.first.y() + static_cast<std::int32_t>(position / width),
   };
 }
 
@@ -485,7 +486,9 @@ __device__ void FoldIntoFilm(const integrator::PixelSums& sums,
       {.before = base::quantity::SamplesIn(params.rendered) +
                  base::quantity::SampleCount(earlier),
        .batch = sums.samples()},
-      contract::film::PixelIndex(params.window, pixel.column, pixel.row),
+      contract::film::PixelIndexOf(
+          params.window,
+          base::math::Point2i<base::math::Raster>(pixel.column, pixel.row)),
       params.layout,
       {reinterpret_cast<float*>(params.film), params.layout.floats.Value()});
 }

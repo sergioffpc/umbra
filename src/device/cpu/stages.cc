@@ -48,6 +48,7 @@
 #include "trace.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/direction.h"
+#include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/shutter_time.h"
@@ -110,8 +111,8 @@ Pixel PixelOf(const Block& block, std::uint32_t position)
   const auto along = static_cast<std::int32_t>(block.first + position);
   const std::int32_t width = block.tile.width();
   return {
-      .column = block.tile.x_min + (along % width),
-      .row = block.tile.y_min + (along / width),
+      .column = block.tile.first.x() + (along % width),
+      .row = block.tile.first.y() + (along / width),
   };
 }
 
@@ -391,7 +392,9 @@ void AccumulateBlock(const RenderState& state, PathBuffer& paths,
         render::backend::pixel::Exposed(sums.Mean(),
                                         inputs.camera.exposure_scale),
         {.before = inputs.counts.before, .batch = sums.samples()},
-        contract::film::PixelIndex(inputs.window, pixel.column, pixel.row),
+        contract::film::PixelIndexOf(
+            inputs.window,
+            base::math::Point2i<base::math::Raster>(pixel.column, pixel.row)),
         inputs.layout, film);
   }
 }

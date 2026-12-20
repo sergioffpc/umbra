@@ -63,7 +63,7 @@ std::expected<base::bridge::oiio::ExrWritten, base::core::Error> WriteProduct(
   return base::bridge::oiio::WriteExr({
       .file = product.file,
       .resolution = product.resolution,
-      .data_origin = {product.window.x_min, product.window.y_min},
+      .data_origin = {product.window.first.x(), product.window.first.y()},
       .data_size = {product.window.width(), product.window.height()},
       .layers = layers,
       .world_to_camera = base::math::RowMajor<float>(product.world_to_camera),

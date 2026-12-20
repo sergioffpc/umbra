@@ -80,7 +80,9 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
+#include "umbra/base/math/plane.h"
 #include "umbra/base/math/scalar.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -181,16 +183,17 @@ struct FilmLayout {
 [[nodiscard]] std::optional<FilmLayout> PlanFilm(
     const product::FrameParameters& frame);
 
-// The index of the pixel at `column` and `row` in a plane over `window`.
-// A plane holds the pixels row by row from the window's top left, so the
-// index is (row − y₀)·w + (column − x₀). The pixel must lie in the window.
-// NOLINTNEXTLINE(umbra-unit-identity): the position that subscripts a plane.
-UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint64_t PixelIndex(
-    const product::PixelWindow& window, std::int32_t column,
-    std::int32_t row) UMBRA_NONBLOCKING {
-  return (static_cast<std::uint64_t>(row - window.y_min) *
-          static_cast<std::uint64_t>(window.width())) +
-         static_cast<std::uint64_t>(column - window.x_min);
+// The index of `pixel` in a plane over `window`. A plane holds the pixels
+// row by row from the window's top left, so the index is
+// (row − y₀)·w + (column − x₀). The pixel must lie in the window.
+UMBRA_HOST_DEVICE [[nodiscard]] inline base::quantity::PixelIndex PixelIndexOf(
+    const product::PixelWindow& window,
+    const base::math::Point2i<base::math::Raster>& pixel) UMBRA_NONBLOCKING {
+  const base::math::Vector2i<base::math::Raster> offset = pixel - window.first;
+  return base::quantity::PixelIndex(
+      (static_cast<std::uint64_t>(offset.y()) *
+       static_cast<std::uint64_t>(window.width())) +
+      static_cast<std::uint64_t>(offset.x()));
 }
 
 // A batch of sample passes: the half-open range [first, end) of pass

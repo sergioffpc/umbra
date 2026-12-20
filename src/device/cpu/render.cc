@@ -91,13 +91,15 @@ contract::product::PixelWindow TileAt(
     const contract::product::PixelWindow& window,
     const base::math::Vector2i<base::math::Raster>& tile_size, std::int32_t row,
     std::int32_t column) [[clang::nonblocking]] {
-  const std::int32_t x_min = window.x_min + (column * tile_size.x());
-  const std::int32_t y_min = window.y_min + (row * tile_size.y());
+  const base::math::Point2i<base::math::Raster> first =
+      window.first + base::math::Vector2i<base::math::Raster>(
+                         column * tile_size.x(), row * tile_size.y());
+  const base::math::Vector2i<base::math::Raster> left = window.end - first;
   return {
-      .x_min = x_min,
-      .y_min = y_min,
-      .x_end = x_min + std::min(tile_size.x(), window.x_end - x_min),
-      .y_end = y_min + std::min(tile_size.y(), window.y_end - y_min),
+      .first = first,
+      .end = first + base::math::Vector2i<base::math::Raster>(
+                         std::min(tile_size.x(), left.x()),
+                         std::min(tile_size.y(), left.y())),
   };
 }
 

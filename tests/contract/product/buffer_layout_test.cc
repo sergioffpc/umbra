@@ -48,7 +48,7 @@ RenderProduct Product(std::vector<RenderVar> vars) {
   RenderProduct product;
   product.file = "render/beauty.0001.exr";
   product.resolution = {640, 480};
-  product.window = {.x_min = 0, .y_min = 0, .x_end = 640, .y_end = 480};
+  product.window = {.first = {0, 0}, .end = {640, 480}};
   product.vars = std::move(vars);
   return product;
 }
@@ -61,12 +61,12 @@ TEST(LayoutOfTest, GivesABufferPerVarInItsOrderOverTheDataWindow) {
       Var("color", RenderVarSource::kColor, 4),
       Var("depth", RenderVarSource::kDepth, 1),
   });
-  product.window = {.x_min = 10, .y_min = 20, .x_end = 110, .y_end = 70};
+  product.window = {.first = {10, 20}, .end = {110, 70}};
 
   const BufferLayout layout = LayoutOf(product);
 
-  EXPECT_EQ(layout.width, 100);
-  EXPECT_EQ(layout.height, 50);
+  EXPECT_EQ(layout.size.x(), 100);
+  EXPECT_EQ(layout.size.y(), 50);
   const std::vector<BufferSlot> expected = {
       {.source = RenderVarSource::kColor,
        .channels = base::quantity::ChannelCount(4)},
@@ -160,7 +160,7 @@ TEST(LayoutOfTest, ChangesWithTheDataWindowsSize) {
       Var("color", RenderVarSource::kColor, 4),
   });
   RenderProduct next = first;
-  next.window.x_end = 320;
+  next.window.end = {320, next.window.end.y()};
 
   EXPECT_NE(LayoutOf(first), LayoutOf(next));
 }
