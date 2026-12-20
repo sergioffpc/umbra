@@ -1170,6 +1170,33 @@ void SendHead(network::transport::Connection& connection,
           .has_value());
 }
 
+// Asks on `connection` for blocks of `product`'s frame until they hold
+// `passes` passes. Each block must be of `product`. A film then holds only
+// passes its render node holds. A render node that has not committed the
+// frame hears of a product's end only at its next request, as an empty
+// block of that product. The function reads past such a block.
+void TakePasses(network::transport::Connection& connection,
+                network::protocol::ProductFrame product, std::uint32_t passes) {
+  std::uint32_t taken = 0;
+  while (taken < passes) {
+    ASSERT_TRUE(
+        network::protocol::Send(
+            connection, network::protocol::PassRequest{.frame = product.frame})
+            .has_value());
+    auto block = network::protocol::ReadBlock(
+        Expect(connection, network::transport::MessageKind::kBlock));
+    while (block.has_value() && block->passes.IsEmpty() &&
+           block->product != product) {
+      block = network::protocol::ReadBlock(
+          Expect(connection, network::transport::MessageKind::kBlock));
+    }
+    ASSERT_TRUE(block.has_value());
+    ASSERT_EQ(block->product, product);
+    ASSERT_FALSE(block->passes.IsEmpty());
+    taken += block->passes.size().Value();
+  }
+}
+
 // The coordinator node grants a second buffer of a product frame only once the
 // first has folded. A scripted render node announces a second buffer while it
 // is still sending the first.
@@ -1264,6 +1291,7 @@ TEST_F(CoordinatorNodeTest,
                   ->passes.IsEmpty());
 
   const network::protocol::ProductFrame aux = ProductFrameOf(0, 1);
+  TakePasses(connection, aux, 3);
   ASSERT_TRUE(network::protocol::Send(
                   connection, network::protocol::FilmReady{.product = aux})
                   .has_value());
@@ -1345,10 +1373,12 @@ TEST_F(CoordinatorNodeTest,
   Expect(connection, network::transport::MessageKind::kAccepted);
   // A film of 24 × 16 pixels holds each pixel's count, then its 4 channels.
   constexpr std::uint64_t kFloats = 24 * 16 * (1 + 4);
-  // The render node sends frame 0 whole, in one film of each product.
+  // The render node takes every pass of frame 0, and sends it whole, in
+  // one film of each product.
   Expect(connection, network::transport::MessageKind::kFrame);
   for (const std::uint32_t product : {0U, 1U}) {
     const network::protocol::ProductFrame frame0 = ProductFrameOf(0, product);
+    TakePasses(connection, frame0, product == 0 ? 6U : 3U);
     ASSERT_TRUE(network::protocol::Send(
                     connection, network::protocol::FilmReady{.product = frame0})
                     .has_value());
@@ -1385,10 +1415,12 @@ TEST_F(CoordinatorNodeTest,
       Expect(connection, network::transport::MessageKind::kFilmSend));
   ASSERT_TRUE(granted.has_value());
   EXPECT_EQ(granted->product, beauty);
+  TakePasses(connection, beauty, 6);
   SendHead(connection, beauty, {BatchOf(0, 6)}, kFloats);
   SendChunks(connection, beauty, kFloats, 1);
   Expect(connection, network::transport::MessageKind::kBlock);
   const network::protocol::ProductFrame aux = ProductFrameOf(1, 1);
+  TakePasses(connection, aux, 3);
   ASSERT_TRUE(network::protocol::Send(
                   connection, network::protocol::FilmReady{.product = aux})
                   .has_value());

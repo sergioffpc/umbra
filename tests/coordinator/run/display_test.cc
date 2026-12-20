@@ -180,6 +180,26 @@ std::vector<std::byte> Expect(network::transport::Connection& connection,
   return {};
 }
 
+// Asks on `connection` for blocks of frame 0 until they hold `passes`
+// passes, of any product. A film then holds only passes its render node
+// holds.
+void TakePasses(network::transport::Connection& connection,
+                std::uint32_t passes) {
+  std::uint32_t taken = 0;
+  while (taken < passes) {
+    ASSERT_TRUE(
+        network::protocol::Send(connection,
+                                network::protocol::PassRequest{
+                                    .frame = base::quantity::FrameIndex(0)})
+            .has_value());
+    const auto block = network::protocol::ReadBlock(
+        Expect(connection, network::transport::MessageKind::kBlock));
+    ASSERT_TRUE(block.has_value());
+    ASSERT_FALSE(block->passes.IsEmpty());
+    taken += block->passes.size().Value();
+  }
+}
+
 // Sends a partial film of `product` once the coordinator node grants it. Each
 // of the kPixels pixels holds the passes of `ranges`. Each of the `floats`
 // floats of the var plane is `value`.
@@ -261,11 +281,13 @@ TEST_F(CoordinatorNodeDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
                                   .views = {}})
           .has_value());
 
-  // The beauty arrives in two partial films, of 1 pass at 1 and 3 passes
-  // at 3. Its mean goes from 1 to (1 + 3 × 3)/4 = 2.5. The aux arrives in
-  // one partial film, which folds while the beauty shows.
+  // The render node takes the beauty's 4 passes and the aux's 2. The beauty
+  // arrives in two partial films, of 1 pass at 1 and 3 passes at 3. Its mean
+  // goes from 1 to (1 + 3 × 3)/4 = 2.5. The aux arrives in one partial film,
+  // which folds while the beauty shows.
   const network::protocol::ProductFrame beauty = ProductFrameOf(0, 0);
   const network::protocol::ProductFrame aux = ProductFrameOf(0, 1);
+  TakePasses(connection, 6);
   SendFilm(connection, beauty, {BatchOf(0, 1)}, kBeautyFloats, 1.0F);
   SendFilm(connection, aux, {BatchOf(0, 2)}, kAuxFloats, 7.0F);
   SendFilm(connection, beauty, {BatchOf(1, 4)}, kBeautyFloats, 3.0F);

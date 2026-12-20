@@ -15,8 +15,9 @@
 //    film. The coordinator node receives one film of a product at a time:
 //    a. A film waits until the product film is started and no other film
 //       of the product is granted. Then the coordinator node grants it.
-//    b. The film's header starts the fold. Each chunk that follows is
-//       added into the product film.
+//    b. The film's header starts the fold, when the render node holds
+//       every pass it names. Each chunk that follows is added into the
+//       product film.
 //    c. After the last chunk, the render node no longer holds those
 //       passes. The coordinator node measures the render node's rate from the
 //       film, and grants the next film.
@@ -201,6 +202,18 @@ std::expected<base::quantity::PassTotal, Fault> FramePasses::ReturnLost(
   auto product_frame = ProductFrameOf(lost->product);
   if (!product_frame.has_value()) {
     return std::unexpected(product_frame.error());
+  }
+  // The passes of the film arriving from the render node fold with it, so
+  // no device lost them. Returning them would hand them out twice.
+  if (const contract::film::ProductFilm* const film =
+          (*product_frame)->product_film;
+      film != nullptr &&
+      contract::film::Without(lost->ranges,
+                              film->ArrivingFrom(member.figures.number))
+              .passes() != lost->ranges.passes()) {
+    return std::unexpected(
+        std::format("passes lost of {} that its film arriving holds",
+                    (*product_frame)->product.file));
   }
   const contract::film::PassRanges returned =
       (*product_frame)->ledger->Return(member.figures.number, lost->ranges);
@@ -436,19 +449,15 @@ std::expected<void, Fault> FramePasses::Begin(
     return std::unexpected(
         std::format("a film of {} that was not let go", into.product.file));
   }
-  // A range's end is one past its last pass, so it is at most the number
-  // of the product's passes.
-  const bool beyond =
-      !head->ranges.ranges().empty() &&
-      head->ranges.ranges().back().end >
-          base::quantity::PassIndex() +
-              base::quantity::PassesOf(into.product.samples_per_pixel);
-  auto begun = beyond ? std::expected<void, Error>(std::unexpected(
-                            Error(ErrorCode::kInvalidArgument,
-                                  std::format("passes beyond {}",
-                                              into.product.samples_per_pixel))))
-                      : into.product_film->Begin(member.figures.number,
-                                                 head->ranges, head->floats);
+  // The render node holds only passes the ledger handed it, and that no
+  // film has folded. A film of any other pass would fold a pass another
+  // render node holds, or one folded already.
+  auto begun = into.ledger->IsHolding(member.figures.number, head->ranges)
+                   ? into.product_film->Begin(member.figures.number,
+                                              head->ranges, head->floats)
+                   : std::expected<void, Error>(std::unexpected(
+                         Error(ErrorCode::kInvalidArgument,
+                               "passes its render node does not hold")));
   if (!begun.has_value()) {
     return std::unexpected(std::format("a film of {} that does not fold: {}",
                                        into.product.file,

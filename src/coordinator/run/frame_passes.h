@@ -114,7 +114,8 @@ class FramePasses {
   // a product frame (kPassesLost). The passes of them `member` holds return,
   // and serve the requests that wait. Those it had finished come off the
   // progress. A loss of another frame returns nothing. Gives the number of
-  // passes returned. Fails when the message does not decode.
+  // passes returned. Fails when the message does not decode, or names a
+  // pass of the film arriving from `member`.
   [[nodiscard]] std::expected<base::quantity::PassTotal, Fault> ReturnLost(
       const Member& member, std::span<const std::byte> payload);
 
@@ -141,7 +142,8 @@ class FramePasses {
 
   // Begins a partial film of `member` from its header. Fails when the
   // header does not decode, or when the film was not granted. Fails too
-  // when the film does not fit its product, or holds a pass folded before.
+  // when the film holds a pass that `member` does not hold, or does not fit
+  // its product.
   [[nodiscard]] std::expected<void, Fault> Begin(
       const Member& member, std::span<const std::byte> payload);
 

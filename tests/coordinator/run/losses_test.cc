@@ -19,11 +19,15 @@
 //    coordinator node waits for a render node it hears, however long it goes
 //    without a partial film.
 // 5. A render node is lost, as if its connection closes, when its message
-//    does not decode or its partial film does not fit. The run goes on.
+//    does not decode, or its partial film does not fit or holds a pass it
+//    does not hold. The run goes on, and the other render nodes keep their
+//    passes.
 // 6. Once the last render node is gone, a run with a cluster waits for
 //    another. A run without a cluster fails.
 // 7. A render node whose device fails returns the passes the device lost,
-//    and stays in the run. Those passes go to the next block asked for.
+//    and stays in the run. Those passes go to the next block asked for. A
+//    render node that says it lost passes of the film it is sending is
+//    lost.
 
 #include <gtest/gtest.h>
 
@@ -190,6 +194,77 @@ TEST_F(LossesTest, ARenderNodeThatSendsAChunkBeyondItsFilmIsLost) {
   ExpectFoldedOnce(*figures, 2);
   ASSERT_EQ(figures->render_nodes.size(), 2U);
   EXPECT_TRUE(figures->render_nodes.at(0).gone.contains("beyond"))
+      << figures->render_nodes.at(0).gone;
+  EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
+}
+
+// A partial film of a pass its render node does not hold loses that render
+// node alone. The first of two render nodes holds pass 0, and the second
+// holds pass 1. The first sends the header of a partial film of pass 1.
+// The coordinator node refuses it, and loses the first render node. The second
+// render node's partial film of pass 1 folds. Pass 0 answers its next request,
+// which completes the run.
+TEST_F(LossesTest, ARenderNodeThatSendsAFilmOfPassesItDoesNotHoldIsLost) {
+  CoordinatorNodeRun run(2, 1);
+  FakeRenderNode taker(run, 1, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
+  ASSERT_TRUE(taker.Join().has_value());
+  ASSERT_EQ(taker.AwaitFrame(), 0U);
+  ASSERT_TRUE(other.Join().has_value());
+  ASSERT_EQ(other.AwaitFrame(), 0U);
+
+  EXPECT_EQ(taker.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
+  taker.SendFilmHead(0, 1, 2);
+  EXPECT_EQ(taker.Next().kind, MessageKind::kNone);
+  other.SendFilm(0, 1, 2);
+  const std::vector<Passes> blocks = RenderTheRest(other, 2, 1);
+  EXPECT_EQ(blocks, (std::vector<Passes>{{0, 1}}));
+  // A coordinator node that folds the film waits for the first render node
+  // to fold pass 0. Its loss ends the run instead of the test's patience.
+  taker.Vanish();
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectFoldedOnce(*figures, 2);
+  ASSERT_EQ(figures->render_nodes.size(), 2U);
+  EXPECT_TRUE(figures->render_nodes.at(0).gone.contains("does not hold"))
+      << figures->render_nodes.at(0).gone;
+  EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
+}
+
+// A render node that says it lost passes of the film it is sending is lost
+// alone. Those passes fold with the film, so none of them returns to be
+// handed out again. The first of two render nodes sends the header of a
+// partial film of pass 0, then says a device lost pass 0. The coordinator
+// node loses it and discards the film. The second render node's partial
+// film of pass 1 folds. Pass 0 answers its next request.
+TEST_F(LossesTest, ARenderNodeThatLosesPassesOfItsArrivingFilmIsLost) {
+  CoordinatorNodeRun run(2, 1);
+  FakeRenderNode loser(run, 1, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
+  ASSERT_TRUE(loser.Join().has_value());
+  ASSERT_EQ(loser.AwaitFrame(), 0U);
+  ASSERT_TRUE(other.Join().has_value());
+  ASSERT_EQ(other.AwaitFrame(), 0U);
+
+  EXPECT_EQ(loser.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
+  loser.SendFilmHead(0, 0, 1);
+  loser.Lose(0, contract::film::PassRanges{BatchOf(0, 1)}, 0);
+  EXPECT_EQ(loser.Next().kind, MessageKind::kNone);
+  other.SendFilm(0, 1, 2);
+  const std::vector<Passes> blocks = RenderTheRest(other, 2, 1);
+  EXPECT_EQ(blocks, (std::vector<Passes>{{0, 1}}));
+  // A coordinator node that keeps the film waits for its last chunk. The
+  // first render node's loss ends the run instead of the test's patience.
+  loser.Vanish();
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectFoldedOnce(*figures, 2);
+  ASSERT_EQ(figures->render_nodes.size(), 2U);
+  EXPECT_TRUE(figures->render_nodes.at(0).gone.contains("arriving"))
       << figures->render_nodes.at(0).gone;
   EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
 }

@@ -682,8 +682,12 @@ share a frame.
     coordinator node watches the sends. It closes the connection to end such
     a send.
   - A message of it does not decode, or a film of it does not fit its
-    product. The coordinator node warns, naming the render node and what was
-    wrong. A malformed message costs its sender, not the run.
+    product. A film fits only when its sender holds every pass it names.
+    The passes a failed GPU lost (`kPassesLost`) are malformed when they
+    hold a pass of the film the render node is sending. The coordinator
+    node warns, naming the render node and what was wrong. A malformed
+    message costs its sender, not the run. The other render nodes keep the
+    passes they hold.
 
   The coordinator node does not watch films. A render node it hears is
   alive. A device that fails makes its render node leave (below), unless it

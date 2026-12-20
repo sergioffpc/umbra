@@ -14,7 +14,7 @@
 //    passes return to render again, so every pass folds once.
 // 4. A render node may send a partial film of the product only when no
 //    other partial film of it is arriving. The others wait in the order
-//    they ask.
+//    they ask. The product film knows the passes of the film arriving.
 
 #include "umbra/contract/film/product_film.h"
 
@@ -293,6 +293,31 @@ TEST(ProductFilmTest, AFilmCutShortLeavesTheFoldIntactAndItsPassesToRedo) {
   SendWhole(fold, RenderNode(1), cut, ends);
   EXPECT_EQ(fold.folded(), PassRanges({Passes(0, 7)}));
   ExpectFilm(fold, WeightedMean(std::vector<TestFilm>{first, cut}));
+}
+
+// The product film knows the passes of the film arriving from each render
+// node, from its header until its last chunk folds or it drops. Render
+// node 1's film of passes 0 to 2 arrives, then folds. Render node 2's film
+// of passes 2 to 4 arrives, then drops.
+TEST(ProductFilmTest, KnowsThePassesOfTheFilmArrivingFromARenderNode) {
+  ProductFilm fold = Started();
+  const TestFilm first = FilmOf({Passes(0, 2)}, 1.0F);
+  ASSERT_EQ(fold.Ready(RenderNode(1)), ProductFilm::Answer::kSend);
+  EXPECT_EQ(fold.ArrivingFrom(RenderNode(1)), PassRanges());
+  ASSERT_TRUE(fold.Begin(RenderNode(1), first.ranges, kFilmFloats).has_value());
+  EXPECT_EQ(fold.ArrivingFrom(RenderNode(1)), first.ranges);
+  EXPECT_EQ(fold.ArrivingFrom(RenderNode(2)), PassRanges());
+  ASSERT_TRUE(fold.Fold(RenderNode(1), std::as_bytes(std::span(first.floats)))
+                  .has_value());
+  EXPECT_EQ(fold.ArrivingFrom(RenderNode(1)), PassRanges());
+
+  const TestFilm second = FilmOf({Passes(2, 4)}, 2.0F);
+  ASSERT_EQ(fold.Ready(RenderNode(2)), ProductFilm::Answer::kSend);
+  ASSERT_TRUE(
+      fold.Begin(RenderNode(2), second.ranges, kFilmFloats).has_value());
+  EXPECT_EQ(fold.ArrivingFrom(RenderNode(2)), second.ranges);
+  EXPECT_EQ(fold.Drop(RenderNode(2)), second.ranges);
+  EXPECT_EQ(fold.ArrivingFrom(RenderNode(2)), PassRanges());
 }
 
 // A product film resumed from a checkpoint folds the rest as one partial

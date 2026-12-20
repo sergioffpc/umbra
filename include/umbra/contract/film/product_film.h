@@ -176,6 +176,11 @@ class ProductFilm {
   // film was arriving.
   [[nodiscard]] PassRanges Drop(base::identity::RenderNodeId sender);
 
+  // The passes of the film arriving from `sender`, from its Begin until its
+  // last chunk folds or it drops. None when no film of `sender` is arriving.
+  [[nodiscard]] PassRanges ArrivingFrom(
+      base::identity::RenderNodeId sender) const;
+
   // The current buffer: the frame's floats, laid out by the frame's layout.
   // They hold each pixel's count of the folded samples, and their means. The
   // span is valid until the next Fold or Start.

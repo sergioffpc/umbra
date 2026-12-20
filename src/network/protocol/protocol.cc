@@ -12,6 +12,8 @@
 //       1. The byte is 0 for none.
 //    d. A heartbeat's counts of passes take 64 bits each. A pass number
 //       takes 32.
+//    e. Pass ranges are a list of ranges, each its first pass and its end.
+//       They come sorted and apart, so the reader appends each one.
 // 2. A partial film's planes go out as views of the merged film, the count
 //    plane first. FilmSender cuts them into chunks of at most
 //    kFilmChunkBytes. Each chunk ends on a pixel of the plane it ends in.
@@ -139,7 +141,10 @@ void PutRanges(WireWriter& out, const contract::film::PassRanges& ranges) {
   }
 }
 
-// Reads ranges as PutRanges wrote them. An empty range fails the message.
+// Reads ranges as PutRanges wrote them: sorted, and apart, as a PassRanges
+// holds them. A range that is empty, or that starts at or before the end of
+// the range before it, fails the message. So each range goes in after the
+// last one, and no range moves: the ranges read in one pass.
 contract::film::PassRanges GetRanges(WireReader& wire) {
   contract::film::PassRanges ranges;
   const std::uint64_t count = wire.GetCount(kRangeBytes);
@@ -149,7 +154,9 @@ contract::film::PassRanges GetRanges(WireReader& wire) {
         .first = wire.Get<base::quantity::PassIndex>(),
         .end = wire.Get<base::quantity::PassIndex>(),
     };
-    if (range.end <= range.first) {
+    if (range.end <= range.first ||
+        (!ranges.ranges().empty() &&
+         range.first <= ranges.ranges().back().end)) {
       wire.Fail();
       break;
     }

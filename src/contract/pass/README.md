@@ -93,7 +93,9 @@ Public headers (`include/umbra/contract/pass/`):
 - `pass_ledger.h`: `PassLedger`, where each pass of a product frame is. A
   pass is in one of four places:
   - In the counter, handed to no render node.
-  - Held by the render node it is handed to, until a film of it folds.
+  - Held by the render node it is handed to, until a film of it folds. A
+    film begins to fold only when its render node holds every pass it
+    names (`IsHolding`).
   - Returned by a render node lost or gone, or by one whose failed GPU
     lost them. The next block takes returned passes first.
   - Folded. A resumed product frame starts with its checkpoint's passes
