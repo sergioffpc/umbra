@@ -28,8 +28,10 @@
 #   - Release keeps the frame pointers, including in leaf functions, so that
 #     profilers (perf) unwind call stacks cheaply and reliably; the cost is
 #     about 1%, and the major Linux distributions build this way too;
-#   - source paths in __FILE__ and std::source_location are relative to the
-#     repository ("src/device/gpu/module.cc"), as trace lines show them;
+#   - source paths in __FILE__, std::source_location and the debug info are
+#     relative to the repository ("src/device/gpu/module.cc"), as trace
+#     lines show them, and those of files under the build tree relative to
+#     it: every build tree records the same paths;
 #   - UMBRA_TIME_TRACE writes a -ftime-trace JSON file per translation unit
 #     next to its object file;
 #   - ccache, when the build finds it, launches the C++ and CUDA compilers,
@@ -40,7 +42,8 @@
 #     without it compiles every file as usual.
 #
 # The settings apply through umbra_apply_compiler_settings(<target>), called
-# by the helpers in UmbraModules.cmake.
+# by the helpers in UmbraModules.cmake. The launcher and the path maps apply
+# to every C++ target.
 
 include_guard(GLOBAL)
 
@@ -99,23 +102,44 @@ if(UMBRA_CCACHE)
           "extra_files_to_hash=${PROJECT_SOURCE_DIR}/sanitizers/ubsan_ignorelist.txt")
     endif()
   endforeach()
-  # The devcontainer sets ccache's base_dir to /workspaces. ccache then
-  # gives the compiler paths relative to the build tree, such as
-  # ../../src/base/diagnostic/log.cc, and worktrees share objects. The maps
-  # write those paths from the source root, src/base/diagnostic/log.cc, in
-  # the debug info and in __FILE__, as -fmacro-prefix-map does for absolute
-  # paths. The debug info names the compile's directory as ".", the same in
-  # every tree. Without base_dir, only that last map applies.
-  file(RELATIVE_PATH umbra_root_from_build "${CMAKE_BINARY_DIR}"
-       "${PROJECT_SOURCE_DIR}")
-  # One trailing slash, which RELATIVE_PATH may or may not give.
-  string(REGEX REPLACE "/*$" "" umbra_root_from_build
-         "${umbra_root_from_build}")
-  add_compile_options(
-    "$<$<COMPILE_LANGUAGE:CXX>:-fdebug-prefix-map=${CMAKE_BINARY_DIR}=.>"
-    "$<$<COMPILE_LANGUAGE:CXX>:-fdebug-prefix-map=${umbra_root_from_build}/=>"
-    "$<$<COMPILE_LANGUAGE:CXX>:-fmacro-prefix-map=${umbra_root_from_build}/=>")
 endif()
+
+# A binary records the paths of the files it is compiled from, in __FILE__,
+# in std::source_location and in the debug info. The prefix maps make these
+# paths the same in every build tree, with ccache or without:
+#
+#   - a source is named from the source root, src/base/diagnostic/log.cc;
+#   - a file under the build tree is named from the build tree's root. A
+#     module's headers are reached through a link there (UmbraModules.cmake):
+#     log.h is module-include/umbra_base_diagnostic/umbra/base/diagnostic/
+#     log.h;
+#   - the debug info names the compile's directory as ".".
+#
+# Without ccache, or with ccache and no base_dir, as in CI, the compiler sees
+# absolute paths. The maps of the source root and of the build tree shorten
+# them. The devcontainer sets ccache's base_dir to /workspaces. ccache then
+# gives the compiler paths relative to the build tree, and worktrees share
+# objects. A source is then ../../src/base/diagnostic/log.cc, which the map
+# of the source root seen from the build tree shortens. A header is already
+# module-include/..., which no map changes.
+#
+# The presets' build trees lie in the source tree, so a path under one
+# matches both maps. -fmacro-prefix-map applies the longest prefix that
+# matches, and -fdebug-prefix-map the last one given. The maps of the build
+# tree are the longer ones, and come last.
+file(RELATIVE_PATH umbra_root_from_build "${CMAKE_BINARY_DIR}"
+     "${PROJECT_SOURCE_DIR}")
+# One trailing slash, which RELATIVE_PATH may or may not give.
+string(REGEX REPLACE "/*$" "" umbra_root_from_build
+       "${umbra_root_from_build}")
+add_compile_options(
+  "$<$<COMPILE_LANGUAGE:CXX>:-fmacro-prefix-map=${PROJECT_SOURCE_DIR}/=>"
+  "$<$<COMPILE_LANGUAGE:CXX>:-fmacro-prefix-map=${CMAKE_BINARY_DIR}/=>"
+  "$<$<COMPILE_LANGUAGE:CXX>:-fmacro-prefix-map=${umbra_root_from_build}/=>"
+  "$<$<COMPILE_LANGUAGE:CXX>:-fdebug-prefix-map=${PROJECT_SOURCE_DIR}/=>"
+  "$<$<COMPILE_LANGUAGE:CXX>:-fdebug-prefix-map=${CMAKE_BINARY_DIR}=.>"
+  "$<$<COMPILE_LANGUAGE:CXX>:-fdebug-prefix-map=${CMAKE_BINARY_DIR}/=>"
+  "$<$<COMPILE_LANGUAGE:CXX>:-fdebug-prefix-map=${umbra_root_from_build}/=>")
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -146,7 +170,6 @@ function(umbra_apply_compiler_settings target)
     -fno-math-errno
     -ffp-contract=on
     -fno-trapping-math
-    -fmacro-prefix-map=${PROJECT_SOURCE_DIR}/=
     $<$<BOOL:${UMBRA_TIME_TRACE}>:-ftime-trace>
     $<$<CONFIG:Release>:-flto=full -fwhole-program-vtables
       -fvisibility=hidden -fvisibility-inlines-hidden
