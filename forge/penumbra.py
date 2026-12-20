@@ -21,7 +21,10 @@ wheel among its assets, and ``pipx install <url>`` installs it. The
 penumbra image installs it too (docker/penumbra.Dockerfile). X.Y.Z must be
 the CMake project version, since penumbra is released and versioned with
 umbra. The wheel is built from a copy of apps/penumbra, so the build leaves
-nothing in the source tree.
+nothing in the source tree. The copy's ``__commit__`` is the commit, as
+umbra's build names its own (cmake/GenerateBuildInfo.cmake): the
+environment's UMBRA_COMMIT when set, or else HEAD, ending in "-dirty" when
+tracked files have changes.
 
 Usage: python3 -m forge.penumbra [-v]
        python3 -m forge.penumbra --wheel DIR
@@ -111,6 +114,44 @@ def test(verbose: bool) -> int:
     ).returncode
 
 
+def commit() -> str:
+    """Returns the commit the wheel is built from, as umbra's build names it.
+
+    The environment's UMBRA_COMMIT, when set and not empty, is the commit.
+    Otherwise it is HEAD in full, and "-dirty" follows it when tracked files
+    have uncommitted changes.
+
+    Raises:
+        github.StepError: git cannot read HEAD.
+    """
+    if os.environ.get("UMBRA_COMMIT"):
+        return os.environ["UMBRA_COMMIT"]
+    try:
+        head = git.run("rev-parse", "--verify", "HEAD").strip()
+        changes = git.run("status", "--porcelain", "--untracked-files=no")
+    except subprocess.CalledProcessError as error:
+        raise github.StepError(f"cannot read HEAD: {error.stderr}") from error
+    return head + ("-dirty" if changes.strip() else "")
+
+
+def stamp(package: pathlib.Path, built_from: str) -> None:
+    """Records a commit as the ``__commit__`` of a copy of the package.
+
+    Raises:
+        github.StepError: The package does not say its commit as
+            ``__commit__ = "unknown"``.
+    """
+    init = package / "__init__.py"
+    text = init.read_text(encoding="utf-8")
+    unknown = '__commit__ = "unknown"\n'
+    if text.count(unknown) != 1:
+        raise github.StepError(f"{init} has no line {unknown.strip()}")
+    init.write_text(
+        text.replace(unknown, f'__commit__ = "{built_from}"\n'),
+        encoding="utf-8",
+    )
+
+
 def wheel_name(version: str) -> str:
     """Returns the name of the command line's wheel of a version."""
     return f"penumbra-{version}-py3-none-any.whl"
@@ -136,6 +177,7 @@ def wheel(directory: pathlib.Path) -> pathlib.Path:
             source,
             ignore=shutil.ignore_patterns("tests", "__pycache__", "*.egg-info"),
         )
+        stamp(source / "penumbra", commit())
         built = pathlib.Path(scratch) / "wheel"
         status = subprocess.run(
             [

@@ -23,9 +23,9 @@
 // the first frame that the render node rendered.
 //
 // Sizes and counts are integers, and times are seconds, as numbers. A
-// field's name gives its unit (`…_bytes`, `seconds`). A new field keeps the
-// schema's version. Renaming or removing a field, or changing its type or
-// its place, raises the version.
+// field's name gives its unit (`…_bytes`, `seconds`). The schema's version
+// is 1 while umbra's version is 0.X.Y. A change to a field, even a breaking
+// one, keeps it (CONTRIBUTING.md, "Formats that outlive a build").
 //
 // The coordinator node's thread builds and writes a frame's file once the
 // frame's report is made and its products are written:
@@ -59,7 +59,7 @@ namespace umbra {
 
 // The version of the schema that the files follow. apps/umbra/diagnostics.md
 // documents the schema.
-inline constexpr int kStatsSchema = 4;
+inline constexpr int kStatsSchema = 1;
 
 // What a run is. It is the same in the file of each of the run's frames.
 struct RunIdentity {

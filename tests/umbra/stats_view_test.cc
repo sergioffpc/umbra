@@ -53,7 +53,7 @@ using ::umbra::stats::RunText;
 std::string Report(std::string_view frame, double seconds,
                    std::string_view nodes = {}, std::string_view members = {}) {
   return std::format(
-      R"({{"schema":4,"run":{{"umbra":"0.5.0","commit":null,)"
+      R"({{"schema":1,"run":{{"umbra":"0.5.0","commit":null,)"
       R"("scene":"examples/cornell_box.usda","settings":"/Render/final"}},)"
       R"("frame":{},"seconds":{},"end_seconds":9.3,"render_seconds":8.5,)"
       R"("peak_rss_bytes":568365056,)"

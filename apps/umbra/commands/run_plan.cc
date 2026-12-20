@@ -25,6 +25,7 @@
 #include "commands/render_request.h"
 #include "frames.h"
 #include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
@@ -115,16 +116,12 @@ std::expected<std::string, Error> AbsoluteScene(std::string_view scene) {
   return absolute.lexically_normal().string();
 }
 
-// The version of the fields of the line that `umbra render --dry-run`
-// prints. The README documents the line, and penumbra checks it. Its
-// format outlives a build, since penumbra reads the line of whichever
-// build a job's image holds
-// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
-constexpr int kDryRunSchema = 1;
-
 // The line that `umbra render --dry-run` prints for `run` of `request`.
-// It holds:
-// - the version of its fields;
+// The README documents it. penumbra reads it, from its own release alone,
+// and refuses a line of another build than its own. So the line carries no
+// schema (docs/adr/0057-the-protocol-has-no-version-of-its-own.md). It
+// holds:
+// - umbra's version, and the commit it is built from, in full;
 // - the scene's name;
 // - the settings' name;
 // - the settings' directory, as an absolute path;
@@ -146,8 +143,10 @@ base::bridge::json::Value DryRunLine(const RenderRequest& request,
     directory = run.settings_directory;
   }
   std::string scene = std::filesystem::path(request.scene).stem().string();
+  base::core::Build build = base::core::ThisBuild();
   return base::bridge::json::Object{
-      {.name = "schema", .value = kDryRunSchema},
+      {.name = "version", .value = std::move(build.version)},
+      {.name = "commit", .value = std::move(build.commit)},
       {.name = "scene", .value = std::move(scene)},
       {.name = "settings", .value = run.settings},
       {.name = "directory", .value = directory.lexically_normal().string()},

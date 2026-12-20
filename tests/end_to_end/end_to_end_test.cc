@@ -68,6 +68,7 @@
 #include <vector>
 
 #include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/core/build.h"
 
 // Defined when ThreadSanitizer (TSan) instruments the build. OpenUSD
 // registers its plugins on oneTBB. The OpenUSD libraries are not
@@ -1008,7 +1009,7 @@ TEST_F(EndToEndTest, FarmTasksSharingARootRenderAndEncodeAsOne) {
         << frames << " " << frame;
     const std::string stats = Contents(RunOf("farm", frames) /
                                        std::format("stats.{:04}.json", frame));
-    EXPECT_TRUE(stats.starts_with("{\"schema\":4,")) << stats;
+    EXPECT_TRUE(stats.starts_with("{\"schema\":1,")) << stats;
     EXPECT_TRUE(stats.contains(std::format("\"frame\":{},", frame))) << stats;
     EXPECT_TRUE(stats.ends_with("}\n")) << stats;
   }
@@ -1193,8 +1194,8 @@ TEST_F(EndToEndTest, DevicesNoneWithoutAClusterIsAUsageError) {
 }
 
 // --dry-run checks a render without rendering it, and prints what it would
-// render. The output holds the schema version of its fields, which penumbra
-// checks. It holds the scene, the settings, their directory and the frames.
+// render. The output holds umbra's build, which penumbra checks. It holds
+// the scene, the settings, their directory and the frames.
 // A dry run creates nothing, not even the root. Here --frames and --step
 // pick the frames, and a device the machine lacks does not fail it.
 TEST_F(EndToEndTest, ADryRunPrintsWhatItWouldRenderAndWritesNothing) {
@@ -1202,10 +1203,12 @@ TEST_F(EndToEndTest, ADryRunPrintsWhatItWouldRenderAndWritesNothing) {
   const auto [ended, output] =
       DryRun(scene, {"--frames=2..6", "--step=2", "--devices=cpu99"});
   EXPECT_EQ(ended.status, 0) << ended.errors;
-  EXPECT_EQ(output, std::format("{{\"schema\":1,\"scene\":\"scene\","
-                                "\"settings\":\"final\","
+  const base::core::Build build = base::core::ThisBuild();
+  EXPECT_EQ(output, std::format("{{\"version\":\"{}\",\"commit\":\"{}\","
+                                "\"scene\":\"scene\",\"settings\":\"final\","
                                 "\"directory\":\"{}\",\"frames\":[2.0,4.0,"
                                 "6.0]}}\n",
+                                build.version, build.commit,
                                 SettingsOf("run").string()));
   EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
 }

@@ -557,6 +557,7 @@ jobs:
           build-args: |
             DEPS_IMAGE=${{ needs.image-deps.outputs.ref }}
             DEPS_SHA256=${{ needs.image-deps.outputs.sha256 }}
+            UMBRA_COMMIT=${{ github.sha }}
           builder: ${{ steps.buildx.outputs.name }}
           load: true
           push: false
@@ -633,6 +634,8 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: penumbra's wheel
+        env:
+          UMBRA_COMMIT: ${{ github.sha }}
         run: python3 -m forge release --wheel release-assets
 
       - name: Build the penumbra image

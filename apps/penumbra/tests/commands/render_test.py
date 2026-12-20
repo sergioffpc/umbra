@@ -15,6 +15,7 @@ import unittest
 
 from fastapi import testclient
 
+import penumbra
 from penumbra import cli
 from penumbra import client as client_module
 from penumbra import models
@@ -55,12 +56,16 @@ class FakePodman:
     """podman on the submitting machine, faked.
 
     Every image resolves to IMAGE. The dry-run gives the time codes that the
-    test sets. Its line has the schema that the test sets, or none.
+    test sets. Its line has the build that the test sets, penumbra's own by
+    default, or none.
     """
 
     def __init__(self):
         self.time_codes: list[float | None] = [1, 2, 3]
-        self.schema: int | None = 1
+        self.build: dict[str, str] | None = {
+            "version": penumbra.__version__,
+            "commit": penumbra.__commit__,
+        }
         self.refusal: str | None = None
         self.dry_runs: list[list[str]] = []
 
@@ -81,8 +86,8 @@ class FakePodman:
             "directory": f"{root}/{scene}/final",
             "frames": self.time_codes,
         }
-        if self.schema is not None:
-            line = {"schema": self.schema, **line}
+        if self.build is not None:
+            line = {**self.build, **line}
         return subprocess.CompletedProcess(arguments, 0, json.dumps(line), "")
 
 
@@ -193,26 +198,52 @@ class RenderTest(CommandTestCase):
         self.assertIn("no RenderSettings prim", err)
         self.assertEqual(self.farm.jobs(), [])
 
-    def test_a_dry_run_of_another_schema_is_refused(self):
-        """A dry-run line of another schema is a usage error.
+    def test_a_dry_run_of_penumbras_own_build_is_queued(self):
+        """A dry-run line of penumbra's version and commit queues the job."""
+        status, _, err = self.render()
+        self.assertEqual(status, 0, err)
+        self.assertEqual(len(self.farm.jobs()), 1)
 
-        A line of schema 2 queues no job, and the message names the schema.
+    def test_a_dry_run_of_another_version_is_refused(self):
+        """A dry-run line of another version is a usage error.
+
+        No job is queued, and the message names both builds and says that the
+        job's image must hold penumbra's release.
         """
-        self.podman.schema = 2
+        self.podman.build = {
+            "version": "0.0.1",
+            "commit": penumbra.__commit__,
+        }
         status, _, err = self.render()
         self.assertEqual(status, 2)
-        self.assertIn("schema 2", err)
+        self.assertIn("umbra 0.0.1", err)
+        self.assertIn(f"penumbra {penumbra.__version__}", err)
+        self.assertIn("penumbra's release", err)
         self.assertEqual(self.farm.jobs(), [])
 
-    def test_a_dry_run_without_a_schema_is_refused(self):
-        """A dry-run line without a schema is a usage error.
-
-        The message says the line has no schema, and no job is queued.
+    def test_a_dry_run_of_another_commit_is_refused(self):
+        """A dry-run line of penumbra's version at another commit is a usage
+        error, which names the commit.
         """
-        self.podman.schema = None
+        self.podman.build = {
+            "version": penumbra.__version__,
+            "commit": "0123456789abcdef0123456789abcdef01234567",
+        }
         status, _, err = self.render()
         self.assertEqual(status, 2)
-        self.assertIn("no schema", err)
+        self.assertIn("0123456789abcdef0123456789abcdef01234567", err)
+        self.assertEqual(self.farm.jobs(), [])
+
+    def test_a_dry_run_without_a_build_is_refused(self):
+        """A dry-run line without a version and a commit is a usage error.
+
+        It is the line of a release that carried a schema instead. The
+        message says the line names no build, and no job is queued.
+        """
+        self.podman.build = None
+        status, _, err = self.render()
+        self.assertEqual(status, 2)
+        self.assertIn("names no build", err)
         self.assertEqual(self.farm.jobs(), [])
 
     def test_a_job_of_a_queued_jobs_run_directories_is_refused(self):
