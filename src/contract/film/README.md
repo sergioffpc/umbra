@@ -53,6 +53,15 @@ Public headers (`include/umbra/contract/film/`):
     device film over and restarts it at zero passes. `HostFilm::Add` adds
     each hand-over to what the host holds. `TakeFilms` empties it as it
     merges it.
+  - From frame to frame, a `HostFilm` gives its memory up as its product
+    frame ends (`Release`), and one of the next frame of the product takes
+    it before its first hand-over (`Reuse`). It then holds no pass. So the
+    next frame's first hand-over neither allocates nor faults its pages in.
+- `film_carry.h`: `FilmCarry`, which pairs a product frame that ends with
+  the next frame of the product on a render node. The next frame usually
+  begins while the frame before renders, since a render node syncs one
+  ahead. The memory passes once the frame before has sent its last partial
+  film. A product that the next frame lacks frees its memory.
 - `product_film.h`: `ProductFilm`, the product film.
   - It holds two buffers of a product, reserved at the start of the run for
     the product's largest frame.

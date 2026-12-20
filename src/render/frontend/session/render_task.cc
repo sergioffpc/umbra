@@ -271,6 +271,8 @@ void RenderTask::MakeRoom(FrameInProgress& frame,
   }
   // The pass's collection is a formality of Hydra. The devices render what
   // the commit gave them.
+  delegate_->film_carry().Keep(base::quantity::ProductCount(
+      static_cast<std::uint32_t>(products.size())));
   std::vector<FrameProduct> made(products.size());
   for (FrameProduct& product : made) {
     product.pass = std::static_pointer_cast<delegate::RenderPass>(

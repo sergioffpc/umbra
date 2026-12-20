@@ -336,7 +336,7 @@ pxr::HdResourceRegistrySharedPtr RenderDelegate::GetResourceRegistry() const {
 
 pxr::HdRenderPassSharedPtr RenderDelegate::CreateRenderPass(
     pxr::HdRenderIndex* index, const pxr::HdRprimCollection& collection) {
-  return std::make_shared<RenderPass>(index, collection, devices_);
+  return std::make_shared<RenderPass>(index, collection, devices_, film_carry_);
 }
 
 pxr::HdInstancer* RenderDelegate::CreateInstancer(

@@ -116,6 +116,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/contract/film/film_carry.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
@@ -289,6 +290,13 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
     return devices_;
   }
 
+  // What carries each product's host films from a product frame to the next
+  // frame of the product. The render passes begin and end their films in
+  // it. The render task says how many products each frame has.
+  [[nodiscard]] contract::film::FilmCarry& film_carry() UMBRA_LIFETIMEBOUND {
+    return film_carry_;
+  }
+
   // What CommitResources committed, or its error. Empty before a commit, or
   // once taken. The render task takes it into the frame in progress.
   [[nodiscard]] std::optional<std::expected<Committed, base::core::Error>>
@@ -391,6 +399,9 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   base::quantity::Count<ResourceCommit> commits_;
   // What the last CommitResources gave, until TakeCommitted takes it.
   std::optional<std::expected<Committed, base::core::Error>> committed_;
+  // See film_carry(). It frees the films' memory as the render delegate
+  // goes, at the end of the run.
+  contract::film::FilmCarry film_carry_;
 };
 
 }  // namespace umbra::render::frontend::delegate
