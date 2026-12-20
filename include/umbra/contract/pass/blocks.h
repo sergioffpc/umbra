@@ -161,6 +161,16 @@ class BlockFeed final : public PassFeed {
                                            FeedIdle& idle) override
       UMBRA_EXCLUDES(mutex_);
 
+  // See PassFeed. Waits until a block arrives, the passes at hand run out,
+  // the devices that take change, or the feed ends. With a board, the
+  // device still waits: the passes it refused are few, and the faster
+  // devices take them soon. Then the feed holds none, and Take moves on.
+  [[nodiscard]] AfterRefusal AwaitChange(FeedIdle& idle) override
+      UMBRA_EXCLUDES(mutex_);
+
+  // See PassFeed. Wakes the devices that wait in AwaitChange.
+  void OnTakersChanged() override UMBRA_EXCLUDES(mutex_);
+
   // The passes the devices have taken so far.
   [[nodiscard]] base::quantity::PassCount taken() const UMBRA_EXCLUDES(mutex_);
 
@@ -233,6 +243,10 @@ class BlockFeed final : public PassFeed {
   State state_ UMBRA_GUARDED_BY(mutex_) = State::kOpen;
   // The passes handed to the devices.
   base::quantity::PassCount taken_ UMBRA_GUARDED_BY(mutex_);
+  // How many times a block arrived or the devices that take changed. A
+  // device in AwaitChange waits for it to move. It wraps around, which
+  // only a wait as long as 2⁶⁴ changes would miss.
+  std::uint64_t changes_ UMBRA_GUARDED_BY(mutex_) = 0;
 };
 
 }  // namespace umbra::contract::pass

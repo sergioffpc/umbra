@@ -64,6 +64,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
@@ -136,6 +137,9 @@ struct RenderState {
   // The size of the device's tiles, in pixels across and down. At least 1
   // each way.
   base::math::Vector2i<base::math::Raster> tile_size = kTileSize;
+  // The size of the device's batches. It keeps the device's time per
+  // sample from one product to the next, for the whole run.
+  contract::pass::BatchSize batch_size;
 };
 
 // A device's render state that holds nothing yet, made on the arena of the

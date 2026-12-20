@@ -56,6 +56,7 @@
 #include <new>
 #include <optional>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "umbra/base/core/safety.h"
@@ -66,6 +67,7 @@
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/pass/takers.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -236,23 +238,39 @@ class PassCounter {
   }
 
   // The loop every device renders a product with. It runs on the thread
-  // that drives the device, in the device's own memory, with a BatchSize of
-  // its own:
+  // that drives the device, in the device's own memory, with the device's
+  // own BatchSize, which lasts the run:
   //
-  // 1. Allocates `log`'s records.
+  // 1. Allocates `log`'s records, and joins the devices that take the
+  //    product's passes (Takers), with the time per pass `size` gives.
   // 2. Takes a batch as large as `size` says, from the feed when there is
   //    one. Stops when no pass is left.
   // 3. Has `render` render the batch, a PassBatch, into a
   //    std::expected<void, E>. Returns the first failure.
-  // 4. Gives the batch's time to `size`, records it into `log`, and counts
-  //    it into the progress.
-  // 5. Tells the feed, if any, that the batch is rendered
-  //    (PassFeed::Rendered). Then goes back to step 2.
+  // 4. Gives the batch's time to `size`, shows the new time per pass to the
+  //    others, records the batch into `log`, and counts it into the
+  //    progress. Tells the feed, if any (PassFeed::Rendered). Then goes back
+  //    to step 2.
+  //
+  // When `size` gives no pass, the device steps aside, as when none is at
+  // hand
+  // (docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md).
+  // It leaves a counter of its own. On a feed, it waits in
+  // PassFeed::AwaitChange, then sizes its batch again.
   template <typename Render>
   [[nodiscard]] std::invoke_result_t<const Render&, film::PassBatch>
-  ForEachBatch(BatchSize size, BatchLog& log, const Render& render) {
+  ForEachBatch(BatchSize& size, BatchLog& log, const Render& render) {
     using Result = std::invoke_result_t<const Render&, film::PassBatch>;
     return ForEachBatch(size, log, render, [] { return Result(); });
+  }
+
+  // ForEachBatch with a copy of `size`, for this product alone, such as a
+  // fixed size.
+  template <typename Render>
+  [[nodiscard]] std::invoke_result_t<const Render&, film::PassBatch>
+  ForEachBatch(const BatchSize& size, BatchLog& log, const Render& render) {
+    BatchSize own = size;
+    return ForEachBatch(own, log, render);
   }
 
   // ForEachBatch with `idle` as well. `idle` is a callable that returns what
@@ -262,15 +280,14 @@ class PassCounter {
   // goes back to the feed (Lose).
   template <typename Render, typename Idle>
   [[nodiscard]] std::invoke_result_t<const Render&, film::PassBatch>
-  ForEachBatch(BatchSize size, BatchLog& log, const Render& render,
+  ForEachBatch(BatchSize& size, BatchLog& log, const Render& render,
                const Idle& idle) {
     using Result = std::invoke_result_t<const Render&, film::PassBatch>;
     log.Allocate();
-    const Taking taking(devices_);
+    Taker taking(takers_, size.PassTime(), feed_);
     IdleCall<Result, Idle> waiting(idle, log);
-    for (film::PassBatch batch = NextTimed(size.Next(Shared()), waiting, log);
-         !batch.IsEmpty();
-         batch = NextTimed(size.Next(Shared()), waiting, log)) {
+    for (film::PassBatch batch = NextTimed(size, taking, waiting, log);
+         !batch.IsEmpty(); batch = NextTimed(size, taking, waiting, log)) {
       if (!waiting.result().has_value()) {
         // The device failed to hand its film over, and renders no batch
         // since. So the batch taken after goes back, none of it finished.
@@ -283,6 +300,7 @@ class PassCounter {
       }
       const auto time = std::chrono::steady_clock::now() - start;
       size.Rendered(batch.size(), time);
+      taking.Publish(size.PassTime());
       log.Record({.first = batch.first, .passes = batch.size(), .time = time});
       if (progress_ != nullptr) {
         progress_->Add(batch.size().Value());
@@ -292,6 +310,15 @@ class PassCounter {
       }
     }
     return waiting.result();
+  }
+
+  // ForEachBatch with `idle`, and a copy of `size` for this product alone.
+  template <typename Render, typename Idle>
+  [[nodiscard]] std::invoke_result_t<const Render&, film::PassBatch>
+  ForEachBatch(const BatchSize& size, BatchLog& log, const Render& render,
+               const Idle& idle) {
+    BatchSize own = size;
+    return ForEachBatch(own, log, render, idle);
   }
 
  private:
@@ -312,36 +339,16 @@ class PassCounter {
     return Batch(count_.Value(), count_.Value());
   }
 
-  // Counts a device into the counter's devices_ while its ForEachBatch
-  // runs.
-  class Taking {
-   public:
-    explicit Taking(std::atomic<std::uint32_t>& devices UMBRA_LIFETIMEBOUND)
-        : devices_(&devices) {
-      // Relaxed, as the rest of the count: it sizes batches, and publishes
-      // nothing.
-      devices.fetch_add(1, std::memory_order_relaxed);
-    }
-    Taking(const Taking&) = delete;
-    Taking& operator=(const Taking&) = delete;
-    Taking(Taking&&) = delete;
-    Taking& operator=(Taking&&) = delete;
-    ~Taking() { devices_->fetch_sub(1, std::memory_order_relaxed); }
-
-   private:
-    std::atomic<std::uint32_t>* devices_;
-  };
-
-  // What the devices share now: the passes at hand, and the devices in
-  // ForEachBatch. The passes at hand are the feed's, when there is a feed.
-  // Both values may change as they are read. That makes a batch a little
-  // larger or smaller, never wrong: the Take that follows cuts it. A
-  // resumed counter with gaps counts the held passes among those left.
-  [[nodiscard]] SharedPasses Shared() const {
+  // What the devices share, as `taking` sees it: the passes at hand (the
+  // feed's, with a feed), the devices that take, and the others' times.
+  // They may change as they are read, which makes a batch a little off,
+  // never wrong: the Take cuts it. A resumed counter with gaps counts the
+  // held passes among those left.
+  [[nodiscard]] SharedPasses Shared(const Taker& taking) const {
     return {
         .left = feed_ != nullptr ? feed_->AtHand() : count_ - taken(),
-        .devices = base::quantity::DeviceCount(
-            devices_.load(std::memory_order_relaxed)),
+        .devices = takers_.count(),
+        .others = taking.Others(),
     };
   }
 
@@ -393,18 +400,47 @@ class PassCounter {
     std::optional<std::chrono::steady_clock::time_point> wait_start_;
   };
 
-  // Next, and adds to `log` the time the feed waited for the batch, if it
-  // waited.
+  // Sized, and adds to `log` the time the device waited, if it waited.
   template <typename Result, typename Idle>
-  [[nodiscard]] film::PassBatch NextTimed(base::quantity::PassCount size,
+  [[nodiscard]] film::PassBatch NextTimed(const BatchSize& size, Taker& taking,
                                           IdleCall<Result, Idle>& idle,
                                           BatchLog& log) {
-    const film::PassBatch batch = Next(size, idle);
+    const film::PassBatch batch = Sized(size, taking, idle);
     if (const auto waited = idle.TakeWait();
         waited != std::chrono::steady_clock::duration{}) {
       log.Waited(waited);
     }
     return batch;
+  }
+
+  // The next batch, as large as `size` says of what `taking` sees. A size
+  // of no pass steps the device aside (ForEachBatch). No batch once the
+  // device leaves, or its film failed to go.
+  template <typename Result, typename Idle>
+  [[nodiscard]] film::PassBatch Sized(const BatchSize& size, Taker& taking,
+                                      IdleCall<Result, Idle>& idle) {
+    while (true) {
+      const SharedPasses shared = Shared(taking);
+      if (const base::quantity::PassCount passes = size.Next(shared);
+          passes > base::quantity::PassCount()) {
+        return Next(passes, idle);
+      }
+      if (taking.StepAside() == Aside::kLast) {
+        // The last device that takes is alone, with no other to wait for.
+        const SharedPasses alone{
+            .left = shared.left,
+            .devices = base::quantity::DeviceCount(1),
+            .others = {},
+        };
+        return Next(size.Next(alone), idle);
+      }
+      if (feed_ == nullptr ||
+          feed_->AwaitChange(idle) == AfterRefusal::kLeave ||
+          !idle.result().has_value()) {
+        return None();
+      }
+      taking.StepBack(size.PassTime());
+    }
   }
 
   // The next batch of `size` passes. It comes from the feed when there is
@@ -436,26 +472,27 @@ class PassCounter {
   // device's cache.
   alignas(std::hardware_destructive_interference_size)
       base::quantity::PassCount count_;
+  // The passes a resumed product's checkpoint holds, which SetProgress
+  // counts. 0 for every other counter.
+  base::quantity::PassCount held_;
+  // What ForEachBatch counts each batch into. Null when nothing shows
+  // progress. Not owned: it outlives the counter.
+  base::diagnostic::ProgressPhase* UMBRA_NULLABLE progress_ = nullptr;
+  // Where ForEachBatch takes its batches from on a render node. Null for a
+  // counter whose devices take them from next_. Not owned.
+  PassFeed* UMBRA_NULLABLE feed_ = nullptr;
   // The passes a resumed counter hands out when they have gaps, sorted and
   // disjoint. Empty for every other counter, which takes its passes with
   // one add. Read-only once the counter is made.
   std::vector<film::PassBatch> missing_;
-  // What ForEachBatch counts each batch into. Null when nothing shows
-  // progress. Not owned: it outlives the counter.
-  base::diagnostic::ProgressPhase* UMBRA_NULLABLE progress_ = nullptr;
-  // The passes a resumed product's checkpoint holds, which SetProgress
-  // counts. 0 for every other counter.
-  base::quantity::PassCount held_;
-  // Where ForEachBatch takes its batches from on a render node. Null for a
-  // counter whose devices take them from next_. Not owned.
-  PassFeed* UMBRA_NULLABLE feed_ = nullptr;
-  // The devices in ForEachBatch. Each device writes it only as it starts
-  // and ends the product. So its line stays in every device's cache
-  // meanwhile.
-  std::atomic<std::uint32_t> devices_{0};
   // See Stop. Written once, when the run stops. So its line stays in every
   // device's cache until then.
   std::atomic<bool> stopped_{false};
+  // The devices in ForEachBatch, and their times per pass. Each device
+  // writes its seat once a batch, and reads the others' once a batch. So
+  // the seats that share a line with the fields above cost a miss a batch
+  // at most.
+  Takers takers_;
 };
 
 }  // namespace umbra::contract::pass

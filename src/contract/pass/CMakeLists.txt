@@ -8,6 +8,7 @@ umbra_add_module(
   pass_counter.cc
   pass_ledger.cc
   product_passes.cc
+  takers.cc
   DEPENDS
   base::core
   base::diagnostic

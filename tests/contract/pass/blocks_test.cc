@@ -189,8 +189,10 @@ TEST(BlockFeedTest, TheEndOfABlockCutsABatchSizedByItsTime) {
   BatchSize size;
   std::vector<Range> batches;
   for (int taken = 0; taken < 5; ++taken) {
-    const PassBatch batch = feed.Take(size.Next(
-        {.left = feed.AtHand(), .devices = base::quantity::DeviceCount(1)}));
+    const PassBatch batch =
+        feed.Take(size.Next({.left = feed.AtHand(),
+                             .devices = base::quantity::DeviceCount(1),
+                             .others = {}}));
     size.Rendered(batch.size(),
                   std::chrono::milliseconds(10) * batch.size().Value());
     batches.push_back(RangeOf(batch));

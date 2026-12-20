@@ -13,6 +13,11 @@
 // - Neither a pass longer than the target nor one too short to measure takes
 //   the size out of its bounds. The bounds are one pass and the most a film
 //   counts.
+// - A slower device takes no more passes than it finishes before the others
+//   finish the rest, which may be none. The fastest device, and a device
+//   alone, take on.
+// - The time per sample lasts the run. Only the run's first batch is one
+//   pass, and a product of another resolution starts from the kept time.
 //
 // The tests tell the rule how long each batch took. So they read no clock,
 // and give the same sizes on any machine.
@@ -49,7 +54,8 @@ constexpr PassCount kMostPasses =
 
 // A device alone with more passes than any batch of these tests takes.
 constexpr SharedPasses kAlone{.left = kMostPasses,
-                              .devices = base::quantity::DeviceCount(1)};
+                              .devices = base::quantity::DeviceCount(1),
+                              .others = {}};
 
 // The size of the next batch, after one pass that took `pass`.
 PassCount SizeAt(std::chrono::duration<double> pass) {
@@ -131,16 +137,20 @@ TEST(BatchSizeTest, TakesAtMostItsShareOfThePassesLeftWhileOthersTake) {
   BatchSize size;
   size.Rendered(PassCount(1), microseconds(2500));
   EXPECT_EQ(size.Next({.left = PassCount(1000),
-                       .devices = base::quantity::DeviceCount(4)}),
+                       .devices = base::quantity::DeviceCount(4),
+                       .others = {}}),
             PassCount(40));
   EXPECT_EQ(size.Next({.left = PassCount(100),
-                       .devices = base::quantity::DeviceCount(4)}),
+                       .devices = base::quantity::DeviceCount(4),
+                       .others = {}}),
             PassCount(13));
   EXPECT_EQ(size.Next({.left = PassCount(8),
-                       .devices = base::quantity::DeviceCount(4)}),
+                       .devices = base::quantity::DeviceCount(4),
+                       .others = {}}),
             PassCount(1));
   EXPECT_EQ(size.Next({.left = PassCount(1),
-                       .devices = base::quantity::DeviceCount(4)}),
+                       .devices = base::quantity::DeviceCount(4),
+                       .others = {}}),
             PassCount(1));
 }
 
@@ -151,11 +161,109 @@ TEST(BatchSizeTest, SharesNothingAloneNorBeforeAnyPassIsAtHand) {
   BatchSize size;
   size.Rendered(PassCount(1), microseconds(2500));
   EXPECT_EQ(size.Next({.left = PassCount(8),
-                       .devices = base::quantity::DeviceCount(1)}),
+                       .devices = base::quantity::DeviceCount(1),
+                       .others = {}}),
             PassCount(40));
   EXPECT_EQ(size.Next({.left = PassCount(0),
-                       .devices = base::quantity::DeviceCount(4)}),
+                       .devices = base::quantity::DeviceCount(4),
+                       .others = {}}),
             PassCount(40));
+}
+
+// The other devices of a GPU that renders a pass in 1 ms.
+constexpr OtherDevices kOneGpu{
+    .pass_time_together = milliseconds(1),
+    .fastest_pass_time = milliseconds(1),
+};
+
+// The passes `left` shared with one GPU of 1 ms a pass.
+SharedPasses WithOneGpu(PassCount left) {
+  return {.left = left,
+          .devices = base::quantity::DeviceCount(2),
+          .others = kOneGpu};
+}
+
+// A device of 10 ms a pass, beside a GPU of 1 ms, finishes b passes in time
+// when 10·b ≤ L − b, so b ≤ L/11. Of 10 passes left it takes none: the GPU
+// renders them before the device renders one. Of 22 it takes 2, which last
+// 20 ms, as the 20 others do on the GPU. Of 1000, the target of 10 passes
+// binds first.
+TEST(BatchSizeTest, ASlowerDeviceTakesOnlyWhatItFinishesInTime) {
+  BatchSize size;
+  size.Rendered(PassCount(1), milliseconds(10));
+  EXPECT_EQ(size.Next(WithOneGpu(PassCount(10))), PassCount(0));
+  EXPECT_EQ(size.Next(WithOneGpu(PassCount(11))), PassCount(1));
+  EXPECT_EQ(size.Next(WithOneGpu(PassCount(22))), PassCount(2));
+  EXPECT_EQ(size.Next(WithOneGpu(PassCount(1000))), PassCount(10));
+}
+
+// R sums the rates of every other device. Two GPUs of 2 ms a pass render a
+// pass in 1 ms between them. So a device of 10 ms takes what it would beside
+// one GPU of 1 ms.
+TEST(BatchSizeTest, TheOthersRatesAddUp) {
+  BatchSize size;
+  size.Rendered(PassCount(1), milliseconds(10));
+  const SharedPasses shared{
+      .left = PassCount(22),
+      .devices = base::quantity::DeviceCount(3),
+      .others = {.pass_time_together = milliseconds(1),
+                 .fastest_pass_time = milliseconds(2)},
+  };
+  EXPECT_EQ(size.Next(shared), PassCount(2));
+}
+
+// No device takes the last passes sooner than the fastest. So the fastest
+// device is not limited, down to the last pass. Nor is a device as fast as
+// the fastest other.
+TEST(BatchSizeTest, TheFastestDeviceTakesTheTail) {
+  BatchSize size;
+  size.Rendered(PassCount(1), milliseconds(1));
+  const SharedPasses beside_a_cpu{
+      .left = PassCount(1),
+      .devices = base::quantity::DeviceCount(2),
+      .others = {.pass_time_together = milliseconds(10),
+                 .fastest_pass_time = milliseconds(10)},
+  };
+  EXPECT_EQ(size.Next(beside_a_cpu), PassCount(1));
+  EXPECT_EQ(size.Next(WithOneGpu(PassCount(1))), PassCount(1));
+}
+
+// A device alone, or beside devices that show no time yet, is not limited
+// by the others' times. No device of a known speed would take its passes.
+// Of the last pass, a device of 10 ms alone asks for its 10 passes of the
+// target, and the counter cuts the batch. Beside a device with no time, it
+// asks for its share of 8 passes, 2.
+TEST(BatchSizeTest, ADeviceAloneIsNeverLimited) {
+  BatchSize size;
+  size.Rendered(PassCount(1), milliseconds(10));
+  EXPECT_EQ(size.Next({.left = PassCount(1),
+                       .devices = base::quantity::DeviceCount(1),
+                       .others = {}}),
+            PassCount(10));
+  EXPECT_EQ(size.Next({.left = PassCount(8),
+                       .devices = base::quantity::DeviceCount(2),
+                       .others = {}}),
+            PassCount(2));
+}
+
+// The time lasts the run, as a time per sample. The first product, of 1000
+// pixels, starts with one pass, which takes 10 ms: 10 µs a sample. A product
+// of 4000 pixels then takes 40 ms a pass, and its first batch is 2 passes.
+// One of 250 pixels takes 2.5 ms a pass, and its first batch is 40 passes.
+TEST(BatchSizeTest, LaterProductsStartFromTheKeptTimePerSample) {
+  BatchSize size;
+  size.ForProduct(base::quantity::PixelCount(1000));
+  EXPECT_FALSE(size.PassTime().has_value());
+  EXPECT_EQ(size.Next(kAlone), PassCount(1));
+  size.Rendered(PassCount(1), milliseconds(10));
+
+  size.ForProduct(base::quantity::PixelCount(4000));
+  ASSERT_TRUE(size.PassTime().has_value());
+  EXPECT_DOUBLE_EQ(size.PassTime()->count(), 0.04);
+  EXPECT_EQ(size.Next(kAlone), PassCount(2));
+
+  size.ForProduct(base::quantity::PixelCount(250));
+  EXPECT_EQ(size.Next(kAlone), PassCount(40));
 }
 
 // A fixed size ignores the time. A batch of 4 passes that takes 1 s leaves

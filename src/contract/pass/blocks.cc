@@ -21,11 +21,15 @@
 //    b. The feed posts each change of what it holds on the board. It takes
 //       its own lock, then the board's.
 //    c. Nudge wakes a waiting Take, which looks at the board again.
+// 5. A device that refuses the passes at hand waits in AwaitChange. It
+//    hands its film over first, as before any wait. Give, OnTakersChanged,
+//    the end of the feed, and the take of the last pass held wake it.
 
 #include "umbra/contract/pass/blocks.h"
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <mutex>
 #include <vector>
 
@@ -99,6 +103,7 @@ void BlockFeed::Give(film::PassBatch block) {
       blocks_.push_back(block);
       held_ += block.size();
     }
+    ++changes_;
     Post();
   }
   arrived_.notify_all();
@@ -124,6 +129,29 @@ void BlockFeed::Stop() {
     Post();
   }
   arrived_.notify_all();
+}
+
+void BlockFeed::OnTakersChanged() {
+  {
+    const std::scoped_lock lock(mutex_);
+    ++changes_;
+  }
+  arrived_.notify_all();
+}
+
+AfterRefusal BlockFeed::AwaitChange(FeedIdle& idle) {
+  // Reads the changes before the hand-over. So a block that arrives during
+  // the hand-over ends the wait at once.
+  mutex_.lock();
+  const std::uint64_t seen = changes_;
+  mutex_.unlock();
+  idle.BeforeWait();
+  mutex_.lock();
+  while (changes_ == seen && HandedOut() > base::quantity::PassCount()) {
+    arrived_.wait(mutex_);
+  }
+  mutex_.unlock();
+  return AfterRefusal::kLookAgain;
 }
 
 film::PassBatch BlockFeed::Take(base::quantity::PassCount size) {
@@ -199,6 +227,10 @@ film::PassBatch BlockFeed::TakeFromFront(base::quantity::PassCount size) {
   held_ -= passes;
   taken_ += passes;
   Post();
+  // A device that refused the passes held looks again once none is left.
+  if (held_ == base::quantity::PassCount()) {
+    arrived_.notify_all();
+  }
   return batch;
 }
 

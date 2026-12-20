@@ -251,6 +251,9 @@ void BM_PassTail(benchmark::State& state) {
       state.range(3) != 0 ? contract::pass::BatchSize()
                           : contract::pass::BatchSize::Fixed(
                                 base::quantity::PassCount(kTailBatchSize));
+  // Each device keeps its size from one product to the next, as a device
+  // keeps it for the whole run.
+  std::vector<contract::pass::BatchSize> sizes(devices, size);
   double occupancy = 0.0;
   for (auto _ : state) {
     contract::pass::PassCounter counter{base::quantity::SampleCount(passes)};
@@ -270,7 +273,7 @@ void BM_PassTail(benchmark::State& state) {
           run.start = std::chrono::steady_clock::now();
           // A sleep never fails.
           std::ignore = counter.ForEachBatch(
-              size, run.log, [&](contract::film::PassBatch batch) {
+              sizes[device], run.log, [&](contract::film::PassBatch batch) {
                 std::this_thread::sleep_for(pass * batch.size().Value());
                 return std::expected<void, base::core::Error>();
               });

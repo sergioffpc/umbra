@@ -522,47 +522,64 @@ contract::film::PassBatch NodeFeed::Take(base::quantity::PassCount size) {
   return batch;
 }
 
+namespace {
+
+// What a device does before its feed waits, wrapped for FrameFeeds. It
+// marks the film due before the device hands it over, so the hand-over
+// finds it wanted. It marks it again once the device has handed it over:
+// see HandedOverWaiting. Then it marks where the wait began, on the clock
+// of the films' sends. The part of the wait that a film spent going out
+// counts as the film wait.
+class Waiting final : public contract::pass::FeedIdle {
+ public:
+  Waiting(FrameFeeds& owner UMBRA_LIFETIME_CAPTURE_BY_THIS,
+          base::quantity::ProductIndex index,
+          contract::pass::FeedIdle& idle UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : owner_(&owner), index_(index), idle_(&idle) {}
+  void BeforeWait() override {
+    owner_->Waiting(index_);
+    idle_->BeforeWait();
+    owner_->HandedOverWaiting(index_);
+    if (!start_.has_value()) {
+      start_ = owner_->SendMark();
+    }
+  }
+
+  // Tells the owner how long the device waited, if it waited.
+  void Done() const {
+    if (start_.has_value()) {
+      owner_->WaitedSince(*start_);
+    }
+  }
+
+ private:
+  FrameFeeds* owner_;
+  base::quantity::ProductIndex index_;
+  contract::pass::FeedIdle* idle_;
+  // Where the wait began, if it began.
+  std::optional<FrameFeeds::Mark> start_;
+};
+
+}  // namespace
+
 contract::film::PassBatch NodeFeed::TakeOrIdle(base::quantity::PassCount size,
                                                contract::pass::FeedIdle& idle) {
-  // Marks the film due before the device hands it over, so the hand-over
-  // finds it wanted. Marks it again once the device has handed it over:
-  // see HandedOverWaiting. Then marks where the wait began, on the clock of
-  // the films' sends. The part of the wait that a film spent going out
-  // counts as the film wait.
-  class Waiting final : public contract::pass::FeedIdle {
-   public:
-    Waiting(FrameFeeds& owner, base::quantity::ProductIndex index,
-            contract::pass::FeedIdle& idle)
-        : owner_(&owner), index_(index), idle_(&idle) {}
-    void BeforeWait() override {
-      owner_->Waiting(index_);
-      idle_->BeforeWait();
-      owner_->HandedOverWaiting(index_);
-      if (!start_.has_value()) {
-        start_ = owner_->SendMark();
-      }
-    }
-
-    // Where the wait began, if it began.
-    [[nodiscard]] const std::optional<FrameFeeds::Mark>& start() const
-        UMBRA_LIFETIMEBOUND {
-      return start_;
-    }
-
-   private:
-    FrameFeeds* owner_;
-    base::quantity::ProductIndex index_;
-    contract::pass::FeedIdle* idle_;
-    std::optional<FrameFeeds::Mark> start_;
-  };
   owner_->AskIfDue();
   Waiting waiting(*owner_, index_, idle);
   const contract::film::PassBatch batch = blocks_.TakeOrIdle(size, waiting);
-  if (waiting.start().has_value()) {
-    owner_->WaitedSince(*waiting.start());
-  }
+  waiting.Done();
   owner_->AskIfDue();
   return batch;
+}
+
+contract::pass::AfterRefusal NodeFeed::AwaitChange(
+    contract::pass::FeedIdle& idle) {
+  owner_->AskIfDue();
+  Waiting waiting(*owner_, index_, idle);
+  const contract::pass::AfterRefusal after = blocks_.AwaitChange(waiting);
+  waiting.Done();
+  owner_->AskIfDue();
+  return after;
 }
 
 void NodeFeed::AfterBatch() { owner_->AfterBatch(index_); }
