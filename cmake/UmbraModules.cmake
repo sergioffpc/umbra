@@ -17,8 +17,9 @@
 # nothing of its own. Its public headers are include/umbra/<module>/, included
 # as "umbra/<module>/<header>.h". A module sees its own headers and those of
 # the modules in DEPENDS, which it links publicly, since its public headers
-# include theirs: so it sees their dependencies' headers too, and includes
-# only those of DEPENDS by review. LINK names other (third-party) targets.
+# include theirs: so it sees their dependencies' headers too. It includes
+# only its own and those of DEPENDS, which `forge lint --only modules` checks.
+# LINK names other (third-party) targets.
 # EXCEPTIONS builds it as a bridge is built, with exceptions and RTTI and
 # default visibility in Release: only the modules of render/frontend that
 # include Hydra's or OpenUSD's headers, or catch what a dependency throws
@@ -46,6 +47,9 @@
 # position-independent; LINK names other targets: third-party ones, and the
 # LOADABLE bridges. Only symbols marked [[gnu::visibility("default")]] are
 # exported, and the symbols of the static libraries it links stay hidden.
+# The modules in HEADERS, and those whose sources it compiles, are its edges
+# of the module graph: `forge lint --only modules` holds them to the rules a
+# link is held to.
 #
 #   umbra_add_executable(<name> SOURCES <file>... [DEPENDS <module>...])
 #
@@ -100,6 +104,15 @@ include_guard(GLOBAL)
 find_package(TBB 2023 CONFIG REQUIRED COMPONENTS tbb)
 
 set(UMBRA_MODULE_INCLUDE_ROOT "${PROJECT_BINARY_DIR}/module-include")
+
+# The edges of the module graph that link nothing, which CMake's --graphviz
+# leaves out: a loadable module or a LOADABLE bridge sees the headers of the
+# modules in its HEADERS, and a loadable module compiles the sources of other
+# modules, without linking them. The configure writes them one a line,
+# "<target> <module's target>", and `forge lint --only modules` checks them
+# with the graph.
+set(UMBRA_UNLINKED_EDGES "${PROJECT_BINARY_DIR}/unlinked-edges.txt")
+file(WRITE "${UMBRA_UNLINKED_EDGES}" "")
 
 # Applies the project settings to a target.
 function(umbra_apply_settings target)
@@ -184,6 +197,14 @@ function(umbra_see_headers target scope)
   endforeach()
 endfunction()
 
+# Records an unlinked edge from `target` to each module after it.
+function(umbra_record_unlinked_edges target)
+  foreach(module IN LISTS ARGN)
+    string(REPLACE "/" "_" name "${module}")
+    file(APPEND "${UMBRA_UNLINKED_EDGES}" "${target} umbra_${name}\n")
+  endforeach()
+endfunction()
+
 function(umbra_add_bridge dependency)
   cmake_path(GET CMAKE_CURRENT_SOURCE_DIR PARENT_PATH parent)
   if(NOT parent STREQUAL "${PROJECT_SOURCE_DIR}/src/base/bridge")
@@ -203,13 +224,41 @@ function(umbra_add_bridge dependency)
   if(arg_LOADABLE)
     set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
     umbra_see_headers(${target} PUBLIC ${arg_HEADERS})
+    umbra_record_unlinked_edges(${target} ${arg_HEADERS})
   endif()
+endfunction()
+
+# Records an unlinked edge from `target` to each module whose sources it
+# compiles. A source's module is the innermost directory under src/ that
+# holds it and has a CMakeLists.txt. Sources in the target's own directory,
+# or outside src/, record none.
+function(umbra_record_compiled_modules target)
+  set(source_root "${PROJECT_SOURCE_DIR}/src")
+  foreach(source IN LISTS ARGN)
+    cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+               NORMALIZE OUTPUT_VARIABLE path)
+    cmake_path(IS_PREFIX CMAKE_CURRENT_SOURCE_DIR "${path}" NORMALIZE is_own)
+    cmake_path(IS_PREFIX source_root "${path}" NORMALIZE in_source_root)
+    if(is_own OR NOT in_source_root)
+      continue()
+    endif()
+    cmake_path(GET path PARENT_PATH directory)
+    while(NOT EXISTS "${directory}/CMakeLists.txt"
+          AND NOT directory STREQUAL source_root)
+      cmake_path(GET directory PARENT_PATH directory)
+    endwhile()
+    cmake_path(RELATIVE_PATH directory BASE_DIRECTORY "${source_root}"
+               OUTPUT_VARIABLE module)
+    umbra_record_unlinked_edges(${target} ${module})
+  endforeach()
 endfunction()
 
 function(umbra_add_loadable_module target)
   cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;HEADERS;LINK")
   add_library(${target} MODULE ${arg_SOURCES})
   umbra_see_headers(${target} PRIVATE ${arg_HEADERS})
+  umbra_record_unlinked_edges(${target} ${arg_HEADERS})
+  umbra_record_compiled_modules(${target} ${arg_SOURCES})
   target_link_libraries(${target} PRIVATE TBB::tbb ${arg_LINK})
   set_target_properties(${target} PROPERTIES
     CXX_VISIBILITY_PRESET hidden

@@ -30,7 +30,8 @@ these:
 - ``gpu_module``: the GPU module of a build tree;
 - ``no_gcc_runtime`` and ``no_libcuda``: the libraries that ELF files need,
   read by ``elf``;
-- ``modules``: an acyclic target graph;
+- ``modules``: an acyclic target graph that keeps the layers, and the
+  includes of each module;
 - ``lint_summary``: a failed lint's records, in the job's summary;
 - ``test_summary``: a failed run's JUnit report, in the job's summary.
 

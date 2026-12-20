@@ -245,9 +245,14 @@ Each module is a static CMake library. It sees its own headers and those
 of the modules it depends on. The graph between the modules is acyclic. A
 module links its dependencies publicly, since its public headers include
 theirs. So it also sees the headers of their dependencies: `delegate` sees
-`bridge::json`'s through `metric`. What a module may include is what it
-depends on, and review checks it. `forge lint --only modules`
-(`forge/modules.py`) checks the graph against these rules:
+`bridge::json`'s through `metric`. What a module may include is its own
+headers and those of the modules it depends on directly. The GPU module,
+`libumbra-gpu.so`, is loaded at run time. It links `bridge::cuda` and
+`bridge::optix`, and no other module. It sees the headers of the modules in
+its `HEADERS`, and compiles sources of some of them. Each of those modules
+is an edge of the graph, as a link is.
+`forge lint --only modules` (`forge/modules.py`) checks the graph against
+these rules:
 
 - A module reaches its own group and the groups under it, and no other
   ([0075](adr/0075-modules-are-grouped-by-component.md)).
@@ -279,6 +284,9 @@ depends on, and review checks it. `forge lint --only modules`
   delegate the `NodeStage` that `service` renders through.
 
 The lint fails on an edge that breaks any of these rules, and on a cycle.
+It fails on an include, in a module's files, of a module that is neither
+its own nor one it depends on directly. A module reached only through
+another fails too: the build loses its headers when the other drops it.
 It also fails on a rule that names no target of the graph: such a rule
 holds of nothing.
 

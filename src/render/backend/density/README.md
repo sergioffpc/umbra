@@ -7,8 +7,8 @@ mean different things does not compile
 (`docs/adr/0068-densities-are-typed-by-their-measure.md`).
 
 The module is header-only and single-source. clang compiles it into the CPU
-devices, and nvcc into the GPU devices' kernels. It depends on `core` and
-`math` only. It knows nothing of cameras, films or devices: the caller
+devices, and nvcc into the GPU devices' kernels. It depends on `core`,
+`math` and `quantity` only. It knows nothing of cameras, films or devices: the caller
 decides what each sample is for
 (`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`).
 

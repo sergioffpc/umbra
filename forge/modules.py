@@ -3,9 +3,14 @@
 """The target graph (modules, executables, tests) must be acyclic.
 
 CMake accepts cycles between static libraries. So this command checks the
-graph that the debug configure writes with --graphviz, in build/graph/. It
+graph that the debug configure writes with --graphviz, in build/graph/.
+That graph holds the links. The configure also writes the edges that link
+nothing, which --graphviz leaves out (UmbraModules.cmake). A loadable
+module, or a LOADABLE bridge, sees the headers of the modules in its
+HEADERS, and a loadable module compiles sources of other modules. Both
+kinds are edges of the graph below, under the same rules. The command
 prints every edge of the graph, and reports a cycle with the targets along
-it. It makes three more checks:
+it. It makes four more checks:
 
 - No module reaches a group that its own group does not stand on. GROUPS
   and BELOW hold the groups and their order, which docs/architecture.md
@@ -17,9 +22,16 @@ it. It makes three more checks:
   library (umbra_add_test_support), FuzzTest, or RE2. FuzzTest is the
   framework of the property tests, and links RE2. No code that umbra ships
   exists only for the tests (Testing policy in CONTRIBUTING.md).
+- A module includes the headers of its own module and of the modules it
+  depends on directly, and no other. A module's files are those under
+  src/<module>/ and include/umbra/<module>/, and the include
+  "umbra/<module>/<header>.h" names the module. A module reached only
+  through another is not one of them: the build sees its headers through
+  the other, and loses them when the other drops it.
 
 A rule that names no target of the graph is an error: a rule about a
-renamed target would hold of nothing, and pass.
+renamed target would hold of nothing, and pass. So is an edge that links
+nothing to a module the graph does not hold.
 
 Usage: python3 -m forge lint --only modules
 """
@@ -30,6 +42,7 @@ import fnmatch
 import re
 
 from checks import git
+from checks import sources
 from forge import github
 
 GRAPH = "build/graph/umbra.dot"
@@ -37,6 +50,16 @@ GRAPH = "build/graph/umbra.dot"
 EDGE = re.compile(
     r'^\s*"node[0-9]+" -> "node[0-9]+".*// (?P<source>.+) -> (?P<target>.+)$'
 )
+# Each target is a node labelled with its name, then its alias if it has
+# one, after an escaped line break.
+NODE = re.compile(r'^\s*"node[0-9]+" \[ label = "(?P<target>[^"\\]+)')
+# The edges that link nothing, one a line: <target> <module's target>. The
+# debug configure writes them in its build tree.
+UNLINKED = "build/debug/unlinked-edges.txt"
+# An include of a module's header: umbra/<module>/<header>.h.
+INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]umbra/(?P<header>[^">]+)[">]')
+# The roots of a module's files, each followed by the module's path.
+MODULE_ROOTS = ("src/", "include/umbra/")
 
 
 # Hydra's libraries, which only the render frontend links.
@@ -162,6 +185,32 @@ def edges(dot: str) -> list[tuple[str, str]]:
         for match in map(EDGE.match, dot.splitlines())
         if match is not None
     ]
+
+
+def nodes(dot: str) -> set[str]:
+    """Returns the targets of a Graphviz file that CMake wrote."""
+    return {
+        match["target"]
+        for match in map(NODE.match, dot.splitlines())
+        if match is not None
+    }
+
+
+def unlinked_edges(text: str) -> list[tuple[str, str]]:
+    """Returns the edges that link nothing, as the configure wrote them.
+
+    Args:
+        text: The edges, one a line: a target and a module's target.
+
+    Returns:
+        The edges, sorted, each once.
+    """
+    pairs = set()
+    for line in text.splitlines():
+        if line.strip():
+            source, target = line.split()
+            pairs.add((source, target))
+    return sorted(pairs)
 
 
 def find_cycle(pairs: Iterable[tuple[str, str]]) -> list[str]:
@@ -385,6 +434,136 @@ def reaching_test_only(
     return found
 
 
+def module_directories() -> dict[str, str]:
+    """Returns the directory of each module, with the module's target.
+
+    A module is a directory of src/ with a CMakeLists.txt. Its target is
+    named for its path: src/render/backend/sampler builds
+    umbra_render_backend_sampler.
+
+    Returns:
+        Each module's path under src/, as render/backend/sampler, with its
+        target's name.
+    """
+    source_root = git.REPO_ROOT / "src"
+    found = {}
+    for cmake_file in source_root.rglob("CMakeLists.txt"):
+        path = cmake_file.parent.relative_to(source_root).as_posix()
+        found[path] = "umbra_" + path.replace("/", "_")
+    return found
+
+
+def module_of(path: str, directories: Iterable[str]) -> str | None:
+    """Returns the innermost module whose directory holds a path.
+
+    Args:
+        path: A path under a module root, as device/gpu/backend/module.cc.
+        directories: The modules' paths.
+
+    Returns:
+        The module's path, or None when no module holds `path`.
+    """
+    holders = [
+        directory
+        for directory in directories
+        if path.startswith(directory + "/")
+    ]
+    return max(holders, key=len, default=None)
+
+
+def file_modules(directories: Iterable[str]) -> dict[str, str]:
+    """Returns the C++ files of the modules, each with its module.
+
+    Args:
+        directories: The modules' paths.
+
+    Returns:
+        Each tracked C++ file under src/<module>/ or include/umbra/<module>/,
+        with its module's path.
+    """
+    paths = sorted(directories)
+    found = {}
+    for file in sources.tracked():
+        if not sources.is_cpp(file):
+            continue
+        for root in MODULE_ROOTS:
+            if file.startswith(root):
+                module = module_of(file.removeprefix(root), paths)
+                if module is not None:
+                    found[file] = module
+    return found
+
+
+def includes_of(file: str) -> list[tuple[int, str]]:
+    """Returns the includes of module headers in a file.
+
+    Args:
+        file: The file, relative to the repository root.
+
+    Returns:
+        The number of each line that includes umbra/<module>/<header>, with
+        the header's path after umbra/.
+    """
+    text = (git.REPO_ROOT / file).read_text(encoding="utf-8")
+    return [
+        (number, match["header"])
+        for number, match in enumerate(map(INCLUDE.match, text.splitlines()), 1)
+        if match is not None
+    ]
+
+
+def stray_includes(
+    pairs: Iterable[tuple[str, str]], targets: Iterable[str]
+) -> list[tuple[str, str]]:
+    """Returns the includes of modules that a module does not depend on.
+
+    A module includes its own headers and those of the modules it depends on
+    directly: those it links, those whose headers it sees and those whose
+    sources it compiles. A module it reaches only through another is not one
+    of them. The files of a module with no target, as the GPU module in a
+    build without CUDA, are left out.
+
+    Args:
+        pairs: The edges, from a target to a target it depends on.
+        targets: The targets of the graph.
+
+    Returns:
+        Each include of a module's file that names another module, or no
+        module, as the file and a message, in the order of the files and
+        their lines.
+    """
+    directories = module_directories()
+    names = set(targets)
+    allowed: dict[str, set[str]] = {}
+    for source, target in pairs:
+        allowed.setdefault(source, {source}).add(target)
+    found = []
+    for file, module in file_modules(directories).items():
+        target = directories[module]
+        if target not in names:
+            continue
+        for number, header in includes_of(file):
+            included = module_of(header, directories)
+            if included is None:
+                found.append(
+                    (
+                        file,
+                        f"line {number} includes umbra/{header}, which is of"
+                        " no module",
+                    )
+                )
+            elif directories[included] not in allowed.get(target, {target}):
+                found.append(
+                    (
+                        file,
+                        f"line {number} includes umbra/{header}, of"
+                        f" {directories[included]}, which {target} does not"
+                        " depend on",
+                    )
+                )
+    return found
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Configures the debug preset and checks its target graph.
 
@@ -394,11 +573,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns:
         The process exit status:
         - 0 when the graph is acyclic, every module stays apart from what
-          the order of the groups and APART say, and only tests and
-          benchmarks reach test-only code;
+          the order of the groups and APART say, only tests and benchmarks
+          reach test-only code, and every module includes only the modules
+          it depends on;
         - the configure's status when the configure fails;
-        - 1 on a cycle, on a target that reaches what it must not, or on a
-          rule that names no target.
+        - 1 on a cycle, on a target that reaches what it must not, on an
+          include of a module it does not depend on, or on a rule or an
+          edge that names no target.
     """
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(
         argv
@@ -408,7 +589,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     ).returncode
     if status:
         return status
-    pairs = edges((git.REPO_ROOT / GRAPH).read_text(encoding="utf-8"))
+    dot = (git.REPO_ROOT / GRAPH).read_text(encoding="utf-8")
+    targets = nodes(dot)
+    unlinked = unlinked_edges(
+        (git.REPO_ROOT / UNLINKED).read_text(encoding="utf-8")
+    )
+    pairs = edges(dot) + unlinked
     print("Dependencies:")
     for source, target in pairs:
         print(f"  {source} {target}")
@@ -422,7 +608,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     print("The target graph is acyclic.")
     status = 0
-    targets = {target for pair in pairs for target in pair}
+    for source, target in unlinked:
+        if target not in targets:
+            github.error(
+                f"{source} sees the headers or compiles the sources of"
+                f" {target}, which is no target of the graph",
+                title="Module boundary",
+            )
+            status = 1
     for pattern in naming_nothing(targets):
         github.error(
             f"{pattern} names no module of the target graph",
@@ -444,5 +637,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             " tests and benchmarks link",
             title="Test-only code",
         )
+        status = 1
+    for file, message in stray_includes(pairs, targets):
+        github.error(message, file=file)
         status = 1
     return status

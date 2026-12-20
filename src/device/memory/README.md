@@ -15,6 +15,8 @@ depends on these modules:
 - `prim`, for the ids, the change sets and the cameras;
 - `product`, for the frame parameters that name a product's camera;
 - `camera`, of the render backend, which makes the camera model;
+- `quantity`, for the counts of refits and motion samples that decide a
+  prototype's update;
 - `core`.
 
 Public headers (`include/umbra/device/memory/`):

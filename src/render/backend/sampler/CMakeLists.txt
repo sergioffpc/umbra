@@ -8,5 +8,6 @@ umbra_add_module(
   render/backend/sampler
   DEPENDS
   base::core
+  base::quantity
   LINK
   OpenQMC::OpenQMC)

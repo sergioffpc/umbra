@@ -1332,10 +1332,11 @@ jobs:
             ~/.cache/umbra/clang-query
           key: lint-cpp-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # The target graph (modules, executables, tests) must be acyclic. CMake
-      # accepts cycles between static libraries, so forge checks the graph
-      # that CMake writes. arm64's graph is amd64's, so it is acyclic when
-      # amd64's is: amd64 alone checks it.
+      # The target graph (modules, executables, tests) must be acyclic and
+      # keep the layers, and each module includes only the modules it
+      # depends on. CMake accepts cycles between static libraries, so forge
+      # checks the graph that CMake writes. arm64's graph is amd64's, so it
+      # holds when amd64's does: amd64 alone checks it.
       - name: Module graph
         if: matrix.arch == 'amd64'
         run: python3 -m forge lint --only modules

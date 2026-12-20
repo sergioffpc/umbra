@@ -991,8 +991,13 @@ it is different: `#pragma once` below.
 
 - Each module is a static CMake library. It sees its own headers and those
   of the modules it depends on. It links them publicly, so it also sees,
-  through them, the headers of their dependencies. Include only the
-  headers of the modules it names in `DEPENDS`, which review checks.
+  through them, the headers of their dependencies. Include only its own
+  headers and those of the modules it names in `DEPENDS`. A module reached
+  only through another is not one of them: name it in `DEPENDS` too.
+- A loadable module, such as the GPU module, links no module but its
+  `LOADABLE` bridges. It sees the headers of the modules in its `HEADERS`,
+  and may compile sources of other modules. Each of those modules is one of
+  its dependencies, as a link is.
 - A module belongs to a group, a directory of `src/`. Its directory, its
   namespace and its target are one name: `src/render/backend/sampler`,
   `umbra::render::backend::sampler` and `umbra_render_backend_sampler`
@@ -1007,9 +1012,12 @@ it is different: `#pragma once` below.
   - no bridge under the render backend, `validation`, `memory`, or what a
     device reads of `contract`;
   - nothing of `render` or `device` under `network` and `coordinator`.
-- `python3 -m forge lint --only modules` checks both, and CI runs it. Its
-  tables are `BELOW`, the order of the groups, and `APART`, in
-  `forge/modules.py`. A rule that names no target fails it. It also fails
+- `python3 -m forge lint --only modules` checks all of these, and CI runs
+  it. Its tables are `BELOW`, the order of the groups, and `APART`, in
+  `forge/modules.py`. It fails on an `#include "umbra/<module>/..."`, in
+  `src/<module>/` or `include/umbra/<module>/`, of a module that is neither
+  the file's own nor one it depends on directly. A rule that names no
+  target fails it, and so do `HEADERS` that name no module. It also fails
   when a target other than a test or a benchmark reaches a test-support
   library (see [Testing policy](#testing-policy)).
 - Each module has a short README stating its single responsibility.
