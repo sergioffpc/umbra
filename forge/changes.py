@@ -16,8 +16,10 @@ A path is one of four patterns:
 A file takes the checks of every component that names it, and lint-docs,
 whose validators read every file. A component may claim its files alone: a
 document, a Markdown file or a file of docs/, needs lint-docs alone,
-wherever it lives. A file that no component names needs every check, so a
-mistake in the table costs minutes, never a missing check.
+wherever it lives. A release image's files need lint-docs alone too, though
+they lie in docker/. docs/maintaining.md says why. A file that no component
+names needs every check, so a mistake in the table costs minutes, never a
+missing check.
 
 A change of comments only needs lint-docs alone. Only a file that the change
 modifies can be one, and only C++ or Python. The comment-only guard decides
@@ -284,6 +286,18 @@ COMPONENTS = (
         "example scenes",
         {Check.CHECK_UMBRA_DEBUG: Scope.EVERY},
         ("examples/",),
+    ),
+    Component(
+        "release images",
+        DOCS_ONLY,
+        (
+            "docker/umbra.Dockerfile",
+            "docker/umbra.Dockerfile.dockerignore",
+            "docker/penumbra.Dockerfile",
+            "docker/penumbra.Dockerfile.dockerignore",
+            "docker/chisel/",
+        ),
+        alone=True,
     ),
     Component("image inputs", EVERY_CHECK, ("docker/", ".devcontainer/")),
     Component(

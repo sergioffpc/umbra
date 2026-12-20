@@ -346,7 +346,8 @@ file:
 | Fuzz runner | `forge/fuzz_code_change.py` | `lint-python`, `fuzz` |
 | Reference images | `*.exr` | `check-umbra-debug`, `ci-title-and-description` |
 | Example scenes | `examples/` | `check-umbra-debug` |
-| Image inputs | `docker/`, `.devcontainer/` | every check |
+| Release images | `docker/umbra.Dockerfile`, `docker/penumbra.Dockerfile`, their `.dockerignore`, `docker/chisel/` | `lint-docs` |
+| Image inputs | the rest of `docker/`, `.devcontainer/` | every check |
 | Submodules | `third_party/`, `.gitmodules` | `deps`, `deps-third-party`, `lint-cpp` on every file, `check-umbra-debug`, `fuzz` |
 | Python that the builds run | forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import | `lint-python`, `check-umbra-debug`, `fuzz` |
 | Third-party check | `forge/third_party.py`, with every module it imports | `lint-python`, `deps-third-party` |
@@ -357,9 +358,13 @@ file:
 | Other workflows | `.github/workflows/`, `.github/vulnerabilities/` | `lint-workflows`, `vulnerabilities` |
 | Other text files | `LICENSE`, `AUTHORS`, `NOTICE`, `DCO`, `.github/CODEOWNERS`, `.github/ISSUE_TEMPLATE/`, `.vscode/`, `.claude/`, `.editorconfig`, `cliff.toml`, `.out-of-scope/` | `lint-docs` |
 
-- Three components claim their files alone, even under a directory of
-  another component: the versions manifest, the documents and the
-  reference images. A document needs `lint-docs` alone, wherever it lives.
+- Some components claim their files alone, even under a directory of
+  another component: the versions manifest, the documents, the reference
+  images and the release images. A document needs `lint-docs` alone,
+  wherever it lives.
+- A release image's files need `lint-docs` alone. The deps image reads none
+  of them, and only the nightly and release runs build the release images
+  (`release-umbra-image`, `release-penumbra-image`).
 - A file that no component names needs every check, so a gap in the table
   costs minutes, never a missing check.
 - A change of comments only needs `lint-docs` alone. That is a modified C++
