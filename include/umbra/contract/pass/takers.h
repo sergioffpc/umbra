@@ -29,19 +29,12 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/other_devices.h"
 #include "umbra/contract/pass/pass_feed.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
-
-// The most devices whose times the takers of one product hold. A machine
-// has a few CPU NUMA nodes and GPUs. A device past them takes passes, and
-// counts among the devices that take, but the others do not see its time.
-// 63 seats end the takers, and the PassCounter that holds them, on a cache
-// line's end.
-inline constexpr base::quantity::DeviceCount kMostTimedTakers{63};
 
 // The devices that take a product's passes now. One PassCounter holds one.
 // Thread-safe, and lock-free.
@@ -76,6 +69,10 @@ class Takers {
   // standard makes lock-free. Taker converts at its boundary. Relaxed: a
   // time sizes a batch, and publishes no data.
   std::array<std::atomic<double>, kMostTimedTakers.Value()> seats_{};
+  // When each seat's device ends the batch it renders, as ticks of
+  // std::chrono::steady_clock. 0 when it renders none, or none it timed.
+  // Raw ticks for the same reason as the seats.
+  std::array<std::atomic<std::int64_t>, kMostTimedTakers.Value()> ends_{};
   // See count(), as the raw number an atomic adds to. Relaxed: a step aside
   // reads and writes it in one read-modify-write. So two devices never both
   // see themselves as the last.
@@ -112,10 +109,18 @@ class Taker {
   // Leaves the takers, then wakes the devices that wait on the feed.
   ~Taker();
 
-  // Shows `pass_time` to the other devices, while the device takes.
+  // Shows the other devices that the device renders `passes` passes from
+  // `start`, at `pass_time` each. Nothing when it has no time yet.
+  void Renders(std::chrono::steady_clock::time_point start,
+               base::quantity::PassCount passes,
+               std::optional<std::chrono::duration<double>> pass_time);
+
+  // Shows `pass_time` to the other devices, while the device takes, and
+  // that it renders no batch.
   void Publish(std::optional<std::chrono::duration<double>> pass_time);
 
-  // The other devices that take now, as they timed themselves.
+  // The other devices that take now, as they timed themselves, and how long
+  // each still renders its batch.
   [[nodiscard]] OtherDevices Others() const;
 
   // Stops counting the device among those that take, unless it is the last.
@@ -139,7 +144,8 @@ class Taker {
   // Wakes the devices that wait on the feed, if any.
   void Wake() const;
 
-  // Stores `pass_time` in the device's seat, if it holds one.
+  // Stores `pass_time` in the device's seat, if it holds one, and that it
+  // renders no batch.
   void Show(std::optional<std::chrono::duration<double>> pass_time);
 
   Takers* takers_;

@@ -9,13 +9,14 @@
 // - Every later batch lasts about the target, at the device's smoothed time
 //   per pass.
 // - While other devices take passes too, a batch takes at most its share of
-//   the passes left.
+//   the passes left: by its rate once every device shows a time, one part
+//   in 2D before.
 // - Neither a pass longer than the target nor one too short to measure takes
 //   the size out of its bounds. The bounds are one pass and the most a film
 //   counts.
 // - A slower device takes no more passes than it finishes before the others
-//   finish the rest, which may be none. The fastest device, and a device
-//   alone, take on.
+//   finish the rest, in whole passes, which may be none. The fastest
+//   device, and a device alone, take on.
 // - The time per sample lasts the run. Only the run's first batch is one
 //   pass, and a product of another resolution starts from the kept time.
 //
@@ -30,6 +31,7 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <initializer_list>
 #include <latch>
 #include <string>
 #include <thread>
@@ -170,18 +172,48 @@ TEST(BatchSizeTest, SharesNothingAloneNorBeforeAnyPassIsAtHand) {
             PassCount(40));
 }
 
-// The other devices of a GPU that renders a pass in 1 ms.
-constexpr OtherDevices kOneGpu{
-    .pass_time_together = milliseconds(1),
-    .fastest_pass_time = milliseconds(1),
-    .company = Company::kHere,
-};
+// Other devices of `pass_times` a pass.
+OtherDevices OthersOf(
+    std::initializer_list<std::chrono::duration<double>> pass_times) {
+  OtherDevices others;
+  for (const std::chrono::duration<double> pass_time : pass_times) {
+    others.Add(pass_time);
+  }
+  return others;
+}
+
+// The passes `left` shared with other devices of `pass_times` a pass.
+SharedPasses SharedWith(
+    PassCount left,
+    std::initializer_list<std::chrono::duration<double>> pass_times) {
+  return {.left = left,
+          .devices = base::quantity::DeviceCount(
+              static_cast<std::uint32_t>(pass_times.size() + 1)),
+          .others = OthersOf(pass_times)};
+}
 
 // The passes `left` shared with one GPU of 1 ms a pass.
 SharedPasses WithOneGpu(PassCount left) {
-  return {.left = left,
-          .devices = base::quantity::DeviceCount(2),
-          .others = kOneGpu};
+  return SharedWith(left, {milliseconds(1)});
+}
+
+// Once every device shows a time, the share follows the rates. A GPU of
+// 1 ms beside a CPU of 10 ms takes 15 of 16 passes: 16·10/11, rounded up.
+// Two devices of 2 ms take half each. Beside a device with no time yet, the
+// share of each of 3 devices is one sixth, 3.
+TEST(BatchSizeTest, TheShareFollowsTheRates) {
+  BatchSize gpu;
+  gpu.Rendered(PassCount(1), milliseconds(1));
+  EXPECT_EQ(gpu.Next(SharedWith(PassCount(16), {milliseconds(10)})),
+            PassCount(15));
+  BatchSize twin;
+  twin.Rendered(PassCount(1), milliseconds(2));
+  EXPECT_EQ(twin.Next(SharedWith(PassCount(16), {milliseconds(2)})),
+            PassCount(8));
+  EXPECT_EQ(twin.Next({.left = PassCount(16),
+                       .devices = base::quantity::DeviceCount(3),
+                       .others = OthersOf({milliseconds(2)})}),
+            PassCount(3));
 }
 
 // A device of 10 ms a pass, beside a GPU of 1 ms, finishes b passes in time
@@ -198,20 +230,44 @@ TEST(BatchSizeTest, ASlowerDeviceTakesOnlyWhatItFinishesInTime) {
   EXPECT_EQ(size.Next(WithOneGpu(PassCount(1000))), PassCount(10));
 }
 
-// R sums the rates of every other device. Two GPUs of 2 ms a pass render a
-// pass in 1 ms between them. So a device of 10 ms takes what it would beside
-// one GPU of 1 ms.
-TEST(BatchSizeTest, TheOthersRatesAddUp) {
+// Every other device renders some of the rest. Of 22 passes, a device of
+// 10 ms takes 2 beside two GPUs of 2 ms a pass. The GPUs end 18 passes
+// before 20 ms, fewer than the 20 left to them. A third pass would end at
+// 30 ms, after the GPUs end the 19 others.
+TEST(BatchSizeTest, EveryOtherDeviceRendersSomeOfTheRest) {
   BatchSize size;
   size.Rendered(PassCount(1), milliseconds(10));
-  const SharedPasses shared{
-      .left = PassCount(22),
-      .devices = base::quantity::DeviceCount(3),
-      .others = {.pass_time_together = milliseconds(1),
-                 .fastest_pass_time = milliseconds(2),
-                 .company = Company::kHere},
-  };
-  EXPECT_EQ(size.Next(shared), PassCount(2));
+  EXPECT_EQ(
+      size.Next(SharedWith(PassCount(22), {milliseconds(2), milliseconds(2)})),
+      PassCount(2));
+}
+
+// The others render whole passes. Two GPUs of 1 ms render 2 passes a
+// millisecond together, so a rate would see 3 passes done in 1.5 ms. Yet the
+// third ends at 2 ms. A device of 1.9 ms then takes one of 4 passes: it
+// ends before the GPUs end the other 3.
+TEST(BatchSizeTest, TheOthersRenderWholePasses) {
+  BatchSize size;
+  size.Rendered(PassCount(1), std::chrono::duration<double>(0.0019));
+  EXPECT_EQ(
+      size.Next(SharedWith(PassCount(4), {milliseconds(1), milliseconds(1)})),
+      PassCount(1));
+}
+
+// A device takes a pass that ends before a faster device's batch. Beside a
+// GPU of 1 ms that still renders for 5 ms, a device of 2 ms takes the last
+// pass: it ends at 2 ms. Once the GPU is back, the GPU renders the pass
+// sooner, and the device leaves it.
+TEST(BatchSizeTest, ADeviceTakesWhatEndsBeforeABusyDevice) {
+  BatchSize size;
+  size.Rendered(PassCount(1), milliseconds(2));
+  OtherDevices busy_gpu;
+  busy_gpu.Add(milliseconds(1), milliseconds(5));
+  EXPECT_EQ(size.Next({.left = PassCount(1),
+                       .devices = base::quantity::DeviceCount(2),
+                       .others = busy_gpu}),
+            PassCount(1));
+  EXPECT_EQ(size.Next(WithOneGpu(PassCount(1))), PassCount(0));
 }
 
 // No device takes the last passes sooner than the fastest. So the fastest
@@ -220,14 +276,8 @@ TEST(BatchSizeTest, TheOthersRatesAddUp) {
 TEST(BatchSizeTest, TheFastestDeviceTakesTheTail) {
   BatchSize size;
   size.Rendered(PassCount(1), milliseconds(1));
-  const SharedPasses beside_a_cpu{
-      .left = PassCount(1),
-      .devices = base::quantity::DeviceCount(2),
-      .others = {.pass_time_together = milliseconds(10),
-                 .fastest_pass_time = milliseconds(10),
-                 .company = Company::kHere},
-  };
-  EXPECT_EQ(size.Next(beside_a_cpu), PassCount(1));
+  EXPECT_EQ(size.Next(SharedWith(PassCount(1), {milliseconds(10)})),
+            PassCount(1));
   EXPECT_EQ(size.Next(WithOneGpu(PassCount(1))), PassCount(1));
 }
 
@@ -260,9 +310,7 @@ TEST(BatchSizeTest, ADeviceAheadOfTheOthersTakesOnePassFirst) {
   const SharedPasses ahead{
       .left = PassCount(16),
       .devices = base::quantity::DeviceCount(1),
-      .others = {.pass_time_together = {},
-                 .fastest_pass_time = {},
-                 .company = Company::kToCome},
+      .others = OtherDevices(Company::kToCome),
   };
   EXPECT_EQ(size.Next(ahead), PassCount(1));
   size.Rendered(PassCount(1), milliseconds(10));

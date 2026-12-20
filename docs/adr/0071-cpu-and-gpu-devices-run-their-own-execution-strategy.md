@@ -1,5 +1,11 @@
 # CPU and GPU devices run their own execution strategy, and share the math
 
+Revised by
+docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md.
+A batch gains a third limit: the device must finish it before the others
+finish the rest. Once every device shows a time, the share of the passes
+at hand follows each device's rate. A device's time lasts the run.
+
 This decision revises four records:
 
 - docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md. Under

@@ -10,8 +10,10 @@
 // - A device that has no time, that left, or that stepped aside, counts in
 //   neither. So the limit of a slower device goes when the faster ones go.
 // - The last device that takes never steps aside.
+// - A device shows how long it still renders its batch, until it is back.
 //
-// The tests give the times. So they read no clock.
+// The tests give the times. The one test of a batch in flight reads the
+// clock, with margins of minutes.
 
 #include "umbra/contract/pass/takers.h"
 
@@ -43,11 +45,10 @@ Seen SeenBy(const Taker& taker) {
   const OtherDevices others = taker.Others();
   return {
       .together =
-          std::chrono::duration<double, std::milli>(others.pass_time_together)
+          std::chrono::duration<double, std::milli>(others.PassTimeTogether())
               .count(),
       .fastest =
-          std::chrono::duration<double, std::milli>(others.fastest_pass_time)
-              .count(),
+          std::chrono::duration<double, std::milli>(others.Fastest()).count(),
   };
 }
 
@@ -144,19 +145,36 @@ TEST(TakersTest, ADeviceAloneSeesTheDevicesToCome) {
   Takers takers;
   takers.Expect(DeviceCount(2));
   const Taker cpu(takers, milliseconds(10));
-  EXPECT_EQ(cpu.Others().company, Company::kToCome);
+  EXPECT_EQ(cpu.Others().company(), Company::kToCome);
   {
     const Taker gpu(takers, milliseconds(1));
-    EXPECT_EQ(cpu.Others().company, Company::kHere);
+    EXPECT_EQ(cpu.Others().company(), Company::kHere);
   }
-  EXPECT_EQ(cpu.Others().company, Company::kHere);
+  EXPECT_EQ(cpu.Others().company(), Company::kHere);
 }
 
 // Takers that expect nothing see no company to come.
 TEST(TakersTest, TakersThatExpectNothingSeeNoneToCome) {
   Takers takers;
   const Taker cpu(takers, milliseconds(10));
-  EXPECT_EQ(cpu.Others().company, Company::kHere);
+  EXPECT_EQ(cpu.Others().company(), Company::kHere);
+}
+
+// A device shows how long it still renders its batch. A GPU renders 100
+// passes of 1 s from now. So before 10 s, the others have not ended its
+// batch, and a device ends its own in time. Once the GPU is back, its batch
+// has ended.
+TEST(TakersTest, ADeviceShowsTheBatchItRenders) {
+  Takers takers;
+  const Taker cpu(takers, std::chrono::seconds(10));
+  Taker gpu(takers, std::chrono::seconds(1));
+  gpu.Renders(std::chrono::steady_clock::now(), PassCount(100),
+              std::chrono::seconds(1));
+  EXPECT_FALSE(
+      cpu.Others().CanFinishBefore(PassCount(), std::chrono::seconds(10)));
+  gpu.Publish(std::chrono::seconds(1));
+  EXPECT_TRUE(
+      cpu.Others().CanFinishBefore(PassCount(), std::chrono::seconds(10)));
 }
 
 }  // namespace
