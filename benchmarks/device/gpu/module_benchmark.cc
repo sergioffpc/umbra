@@ -12,6 +12,15 @@
 // copies the film to the host. So the time is what umbra's render phase
 // spends on that GPU.
 //
+// BM_Render/combined renders the same cases on the GPU and on the CPU device
+// of NUMA node 0 at once. They take the passes from one counter, each on a
+// host thread of its own, as a render node's devices do. On a machine of one
+// NUMA node, the CPU device is the whole CPU. The case reports each device's
+// share of the passes. Set against BM_Render of the GPU here and of the CPU
+// (umbra_device_cpu_benchmarks), it shows whether the CPU pays for itself
+// beside the GPU
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+//
 // The device's first render compiles the OptiX pipeline, or loads it from the
 // driver's cache. The cases' warm-up of 1 s keeps that out of the times.
 // Without a usable GPU, every case is skipped, with the reason. Any other
@@ -27,13 +36,17 @@
 
 #include <benchmark/benchmark.h>
 
+#include <array>
 #include <expected>
 #include <memory>
 #include <string>
 
 #include "device/pipeline/commit_cases.h"
 #include "device/pipeline/render_throughput.h"
+#include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/pipeline/device.h"
@@ -109,17 +122,21 @@ const MadeDevice& CommittedDevice(pipeline::RenderedScene scene) {
   return *cloud;
 }
 
+// Ends `state` for want of `device`. A machine without a usable GPU has
+// nothing to time, so the case is skipped. Any other failure fails the case.
+void SkipFor(benchmark::State& state, const MadeDevice& device) {
+  if (device.error().code() == base::core::ErrorCode::kUnavailable) {
+    state.SkipWithMessage(std::string(device.error().message()));
+  } else {
+    state.SkipWithError(std::string(device.error().message()));
+  }
+}
+
 // Measures the render throughput of the first usable GPU over `scene`.
 void BM_Render(benchmark::State& state, pipeline::RenderedScene scene) {
   const MadeDevice& device = CommittedDevice(scene);
   if (!device.has_value()) {
-    // A machine without a usable GPU has nothing to time, so the case is
-    // skipped. Any other failure fails the case.
-    if (device.error().code() == base::core::ErrorCode::kUnavailable) {
-      state.SkipWithMessage(std::string(device.error().message()));
-    } else {
-      state.SkipWithError(std::string(device.error().message()));
-    }
+    SkipFor(state, device);
     return;
   }
   pipeline::RenderThroughput(state, **device);
@@ -127,6 +144,57 @@ void BM_Render(benchmark::State& state, pipeline::RenderedScene scene) {
 BENCHMARK_CAPTURE(BM_Render, plane, pipeline::RenderedScene::kPlane)
     ->Apply(pipeline::RenderThroughputCases);
 BENCHMARK_CAPTURE(BM_Render, cloud, pipeline::RenderedScene::kCloud)
+    ->Apply(pipeline::RenderThroughputCases);
+
+// Makes a new CPU device of NUMA node 0, which holds `scene`.
+MadeDevice MakeCommittedCpu(pipeline::RenderedScene scene) {
+  if (auto initialized = base::bridge::embree::Initialize();
+      !initialized.has_value()) {
+    return std::unexpected(initialized.error());
+  }
+  std::unique_ptr<pipeline::Device> device =
+      std::make_unique<cpu::CpuDevice>(base::identity::NumaNode{0});
+  if (auto committed = pipeline::CommitScene(*device, scene);
+      !committed.has_value()) {
+    return std::unexpected(committed.error());
+  }
+  return device;
+}
+
+// The CPU device of NUMA node 0 that holds `scene`, made at its first use
+// and never destroyed, as the GPU's.
+const MadeDevice& CommittedCpu(pipeline::RenderedScene scene) {
+  if (scene == pipeline::RenderedScene::kPlane) {
+    static const auto* const plane =
+        new MadeDevice(MakeCommittedCpu(pipeline::RenderedScene::kPlane));
+    return *plane;
+  }
+  static const auto* const cloud =
+      new MadeDevice(MakeCommittedCpu(pipeline::RenderedScene::kCloud));
+  return *cloud;
+}
+
+// Measures the render throughput of the CPU device of node 0 and the first
+// usable GPU over `scene`, rendering at once.
+void BM_RenderCombined(benchmark::State& state, pipeline::RenderedScene scene) {
+  const MadeDevice& gpu = CommittedDevice(scene);
+  if (!gpu.has_value()) {
+    SkipFor(state, gpu);
+    return;
+  }
+  const MadeDevice& cpu = CommittedCpu(scene);
+  if (!cpu.has_value()) {
+    state.SkipWithError(std::string(cpu.error().message()));
+    return;
+  }
+  const std::array devices = {cpu->get(), gpu->get()};
+  pipeline::RenderThroughput(state, devices);
+}
+BENCHMARK_CAPTURE(BM_RenderCombined, plane, pipeline::RenderedScene::kPlane)
+    ->Name("BM_Render/combined/plane")
+    ->Apply(pipeline::RenderThroughputCases);
+BENCHMARK_CAPTURE(BM_RenderCombined, cloud, pipeline::RenderedScene::kCloud)
+    ->Name("BM_Render/combined/cloud")
     ->Apply(pipeline::RenderThroughputCases);
 
 [[maybe_unused]] const bool kCommitCasesRegistered =

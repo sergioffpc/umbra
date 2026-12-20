@@ -25,9 +25,12 @@ Some of this decision is built:
 - A GPU device runs the path tracer as a wavefront over paths of a fixed
   capacity (#103). A render uses every CPU node and every usable GPU, and
   they share each frame.
+- A GPU's host thread sleeps while a batch runs. `BM_Render` measures the
+  CPU alone, the GPU alone and both over one counter. A run ends with the
+  `device-share` hint (#877).
 
-The rest is decided and not built: the lights of the sky (#885), and what
-the other issues of map #873 build.
+The rest is decided and not built: the lights of the sky (#885), the rays
+per second of `BM_Render`, and what the other issues of map #873 build.
 
 ## Why
 

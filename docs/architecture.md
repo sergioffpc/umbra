@@ -134,7 +134,7 @@ own, and other operating systems or GPU vendors.
 | A frame renders in sample passes taken from one counter ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)), and frames one after another ([0036](adr/0036-frames-render-one-after-another.md)) | Devices of any speed share the work of a product without a scheduler. A display shows the whole image as its samples accumulate. |
 | Films count samples per pixel, and each var folds by its kind ([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)) | Every film, partial film and checkpoint starts with a count plane. The count plane holds each pixel's samples, the weight of every fold and merge of the pixel. Each var of `render`'s layout says how it folds: as running means or as ranked entries. Every fold dispatches on that kind. A partial film's chunks end on a pixel, so no fold splits a pixel's floats. |
 | The path tracer is a wavefront of single-source stages ([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)) | Every device runs the path tracer. At each vertex of a path, it chooses a light by its power and draws a direction from the BSDF. MIS weighs the two. Russian roulette ends the path. Path queues in the device's memory join the wavefront stages. What each wavefront stage computes for a path is written once, for clang and nvcc. Only intersection (Embree, OptiX) and OSL shading differ per device backend. A ray that leaves the scene sees the dome lights and the distant lights. OSL shading is decided and not built. |
-| CPU and GPU devices run their own execution strategy, and share the math ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)) | A CPU device cuts each batch into tiles. One thread renders a tile. The thread carries the tile's paths through the wavefront stages in a buffer that stays in its caches. A batch lasts about 100 ms on every device. Its number of passes follows the time the device measures per pass. A GPU device runs a wavefront over paths of a fixed capacity, 2²⁰, allocated at its first render. Each stage is an OptiX launch on its stream, and the host waits once per batch. Each wave folds its samples into the film, one thread a pixel. Decided and not built: a GPU device that fails as it renders sits the run out. |
+| CPU and GPU devices run their own execution strategy, and share the math ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)) | A CPU device cuts each batch into tiles. One thread renders a tile. The thread carries the tile's paths through the wavefront stages in a buffer that stays in its caches. A batch lasts about 100 ms on every device. Its number of passes follows the time the device measures per pass. A GPU device runs a wavefront over paths of a fixed capacity, 2²⁰, allocated at its first render. Each stage is an OptiX launch on its stream, and the host waits once per batch, asleep. Each wave folds its samples into the film, one thread a pixel. `BM_Render` measures the CPU alone, the GPU alone and both, and the `device-share` hint says when a device does not pay for itself. Decided and not built: a GPU device that fails as it renders sits the run out. |
 | Densities are typed by their measure ([0068](adr/0068-densities-are-typed-by-their-measure.md)) | A density is per unit solid angle, area or wavelength. It carries its measure and its space in `density`'s types. So MIS compares only densities of one measure, and a delta is no density. The light sampling and the BSDF's sampling return densities. The light's density includes the probability of the chosen light. MIS weighs the two at each vertex. Densities never multiply along a path. Their ratios to the hero's density, which have no unit, do. |
 | Quantities carry their unit ([0069](adr/0069-quantities-carry-their-unit.md)) | A value with a unit or an identity is a type: `quantity::Quantity`, `Index`, `Count`, `Fraction`, or an `enum class` identity. Its `std::formatter` writes it with its unit. A raw number stands only as a local, at a dependency's or a format's boundary, or where it has no dimension. The modules use the types for angles and lengths. Render data and the devices hold `Radians` and `Meters`. The render delegate converts degrees and the stage's units as it reads them. A ray's `t` is a `math::RayParameter`. Light is typed too. An emission holds `Nits`, `Stops` and `Kelvins`, an IES profile holds `Candelas`, and a display's luminance is in `Nits`. `ToLinearScale` alone turns stops into a factor. A color outside a bridge is a `colorimetry::Color`. The bridges of Embree and OptiX take and return typed values. A run's frames, products, passes and samples, and a render node's devices, are `Index`es and `Count`s of their tags. A render node, a NUMA node and a CUDA ordinal are identities, of `identity`. The clang-query rule `umbra-unit-identity` fails on a raw integer named for one, in the modules that hold them. A machine's address, port and name are types of `identity` too. A cluster's name, a build and an exact ratio are types. So are the AV1 encoder's quality and speed. Time is typed too. A duration of the host is a `std::chrono` duration, and crosses the wire as nanoseconds. A ray's time is a `ShutterFraction`, a shutter's a `FrameOffset`, and a USD time code a `TimeCode`. Other quantities are raw numbers, and the clang-query rules `umbra-unit-*` warn of them. |
 | Subdivision surfaces are diced in the sync ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | Devices only ever receive triangles. |
@@ -846,8 +846,8 @@ share a frame.
   - a warning of the samples the devices dropped, when they dropped any;
   - the hints: `HintsOf` once for the coordinator node, with its
     checkpoints, and once per render node on that render node's figures,
-    `device-throttled` once per device, the network rules once per
-    connection, and `too-few-passes` once;
+    `device-throttled` and `device-share` once per device, the network
+    rules once per connection, and `too-few-passes` once;
   - the request's `frame_ended`, which writes the frame's
     `stats.<frame>.json`.
 
@@ -1091,7 +1091,8 @@ frame. A resumed run replaces only the files of the frames it renders again.
 The same figures feed the hints
 ([0025](adr/0025-a-run-ends-with-measured-hints.md)). When the figures show
 that the render waited on something outside umbra, a hint says which
-setting of the system would lift the wait. The rules live in `metric`
+setting of the system would lift the wait. When they show that a setting of
+umbra's held the render back, a hint says which value would lift it. The rules live in `metric`
 (`include/umbra/contract/metric/hints.h`). They are one pure function from a
 frame's statistics and the state of the system to the hints they fire.
 
@@ -1137,6 +1138,10 @@ node. Two kinds of rule read more than these figures:
   [0076](adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md)).
 - `device-throttled` sets each device's render time against the time its
   render node's heartbeats said it was slowed down.
+- `device-share` sets each device's passes against those of its render
+  node's fastest device, among the devices the frame fit. Its threshold comes from the
+  combined case of `BM_Render`, which renders on a CPU and a GPU at once
+  ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
 - `checkpoint-io` reads the IO of each checkpoint the coordinator node wrote
   since the frame before was reported, as `write-io` reads a product's.
 
@@ -2282,9 +2287,10 @@ on oneTBB. The sync of a subdivision mesh refines its faces in parallel
 within it.
 
 On a render node, every device commits and renders from a host thread of
-its own. That thread lives for the whole render (`frames` runs them). It is
-decided and not built that a GPU's host thread sleeps while a batch runs. It
-then does not spin on a core the CPU device could use
+its own. That thread lives for the whole render (`frames` runs them). A
+GPU's host thread sleeps while a batch runs, since the GPU module makes each
+device's context with `cudaDeviceScheduleBlockingSync`. So it does not spin
+on a core the CPU device could use
 ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
 The render node's other threads are these:
 

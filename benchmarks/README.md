@@ -50,8 +50,17 @@ policy.
 - `benchmarks/device/pipeline/render_throughput.h` holds the `BM_Render`
   cases that the CPU and the GPU devices share. They time `Device::Render`
   of the plane and the cloud, committed once, over windows, passes and vars.
-  They report samples per second. Their warm-up of 1 s covers the OptiX JIT.
+  They report samples per second, the devices' occupancy and their time
+  waiting for work. Their warm-up of 1 s covers the OptiX JIT.
   `umbra_device_gpu_benchmarks` skips them without a usable GPU.
+- `BM_Render/combined` (`benchmarks/device/gpu/module_benchmark.cc`) renders
+  the same cases on the first GPU and the CPU device of NUMA node 0 at once.
+  The two take the passes from one `PassCounter`, each on a host thread of
+  its own. The case reports each device's share of the passes and its time
+  waiting. Set against `BM_Render` of each device alone, it shows whether
+  the CPU pays for itself beside the GPU. The threshold of the
+  `device-share` hint comes from it
+  (`src/contract/metric/device_hints.cc`).
 - `BM_RenderTiles` (`benchmarks/device/cpu/cpu_device_benchmark.cc`) runs in
   the full suite only. It is `BM_Render` of a CPU device with tiles of 8,
   16, 32 and 64 pixels a side, at 1080p and 4K. `kTileSize` is set from it,
@@ -222,3 +231,57 @@ network. To measure a real link, render on two machines with umbra itself:
    `film_wait_seconds` gives the time the render node's devices waited for
    a film still being sent, which a faster link shortens. Note both
    machines and the link (`ethtool <interface>`) beside the numbers.
+
+## Profiling a device
+
+The cases time a device from the host. What the GPU and the memory did
+meanwhile is measured with Nsight Systems and perf, outside the code.
+Profile the release build, one case at a time, with `--benchmark_filter`.
+
+Nsight Systems (`nsys`) traces the CUDA calls and launches, and samples the
+GPU's own counters. It is not in the deps image: install it from NVIDIA on
+the machine of the GPU.
+
+```sh
+nsys profile --trace=cuda,osrt --gpu-metrics-devices=all \
+  --output=render build/release/bin/umbra_device_gpu_benchmarks \
+  --benchmark_filter='BM_Render/combined/cloud/window:1080' \
+  --benchmark_repetitions=1
+nsys stats --report cuda_gpu_kern_sum,cuda_api_sum render.nsys-rep
+```
+
+- The GPU metrics give the SMs' active share and the DRAM's read and write
+  bandwidth over time. The timeline of `nsys-ui render.nsys-rep` shows them
+  under the GPU. The GPU's utilization is the SMs' active share, not
+  `nvidia-smi`'s, which counts any kernel running as busy.
+- `cuda_gpu_kern_sum` gives the time of each stage's launch.
+  `cuda_api_sum` gives the host's time in `cudaStreamSynchronize`, the
+  device's wait for each batch.
+- The GPU metrics need the driver's profiling counters. Without root, they
+  need the driver loaded with `NVreg_RestrictProfilingToAdminUsers=0`. A
+  container needs the GPU's profiling capability as well.
+
+perf samples the CPU device's threads, and counts what they did:
+
+```sh
+perf stat -e task-clock,cycles:u,instructions:u,cache-misses:u \
+  build/release/bin/umbra_device_cpu_benchmarks \
+  --benchmark_filter='BM_Render/cloud/window:512'
+perf record -e cycles:u --call-graph dwarf --user-callchains \
+  build/release/bin/umbra_device_cpu_benchmarks \
+  --benchmark_filter='BM_Render/cloud/window:512'
+perf report --no-children
+```
+
+- `kernel.perf_event_paranoid` decides what a user may count. At 2, a user
+  counts and samples only the user space of its own processes: the `:u`
+  events above. At 1, the kernel's side too. At 0 or below, the whole
+  machine.
+- The machine's memory bandwidth comes from the counters of its memory
+  controllers: the uncore of an Intel CPU, the data fabric of an AMD one.
+  They count the whole machine, so they need `perf_event_paranoid` at 0 or
+  below, or root. `perf list metricgroups` names the metrics the CPU has.
+  `perf stat -a -M <metric>` reads one over the run.
+- A GPU's host thread that spins shows in the case's CPU time. With
+  `cudaDeviceScheduleBlockingSync`, the GPU's `BM_Render` takes a fraction
+  of its wall time on the CPU. Without it, both times are about equal.
