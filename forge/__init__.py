@@ -25,7 +25,7 @@ these:
   pull request;
 - ``third_party``: the versions manifest and the licenses;
 - ``release``: the version, changelog and tags of a release branch;
-- ``changes``: the jobs that a pull request needs;
+- ``changes``: the checks that a change needs, by its components;
 - ``image``: the pinned image;
 - ``gpu_module``: the GPU module of a build tree;
 - ``no_gcc_runtime`` and ``no_libcuda``: the libraries that ELF files need,

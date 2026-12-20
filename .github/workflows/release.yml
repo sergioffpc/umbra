@@ -32,7 +32,7 @@ jobs:
   # it needs only Python 3, git and gh.
   # The job waits for a ci run in progress. So its timeout-minutes is the
   # usual duration of a ci run on main, 18 to 27 minutes, with margin.
-  tag:
+  release-tag:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
@@ -67,11 +67,11 @@ jobs:
   # its SBOM). The signature and the attestations are stored in the registry
   # next to the image; the attestations also in the repository's
   # attestations. The bundles of the signature and of the build provenance,
-  # with the SBOM and the release notes, are passed on to the index job as
-  # an artifact of the architecture.
-  publish:
-    name: publish (${{ matrix.arch }})
-    needs: tag
+  # with the SBOM and the release notes, are passed on to release-umbra-index
+  # as an artifact of the architecture.
+  release-umbra-image:
+    name: release-umbra-image (${{ matrix.arch }})
+    needs: release-tag
     strategy:
       fail-fast: false
       matrix:
@@ -88,7 +88,7 @@ jobs:
       id-token: write
       attestations: write
     env:
-      IMAGE: ${{ needs.tag.outputs.image }}
+      IMAGE: ${{ needs.release-tag.outputs.image }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -130,7 +130,7 @@ jobs:
           sbom: false
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.version=${{ needs.tag.outputs.version }}
+            org.opencontainers.image.version=${{ needs.release-tag.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
 
       # The user, entrypoint, command and working directory of the contract,
@@ -182,7 +182,8 @@ jobs:
 
       # Each named umbra-X.Y.Z-<arch> with its kind's suffix, and the notes
       # from the version's section of CHANGELOG.md. The build provenance
-      # names the image's digest, by which the index job finds the image.
+      # names the image's digest, by which release-umbra-index finds the
+      # image.
       - name: Release assets
         env:
           ARCH: ${{ matrix.arch }}
@@ -207,8 +208,8 @@ jobs:
   # the index, from which docker and podman pull the image of the machine's
   # architecture. The assets of both architectures and of the index are the
   # GitHub Release's, passed on as one artifact.
-  index:
-    needs: [tag, publish]
+  release-umbra-index:
+    needs: [release-tag, release-umbra-image]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -217,8 +218,8 @@ jobs:
       id-token: write
       attestations: write
     env:
-      IMAGE: ${{ needs.tag.outputs.image }}
-      TAGS: ${{ needs.tag.outputs.tags }}
+      IMAGE: ${{ needs.release-tag.outputs.image }}
+      TAGS: ${{ needs.release-tag.outputs.tags }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -304,8 +305,8 @@ jobs:
   # described by its SPDX SBOM, signed and attested as umbra's index is, and
   # only then tagged X.Y.Z, X.Y, X and latest. Its assets and the wheel are
   # passed on to the GitHub Release as an artifact of their own.
-  penumbra:
-    needs: tag
+  release-penumbra-image:
+    needs: release-tag
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -314,8 +315,8 @@ jobs:
       id-token: write
       attestations: write
     env:
-      IMAGE: ${{ needs.tag.outputs.penumbra }}
-      TAGS: ${{ needs.tag.outputs.penumbra_tags }}
+      IMAGE: ${{ needs.release-tag.outputs.penumbra }}
+      TAGS: ${{ needs.release-tag.outputs.penumbra_tags }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -355,7 +356,7 @@ jobs:
           sbom: false
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.version=${{ needs.tag.outputs.version }}
+            org.opencontainers.image.version=${{ needs.release-tag.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
 
       - name: Contract and start
@@ -425,11 +426,12 @@ jobs:
       - name: Verify the tags
         run: python3 -m forge image --verify "${TAGS}"
 
-  # The GitHub Release of the tag, from the assets and notes of index and
-  # penumbra: the only job that may write the repository's contents. Runs
-  # directly on the runner: it needs only Python 3 and gh.
-  github-release:
-    needs: [index, penumbra]
+  # The GitHub Release of the tag, from the assets and notes of
+  # release-umbra-index and release-penumbra-image: the only job that may write
+  # the repository's contents. Runs directly on the runner: it needs only
+  # Python 3 and gh.
+  release-github:
+    needs: [release-umbra-index, release-penumbra-image]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:

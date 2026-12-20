@@ -216,6 +216,9 @@ class Options:
             the devcontainer deps --pin checks.
         pin_devcontainer: The deps image that deps --pin-devcontainer pins.
         pin_tag: Its tag.
+        pin_published: Whether the run that pins the image published it, so
+            that deps --pin-devcontainer dispatches the branch's workflows
+            whatever the pin.
         branch: The branch that deps --pin-devcontainer pins the image on.
             For ci --dispatch, the branch that the ci workflow runs on. For
             release --branch, the release or hotfix branch to check; None
@@ -233,6 +236,8 @@ class Options:
             the vulnerabilities the scanners ignore.
         release_sbom: The file that deps --release-sbom writes the latest
             release's SBOM to.
+        release_sbom_penumbra: Whether deps --release-sbom writes the SBOM of
+            the penumbra image, rather than umbra's.
         layer: The image layer whose reference image --layer computes.
         arch: The architecture whose platform image image --layer also
             names. For release --assets, the architecture of the platform
@@ -311,6 +316,7 @@ class Options:
     pin: str = ""
     pin_devcontainer: str = ""
     pin_tag: str = ""
+    pin_published: bool = False
     branch: str | None = None
     base: str = ""
     pr_label: str = ""
@@ -319,6 +325,7 @@ class Options:
     touch: bool = False
     vulnerability_ignores: bool = False
     release_sbom: str = ""
+    release_sbom_penumbra: bool = False
     layer: str = ""
     arch: str | None = None
     manifest_list: str = ""
@@ -869,6 +876,70 @@ def lint(options: Options) -> list[Step]:
     return steps if options.json is None else [Findings(options.json, steps)]
 
 
+def lint_cpp(options: Options) -> list[Step]:
+    """Returns the steps that lint the C++ sources and what builds them.
+
+    The steps run, in order:
+
+    1. The file validators, on every tracked file of the kind cpp (see
+       checks.sources.kind_of).
+    2. clang-format's check.
+    3. clang-tidy and the clang-query rules, on every translation unit, or
+       with --since on those that the files changed since that commit
+       affect.
+    4. The check that every C++ file opens with a description block.
+
+    With --json, the steps run inside a Findings.
+    """
+    steps = [
+        Call("checks.conventions", ["--kind", "cpp"]),
+        Call("checks.formatting", ["--check", "--kind", "cpp"]),
+        Call("checks.lint", ["--kind", "cpp", *since_arguments(options)]),
+        *descriptions(options),
+    ]
+    return steps if options.json is None else [Findings(options.json, steps)]
+
+
+def lint_python(options: Options) -> list[Step]:
+    """Returns the steps that lint the Python sources.
+
+    The file validators on every tracked Python file, pyink's and isort's
+    checks, then pylint on every Python file. With --json, the steps run
+    inside a Findings.
+    """
+    steps = [
+        Call("checks.conventions", ["--kind", "python"]),
+        Call("checks.formatting", ["--check", "--kind", "python"]),
+        Call("checks.lint", ["--kind", "python"]),
+    ]
+    return steps if options.json is None else [Findings(options.json, steps)]
+
+
+def lint_workflows(options: Options) -> list[Step]:
+    """Returns the steps that lint the workflows.
+
+    The file validators on every workflow, then actionlint and the checks
+    of the Python embedded in the workflows. With --json, the steps run
+    inside a Findings.
+    """
+    steps = [
+        Call("checks.conventions", ["--kind", "workflows"]),
+        Call("checks.lint", ["--kind", "workflows"]),
+    ]
+    return steps if options.json is None else [Findings(options.json, steps)]
+
+
+def lint_docs(options: Options) -> list[Step]:
+    """Returns the steps that check the prose: the documents and comments.
+
+    The file validators on every tracked file, which read the comments of
+    the code and the documents, then CLAUDE.md against what it copies. They
+    need only Python 3. With --json, the steps run inside a Findings.
+    """
+    steps = [Call("checks.conventions"), Call("checks.claude_md")]
+    return steps if options.json is None else [Findings(options.json, steps)]
+
+
 def lint_summary(options: Options) -> list[Step]:
     """Returns the step that writes a lint's JSON records to the job's
     summary."""
@@ -1302,7 +1373,7 @@ def dispatch_ci(options: Options) -> list[Step]:
 
 
 def changes(options: Options) -> list[Step]:
-    """Returns the step that tells whether a pull request changes code."""
+    """Returns the step that tells which checks the run needs."""
     del options  # Unused: --changes takes no options.
     return [Call("forge.changes")]
 
@@ -1366,6 +1437,7 @@ def pin_devcontainer(options: Options) -> list[Step]:
                 options.pin_tag,
                 "--branch",
                 options.branch or "",
+                *(["--published"] if options.pin_published else []),
             ],
         )
     ]
@@ -1389,11 +1461,13 @@ def vulnerability_ignores(options: Options) -> list[Step]:
 
 def release_sbom(options: Options) -> list[Step]:
     """Returns the step that writes the latest release's image SBOM."""
+    image = (
+        ["--penumbra"]
+        if options.release_sbom_penumbra
+        else ["--arch", options.arch or ""]
+    )
     return [
-        Call(
-            "forge.release_sbom",
-            ["--output", options.release_sbom, "--arch", options.arch or ""],
-        )
+        Call("forge.release_sbom", ["--output", options.release_sbom, *image])
     ]
 
 
@@ -1436,6 +1510,12 @@ def manifest_list(options: Options) -> list[Step]:
 def published(options: Options) -> list[Step]:
     """Returns the step that tells whether an image is published."""
     return [Call("forge.published", [options.published])]
+
+
+def missing_layers(options: Options) -> list[Step]:
+    """Returns the step that tells which layers miss a published image."""
+    del options  # Unused: --missing takes no options.
+    return [Call("forge.published", ["--missing"])]
 
 
 def buildkit_cache(options: Options) -> list[Step]:
@@ -2240,6 +2320,54 @@ LINT = Command(
             ),
         ),
         Flavor(
+            "Lint the C++ code: the file validators on the C++ sources and"
+            " what builds them, clang-format, clang-tidy, the clang-query"
+            " rules and the description blocks.",
+            lint_cpp,
+            "--cpp --since HEAD^1",
+            flag=switch("--cpp", "", "lint the C++ code"),
+            args=(LINT_SINCE, JSON),
+            details=(
+                "With --since BASE, clang-tidy and the clang-query rules"
+                " analyze only the translation units that the files changed"
+                " since BASE affect, or every one when the change reaches them"
+                " all. The validators and clang-format check every file of the"
+                " kind. CI's lint-cpp job runs it."
+            ),
+        ),
+        Flavor(
+            "Lint the Python: the file validators, pyink, isort and pylint, on"
+            " every Python file.",
+            lint_python,
+            "--python",
+            flag=switch("--python", "", "lint the Python"),
+            args=(JSON,),
+            details="CI's lint-python job runs it.",
+        ),
+        Flavor(
+            "Lint the workflows: the file validators, actionlint and the"
+            " checks of the Python embedded in them.",
+            lint_workflows,
+            "--workflows",
+            flag=switch("--workflows", "", "lint the workflows"),
+            args=(JSON,),
+            details="CI's lint-workflows job runs it.",
+        ),
+        Flavor(
+            "Check the prose: the file validators on every tracked file, and"
+            " CLAUDE.md against what it copies.",
+            lint_docs,
+            "--docs",
+            flag=switch("--docs", "", "check the documents and comments"),
+            args=(JSON,),
+            details=(
+                "The validators read the documents and the comments of the"
+                " code: SPDX, NOLINT, SAFETY, the tense and the size of the"
+                " reference images among them. CI's lint-docs job runs it, on"
+                " the runner, since it needs only Python 3."
+            ),
+        ),
+        Flavor(
             "Write the failures of a lint's JSON records (lint --json) to the"
             " job's summary.",
             lint_summary,
@@ -2542,14 +2670,14 @@ CI = Command(
             ci=True,
         ),
         Flavor(
-            "Tell whether the run's pull request changes more than"
-            " documentation, and C++.",
+            "Tell which checks the run needs, by the components of the"
+            " repository that its pull request changes.",
             changes,
             "--changes",
-            flag=switch("--changes", "", "tell which jobs the run needs"),
+            flag=switch("--changes", "", "tell which checks the run needs"),
             details=(
-                "The answers are the step outputs code and cpp (see"
-                " forge/changes.py)."
+                "The answers are the step outputs, one per check, such as"
+                " lint_cpp and check_umbra_debug (see forge/changes.py)."
             ),
             ci=True,
         ),
@@ -2562,7 +2690,8 @@ CI = Command(
         ),
         Flavor(
             "Tell whether a scheduled nightly run starts: not when develop"
-            " holds no commit newer than the last nightly run that passed.",
+            " holds no commit newer than the last nightly run that passed, or"
+            " only commits that change documents.",
             nightly_start,
             "--nightly-start",
             flag=switch(
@@ -2570,7 +2699,8 @@ CI = Command(
             ),
             details=(
                 "The answer is the step output starts (see forge/nightly.py);"
-                " gh authenticates with GH_TOKEN, which needs actions: read."
+                " gh authenticates with GH_TOKEN, which needs actions: read"
+                " and contents: read."
             ),
             ci=True,
         ),
@@ -2657,7 +2787,8 @@ DEPS = Command(
         ),
         Flavor(
             "Pin the deps image in the devcontainer configuration of a"
-            " branch, then dispatch its workflows.",
+            " branch, then dispatch its workflows when CI has something new"
+            " to check.",
             pin_devcontainer,
             "--pin-devcontainer ghcr.io/o/umbra-deps:0123456789abcdef"
             " --tag 0123456789abcdef --branch feature/1-x",
@@ -2675,6 +2806,17 @@ DEPS = Command(
                     "NAME",
                     required=True,
                 ),
+                switch(
+                    "--published",
+                    "pin_published",
+                    "the run published the image",
+                ),
+            ),
+            details=(
+                "It dispatches the ci and pull-request workflows on the branch"
+                " when it commits a new pin, when the run published the image"
+                " (--published), or when the last ci run of the branch's head"
+                " failed for want of the image (see forge/pin_devcontainer.py)."
             ),
             ci=True,
         ),
@@ -2722,7 +2864,7 @@ DEPS = Command(
         ),
         Flavor(
             "Write the SBOM of the latest release's image of an architecture,"
-            " for the vulnerability scan.",
+            " or of its penumbra image, for the vulnerability scan.",
             release_sbom,
             "--release-sbom sbom.spdx.json --arch amd64",
             flag=value(
@@ -2732,15 +2874,21 @@ DEPS = Command(
                 Arg(
                     ("--arch",),
                     "arch",
-                    "the architecture of the platform image",
+                    "the architecture of umbra's platform image",
                     choices=tuple(layer_image_module.ARCHES),
-                    required=True,
+                ),
+                switch(
+                    "--penumbra",
+                    "release_sbom_penumbra",
+                    "the SBOM of the penumbra image",
                 ),
             ),
             details=(
                 "Sets the step output found: false, with a notice, until the"
-                " first release, whose scan is then skipped."
+                " first release, whose scan is then skipped. The penumbra"
+                " image has one SBOM, of its image index."
             ),
+            one_of=("--arch", "--penumbra"),
             ci=True,
         ),
         Flavor(
@@ -2846,6 +2994,20 @@ IMAGE = Command(
                 "Pushes REF as the list of "
                 + " and ".join(f"REF-{arch}" for arch in ARCH_CHOICES)
                 + ", which must be published."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Tell which image layers miss a published image: their manifest"
+            " list or a platform image.",
+            missing_layers,
+            "--missing",
+            flag=switch("--missing", "", "tell which layers miss an image"),
+            details=(
+                "The answer is a step output per layer, toolchain and deps,"
+                " true when the layer misses an image. A layer's images are"
+                " the manifest list of the tag that its inputs hash to, and"
+                " the platform image of each architecture."
             ),
             ci=True,
         ),

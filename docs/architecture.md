@@ -2433,20 +2433,23 @@ fails turns these records into its summary and keeps them as artifacts.
 
 Every CMake preset compiles through ccache, which the toolchain image
 carries. So a build recompiles only the files whose source, flags or
-compiler changed. CI runs through forge in the deps image. A pull request
-runs only the jobs that the kinds of files it changes need
-(`forge/changes.py`). Each build job keeps its preset's compiler cache
-between runs. The lint job keeps clang-tidy's results
-(`checks/clang_tidy_cache.py`). So a change to one file recompiles and
-reanalyzes little more than that file.
+compiler changed. CI runs through forge in the deps image. The repository
+is a table of components, each with its paths and the checks a change to
+it needs (`forge/changes.py`). A change runs only the checks of the
+components it touches, so a change of documents builds nothing. Each check
+job keeps its preset's compiler cache between runs. The `lint-cpp` job
+keeps clang-tidy's results (`checks/clang_tidy_cache.py`). So a change to
+one file recompiles and reanalyzes little more than that file.
 
 CI checks more as a change moves on:
 
 - A pull request into `develop` runs the debug build with every test, and
-  the lint of what it changes. It runs no sanitizer.
+  the lint of what it changes, when its components need them. It runs no
+  sanitizer.
 - A push to `develop` runs the debug build with every test, on both
-  architectures.
-- A nightly run on `develop` runs every check. That is every test in the
+  architectures, when its components need it.
+- A nightly run on `develop` runs every check, when `develop` holds more
+  than documents since the last night that passed. That is every test in the
   debug and release builds and under each sanitizer, on both architectures.
   It is also the lint of every file, the fuzzing and the scan for known
   vulnerabilities. A night that fails opens an issue.
