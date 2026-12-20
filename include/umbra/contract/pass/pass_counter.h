@@ -181,7 +181,11 @@ class PassCounter {
     if (first >= count) {
       return None();
     }
-    return Batch(first, first + std::min(batch, count - first));
+    const std::uint32_t end = first + std::min(batch, count - first);
+    return {
+        .first = base::quantity::PassIndex(first),
+        .end = base::quantity::PassIndex(end),
+    };
   }
 
   // Has the counter count its devices' passes into `progress`, which
@@ -331,21 +335,11 @@ class PassCounter {
   }
 
  private:
-  // The batch of the passes numbered from `first` to before `end`. The
-  // counter's atomic gives raw numbers, which become passes here.
-  [[nodiscard]] static film::PassBatch Batch(std::uint32_t first,
-                                             std::uint32_t end)
-      [[clang::nonblocking]] {
-    return {
-        .first = base::quantity::PassIndex(first),
-        .end = base::quantity::PassIndex(end),
-    };
-  }
-
   // The batch of no pass that a counter gives once none is left. It lies
   // past the product's last pass.
   [[nodiscard]] film::PassBatch None() const [[clang::nonblocking]] {
-    return Batch(count_.Value(), count_.Value());
+    const base::quantity::PassIndex past = base::quantity::PassIndex() + count_;
+    return {.first = past, .end = past};
   }
 
   // What the devices share, as `taking` sees it: the passes at hand (the

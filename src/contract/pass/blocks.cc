@@ -29,11 +29,11 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <mutex>
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/pass_feed.h"
@@ -103,7 +103,7 @@ void BlockFeed::Give(film::PassBatch block) {
       blocks_.push_back(block);
       held_ += block.size();
     }
-    ++changes_;
+    changes_ += base::quantity::Count<FeedChangeTag>(1);
     Post();
   }
   arrived_.notify_all();
@@ -134,7 +134,7 @@ void BlockFeed::Stop() {
 void BlockFeed::OnTakersChanged() {
   {
     const std::scoped_lock lock(mutex_);
-    ++changes_;
+    changes_ += base::quantity::Count<FeedChangeTag>(1);
   }
   arrived_.notify_all();
 }
@@ -143,7 +143,7 @@ AfterRefusal BlockFeed::AwaitChange(FeedIdle& idle) {
   // Reads the changes before the hand-over. So a block that arrives during
   // the hand-over ends the wait at once.
   mutex_.lock();
-  const std::uint64_t seen = changes_;
+  const base::quantity::Count<FeedChangeTag> seen = changes_;
   mutex_.unlock();
   idle.BeforeWait();
   mutex_.lock();
