@@ -51,6 +51,16 @@
 //
 // Every pass thus reaches exactly one partial film, whole. Nothing is ever
 // subtracted.
+//
+// From frame to frame. A host film is as large as the product's film: 48
+// bytes a pixel is 398 MB at 4K. Allocating it and faulting its pages in
+// costs more than the copy from a GPU that fills it. So as a product frame
+// ends, its host films give their memory up (HostFilm::Release). The host
+// films of the next frame of the product take it before their first
+// hand-over (HostFilm::Reuse). include/umbra/contract/film/film_carry.h
+// carries it between the two. The memory holds the floats of the frame
+// before. They never reach the next frame: a film that takes the memory
+// holds no pass, and its first hand-over writes every float it then holds.
 
 #pragma once
 
@@ -132,6 +142,16 @@ struct FilmView {
   const PassRanges* UMBRA_NULLABLE ranges = nullptr;
 };
 
+// The memory of a HostFilm, without the passes it held: what Release gives
+// up and Reuse takes. Its floats are those of the frame before, and mean
+// nothing to the film that takes them.
+struct FilmStorage {
+  // The film's means, as HostFilm holds them.
+  std::vector<float> means;
+  // Where Add copies a film handed over, before Add folds it in.
+  std::vector<float> added;
+};
+
 // The host's copy of a device film. The device writes it from its own
 // thread. The render pass, or a render node's films' thread, reads it. A GPU
 // writes it through a device-to-host copy. A lock guards the copy. A device
@@ -211,6 +231,18 @@ class HostFilm {
     });
     ranges_.Clear();
   }
+
+  // Gives up its memory, under the lock. It then holds no memory and no
+  // pass. Its product frame calls it once no device writes the film and no
+  // partial film reads it any more.
+  [[nodiscard]] FilmStorage Release() UMBRA_EXCLUDES(mutex_);
+
+  // Takes `storage` as its memory, under the lock, when it holds no memory
+  // yet: no device has handed a film over to it. Its first hand-over then
+  // allocates nothing, unless the layout grows. A film that holds memory
+  // keeps its own, and `storage` is freed. Either way the film holds no
+  // pass it did not hold before.
+  void Reuse(FilmStorage storage) UMBRA_EXCLUDES(mutex_);
 
  private:
   // Held while the film is written or read.

@@ -14,7 +14,9 @@
 //       layout;
 //    b. a pass counter fed by the product's feed, which every device takes
 //       its passes from;
-//    c. one host film and one run per device;
+//    c. one host film and one run per device. The host films take the
+//       memory that the product's frame before gave up, if that frame has
+//       ended (contract::film::FilmCarry);
 //    d. the copy request, through which a partial film asks the devices to
 //       hand their device films over. Each device hands its film over into
 //       its host film between two batches when asked, and after its last
@@ -39,7 +41,8 @@
 //       batch.
 //    d. All of this is written after the render, never from it.
 //    The last partial film goes as the prepared render is destroyed
-//    (ProductPasses::Finished).
+//    (ProductPasses::Finished). Only then do the host films give their
+//    memory to the next frame of the product: nothing reads them any more.
 
 #include "umbra/render/frontend/delegate/render_pass.h"
 
@@ -77,6 +80,7 @@
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
+#include "umbra/contract/film/film_carry.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -379,6 +383,7 @@ struct RenderPass::Prepared {
            const ProductSource& source)
       : passes(pass.product_->samples_per_pixel, *source.feed),
         product_passes(source.passes),
+        carry(pass.carry_),
         index(source.index),
         rendered(RenderedVarsOf(bindings)),
         films(pass.devices_.size()),
@@ -400,11 +405,16 @@ struct RenderPass::Prepared {
     frame.partial_films = &product_passes->Rendering(index, partial);
     passes.ExpectDevices(base::quantity::DeviceCount(
         static_cast<std::uint32_t>(pass.devices_.size())));
+    carry->Begin(index, films);
   }
 
   // The last of the partial films goes, because nothing renders into the
-  // films any more.
-  ~Prepared() { product_passes->Finished(index); }
+  // films any more. Once it is sent, nothing reads the films either, and
+  // they give their memory up.
+  ~Prepared() {
+    product_passes->Finished(index);
+    carry->End(index, films);
+  }
 
   Prepared(const Prepared&) = delete;
   Prepared& operator=(const Prepared&) = delete;
@@ -420,6 +430,8 @@ struct RenderPass::Prepared {
   contract::pass::PassCounter passes;
   // Where the product's partial films go, and the product's index there.
   contract::pass::ProductPasses* product_passes;
+  // What carries the host films' memory to the next frame of the product.
+  contract::film::FilmCarry* carry;
   base::quantity::ProductIndex index;
   // The vars that the devices render, over their buffers.
   std::vector<contract::product::FilmVar> rendered;
@@ -444,8 +456,9 @@ struct RenderPass::Prepared {
 
 RenderPass::RenderPass(pxr::HdRenderIndex* index,
                        const pxr::HdRprimCollection& collection,
-                       std::span<device::pipeline::Device* const> devices)
-    : pxr::HdRenderPass(index, collection), devices_(devices) {}
+                       std::span<device::pipeline::Device* const> devices,
+                       contract::film::FilmCarry& carry)
+    : pxr::HdRenderPass(index, collection), devices_(devices), carry_(&carry) {}
 
 RenderPass::~RenderPass() = default;
 

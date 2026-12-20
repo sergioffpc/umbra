@@ -20,13 +20,18 @@
 // 4. TakeFilms reads the passes of each film with its means, under the
 //    film's lock. It empties the film under the same lock. So the ranges
 //    merged are exactly the passes the merged means average.
+// 5. Release moves the film's two vectors out, and clears its passes. Reuse
+//    moves them in only when both vectors are empty and the film holds no
+//    pass. A refused storage is freed as Reuse returns, after the lock.
 
 #include "umbra/contract/film/host_film.h"
 
 #include <algorithm>
 #include <cstddef>
+#include <mutex>
 #include <ranges>
 #include <span>
+#include <utility>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
@@ -136,6 +141,25 @@ base::quantity::PassCount MergeFilm(const FilmView& film,
     AddCounts(into.counts.first(pixels), counts, into.counts.first(pixels));
   }
   return film.passes;
+}
+
+FilmStorage HostFilm::Release() {
+  const std::scoped_lock lock(mutex_);
+  ranges_.Clear();
+  return {
+      .means = std::exchange(means_, {}),
+      .added = std::exchange(added_, {}),
+  };
+}
+
+void HostFilm::Reuse(FilmStorage storage) {
+  const std::scoped_lock lock(mutex_);
+  if (means_.capacity() != 0 || added_.capacity() != 0 ||
+      ranges_.passes() > base::quantity::PassCount()) {
+    return;
+  }
+  means_ = std::move(storage.means);
+  added_ = std::move(storage.added);
 }
 
 base::quantity::PassCount TakeFilms(std::span<HostFilm> films,

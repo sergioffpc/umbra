@@ -4,6 +4,7 @@
 umbra_add_module(
   contract/film
   SOURCES
+  film_carry.cc
   film_layout.cc
   host_film.cc
   pass_ranges.cc

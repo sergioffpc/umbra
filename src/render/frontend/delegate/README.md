@@ -46,7 +46,12 @@ Public headers (`include/umbra/render/frontend/delegate/`):
   - `render_pass.h`: the render pass and the render buffers. The render pass
     prepares a product's render. The coordinator node's blocks feed its
     counter, and it takes the device films as partial films. Its render
-    buffers hold each partial film as it is merged.
+    buffers hold each partial film as it is merged. Its host films carry
+    from frame to frame: they take the memory of the product's frame
+    before, and give theirs to the next frame of the product once its last
+    partial film is sent. The render delegate holds the `FilmCarry` that
+    pairs the two (`include/umbra/contract/film/film_carry.h`), and the
+    render task tells it how many products each frame has.
 - Prims and their sync:
   - `render_settings_prim.h`, `camera_prim.h`, `mesh_prim.h`: the
     RenderSettings, Camera and Mesh prims.

@@ -269,6 +269,9 @@ void RenderTask::MakeRoom(FrameInProgress& frame,
   for (const auto& [product, figures] : std::views::zip(products, statistics)) {
     figures.file = product.file;
   }
+  // The host films of a product this frame lacks give their memory up.
+  delegate_->film_carry().Keep(base::quantity::ProductCount(
+      static_cast<std::uint32_t>(products.size())));
   // The pass's collection is a formality of Hydra. The devices render what
   // the commit gave them.
   std::vector<FrameProduct> made(products.size());

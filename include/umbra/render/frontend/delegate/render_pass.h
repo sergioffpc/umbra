@@ -54,6 +54,7 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/film/film_carry.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
@@ -175,7 +176,10 @@ struct ProductSource {
 //   passes the feed hands out;
 // - one host film per device. The devices swap and zero them. The source's
 //   ProductPasses takes them as partial films while the devices render, and
-//   once more as the product ends (contract::pass::PartialFilms).
+//   once more as the product ends (contract::pass::PartialFilms). The films
+//   take the memory of the product's frame before, and give theirs to the
+//   next frame of the product once its last partial film is sent
+//   (contract::film::FilmCarry).
 //
 // The render task then hands every product of the frame to the devices
 // (FramePipeline). It tells each pass as its product starts, becomes the
@@ -189,11 +193,13 @@ struct ProductSource {
 // device's passes, time, and waits for passes.
 class RenderPass final : public pxr::HdRenderPass {
  public:
-  // Renders on `devices`, which outlive the pass. `collection` is Hydra's
-  // and unused. The devices render whatever the commit gave them.
+  // Renders on `devices`, whose host films `carry` carries from frame to
+  // frame. Both outlive the pass. `collection` is Hydra's and unused. The
+  // devices render whatever the commit gave them.
   RenderPass(
       pxr::HdRenderIndex* index, const pxr::HdRprimCollection& collection,
-      std::span<device::pipeline::Device* const> devices UMBRA_LIFETIMEBOUND);
+      std::span<device::pipeline::Device* const> devices UMBRA_LIFETIMEBOUND,
+      contract::film::FilmCarry& carry UMBRA_LIFETIMEBOUND);
   RenderPass(const RenderPass&) = delete;
   RenderPass& operator=(const RenderPass&) = delete;
   RenderPass(RenderPass&&) = delete;
@@ -264,6 +270,8 @@ class RenderPass final : public pxr::HdRenderPass {
 
   // The devices that render, each on a host thread of its own.
   std::span<device::pipeline::Device* const> devices_;
+  // What carries the host films from frame to frame.
+  contract::film::FilmCarry* carry_;
   // What SetProduct gave. They are null until SetProduct, and must not be
   // null at Execute.
   const RenderProduct* UMBRA_NULLABLE product_ = nullptr;
