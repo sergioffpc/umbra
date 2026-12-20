@@ -56,6 +56,9 @@
 //   each device of a      its render time, and the   device-throttled
 //   render node           slowdowns its heartbeats
 //                         said
+//   each device of a      its passes, against those  device-share
+//   render node           of its render node's
+//                         fastest device
 //   each render node's    the connection, and the    network-buffer,
 //   connection            films the coordinator node retransmissions,
 //                         measured                   film-interval

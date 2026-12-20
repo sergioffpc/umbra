@@ -30,11 +30,7 @@
 //    mount or an other mount (base::machine::FileSystemOf). No counter
 //    holds the bytes of an other mount, so its blocked share alone fires
 //    the hint.
-// 6. device-throttled. Each heartbeat of a render node says whether each
-//    device was slowed down. The coordinator node counts the time between
-//    heartbeats that said so, by reason. The hint names the reason of the
-//    longer time.
-// 7. network-buffer. A render node's devices waited for passes, while a
+// 6. network-buffer. A render node's devices waited for passes, while a
 //    film of theirs was still being sent, for a share of their render time.
 //    A kernel caps the connection's buffer below the size umbra wants.
 //    a. The coordinator node receives one film at a time per product frame. A
@@ -44,13 +40,13 @@
 //       unacknowledged. So a buffer below the link's bandwidth-delay
 //       product caps the rate at buffer / round trip
 //       (include/umbra/network/transport/tcp_transport.h).
-// 8. retransmissions. The share of the TCP segments sent to a render node
+// 7. retransmissions. The share of the TCP segments sent to a render node
 //    over the frame that were sent again.
-// 9. too-few-passes. With P passes and D devices that fit, D − P devices
+// 8. too-few-passes. With P passes and D devices that fit, D − P devices
 //    get no pass. Each pass waits on one device alone. So fewer devices, on
 //    fewer render nodes, render the frame as fast. The remedy counts the
 //    render nodes that suffice, those of the most devices first.
-// 10. film-interval. N render nodes, each costing the coordinator node C per
+// 9. film-interval. N render nodes, each costing the coordinator node C per
 //    film interval T, take N·C/T of the coordinator node's time. Keeping that
 //    within the budget f needs T = N·C/f, which was beyond the longest, L.
 //    The finding says where most of a film's time went: to receiving it,
@@ -60,6 +56,9 @@
 //       smaller cluster, renders frames of its own.
 //    b. One frame renders sooner on fewer render nodes. At most ⌊N·L/T⌋
 //       of them, and at least 1, keep N·C/L within f.
+//
+// The rules of one device, device-throttled and device-share, are in
+// device_hints.cc. hint_figures.h holds what every rule shares.
 
 #include "umbra/contract/metric/hints.h"
 
@@ -75,6 +74,7 @@
 #include <utility>
 #include <vector>
 
+#include "hint_figures.h"
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/plural.h"
 #include "umbra/base/machine/file_system.h"
@@ -94,10 +94,6 @@ namespace {
 using ::umbra::base::quantity::Bytes;
 using ::umbra::base::quantity::Fraction;
 
-// The shortest phase that a hint is given for. A shorter phase is not worth
-// a change of the system.
-constexpr PhaseTime kShortestPhase{1.0};
-
 // The major page faults in a frame from which a reached memory limit is a
 // hint. A cold page cache faults a few hundred.
 constexpr std::uint64_t kMajorFaults = 1000;
@@ -111,9 +107,6 @@ constexpr Fraction kPressureShare(0.1F);
 // The share of the CPUs umbra may use below which its cgroup left CPUs to
 // other processes.
 constexpr Fraction kBusyShare(0.9F);
-
-// The share of a device's render from which its slowdown is a hint.
-constexpr Fraction kSlowedShare(0.1F);
 
 // The share of a phase blocked on IO from which the phase is a hint.
 constexpr Fraction kBlockedShare(0.5F);
@@ -130,26 +123,6 @@ constexpr double kMemoryHeadroom = 1.5;
 
 // A size as a number that may hold part of a byte, to divide into GiB.
 using FractionalBytes = base::quantity::Quantity<base::quantity::Byte, double>;
-
-// Returns the share of `whole` that `part` took.
-Fraction ShareOf(PhaseTime part, PhaseTime whole) {
-  return base::quantity::ShareOf(part.count(), whole.count());
-}
-
-// Returns `count` as a figure named `name`.
-HintFigure CountFigure(std::string name, std::uint64_t count) {
-  return {.name = std::move(name), .value = static_cast<double>(count)};
-}
-
-// Returns `size` as a figure named `name`, in bytes.
-HintFigure BytesFigure(std::string name, Bytes size) {
-  return CountFigure(std::move(name), size.Value());
-}
-
-// Returns `time` as a figure named `name`, in seconds.
-HintFigure SecondsFigure(std::string name, PhaseTime time) {
-  return {.name = std::move(name), .value = time.count()};
-}
 
 // Returns a remedy that says `why`, then the Podman command that sets the
 // container's `option` to `value`.
@@ -727,49 +700,6 @@ std::optional<Hint> FilmIntervalHint(const FilmBudget& budget) {
           budget.budget, budget.wanted.count(), budget.longest.count()),
       .remedy = FilmIntervalRemedy(budget, nodes),
   };
-}
-
-std::optional<Hint> DeviceThrottledHint(const DeviceThrottle& throttle) {
-  const PhaseTime slowed = throttle.thermal + throttle.power;
-  if (throttle.rendering < kShortestPhase ||
-      ShareOf(slowed, throttle.rendering) < kSlowedShare) {
-    return std::nullopt;
-  }
-  const std::string_view reason =
-      ThrottleReasonOf(throttle.thermal, throttle.power);
-  const bool power = reason == "power";
-  return Hint{
-      .rule = "device-throttled",
-      .render_node = throttle.render_node,
-      .device = throttle.device,
-      .figures =
-          {
-              SecondsFigure("throttled_seconds", slowed),
-              SecondsFigure("thermal_seconds", throttle.thermal),
-              SecondsFigure("power_seconds", throttle.power),
-              SecondsFigure("render_seconds", throttle.rendering),
-          },
-      .finding = std::format(
-          "{} of {} ran slowed down {} of its {} of render ({:.0}), most of it "
-          "{}.",
-          throttle.device, throttle.render_node,
-          base::diagnostic::FormatDuration(slowed),
-          base::diagnostic::FormatDuration(throttle.rendering),
-          ShareOf(slowed, throttle.rendering),
-          power ? "at its power cap" : "too hot"),
-      .remedy = power ? "Check the GPU's power limit, and raise it up to its "
-                        "maximum:\nnvidia-smi -q -d POWER\nnvidia-smi -pl "
-                        "<watts>"
-                      : "Check the machine's cooling, and the device's "
-                        "temperature:\nsensors\nnvidia-smi -q -d TEMPERATURE",
-  };
-}
-
-std::string_view ThrottleReasonOf(PhaseTime thermal, PhaseTime power) {
-  if (thermal + power <= PhaseTime{}) {
-    return {};
-  }
-  return power > thermal ? "power" : "thermal";
 }
 
 bool IsSameFinding(const Hint& hint, const Hint& other) {
