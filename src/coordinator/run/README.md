@@ -121,7 +121,8 @@ Private headers (`src/coordinator/run/`):
   - The listener's thread accepts their connections. Each render node is
     sent the run, and its join is checked against the coordinator node's
     stage identity. A joining render node's heartbeats are heard, and keep
-    it joining.
+    it joining. A render node silent for kSilence is lost, joining or
+    accepted.
   - Every heartbeat's sampled waits go on the process's board of waits,
     under the render node's number and host, for the IO line
     (`include/umbra/base/machine/live_waits.h`). A render node that leaves

@@ -183,13 +183,22 @@ void FrameRun::StartSuspending() {
 
 void FrameRun::AbandonIfTheAwaitedIsGone() {
   if (cluster_ == Cluster::kYes || abandoned_.has_value() ||
-      *awaited_ == nullptr || members_->HasLive() || members_->HasJoining() ||
-      (*awaited_)() == Awaited::kMayJoin) {
+      *awaited_ == nullptr || members_->HasLive() || members_->HasJoining()) {
     return;
   }
-  abandoned_ = Lost(
-      "no render node is left to join the run: the one it started ended "
-      "without joining it");
+  if ((*awaited_)() == Awaited::kGone) {
+    abandoned_ = Lost(
+        "no render node is left to join the run: the one it started ended "
+        "without joining it");
+    return;
+  }
+  // Without a cluster, the render node lost before it joined is the one the
+  // run counts on. Its process may still run, hung, but it joins no more.
+  if (members_->HasLostJoining()) {
+    abandoned_ = Lost(
+        "no render node is left to join the run: the one it started was "
+        "lost before it joined");
+  }
 }
 
 void FrameRun::CheckpointIfDue() {

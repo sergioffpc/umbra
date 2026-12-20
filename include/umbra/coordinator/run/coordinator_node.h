@@ -485,7 +485,7 @@ struct RunFigures {
 // - kUnavailable, when the listener fails, or when the last render node is
 //   lost or leaves without a cluster;
 // - kUnavailable too, when the render node awaited without a cluster is gone
-//   before it joined (RunRequest::awaited);
+//   before it joined (RunRequest::awaited), or is lost before it joined;
 // - kFailedPrecondition, and only then, when the checkpoint to resume from
 //   cannot be resumed. The message is "the checkpoint cannot be resumed:
 //   <why>". The checkpoint cannot be read, is of another run, or holds

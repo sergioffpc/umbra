@@ -18,9 +18,11 @@
 // Liveness (include/umbra/network/protocol/liveness.h). Four threads keep the
 // render nodes and the coordinator node alive to each other:
 //
-// - The coordinator node's thread holds an accepted render node lost once it
-//   has heard nothing from it for kSilence. It judges this when the render
-//   node's connection has nothing waiting.
+// - The coordinator node's thread holds a render node lost once it has heard
+//   nothing from it for kSilence, joining or accepted. It judges this when
+//   the render node's connection has nothing waiting. A joining render node
+//   beats while it opens its stage, so a slow stage loses no render node. A
+//   joining render node that hangs is lost, and holds the run no longer.
 // - A heartbeat thread sends every render node in the run a heartbeat every
 //   kHeartbeatInterval, whatever the coordinator node's thread is doing. The
 //   coordinator node's thread may spend longer than kSilence joining the last
@@ -47,6 +49,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -86,7 +89,8 @@ struct Member {
   // carries T (include/umbra/coordinator/run/film_interval.h).
   FilmCosts film_costs;
   FilmInterval film_interval;
-  // When the render node was last heard from, once it is accepted.
+  // When the render node was last heard from. It is first when the render
+  // node was sent the run, from which it beats.
   std::chrono::steady_clock::time_point heard;
   // Guards `closed`, which the heartbeat thread writes too.
   std::mutex closed_mutex;
@@ -171,7 +175,8 @@ class Members {
   //    what it means for the run.
   //    a. Deal with a joining render node's join, heartbeat or leave
   //       here. Give kJoined when the render node is accepted.
-  //    b. Give an accepted render node silent for kSilence as lost.
+  //    b. Give an accepted render node silent for kSilence as lost. Forget
+  //       a joining one silent for kSilence.
   // 3. Wait a moment when no connection has anything.
   //
   // Fails with the listener's error when the listener fails.
@@ -216,6 +221,13 @@ class Members {
   // listener accepted its connection, and it is not admitted yet.
   [[nodiscard]] bool HasJoining() UMBRA_EXCLUDES(mutex_);
 
+  // Whether a render node was lost before it joined: its connection closed,
+  // or it was silent for kSilence. Such a render node can join no more. A
+  // render node turned away, or refused, is not lost.
+  [[nodiscard]] bool HasLostJoining() const {
+    return lost_joining_ == LostJoining::kYes;
+  }
+
   // The render nodes refused, or unable to open the stage.
   [[nodiscard]] const std::vector<TurnedAway>& turned_away() const
       UMBRA_LIFETIMEBOUND {
@@ -236,6 +248,13 @@ class Members {
   // which closed or failed. Gives kLost for an accepted render node, and
   // forgets a joining one.
   [[nodiscard]] MemberEvent Lost(std::size_t position);
+  // Handles the render node at `position` of members_, silent for kSilence.
+  // Gives kLost for an accepted render node, and forgets a joining one.
+  [[nodiscard]] MemberEvent Silent(std::size_t position);
+  // Forgets the joining render node at `position` of members_, lost for
+  // `why`. Warns of it, closes its connection, and takes its sampled waits
+  // off the process's board.
+  void ForgetJoining(std::size_t position, std::string_view why);
   // Handles `received`, which the render node at `position` of members_ sent.
   // Gives the message for an accepted render node. Deals with it, as
   // Joining does, for a joining one.
@@ -303,6 +322,9 @@ class Members {
   std::size_t next_ = 0;
   // See turned_away().
   std::vector<TurnedAway> turned_away_;
+  // Whether a render node was lost before it joined. See HasLostJoining().
+  enum class LostJoining : std::uint8_t { kNo, kYes };
+  LostJoining lost_joining_ = LostJoining::kNo;
   // Guards what the listener's thread hands over.
   std::mutex mutex_;
   // The connections opened that have not been sent the run yet.

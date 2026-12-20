@@ -225,6 +225,17 @@ class FakeRenderNode {
   // Connects, reads the run, joins, and waits to be accepted. Returns the
   // run, or nothing when a step fails.
   std::optional<network::protocol::RunMessage> Join() {
+    auto run = Connect();
+    if (!run.has_value() || !Ready()) {
+      return std::nullopt;
+    }
+    return run;
+  }
+
+  // Connects and reads the run, as a render node that starts to open its
+  // stage does. The render node is then joining. Returns the run, or nothing
+  // when a step fails.
+  std::optional<network::protocol::RunMessage> Connect() {
     auto link = network_->Connect(network::transport::Endpoint{},
                                   base::identity::HostName(host_));
     if (!link.has_value()) {
@@ -239,9 +250,15 @@ class FakeRenderNode {
       ADD_FAILURE() << "no run";
       return std::nullopt;
     }
+    return *std::move(read);
+  }
+
+  // Says that the render node, connected, is ready, and waits to be
+  // accepted. Returns whether it is.
+  bool Ready() {
     if (!identity_.has_value()) {
       ADD_FAILURE() << identity_.error().message();
-      return std::nullopt;
+      return false;
     }
     network::protocol::NodeReady join{
         .devices = {}, .identity = *identity_, .load_time = {}};
@@ -251,8 +268,9 @@ class FakeRenderNode {
                               .memory_bytes = base::quantity::Bytes()});
     }
     EXPECT_TRUE(network::protocol::Send(*control(), join).has_value());
-    EXPECT_EQ(Next().kind, MessageKind::kAccepted);
-    return *std::move(read);
+    const MessageKind answer = Next().kind;
+    EXPECT_EQ(answer, MessageKind::kAccepted);
+    return answer == MessageKind::kAccepted;
   }
 
   // Reads the next frame announced and commits it. Returns the frame's
@@ -656,6 +674,11 @@ class CoordinatorNodeRun {
   // Waits for the run to end, and returns how it ends.
   std::expected<RunFigures, base::core::Error> Result() {
     return figures_.get();
+  }
+
+  // Waits at most `wait` for the run to end. Returns whether it ended.
+  bool EndsWithin(std::chrono::milliseconds wait) {
+    return figures_.wait_for(wait) == std::future_status::ready;
   }
 
   // The network that the run's render nodes join through.

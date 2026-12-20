@@ -70,7 +70,8 @@ message, and the coordinator node reads it before anything else.
    is ready, a heartbeat holds the sampled waits alone. The coordinator node
    hears it and keeps the render node joining: no passes, no place in the
    cluster map, no line in the progress. Any other message but `kReady` and
-   `kBye` still turns it away. The rules of silence do not change.
+   `kBye` still turns it away. The rules of silence do not change (amended
+   below).
 6. **The heartbeat carries the sampled waits.** `NodeHeartbeat` gains the
    time the render node's sampler caught on the disk and on the network
    mounts. Each is cumulative, in nanoseconds on the wire, and absent
@@ -85,6 +86,27 @@ message, and the coordinator node reads it before anything else.
    and are never added. A render node that leaves or is lost counts no
    more. A render node of another machine changes nothing on the line.
    `umbra join` shows its own waits, as before.
+
+### Amended: a joining render node is judged silent
+
+Decision 5 first left the rules of silence as they were. The coordinator
+node judged the silence of an accepted render node alone, since before
+this decision a joining one sent nothing until it was ready. A joining
+render node that hung, or was stopped, then stayed joining for good. Its
+kernel still answered TCP, so keepalive never closed its connection. While
+a render node joined, the run checked neither that some device fits the
+frame nor whether to give up on the render node `umbra render` forked. So
+a hung join could hold the run for ever (#1149).
+
+The record now says: **a joining render node silent for 5 s is lost, as an
+accepted one is.** Its silence counts from the moment the coordinator node
+sends it the run. It beats from then on, while it opens its stage too, so
+a slow stage loses no render node. The coordinator node warns that it lost
+the render node before it joined, closes its connection, and forgets it.
+Without a cluster, that render node is the one `umbra render` forked. Its
+process may still run, hung, but it joins no more. So the run fails, as it
+does once the forked render node ends before it joins, and the parent
+kills the child.
 
 ## What each build makes of the other's hello
 
