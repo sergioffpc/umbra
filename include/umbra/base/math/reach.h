@@ -70,6 +70,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -88,11 +89,17 @@ class Reach {
         z_(std::fabs(point.z())) {}
 
   // Along each axis, one by one.
-  UMBRA_HOST_DEVICE [[nodiscard]] constexpr float x() const { return x_; }
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr quantity::Meters<float> x() const {
+    return x_;
+  }
   // See x().
-  UMBRA_HOST_DEVICE [[nodiscard]] constexpr float y() const { return y_; }
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr quantity::Meters<float> y() const {
+    return y_;
+  }
   // See x().
-  UMBRA_HOST_DEVICE [[nodiscard]] constexpr float z() const { return z_; }
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr quantity::Meters<float> z() const {
+    return z_;
+  }
 
   // The reach of a point both sets of numbers place: their sum.
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr Reach operator+(
@@ -103,8 +110,12 @@ class Reach {
   // set of numbers places.
   UMBRA_HOST_DEVICE [[nodiscard]] friend Reach Larger(
       const Reach& lhs, const Reach& rhs) UMBRA_NONBLOCKING {
-    return {std::fmax(lhs.x_, rhs.x_), std::fmax(lhs.y_, rhs.y_),
-            std::fmax(lhs.z_, rhs.z_)};
+    const auto larger = [](quantity::Meters<float> one,
+                           quantity::Meters<float> other) UMBRA_NONBLOCKING {
+      return quantity::Meters<float>(std::fmax(one.Value(), other.Value()));
+    };
+    return {larger(lhs.x_, rhs.x_), larger(lhs.y_, rhs.y_),
+            larger(lhs.z_, rhs.z_)};
   }
 
  private:
@@ -114,18 +125,18 @@ class Reach {
       const Transform<Space, World, T>& to_world) UMBRA_NONBLOCKING;
 
   // A reach of `x_size`, `y_size` and `z_size`, none negative.
-  UMBRA_HOST_DEVICE constexpr Reach(float x_size, float y_size,
-                                    float z_size) UMBRA_NONBLOCKING
-      : x_(x_size),
-        y_(y_size),
-        z_(z_size) {}
+  UMBRA_HOST_DEVICE constexpr Reach(
+      quantity::Meters<float> x_size, quantity::Meters<float> y_size,
+      quantity::Meters<float> z_size) UMBRA_NONBLOCKING : x_(x_size),
+                                                          y_(y_size),
+                                                          z_(z_size) {}
 
   // See x().
-  float x_ = 0.0F;
+  quantity::Meters<float> x_{0.0F};
   // See x_.
-  float y_ = 0.0F;
+  quantity::Meters<float> y_{0.0F};
   // See x_.
-  float z_ = 0.0F;
+  quantity::Meters<float> z_{0.0F};
 };
 
 // The reach of every point of `box`, placed in the world by `to_world`. It
@@ -151,7 +162,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] Reach ReachOf(
       return std::fabs(
           static_cast<float>(rows.subspan((row * 4) + axis, 1).front()));
     };
-    return (x_far * size(0)) + (y_far * size(1)) + (z_far * size(2)) + size(3);
+    return quantity::Meters<float>((x_far * size(0)) + (y_far * size(1)) +
+                                   (z_far * size(2)) + size(3));
   };
   return {along(0), along(1), along(2)};
 }
@@ -170,11 +182,11 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline Pointf<World> OffSurface(
     const Pointf<World>& point, const Normalf<World>& normal,
     const Reach& reach) UMBRA_NONBLOCKING {
   const Vectorf<World> unit = normal.AsVector();
-  const float across = (std::fabs(unit.x()) * reach.x()) +
-                       (std::fabs(unit.y()) * reach.y()) +
-                       (std::fabs(unit.z()) * reach.z());
+  const quantity::Meters<float> across = (std::fabs(unit.x()) * reach.x()) +
+                                         (std::fabs(unit.y()) * reach.y()) +
+                                         (std::fabs(unit.z()) * reach.z());
   constexpr float kBound = kRoundings * std::numeric_limits<float>::epsilon();
-  return point + (kBound * across * unit);
+  return point + ((kBound * across) * Directionf<World>::FromUnit(unit));
 }
 
 }  // namespace umbra::base::math
