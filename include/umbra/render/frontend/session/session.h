@@ -327,20 +327,39 @@ class Session {
   std::unique_ptr<State> state_;
 };
 
-// Reads the render plan of the USD file at `path`, with the RenderSettings
-// prim named `settings` (base::bridge::usd::SettingsPathNamed). Empty
-// `settings` selects the stage's renderSettingsPrimPath. The plan is read
-// from the file's layers. The prims of its payloads are not searched for the
-// name. Only the payloads that hold the settings and their products are
-// loaded. So a caller can check where the render writes before anything
-// slow. The plan's settings_path is the path OpenSession then takes. The
-// composition warnings are logged, and OpenSession logs them again.
+// The path of the RenderSettings prim that a name chooses, such as
+// "/Render/final". Its error says why the name, or the stage, chooses no
+// prim. The user can correct that error.
+using ChosenSettings = std::expected<std::string, base::core::Error>;
+
+// Finds the RenderSettings prim named `name` in the USD file at `path`
+// (base::bridge::usd::SettingsPathNamed). Empty `name` selects the stage's
+// renderSettingsPrimPath. The search reads the file's layers. The prims of
+// its payloads are not searched. The composition warnings are logged.
 //
-// Fails as OpenSession does. Also fails with kInvalidArgument when no
-// RenderSettings prim has the name, or several have it. Fails with kNotFound
-// when no RenderSettings prim is at the stage's renderSettingsPrimPath.
+// The two levels of the result keep the user's errors apart from the
+// scene's. The outer error says the stage cannot be read: it fails as
+// OpenSession does. The inner error, of kInvalidArgument, says the user's
+// choice chooses no prim:
+// - no RenderSettings prim has the name, or several have it;
+// - neither the name nor the stage names settings
+//   (contract::product::kNoSettingsMessage).
+[[nodiscard]] std::expected<ChosenSettings, base::core::Error>
+FindRenderSettings(std::string_view path, std::string_view name);
+
+// Reads the render plan of the USD file at `path`, with the RenderSettings
+// prim at `settings_path`, as FindRenderSettings gives it. The plan is read
+// from the file's layers. Only the payloads that hold the settings and their
+// products are loaded. So a caller can check where the render writes before
+// anything slow. The plan's settings_path is the path OpenSession then
+// takes. The composition warnings are logged, and OpenSession logs them
+// again.
+//
+// Fails as OpenSession does. Also fails with kNotFound when no
+// RenderSettings prim is at `settings_path`, such as when the stage's
+// renderSettingsPrimPath names no prim.
 [[nodiscard]] std::expected<RenderPlan, base::core::Error> ReadRenderPlan(
-    std::string_view path, std::string_view settings);
+    std::string_view path, std::string_view settings_path);
 
 // Opens a session on the USD file at `path`. Opening is the render's first
 // phase, "Loading stage". The phase counts the layers, and its line ends

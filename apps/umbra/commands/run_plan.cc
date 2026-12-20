@@ -60,14 +60,15 @@ struct ResolvedRun {
 // their payloads. It works out the frames, and names the run directory,
 // which it does not look at. On failure, ResolveRun reports the error and
 // returns the exit status:
+// - a usage error when the name or the stage chooses no single
+//   RenderSettings prim;
 // - a usage error when the run renders several frames, and a product's
 //   name has no frame token;
 // - a failure when the scene cannot be read, or the frames are invalid.
 std::expected<ResolvedRun, int> ResolveRun(const RenderRequest& request) {
-  auto read = render::frontend::session::ReadRenderPlan(request.scene,
-                                                        request.settings);
+  auto read = ReadScenePlan(request.scene, request.settings);
   if (!read.has_value()) {
-    return std::unexpected(Failure(read.error()));
+    return std::unexpected(read.error());
   }
   auto frames = umbra::FramesOf(request.frames, read->time_codes, request.step);
   if (!frames.has_value()) {

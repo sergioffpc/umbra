@@ -218,12 +218,8 @@ def dry_run_arguments(
 ) -> list[str]:
     """Returns the arguments of ``umbra render --dry-run`` of a job."""
     command = ["render", "--dry-run"]
-    for option, attribute in (
-        ("frames", "frames"),
-        ("step", "step"),
-        ("render-settings", "render_settings"),
-    ):
-        value = getattr(arguments, attribute)
+    for option in ("frames", "step", "render-settings"):
+        value = getattr(arguments, option.replace("-", "_"))
         if value is not None:
             command.append(f"--{option}={value}")
     return [*command, f"--root={root}", scene]

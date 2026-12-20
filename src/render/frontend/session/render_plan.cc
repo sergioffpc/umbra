@@ -5,8 +5,9 @@
 // is loaded and without Hydra. The contract is ReadRenderPlan's, in
 // include/umbra/render/frontend/session/session.h.
 //
-// 1. ReadRenderPlan opens the stage without its payloads.
-// 2. It finds the RenderSettings prim by its name.
+// 1. FindRenderSettings opens the stage without its payloads, and finds
+//    the RenderSettings prim by its name.
+// 2. ReadRenderPlan opens the stage without its payloads again.
 // 3. It loads the settings' prim and its products' prims alone, in case
 //    payloads hold them.
 // 4. It reads the products' names through UsdRender, and the stage's time
@@ -104,30 +105,42 @@ std::vector<PlannedProduct> PlannedProducts(
   return products;
 }
 
-// See ReadRenderPlan.
-std::expected<RenderPlan, Error> ReadRenderPlanOf(std::string_view path,
-                                                  std::string_view settings) {
+// See FindRenderSettings.
+std::expected<ChosenSettings, Error> FindRenderSettingsOf(
+    std::string_view path, std::string_view name) {
   const auto stage = base::bridge::usd::OpenStage(
       std::string(path), base::bridge::usd::Payloads::kUnloaded);
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
   }
-  const auto settings_path = SettingsPathNamed(**stage, settings);
-  if (!settings_path.has_value()) {
-    return std::unexpected(settings_path.error());
+  // A name that chooses no prim is the user's error: the inner one.
+  return ChosenSettings(
+      SettingsPathNamed(**stage, name).transform([](const pxr::SdfPath& found) {
+        return found.GetString();
+      }));
+}
+
+// See ReadRenderPlan.
+std::expected<RenderPlan, Error> ReadRenderPlanOf(
+    std::string_view path, std::string_view settings_path) {
+  const auto stage = base::bridge::usd::OpenStage(
+      std::string(path), base::bridge::usd::Payloads::kUnloaded);
+  if (!stage.has_value()) {
+    return std::unexpected(stage.error());
   }
+  const pxr::SdfPath settings(std::string{settings_path});
   // A payload may hold the settings, so their prim is loaded alone.
-  (*stage)->Load(*settings_path, pxr::UsdLoadWithoutDescendants);
+  (*stage)->Load(settings, pxr::UsdLoadWithoutDescendants);
   const pxr::UsdRenderSettings prim =
-      pxr::UsdRenderSettings::Get(*stage, *settings_path);
+      pxr::UsdRenderSettings::Get(*stage, settings);
   if (!prim) {
     return std::unexpected(
-        Error(ErrorCode::kNotFound, std::format("no RenderSettings prim at {}",
-                                                settings_path->GetString())));
+        Error(ErrorCode::kNotFound,
+              std::format("no RenderSettings prim at {}", settings_path)));
   }
   return RenderPlan{
-      .settings = settings_path->GetName(),
-      .settings_path = settings_path->GetString(),
+      .settings = settings.GetName(),
+      .settings_path = settings.GetString(),
       .products = PlannedProducts(**stage, prim),
       .time_codes = TimeCodesOf(**stage),
   };
@@ -135,10 +148,16 @@ std::expected<RenderPlan, Error> ReadRenderPlanOf(std::string_view path,
 
 }  // namespace
 
-std::expected<RenderPlan, Error> ReadRenderPlan(std::string_view path,
-                                                std::string_view settings) {
+std::expected<ChosenSettings, Error> FindRenderSettings(std::string_view path,
+                                                        std::string_view name) {
   return delegate::AtEdge("OpenUSD",
-                          [&] { return ReadRenderPlanOf(path, settings); });
+                          [&] { return FindRenderSettingsOf(path, name); });
+}
+
+std::expected<RenderPlan, Error> ReadRenderPlan(
+    std::string_view path, std::string_view settings_path) {
+  return delegate::AtEdge(
+      "OpenUSD", [&] { return ReadRenderPlanOf(path, settings_path); });
 }
 
 }  // namespace umbra::render::frontend::session

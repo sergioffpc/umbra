@@ -4,7 +4,7 @@
 // What umbra's commands in apps/umbra/commands/ share. It holds:
 // - the exit statuses, and how an error becomes one;
 // - the options that more than one command takes;
-// - the scene a command works on;
+// - the scene a command works on, and its render plan;
 // - the cluster of --cluster, and its cluster token;
 // - the libraries a command initializes before it touches the hardware
 //   or a scene.
@@ -29,6 +29,7 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/network/discovery/cluster.h"
 #include "umbra/network/transport/token.h"
+#include "umbra/render/frontend/session/session.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -90,6 +91,17 @@ int Refused(const base::core::Error& error);
 // command has no argument, or more than one.
 [[nodiscard]] std::expected<std::string_view, base::core::Error> SceneOf(
     const cli::ParsedCommand& command);
+
+// The render plan of `scene`, with the RenderSettings prim named
+// `settings`. Empty `settings` selects the stage's renderSettingsPrimPath
+// (render::frontend::session::FindRenderSettings). The plan is read
+// without the scene's payloads. On failure, ReadScenePlan reports the
+// error and returns the exit status:
+// - a usage error when the name or the stage chooses no single
+//   RenderSettings prim;
+// - a failure when the scene cannot be read.
+[[nodiscard]] std::expected<render::frontend::session::RenderPlan, int>
+ReadScenePlan(std::string_view scene, std::string_view settings);
 
 // The cluster that a coordinator node orchestrates, or that a render node
 // renders for, and where on the network it is.
