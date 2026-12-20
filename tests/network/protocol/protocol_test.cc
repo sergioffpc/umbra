@@ -668,6 +668,34 @@ TEST(ProtocolTest, FiguresReadFromTheWireAreSentAsTheSameBytes) {
   EXPECT_EQ(Next(*pair.coordinator_node, MessageKind::kFigures), first);
 }
 
+// Figures whose duration would not cross again as its own count are
+// refused. The figures' time is sent as 2⁶² + 1024 ns, then its count is
+// changed to 2⁶² + 997 ns. That count reads as the same double, which
+// would cross again as 2⁶² + 1024 ns. So the figures do not read.
+TEST(ProtocolTest, FiguresWhoseDurationWouldNotCrossAgainAreRefused) {
+  constexpr std::int64_t kSent = (std::int64_t{1} << 62) + 1024;
+  RenderNodeFigures sent;
+  sent.time = std::chrono::nanoseconds(kSent);
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
+  std::vector<std::byte> bytes =
+      Next(*pair.coordinator_node, MessageKind::kFigures);
+  ASSERT_TRUE(ReadFigures(bytes).has_value());
+
+  const auto count = std::bit_cast<std::array<std::byte, 8>>(kSent);
+  const auto found = std::ranges::search(bytes, count);
+  ASSERT_FALSE(found.empty());
+  ASSERT_TRUE(
+      std::ranges::search(found.end(), bytes.end(), count.begin(), count.end())
+          .empty())
+      << "the count appears once";
+  const auto changed = std::bit_cast<std::array<std::byte, 8>>(kSent - 27);
+  std::ranges::copy(changed, found.begin());
+  const auto figures = ReadFigures(bytes);
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kInvalidArgument);
+}
+
 // A duration crosses as a whole count of nanoseconds. A time finer than a
 // nanosecond reads back as the nearest one: 0.4 ns over a second is a
 // second, and 0.4 ns under it too.
