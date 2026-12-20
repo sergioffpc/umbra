@@ -16,18 +16,18 @@
 <div class="goal">
 <strong>By the end of this lesson</strong> you can draw from memory what happens in
 <code>umbra render scene.usda</code>, and say which process does each step:
-the coordinator or the render node. It takes about 20 minutes.
+the coordinator node or the render node. It takes about 20 minutes.
 </div>
 
 <h2>The central idea: there are always two roles</h2>
 <p>
-<code>umbra render</code> is always a <strong>coordinator</strong>. On a single machine, it
-<code>fork</code>s a <strong>render node</strong> of its own, which connects to the coordinator over
+<code>umbra render</code> is always a <strong>coordinator node</strong>. On a single machine, it
+<code>fork</code>s a <strong>render node</strong> of its own, which connects to the coordinator node over
 TCP on the loopback. A render node of a cluster connects in exactly the same way, over the network
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md">ADR 0037</a>).
 </p>
 <table>
-<tr><th></th><th>Coordinator</th><th>Render node</th></tr>
+<tr><th></th><th>Coordinator node</th><th>Render node</th></tr>
 <tr><td>Scene</td><td>None. It reads only the RenderSettings prim, without Hydra, and closes the stage.</td><td>Opens the stage; the render delegate syncs the prims into host copies.</td></tr>
 <tr><td>Devices</td><td>None.</td><td>Creates its own: one per NUMA node, one per GPU. Commits each frame to each of them.</td></tr>
 <tr><td>Work</td><td>Hands out blocks of sample passes.</td><td>The devices render those passes into their device films.</td></tr>
@@ -59,38 +59,38 @@ scene format of its own
 <li>Each frame has one or more <strong>render products</strong>, the images it writes.</li>
 <li>Each product renders in <strong>sample passes</strong>: a pass is one sample of each pixel.
 The product's samples per pixel is the number of passes.</li>
-<li>The coordinator hands out the passes in <strong>blocks</strong>: a range of passes
+<li>The coordinator node hands out the passes in <strong>blocks</strong>: a range of passes
 that keeps a render node busy for about T.</li>
 <li>Each device takes <strong>batches</strong> of passes from the block, of about 100 ms each.</li>
 </ul>
 <ol class="flow">
-<li><strong>Coordinator:</strong> launches a local render node.</li>
-<li><strong>Render node:</strong> opens the scene, creates the devices and joins the coordinator.</li>
+<li><strong>Coordinator node:</strong> launches a local render node.</li>
+<li><strong>Render node:</strong> opens the scene, creates the devices and joins the coordinator node.</li>
 <li>For each frame, and each of its render products:
   <ol>
-  <li><strong>Render node:</strong> requests a block of passes; <strong>Coordinator:</strong> hands it over.</li>
+  <li><strong>Render node:</strong> requests a block of passes; <strong>Coordinator node:</strong> hands it over.</li>
   <li><strong>Render node:</strong> the devices take batches from the block and render them, each into its device film.</li>
   <li><strong>Render node:</strong> requests the next block before the current one runs out.</li>
   <li><strong>Render node:</strong> every T, the devices hand their device films to the host films, and the render node gathers them into a partial film and sends it.</li>
-  <li><strong>Coordinator:</strong> folds each partial film into the product film.</li>
-  <li><strong>Coordinator:</strong> with all the passes in, denoises and writes the image.</li>
+  <li><strong>Coordinator node:</strong> folds each partial film into the product film.</li>
+  <li><strong>Coordinator node:</strong> with all the passes in, denoises and writes the image.</li>
   </ol>
 </li>
-<li><strong>Coordinator:</strong> ends the run; <strong>Render node:</strong> exits.</li>
+<li><strong>Coordinator node:</strong> ends the run; <strong>Render node:</strong> exits.</li>
 </ol>
 <p>The render node pulls the work. A faster render node asks more often,
 and so does more, without a scheduler
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md">ADR 0021</a>).
-The coordinator chooses each render node's T: between 1 and 60 s, the shortest its
+The coordinator node chooses each render node's T: between 1 and 60 s, the shortest its
 partial films allow
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md">ADR 0040</a>).</p>
 <h3>Watch it run</h3>
-<p>One frame, from the announcement to the written image. The coordinator is on the left, the render node on the right,
+<p>One frame, from the announcement to the written image. The coordinator node is on the left, the render node on the right,
 and the messages between them in the middle. Step forward one step at a time; each step is one batch, about 100 ms.
 Follow a pass by its number: from the product's passes to the queue, then to the device film, the host film, the partial film and, last, the product film. Each device has its own device film and its own host film, two separate buffers. On a GPU, the hand-off copies from GPU memory to the host; on a CPU, both are in RAM and the hand-off is a copy between them. With the two apart, the device keeps rendering while the host film is read. The partial film takes a few steps to go out, and the hand-offs in that time wait in the host films.</p>
 <div class="work-sim"></div>
 <p class="aside">Simplifications: one render product, one render node, and batches of a fixed size.
-In umbra, each device tunes its batches to about 100 ms, and the coordinator tunes T.</p>
+In umbra, each device tunes its batches to about 100 ms, and the coordinator node tunes T.</p>
 <p class="aside">
 Simplified from <a href="https://github.com/sergioffpc/umbra/blob/develop/docs/architecture.md#a-render">architecture §6, A render</a>,
 which also shows how each step is implemented.
@@ -115,16 +115,16 @@ any library, and each process initializes its own.
 <table>
 <tr><th>Step</th><th>File</th></tr>
 <tr><td>The fork of the render node, before any library starts</td><td><code>apps/umbra/commands/render.h</code></td></tr>
-<tr><td>The coordinator reads RenderSettings without Hydra</td><td><code>include/umbra/ext/usd/render_settings.h</code></td></tr>
-<tr><td>The render node opens the stage, joins and renders</td><td><code>include/umbra/remote/render_node.h</code></td></tr>
+<tr><td>The coordinator node reads RenderSettings without Hydra</td><td><code>include/umbra/base/bridge/usd/render_settings.h</code></td></tr>
+<tr><td>The render node opens the stage, joins and renders</td><td><code>include/umbra/network/service/render_node.h</code></td></tr>
 <tr><td>One device per NUMA node and per GPU</td><td><code>apps/umbra/devices.h</code></td></tr>
-<tr><td>Blocks of passes, and when the render node asks for the next</td><td><code>include/umbra/remote/blocks.h</code></td></tr>
-<tr><td>The coordinator hands out the blocks</td><td><code>src/coordinator/frame_passes.h</code></td></tr>
-<tr><td>Batches from the pass counter</td><td><code>include/umbra/device/pass_counter.h</code></td></tr>
-<tr><td>Device films, host films and the partial film</td><td><code>include/umbra/device/host_film.h</code></td></tr>
-<tr><td>Each render node's T</td><td><code>include/umbra/coordinator/film_interval.h</code></td></tr>
-<tr><td>The fold into the product film</td><td><code>include/umbra/coordinator/product_film.h</code></td></tr>
-<tr><td>The denoise and the write of the EXR files</td><td><code>src/coordinator/frame_write.h</code></td></tr>
+<tr><td>Blocks of passes, and when the render node asks for the next</td><td><code>include/umbra/contract/pass/blocks.h</code></td></tr>
+<tr><td>The coordinator node hands out the blocks</td><td><code>src/coordinator/run/frame_passes.h</code></td></tr>
+<tr><td>Batches from the pass counter</td><td><code>include/umbra/contract/pass/pass_counter.h</code></td></tr>
+<tr><td>Device films, host films and the partial film</td><td><code>include/umbra/contract/film/host_film.h</code></td></tr>
+<tr><td>Each render node's T</td><td><code>include/umbra/coordinator/run/film_interval.h</code></td></tr>
+<tr><td>The fold into the product film</td><td><code>include/umbra/contract/film/product_film.h</code></td></tr>
+<tr><td>The denoise and the write of the EXR files</td><td><code>src/coordinator/run/frame_write.h</code></td></tr>
 </table>
 
 <h2>Exercise</h2>
@@ -135,15 +135,15 @@ any library, and each process initializes its own.
 <div class="prompt">When does the render node request the next block?</div>
 <div class="opts">
 <button>Before the current block runs out, so the devices never stop.</button>
-<button>When the coordinator announces the run's next frame to it.</button>
+<button>When the coordinator node announces the run's next frame to it.</button>
 <button>After it sends the partial film that closes the current block.</button>
-<button>Never: the coordinator sends the blocks without waiting for requests.</button>
+<button>Never: the coordinator node sends the blocks without waiting for requests.</button>
 </div>
 <div class="why">The render node pulls the work, and asks while its devices still hold passes. So a faster render node does more (<code>blocks.h</code>).</div>
 </div>
 
 <div class="q" data-correct="1">
-<div class="prompt">How does the coordinator merge a partial film into the product film?</div>
+<div class="prompt">How does the coordinator node merge a partial film into the product film?</div>
 <div class="opts">
 <button>It replaces the pixels with those of the latest partial film.</button>
 <button>It folds, weighting each pixel by its number of samples.</button>
@@ -155,14 +155,14 @@ any library, and each process initializes its own.
 
 <div class="q inline" data-correct="0">
 <div class="prompt">Who receives Ctrl-C and decides to suspend or cancel the run?</div>
-<div class="opts"><button>Coordinator</button><button>Render node</button></div>
-<div class="why">The forked render node ignores SIGINT, SIGTERM and SIGTSTP. The coordinator asks it to exit with <code>kStop</code> (<code>apps/umbra/commands/render.h</code>).</div>
+<div class="opts"><button>Coordinator node</button><button>Render node</button></div>
+<div class="why">The forked render node ignores SIGINT, SIGTERM and SIGTSTP. The coordinator node asks it to exit with <code>kStop</code> (<code>apps/umbra/commands/render.h</code>).</div>
 </div>
 
 <div class="q inline" data-correct="1">
 <div class="prompt">Who opens the stage through Hydra and syncs the prims?</div>
-<div class="opts"><button>Coordinator</button><button>Render node</button></div>
-<div class="why">Only the render node has Hydra and a render delegate. The coordinator reads only the RenderSettings prim (ADR 0035).</div>
+<div class="opts"><button>Coordinator node</button><button>Render node</button></div>
+<div class="why">Only the render node has Hydra and a render delegate. The coordinator node reads only the RenderSettings prim (ADR 0035).</div>
 </div>
 
 <div class="q" data-correct="2">
@@ -177,14 +177,14 @@ any library, and each process initializes its own.
 </div>
 
 <div class="q" data-correct="3">
-<div class="prompt">What crosses the connection between render node and coordinator?</div>
+<div class="prompt">What crosses the connection between render node and coordinator node?</div>
 <div class="opts">
 <button>Each frame's change set and the serialized stage.</button>
-<button>The render node's devices, described to the coordinator.</button>
+<button>The render node's devices, described to the coordinator node.</button>
 <button>The delegate's host copies, compressed at each commit.</button>
 <button>Blocks of passes one way, partial films the other.</button>
 </div>
-<div class="why">No scene crosses: each render node opens the stage. Only the run, the frames, the blocks, the films, the figures and the heartbeats go across (<code>include/umbra/remote/protocol.h</code>).</div>
+<div class="why">No scene crosses: each render node opens the stage. Only the run, the frames, the blocks, the films, the figures and the heartbeats go across (<code>include/umbra/network/protocol/protocol.h</code>).</div>
 </div>
 
 <h2>Recall · explain in your own words</h2>
@@ -193,7 +193,7 @@ any library, and each process initializes its own.
 <textarea placeholder="Write from memory before you see the answer."></textarea>
 <button class="reveal">Show an answer</button>
 <div class="answer">
-<p>The coordinator reads only the render settings, hands out blocks of sample passes, folds the partial films into each
+<p>The coordinator node reads only the render settings, hands out blocks of sample passes, folds the partial films into each
 product film, denoises and writes the EXR files. The render node opens the stage through Hydra, creates the devices,
 renders the passes and sends a partial film every T. They are two processes so that a local render runs the same code
 as a cluster render, over TCP. <code>umbra render</code> forks the render node before any library starts its threads.</p>

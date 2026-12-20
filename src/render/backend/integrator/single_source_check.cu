@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Kernels that call the single-source code that no GPU program calls, so
+// that nvcc compiles it. Nothing runs them. They live in the integrator, the
+// module that depends on all the others.
+//
+// Single-source code is written once. Clang compiles it for the CPU devices,
+// and nvcc for the GPU devices (see include/umbra/base/core/single_source.h).
+// The GPU's path tracer (src/device/gpu/backend/wavefront.cu) calls most of
+// it, so nvcc compiles that part for it. A function that no GPU program calls
+// could drift out of what nvcc accepts, unseen. With this file, the build
+// fails as soon as one does.
+//
+// The kernels call:
+//
+// - density: the densities, carried between spaces, and the MIS weight;
+// - spectrum: the uplift of a color as a reflectance and as an illuminant,
+//   the white and the observer;
+// - quantity: the quantities, indices, counts, fractions and shutter times.
+//
+// The kernels' arithmetic means nothing. Each result feeds the output only
+// so that no call is left unused.
+
+#include <array>
+#include <cstdint>
+#include <tuple>
+
+#include "umbra/base/colorimetry/color.h"
+#include "umbra/base/math/direction.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/transform.h"
+#include "umbra/base/math/trigonometry.h"
+#include "umbra/base/math/values.h"
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/index.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/shutter_time.h"
+#include "umbra/render/backend/density/density.h"
+#include "umbra/render/backend/density/hero_ratios.h"
+#include "umbra/render/backend/density/mis_weight.h"
+#include "umbra/render/backend/density/sampled_density.h"
+#include "umbra/render/backend/density/spectral_density.h"
+#include "umbra/render/backend/spectrum/observer.h"
+#include "umbra/render/backend/spectrum/sampled_spectrum.h"
+#include "umbra/render/backend/spectrum/spectral_tables.h"
+#include "umbra/render/backend/spectrum/uplift.h"
+#include "umbra/render/backend/spectrum/wavelengths.h"
+
+namespace umbra::render::backend::integrator {
+
+// What the indices and counts of CallQuantities number: the threads of a
+// launch. No rendering module holds such a tag, so this check has its own.
+struct LaunchThread {
+  using Rep = std::uint32_t;
+};
+
+// Calls the operations of base/quantity's quantities, indices, counts,
+// fractions and shutter times once per thread, writing a number they give
+// at `out`.
+__global__ void CallQuantities(float* out) {
+  const base::quantity::Index<LaunchThread> thread(threadIdx.x);
+  base::quantity::Index<LaunchThread> next = thread;
+  ++next;
+  const base::quantity::Count<LaunchThread> step = next - thread;
+  const base::quantity::Meters<float> length(0.5F);
+  const float ratio = (-length * 2.0F + length) / length;
+  const bool shorter = length / 2.0F < length && (length <=> length) == 0;
+  const base::quantity::Bytes size =
+      base::quantity::kKiB * 2U + base::quantity::kKiB - base::quantity::kKiB;
+  const base::quantity::Fraction share(0.5F);
+  const bool ordered =
+      thread < next && step == base::quantity::Count<LaunchThread>(1U) &&
+      size > base::quantity::kKiB && share <= base::quantity::Fraction(1.0F);
+  const base::quantity::FrameOffset open(-0.25);
+  const base::quantity::FrameOffset close(0.25);
+  const base::quantity::ShutterFraction frame(static_cast<float>(
+      (base::quantity::FrameOffset() - open) / (close - open)));
+  const bool blurred =
+      open < close && frame > base::quantity::ShutterFraction();
+  const base::quantity::Radians<float> angle = base::quantity::ToRadians(
+      base::quantity::ToDegrees(base::math::Acos(ratio * share.Value())));
+  // The units of light: a luminance exposed by stops, an intensity, and a
+  // temperature beside the wavelength of base/quantity.
+  const base::quantity::Nits<float> luminance =
+      base::quantity::Nits<float>(2.0F) *
+      base::quantity::ToLinearScale(base::quantity::Stops<float>(ratio));
+  const bool lit = base::quantity::Candelas<float>(1.0F) >
+                       base::quantity::Candelas<float>() &&
+                   base::quantity::Kelvins<float>(6500.0F) >
+                       base::quantity::Kelvins<float>() &&
+                   base::quantity::Nanometers<float>(555.0F) >
+                       base::quantity::Nanometers<float>();
+  out[thread.Position()] =
+      ordered && shorter && lit && blurred
+          ? share.Value() * static_cast<float>(size / base::quantity::kKiB) +
+                ratio + base::math::Sin(angle) + base::math::Cos(angle) +
+                luminance / base::quantity::Nits<float>(1.0F) + frame.Value()
+          : 0.0F;
+}
+
+// Calls the operations of sampling's densities once per thread, and writes
+// a number they give at `out`. The kernel draws a point of a light per unit
+// area of the light's space. It carries the density to the world. It sees
+// the point from another point, per unit solid angle. It weighs that density
+// against a second strategy, or takes a delta.
+__global__ void CallDensities(
+    const base::math::Transformf<base::math::Light, base::math::World>*
+        light_to_world,
+    const base::math::Pointf<base::math::Light>* on_light,
+    const base::math::Pointf<base::math::World>* shaded, float* out) {
+  using Directional = density::SolidAngleDensity<base::math::World>;
+  const auto normal =
+      base::math::Normalf<base::math::Light>::Along({0.0F, 0.0F, -1.0F});
+  const density::AreaDensity<base::math::World> per_area =
+      density::ToSpace(density::Probability(0.5F) *
+                           density::AreaDensity<base::math::Light>(2.0F),
+                       normal, *light_to_world);
+  const Directional from_area =
+      density::ToSolidAngle(per_area, *shaded, (*light_to_world)(*on_light),
+                            (*light_to_world)(normal));
+  const Directional from_angle = density::ToSpace(
+      density::SolidAngleDensity<base::math::Light>(0.5F),
+      base::math::Directionf<base::math::Light>::FromUnit({0.0F, 0.0F, 1.0F}),
+      *light_to_world);
+  const density::SpectralDensity<Directional> other(from_angle);
+  const density::SampledDensity<Directional> sampled =
+      from_area < from_angle
+          ? density::SampledDensity<Directional>(density::Delta{})
+          : density::SampledDensity<Directional>(
+                density::SpectralDensity<Directional>(
+                    std::array<Directional, density::kPathWavelengths>{
+                        from_area, from_area + from_angle, from_angle,
+                        Directional()}));
+  const density::WavelengthDensity per_nanometer(0.0025F);
+  out[threadIdx.x] = sampled.Visit(
+      [&](const density::SpectralDensity<Directional>& drawn) {
+        const density::SpectralWeight weight = density::MisWeight(
+            drawn, other, density::HeroRatios().After(other));
+        return std::get<0>(weight.Lanes()) * (1.0F / drawn.Mean());
+      },
+      [&](density::Delta) { return 1.0F / per_nanometer; });
+}
+
+// Calls the uplift, the white and the observer once per thread. The kernel
+// uplifts a color as a reflectance and as an illuminant. It writes the
+// luminance of their sum at `out`.
+__global__ void CallSpectrum(const spectrum::SpectralTables* tables,
+                             const base::colorimetry::Color* color,
+                             float* out) {
+  const spectrum::PathWavelengths wavelengths =
+      spectrum::SampleWavelengths(0.5F);
+  const spectrum::SampledSpectrum reflected =
+      spectrum::Uplift(*color, spectrum::SpectralKind::kReflectance,
+                       wavelengths, *tables) *
+      spectrum::WhiteAt(wavelengths, *tables);
+  const spectrum::SampledSpectrum emitted =
+      0.5F * spectrum::Uplift(*color, spectrum::SpectralKind::kIlluminant,
+                              wavelengths, *tables);
+  out[threadIdx.x] = std::get<1>(
+      spectrum::ToXyz(reflected + emitted, wavelengths, *tables).xyz);
+}
+
+}  // namespace umbra::render::backend::integrator

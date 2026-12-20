@@ -42,8 +42,8 @@ import subprocess
 import sys
 
 from checks import git
-from checks import readability as sentence_lengths
 from checks import report as failures
+from checks import sentence_limit
 from forge import bench as bench_module
 from forge import github
 from forge import layer_image as layer_image_module
@@ -52,6 +52,8 @@ from forge import release_assets as release_assets_module
 BUILD_DIR = git.REPO_ROOT / "build"
 # The exit status of a program that cannot start.
 NOT_FOUND_STATUS = 127
+# ccache's variable that names the file it logs each compile's result in.
+CCACHE_STATSLOG = "CCACHE_STATSLOG"
 
 
 class Preset(enum.StrEnum):
@@ -97,6 +99,9 @@ FUZZ_TARGETS = (
 )
 # How long fuzz runs each target by default, in seconds.
 FUZZ_SECONDS = 60
+# The sanitizers that ClusterFuzzLite builds the targets with for the fuzz
+# workflow.
+FUZZ_SANITIZERS = ("address", "undefined")
 # The variables that ClusterFuzzLite's compile sets for fuzz --oss-fuzz:
 # - the compiler and its sanitizer and coverage flags, which CMake takes from
 #   the environment;
@@ -188,6 +193,10 @@ class Options:
             file.
         fuzz_target: The fuzz target to run; None for every one.
         fuzz_seconds: How long fuzz runs each target, in seconds.
+        code_change: The sanitizer that fuzz --code-change runs the targets
+            of ClusterFuzzLite's build under; None for the other flavors.
+        total_seconds: How long fuzz --code-change fuzzes, in seconds,
+            shared by the targets.
         suite: The suite of bench: quick, full or smoke.
         bench_label: The label of the bench cases to run, gpu; None for the
             cases that need no GPU.
@@ -207,9 +216,13 @@ class Options:
             the devcontainer deps --pin checks.
         pin_devcontainer: The deps image that deps --pin-devcontainer pins.
         pin_tag: Its tag.
+        pin_published: Whether the run that pins the image published it, so
+            that deps --pin-devcontainer dispatches the branch's workflows
+            whatever the pin.
         branch: The branch that deps --pin-devcontainer pins the image on.
-            For release --branch, the release or hotfix branch to check;
-            None checks that of the GitHub Actions run.
+            For ci --dispatch, the branch that the ci workflow runs on. For
+            release --branch, the release or hotfix branch to check; None
+            checks that of the GitHub Actions run.
         base: The base branch of the pull requests of deps
             --bump-submodules.
         pr_label: Their label.
@@ -223,6 +236,8 @@ class Options:
             the vulnerabilities the scanners ignore.
         release_sbom: The file that deps --release-sbom writes the latest
             release's SBOM to.
+        release_sbom_penumbra: Whether deps --release-sbom writes the SBOM of
+            the penumbra image, rather than umbra's.
         layer: The image layer whose reference image --layer computes.
         arch: The architecture whose platform image image --layer also
             names. For release --assets, the architecture of the platform
@@ -287,6 +302,8 @@ class Options:
     check: bool = False
     fuzz_target: str | None = None
     fuzz_seconds: int = FUZZ_SECONDS
+    code_change: str | None = None
+    total_seconds: int = 0
     suite: str = "quick"
     bench_label: str | None = None
     tier: str | None = None
@@ -299,6 +316,7 @@ class Options:
     pin: str = ""
     pin_devcontainer: str = ""
     pin_tag: str = ""
+    pin_published: bool = False
     branch: str | None = None
     base: str = ""
     pr_label: str = ""
@@ -307,6 +325,7 @@ class Options:
     touch: bool = False
     vulnerability_ignores: bool = False
     release_sbom: str = ""
+    release_sbom_penumbra: bool = False
     layer: str = ""
     arch: str | None = None
     manifest_list: str = ""
@@ -391,6 +410,51 @@ class Program:
             print(f"forge: {self.args[0]}: {error.strerror}", file=sys.stderr)
             return NOT_FOUND_STATUS
         return 128 - status if status < 0 else status
+
+
+def report_compiles(log: pathlib.Path) -> None:
+    """Prints ccache's counts of the compiles that ``log`` holds.
+
+    The counts are the hits, the misses and the hit rate. A build that
+    compiles nothing, or compiles without ccache, writes no log, and the
+    function says so instead.
+    """
+    if not log.is_file():
+        print("ccache: no compile to report", flush=True)
+        return
+    try:
+        subprocess.run(
+            ["ccache", "--show-log-stats"],
+            cwd=git.REPO_ROOT,
+            env={**os.environ, CCACHE_STATSLOG: str(log)},
+            check=False,
+        )
+    except OSError as error:
+        print(f"forge: ccache: {error.strerror}", file=sys.stderr)
+
+
+@dataclasses.dataclass(frozen=True)
+class Compile(Program):
+    """A program that compiles, followed by ccache's report of its compiles.
+
+    ccache keeps its counters in the cache directory, which every worktree
+    shares. They also count the builds of the other worktrees. So ccache
+    logs this program's compiles in a file of the program's own, the one
+    that ``CCACHE_STATSLOG`` of ``env`` names. The report counts that file
+    alone. It is printed whether the program passes or fails.
+    """
+
+    def run(self) -> int:
+        """Runs the program, then prints the report.
+
+        Returns:
+            The program's exit status.
+        """
+        log = pathlib.Path(self.env[CCACHE_STATSLOG])
+        log.unlink(missing_ok=True)
+        status = super().run()
+        report_compiles(log)
+        return status
 
 
 @dataclasses.dataclass(frozen=True)
@@ -566,12 +630,23 @@ GPU_SANITIZER_RUNS = {
 MATCHES_NO_LABEL = "a^"
 
 
+def processors() -> int:
+    """Returns how many CPUs the process may run on.
+
+    A container or taskset may limit them below the machine's. ctest runs
+    this many tests at once. A test preset cannot give the count: its
+    execution.jobs is a fixed number.
+    """
+    return len(os.sched_getaffinity(0))
+
+
 def ctest_args(
     options: Options, tests: pathlib.Path | None = None
 ) -> list[str]:
     """Returns the ctest command line that runs the tests of a preset.
 
-    The test preset gives the timeout and the output on failure. The other
+    The test preset gives the timeout and the output on failure. ctest runs
+    one test at once for each CPU that the process may use. The other
     options narrow the tests:
 
     - a label runs the labeled tests instead of the preset's selection;
@@ -599,6 +674,8 @@ def ctest_args(
         "ctest",
         "--preset",
         options.preset,
+        "--parallel",
+        str(processors()),
         *labels,
         *names,
         *listed,
@@ -615,17 +692,22 @@ def configure(options: Options) -> Program:
 
 
 def build(options: Options) -> list[Step]:
-    """Returns the steps that configure and build a preset."""
+    """Returns the steps that configure and build a preset.
+
+    The build ends with ccache's report of its own compiles.
+    """
+    log = BUILD_DIR / options.preset / "ccache-stats.log"
     return [
         configure(options),
-        Program(
+        Compile(
             [
                 "cmake",
                 "--build",
                 "--preset",
                 options.preset,
                 *options.build_flags(),
-            ]
+            ],
+            {CCACHE_STATSLOG: str(log)},
         ),
     ]
 
@@ -780,8 +862,7 @@ def lint(options: Options) -> list[Step]:
 
     1. The validators shared with the git hooks. They check every tracked
        file, CLAUDE.md against what it copies, the current branch name, and
-       the commit messages since develop. The validators' own tests, the
-       unittest modules ``checks/*_test.py``, run among them.
+       the commit messages since develop.
     2. The formatting check.
     3. clang-tidy, the clang-query rules, pylint, actionlint and the Python
        embedded in the workflows (checks/lint.py). They lint every file, or
@@ -792,6 +873,70 @@ def lint(options: Options) -> list[Step]:
     run inside a Findings.
     """
     steps = lint_steps(options)
+    return steps if options.json is None else [Findings(options.json, steps)]
+
+
+def lint_cpp(options: Options) -> list[Step]:
+    """Returns the steps that lint the C++ sources and what builds them.
+
+    The steps run, in order:
+
+    1. The file validators, on every tracked file of the kind cpp (see
+       checks.sources.kind_of).
+    2. clang-format's check.
+    3. clang-tidy and the clang-query rules, on every translation unit, or
+       with --since on those that the files changed since that commit
+       affect.
+    4. The check that every C++ file opens with a description block.
+
+    With --json, the steps run inside a Findings.
+    """
+    steps = [
+        Call("checks.conventions", ["--kind", "cpp"]),
+        Call("checks.formatting", ["--check", "--kind", "cpp"]),
+        Call("checks.lint", ["--kind", "cpp", *since_arguments(options)]),
+        *descriptions(options),
+    ]
+    return steps if options.json is None else [Findings(options.json, steps)]
+
+
+def lint_python(options: Options) -> list[Step]:
+    """Returns the steps that lint the Python sources.
+
+    The file validators on every tracked Python file, pyink's and isort's
+    checks, then pylint on every Python file. With --json, the steps run
+    inside a Findings.
+    """
+    steps = [
+        Call("checks.conventions", ["--kind", "python"]),
+        Call("checks.formatting", ["--check", "--kind", "python"]),
+        Call("checks.lint", ["--kind", "python"]),
+    ]
+    return steps if options.json is None else [Findings(options.json, steps)]
+
+
+def lint_workflows(options: Options) -> list[Step]:
+    """Returns the steps that lint the workflows.
+
+    The file validators on every workflow, then actionlint and the checks
+    of the Python embedded in the workflows. With --json, the steps run
+    inside a Findings.
+    """
+    steps = [
+        Call("checks.conventions", ["--kind", "workflows"]),
+        Call("checks.lint", ["--kind", "workflows"]),
+    ]
+    return steps if options.json is None else [Findings(options.json, steps)]
+
+
+def lint_docs(options: Options) -> list[Step]:
+    """Returns the steps that check the prose: the documents and comments.
+
+    The file validators on every tracked file, which read the comments of
+    the code and the documents, then CLAUDE.md against what it copies. They
+    need only Python 3. With --json, the steps run inside a Findings.
+    """
+    steps = [Call("checks.conventions"), Call("checks.claude_md")]
     return steps if options.json is None else [Findings(options.json, steps)]
 
 
@@ -809,20 +954,6 @@ def lint_steps(options: Options) -> list[Step]:
     return [
         Call("checks.conventions"),
         Call("checks.claude_md"),
-        Program(
-            [
-                sys.executable,
-                "-m",
-                "unittest",
-                "discover",
-                "--start-directory",
-                "checks",
-                "--top-level-directory",
-                ".",
-                "--pattern",
-                "*_test.py",
-            ]
-        ),
         Call("checks.branch_name", ["--current"]),
         Call("checks.commit_message", ["--since", "develop"]),
         Call("checks.formatting", ["--check"]),
@@ -837,7 +968,7 @@ def descriptions(options: Options) -> list[Step]:
 
 
 def modules(options: Options) -> list[Step]:
-    """Returns the step that checks that the target graph is acyclic."""
+    """Returns the step that checks the target graph and the includes."""
     del options  # Unused: the check takes no options.
     return [Call("forge.modules")]
 
@@ -970,7 +1101,7 @@ def fuzz_oss_fuzz(options: Options) -> list[Step]:
     engine = variables["LIB_FUZZING_ENGINE"]
     umbra = f"{src}/umbra"
     prefix = f"{work}/prefix"
-    jobs = ["--parallel", str(len(os.sched_getaffinity(0)))]
+    jobs = ["--parallel", str(processors())]
     steps: list[Step] = []
     for name, flags in OSS_FUZZ_DEPENDENCIES.items():
         tree = f"{work}/{name}"
@@ -1023,6 +1154,22 @@ def fuzz_oss_fuzz(options: Options) -> list[Step]:
             ),
         ]
     return steps
+
+
+def fuzz_code_change(options: Options) -> list[Step]:
+    """Returns the step that fuzzes the targets of ClusterFuzzLite's build."""
+    assert options.code_change is not None  # The flavor's flag gives it.
+    return [
+        Call(
+            "forge.fuzz_code_change",
+            [
+                "--sanitizer",
+                options.code_change,
+                "--total-seconds",
+                str(options.total_seconds),
+            ],
+        )
+    ]
 
 
 def format_sources(options: Options) -> list[Step]:
@@ -1127,6 +1274,61 @@ def audit(options: Options) -> list[Step]:
     ]
 
 
+# The build trees of audit --repeatable, each at its own path, and the
+# targets that the release image builds and installs (docker/umbra.Dockerfile).
+REPEATABLE_DIR = BUILD_DIR / "repeatable"
+REPEATABLE_TREES = ("first", "second")
+REPEATABLE_TARGETS = ("umbra", "umbra_device_gpu_backend")
+
+
+def repeatable(options: Options) -> list[Step]:
+    """Returns the steps that build the release preset twice and compare.
+
+    Each build configures a new tree, without ccache, which would hand the
+    second build the first one's objects. Each installs into its own tree,
+    and forge.repeatable compares the two. The install takes an absolute
+    prefix: the install scripts run some commands from other directories.
+    """
+    root = relative(REPEATABLE_DIR)
+    steps: list[Step] = [Program(["rm", "-rf", root])]
+    for tree in REPEATABLE_TREES:
+        steps += [
+            Program(
+                [
+                    "cmake",
+                    "--preset",
+                    Preset.RELEASE,
+                    "-B",
+                    f"{root}/{tree}",
+                    "-DCMAKE_CXX_COMPILER_LAUNCHER=",
+                    "-DCMAKE_CUDA_COMPILER_LAUNCHER=",
+                    *options.configure_flags(),
+                ]
+            ),
+            Program(
+                [
+                    "cmake",
+                    "--build",
+                    f"{root}/{tree}",
+                    "--target",
+                    *REPEATABLE_TARGETS,
+                    *options.build_flags(),
+                ]
+            ),
+            Program(
+                [
+                    "cmake",
+                    "--install",
+                    f"{root}/{tree}",
+                    "--prefix",
+                    str(REPEATABLE_DIR / f"{tree}-install"),
+                ]
+            ),
+        ]
+    installs = [f"{root}/{tree}-install" for tree in REPEATABLE_TREES]
+    return [*steps, Call("forge.repeatable", installs)]
+
+
 def no_gcc_runtime(options: Options) -> list[Step]:
     """Returns the step that checks ELF files for a GCC runtime."""
     return [Call("forge.no_gcc_runtime", options.no_gcc_runtime)]
@@ -1142,22 +1344,56 @@ def no_sve(options: Options) -> list[Step]:
     return [Call("forge.no_sve", options.no_sve)]
 
 
-def pull_request(options: Options) -> list[Step]:
-    """Returns the step that checks the pull request of the run."""
-    del options  # Unused: --pull-request takes no options.
-    return [Call("forge.pull_request")]
+# The directories that stats leaves out, beside what .gitignore ignores: the
+# version control's, the dependencies' sources and the worktrees of agents.
+STATS_EXCLUDED = (".git", "third_party", ".claude")
+
+
+def stats(options: Options) -> list[Step]:
+    """Returns the step that counts the lines of umbra's own files."""
+    del options  # Unused: stats takes no options.
+    return [Program(["scc", "--exclude-dir", ",".join(STATS_EXCLUDED), "."])]
+
+
+def branch_and_commits(options: Options) -> list[Step]:
+    """Returns the step that checks the run's branch name and commits."""
+    del options  # Unused: --branch-and-commits takes no options.
+    return [Call("forge.pull_request", ["--branch-and-commits"])]
+
+
+def title_and_description(options: Options) -> list[Step]:
+    """Returns the step that checks the run's title and description."""
+    del options  # Unused: --title-and-description takes no options.
+    return [Call("forge.pull_request", ["--title-and-description"])]
+
+
+def dispatch_ci(options: Options) -> list[Step]:
+    """Returns the step that dispatches the ci workflow on a branch."""
+    return [Call("forge.dispatch", ["--branch", options.branch or ""])]
 
 
 def changes(options: Options) -> list[Step]:
-    """Returns the step that tells whether a pull request changes code."""
+    """Returns the step that tells which checks the run needs."""
     del options  # Unused: --changes takes no options.
     return [Call("forge.changes")]
 
 
 def gate(options: Options) -> list[Step]:
-    """Returns the step that checks the build and sanitizer jobs passed."""
+    """Returns the step that checks the jobs the run needed passed."""
     del options  # Unused: --gate takes no options.
     return [Call("forge.gate")]
+
+
+def nightly_start(options: Options) -> list[Step]:
+    """Returns the step that decides whether the nightly run starts."""
+    del options  # Unused: --nightly-start takes no options.
+    return [Call("forge.nightly", ["--start"])]
+
+
+def nightly_report(options: Options) -> list[Step]:
+    """Returns the step that keeps the issue of the failed nights."""
+    del options  # Unused: --nightly-report takes no options.
+    return [Call("forge.nightly", ["--report"])]
 
 
 def trim_ccache(options: Options) -> list[Step]:
@@ -1201,6 +1437,7 @@ def pin_devcontainer(options: Options) -> list[Step]:
                 options.pin_tag,
                 "--branch",
                 options.branch or "",
+                *(["--published"] if options.pin_published else []),
             ],
         )
     ]
@@ -1224,11 +1461,13 @@ def vulnerability_ignores(options: Options) -> list[Step]:
 
 def release_sbom(options: Options) -> list[Step]:
     """Returns the step that writes the latest release's image SBOM."""
+    image = (
+        ["--penumbra"]
+        if options.release_sbom_penumbra
+        else ["--arch", options.arch or ""]
+    )
     return [
-        Call(
-            "forge.release_sbom",
-            ["--output", options.release_sbom, "--arch", options.arch or ""],
-        )
+        Call("forge.release_sbom", ["--output", options.release_sbom, *image])
     ]
 
 
@@ -1271,6 +1510,12 @@ def manifest_list(options: Options) -> list[Step]:
 def published(options: Options) -> list[Step]:
     """Returns the step that tells whether an image is published."""
     return [Call("forge.published", [options.published])]
+
+
+def missing_layers(options: Options) -> list[Step]:
+    """Returns the step that tells which layers miss a published image."""
+    del options  # Unused: --missing takes no options.
+    return [Call("forge.published", ["--missing"])]
 
 
 def buildkit_cache(options: Options) -> list[Step]:
@@ -1375,6 +1620,64 @@ def verify_image(options: Options) -> list[Step]:
 def sbom(options: Options) -> list[Step]:
     """Returns the step that writes the SPDX SBOM of the release image."""
     return [Call("forge.sbom", [options.sbom, "--output", options.output])]
+
+
+# The README's showcase image: the denoised color of the showcase scene's
+# product, rendered by the release preset into its own run directory root,
+# through OCIO's ACES 2.0 SDR view for an sRGB display.
+SHOWCASE_SCENE = "examples/showcase.usda"
+SHOWCASE_ROOT = BUILD_DIR / "showcase"
+SHOWCASE_PRODUCT = "showcase/final/default/showcase.exr"
+SHOWCASE_IMAGE = "docs/images/showcase.png"
+SHOWCASE_VIEW = ("sRGB - Display", "ACES 2.0 - SDR 100 nits (Rec.709)")
+
+
+def showcase(options: Options) -> list[Step]:
+    """Returns the steps that render the README's showcase image.
+
+    The release preset builds umbra, which renders the showcase scene into
+    build/showcase. oiiotool then takes the product's denoised color, from
+    ACEScg to sRGB, into an 8-bit PNG.
+    """
+    umbra = BUILD_DIR / Preset.RELEASE / "bin" / "umbra"
+    root = relative(SHOWCASE_ROOT)
+    return [
+        Program(
+            ["cmake", "--preset", Preset.RELEASE, *options.configure_flags()]
+        ),
+        Program(
+            [
+                "cmake",
+                "--build",
+                "--preset",
+                Preset.RELEASE,
+                "--target",
+                "umbra",
+                *options.build_flags(),
+            ]
+        ),
+        Program(["rm", "-rf", root]),
+        Program(
+            [relative(umbra), "render", f"--root={root}", SHOWCASE_SCENE],
+            UMBRA_ENV,
+        ),
+        Program(
+            [
+                "oiiotool",
+                f"{root}/{SHOWCASE_PRODUCT}",
+                "--ch",
+                "R=denoised.R,G=denoised.G,B=denoised.B",
+                "--iscolorspace",
+                "ACEScg",
+                "--ociodisplay",
+                *SHOWCASE_VIEW,
+                "-d",
+                "uint8",
+                "-o",
+                SHOWCASE_IMAGE,
+            ]
+        ),
+    ]
 
 
 def release_branch(options: Options) -> list[Step]:
@@ -1646,7 +1949,7 @@ LONG = switch(
     "--long",
     "long",
     "with --only readability, also list every sentence over"
-    f" {sentence_lengths.LIMIT} words, with its file and line",
+    f" {sentence_limit.LIMIT} words, with its file and line",
 )
 
 JSON = Arg(
@@ -1824,8 +2127,8 @@ COVERAGE = Command(
                 "Clang source-based coverage of every umbra source file, those"
                 " no test reaches at 0%; the tests and the bridges to the"
                 " dependencies are left out, and the GPU module is reported"
-                " apart. It informs and has no minimum: CI runs it on every"
-                " push to develop."
+                " apart. It informs and has no minimum: CI runs it in its"
+                " nightly run."
             ),
         ),
         Flavor(
@@ -1899,6 +2202,40 @@ FUZZ = Command(
                 + ", and fails when one is not set."
             ),
         ),
+        Flavor(
+            "Fuzz the targets that ClusterFuzzLite built, from the corpus"
+            " that the batch runs keep, for a time that they share.",
+            fuzz_code_change,
+            "--code-change address --total-seconds 120",
+            flag=Arg(
+                ("--code-change",),
+                "code_change",
+                "fuzz the targets that ClusterFuzzLite built under"
+                " SANITIZER, address or undefined",
+                metavar="SANITIZER",
+                choices=FUZZ_SANITIZERS,
+            ),
+            args=(
+                Arg(
+                    ("--total-seconds",),
+                    "total_seconds",
+                    "how long to fuzz, shared by the targets",
+                    metavar="N",
+                    required=True,
+                    parse=int,
+                ),
+            ),
+            details=(
+                "The code-change jobs of the fuzz workflow run it after"
+                " ClusterFuzzLite's build_fuzzers, in place of its"
+                " run_fuzzers. It makes two requests to the GitHub API for"
+                " each target. A crash that reproduces fails it, and its"
+                " input goes to build/fuzz/crashes/ (see"
+                " forge/fuzz_code_change.py). gh authenticates with"
+                " GH_TOKEN, which needs actions: read."
+            ),
+            ci=True,
+        ),
     ),
 )
 
@@ -1937,10 +2274,9 @@ LINT = Command(
             details=(
                 "The validators are the file validators on every tracked file,"
                 " CLAUDE.md against what it copies, the current branch name"
-                " and the commit messages since develop, and their own tests"
-                " (checks/*_test.py); the static analysis is clang-tidy, the"
-                " clang-query rules, pylint, actionlint and the embedded"
-                " Python checks."
+                " and the commit messages since develop; the static analysis is"
+                " clang-tidy, the clang-query rules, pylint, actionlint and the"
+                " embedded Python checks."
                 " With --since BASE, the static analysis covers only the files"
                 " changed since BASE and the translation units they affect, or"
                 " every file when the change reaches them all (the build"
@@ -1952,8 +2288,10 @@ LINT = Command(
         Flavor(
             "Run one check: descriptions, that every C++ file in scope opens"
             " with a description block; modules, that the target graph is"
-            " acyclic; tense, that comments and documents say what the code"
-            " is; readability, a report of their sentences' length;"
+            " acyclic and keeps the layers, and that each module includes"
+            " only the modules it depends on; tense, that comments and"
+            " documents say what the code is; readability, a report of their"
+            " sentences' length;"
             " comment-only, that a change since --since changes no code.",
             lint,
             "--only descriptions",
@@ -1970,17 +2308,67 @@ LINT = Command(
                 " tests/ and benchmarks/; only its presence is checked, review"
                 " judges what it says. The target graph is the one CMake"
                 " writes, modules, executables and tests: CMake accepts cycles"
-                " between static libraries. tense fails on issue numbers in"
+                " between static libraries. A loadable module's edges are the"
+                " modules whose headers it sees or whose sources it compiles."
+                " tense fails on issue numbers in"
                 " code and on phrases about the past or the future. The ADRs,"
                 " CHANGELOG.md and ROADMAP.md are exempt, and the default lint"
                 " runs it too. readability never fails; with --long it also"
-                f" lists each sentence over {sentence_lengths.LIMIT} words, by"
+                f" lists each sentence over {sentence_limit.LIMIT} words, by"
                 " file and line. comment-only reads"
                 " --since, origin/develop by default, and compares HEAD with"
                 " its merge base. It fails when a C++ file's tokens change, or"
                 " a Python file's syntax tree without its docstrings. A change"
                 " to any file but Markdown fails it too. The other checks"
                 " ignore --since."
+            ),
+        ),
+        Flavor(
+            "Lint the C++ code: the file validators on the C++ sources and"
+            " what builds them, clang-format, clang-tidy, the clang-query"
+            " rules and the description blocks.",
+            lint_cpp,
+            "--cpp --since HEAD^1",
+            flag=switch("--cpp", "", "lint the C++ code"),
+            args=(LINT_SINCE, JSON),
+            details=(
+                "With --since BASE, clang-tidy and the clang-query rules"
+                " analyze only the translation units that the files changed"
+                " since BASE affect, or every one when the change reaches them"
+                " all. The validators and clang-format check every file of the"
+                " kind. CI's lint-cpp job runs it."
+            ),
+        ),
+        Flavor(
+            "Lint the Python: the file validators, pyink, isort and pylint, on"
+            " every Python file.",
+            lint_python,
+            "--python",
+            flag=switch("--python", "", "lint the Python"),
+            args=(JSON,),
+            details="CI's lint-python job runs it.",
+        ),
+        Flavor(
+            "Lint the workflows: the file validators, actionlint and the"
+            " checks of the Python embedded in them.",
+            lint_workflows,
+            "--workflows",
+            flag=switch("--workflows", "", "lint the workflows"),
+            args=(JSON,),
+            details="CI's lint-workflows job runs it.",
+        ),
+        Flavor(
+            "Check the prose: the file validators on every tracked file, and"
+            " CLAUDE.md against what it copies.",
+            lint_docs,
+            "--docs",
+            flag=switch("--docs", "", "check the documents and comments"),
+            args=(JSON,),
+            details=(
+                "The validators read the documents and the comments of the"
+                " code: SPDX, NOLINT, SAFETY, the tense and the size of the"
+                " reference images among them. CI's lint-docs job runs it, on"
+                " the runner, since it needs only Python 3."
             ),
         ),
         Flavor(
@@ -2088,8 +2476,8 @@ BENCH = Command(
             ),
         ),
         Flavor(
-            "Fetch the benchmark results of the last successful develop run,"
-            " the base of the bench job's comparison.",
+            "Fetch the benchmark results of the last successful nightly run"
+            " on develop, the base of the bench job's comparison.",
             bench_baseline,
             "--baseline",
             flag=switch("--baseline", "", "fetch the results of develop"),
@@ -2126,6 +2514,26 @@ CLEAN = Command(
     ),
 )
 
+STATS = Command(
+    "stats",
+    "Count the lines of umbra's own files, by language.",
+    (
+        Flavor(
+            "Count the files, lines, code, comments, blanks and complexity of"
+            " umbra's own files, by language, with scc.",
+            stats,
+            "",
+            details=(
+                "Counts every file of the repository that .gitignore does not"
+                " ignore, except the dependencies' sources in third_party/ and"
+                " the worktrees in .claude/. The complexity counts the"
+                " branches and loops of the code. scc also estimates what the"
+                " code would cost to write, by the COCOMO model."
+            ),
+        ),
+    ),
+)
+
 AUDIT = Command(
     "audit",
     "Check a build tree, or the ELF files under some paths.",
@@ -2147,6 +2555,23 @@ AUDIT = Command(
                 " arm64, which does not build it; no ELF file needs a GCC"
                 " runtime; none needs the CUDA driver unless it is a module"
                 " loaded at run time."
+            ),
+        ),
+        Flavor(
+            "Check that the release build is repeatable: two builds of the"
+            " same sources install the same bytes.",
+            repeatable,
+            "--repeatable",
+            flag=switch(
+                "--repeatable", "", "build the release preset twice and compare"
+            ),
+            details=(
+                "Builds umbra and the GPU module of the release preset twice,"
+                " without ccache, in build/repeatable/first and"
+                " build/repeatable/second, installs each next to its tree and"
+                " compares the two installed trees path by path. It takes"
+                " two cold release builds. CI runs it in its nightly run and"
+                " on a release pull request, in its repeatable job."
             ),
         ),
         Flavor(
@@ -2201,35 +2626,102 @@ AUDIT = Command(
 CI = Command(
     "ci",
     "Check what CI checks of its run: the pull request, the jobs it needs"
-    " and their results; keep its compiler caches.",
+    " and their results; dispatch a run; keep its compiler caches; decide"
+    " and report the nightly run.",
     (
         Flavor(
-            "Check the branch name, title and commits of the run's pull"
-            " request, and that its description names every reference image"
-            " it changes.",
-            pull_request,
-            "--pull-request",
-            flag=switch("--pull-request", "", "check the pull request"),
-            ci=True,
-        ),
-        Flavor(
-            "Tell whether the run's pull request changes more than"
-            " documentation, and C++.",
-            changes,
-            "--changes",
-            flag=switch("--changes", "", "tell which jobs the run needs"),
-            details=(
-                "The answers are the step outputs code and cpp (see"
-                " forge/changes.py)."
+            "Check the branch name and the commits of the run's pull"
+            " request.",
+            branch_and_commits,
+            "--branch-and-commits",
+            flag=switch(
+                "--branch-and-commits",
+                "",
+                "check the branch name and the commits",
             ),
             ci=True,
         ),
         Flavor(
-            "Pass when every build and sanitizer job the run needed passed"
-            " or was skipped.",
+            "Check the title of the run's pull request, and that its"
+            " description names every reference image it changes.",
+            title_and_description,
+            "--title-and-description",
+            flag=switch(
+                "--title-and-description",
+                "",
+                "check the title and the description",
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Dispatch the ci workflow on a branch, for a pull request whose"
+            " base branch changes.",
+            dispatch_ci,
+            "--dispatch --branch feature/1-x",
+            flag=switch("--dispatch", "", "dispatch the ci workflow"),
+            args=(
+                value(
+                    "--branch",
+                    "branch",
+                    "the branch to dispatch on",
+                    "NAME",
+                    required=True,
+                ),
+            ),
+            details=(
+                "gh authenticates with GH_TOKEN, which needs actions: write."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Tell which checks the run needs, by the components of the"
+            " repository that its pull request changes.",
+            changes,
+            "--changes",
+            flag=switch("--changes", "", "tell which checks the run needs"),
+            details=(
+                "The answers are the step outputs, one per check, such as"
+                " lint_cpp and check_umbra_debug (see forge/changes.py)."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Pass when every job the run needed passed or was skipped.",
             gate,
             "--gate",
             flag=switch("--gate", "", "check the jobs the run needed"),
+            ci=True,
+        ),
+        Flavor(
+            "Tell whether a scheduled nightly run starts: not when develop"
+            " holds no commit newer than the last nightly run that passed, or"
+            " only commits that change documents.",
+            nightly_start,
+            "--nightly-start",
+            flag=switch(
+                "--nightly-start", "", "tell whether the nightly run starts"
+            ),
+            details=(
+                "The answer is the step output starts (see forge/nightly.py);"
+                " gh authenticates with GH_TOKEN, which needs actions: read"
+                " and contents: read."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Open or update the issue of a failed nightly run, with its"
+            " failed jobs and the commits since the last one that passed;"
+            " close the issue when the run passed.",
+            nightly_report,
+            "--nightly-report",
+            flag=switch(
+                "--nightly-report", "", "keep the issue of the failed nights"
+            ),
+            details=(
+                "It reads the run's jobs from the GitHub API; gh"
+                " authenticates with GH_TOKEN, which needs actions: read and"
+                " issues: write."
+            ),
             ci=True,
         ),
         Flavor(
@@ -2299,7 +2791,8 @@ DEPS = Command(
         ),
         Flavor(
             "Pin the deps image in the devcontainer configuration of a"
-            " branch, then dispatch CI on it.",
+            " branch, then dispatch its workflows when CI has something new"
+            " to check.",
             pin_devcontainer,
             "--pin-devcontainer ghcr.io/o/umbra-deps:0123456789abcdef"
             " --tag 0123456789abcdef --branch feature/1-x",
@@ -2317,6 +2810,17 @@ DEPS = Command(
                     "NAME",
                     required=True,
                 ),
+                switch(
+                    "--published",
+                    "pin_published",
+                    "the run published the image",
+                ),
+            ),
+            details=(
+                "It dispatches the ci and pull-request workflows on the branch"
+                " when it commits a new pin, when the run published the image"
+                " (--published), or when the last ci run of the branch's head"
+                " failed for want of the image (see forge/pin_devcontainer.py)."
             ),
             ci=True,
         ),
@@ -2364,7 +2868,7 @@ DEPS = Command(
         ),
         Flavor(
             "Write the SBOM of the latest release's image of an architecture,"
-            " for the vulnerability scan.",
+            " or of its penumbra image, for the vulnerability scan.",
             release_sbom,
             "--release-sbom sbom.spdx.json --arch amd64",
             flag=value(
@@ -2374,15 +2878,21 @@ DEPS = Command(
                 Arg(
                     ("--arch",),
                     "arch",
-                    "the architecture of the platform image",
+                    "the architecture of umbra's platform image",
                     choices=tuple(layer_image_module.ARCHES),
-                    required=True,
+                ),
+                switch(
+                    "--penumbra",
+                    "release_sbom_penumbra",
+                    "the SBOM of the penumbra image",
                 ),
             ),
             details=(
                 "Sets the step output found: false, with a notice, until the"
-                " first release, whose scan is then skipped."
+                " first release, whose scan is then skipped. The penumbra"
+                " image has one SBOM, of its image index."
             ),
+            one_of=("--arch", "--penumbra"),
             ci=True,
         ),
         Flavor(
@@ -2488,6 +2998,20 @@ IMAGE = Command(
                 "Pushes REF as the list of "
                 + " and ".join(f"REF-{arch}" for arch in ARCH_CHOICES)
                 + ", which must be published."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Tell which image layers miss a published image: their manifest"
+            " list or a platform image.",
+            missing_layers,
+            "--missing",
+            flag=switch("--missing", "", "tell which layers miss an image"),
+            details=(
+                "The answer is a step output per layer, toolchain and deps,"
+                " true when the layer misses an image. A layer's images are"
+                " the manifest list of the tag that its inputs hash to, and"
+                " the platform image of each architecture."
             ),
             ci=True,
         ),
@@ -2680,6 +3204,22 @@ RELEASE = Command(
     "Check and publish a release.",
     (
         Flavor(
+            "Render the README's showcase image, docs/images/showcase.png,"
+            " from examples/showcase.usda.",
+            showcase,
+            "--showcase",
+            flag=switch(
+                "--showcase", "", "render the showcase scene into its image"
+            ),
+            details=(
+                "Builds umbra with the release preset and renders the scene"
+                " into build/showcase on every device of the machine. The"
+                " image is the denoised color of its product, converted from"
+                " ACEScg to sRGB through OCIO's ACES 2.0 SDR view."
+            ),
+            args=(VERBOSE,),
+        ),
+        Flavor(
             "Check the version, changelog and tags of a release or hotfix"
             " branch.",
             release_branch,
@@ -2707,8 +3247,10 @@ RELEASE = Command(
             ),
             details=(
                 "The tag must be annotated and signed, on main, with the CMake"
-                " project version X.Y.Z; the image's tags are X.Y.Z, X.Y, X"
-                " and latest."
+                " project version X.Y.Z. The ci run of its commit's push to"
+                " main must end in success: the command waits for a run in"
+                " progress, and needs gh with a token. The image's tags are"
+                " X.Y.Z, X.Y, X and latest."
             ),
             ci=True,
         ),
@@ -2864,6 +3406,7 @@ COMMANDS = (
     BENCH,
     CLEAN,
     AUDIT,
+    STATS,
     CI,
     DEPS,
     IMAGE,

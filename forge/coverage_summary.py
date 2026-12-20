@@ -75,10 +75,10 @@ def module_of(path: pathlib.PurePosixPath) -> str:
 
     Args:
         path: The file, such as src/device/cpu/render.cc or
-            include/umbra/core/log.h.
+            include/umbra/base/diagnostic/log.h.
 
     Returns:
-        The module, such as device/cpu or core.
+        The module, such as device/cpu or base/core.
     """
     if path.is_relative_to(HEADERS):
         path = SOURCES / path.relative_to(HEADERS)

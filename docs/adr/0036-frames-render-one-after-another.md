@@ -59,7 +59,7 @@ between two frames. The commit is a copy into each device's memory.
 `kFrame` names the frame's products by their prim paths, in the
 RenderSettings' order. The render node checks them against its own sync of
 the same settings at the same time code. On a mismatch, it leaves
-(`kLeave`) and names both lists. Otherwise the two sides would fold a
+(`kBye`) and names both lists. Otherwise the two sides would fold a
 product's passes into another's film.
 
 ## A device the frame does not fit sits it out

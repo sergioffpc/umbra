@@ -5,14 +5,15 @@
 // (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md). This file
 // says which files make a sequence, at what rate it plays, and how the two
 // passes over its frames work. include/umbra/movie/hdr10.h explains the
-// movie's signal and how umbra computes it. include/umbra/ext/ffmpeg/movie.h
-// explains the codec and the container.
+// movie's signal and how umbra computes it.
+// include/umbra/base/bridge/ffmpeg/movie.h explains the codec and the
+// container.
 //
 // A sequence is the frames of one render product, one OpenEXR file a frame.
 // Each file holds the `frame` it was rendered at, a time code. Each also
 // holds the stage's rate, `framesPerSecond`, in time codes per second
-// (include/umbra/render/product_file.h). The movie shows one picture per
-// file. Its rate is therefore framesPerSecond over the time codes between
+// (include/umbra/coordinator/image/product_file.h). The movie shows one picture
+// per file. Its rate is therefore framesPerSecond over the time codes between
 // two files:
 //
 //   movie rate = framesPerSecond / spacing
@@ -53,9 +54,10 @@
 #include <string_view>
 #include <vector>
 
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
-#include "umbra/ext/ffmpeg/movie.h"
+#include "umbra/base/bridge/ffmpeg/movie.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/rational.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -72,11 +74,11 @@ inline constexpr std::string_view kView = "ACES 2.0 - HDR 1000 nits (P3 D65)";
 // libaom's cq-level. At this level, a render's noise and gradients code
 // without visible blocks or banding. The movie is a fraction of the frames'
 // size.
-inline constexpr std::int32_t kQuality = 20;
+inline constexpr base::bridge::ffmpeg::Quality kQuality{20};
 
 // libaom's cpu-used. This search encodes several times faster than the
 // slowest one. The file is a few percent larger at the same quality.
-inline constexpr std::int32_t kSpeed = 6;
+inline constexpr base::bridge::ffmpeg::Speed kSpeed{6};
 
 // A sequence of frames, checked and ready to encode.
 struct Sequence {
@@ -90,9 +92,9 @@ struct Sequence {
   std::array<std::int32_t, 2> origin{};
   std::array<std::int32_t, 2> size{};
   // The width of a pixel over its height, as displayed.
-  ext::ffmpeg::Rational sample_aspect_ratio;
+  base::quantity::Rational sample_aspect_ratio;
   // The movie's pictures per second.
-  ext::ffmpeg::Rational frame_rate;
+  base::quantity::Rational frame_rate;
 };
 
 // Reads the sequence of `files`, the frames of one render product, given in
@@ -107,28 +109,28 @@ struct Sequence {
 // and what is wrong, or lists the frames missing between the first and the
 // last. Fails with kNotFound when a file does not exist, and with
 // kUnavailable when a file cannot be read.
-[[nodiscard]] std::expected<Sequence, core::Error> ReadSequence(
+[[nodiscard]] std::expected<Sequence, base::core::Error> ReadSequence(
     std::span<const std::string> files, std::string_view layer);
 
 // What Encode wrote.
 struct Encoded {
   // The movie's file.
-  ext::ffmpeg::MovieWritten written;
+  base::bridge::ffmpeg::MovieWritten written;
   // The movie's measured light levels.
-  ext::ffmpeg::ContentLightLevel light_level;
+  base::bridge::ffmpeg::ContentLightLevel light_level;
   // The time both passes took.
   std::chrono::duration<double> time{};
 };
 
 // Encodes `sequence` into the MP4 movie `file`, in two passes. The progress
 // shows them as the phases "Measuring <file>" and "Encoding <file>"
-// (include/umbra/core/progress.h). Encode writes the movie under its name
-// with .tmp appended. Once the movie is complete, Encode renames it over
+// (include/umbra/base/diagnostic/progress.h). Encode writes the movie under its
+// name with .tmp appended. Once the movie is complete, Encode renames it over
 // `file`, so a failure leaves nothing behind. Fails with kNotFound when the
 // OpenColorIO config lacks kDisplay or kView, or when a frame no longer
 // exists. Fails with kUnavailable when a frame cannot be read or the movie
 // cannot be written.
-[[nodiscard]] std::expected<Encoded, core::Error> Encode(
+[[nodiscard]] std::expected<Encoded, base::core::Error> Encode(
     const Sequence& sequence, std::string_view file);
 
 }  // namespace umbra::movie

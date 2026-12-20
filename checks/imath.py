@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Imath is named only in umbra::math and in the bridges of ext.
+"""Imath is named only in umbra::base::math and in the bridges.
 
 umbra's code names umbra's math types. Imath is the framework underneath
 (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md and
 docs/adr/0067-the-rest-of-imath-carries-its-space.md). Only two places name
 it:
 
-- the module ``umbra::math``: ``include/umbra/math/`` and ``src/math/``;
-- the bridges: ``include/umbra/ext/`` and ``src/ext/``.
+- the module ``umbra::base::math``: ``include/umbra/base/math/`` and
+  ``src/base/math/``;
+- the bridges: ``include/umbra/base/bridge/`` and ``src/base/bridge/``.
 
 A C++ file anywhere else fails when it:
 
@@ -34,12 +35,12 @@ from checks import sources
 # The rule that names this validator's failures.
 RULE = "imath"
 
-# Where Imath may be named: umbra::math and the bridges.
+# Where Imath may be named: umbra::base::math and the bridges.
 ALLOWED = (
-    "include/umbra/math/",
-    "src/math/",
-    "include/umbra/ext/",
-    "src/ext/",
+    "include/umbra/base/math/",
+    "src/base/math/",
+    "include/umbra/base/bridge/",
+    "src/base/bridge/",
 )
 
 # What names Imath, each with the words of its failure.
@@ -55,7 +56,7 @@ NAMES = (
     ),
     (
         re.compile(r"\bimath_internal\b"),
-        "names 'imath_internal', umbra::math's way to Imath",
+        "names 'imath_internal', umbra::base::math's way to Imath",
     ),
 )
 
@@ -64,7 +65,7 @@ COMMENT = re.compile(r"//.*$")
 
 
 def applies_to(path: str) -> bool:
-    """Returns whether the file is C++ outside umbra::math and ext."""
+    """Returns whether the file is C++ outside base/math and the bridges."""
     return sources.is_cpp(path) and not path.startswith(ALLOWED)
 
 
@@ -87,8 +88,8 @@ def validate(path: str, text: str) -> list[report.Failure]:
                 failures.append(
                     report.Failure(
                         RULE,
-                        f"{words}: outside umbra::math and the bridges, "
-                        "use umbra::math's types",
+                        f"{words}: outside umbra::base::math and the bridges,"
+                        " use umbra::base::math's types",
                         path,
                         number,
                     )
@@ -107,7 +108,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         The process exit status: 0 when no file names Imath, 1 otherwise.
     """
     return sources.validator_main(
-        "Imath named outside umbra::math", applies_to, validate, argv
+        "Imath named outside umbra::base::math", applies_to, validate, argv
     )
 
 

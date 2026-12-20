@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The fuzz target of the read of a checkpoint (resume::ReadCheckpoint,
-// include/umbra/resume/resume.h). It tests what umbra makes of the parts of
-// the OpenEXR file that a run directory holds. That file outlives the build
-// that wrote it, and may be anyone's. The input is the file as
+// The fuzz target of the read of a checkpoint
+// (coordinator::checkpoint::ReadCheckpoint,
+// include/umbra/coordinator/checkpoint/resume.h). It tests what umbra makes of
+// the parts of the OpenEXR file that a run directory holds. That file outlives
+// the build that wrote it, and may be anyone's. The input is the file as
 // fuzz/memory_exr.h lays it out, behind the OpenImageIO bridge's functions.
 // See fuzz/fuzz.h for fuzzing.
 //
@@ -31,16 +32,17 @@
 
 #include "fuzz.h"
 #include "memory_exr.h"
-#include "umbra/core/error.h"
-#include "umbra/render/checkpoint.h"
-#include "umbra/resume/checkpoint_file.h"
-#include "umbra/resume/resume.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/coordinator/checkpoint/checkpoint.h"
+#include "umbra/coordinator/checkpoint/checkpoint_file.h"
+#include "umbra/coordinator/checkpoint/resume.h"
 
 namespace umbra::fuzz {
 namespace {
 
-using core::ErrorCode;
-using resume::StoredCheckpoint;
+using base::core::ErrorCode;
+using coordinator::checkpoint::StoredCheckpoint;
 
 // The path that the checkpoint is read from and written to. It names the
 // checkpoint in errors only.
@@ -50,16 +52,22 @@ constexpr std::string_view kPath = "checkpoint";
 // pixel. A run resumes from no other checkpoint.
 bool HoldsItsOwnPasses(const StoredCheckpoint& stored) {
   return std::ranges::all_of(
-      stored.frame.products, [](const render::CheckpointProduct& product) {
+      stored.frame.products,
+      [](const coordinator::checkpoint::CheckpointProduct& product) {
         const auto ranges = product.ranges.ranges();
-        return ranges.empty() || ranges.back().end <= product.samples_per_pixel;
+        // A range's end is one past its last pass, so it is at most the
+        // number of the product's passes.
+        return ranges.empty() ||
+               ranges.back().end <=
+                   base::quantity::PassIndex() +
+                       base::quantity::PassesOf(product.samples_per_pixel);
       });
 }
 
 // Writes `stored`, reads it back and checks that it is written the same.
 void RoundTrip(const StoredCheckpoint& stored) {
-  const auto written =
-      resume::WriteCheckpoint(kPath, stored.identity, stored.frame);
+  const auto written = coordinator::checkpoint::WriteCheckpoint(
+      kPath, stored.identity, stored.frame);
   if (!written.has_value()) {
     const ErrorCode code = written.error().code();
     Require(code == ErrorCode::kInternal || code == ErrorCode::kUnavailable,
@@ -69,11 +77,12 @@ void RoundTrip(const StoredCheckpoint& stored) {
   }
   const std::span<const std::byte> file = ExrFile();
   const std::vector<std::byte> first(file.begin(), file.end());
-  const auto again = resume::ReadCheckpoint(kPath);
+  const auto again = coordinator::checkpoint::ReadCheckpoint(kPath);
   Require(again.has_value(), "a checkpoint written reads back");
-  Require(
-      resume::WriteCheckpoint(kPath, again->identity, again->frame).has_value(),
-      "a checkpoint read back can be written again");
+  Require(coordinator::checkpoint::WriteCheckpoint(kPath, again->identity,
+                                                   again->frame)
+              .has_value(),
+          "a checkpoint read back can be written again");
   Require(std::ranges::equal(ExrFile(), first),
           "a checkpoint read back is written the same");
 }
@@ -86,10 +95,11 @@ void RoundTrip(const StoredCheckpoint& stored) {
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size) {
   umbra::fuzz::SetExrFile(umbra::fuzz::InputBytes(data, size));
-  const auto stored = umbra::resume::ReadCheckpoint(umbra::fuzz::kPath);
+  const auto stored =
+      umbra::coordinator::checkpoint::ReadCheckpoint(umbra::fuzz::kPath);
   if (!stored.has_value()) {
     umbra::fuzz::Require(
-        stored.error().code() == umbra::core::ErrorCode::kUnavailable,
+        stored.error().code() == umbra::base::core::ErrorCode::kUnavailable,
         "a file that is no checkpoint fails with kUnavailable");
     return 0;
   }

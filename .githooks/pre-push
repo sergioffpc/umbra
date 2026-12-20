@@ -11,16 +11,17 @@ committed, and GitHub verifies the signatures in CI.
 
 When the refs and commits are valid, the checks the push needs run on the
 working tree. They follow the files the new commits change, those on no
-branch of the remote yet, each of the kind ``python3 -m forge ci --changes``
-gives it (forge/changes.py):
+branch of the remote yet, each with the checks that the components of
+``python3 -m forge ci --changes`` give its path (forge/changes.py):
 
 - the shared validators run over every changed file still present;
-- a ``python`` file has pylint run over every Python file, since any may
-  import it, and a ``workflows`` file actionlint over every workflow;
-- a ``cpp`` file has the debug preset built and every test run
-  (``python3 -m forge check``), unless the tree of every pushed commit
-  passed them already. The tree, not the patch: a rebase that keeps the
-  patch changes the tree that is built.
+- a file that needs lint-python has pylint run over every Python file,
+  since any may import it, and one that needs lint-workflows actionlint
+  over every workflow;
+- a file that needs check-umbra-debug has the debug preset built and every
+  test run (``python3 -m forge check``), unless the tree of every pushed
+  commit passed them already. The tree, not the patch: a rebase that keeps
+  the patch changes the tree that is built.
 
 A build and test may pass on a clean working tree: nothing changed, staged
 or untracked. They then record the tree of HEAD in CHECKED_TREES. That file
@@ -212,21 +213,21 @@ def validate(files: Sequence[str]) -> int:
     return conventions.run(present, sources.read_working_tree)
 
 
-def lint_scripts(kinds: set[changes.Kind]) -> int:
-    """Runs pylint and actionlint as the kinds of the changed files ask.
+def lint_scripts(needs: changes.Needs) -> int:
+    """Runs pylint and actionlint as the checks of the changed files ask.
 
     Returns:
         The process exit status: 0 when every linter passes, 1 otherwise.
     """
     tracked = sources.tracked()
     status = 0
-    if changes.Kind.PYTHON in kinds:
+    if changes.Check.LINT_PYTHON in needs:
         print("pre-push: pylint on every Python file", file=sys.stderr)
         python = [path for path in tracked if sources.is_python(path)]
         status = lint.pylint(python) or status
     else:
         skip("pylint", "the commits change no Python")
-    if changes.Kind.WORKFLOWS in kinds:
+    if changes.Check.LINT_WORKFLOWS in needs:
         print("pre-push: actionlint on every workflow", file=sys.stderr)
         workflows = [path for path in tracked if sources.is_workflow(path)]
         status = lint.actionlint(workflows) or status
@@ -268,19 +269,22 @@ def build_and_test() -> int:
     )
 
 
-def build_and_test_if_needed(push: Push, kinds: set[changes.Kind]) -> int:
+def build_and_test_if_needed(push: Push, needs: changes.Needs) -> int:
     """Builds and tests, unless the push changes no C++ or was checked.
 
     Args:
         push: What the push sends.
-        kinds: The kinds of the files its commits change.
+        needs: The checks that the files its commits change need.
 
     Returns:
         The process exit status: 0 when skipped or passed, 1 otherwise.
     """
     check = "debug build and tests"
-    if changes.Kind.CPP not in kinds:
-        skip(check, "the commits change no C++" if kinds else "no new commit")
+    if changes.Check.CHECK_UMBRA_DEBUG not in needs:
+        skip(
+            check,
+            "no changed file needs it" if needs else "no new commit",
+        )
         return 0
     checked = checked_trees()
     if all(tree in checked for tree in push.trees):
@@ -336,12 +340,12 @@ def main(argv: Sequence[str], refs: Iterable[str]) -> int:
     if status or not push.trees:
         return status
     files = changed_files(push.commits)
-    kinds = {changes.kind_of(path) for path in files}
+    needs = changes.merge(changes.needs_of_path(path) for path in files)
     status = validate(files)
-    status = lint_scripts(kinds) or status
+    status = lint_scripts(needs) or status
     if status:
         return status
-    return build_and_test_if_needed(push, kinds)
+    return build_and_test_if_needed(push, needs)
 
 
 if __name__ == "__main__":

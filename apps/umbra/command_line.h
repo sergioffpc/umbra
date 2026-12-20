@@ -24,8 +24,9 @@
 #include <string_view>
 #include <vector>
 
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/identity/network.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -157,14 +158,14 @@ struct ParsedCommandLine {
 // - a missing or rejected value, or a value given to a flag;
 // - an argument where none is expected, or one not among the command's
 //   argument choices.
-[[nodiscard]] std::expected<ParsedCommandLine, core::Error> Parse(
+[[nodiscard]] std::expected<ParsedCommandLine, base::core::Error> Parse(
     const CommandSpec& program, std::span<const CommandSpec> commands,
     std::span<const char* const> args UMBRA_LIFETIMEBOUND);
 
 // The error for `name` where a command of `program` is expected, such as
 // "'foo' is not an umbra command; see 'umbra --help'".
-[[nodiscard]] core::Error NotACommand(const CommandSpec& program,
-                                      std::string_view name);
+[[nodiscard]] base::core::Error NotACommand(const CommandSpec& program,
+                                            std::string_view name);
 
 // The help of the program: the usage line with the global options, then the
 // commands with their summaries.
@@ -181,7 +182,7 @@ struct ParsedCommandLine {
 // port is a decimal number from 1 to 65535. Port 0 is refused, since it
 // asks the system to choose and names no port. Fails with
 // kInvalidArgument, naming `option`, on any other text.
-[[nodiscard]] std::expected<std::uint16_t, core::Error> ParsePort(
+[[nodiscard]] std::expected<base::identity::Port, base::core::Error> ParsePort(
     std::string_view text, std::string_view option);
 
 }  // namespace umbra::cli

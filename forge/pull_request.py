@@ -1,17 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The branch name, title, commits and reference images of a pull request.
+"""The branch name, commits, title and description of a pull request.
 
 On a pull request event, the pull request is that of the event. On another
 event, such as a dispatched run, it is the open pull request whose head is
 the branch of the run. When there is none, the command skips the checks with
-a notice. The checks run in order, and stop at the first that fails:
+a notice.
+
+The checks form two sets, one per flavor. The checks of a set run in order,
+and stop at the first that fails.
+
+``ci --branch-and-commits`` checks the branch and its commits. The
+conventions job of the ci workflow runs it:
 
 1. The branch name follows git flow. Dependabot's branches
    (dependabot/<ecosystem>/<dependency>) are exempt.
-2. The title is a Conventional Commit. Features and bugfixes are
-   squash-merged, and the title becomes the commit header on develop.
-3. Every commit has a signature that GitHub verified. Every commit is a
+2. Every commit has a signature that GitHub verified. Every commit is a
    Conventional Commit that carries its author's Developer Certificate of
    Origin sign-off. Bots, such as Dependabot and the submodules workflow,
    are exempt from the sign-off.
@@ -24,17 +28,23 @@ a notice. The checks run in order, and stop at the first that fails:
       their own pull requests.
    c. GitHub lists at most MAX_COMMITS commits of a pull request. So a pull
       request with that many commits or more fails.
-4. The description names, by its path, every reference image
+
+``ci --title-and-description`` checks what the author writes on GitHub. The
+pull-request workflow runs it, on the ``edited`` event too:
+
+1. The title is a Conventional Commit. Features and bugfixes are
+   squash-merged, and the title becomes the commit header on develop.
+2. The description names, by its path, every reference image
    (tests/references/*.exr) that the pull request changes, adds or removes.
    The description says why each changed, and shows the old image, the new
-   one and their difference (CONTRIBUTING.md, Pull requests). The ``edited``
-   event runs the checks again when the description changes.
+   one and their difference (CONTRIBUTING.md, Pull requests).
 
 The command needs the GitHub Actions variables GITHUB_EVENT_NAME,
 GITHUB_EVENT_PATH, GITHUB_REF_NAME and GITHUB_REPOSITORY. It needs gh,
 authenticated by GH_TOKEN.
 
-Usage: python3 -m forge ci --pull-request
+Usage: python3 -m forge ci --branch-and-commits
+       python3 -m forge ci --title-and-description
 """
 
 import argparse
@@ -238,35 +248,36 @@ def check_reference_names(pull: PullRequest) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Checks the pull request of the run, if any.
+    """Runs one set of checks on the pull request of the run, if any.
 
     Args:
-        argv: The arguments without the program name. There are none.
+        argv: The arguments without the program name: one of
+            --branch-and-commits and --title-and-description.
 
     Returns:
         The process exit status: 0 when every check passes or there is no
         pull request, 1 otherwise.
     """
-    argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(
-        argv
-    )
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sets = parser.add_mutually_exclusive_group(required=True)
+    sets.add_argument("--branch-and-commits", action="store_true")
+    sets.add_argument("--title-and-description", action="store_true")
+    args = parser.parse_args(argv)
+    if args.branch_and_commits:
+        skipped = "the branch name and commit checks"
+        checks = (check_branch_name, check_commits)
+    else:
+        skipped = "the title and description checks"
+        checks = (check_title, check_reference_names)
     pull = lookup()
     if pull is None:
         branch = github.variable("GITHUB_REF_NAME")
         github.notice(
-            f"{branch} has no open pull request:"
-            " the branch name, title, commit and reference checks are"
-            " skipped",
+            f"{branch} has no open pull request: {skipped} are skipped",
             title="No pull request",
         )
         return 0
     print(f"Pull request #{pull.number}: {pull.title}", flush=True)
-    checks = (
-        check_branch_name,
-        check_title,
-        check_commits,
-        check_reference_names,
-    )
     for check in checks:
         status = check(pull)
         if status:

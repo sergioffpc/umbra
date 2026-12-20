@@ -9,7 +9,7 @@
 // the bytes that the encoders send.
 //
 // The connection is a transport of its own. It moves the bytes, and
-// Connection frames them (include/umbra/cluster/connection.h).
+// Connection frames them (include/umbra/network/transport/connection.h).
 //
 // The pieces. TCP may cut a stream anywhere (RFC 9293, section 2.2). So the
 // pieces vary in size, cycling from 1 to 16 bytes. The header of a frame
@@ -25,11 +25,12 @@
 #include <vector>
 
 #include "fuzz.h"
-#include "umbra/cluster/connection.h"
-#include "umbra/cluster/frame.h"
-#include "umbra/cluster/transport.h"
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/build.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/network/transport/connection.h"
+#include "umbra/network/transport/frame.h"
+#include "umbra/network/transport/transport.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -37,14 +38,14 @@ namespace umbra::fuzz {
 
 // The build of umbra of every recorded stream. The seeds' greetings carry
 // it, and the fuzz target reads them as an end of that build. It is fixed,
-// not cluster::ThisBuild. So the corpus does not change with each commit, and
-// its greetings get past the check of the build to what follows.
-[[nodiscard]] inline cluster::Build RecordedBuild() {
+// not base::core::ThisBuild. So the corpus does not change with each
+// commit, and its greetings get past the check of the build to what follows.
+[[nodiscard]] inline base::core::Build RecordedBuild() {
   return {.version = "0.0.0", .commit = "recorded"};
 }
 
 // One end of a connection, whose peer sent `stream`. Used from one thread.
-class ReplayConnection final : public cluster::Connection {
+class ReplayConnection final : public network::transport::Connection {
  public:
   // The end whose peer sent `stream`, which outlives the end. `stream` is
   // empty for an end that only sends.
@@ -69,8 +70,9 @@ class ReplayConnection final : public cluster::Connection {
   // frame's header.
   [[nodiscard]] std::span<const std::byte> SentPayload() const
       UMBRA_LIFETIMEBOUND {
-    Require(sent_.size() >= cluster::kFrameHeaderBytes, "a message is framed");
-    return std::span(sent_).subspan(cluster::kFrameHeaderBytes);
+    Require(sent_.size() >= network::transport::kFrameHeaderBytes,
+            "a message is framed");
+    return std::span(sent_).subspan(network::transport::kFrameHeaderBytes);
   }
 
  private:
@@ -78,11 +80,11 @@ class ReplayConnection final : public cluster::Connection {
   static constexpr std::size_t kLargestPiece = 16;
 
   // See Connection: keeps every byte, unless the connection is shut.
-  std::expected<std::size_t, core::Error> WriteSome(
+  std::expected<std::size_t, base::core::Error> WriteSome(
       std::span<const std::byte> bytes, Flush /*flush*/) override {
     if (shut_) {
-      return std::unexpected(
-          core::Error(core::ErrorCode::kUnavailable, "the stream is shut"));
+      return std::unexpected(base::core::Error(
+          base::core::ErrorCode::kUnavailable, "the stream is shut"));
     }
     sent_.insert(sent_.end(), bytes.begin(), bytes.end());
     return bytes.size();
@@ -90,10 +92,10 @@ class ReplayConnection final : public cluster::Connection {
 
   // See Connection. Gives the next piece of the stream, and the stream's end
   // once it is all read or shut. It never waits.
-  std::expected<Chunk, core::Error> ReadSome(
+  std::expected<Chunk, base::core::Error> ReadSome(
       std::span<std::byte> into, std::chrono::nanoseconds /*wait*/) override {
     if (shut_ || rest_.empty()) {
-      return Chunk{.stream = Stream::kEnded, .bytes = 0};
+      return Chunk{.stream = Stream::kEnded, .bytes = base::quantity::Bytes(0)};
     }
     const std::size_t piece = (pieces_ % kLargestPiece) + 1;
     ++pieces_;
@@ -101,7 +103,8 @@ class ReplayConnection final : public cluster::Connection {
     std::ranges::copy(rest_.first(count), into.begin());
     rest_ = rest_.subspan(count);
     consumed_ += count;
-    return Chunk{.stream = Stream::kBytes, .bytes = count};
+    return Chunk{.stream = Stream::kBytes,
+                 .bytes = base::quantity::Bytes(count)};
   }
 
   // See Connection.

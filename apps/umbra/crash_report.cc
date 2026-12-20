@@ -16,7 +16,7 @@
 //    (PrepareStackTraces, stack_trace.h). That is the version text, the
 //    program's path, the symbolizer and the unwinder's tables.
 // 2. Give the calling thread its alternate stack
-//    (include/umbra/core/signal_stack.h).
+//    (include/umbra/base/thread/signal_stack.h).
 // 3. Install the handler on each fatal signal:
 //    a. SA_ONSTACK makes the handler run on the alternate stack.
 //    b. Every fatal signal is blocked while the handler runs. A fault
@@ -51,6 +51,7 @@
 #include <atomic>
 #include <bit>
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -59,8 +60,8 @@
 #include <system_error>
 
 #include "stack_trace.h"
-#include "umbra/core/error.h"
-#include "umbra/core/signal_stack.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/thread/signal_stack.h"
 
 namespace umbra {
 namespace {
@@ -75,10 +76,9 @@ constexpr std::array kFatalSignals = {
 // of 10 ms. The 200 steps make two seconds.
 constexpr int kWaitSteps = 200;
 
-// How long a report may take before its watchdog ends the process anyway,
-// in seconds. The report may wait for a dlopen in another thread
-// (stack_trace.h).
-constexpr unsigned kWatchdogSeconds = 10;
+// How long a report may take before its watchdog ends the process anyway.
+// The report may wait for a dlopen in another thread (stack_trace.h).
+constexpr std::chrono::seconds kWatchdog{10};
 
 // Whether a thread has claimed the report. The first thread that reports
 // sets it. It is global, since the handler reaches nothing but globals.
@@ -228,7 +228,7 @@ void WriteReport(int signal, const siginfo_t& info, const ucontext_t& context) {
   // Static, since the alternate stack is small and only one thread reports.
   static Walk walk;
   static ObjectList objects;
-  ReportText text;
+  ReportText text(STDERR_FILENO);
   WriteHeader(text, signal, info, context);
   WalkStack(walk, context);
   text.Append("stack, innermost first:\n");
@@ -247,15 +247,16 @@ void EndReport(int /*alarm*/) {
   RaiseDefault(reported_signal.load(std::memory_order_acquire));
 }
 
-// Arms SIGALRM to end the process with `signal` in kWatchdogSeconds. The
-// alarm fires only if the report has not ended the process by then.
+// Arms SIGALRM to end the process with `signal` in kWatchdog. The alarm
+// fires only if the report has not ended the process by then.
 void StartWatchdog(int signal) {
   reported_signal.store(signal, std::memory_order_release);
   struct sigaction action{};
   action.sa_handler = EndReport;
   sigemptyset(&action.sa_mask);
   sigaction(SIGALRM, &action, nullptr);
-  alarm(kWatchdogSeconds);
+  // alarm takes its time as whole seconds.
+  alarm(static_cast<unsigned>(kWatchdog.count()));
 }
 
 // Waits up to two seconds for the reporting thread to end the process.
@@ -285,9 +286,9 @@ void Report(int signal, siginfo_t* info, void* context) {
 
 }  // namespace
 
-std::expected<void, core::Error> InstallCrashReport() {
+std::expected<void, base::core::Error> InstallCrashReport() {
   PrepareStackTraces();
-  core::ConfigureThreadSignalStack();
+  base::thread::ConfigureThreadSignalStack();
   struct sigaction action{};
   action.sa_sigaction = Report;
   action.sa_flags = SA_SIGINFO | SA_ONSTACK;
@@ -297,10 +298,10 @@ std::expected<void, core::Error> InstallCrashReport() {
   }
   for (const int signal : kFatalSignals) {
     if (sigaction(signal, &action, nullptr) != 0) {
-      return std::unexpected(
-          core::Error(core::ErrorCode::kUnavailable,
-                      std::format("cannot install the crash report: {}",
-                                  std::generic_category().message(errno))));
+      return std::unexpected(base::core::Error(
+          base::core::ErrorCode::kUnavailable,
+          std::format("cannot install the crash report: {}",
+                      std::generic_category().message(errno))));
     }
   }
   return {};

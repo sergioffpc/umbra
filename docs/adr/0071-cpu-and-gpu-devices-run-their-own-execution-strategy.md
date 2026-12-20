@@ -1,5 +1,15 @@
 # CPU and GPU devices run their own execution strategy, and share the math
 
+Revised by
+docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md.
+A batch gains a third limit: the device must finish it before the others
+finish the rest. Once every device shows a time, the share of the passes
+at hand follows each device's rate. A device's time lasts the run.
+
+Built since this record: the lights of the sky. A ray that leaves the scene
+adds the light of the domes and distant lights it sees, weighed by MIS
+(`include/umbra/render/backend/integrator/light_met.h`).
+
 This decision revises four records:
 
 - docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md. Under
@@ -22,13 +32,18 @@ Some of this decision is built:
 - A CPU device renders its batches in tiles. Each thread carries a tile's
   paths through the stages of the path tracer, in a buffer of its own (#883,
   #884).
+- A GPU device runs the path tracer as a wavefront over paths of a fixed
+  capacity (#103). A render uses every CPU node and every usable GPU, and
+  they share each frame.
+- A GPU's host thread sleeps while a batch runs. `BM_Render` measures the
+  CPU alone, the GPU alone and both over one counter. A run ends with the
+  `device-share` hint (#877). Each device counts the rays it traces, and
+  `BM_Render` reports rays per second beside samples per second (#1104).
+- A GPU that fails as it renders sits the run out, and the passes it lost
+  go back to the coordinator (#878).
 
-The rest is decided and not built: the lights of the sky (#885), the GPU's
-path tracer (#103), and what the other issues of map #873 build.
-
-Until #103, a GPU device computes no light, so it must not share a frame
-with a CPU device. Renders leave the GPUs out, with a warning. They refuse a
-GPU that `--devices` names.
+The rest is decided and not built: the lights of the sky (#885), and what
+the other issues of map #873 build.
 
 ## Why
 
@@ -88,34 +103,88 @@ that fails does to the others.
   `src/device/gpu/`, the path queues included. `integrator` keeps what one
   path computes at each stage, which both backends call.
 - A render on `cpu0` and one on `gpu0` still match within noise. The device
-  agreement test of `tests/integrator/` keeps them so.
+  agreement tests of `tests/render/backend/integrator/` keep them so.
 
 ### A GPU device runs a wavefront
 
-- A GPU device's paths live in queues in the GPU's memory. The queues have a
-  fixed capacity of paths in flight, on the order of a million, as
-  pbrt-v4's do. The capacity does not depend on the size of the image or of
-  the batch. The queues are allocated at the device's first render
+- A GPU device's paths live in arrays in the GPU's memory, with queues of
+  their indices between the stages. They have a fixed capacity of paths in
+  flight, 2²⁰, as pbrt-v4's do. A path takes 276 bytes, so the paths take
+  276 MiB. The capacity does not depend on the size of the image or of the
+  batch. The paths are allocated at the device's first render
   (docs/adr/0003-no-allocations-on-the-hot-path.md).
-- A batch of passes is rendered in waves of pixel and pass, up to that
-  capacity. Each stage is a kernel on the device's stream:
-  1. camera rays;
-  2. intersection;
-  3. shading;
-  4. direct lighting and shadow rays;
-  5. the next bounce;
-  6. the film's accumulation.
+- A batch's samples are numbered pass after pass. A wave takes as many as
+  the paths hold: whole passes when a pass fits, or a part of one pass. So
+  a product of more pixels than the paths renders in more waves.
+- Each stage is an OptiX launch of a ray generation program on the device's
+  stream:
+  1. the wave's counters, in one thread;
+  2. the camera rays;
+  3. the intersection;
+  4. the shading, which draws a light and the next bounce;
+  5. the shadow rays;
+  6. the paths left after the bounces: each runs to its end in one thread;
+  7. the film's accumulation.
 
-  The host waits once per batch, never between stages.
+  Stages 3 to 5 run `kWavefrontBounces` times, 8. A stage takes the paths
+  still going from the queue the stage before filled. Each launch is as
+  wide as the wave, and a thread past the queue's length returns. The
+  queues' lengths stay in the GPU's memory, so the host never reads them.
+  Stage 6 bounds the launches of a wave without knowing how many paths go
+  on, and few paths are left after 8 bounces.
+- The host waits once per batch, never between stages.
 - Samples of one pixel, from different passes of a batch, may be in flight
   at once and end in any order. The film's accumulation reads a pixel's mean
   and writes it back. So it must never run on one pixel from two threads at
-  a time. #103 settles how, by measuring. The candidates are:
-  - waves that hold each pixel once;
-  - a sum per pixel over the batch, folded into the film at the batch's
-    end;
-  - atomics.
+  a time. A wave holds each pixel the same number of times, and stage 7
+  folds them into the film in one thread a pixel. Three ways were measured,
+  each with stages 1 to 6 alike:
+  - **A, chosen**: each wave folds its samples into the film, one thread a
+    pixel.
+  - **B**: one thread a pixel adds each wave's samples to a sum per pixel
+    over the batch. One more launch folds the sums into the film at the
+    batch's end. The sums take 48 bytes a pixel.
+  - **C**: each path adds its sample to its pixel's sum with atomics. The
+    sums are folded at the batch's end, as in B.
+
+  `BM_Render` measured them on an RTX 5070 Ti, driver 620.73, in the
+  release build. Each figure is the median of 4 to 6 runs of 3 repetitions, in
+  millions of samples per second. The runs of the three alternated, with a
+  load average of 1 to 25 on 64 threads, from other work.
+
+  | case                     | A     | B     | C     |
+  | ------------------------ | ----- | ----- | ----- |
+  | plane, 512², 16 passes   | 331.2 | 325.6 | 309.3 |
+  | plane, 512², 256 passes  | 366.5 | 365.6 | 345.3 |
+  | plane, 1080p, 16 passes  | 335.5 | 318.6 | 305.0 |
+  | plane, 1080p, 256 passes | 357.9 | 349.4 | 332.5 |
+  | cloud, 512², 16 passes   | 249.8 | 246.9 | 238.0 |
+  | cloud, 512², 256 passes  | 270.1 | 269.3 | 259.0 |
+  | cloud, 1080p, 16 passes  | 270.3 | 260.2 | 252.1 |
+  | cloud, 1080p, 256 passes | 286.7 | 281.2 | 271.1 |
+
+  The cases write one var, color. With four vars, A leads B by −0.3% to 5%
+  and C by 4% to 12%, as with one. A is the fastest, or level with B within
+  the runs' spread, in every case. It needs no sums and no fold. C is the
+  slowest: twelve atomics a sample cost more than a thread that sums a
+  pixel's samples in order.
 - Sorting paths by material before shading is left until it is measured.
+
+### The driver allocates in each launch
+
+- umbra's code allocates nothing as a GPU renders a batch, on the host or
+  on the GPU. `optixLaunch` allocates on the host, inside the driver: 6
+  times a launch, with driver 620.73. A wave takes 28 launches. `BM_Render`
+  renders the plane at 512², 16 passes, in 2 batches of 5 waves in all:
+  140 launches, and 842 allocations. With 100 more launches a wave, it
+  counts 3,000 more.
+- A launch hands a stage's paths to the GPU's threads. Like oneTBB's
+  hand-out of a CPU's tiles, it is the scheduler's work, outside the hot
+  path of docs/adr/0003-no-allocations-on-the-hot-path.md. No sample
+  allocates.
+- A CUDA graph would launch a wave's stages in one call. But `optixLaunch`
+  cannot be captured into one: the capture fails with
+  `OPTIX_ERROR_CUDA_ERROR`.
 
 ### A CPU device renders tiles, each through a wavefront of its own
 

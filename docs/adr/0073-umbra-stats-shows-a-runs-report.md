@@ -1,0 +1,107 @@
+# umbra stats shows a run's report
+
+This decision builds on docs/adr/0023-phases-are-timed-and-reported.md and
+docs/adr/0030-a-run-writes-into-its-own-directory.md. Under them, every
+render writes one `stats.<frame>.json` per frame into its run directory. It
+also has the nlohmann/json bridge
+(docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md) read JSON. The
+bridge used to write JSON and never parse it.
+
+## Why
+
+A render ends with each frame's summary and the cluster map. They give the
+render's time, the slowest sync and commit, peak memory, and each render
+node's and device's passes. The stats report holds much more: each phase's
+time and work, each product's file, each render node's load, sync by prim
+type, films and system, and each device's commit and batches. A person reads
+all that only through `jq`, one field at a time, with the field names of
+`apps/umbra/diagnostics.md` at hand.
+
+The figures could instead be printed at the end of every render. But a
+render's end is read at a glance, and ADR 0023 keeps its lines short. A
+render on a farm also ends in a log that nobody watches. The figures are
+needed later, when someone asks why a frame took as long as it did.
+
+## The decision
+
+`umbra stats <run directory>` reads the run's stats files and shows them,
+on stdout:
+
+- the run: its scene, its render settings and umbra's build;
+- for a run of one frame, or with `--frame`, the frame's detail: its time
+  split by phase, each product, each render node and each device;
+- for a run of several frames, the run's totals by phase, its slowest
+  frame and its largest peak memory, then one line per frame. The totals
+  also sum the IO: the loads' and the writes' time blocked and bytes, on
+  the disk and over network mounts, and the bytes received in films;
+- the hints the frames fired, each once.
+
+Each line holds one figure, or one subject with its qualifiers, as the
+frame summary and the cluster map do. A load's or a write's IO line gives
+its rate: the bytes it moved over its time blocked on IO. The films line
+gives the bytes received over the render's time. Bytes alone do not tell
+whether a disk or a link is the bottleneck. The numbers are formatted as
+the log formats them (`include/umbra/core/number_format.h`). `--node` keeps one
+render node of the frame. `--json` writes the frames' reports joined into
+one object, with the totals, for a script.
+
+The command takes a single stats file too. It reads files of the schema it
+writes, and refuses any other schema by name. It needs no scene, no device
+and no library but the JSON bridge. So it runs anywhere umbra runs,
+on any machine that holds the run directory.
+
+`--against=<base run directory>` compares the run with a base run, to
+tell whether a change made the render faster or slower. Frames are matched
+by their time code, and devices by their name, summed over the render
+nodes. Each figure shows the run's value, then the base's and the change in
+percent. A `*` marks a phase of a second or more that changed by more than
+5%, beyond the noise of one render. The IO figures compare the same way,
+without a mark. A base of another scene or other render settings gets a
+warning, and the comparison goes on. `--json` writes both runs' identities
+and totals, and each frame's pair of figures.
+
+A render that wrote any stats file ends with one line that names the
+command for its run directory:
+
+```text
+Stats: umbra stats renders/cornell_box/final/default
+```
+
+The nlohmann/json bridge parses JSON into umbra's JSON value. It still
+writes JSON as before. Parsing keeps an object's members in their order,
+and integers apart from floating-point numbers. A text that is not JSON
+fails with nlohmann's message, which names the line and column at fault.
+
+## Considered options
+
+- **Print every figure at the end of each render.** It turns the end of a
+  render into pages of figures that a glance cannot take in. It also shows
+  nothing of a run that has already ended.
+- **A `--stats` option of `umbra render`.** ADR 0039 removed `--stats`,
+  since every run writes its report. The option would come back only to
+  print, and only for the run it renders.
+- **A script beside umbra, in Python.** The release image has no Python
+  (docs/adr/0005-releases-are-a-chiseled-image.md). The figures would
+  also be formatted unlike the log's.
+- **Rebuild the coordinator's frame reports from the files, and reuse the
+  cluster map.** A reader of every field of the report, kept in step with
+  its writer, costs more than the presentation it would feed. The command
+  reads the fields it shows, and skips those that are absent or null.
+
+- **Compare the runs with `diff` over the text of each.** Every line
+  differs a little between two renders, so `diff` shows them all. It gives
+  no change in percent, and matches no frame or device by name.
+
+## Consequences
+
+- A person reads a run's figures without `jq` and without the schema at
+  hand, on the coordinator's machine or anywhere the run directory is
+  copied.
+- A change to umbra is measured on a scene by rendering it before and after,
+  then comparing the two run directories. Only runs of the same schema
+  compare.
+- The command is a reader of the report. A change to the schema changes the
+  command in the same pull request, and its tests catch a field it no
+  longer finds.
+- The JSON bridge reads as well as writes. Its value is the one tree for
+  both.

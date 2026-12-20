@@ -46,12 +46,12 @@ pelas stages, fazer a conta do tamanho do buffer, e prever o tamanho do batch se
 <div class="q" data-correct="0">
 <div class="prompt">Onde se juntam os samples de todos os render nodes de um product frame?</div>
 <div class="opts">
-<button>No product film, no coordinator.</button>
+<button>No product film, no coordinator node.</button>
 <button>No device film, no <code>cpu0</code>.</button>
 <button>No host film, no render node.</button>
 <button>No partial film, no delegate.</button>
 </div>
-<div class="why">Da lição 1: cada render node envia partial films, e o coordinator faz fold deles no product film.</div>
+<div class="why">Da lição 1: cada render node envia partial films, e o coordinator node faz fold deles no product film.</div>
 </div>
 
 <h2>A ideia central: uma stage de cada vez, sobre mil paths</h2>
@@ -71,7 +71,7 @@ sobre todos eles antes da seguinte. Cada stage encontra na cache o código e os 
 <tr><th>Stage</th><th>Lê</th><th>Escreve</th></tr>
 <tr><td>1 camera</td><td>câmara, sampler</td><td>ray e comprimentos de onda de cada path</td></tr>
 <tr><td>2 intersect</td><td>rays, BVHs</td><td>hits; a primeira superfície de cada ray da câmara</td></tr>
-<tr><td>3 shade</td><td>hits, throughput, materiais, luzes</td><td>luz das luzes encontradas; shadow rays; o ray e o β seguintes</td></tr>
+<tr><td>3 shade</td><td>hits, path throughput, materiais, luzes</td><td>luz das luzes encontradas; shadow rays; o ray e o β seguintes</td></tr>
 <tr><td>4 shadow</td><td>shadow rays, BVHs</td><td>a luz dos shadow rays que nada bloqueia</td></tr>
 <tr><td>5 gather</td><td>luz, comprimentos de onda, primeiras superfícies</td><td>as somas de cada pixel; as amostras largadas</td></tr>
 </table>
@@ -124,7 +124,7 @@ de que thread o leva.
 Um device pede sample passes ao pass counter em batches. Um batch curto desperdiça os seus custos fixos. Um longo deixa os
 outros devices à espera no fim do product, e atrasa um suspend ou um partial film. Por isso um batch dura cerca de
 <code>kBatchTarget</code> = 100 ms em qualquer device
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/device/batch_size.h"><code>batch_size.h</code></a>,
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/contract/pass/batch_size.h"><code>batch_size.h</code></a>,
 <a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md">ADR 0071</a>):
 </p>
 <ol class="flow">
@@ -144,7 +144,7 @@ faltam. Os batches encolhem, e os devices acabam quase juntos.</li>
 <tr><td>Os tiles entregues às threads</td><td><code>src/device/cpu/render.cc</code></td></tr>
 <tr><td>O arena preso ao NUMA node</td><td><code>src/device/cpu/arena.h</code></td></tr>
 <tr><td><code>kTileSize</code></td><td><code>include/umbra/device/cpu/cpu_device.h</code></td></tr>
-<tr><td>O tamanho de cada batch</td><td><code>include/umbra/device/batch_size.h</code></td></tr>
+<tr><td>O tamanho de cada batch</td><td><code>include/umbra/contract/pass/batch_size.h</code></td></tr>
 </table>
 
 <h2>Exercício</h2>

@@ -121,7 +121,7 @@ _PROGRAM() {
     return 0
   fi
   # --root=dir as one word, where COMP_WORDBREAKS has no '='. bash would
-  # take --root=renders for a file name, so a directory gets its '/' here.
+  # take --root=output for a file name, so a directory gets its '/' here.
   if [[ -z "${ended}" && "${cur}" == --*=* ]]; then
     _PROGRAM_value "${command}" "${cur%%=*}" "${cur#*=}"
     compopt +o filenames 2> /dev/null
@@ -310,8 +310,9 @@ std::string ValueFunction(std::string_view prefix,
 
 // The function that completes $2, an argument of the command $1 after $3
 // others. It completes to the argument choices, to the commands for a
-// <command>, or to the scenes for a <scene>. A command whose placeholder
-// has no "..." takes one argument, and completes none after it.
+// <command>, to the scenes for a <scene>, or to the directories for a
+// <dir>. A command whose placeholder has no "..." takes one argument, and
+// completes none after it.
 std::string ArgumentFunction(std::string_view prefix,
                              std::span<const CommandSpec> commands) {
   std::vector<std::string> branches;
@@ -325,6 +326,8 @@ std::string ArgumentFunction(std::string_view prefix,
           std::format("{}_words \"$({}_commands)\" \"$2\"", prefix, prefix);
     } else if (command.arguments.contains("<scene>")) {
       action = std::format("{}_scenes \"$2\"", prefix);
+    } else if (command.arguments.contains("<dir>")) {
+      action = std::format("{}_directories \"$2\"", prefix);
     } else {
       continue;
     }

@@ -22,7 +22,7 @@
 # -allow-unsupported-compiler for clang 23. Host code, the module's included,
 # stays clang + libc++ + lld, and calls the CUDA runtime API, linked
 # statically (CUDA::cudart_static), and OptiX through their bridges,
-# umbra::ext::cuda and umbra::ext::optix.
+# umbra::base::bridge::cuda and umbra::base::bridge::optix.
 #
 #   umbra_add_optix_programs(<target> SOURCES <file.cu>... FUNCTION <name>
 #                            NAMESPACE <namespace>)

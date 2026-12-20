@@ -335,6 +335,12 @@ DOWNLOADS = (
         GitHubReleases("koalaman/shellcheck"),
     ),
     Download(
+        "scc",
+        TOOLCHAIN,
+        "SCC_VERSION",
+        GitHubReleases("boyter/scc"),
+    ),
+    Download(
         "ctcache",
         TOOLCHAIN,
         "CTCACHE_VERSION",

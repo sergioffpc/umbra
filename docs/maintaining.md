@@ -29,74 +29,278 @@ A step that checks an image runs the forge command inside it. It uses
 `docker run` on a read-only mount of the checkout and `python3 -B`, so that
 nothing is written there.
 
-The jobs run these forge commands:
+Each job is named after what it runs, so that its name tells which job
+fails:
+
+- A job that runs a forge command starts with the command, then names what
+  it acts on: `check-umbra-debug`, `lint-cpp`, `bench-umbra`,
+  `audit-umbra-repeatable`, `release-umbra-image`.
+- A job whose main step is another tool's action starts with that action's
+  verb: `build-deps-image`, `analyze-cpp`, `scan-submodules`, `fuzz-daily`.
+- A job of CI's own upkeep starts with `ci-`: `ci-changes`, `ci-gate`,
+  `ci-prune-caches`, `ci-title-and-description`.
+- A job that calls a workflow takes the workflow's name: `fuzz`,
+  `vulnerabilities`.
+
+The jobs of `ci.yml` run these forge commands:
 
 | Job | Commands |
 | --- | --- |
-| The build jobs | `check --preset` with `debug`, `release`, `asan`, `tsan` and `rtsan`, with `--junit`, then `audit` on their build tree. When the tests fail, `check --summary`, and the JUnit report as an artifact. |
-| `coverage` | `coverage`, then `coverage --summary` |
-| `bench` | `bench --suite smoke`, `bench --suite quick`, `bench --baseline` and `bench --compare` |
-| `lint` | `lint --json`, which checks the formatting too, and `lint --only modules`. When the lint fails, `lint --summary`, and the records as an artifact. |
-| `penumbra` | `check --penumbra` |
-| The build jobs, and the `caches` job and workflow | `ci --trim-ccache`, `ci --prune-caches` and `ci --drop-caches`, which keep the compiler caches |
-| The other jobs | the commands that check what CI checks, such as `deps --pin`, `deps --third-party`, `lint --only descriptions`, `ci --gate` and `release --image` |
+| `check-umbra-debug`, `check-umbra-release`, `check-umbra-asan`, `check-umbra-tsan` and `check-umbra-rtsan` | `check --preset` with `debug`, `release`, `asan`, `tsan` and `rtsan`, with `--junit`, then `audit` on their build tree. When the tests fail, `check --summary`, and the JUnit report as an artifact. |
+| `coverage-umbra` | `coverage`, then `coverage --summary` |
+| `bench-umbra` | `bench --suite smoke`, `bench --suite quick`, `bench --baseline` and `bench --compare` |
+| `lint-cpp` | `lint --cpp --json`, then `lint --only modules` |
+| `lint-python`, `lint-workflows` and `lint-docs` | `lint --python --json`, `lint --workflows --json` and `lint --docs --json` |
+| The four lint jobs, when the lint fails | `lint --summary`, and the records as an artifact |
+| `check-penumbra` | `check --penumbra` |
+| The check jobs, `coverage-umbra` and `ci-prune-caches`, and the `caches` workflow | `ci --trim-ccache`, `ci --prune-caches` and `ci --drop-caches`, which keep the compiler caches |
+| `ci-conventions` | `deps --pin`, and `ci --branch-and-commits` |
+| `ci-night`, `ci-changes` and `ci-night-report` | `ci --nightly-start`, `ci --changes` and `ci --nightly-report` |
+| `ci-gate` | `ci --gate` |
+| The other jobs | the commands that check what CI checks, such as `deps --third-party`, `release --version` and `release --image` |
 
-The build and sanitizer jobs, `lint` and `release-image` run once per
-architecture. They form a matrix over an amd64 runner (`ubuntu-26.04`) and
-an arm64 runner (`ubuntu-26.04-arm`). Each runs natively, in the deps image
-of its architecture
+The jobs of the other workflows:
+
+| Workflow | Jobs |
+| --- | --- |
+| `pull-request` | `ci-title-and-description`, which runs `ci --title-and-description`, and `ci-dispatch`, which runs `ci --dispatch` when the base branch changes |
+| `caches` | `ci-drop-caches` |
+| `deps` | `image-published`, `build-toolchain-image`, `image-toolchain-manifest`, `build-deps-image`, `image-deps-manifest` and `deps-pin-devcontainer` |
+| `fuzz` | `fuzz-release`, `fuzz-daily`, `fuzz-daily-undefined` and `prune-weekly` |
+| `vulnerabilities` | `deps-vulnerability-ignores`, `scan-submodules`, `scan-umbra-image` and `scan-penumbra-image` |
+| `codeql` | `ci-changes`, `analyze-actions`, `analyze-cpp` and `analyze-python` |
+| `scorecard` | `analyze-scorecard` |
+| `submodules` | `deps-bump-submodules` and `deps-check-downloads` |
+| `release` | `release-tag`, `release-umbra-image`, `release-penumbra-image`, `release-umbra-index` and `release-github` |
+
+The check and sanitizer jobs, `lint-cpp`, `release-umbra-image` and
+`release-penumbra-image` run once per architecture. They form a matrix over
+an amd64 runner (`ubuntu-26.04`) and an arm64 runner (`ubuntu-26.04-arm`).
+Each runs natively, in the deps image of its architecture
 ([ADR 0029](adr/0029-linux-arm64-is-a-native-target.md)). Each is named
-after its job and its architecture, such as `build-debug (amd64)` and
-`build-debug (arm64)`.
+after its job and its architecture, such as `check-umbra-debug (amd64)` and
+`check-umbra-debug (arm64)`. The jobs of the fuzz workflow are named after
+their sanitizer, such as `fuzz-daily (address)`.
 
-| Event | Build and sanitizer jobs, `lint` | `build-release` |
-| --- | --- | --- |
-| A pull request | amd64 only | not run |
-| A push to `develop` or `main`, or a dispatched run | both architectures | both architectures |
+A run takes one of five profiles. The profile says which jobs the run may
+pay for. Of those, a job runs when the change needs it (see below):
 
-`release-image` runs only for a release or hotfix branch: on its pull
-request into `main`, and on a run dispatched on it. It always runs on both
-architectures (see [Versioning and releases](#versioning-and-releases)).
+| Profile | `check-umbra-debug` | The lint jobs and `check-penumbra` | The nightly jobs | `release-branch` |
+| --- | --- | --- | --- | --- |
+| `pull-request` | amd64 only | `lint-cpp` on amd64 only, on what the pull request changes | not run | not run |
+| `push` | both architectures | not run | not run | not run |
+| `nightly` | both architectures | `lint-cpp` on both architectures, every file | run | not run |
+| `release` | both architectures | `lint-cpp` on both architectures, every file | run | run |
+| `idle` | not run | not run | not run | not run |
 
-A failure that only arm64 or the release build catches shows on `develop`.
-A `bugfix/` pull request fixes it. Such failures are rare, for two reasons.
-The architecture-dependent code is written and tested once. The pre-push
-hook builds and tests the debug preset on the developer's machine, which is
-arm64 for the maintainer.
+`deps-third-party` runs in every profile but `idle`, when the change needs
+it. `ci-conventions` runs in every profile but `push` and `idle`.
 
-`audit` checks the GPU module on both architectures. On a push or a
-dispatched run, `lint` runs on both architectures. The code only arm64
-compiles, such as its CPU check, is then linted too. Each architecture
-keeps its own clang-tidy cache. Only amd64 checks the target graph, which
-is the same on arm64. `conventions` and the other jobs run on amd64 only.
+The nightly jobs are these. No pull request into `develop` and no push
+runs one:
+
+- `check-umbra-release` builds the release preset and runs every test, on
+  both architectures.
+- `check-umbra-asan`, `check-umbra-tsan` and `check-umbra-rtsan` run every
+  test under ASan, TSan and RTSan, on both architectures.
+- `coverage-umbra` and `bench-umbra` inform (see below).
+- `release-umbra-image` builds and checks the release image, on both
+  architectures. It keeps the image's SBOM.
+- `release-penumbra-image` builds penumbra's wheel, and from it the
+  penumbra image, and checks it, on both architectures. It keeps the
+  image's SBOM.
+- `audit-umbra-repeatable` runs `python3 -m forge audit --repeatable`, on
+  amd64. It builds the release preset twice, cold, and compares the two
+  installs.
+- `fuzz` calls the fuzz workflow. Its `fuzz-release` jobs fuzz every
+  target, under ASan and under UBSan. Each sanitizer has ten minutes in
+  all. A crash under either fails the job.
+- `vulnerabilities` calls the vulnerabilities workflow. OSV-Scanner checks
+  the submodules. Grype checks the images that `release-umbra-image` and
+  `release-penumbra-image` build, through their SBOMs. A finding fails its
+  scan's job.
+
+The `release-branch` job checks the versions, the changelog and the tags of
+a release branch (see [Versioning and releases](#versioning-and-releases)).
+So only the `release` profile runs it.
+
+The event of the run decides its profile:
+
+| Event | Profile |
+| --- | --- |
+| A scheduled run, when `develop` holds no commit newer than the head of the last nightly run that passed, or only commits that change documents | `idle` |
+| Any other scheduled run | `nightly` |
+| A run dispatched with the `nightly` input, on any branch | `nightly` |
+| A pull request into `main` from a `release/` or a `hotfix/` branch | `release` |
+| Any other pull request | `pull-request` |
+| A push to `develop` or `main` | `push` |
+| A run dispatched without the input on a `release/` or a `hotfix/` branch | `release` |
+| A run dispatched without the input on `develop` or `main` | `push` |
+| A run dispatched without the input on any other branch, such as a `feature/` or a `bugfix/` branch, or on a tag | `pull-request` |
+
+The deps workflow dispatches a run on a branch when CI has something new to
+check there (see [Third-party dependencies](#third-party-dependencies)).
+That is a new pin, a newly published image, or a head whose last run failed
+for want of the image. On a `feature/` or a `bugfix/`
+branch, that run reports on the head of the branch's pull request. So it
+runs what the pull request runs. On `develop` or `main`, it runs what a push
+runs.
+
+One expression of `ci.yml` decides the profile: the `profile` output of the
+`ci-changes` job. Each job that depends on the profile reads
+`needs.ci-changes.outputs.profile`, and tests no event for it.
+
+The `nightly` and `release` profiles run every check, whatever files
+changed. `python3 -m forge ci --changes` counts these runs as a change to
+every component:
+
+- a scheduled run, and a run dispatched with the `nightly` input;
+- a run dispatched on `develop`, `main` or a release branch;
+- a release pull request.
+
+The lint jobs then read every file.
+
+The pull request that carries a release branch back into `develop` takes
+the `pull-request` profile.
+
+A pull request into `develop` runs the debug build and its tests on amd64,
+and no sanitizer. So some failures show only after the merge:
+
+- A failure that only arm64 catches in the debug build shows in the run of
+  the push to `develop`.
+- A failure that only a sanitizer or the release build catches shows in the
+  nightly run. It is a memory, threading or realtime error, or one of the
+  optimized build. It shows the next morning, among the commits of one day.
+
+A `bugfix/` pull request fixes such a failure. Run a sanitizer preset
+before the pull request when the change is at risk, such as
+`python3 -m forge check --preset tsan` for code that threads share. A
+nightly run dispatched on the branch runs them all (see below). Failures of
+arm64 alone are rare, for two reasons. The architecture-dependent code is
+written and tested once. The pre-push hook builds and tests the debug
+preset on the developer's machine, which is arm64 for the maintainer.
+
+The nightly run is the `ci` workflow's daily `schedule`. GitHub runs a
+schedule on the default branch, `develop`:
+
+- It runs every job that a release pull request into `main` runs, but
+  `release-branch`.
+- Its cron comes after the daily batch run of the fuzz workflow usually
+  ends. So the nightly fuzzing starts from that day's corpus. The cron
+  differs from the two of the fuzz workflow, whose jobs tell their runs
+  apart by the cron.
+- `gh workflow run ci.yml --ref develop -f nightly=true` starts the same
+  run by hand. On another branch, the input runs the same jobs on that
+  branch. Such a run shows what the sanitizers say of a pull request. It
+  saves a compiler cache per preset under the branch, which GitHub evicts
+  after a week unused.
+- The workflow names a nightly run `nightly`, in the list of runs.
+- The nightly runs of a branch have a concurrency group of their own, which
+  cancels no run in progress. No push and no other dispatched run cancels a
+  nightly run, or is cancelled by one. A second nightly run waits for the
+  one in progress.
+- A nightly run passes when every job of it passed or was skipped.
+  `ci-gate` gathers the results of the jobs it needs, as on a pull request.
+
+A scheduled run first decides whether it starts, in the `ci-night` job, with
+`python3 -m forge ci --nightly-start` (`forge/nightly.py`):
+
+- It does not start when the last nightly run that completed on `develop`
+  passed, and `develop` holds no newer commit, or only commits that change
+  documents. A change of documents alone needs only `lint-docs` (see the
+  table below), which its pull request ran. The run takes the `idle`
+  profile: `ci-night` and `ci-changes` are its only jobs, and it ends in
+  success.
+- A night after a failed or a cancelled night runs, with or without a new
+  commit.
+- A nightly run that is dispatched always runs.
+
+A nightly run on `develop` that fails leaves one open issue. The
+`ci-night-report` job keeps it, with
+`python3 -m forge ci --nightly-report`. It runs after every other job, and
+reads their results from the GitHub API. The job alone has `issues: write`.
+The issue is kept as follows:
+
+- The issue is titled "The nightly run on develop fails". Its labels are
+  `bug`, `needs-triage` and `nightly`. The job finds the open issue by the
+  `nightly` label.
+- A night that fails opens the issue, or adds a comment to the open one.
+  Either names the failed jobs and links the run. It lists the commits on
+  `develop` since the head of the last nightly run that passed.
+- A night that passes comments on the open issue and closes it.
+- A nightly run dispatched on another branch reports nothing.
+
+`audit` checks the GPU module on both architectures. In the `nightly` and
+`release` profiles, `lint-cpp` runs on both architectures. The code only
+arm64 compiles, such as its CPU check, is then linted too. Each
+architecture keeps its own caches of clang-tidy and of the clang-query
+rules. Only amd64 checks the target graph, which is the same on arm64.
+`ci-conventions` and the other jobs run on amd64 only.
 
 Every job of the workflows sets `timeout-minutes` to its usual duration,
 with margin. The usual duration includes a cold compiler cache. A hang then
 ends the job, instead of holding the runner for GitHub's default of six
 hours. A hung test ends sooner, at its own time limit (see [Testing
 policy](../CONTRIBUTING.md#testing-policy)). A job that calls a reusable
-workflow cannot set a timeout. The OSV-Scanner job of the vulnerabilities
-workflow is that exception.
+workflow cannot set a timeout. Three jobs are that exception:
+`scan-submodules`, the OSV-Scanner job of the vulnerabilities workflow, and
+the `fuzz` and `vulnerabilities` jobs of `ci.yml`. The jobs of the
+workflows they call set their own.
 
-The rulesets of `develop` and `main` require `gate` in place of the build
-and sanitizer jobs and of `lint`. GitHub reports a matrix job that a pull
-request does not need under its unexpanded name. An example is
-`build-debug (${{ matrix.arch }})` or `lint (${{ matrix.arch }})` on a pull
-request that changes only documentation. A ruleset that named
-`build-debug (amd64)` or `lint (amd64)` would then wait on it forever.
-`gate` runs on every pull request, whatever the jobs before it did. It runs
-after `changes`, `image`, the build and sanitizer jobs, `lint` and
-`penumbra`. `python3 -m forge ci --gate` passes when each of them passed or
-was skipped. It fails when one failed or was cancelled.
+The rulesets of `develop` and `main` require two checks:
 
-Each build job keeps its preset's ccache between runs, with
+- `ci-gate`, of the `ci` workflow, in place of each of its jobs;
+- `ci-title-and-description`, of the `pull-request` workflow.
+
+The ruleset of `main` also requires the jobs of a release pull request that
+the release workflow repeats: `release-branch`, and `release-umbra-image`
+and `release-penumbra-image` on both architectures.
+
+GitHub reports a matrix job that a pull request does not need under its
+unexpanded name. An example is `check-umbra-debug (${{ matrix.arch }})` or
+`lint-cpp (${{ matrix.arch }})` on a pull request that changes only
+documentation. A ruleset that named `check-umbra-debug (amd64)` or
+`lint-cpp (amd64)` would then wait on it forever. `ci-gate` runs on every
+pull request, whatever the jobs before it did. It runs after `ci-night`,
+`ci-changes`, `ci-conventions`, `image-deps`, `deps-third-party`,
+`check-umbra-debug`, the four lint jobs and `check-penumbra`. It also runs after the nightly
+jobs and `release-branch`, which only some profiles run.
+`python3 -m forge ci --gate` passes when each of them passed or was
+skipped. It fails when one failed or was cancelled. So `ci-gate` passes on
+a pull request into `develop`, whose sanitizer jobs are skipped. The
+ruleset of `main` waits for every job of a release pull request. Only the
+`idle` profile skips `ci-gate`.
+
+`ci-title-and-description` checks what the author writes on GitHub. The
+title is a Conventional Commit. The description names every reference image
+that the pull request changes (see [Pull
+requests](../CONTRIBUTING.md#pull-requests)). `ci-conventions`, of the `ci`
+workflow, checks the branch name, the commits and the image pin.
+
+- The `pull-request` workflow runs when a pull request opens, reopens, gets
+  a push or is edited. The `ci` workflow does not run on an edit.
+- So an edit of the title or of the description runs
+  `ci-title-and-description` alone. It builds nothing again, and cancels no
+  run in progress.
+- An edit may also change the base branch. GitHub changes the base of a
+  stacked pull request when its base merges. The pull request then merges
+  into another branch, and no push comes.
+- So the workflow's `ci-dispatch` job dispatches the `ci` workflow on the
+  head branch, with `ci --dispatch`. The `ci-dispatch` job alone has
+  `actions: write`. A fork's or Dependabot's pull request has a read-only
+  token and skips the job.
+
+Each check job keeps its preset's ccache between runs, with
 `actions/cache`, under its architecture and the image it ran in:
 
 - A run starts from the latest cache of its branch, or else of the branch
   it merges into.
 - A run saves its own cache even when it fails, with `ccache --show-stats`
   in its log.
-- A push to `develop` saves the cache that the pull requests start from.
+- A push to `develop` saves the debug cache that the pull requests start
+  from, on both architectures.
+- The nightly run saves the caches of the other presets on `develop`. The
+  next night starts from them, and so does a release pull request.
 
 GitHub keeps 10 GB of caches per repository, and evicts the least recently
 used beyond that, `develop`'s among them. So each ref keeps one ccache per
@@ -108,66 +312,164 @@ preset and architecture, the size of one build (`forge/ci_caches.py`):
   the one before plus this run's misses. It would grow to `CCACHE_MAXSIZE`
   (500 MB), which stays only as a ceiling. A failed build saves its cache
   untrimmed.
-- The `caches` job runs `ci --prune-caches` after the build jobs. For each
+- `ci-prune-caches` runs `ci --prune-caches` after the check jobs. For each
   job that passed, it deletes the older ccaches of its preset and
-  architecture on the run's ref, whatever image their keys name. The
-  `caches` job alone has `actions: write`. A failed job deletes nothing, so
-  the last good cache stays until the next successful run. A fork's or
+  architecture on the run's ref, whatever image their keys name. The job
+  alone has `actions: write`. A failed job deletes nothing, so
+  the last good cache stays until the next successful run. A job that the
+  profile skips deletes nothing either. So a push to `develop` keeps the
+  caches of the presets that only a nightly run builds. A fork's or
   Dependabot's pull request has a read-only token and skips the job.
-- When a pull request closes, merged or not, the `caches` workflow runs
-  `ci --drop-caches`. It deletes every cache of the pull request's merge ref
-  (`refs/pull/<n>/merge`), since only that pull request restores them.
+- When a pull request closes, merged or not, the `ci-drop-caches` job of
+  the `caches` workflow runs `ci --drop-caches`. It deletes every cache of
+  the pull request's merge ref (`refs/pull/<n>/merge`), since only that
+  pull request restores them.
 
 `develop` then holds eleven ccaches, about 1 GB in all: five presets on two
-architectures, and the coverage job's on amd64. A pull request holds four
-(debug, asan, tsan and rtsan on amd64), about a third of that. clang-tidy's
-caches sit beside them.
+architectures, and `coverage-umbra`'s on amd64. A pull request holds one,
+the debug preset's on amd64. The caches of clang-tidy and of the
+clang-query rules sit beside them, under one key a run. The nightly run
+saves those of `develop`, which the pull requests start from. On a machine,
+they live in `~/.cache/umbra/clang-tidy` and `~/.cache/umbra/clang-query`,
+under `$XDG_CACHE_HOME` when it is set.
 
-A pull request runs only the jobs its changes need, by the kinds of files it
-changes (`forge/changes.py`):
+A change runs only the checks of the components it touches
+(`forge/changes.py`, which holds the table). A file takes the checks of
+every component that names it, and `lint-docs`, whose validators read every
+file:
 
-| Changes | Jobs beyond `conventions`, `third-party` and `descriptions` |
-| --- | --- |
-| Documentation only: Markdown files and `docs/` | none |
-| Python of `forge/`, `checks/` and `.githooks/`, the clang-query rules, workflows other than `ci.yml` | `lint` |
-| penumbra: `apps/penumbra/` and `forge/penumbra.py` | `lint` and `penumbra` |
-| Comments only, in a modified C++ file or a Python file the build jobs run. Its code, the C++ tokens or the Python syntax tree without docstrings, is the same as at the base branch's tip | `lint` |
-| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import) | `build-debug`, `sanitize-address`, `sanitize-thread`, `sanitize-realtime` and `lint`, on amd64 |
+| Component | Paths | Checks |
+| --- | --- | --- |
+| Versions manifest | `third_party/versions.md` | `deps`, `deps-third-party` |
+| Documents | `*.md`, `docs/` | `lint-docs` |
+| C++ code | `src/`, `include/`, `apps/umbra/`, `tests/`, `benchmarks/` | `lint-cpp` on what changes, `check-umbra-debug` |
+| Build | `CMakeLists.txt`, `cmake/`, `CMakePresets.json`, `sanitizers/` | `lint-cpp` on every file, `check-umbra-debug` |
+| C++ lint rules | `.clang-tidy`, `.clang-format`, `checks/queries/` | `lint-cpp` on every file |
+| Fuzz targets | `fuzz/`, `.clusterfuzzlite/` | `lint-cpp` on what changes |
+| Fuzz runner | `forge/fuzz_code_change.py` | `lint-python` |
+| Reference images | `*.exr` | `check-umbra-debug`, `ci-title-and-description` |
+| Example scenes | `examples/` | `check-umbra-debug` |
+| Release images | `docker/umbra.Dockerfile`, `docker/penumbra.Dockerfile`, their `.dockerignore`, `docker/chisel/` | `lint-docs` |
+| Image inputs | the rest of `docker/`, `.devcontainer/` | every check |
+| Submodules | `third_party/`, `.gitmodules` | `deps`, `deps-third-party`, `lint-cpp` on every file, `check-umbra-debug` |
+| Python that the builds run | forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import | `lint-python`, `check-umbra-debug` |
+| Third-party check | `forge/third_party.py`, with every module it imports | `lint-python`, `deps-third-party` |
+| Lint scripts | `checks/lint.py`, `checks/affected.py`, with every module they import | `lint-python`, `lint-cpp` on every file |
+| The rest of forge and checks | `forge/`, `checks/`, `.githooks/` | `lint-python` |
+| penumbra | `apps/penumbra/`, `forge/penumbra.py` | `lint-python`, `check-penumbra` |
+| `ci.yml` | `.github/workflows/ci.yml` | `lint-workflows`, `lint-cpp` on what changes, `check-umbra-debug` |
+| Other workflows | `.github/workflows/`, `.github/vulnerabilities/` | `lint-workflows`, `vulnerabilities` |
+| Other text files | `LICENSE`, `AUTHORS`, `NOTICE`, `DCO`, `.github/CODEOWNERS`, `.github/ISSUE_TEMPLATE/`, `.vscode/`, `.claude/`, `.editorconfig`, `cliff.toml`, `.out-of-scope/` | `lint-docs` |
 
-`sanitize-realtime`, the RTSan build, runs on pull requests too, and `gate`
-needs it. A C++ change may make a nonblocking function block at run time,
-and only this build sees that.
+- Some components claim their files alone, even under a directory of
+  another component: the versions manifest, the documents, the reference
+  images and the release images. A document needs `lint-docs` alone,
+  wherever it lives.
+- A release image's files need `lint-docs` alone. The deps image reads none
+  of them, and only the nightly and release runs build the release images
+  (`release-umbra-image`, `release-penumbra-image`).
+- A file that no component names needs every check, so a gap in the table
+  costs minutes, never a missing check.
+- A change of comments only needs `lint-docs` alone. That is a modified
+  C++, Python or CMake file whose code is the same as before the change:
+  the C++ tokens, the Python syntax tree without docstrings, or the CMake
+  code without comments, its spacing outside arguments made one space. An added, deleted
+  or renamed file keeps the checks of its path.
+- `check-umbra-debug` always runs every test. `audit` checks the GPU module
+  of the whole build tree, so the build cannot be narrowed.
+- `ci-conventions` runs on every pull request, and
+  `ci-title-and-description` on every pull request and every edit of one.
+- `deps` and `vulnerabilities` start by the `paths` of their own workflows.
+  The table names them so that it tells every check a component needs.
 
-Two jobs are not required checks:
+A run tells its change from its event:
 
-- `coverage` runs on every push to `develop` and on dispatched runs, never
-  on pull requests. It fails only when the build or a test does. It writes
-  the coverage per module to the job's summary. It keeps the HTML report as
-  the `coverage-report` artifact of the run.
-- `bench` runs on the same events (see
-  [Benchmarks](../benchmarks/README.md)).
+- A pull request changes the files of the whole pull request, compared with
+  the base branch's tip.
+- A push changes the files between the commit before the push and its
+  head. A push that creates a branch, or that GitHub cannot compare, needs
+  every check.
+- A dispatched run on a branch changes the files of the branch's open pull
+  request, or without one, those of the branch since `develop`. Its
+  checkout holds no merge commit, so it tells no comments from code, and
+  `lint-cpp` reads every file.
+- A change that GitHub may list in part needs every check. That is a
+  comparison of 300 files or more, or a pull request of 3000 or more.
 
-A pull request that changes a fuzzed parser, its fuzz targets or their
-build also runs the `fuzz` workflow (see [Fuzz
-targets](../CONTRIBUTING.md#fuzz-targets)). The workflow fuzzes only when
-the pull request changes C++ code, not only comments.
+The `codeql` workflow analyzes a push only in the languages it changes: a
+C++ or a Python file, or a workflow, that changes more than comments. The
+weekly analysis, a dispatched run and a pull request into `main` analyze
+every language.
 
-On a pull request, `lint` analyzes only what the pull request changes:
+No pull request into `develop` runs a sanitizer job. A C++ change may make
+a nonblocking function block at run time, and only `check-umbra-rtsan`, the
+RTSan build, sees that. The nightly run shows it, as it shows what ASan and
+TSan find.
 
-- clang-tidy and the clang-query rules analyze the translation units its
-  files affect;
-- pylint analyzes every Python file when it changes one;
-- actionlint analyzes every workflow when it changes one.
+Two of the nightly jobs inform, and fail on no number:
 
-`lint` analyzes every file when the pull request changes what they all
-depend on:
+- `coverage-umbra` fails only when the build or a test does. It writes the
+  coverage per module to the job's summary. It keeps the HTML report as the
+  `coverage-report` artifact of the run.
+- `bench-umbra` fails only when a case or the build does, never on a slower
+  number (see [Benchmarks](../benchmarks/README.md)).
 
-- a `CMakeLists.txt`, `cmake/` or `CMakePresets.json`;
-- the image (`docker/`, `.devcontainer/`, `third_party/`);
-- a linter's configuration or rules;
-- the scripts that select the files and run the linters.
+No pull request into `develop` fuzzes (see [Fuzz
+targets](../CONTRIBUTING.md#fuzz-targets)). Every day, `fuzz-daily` fuzzes
+`develop` under ASan and keeps the corpus, and `fuzz-daily-undefined` then
+fuzzes it under UBSan. The nightly run and a release pull request fuzz
+under both, through the `fuzz` job of `ci.yml`. They start from that
+corpus.
 
-A push to `develop` or `main` runs every job over every file.
+Every job of the fuzz workflow builds the targets with ClusterFuzzLite's
+`build_fuzzers`. `fuzz-daily` and `prune-weekly` then fuzz with its
+`run_fuzzers`, which keeps each target's corpus as an artifact of the run.
+The other jobs fuzz on the runner, through
+`python3 -m forge fuzz --code-change` (`forge/fuzz_code_change.py`). They
+are `fuzz-release` and `fuzz-daily-undefined`, the run under UBSan.
+
+- forge downloads each target's kept corpus, the newest artifact named
+  `cifuzz-corpus-<target>`. It makes two requests to the GitHub API for
+  each target, and no other, and its log ends with their count.
+- It runs each target for its share of the job's time, from that corpus and
+  its seed corpus, under the job's sanitizer.
+- The first crash that reproduces fails the job. Its input and the
+  target's log are the artifact `fuzz-crash-<sanitizer>` of the run.
+
+No job fuzzes in `run_fuzzers`' code-change mode. That mode asks of each
+crash whether a build of a commit before the base has it too. It lists the
+repository's artifacts to find that build, which no job uploads. The
+listing may request pages until the API's rate limit. Every workflow of the
+repository shares the limit of `GITHUB_TOKEN`. So `ci-drop-caches`,
+`image-deps-manifest`, `ci-title-and-description` and CodeQL then fail
+until it resets.
+`forge/fuzz_code_change.py` describes the listing.
+
+Every `build_fuzzers` keeps every target, for the same reason (`keep-unaffected-fuzz-targets`). To drop some, it would search the
+artifacts for a coverage report.
+
+The four lint jobs each read one kind of file, and each runs when the
+change touches a component it reads:
+
+- `lint-cpp` runs the file validators on the C++ sources and what builds
+  them, clang-format, clang-tidy, the clang-query rules and the description
+  blocks, then checks the target graph. On a pull request whose components
+  allow it, clang-tidy and the clang-query rules analyze only the
+  translation units that its files affect. It analyzes every one when the
+  pull request changes what they all depend on. That is the build, the
+  image, the submodules, a linter's configuration or rules, or the scripts
+  that select the files and run the linters.
+- `lint-python` runs the file validators, pyink, isort and pylint on every
+  Python file.
+- `lint-workflows` runs the file validators, actionlint and the checks of
+  the embedded Python on every workflow.
+- `lint-docs` runs the file validators on every tracked file, which read
+  the documents and the comments of the code, and checks `CLAUDE.md`
+  against what it copies. It needs only Python 3, so it runs on the runner,
+  without the deps image.
+
+The nightly run and a release pull request run the four on every file. A
+push to `develop` or `main` lints nothing.
 
 ## Third-party dependencies
 
@@ -176,7 +478,8 @@ A push to `develop` or `main` runs every job over every file.
   directory, and the build applies them.
 - The versions manifest, `third_party/versions.md`, lists the name, path,
   tag, commit and license of each submodule. Update a submodule's row in
-  the same commit that moves the submodule. The CI `third-party` job checks
+  the same commit that moves the submodule. The CI `deps-third-party` job
+  checks
   three things:
   1. every submodule has a row;
   2. the row's commit is the submodule commit, and the commit its upstream
@@ -225,7 +528,7 @@ A push to `develop` or `main` runs every job over every file.
   - The downloads that the Dockerfiles pin by version and SHA-256 get no
     pull request. They are the NVIDIA stack (CUDA, its components, CCCL,
     the cuRAND and OptiX headers), ISPC, and the prebuilt tools
-    (git-cliff, git-flow-next, actionlint, ShellCheck, ctcache, tev).
+    (git-cliff, git-flow-next, actionlint, ShellCheck, scc, ctcache, tev).
     1. The `submodules` workflow's weekly `downloads` job runs
        `python3 -m forge deps --check-downloads`.
     2. The command reads each pinned version from its Dockerfile `ARG`. It
@@ -252,19 +555,26 @@ A push to `develop` or `main` runs every job over every file.
     proves only that the GPU module compiles.
   - Pull requests opened by the workflow start no workflow runs. Run the
     deps workflow on the branch. It builds and pins the image, then
-    dispatches CI on the branch (see below). The workflow needs the
-    repository setting "Allow GitHub Actions to create and approve pull
-    requests".
-- The `vulnerabilities` workflow looks for known vulnerabilities, every
-  week and on demand. A pull request that changes what it ignores runs only
-  the check of the ignores.
+    dispatches the ci and pull-request workflows on the branch (see below).
+    The workflow needs the repository setting "Allow GitHub Actions to
+    create and approve pull requests".
+- The `vulnerabilities` workflow looks for known vulnerabilities. The
+  nightly run and a release pull request run its scans, through the
+  `vulnerabilities` job of `ci.yml`. So `develop` is scanned every day. A
+  dispatch of the workflow scans on demand. A pull request that changes
+  what it ignores runs only the check of the ignores.
   - OSV-Scanner checks each submodule's pinned commit against OSV.dev.
-  - Grype checks the SBOM of the latest release's image of each
-    architecture, its Ubuntu packages included.
+  - Grype checks the SBOMs of the images, their Ubuntu packages included:
+    `scan-umbra-image` that of umbra's image of each architecture, and
+    `scan-penumbra-image` that of the penumbra image. For the nightly run
+    and a release pull request, the images are the ones that the run
+    builds. For a dispatch, they are the latest release's.
   - The NVIDIA downloads are in no open database, and nothing scans them.
 
-  A run does not fail on a finding. Each finding is a code scanning alert in
-  the Security tab, which closes once a run no longer reports it. Fix a
+  A dispatched run does not fail on a finding. The nightly run and a
+  release pull request do: the scan's job fails, and so `ci-gate`. The nightly
+  run then reports it in its issue. Each finding is a code scanning alert
+  in the Security tab, which closes once a run no longer reports it. Fix a
   finding by moving the dependency. Or, once you have verified that umbra
   is not affected, ignore it in the scanner's configuration in
   `.github/vulnerabilities/` (`osv-scanner.toml`, or `grype.yaml`, written
@@ -274,41 +584,66 @@ A push to `develop` or `main` runs every job over every file.
   - for OSV-Scanner, an `ignoreUntil`, the date to look at it again.
 
   An OSV-Scanner package ignored whole, in `[[PackageOverrides]]`, needs
-  the same reason. `python3 -m forge deps --vulnerability-ignores`, a job
-  of the workflow, fails on an entry without them.
+  the same reason. `python3 -m forge deps --vulnerability-ignores`, the
+  workflow's `deps-vulnerability-ignores` job, fails on an entry without
+  them.
 - The `codeql` workflow analyzes the workflows, the C++ and the Python
-  with CodeQL's security-extended queries. It runs on every pull request
-  into `develop` or `main`, on every push to them, and every week. Each
-  finding is a code scanning alert.
+  with CodeQL's security-extended queries. It runs on every push to
+  `develop` or `main`, on every pull request into `main`, and every week.
+  Each finding is a code scanning alert.
+  - It analyzes no pull request into `develop`. A run on each one costs
+    three runners and requests to the GitHub API, whose rate limit every
+    workflow shares. The workflow analyzes the push that the merge makes,
+    so a finding shows on `develop`, in the Security tab.
   - It replaces CodeQL's default setup, which analyzes no pull request
     into `main`. OpenSSF Scorecard's SAST check counts a commit as analyzed
     only when the head of its pull request is. So the commits of a release
-    pull request count only when this workflow analyzes them.
+    pull request count only when this workflow analyzes them. The commits
+    of a pull request into `develop` count as unanalyzed.
   - The default setup stays disabled, in Settings, Code security, CodeQL
     analysis. Code scanning refuses the workflow's results while it is
     enabled.
   - It analyzes C++ without a build (`build-mode: none`), as the default
     setup does. The workflow then needs neither the deps image nor a
     compiler cache.
-- The deps workflow rebuilds the dependency images only when third-party,
-  Docker or dependency build inputs change. It builds each image twice,
-  natively, on an amd64 and on an arm64 runner, each with its own build
-  cache. It publishes the image as the manifest list of the two platform
-  images.
+  - A push runs only the analyses of the languages it changes, which its
+    `ci-changes` job tells with `ci --changes`. A merge of documents alone
+    runs none, and the weekly analysis covers every language.
+- The `scorecard` workflow rates the supply-chain practices of the
+  repository with OpenSSF Scorecard. It runs every week, when a branch
+  protection rule changes, and on demand. No push starts it: a merge seldom
+  changes the score. Each finding is a code scanning alert. The results
+  published to api.scorecard.dev serve the README badge.
+- The deps workflow starts on a push that changes third-party, Docker or
+  dependency build inputs, or the module that hashes them into the tag
+  (`forge/layer_image.py`) with the modules it imports. Its first job,
+  `image-published`, tells which layers miss a published image
+  (`python3 -m forge image --missing`), and the run builds only those. It
+  builds each image twice, natively, on an amd64 and on an arm64 runner,
+  each with its own build cache. It publishes the image as the manifest
+  list of the two platform images.
 - When the `umbra-deps` tag changes, the deps workflow commits the new pin
   in `.devcontainer/devcontainer.json` to the branch. GitHub signs that
-  commit. Pull it before pushing again. The CI `conventions` job fails
+  commit. Pull it before pushing again. The CI `ci-conventions` job fails
   while the pin is stale.
 - A commit made by a workflow starts no workflow run. CI for a push that
   changes an image input fails until the deps workflow publishes the image.
-  So at the end of every run, the deps workflow dispatches the ci workflow
-  on the branch (`gh workflow run ci.yml --ref <branch>`). It does so after
-  committing the pin, when the pin changed. The dispatched jobs have the
-  same names as on a pull request. They report on the branch's head, which
-  heads the pull request. The dispatched `conventions` job checks the
-  branch's open pull request (found with `gh pr list --head <branch>`). When
-  there is none, it checks only the image pin. Dispatch CI the same way
-  whenever a branch's head has no CI run.
+  So the deps workflow's last job, `deps-pin-devcontainer`, dispatches the
+  ci and pull-request workflows on the branch when CI has something new to
+  check. It runs `gh workflow run ci.yml --ref <branch>`, and the same with
+  `pull-request.yml`:
+  - after committing the pin, when the pin changed;
+  - when the run published an image, which CI may have lacked;
+  - when the last ci run of the branch's head failed for want of the
+    image: its `image-deps` job failed.
+
+  Otherwise it dispatches nothing, since a run of the head is there
+  already. The dispatched jobs have the same names as on a pull request.
+  They report on the branch's head, which heads the pull request. The
+  dispatched `ci-conventions` and `ci-title-and-description` jobs check the
+  branch's open pull request (found with `gh pr list --head <branch>`).
+  When there is none, `ci-conventions` checks only the image pin. Dispatch
+  both workflows the same way whenever a branch's head has no run of them.
 - Runs with a read-only token (Dependabot branches) build and verify the
   images, but neither publish nor pin them. Branches pushed by another
   workflow do not trigger the deps workflow at all. Run it manually on such
@@ -347,14 +682,28 @@ To cut a release:
    [CHANGELOG.md](../CHANGELOG.md), right below `## [Unreleased]`, in
    [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format. Edit the
    entries if they need it.
-5. Open a pull request into `main`. CI checks it:
-   1. The CI `release` job checks that the branch version equals the CMake
-      project version and git-cliff's bumped version. It checks that
+5. Run `python3 -m forge audit --repeatable` on the branch. It builds the
+   release binaries twice, cold, and checks that both installs are the same,
+   bit for bit. CI's `audit-umbra-repeatable` job runs it too, on the pull
+   request into `main`. A difference names the files that differ: find
+   what the build put into them, such as a date or a path, and fix it
+   before the release.
+6. Change `examples/showcase.usda` to show what the release adds, and run
+   `python3 -m forge release --showcase`. It renders the scene into
+   `docs/images/showcase.png`, the README's image. Commit both.
+7. Open a pull request into `main`. CI runs it in the `release` profile:
+   every job of the `nightly` profile, on both architectures and whatever
+   files it changes, and the `release-branch` job (see [Continuous
+   integration](#continuous-integration)). `ci-gate` needs them all. These
+   jobs check the release:
+   1. The CI `release-branch` job checks that the branch version equals
+      the CMake project version and git-cliff's bumped version. It checks that
       `vX.Y.Z` is not tagged yet, and that the changelog has a dated
       section for it. It checks that every existing release tag is signed.
-   2. The CI `release-image` jobs, one per architecture, each build the
-      release image, `docker/umbra.Dockerfile`, natively, without
-      publishing it.
+   2. The CI `release-umbra-image` jobs, one per architecture, each build
+      the release image, `docker/umbra.Dockerfile`, natively, without
+      publishing it. The build argument `UMBRA_COMMIT` gives umbra the
+      commit, since the image's build has no git checkout.
    3. `python3 -m forge release --image` checks the image. It runs as UID
       65532, which owns `/work`, with no shell and no package manager. It
       has the GPU module on both architectures. The command runs
@@ -364,25 +713,52 @@ To cut a release:
       publishing: its image's SBOM and the release notes. It does so with
       `python3 -m forge release --assets`, and keeps them as the run's
       `release-assets-<arch>` artifact.
-   5. Each job also builds penumbra's wheel
-      (`python3 -m forge release --wheel`), and from it the penumbra image,
-      `docker/penumbra.Dockerfile`.
+   5. The CI `release-penumbra-image` jobs, one per architecture, each
+      build penumbra's wheel (`python3 -m forge release --wheel`), and from
+      it the penumbra image, `docker/penumbra.Dockerfile`. The wheel records
+      the same commit as umbra's image, through `UMBRA_COMMIT`. penumbra
+      refuses a job whose image holds umbra of another build.
    6. `python3 -m forge release --penumbra-image` checks the penumbra
       image. It runs as UID 65532 from `/var/lib/penumbra`, and penumbra is
-      of the CMake project version. The engine, the agent and podman start
-      in it.
+      of the CMake project version. Its one program is Python, with no
+      shell, no package manager and no container engine. The engine and
+      the agent start in it.
    7. `python3 -m forge release --penumbra-sbom` writes the penumbra
-      image's SBOM. The assets keep it with the wheel.
-6. Once CI passes, merge the pull request with **Create a merge commit**.
+      image's SBOM. The assets keep it with the wheel, as the run's
+      `release-penumbra-assets-<arch>` artifact.
+   8. The CI `audit-umbra-repeatable` job builds the release preset twice
+      and compares the installs, as step 5 does.
+   9. The CI `fuzz` job fuzzes every target under ASan and under UBSan.
+   10. The CI `vulnerabilities` job scans the submodules, and each image
+       through the SBOM that its `release-umbra-image` or
+       `release-penumbra-image` job keeps. A finding fails
+       the job: fix it or ignore it with its reason (see [Third-party
+       dependencies](#third-party-dependencies)).
+8. Once CI passes, merge the pull request with **Create a merge commit**.
    Then create the signed annotated tag `vX.Y.Z` on that merge commit of
-   `main` (`git tag -s`), and push the tag.
-7. Fast-forward the branch to `main` (`git merge --ff-only origin/main`),
+   `main` (`git tag -s`), and push the tag. The tag need not wait for the
+   `ci` run of the merge: the release workflow waits for it.
+
+   Only the run of the push to `main` counts. A release merge may change an
+   input of the deps workflow. When that workflow publishes an image, it
+   dispatches CI on `main`
+   (see [Third-party dependencies](#third-party-dependencies)). The
+   dispatched run cancels the push's run, since the newer run of a branch
+   cancels the older. The release workflow's `release-tag` job then fails,
+   and names the cancelled run. To publish:
+   1. Rerun the cancelled run (`gh run rerun <ci-run-id>`). The rerun
+      cancels the dispatched run, when that run has not ended.
+   2. Rerun the failed job of the release run
+      (`gh run rerun <release-run-id> --failed`). The job waits for the
+      rerun of step 1.
+9. Fast-forward the branch to `main` (`git merge --ff-only origin/main`),
    so that it holds the merge commit of `main`. Push it again: GitHub
    deleted it when it merged the pull request. Open a pull request from it
    into `develop`, and merge it with **Create a merge commit** too.
    `develop` then holds the tip of `main`. The next release branch is then
-   up to date with `main`, as its ruleset requires. The `release` and
-   `release-image` jobs run only on the pull request into `main`.
+   up to date with `main`, as its ruleset requires. The pull request
+   into `develop` takes the `pull-request` profile, which runs neither a
+   nightly job nor `release-branch`.
 
    If `develop` moved meanwhile, bring the branch up to date by merging
    `develop` into it locally, with a signed merge commit. Never rebase it,
@@ -391,32 +767,39 @@ To cut a release:
 
 The tag starts the release workflow, `.github/workflows/release.yml`:
 
-1. `python3 -m forge release --tag` checks the tag. The tag is `vX.Y.Z`,
-   annotated and signed, on a commit of `main` whose CMake project version
-   is `X.Y.Z`.
-2. The `publish` jobs run one per architecture, each on a runner of that
-   architecture. Each job:
+1. `python3 -m forge release --tag` checks the tag, before anything is
+   built or published:
+   1. The tag is `vX.Y.Z`, annotated and signed.
+   2. It points to a commit of `main` whose CMake project version is
+      `X.Y.Z`.
+   3. The `ci` workflow's run for the push of that commit to `main` ended in
+      success. Its latest attempt counts, so a rerun that passes satisfies
+      the rule. The command waits for a run in progress, within the job's
+      time limit. It fails, and names the run, when the run failed or was
+      cancelled. It fails too when there is no such run.
+2. The `release-umbra-image` jobs run one per architecture, each on a
+   runner of that architecture. Each job:
    1. builds the release image on the pinned deps image;
    2. pushes it to `ghcr.io/<owner>/umbra` by digest, untagged;
    3. checks it with `python3 -m forge release --image`;
    4. writes its SPDX SBOM with `python3 -m forge image --sbom`;
    5. signs it with cosign, keyless, under the workflow's identity;
    6. attests its SLSA build provenance and its SBOM.
-3. The `index` job joins the two platform images into a manifest list
-   (`python3 -m forge release --index`). It finds them by the digests their
-   build provenances attest. It pushes the manifest list by digest, signs
-   it and attests its build provenance. Only then does it tag the list
-   `X.Y.Z`, `X.Y`, `X` and `latest`. It verifies the signature of each tag
-   and of each platform image.
-4. Beside them, the `penumbra` job builds penumbra's wheel, and from it the
-   penumbra image for both architectures in one build. The arm64 image
-   builds under QEMU, since it compiles nothing. The job pushes the image's
-   index to `ghcr.io/<owner>/penumbra` by digest, and checks it. It writes
-   its SBOM, signs and attests it, and tags it as umbra's.
-5. Last, `python3 -m forge release --github` creates the GitHub Release of
-   the tag. It runs in the only job that may write the repository's
-   contents. The release notes are the version's section of the changelog.
-   `python3 -m forge release --assets` gathers the release's assets:
+3. The `release-umbra-index` job joins the two platform images into a manifest
+   list (`python3 -m forge release --index`). It finds them by the digests their
+   build provenances attest. It pushes the manifest list by digest, signs it and
+   attests its build provenance. Only then does it tag the list `X.Y.Z`, `X.Y`,
+   `X` and `latest`. It verifies the signature of each tag and of each platform
+   image.
+4. Beside them, the `release-penumbra-image` job builds penumbra's wheel, and
+   from it the penumbra image for both architectures in one build. The arm64
+   image builds under QEMU, since it compiles nothing. The job pushes the
+   image's index to `ghcr.io/<owner>/penumbra` by digest, and checks it. It
+   writes its SBOM, signs and attests it, and tags it as umbra's.
+5. Last, `python3 -m forge release --github` creates the GitHub Release of the
+   tag. It runs in `release-github`, the only job that may write the
+   repository's contents. The release notes are the version's section of the
+   changelog. `python3 -m forge release --assets` gathers the release's assets:
    - the Sigstore bundles of the build provenance and of the signature, of
      the manifest list and of each platform image;
    - the SBOM of each platform image;

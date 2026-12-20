@@ -18,6 +18,12 @@ status means, how to stop a run without losing work, and how to resume it
 (docs/adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md).
 
 penumbra is released and versioned with umbra: __version__ is umbra's.
+__commit__ is the commit penumbra is built from, in full, as umbra names
+its own (include/umbra/base/core/build.h). The release's wheel records it
+(forge/penumbra.py). It is "unknown" in the source tree, as umbra's is
+outside a git checkout. A job's image must hold umbra of the same version
+and commit.
 """
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
+__commit__ = "unknown"

@@ -67,10 +67,20 @@ OPEN_SETTINGS = "/Render/open"
 # a frame of the size that a shot denoises.
 DENOISE_SETTINGS = "/Render/denoise"
 DENOISE_SCALE = 3
+
 # The Cornell box of the examples, which the cornell_box scene renders.
 CORNELL_BOX = git.REPO_ROOT / "examples" / "cornell_box.usda"
 
 Vector = tuple[float, float, float]
+
+
+def settings_name(path: str) -> str:
+    """Returns the name of the RenderSettings prim at a path.
+
+    ``umbra render --render-settings`` takes it: ``bench`` for
+    ``/Render/bench``.
+    """
+    return path.rpartition("/")[2]
 
 
 class SceneError(Exception):

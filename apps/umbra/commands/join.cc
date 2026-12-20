@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node serves one coordinator after another. As the child of
-// the fork of `umbra render`, the render node serves one coordinator only.
+// How a render node serves one coordinator node after another. As the child of
+// the fork of `umbra render`, the render node serves one coordinator node only.
 // See apps/umbra/commands/join.h for the steps.
 //
 // SIGINT and SIGTERM set a flag, once each. The search reads the flag, and
@@ -15,21 +15,39 @@
 //
 // The child of the fork ignores SIGINT and SIGTSTP, which a terminal
 // sends. It also ignores SIGTERM, which a scheduler may send. These
-// signals reach its coordinator in the same process group. The coordinator
-// alone decides what the run does.
+// signals reach its coordinator node in the same process group. The coordinator
+// node alone decides what the run does.
+//
+// The child of the fork may get a pipe to write through its coordinator
+// node (apps/umbra/commands/join.h). It then does four things, before it
+// writes anything:
+// 1. Keep the terminal, as a copy of the stderr it inherits, for SIGQUIT's
+//    thread stacks. The copy's number is 10 or more. UMBRA_LOG names the
+//    descriptors 2 to 9 (apps/umbra/log_output.h), so no destination of the
+//    log is taken.
+// 2. Make the pipe its stderr, with dup2(2). Every writer of stderr then
+//    takes the pipe, a library's own included.
+// 3. Have the stderr writer ask again what stderr is. The parent may have
+//    asked before the fork, and found a terminal.
+// 4. Ignore SIGPIPE. A write on a pipe with no reader raises it, and its
+//    default action ends the process. Ignored, the write fails with EPIPE.
+//    The writers of stderr drop what they cannot write. So a child whose
+//    coordinator node died goes on to its connection's close, and ends
+//    there.
 
 #include "commands/join.h"
 
+#include <fcntl.h>
 // sigaction and its flags are POSIX's, which <csignal> does not declare.
 // NOLINTNEXTLINE(modernize-deprecated-headers): see above.
 #include <signal.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
-#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
@@ -41,6 +59,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "command_line.h"
@@ -49,29 +68,34 @@
 #include "devices.h"
 #include "node_stage.h"
 #include "progress_output.h"
-#include "umbra/cluster/tcp_transport.h"
-#include "umbra/cluster/token.h"
-#include "umbra/cluster/transport.h"
-#include "umbra/core/build_info.h"
-#include "umbra/core/cpu_topology.h"
-#include "umbra/core/error.h"
-#include "umbra/core/log.h"
-#include "umbra/core/thread_setup.h"
-#include "umbra/core/version.h"
-#include "umbra/device/device.h"
+#include "stderr_output.h"
+#include "thread_stacks.h"
+#include "umbra/base/bridge/mdns/socket.h"
+#include "umbra/base/core/build_info.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/version.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
+#include "umbra/base/machine/cpu_topology.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/thread/thread_setup.h"
+#include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/gpu/module.h"
-#include "umbra/device/product_passes.h"
-#include "umbra/discovery/cluster.h"
-#include "umbra/discovery/finder.h"
-#include "umbra/ext/mdns/socket.h"
-#include "umbra/remote/liveness.h"
-#include "umbra/remote/render_node.h"
+#include "umbra/device/pipeline/device.h"
+#include "umbra/network/discovery/cluster.h"
+#include "umbra/network/discovery/finder.h"
+#include "umbra/network/protocol/liveness.h"
+#include "umbra/network/service/render_node.h"
+#include "umbra/network/transport/tcp_transport.h"
+#include "umbra/network/transport/token.h"
+#include "umbra/network/transport/transport.h"
 
 namespace umbra::commands {
 namespace {
 
-using core::Error;
-using core::ErrorCode;
+using base::core::Error;
+using base::core::ErrorCode;
 
 // Whether SIGINT or SIGTERM asks the render node to stop. The handler sets
 // it. The search and the run's watcher read it, and the run is then left
@@ -120,7 +144,7 @@ std::expected<void, Error> HandleStopSignals() {
 // Has the child of the fork ignore SIGINT, SIGTSTP and SIGTERM. A
 // terminal sends SIGINT and SIGTSTP to every process of its foreground
 // group. A scheduler may send SIGTERM to the group. The child's
-// coordinator acts on them. Fails with kUnavailable when the system
+// coordinator node acts on them. Fails with kUnavailable when the system
 // refuses.
 std::expected<void, Error> IgnoreTerminalSignals() {
   struct sigaction action{};
@@ -137,9 +161,42 @@ std::expected<void, Error> IgnoreTerminalSignals() {
   return {};
 }
 
+// The lowest number of the descriptor that keeps the terminal, a copy of
+// the stderr inherited. UMBRA_LOG names the descriptors below it.
+constexpr int kLowestTerminalCopy = 10;
+
+// Has the child of the fork write through its coordinator node, which
+// relays `pipe`, the write end of a pipe. The pipe becomes stderr, and
+// `pipe` itself is closed. The stderr inherited stays open under another
+// number, for SIGQUIT's thread stacks. SIGPIPE is ignored from then on.
+// Fails with kUnavailable when the system refuses a step. stderr is then
+// the one inherited, and the copy is closed.
+std::expected<void, Error> WriteThroughCoordinatorNode(int pipe) {
+  const int terminal =
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): fcntl is variadic.
+      fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, kLowestTerminalCopy);
+  struct sigaction ignored{};
+  ignored.sa_handler = SIG_IGN;
+  sigemptyset(&ignored.sa_mask);
+  if (terminal < 0 || sigaction(SIGPIPE, &ignored, nullptr) != 0 ||
+      dup2(pipe, STDERR_FILENO) < 0) {
+    Error refused(ErrorCode::kUnavailable,
+                  std::format("cannot write through the coordinator node: {}",
+                              std::system_category().message(errno)));
+    if (terminal >= 0) {
+      close(terminal);
+    }
+    return std::unexpected(std::move(refused));
+  }
+  close(pipe);
+  diagnostics::ForgetStderr();
+  WriteQuitStacksTo(terminal);
+  return {};
+}
+
 // The devices of a render node, on the hardware it read. They are the
-// devices that --devices names, or by default every device a render may
-// use.
+// devices that --devices names, or by default every CPU node and every
+// usable GPU.
 struct NodeDevices {
   // The machine's hardware.
   devices::Hardware hardware;
@@ -180,66 +237,69 @@ void PrintDevices(const cli::ParsedCommand& global, const NodeDevices& node) {
   if (global.Count("quiet") > 0) {
     return;
   }
-  const core::BuildInfo build = core::GetBuildInfo();
-  std::print(stderr, "umbra version {} ({}, {})\n{}", core::Version(),
+  const base::core::BuildInfo build = base::core::GetBuildInfo();
+  std::print(stderr, "umbra version {} ({}, {})\n{}", base::core::Version(),
              build.build_type, build.arch,
              devices::FormatRenderDevices(node.hardware, node.chosen));
 }
 
 // The memory of `chosen`, a device of `hardware`, in bytes. It is the
 // memory of the device's NUMA node or GPU, or 0 when unknown.
-std::uint64_t MemoryOf(const devices::Hardware& hardware,
-                       const devices::RenderDevice& chosen) {
-  if (chosen.kind == devices::DeviceKind::kCpu) {
+base::quantity::Bytes MemoryOf(const devices::Hardware& hardware,
+                               const devices::RenderDevice& chosen) {
+  if (const auto* const node =
+          std::get_if<base::identity::NumaNode>(&chosen.id)) {
     const auto cpus =
-        std::ranges::find(hardware.cpus, chosen.index, &core::CpuNode::node);
-    return cpus == hardware.cpus.end() ? 0 : cpus->memory_bytes;
+        std::ranges::find(hardware.cpus, *node, &base::machine::CpuNode::node);
+    return cpus == hardware.cpus.end() ? base::quantity::Bytes()
+                                       : cpus->memory_bytes;
   }
   if (!hardware.gpus.has_value()) {
-    return 0;
+    return {};
   }
-  const auto gpu = std::ranges::find(hardware.gpus->gpus, chosen.index,
-                                     &device::gpu::GpuDevice::ordinal);
-  return gpu == hardware.gpus->gpus.end() ? 0 : gpu->memory_bytes;
+  const auto gpu = std::ranges::find(
+      hardware.gpus->gpus, std::get<base::identity::CudaOrdinal>(chosen.id),
+      &device::gpu::GpuDevice::ordinal);
+  return gpu == hardware.gpus->gpus.end() ? base::quantity::Bytes()
+                                          : gpu->memory_bytes;
 }
 
-// The render node that `node` is, on `host`, as it joins. It holds each
-// device's name, kind and memory.
-remote::RenderNode RenderNodeOf(const NodeDevices& node, std::string host) {
-  remote::RenderNode joined{.host = std::move(host), .devices = {}};
+// The render node that `node` is, as it joins. It holds each device's name,
+// kind and memory.
+network::service::RenderNode RenderNodeOf(const NodeDevices& node) {
+  network::service::RenderNode joined{.devices = {}};
   for (const devices::RenderDevice& chosen : node.chosen) {
     joined.devices.push_back({
         .name = chosen.name,
-        .kind = chosen.kind == devices::DeviceKind::kCpu
-                    ? device::DeviceKind::kCpu
-                    : device::DeviceKind::kGpu,
+        .kind = chosen.kind() == devices::DeviceKind::kCpu
+                    ? contract::metric::DeviceKind::kCpu
+                    : contract::metric::DeviceKind::kGpu,
         .memory_bytes = MemoryOf(node.hardware, chosen),
     });
   }
   return joined;
 }
 
-// Serves the run of the coordinator of `link`, from `host`, on the
-// devices of `node`. ServeOneRun creates the devices for the run, and
-// destroys them as it ends, which frees the run's render data and stage.
-// It leaves the run cleanly once `leave` is requested. Returns how the run
-// ended. Fails only when the devices cannot be created.
-std::expected<remote::RunEnd, Error> ServeOneRun(cluster::Link& link,
-                                                 const NodeDevices& node,
-                                                 const std::string& host,
-                                                 std::stop_token leave) {
+// Serves the run of the coordinator node of `link`, on the devices of
+// `node`. ServeOneRun creates the devices for the run, and destroys them as
+// it ends, which frees the run's render data and stage. It leaves the run
+// cleanly once `leave` is requested. Returns how the run ended. Fails only
+// when the devices cannot be created.
+std::expected<network::service::RunEnd, Error> ServeOneRun(
+    network::transport::Link& link, const NodeDevices& node,
+    std::stop_token leave) {
   const auto created = devices::CreateDevices(node.chosen);
   if (!created.has_value()) {
     return std::unexpected(created.error());
   }
-  const std::span<device::Device* const> devices = created->devices;
-  return remote::ServeRun(
-      link, RenderNodeOf(node, host),
+  const std::span<device::pipeline::Device* const> devices = created->devices;
+  return network::service::ServeRun(
+      link, RenderNodeOf(node),
       [devices](std::string_view scene, std::string_view settings,
-                device::ProductPasses& passes) {
+                contract::pass::ProductPasses& passes) {
         return OpenNodeStage(scene, settings, passes, devices);
       },
-      remote::SteadyClock(), std::move(leave));
+      network::protocol::SteadyClock(), std::move(leave));
 }
 
 // Turns SIGINT and SIGTERM into a request to leave the run. It watches
@@ -272,83 +332,90 @@ class StopWatch {
   std::jthread watching_;
 };
 
-// Where a render node connects to `coordinator`. When the coordinator's
-// address is one of this machine's, the endpoint is the loopback, at the
-// coordinator's port. So a render node beside its coordinator reaches it
-// over the loopback, as the render node of the fork does. Otherwise the
-// endpoint is the coordinator's address.
-cluster::Endpoint EndpointOf(const discovery::Coordinator& coordinator) {
-  const bool own = ext::mdns::IsOwnAddress(coordinator.address).value_or(false);
+// Where a render node connects to `coordinator_node`. When the coordinator
+// node's address is one of this machine's, the endpoint is the loopback, at the
+// coordinator node's port. So a render node beside its coordinator node reaches
+// it over the loopback, as the render node of the fork does. Otherwise the
+// endpoint is the coordinator node's address.
+network::transport::Endpoint EndpointOf(
+    const network::discovery::CoordinatorNode& coordinator_node) {
+  const network::transport::Endpoint& found = coordinator_node.endpoint;
+  const bool own =
+      base::bridge::mdns::IsOwnAddress(found.address).value_or(false);
   return {
-      .address = own ? cluster::kLoopback : coordinator.address.octets,
-      .port = coordinator.port,
+      .address = own ? network::transport::kLoopback : found.address,
+      .port = found.port,
   };
 }
 
-// Connects to `coordinator`, which `finder` found, with `token`. Tells
-// `finder` how it went, and says so on stderr. The connection is joined,
-// failed, or refused because the coordinator has another build or cluster
-// token. `finder` then ignores a coordinator that refused. Returns the
-// Link, or none when the render node did not join.
-std::optional<cluster::Link> ConnectToCoordinator(
-    const discovery::Coordinator& coordinator, discovery::Finder& finder,
-    const std::optional<cluster::ClusterToken>& token) {
-  cluster::TcpDialer dialer(token);
-  auto link = dialer.Connect(EndpointOf(coordinator));
+// Connects to `coordinator_node`, which `finder` found, from `host`, with
+// `token`. Tells `finder` how it went, and says so on stderr. The connection
+// is joined, failed, or refused because the coordinator node has another
+// build or cluster token. `finder` then ignores a coordinator node that
+// refused. Returns the Link, or none when the render node did not join.
+std::optional<network::transport::Link> ConnectToCoordinatorNode(
+    const network::discovery::CoordinatorNode& coordinator_node,
+    const base::identity::HostName& host, network::discovery::Finder& finder,
+    const std::optional<network::transport::ClusterToken>& token) {
+  network::transport::TcpDialer dialer(host, token);
+  auto link = dialer.Connect(EndpointOf(coordinator_node));
   if (!link.has_value()) {
-    // A coordinator of another build or cluster token refuses every try.
+    // A coordinator node of another build or cluster token refuses every try.
     // The render node warns once, and ignores it until it is replaced.
     if (link.error().code() == ErrorCode::kFailedPrecondition) {
       UMBRA_LOG_WARNING(kCluster, "Ignoring {}: {}",
-                        discovery::Describe(coordinator),
+                        network::discovery::Describe(coordinator_node),
                         link.error().message());
       finder.Refused();
       return std::nullopt;
     }
     UMBRA_LOG_WARNING(kCluster, "Cannot join {}: {}",
-                      discovery::Describe(coordinator), link.error().message());
+                      network::discovery::Describe(coordinator_node),
+                      link.error().message());
     finder.Failed();
     return std::nullopt;
   }
-  finder.Joined(coordinator);
+  finder.Joined(coordinator_node);
   UMBRA_LOG_INFO(kCluster, "Joined {} as render node {}",
-                 discovery::Describe(coordinator), link->session);
+                 network::discovery::Describe(coordinator_node),
+                 link->render_node);
   return std::move(*link);
 }
 
-// Joins `coordinator`, which `finder` found, with `token`. Then serves its
+// Joins `coordinator_node`, which `finder` found, with `token`. Then serves its
 // run from `host`, on the devices of `node`. Tells `finder` how it went,
-// and `finder` does not offer again a coordinator that refused the render
+// and `finder` does not offer again a coordinator node that refused the render
 // node. Fails only when the devices cannot be created.
-std::expected<void, Error> ServeCoordinator(
-    const discovery::Coordinator& coordinator, const NodeDevices& node,
-    const std::string& host, discovery::Finder& finder,
-    const std::optional<cluster::ClusterToken>& token) {
-  auto link = ConnectToCoordinator(coordinator, finder, token);
+std::expected<void, Error> ServeCoordinatorNode(
+    const network::discovery::CoordinatorNode& coordinator_node,
+    const NodeDevices& node, const base::identity::HostName& host,
+    network::discovery::Finder& finder,
+    const std::optional<network::transport::ClusterToken>& token) {
+  auto link = ConnectToCoordinatorNode(coordinator_node, host, finder, token);
   if (!link.has_value()) {
     return {};
   }
   const StopWatch watch;
-  const auto ended = ServeOneRun(*link, node, host, watch.leave());
+  const auto ended = ServeOneRun(*link, node, watch.leave());
   if (!ended.has_value()) {
     return std::unexpected(ended.error());
   }
-  const std::string described = discovery::Describe(coordinator);
+  const std::string described = network::discovery::Describe(coordinator_node);
   switch (*ended) {
-    case remote::RunEnd::kRunEnded:
+    case network::service::RunEnd::kRunEnded:
       UMBRA_LOG_INFO(kCluster, "The run of {} ended", described);
       break;
-    case remote::RunEnd::kRefused:
+    case network::service::RunEnd::kRefused:
       finder.Refused();
       return {};
-    case remote::RunEnd::kCoordinatorLost:
+    case network::service::RunEnd::kCoordinatorNodeLost:
       UMBRA_LOG_WARNING(kCluster, "Lost {} before its run ended", described);
       break;
-    case remote::RunEnd::kFailed:
+    case network::service::RunEnd::kFailed:
       UMBRA_LOG_WARNING(kCluster, "Left the run of {}, unable to go on",
                         described);
       break;
-    case remote::RunEnd::kLeft:
+    case network::service::RunEnd::kLeft:
       UMBRA_LOG_INFO(kCluster, "Left the run of {}", described);
       break;
   }
@@ -356,13 +423,14 @@ std::expected<void, Error> ServeCoordinator(
   return {};
 }
 
-// Searches with `finder` for each coordinator in turn, until SIGINT or
-// SIGTERM. Serves each coordinator's run from `host`, on the devices of
+// Searches with `finder` for each coordinator node in turn, until SIGINT or
+// SIGTERM. Serves each coordinator node's run from `host`, on the devices of
 // `node`, with `token`. Fails when the search fails, or the devices cannot
 // be created.
-std::expected<void, Error> ServeCoordinators(
-    discovery::Finder& finder, const NodeDevices& node, const std::string& host,
-    const std::optional<cluster::ClusterToken>& token) {
+std::expected<void, Error> ServeCoordinatorNodes(
+    network::discovery::Finder& finder, const NodeDevices& node,
+    const base::identity::HostName& host,
+    const std::optional<network::transport::ClusterToken>& token) {
   while (!stop_requested.load()) {
     const auto found = finder.Next([] { return stop_requested.load(); });
     if (!found.has_value()) {
@@ -371,7 +439,7 @@ std::expected<void, Error> ServeCoordinators(
     if (!found->has_value()) {
       return {};
     }
-    if (auto served = ServeCoordinator(**found, node, host, finder, token);
+    if (auto served = ServeCoordinatorNode(**found, node, host, finder, token);
         !served.has_value()) {
       return served;
     }
@@ -379,16 +447,18 @@ std::expected<void, Error> ServeCoordinators(
   return {};
 }
 
-// Opens the search for the coordinator of `cluster`, on `interface` or on
+// Opens the search for the coordinator node of `cluster`, on `interface` or on
 // every interface with multicast. Also installs the handler of SIGINT and
 // SIGTERM. Fails when no socket opens, or a handler is refused.
-std::expected<discovery::Finder, Error> OpenFinder(
-    std::string_view cluster, std::optional<std::string_view> interface) {
-  auto sockets = ext::mdns::OpenSockets(interface);
+std::expected<network::discovery::Finder, Error> OpenFinder(
+    const network::discovery::ClusterName& cluster,
+    std::optional<std::string_view> interface) {
+  auto sockets = base::bridge::mdns::OpenSockets(interface);
   if (!sockets.has_value()) {
     return std::unexpected(sockets.error());
   }
-  auto finder = discovery::Finder::Create(std::move(*sockets), cluster);
+  auto finder =
+      network::discovery::Finder::Create(std::move(*sockets), cluster);
   if (!finder.has_value()) {
     return std::unexpected(finder.error());
   }
@@ -399,12 +469,12 @@ std::expected<discovery::Finder, Error> OpenFinder(
 }
 
 // Says on stderr why the render node of the fork did not join its
-// coordinator. `error` is the dialer's error. A coordinator that is gone,
-// or that closed the connection, says why itself, on the same stderr. The
-// render node's line is then for debugging alone. Otherwise the
-// coordinator did not answer in time, or refused the render node. The
-// coordinator then fails the run, since its render node is gone, and this
-// warning says why.
+// coordinator node. `error` is the dialer's error. A coordinator node that is
+// gone, or that closed the connection, says why itself, where the render
+// node's lines show too. The render node's line is then for debugging alone.
+// Otherwise the coordinator node did not answer in time, or refused the render
+// node. The coordinator node then fails the run, since its render node is gone,
+// and this warning says why.
 void ReportNotJoined(const Error& error) {
   if (error.code() == ErrorCode::kPeerGone) {
     UMBRA_LOG_DEBUG(kCluster, "{}", error.message());
@@ -413,13 +483,39 @@ void ReportNotJoined(const Error& error) {
   UMBRA_LOG_WARNING(kCluster, "{}", error.message());
 }
 
+// Starts the child of the fork as a render node, before it reads its
+// devices. The child:
+// 1. writes through its coordinator node, when given `relayed_stderr`
+//    (WriteThroughCoordinatorNode). It does so first, so that everything it
+//    writes takes the pipe;
+// 2. ignores the terminal's signals;
+// 3. hides its progress, which would only repeat its coordinator node's;
+// 4. names oneTBB's pool threads, and initializes the libraries.
+//
+// Fails as each step does.
+std::expected<void, Error> StartForkedRenderNode(
+    std::optional<int> relayed_stderr) {
+  if (relayed_stderr.has_value()) {
+    if (auto relayed = WriteThroughCoordinatorNode(*relayed_stderr);
+        !relayed.has_value()) {
+      return relayed;
+    }
+  }
+  if (auto ignored = IgnoreTerminalSignals(); !ignored.has_value()) {
+    return ignored;
+  }
+  diagnostics::ConfigureProgress(diagnostics::ProgressDisplay::kHidden);
+  base::thread::NameThreadPoolWorkers();
+  return InitializeLibraries();
+}
+
 // The options of `umbra join`: its cluster options, and the cluster's
 // name, which they must give.
 struct JoinOptions {
   // --cluster, --interface and the cluster token.
   ClusterOptions options;
-  // The cluster's name, from --cluster. It views argv.
-  std::string_view cluster;
+  // The cluster's name, from --cluster.
+  network::discovery::ClusterName cluster;
 };
 
 // Reads the options of `command`, the command line of `umbra join`, which
@@ -436,8 +532,11 @@ std::expected<JoinOptions, Error> ParseJoinOptions(
                                  "join: missing --cluster=<name>; see "
                                  "'umbra join -h'"));
   }
-  const std::string_view cluster = *options->cluster;
-  return JoinOptions{.options = std::move(*options), .cluster = cluster};
+  network::discovery::ClusterName cluster = *options->cluster;
+  return JoinOptions{
+      .options = std::move(*options),
+      .cluster = std::move(cluster),
+  };
 }
 
 }  // namespace
@@ -456,63 +555,59 @@ int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command) {
   if (!node.has_value()) {
     return Refused(node.error());
   }
-  const auto host = discovery::HostLabel();
+  const auto host = network::discovery::HostLabel();
   if (!host.has_value()) {
     return Failure(host.error());
   }
   PrintDevices(global, *node);
-  devices::WarnDevicesLeftOut(command.Value("devices"),
-                              devices::RenderDevices(node->hardware));
   auto finder = OpenFinder(parsed->cluster, options.interface);
   if (!finder.has_value()) {
     return Failure(finder.error());
   }
-  UMBRA_LOG_INFO(kCluster, "Looking for the coordinator of cluster '{}'",
+  UMBRA_LOG_INFO(kCluster, "Looking for the coordinator node of cluster '{}'",
                  parsed->cluster);
-  if (auto served = ServeCoordinators(*finder, *node, *host, options.token);
+  if (auto served = ServeCoordinatorNodes(*finder, *node, *host, options.token);
       !served.has_value()) {
     return Failure(served.error());
   }
   return kExitSuccess;
 }
 
-int ServeForkedRenderNode(std::string_view devices,
-                          const cluster::Endpoint& coordinator,
-                          const std::optional<cluster::ClusterToken>& token) {
-  if (auto ignored = IgnoreTerminalSignals(); !ignored.has_value()) {
-    return Failure(ignored.error());
-  }
-  // The coordinator shows the run's progress on the same terminal. The
-  // render node's own lines would only repeat it.
-  diagnostics::ConfigureProgress(diagnostics::ProgressDisplay::kHidden);
-  core::NameThreadPoolWorkers();
-  if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
-    return Failure(initialized.error());
+int ServeForkedRenderNode(
+    std::string_view devices,
+    const network::transport::Endpoint& coordinator_node,
+    const std::optional<network::transport::ClusterToken>& token,
+    std::optional<int> relayed_stderr) {
+  if (auto started = StartForkedRenderNode(relayed_stderr);
+      !started.has_value()) {
+    return Failure(started.error());
   }
   const auto node = ResolveNodeDevices(devices);
   if (!node.has_value()) {
     return Refused(node.error());
   }
-  const auto host = discovery::HostLabel();
+  const auto host = network::discovery::HostLabel();
   if (!host.has_value()) {
     return Failure(host.error());
   }
   // The parent greets the child once the parent starts accepting, after it
   // reads the stage's plan. The child waits as long as the parent lives,
   // and a reset connection says the parent is gone.
-  cluster::TcpDialer dialer(token, kForkedWelcomeWait);
-  auto link = dialer.Connect(coordinator);
+  network::transport::TcpDialer dialer(*host, token, kForkedWelcomeWait);
+  auto link = dialer.Connect(coordinator_node);
   if (!link.has_value()) {
     ReportNotJoined(link.error());
     return kExitFailure;
   }
-  UMBRA_LOG_DEBUG(kCluster, "joined the coordinator at {} as render node {}",
-                  cluster::FormatEndpoint(coordinator), link->session);
-  const auto ended = ServeOneRun(*link, *node, *host, {});
+  UMBRA_LOG_DEBUG(
+      kCluster, "joined the coordinator node at {} as render node {}",
+      network::transport::FormatEndpoint(coordinator_node), link->render_node);
+  const auto ended = ServeOneRun(*link, *node, {});
   if (!ended.has_value()) {
     return Failure(ended.error());
   }
-  return *ended == remote::RunEnd::kRunEnded ? kExitSuccess : kExitFailure;
+  return *ended == network::service::RunEnd::kRunEnded ? kExitSuccess
+                                                       : kExitFailure;
 }
 
 }  // namespace umbra::commands

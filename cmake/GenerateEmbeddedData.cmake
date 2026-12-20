@@ -3,7 +3,7 @@
 #
 # Writes a C++ source that embeds a binary file (script mode, run by
 # umbra_add_optix_programs in UmbraCuda.cmake, and for the spectral tables by
-# src/spectrum/CMakeLists.txt):
+# src/render/backend/spectrum/CMakeLists.txt):
 #
 #   cmake -DINPUT=<file>[;<file>...] -DOUTPUT=<file.cc> -DFUNCTION=<name>
 #         -DNAMESPACE=<namespace> -P GenerateEmbeddedData.cmake

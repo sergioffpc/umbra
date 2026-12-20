@@ -41,8 +41,8 @@
 
 #include <expected>
 
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -50,7 +50,7 @@ namespace umbra {
 
 // Installs the report on every fatal signal, for the whole process. Gives
 // the calling thread its alternate signal stack
-// (include/umbra/core/signal_stack.h). main calls it once, before any
+// (include/umbra/base/thread/signal_stack.h). main calls it once, before any
 // command runs.
 //
 // A process writes one report at most:
@@ -60,7 +60,7 @@ namespace umbra {
 //
 // Fails when a handler cannot be installed. A thread without an alternate
 // stack still reports every fault except a stack overflow.
-std::expected<void, core::Error> InstallCrashReport();
+std::expected<void, base::core::Error> InstallCrashReport();
 
 }  // namespace umbra
 

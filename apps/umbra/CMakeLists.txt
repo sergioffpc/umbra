@@ -8,16 +8,41 @@
 # thread stacks (stack_trace.h); umbra links nothing else of Abseil.
 find_package(absl CONFIG REQUIRED)
 
-# How umbra presents the diagnostics core reports: the log's lines, the
+# How umbra presents the diagnostics base reports: the log's lines, the
 # progress lines and the stderr writer they share
-# (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md). A
+# (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md), and the
+# relay that writes a forked render node's stderr through that writer. A
 # library of its own, so that tests/umbra/ checks the presentation.
-add_library(umbra_app_diagnostics STATIC log_output.cc progress_output.cc
-                                         stderr_output.cc)
+add_library(umbra_app_diagnostics STATIC figure_marks.cc log_output.cc
+                                         machine_lines.cc node_shares.cc
+                                         progress_output.cc
+                                         stderr_output.cc stderr_relay.cc)
 target_include_directories(umbra_app_diagnostics PUBLIC
                            "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(umbra_app_diagnostics PUBLIC umbra::core)
+target_link_libraries(umbra_app_diagnostics PUBLIC
+                      umbra::base::core
+                      umbra::base::diagnostic
+                      umbra::base::machine
+                      umbra::base::quantity
+                      umbra::base::thread)
 umbra_apply_settings(umbra_app_diagnostics)
+
+# How `umbra stats` reads a run's stats files and lays out their figures
+# (docs/adr/0073-umbra-stats-shows-a-runs-report.md). A library of its own,
+# so that tests/umbra/ checks the text.
+add_library(umbra_app_stats STATIC stats_compare.cc stats_fields.cc stats_files.cc
+                                   stats_io.cc
+                                   stats_view.cc)
+target_include_directories(umbra_app_stats PUBLIC
+                           "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(umbra_app_stats PUBLIC
+                      umbra::base::bridge::json
+                      umbra::base::core
+                      umbra::base::diagnostic
+                      umbra::base::identity
+                      umbra::contract::metric
+                      umbra::coordinator::run)
+umbra_apply_settings(umbra_app_stats)
 
 umbra_add_executable(umbra
                      SOURCES main.cc bash_completion.cc
@@ -27,17 +52,28 @@ umbra_add_executable(umbra
                              commands/help.cc commands/join.cc
                              commands/list_devices.cc commands/render.cc
                              commands/render_request.cc commands/run_plan.cc
-                             commands/version.cc
+                             commands/stats.cc commands/version.cc
                              cpu_check.cc crash_report.cc device_listing.cc devices.cc
                              frames.cc movies.cc node_stage.cc
                              stack_trace.cc stats_report.cc tev.cc
                              thread_stacks.cc
-                     DEPENDS core cluster coordinator delegate device device::cpu
-                             device::gpu discovery movie remote render resume
-                             ext::mdns ext::ocio
-                             ext::oidn ext::oiio ext::openvdb ext::opensubdiv
-                             ext::embree ext::usd ext::osl ext::json
-                             ext::ffmpeg)
+                     DEPENDS base::bridge::embree base::bridge::ffmpeg
+                             base::bridge::json base::bridge::mdns
+                             base::bridge::ocio base::bridge::oidn
+                             base::bridge::oiio base::bridge::opensubdiv
+                             base::bridge::openvdb base::bridge::osl
+                             base::bridge::sodium base::bridge::usd base::core
+                             base::diagnostic base::identity base::machine
+                             base::quantity base::thread contract::metric
+                             contract::pass
+                             contract::product contract::provenance
+                             coordinator::checkpoint coordinator::directory
+                             coordinator::image coordinator::run device::cpu
+                             device::gpu device::pipeline movie
+                             network::discovery network::protocol
+                             network::service network::transport
+                             render::frontend::delegate
+                             render::frontend::session)
 # The CPU check runs before anything else, on any CPU of the target
 # (cpu_check.cc): the last -march wins over the one of every
 # build.
@@ -46,7 +82,8 @@ set_source_files_properties(cpu_check.cc PROPERTIES
                               "-march=${UMBRA_ARCH_BASELINE}"
                             COMPILE_DEFINITIONS "UMBRA_ARCH=\"${UMBRA_ARCH}\"")
 target_include_directories(umbra PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(umbra PRIVATE absl::symbolize umbra_app_diagnostics)
+target_link_libraries(umbra PRIVATE absl::symbolize umbra_app_diagnostics
+                                    umbra_app_stats)
 set_target_properties(umbra PROPERTIES
                       RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
 if(UMBRA_GPU_ENABLED)

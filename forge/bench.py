@@ -89,7 +89,7 @@ TIERS = ("micro", "macro")
 LABELS = ("gpu",)
 # The executable of the cases that need a GPU. --label gpu runs only this
 # executable. A run without a label leaves it out.
-GPU_EXECUTABLE = "umbra_gpu_benchmarks"
+GPU_EXECUTABLE = "umbra_device_gpu_benchmarks"
 # The flags of each suite, on top of the defaults of benchmarks/main.cc.
 SUITE_FLAGS = {
     "quick": (),

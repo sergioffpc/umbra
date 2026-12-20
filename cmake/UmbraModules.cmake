@@ -10,29 +10,30 @@
 #   umbra_add_module(<module> [EXCEPTIONS] [SOURCES <file>...]
 #                    [DEPENDS <module>...] [LINK <target>...])
 #
-# Adds the static library umbra_<module> (alias umbra::<module>) from the
-# sources in src/<module>/; a module without SOURCES is header-only, an
-# interface library that compiles nothing of its own. Its public headers are
-# include/umbra/<module>/, included as "umbra/<module>/<header>.h". A module
-# sees its own headers and those of the modules in DEPENDS, which it links
-# publicly, since its public headers include theirs: so it sees their
-# dependencies' headers too, and includes only those of DEPENDS by review. LINK
-# names other (third-party) targets.
-# A module nested in another is named by its path, as device/cpu: its target
-# is umbra_device_cpu and its alias umbra::device::cpu, and the modules that
-# see its parent's headers see its own too, since they lie under them.
+# Adds a static library from the sources in src/<module>/. A module is named
+# by its path, its group first, as render/backend/sampler: its target is
+# umbra_render_backend_sampler and its alias umbra::render::backend::sampler.
+# A module without SOURCES is header-only, an interface library that compiles
+# nothing of its own. Its public headers are include/umbra/<module>/, included
+# as "umbra/<module>/<header>.h". A module sees its own headers and those of
+# the modules in DEPENDS, which it links publicly, since its public headers
+# include theirs: so it sees their dependencies' headers too. It includes
+# only its own and those of DEPENDS, which `forge lint --only modules` checks.
+# LINK names other (third-party) targets.
 # EXCEPTIONS builds it as a bridge is built, with exceptions and RTTI and
-# default visibility in Release: only the render delegate, which derives from
-# Hydra's classes (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
+# default visibility in Release: only the modules of render/frontend that
+# include Hydra's or OpenUSD's headers, or catch what a dependency throws
+# (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 #
-#   umbra_add_ext_module(<dependency> [LOADABLE] SOURCES <file>...
-#                        [DEPENDS <module>...] [HEADERS <module>...]
-#                        [LINK <target>...])
+#   umbra_add_bridge(<dependency> [LOADABLE] SOURCES <file>...
+#                    [DEPENDS <module>...] [HEADERS <module>...]
+#                    [LINK <target>...])
 #
-# Adds the bridge module umbra_ext_<dependency> (alias umbra::ext::<dependency>)
-# from src/ext/<dependency>/, with headers in include/umbra/ext/<dependency>/.
+# Adds the bridge umbra_base_bridge_<dependency> (alias
+# umbra::base::bridge::<dependency>) from src/base/bridge/<dependency>/, with
+# headers in include/umbra/base/bridge/<dependency>/.
 # It is built with exceptions and RTTI, and with default visibility in
-# Release; see src/ext/README.md. LOADABLE builds a bridge that only a
+# Release; see src/base/bridge/README.md. LOADABLE builds a bridge that only a
 # loadable module links: it is position-independent, and sees the public
 # headers of the modules in HEADERS but links none of them, as the loadable
 # module does.
@@ -46,13 +47,17 @@
 # position-independent; LINK names other targets: third-party ones, and the
 # LOADABLE bridges. Only symbols marked [[gnu::visibility("default")]] are
 # exported, and the symbols of the static libraries it links stay hidden.
+# The modules in HEADERS, and those whose sources it compiles, are its edges
+# of the module graph: `forge lint --only modules` holds them to the rules a
+# link is held to.
 #
 #   umbra_add_executable(<name> SOURCES <file>... [DEPENDS <module>...])
 #
 # Adds an executable linked against the given modules.
 #
-#   umbra_add_test(<name> [FUZZTEST] SOURCES <file>... [DEPENDS <module>...]
-#                  [LABELS <label>...] [TIMEOUT <seconds>])
+#   umbra_add_test(<name> [FUZZTEST] [RUN_SERIAL] SOURCES <file>...
+#                  [DEPENDS <module>...] [LABELS <label>...]
+#                  [TIMEOUT <seconds>] [RESOURCE_LOCK <resource>])
 #
 # Adds a GoogleTest executable registered with CTest, its tests carrying the
 # given CTest labels. Its main() (tests/main.cc) configures the
@@ -67,12 +72,18 @@
 # tests legitimately need more, with a comment saying why; one that runs past it
 # gets UMBRA_TEST_TIMEOUT_SIGNAL, on which main() prints the stacks of its
 # threads, and is killed UMBRA_TEST_STACKS_SECONDS later.
+# CTest runs the tests in parallel. The tests of an executable that share a
+# resource, such as a file or a device, name it in RESOURCE_LOCK: tests that
+# lock the same resource run one at a time. The "gpu" tests lock "gpu", and
+# no other. The tests of a RUN_SERIAL executable run alone, with no
+# other test beside them. Either comes with a comment saying why.
 #
 #   umbra_add_test_support(<module> SOURCES <file>... [DEPENDS <module>...])
 #
 # Adds the static library umbra_<module>_test_support from sources under
-# tests/<module>/: a test double or helper that the tests of several modules,
-# or the benchmarks, share, such as cluster's transport in memory. Its
+# tests/<module>/, named by the module's path as its target is: a test double
+# or helper that the tests of several modules, or the benchmarks, share, such
+# as the transport in memory of network/transport. Its
 # headers are included by name, from tests/<module>/. Only tests and
 # benchmarks link it: no code in src/, include/ or apps/ exists only for the
 # tests (Testing policy in CONTRIBUTING.md), and `forge lint --only modules`
@@ -93,6 +104,15 @@ include_guard(GLOBAL)
 find_package(TBB 2023 CONFIG REQUIRED COMPONENTS tbb)
 
 set(UMBRA_MODULE_INCLUDE_ROOT "${PROJECT_BINARY_DIR}/module-include")
+
+# The edges of the module graph that link nothing, which CMake's --graphviz
+# leaves out: a loadable module or a LOADABLE bridge sees the headers of the
+# modules in its HEADERS, and a loadable module compiles the sources of other
+# modules, without linking them. The configure writes them one a line,
+# "<target> <module's target>", and `forge lint --only modules` checks them
+# with the graph.
+set(UMBRA_UNLINKED_EDGES "${PROJECT_BINARY_DIR}/unlinked-edges.txt")
+file(WRITE "${UMBRA_UNLINKED_EDGES}" "")
 
 # Applies the project settings to a target.
 function(umbra_apply_settings target)
@@ -149,8 +169,8 @@ function(umbra_enable_exceptions target)
 endfunction()
 
 function(umbra_add_module module)
-  if(module MATCHES "^ext(/|$)")
-    message(FATAL_ERROR "use umbra_add_ext_module for bridge modules")
+  if(module MATCHES "^base/bridge(/|$)")
+    message(FATAL_ERROR "use umbra_add_bridge for the bridges")
   endif()
   cmake_parse_arguments(PARSE_ARGV 1 arg "EXCEPTIONS" "" "SOURCES;DEPENDS;LINK")
   string(REPLACE "/" "_" name "${module}")
@@ -177,31 +197,68 @@ function(umbra_see_headers target scope)
   endforeach()
 endfunction()
 
-function(umbra_add_ext_module dependency)
+# Records an unlinked edge from `target` to each module after it.
+function(umbra_record_unlinked_edges target)
+  foreach(module IN LISTS ARGN)
+    string(REPLACE "/" "_" name "${module}")
+    file(APPEND "${UMBRA_UNLINKED_EDGES}" "${target} umbra_${name}\n")
+  endforeach()
+endfunction()
+
+function(umbra_add_bridge dependency)
   cmake_path(GET CMAKE_CURRENT_SOURCE_DIR PARENT_PATH parent)
-  if(NOT parent STREQUAL "${PROJECT_SOURCE_DIR}/src/ext")
-    message(FATAL_ERROR "bridge modules live in src/ext/<dependency>")
+  if(NOT parent STREQUAL "${PROJECT_SOURCE_DIR}/src/base/bridge")
+    message(FATAL_ERROR "a bridge lives in src/base/bridge/<dependency>")
   endif()
   cmake_parse_arguments(PARSE_ARGV 1 arg "LOADABLE" ""
                         "SOURCES;DEPENDS;HEADERS;LINK")
   if(arg_HEADERS AND NOT arg_LOADABLE)
     message(FATAL_ERROR "only a LOADABLE bridge sees HEADERS: link DEPENDS")
   endif()
-  set(target umbra_ext_${dependency})
-  umbra_define_module(${target} umbra::ext::${dependency} ext/${dependency}
+  set(target umbra_base_bridge_${dependency})
+  umbra_define_module(${target} umbra::base::bridge::${dependency}
+                      base/bridge/${dependency}
                       SOURCES ${arg_SOURCES} DEPENDS ${arg_DEPENDS}
                       LINK ${arg_LINK})
   umbra_enable_exceptions(${target})
   if(arg_LOADABLE)
     set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
     umbra_see_headers(${target} PUBLIC ${arg_HEADERS})
+    umbra_record_unlinked_edges(${target} ${arg_HEADERS})
   endif()
+endfunction()
+
+# Records an unlinked edge from `target` to each module whose sources it
+# compiles. A source's module is the innermost directory under src/ that
+# holds it and has a CMakeLists.txt. Sources in the target's own directory,
+# or outside src/, record none.
+function(umbra_record_compiled_modules target)
+  set(source_root "${PROJECT_SOURCE_DIR}/src")
+  foreach(source IN LISTS ARGN)
+    cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+               NORMALIZE OUTPUT_VARIABLE path)
+    cmake_path(IS_PREFIX CMAKE_CURRENT_SOURCE_DIR "${path}" NORMALIZE is_own)
+    cmake_path(IS_PREFIX source_root "${path}" NORMALIZE in_source_root)
+    if(is_own OR NOT in_source_root)
+      continue()
+    endif()
+    cmake_path(GET path PARENT_PATH directory)
+    while(NOT EXISTS "${directory}/CMakeLists.txt"
+          AND NOT directory STREQUAL source_root)
+      cmake_path(GET directory PARENT_PATH directory)
+    endwhile()
+    cmake_path(RELATIVE_PATH directory BASE_DIRECTORY "${source_root}"
+               OUTPUT_VARIABLE module)
+    umbra_record_unlinked_edges(${target} ${module})
+  endforeach()
 endfunction()
 
 function(umbra_add_loadable_module target)
   cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;HEADERS;LINK")
   add_library(${target} MODULE ${arg_SOURCES})
   umbra_see_headers(${target} PRIVATE ${arg_HEADERS})
+  umbra_record_unlinked_edges(${target} ${arg_HEADERS})
+  umbra_record_compiled_modules(${target} ${arg_SOURCES})
   target_link_libraries(${target} PRIVATE TBB::tbb ${arg_LINK})
   set_target_properties(${target} PROPERTIES
     CXX_VISIBILITY_PRESET hidden
@@ -245,7 +302,8 @@ function(umbra_define_test_main target)
   endif()
   find_package(GTest CONFIG REQUIRED)
   add_library(${target} OBJECT "${PROJECT_SOURCE_DIR}/tests/main.cc")
-  target_link_libraries(${target} PUBLIC GTest::gtest umbra::core)
+  target_link_libraries(${target} PUBLIC GTest::gtest umbra::base::core
+                                         umbra::base::thread)
   umbra_apply_settings(${target})
   target_compile_definitions(${target} PRIVATE
     UMBRA_TEST_TIMEOUT_SIGNAL=${UMBRA_TEST_TIMEOUT_SIGNAL})
@@ -258,8 +316,8 @@ function(umbra_define_test_main target)
 endfunction()
 
 function(umbra_add_test name)
-  cmake_parse_arguments(PARSE_ARGV 1 arg "FUZZTEST" "TIMEOUT"
-                        "SOURCES;DEPENDS;LABELS")
+  cmake_parse_arguments(PARSE_ARGV 1 arg "FUZZTEST;RUN_SERIAL"
+                        "TIMEOUT;RESOURCE_LOCK" "SOURCES;DEPENDS;LABELS")
   include(GoogleTest)
   if(arg_FUZZTEST)
     set(main umbra_test_main_fuzztest)
@@ -280,6 +338,22 @@ function(umbra_add_test name)
                  TIMEOUT_SIGNAL_GRACE_PERIOD ${UMBRA_TEST_STACKS_SECONDS})
   if(arg_TIMEOUT)
     list(APPEND properties TIMEOUT ${arg_TIMEOUT})
+  endif()
+  # The GPU tests run one at a time. Each holds a CUDA context, and under
+  # compute-sanitizer a large share of the GPU's memory. A test holds one
+  # lock at most: gtest_discover_tests would split a list of them. So a GPU
+  # test names no other lock.
+  if("gpu" IN_LIST arg_LABELS)
+    if(arg_RESOURCE_LOCK AND NOT arg_RESOURCE_LOCK STREQUAL "gpu")
+      message(FATAL_ERROR "${name}: a gpu test locks gpu, and no other")
+    endif()
+    set(arg_RESOURCE_LOCK gpu)
+  endif()
+  if(arg_RESOURCE_LOCK)
+    list(APPEND properties RESOURCE_LOCK ${arg_RESOURCE_LOCK})
+  endif()
+  if(arg_RUN_SERIAL)
+    list(APPEND properties RUN_SERIAL TRUE)
   endif()
   # The environment is a list whose ';' are escaped and which is passed as
   # one quoted argument: gtest_discover_tests writes each element of a list

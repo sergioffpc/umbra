@@ -14,7 +14,7 @@
 //    a. It opens each distinct destination once.
 //    b. It stores each component's file descriptor in the sink's relaxed
 //       atomics. Every message reads them without a lock.
-//    c. It sets core's thresholds and installs the sink.
+//    c. It sets diagnostic's thresholds and installs the sink.
 // 3. Writing. The sink gets each message that core enabled:
 //    a. For a trace line, it takes the time of day.
 //    b. It formats every line of the message with its prefix.
@@ -46,18 +46,18 @@
 #include <utility>
 
 #include "stderr_output.h"
-#include "umbra/core/error.h"
-#include "umbra/core/log.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/diagnostic/log.h"
 
 namespace umbra::diagnostics {
 namespace {
 
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
-using ::umbra::core::kLogComponentCount;
-using ::umbra::core::LogComponent;
-using ::umbra::core::LogLevel;
-using ::umbra::core::LogOrigin;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
+using ::umbra::base::diagnostic::kLogComponentCount;
+using ::umbra::base::diagnostic::LogComponent;
+using ::umbra::base::diagnostic::LogLevel;
+using ::umbra::base::diagnostic::LogOrigin;
 
 // The levels that UMBRA_LOG enables. The other levels show by default.
 constexpr std::array<LogLevel, 2> kLevels = {
@@ -78,7 +78,7 @@ constexpr std::size_t Index(LogComponent component) {
 // UMBRA_LOG enables, parse; any other name gives nothing.
 std::optional<LogLevel> ParseLevel(std::string_view name) {
   const auto* const found =
-      std::ranges::find(kLevels, name, core::LogLevelName);
+      std::ranges::find(kLevels, name, base::diagnostic::LogLevelName);
   if (found == kLevels.end()) {
     return std::nullopt;
   }
@@ -89,7 +89,7 @@ std::optional<LogLevel> ParseLevel(std::string_view name) {
 std::optional<LogComponent> ParseComponent(std::string_view name) {
   for (std::size_t index = 0; index < kLogComponentCount; ++index) {
     const auto component = static_cast<LogComponent>(index);
-    if (core::LogComponentName(component) == name) {
+    if (base::diagnostic::LogComponentName(component) == name) {
       return component;
     }
   }
@@ -105,7 +105,8 @@ std::string ComponentList() {
     if (index > 0) {
       list += index + 1 == kLogComponentCount ? " and " : ", ";
     }
-    list += core::LogComponentName(static_cast<LogComponent>(index));
+    list +=
+        base::diagnostic::LogComponentName(static_cast<LogComponent>(index));
   }
   return list;
 }
@@ -243,7 +244,7 @@ std::string LinePrefix(LogLevel level, LogComponent component,
     return {};
   }
   if (level < LogLevel::kInfo) {
-    return std::format("{}: ", core::LogLevelName(level));
+    return std::format("{}: ", base::diagnostic::LogLevelName(level));
   }
   std::string prefix;
   if (level == LogLevel::kTrace) {
@@ -253,8 +254,8 @@ std::string LinePrefix(LogLevel level, LogComponent component,
     prefix.resize(std::max(prefix.size(), kTraceMessageColumn), ' ');
   }
   std::format_to(std::back_inserter(prefix),
-                 "{}: {}: ", core::LogLevelName(level),
-                 core::LogComponentName(component));
+                 "{}: {}: ", base::diagnostic::LogLevelName(level),
+                 base::diagnostic::LogComponentName(component));
   return prefix;
 }
 
@@ -296,9 +297,9 @@ std::string TimeOfDay() {
                      std::int64_t{now.tv_nsec} / kNanosecondsPerMicrosecond);
 }
 
-// The sink of core's log. It formats each message as lines and writes them
-// in one write, so the lines of concurrent messages do not interleave.
-class StderrLog final : public core::LogSink {
+// The sink of diagnostic's log. It formats each message as lines and writes
+// them in one write, so the lines of concurrent messages do not interleave.
+class StderrLog final : public base::diagnostic::LogSink {
  public:
   // Sends every component's debug and trace messages to stderr.
   StderrLog() {
@@ -341,7 +342,7 @@ class StderrLog final : public core::LogSink {
 };
 
 // The process's one StderrLog, made on first use. It outlives every log
-// call, as core requires of its sink.
+// call, as the log requires of its sink.
 StderrLog& Sink() {
   static StderrLog sink;
   return sink;
@@ -392,8 +393,8 @@ void InstallLogging() {
   for (std::size_t index = 0; index < kLogComponentCount; ++index) {
     sink.SetOutput(static_cast<LogComponent>(index), STDERR_FILENO);
   }
-  core::SetLogFilter(core::LogFilter());
-  core::SetLogSink(&sink);
+  base::diagnostic::SetLogFilter(base::diagnostic::LogFilter());
+  base::diagnostic::SetLogSink(&sink);
 }
 
 std::expected<void, Error> ConfigureLogging(const LogSettings& settings) {
@@ -418,8 +419,8 @@ std::expected<void, Error> ConfigureLogging(const LogSettings& settings) {
   for (std::size_t index = 0; index < kLogComponentCount; ++index) {
     sink.SetOutput(static_cast<LogComponent>(index), outputs.at(index));
   }
-  core::SetLogFilter(settings.filter());
-  core::SetLogSink(&sink);
+  base::diagnostic::SetLogFilter(settings.filter());
+  base::diagnostic::SetLogSink(&sink);
   return {};
 }
 

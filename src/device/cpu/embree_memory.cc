@@ -32,7 +32,8 @@
 #include <mutex>
 #include <unordered_map>
 
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -94,11 +95,12 @@ EmbreeMemory::~EmbreeMemory() {
   accounts.live.erase(id_);
 }
 
-std::uint64_t EmbreeMemory::bytes() const {
-  return static_cast<std::uint64_t>(
-      std::max<std::int64_t>(bytes_.load(std::memory_order_relaxed), 0));
+base::quantity::Bytes EmbreeMemory::bytes() const {
+  return base::quantity::Bytes(static_cast<std::uint64_t>(
+      std::max<std::int64_t>(bytes_.load(std::memory_order_relaxed), 0)));
 }
 
+// NOLINTNEXTLINE(umbra-unit-parameter): Embree's signed count of bytes.
 void EmbreeMemory::Add(std::int64_t bytes) {
   bytes_.fetch_add(bytes, std::memory_order_relaxed);
 }

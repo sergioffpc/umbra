@@ -11,9 +11,10 @@ summary is Markdown. It is appended to the file named by
 ``GITHUB_STEP_SUMMARY``, or printed.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import json
 import os
+import pathlib
 import subprocess
 import sys
 from typing import Any
@@ -165,10 +166,33 @@ def event() -> dict[str, Any]:
         return json.load(payload)
 
 
-def gh(*args: str, stdin: str | None = None) -> str:
-    """Runs the GitHub CLI and returns its standard output.
+def run_gh(args: Sequence[str], **kwargs: Any) -> Any:
+    """Runs the GitHub CLI and returns its subprocess.CompletedProcess.
 
     Its standard error passes through. gh authenticates with ``GH_TOKEN``.
+
+    Args:
+        args: The gh arguments, for example ``"api", "repos/..."``.
+        **kwargs: The other arguments of subprocess.run, such as stdout.
+
+    Raises:
+        StepError: gh cannot start or exits with a non-zero status.
+    """
+    command = ["gh", *args]
+    try:
+        result = subprocess.run(
+            command, cwd=git.REPO_ROOT, check=False, **kwargs
+        )
+    except OSError as error_:
+        raise StepError(f"gh: {error_.strerror}") from error_
+    if result.returncode:
+        program = " ".join(command[:3])
+        raise StepError(f"{program} exited with status {result.returncode}")
+    return result
+
+
+def gh(*args: str, stdin: str | None = None) -> str:
+    """Runs the GitHub CLI and returns its standard output.
 
     Args:
         *args: The gh arguments, for example ``"api", "repos/..."``.
@@ -178,19 +202,20 @@ def gh(*args: str, stdin: str | None = None) -> str:
     Raises:
         StepError: gh cannot start or exits with a non-zero status.
     """
-    command = ["gh", *args]
-    try:
-        result = subprocess.run(
-            command,
-            cwd=git.REPO_ROOT,
-            input=stdin,
-            stdout=subprocess.PIPE,
-            text=True,
-            check=False,
-        )
-    except OSError as error_:
-        raise StepError(f"gh: {error_.strerror}") from error_
-    if result.returncode:
-        program = " ".join(command[:3])
-        raise StepError(f"{program} exited with status {result.returncode}")
-    return result.stdout
+    return run_gh(args, input=stdin, stdout=subprocess.PIPE, text=True).stdout
+
+
+def gh_download(path: pathlib.Path, *args: str) -> None:
+    """Runs the GitHub CLI and writes its standard output to a file.
+
+    The output is bytes, such as the archive of ``gh api .../zip``.
+
+    Args:
+        path: The file to write.
+        *args: The gh arguments.
+
+    Raises:
+        StepError: gh cannot start or exits with a non-zero status.
+    """
+    with open(path, "wb") as output:
+        run_gh(args, stdout=output)

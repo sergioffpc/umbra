@@ -10,9 +10,10 @@ packages that penumbra runs on, and the Ubuntu packages of its base.
   for umbra's image (forge.sbom).
 - Each Python package is one that apps/penumbra/requirements.txt pins, by
   version and hash. The image installs those packages and nothing else.
-- Each Ubuntu package is one that the image's dpkg status names as
-  installed. It has the license that the Ubuntu table of
-  third_party/versions.md declares, if any.
+- Each Ubuntu package comes from Chisel's manifest in the image,
+  /var/lib/chisel/manifest.wall, as for umbra's image (forge.sbom). It has
+  the license that the Ubuntu table of third_party/versions.md declares, if
+  any.
 
 The output is deterministic, as umbra's SBOM is. The image's two platform
 images hold the same packages, each of its own architecture. The SBOM reads
@@ -39,8 +40,6 @@ from forge import release
 from forge import release_image
 from forge import sbom
 
-DPKG_STATUS = "var/lib/dpkg/status"
-OS_RELEASE = "usr/lib/os-release"
 # A pinned requirement: name==version.
 PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s;\\]+)")
 
@@ -56,40 +55,16 @@ def requirements(text: str) -> list[tuple[str, str]]:
     ]
 
 
-def dpkg_packages(text: str) -> list[sbom.DebPackage]:
-    """Returns the installed packages of a dpkg status file, by name."""
-    packages = []
-    for stanza in text.split("\n\n"):
-        fields = {}
-        for line in stanza.splitlines():
-            name, separator, value = line.partition(": ")
-            if separator and not line.startswith(" "):
-                fields[name] = value
-        if fields.get("Status", "").endswith(" installed"):
-            packages.append(
-                sbom.DebPackage(
-                    fields["Package"],
-                    fields["Version"],
-                    fields.get("Architecture", "all"),
-                )
-            )
-    return sorted(packages, key=lambda deb: deb.name)
-
-
 def document(
-    image: str,
-    config: dict[str, Any],
-    files: dict[str, bytes],
-    paths: frozenset[str],
+    image: str, config: dict[str, Any], files: dict[str, bytes]
 ) -> tuple[dict[str, Any], list[str]]:
     """Returns the SBOM of the penumbra image.
 
     Args:
         image: The image reference.
         config: The image's ``docker image inspect`` object.
-        files: The dpkg status and the os-release file of the image, by
+        files: Chisel's manifest and the os-release file of the image, by
             path.
-        paths: The absolute paths of the image's file system.
 
     Returns:
         The SPDX document, and the errors.
@@ -101,13 +76,15 @@ def document(
     if not source:
         errors.append(f"the image has no {sbom.SOURCE_LABEL} label")
         source = sbom.NOASSERTION
-    if DPKG_STATUS not in files:
-        raise github.StepError(f"the image has no /{DPKG_STATUS}")
-    debs = dpkg_packages(files[DPKG_STATUS].decode("utf-8"))
-    release_info = sbom.os_release(files.get(OS_RELEASE, b"").decode("utf-8"))
+    if sbom.MANIFEST not in files:
+        raise github.StepError(f"the image has no /{sbom.MANIFEST}")
+    debs, paths = sbom.read_chisel_manifest(files[sbom.MANIFEST])
+    release_info = sbom.os_release(
+        files.get(sbom.OS_RELEASE, b"").decode("utf-8")
+    )
     version_id = release_info.get("VERSION_ID", "")
     if not version_id:
-        errors.append(f"the image has no VERSION_ID in /{OS_RELEASE}")
+        errors.append(f"the image has no VERSION_ID in /{sbom.OS_RELEASE}")
     cmake_lists = (git.REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
     version = release.project_version(cmake_lists)
     commit = git.run("rev-parse", "HEAD").strip()
@@ -185,7 +162,7 @@ def document(
 
 def wanted(path: str) -> bool:
     """Returns whether the SBOM reads the image's file at a path."""
-    return path in (DPKG_STATUS, OS_RELEASE)
+    return path in (sbom.MANIFEST, sbom.OS_RELEASE)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -209,9 +186,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "image", "inspect", "--format", "{{json .}}", args.image
             )
         )
-        entries, files = release_image.export(args.image, wanted)
-        paths = frozenset(f"/{path}" for path in entries)
-        document_, errors = document(args.image, config, files, paths)
+        _, files = release_image.export(args.image, wanted)
+        document_, errors = document(args.image, config, files)
     except github.StepError as error:
         github.error(str(error))
         return 1

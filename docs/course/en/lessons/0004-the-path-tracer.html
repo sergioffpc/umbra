@@ -22,25 +22,25 @@ that continues, the MIS weight and the Russian roulette. You can also work out e
 <p class="score"></p>
 
 <div class="q" data-correct="1">
-<div class="prompt">In which layer of modules does <code>integrator</code> live?</div>
+<div class="prompt">In which group of modules does <code>integrator</code> live?</div>
 <div class="opts">
-<button>In the backends, next to Embree and OptiX.</button>
-<button>In single-source rendering, compiled by clang and nvcc.</button>
-<button>In the device contract, with the pass counter and films.</button>
-<button>In the render node, next to delegate and remote.</button>
+<button>In the device backends, next to Embree and OptiX.</button>
+<button>In the render backend, compiled by clang and nvcc.</button>
+<button>In the contract, with the pass counter and films.</button>
+<button>In the render frontend, next to delegate and session.</button>
 </div>
-<div class="why"><code>integrator</code> is the only rendering module that depends on the other six. The backends depend on it.</div>
+<div class="why"><code>integrator</code> is the one module of the render backend that depends on the other seven. The devices run it.</div>
 </div>
 
 <div class="q" data-correct="3">
 <div class="prompt">Who gives <code>integrator</code> the trace of a ray on the CPU?</div>
 <div class="opts">
 <button><code>light</code>, which knows where the lights are.</button>
-<button><code>delegate</code>, which holds the scene's geometry.</button>
+<button><code>scene</code>, which holds the prims' geometry.</button>
 <button><code>camera</code>, which generates the camera rays.</button>
-<button><code>device/cpu</code>, which calls Embree's BVH.</button>
+<button><code>cpu</code>, which calls Embree's BVH.</button>
 </div>
-<div class="why">Single-source code reaches no bridge. The backend brings Embree (CPU) or OptiX (GPU).</div>
+<div class="why">The render backend reaches no bridge. The device backend brings Embree (CPU) or OptiX (GPU).</div>
 </div>
 
 <div class="q" data-correct="0">
@@ -64,13 +64,13 @@ with few of them, the image is noisy.
 <p>
 The golden rule of any Monte Carlo estimator: <strong>divide what you found by the density you drew it
 with</strong>, <code>f(X) / p(X)</code>. What is rare to draw weighs more, and the mean stays right
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/sampler.h"><code>sampler.h</code></a>).
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/sampler/sampler.h"><code>sampler.h</code></a>).
 </p>
 
 <h2>The rendering equation</h2>
 <p>
 What the camera sees at a point is the light it emits, plus the light it receives and reflects towards the camera
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/integrator/direct_light.h"><code>direct_light.h</code></a>,
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/integrator/direct_light.h"><code>direct_light.h</code></a>,
 which owns this theory):
 </p>
 <pre><code>L_o(x, ωₒ) = L_e(x, ωₒ) + ∫ f(ωᵢ, ωₒ) L_i(x, ωᵢ) |cos θᵢ| dωᵢ</code></pre>
@@ -98,11 +98,11 @@ sampling</em> weighs them so that no light counts twice.</li>
 </ol>
 <p>The path ends when the ray meets nothing, meets a light (a light absorbs), or the roulette kills it.</p>
 
-<h3>The throughput β</h3>
+<h3>The path throughput β</h3>
 <p>
-What a path carries from vertex to vertex is the <em>throughput</em> β: the product of what each vertex passes on,
+What a path carries from vertex to vertex is the <em>path throughput</em> β: the product of what each vertex passes on,
 <code>f |cos θ| / p</code>
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/integrator/path_throughput.h"><code>path_throughput.h</code></a>).
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/integrator/path_throughput.h"><code>path_throughput.h</code></a>).
 A matte surface of albedo 0.5 passes on half: after two bounces, β = 0.25. The direct light of each vertex enters
 multiplied by the β that reaches it.
 </p>
@@ -115,7 +115,7 @@ always hits it, but ignores the material. A bad strategy gives <em>fireflies</em
 </p>
 <p>
 The <strong>balance heuristic</strong> gives each strategy its share of the two densities
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/mis_weight.h"><code>mis_weight.h</code></a>):
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/density/mis_weight.h"><code>mis_weight.h</code></a>):
 </p>
 <pre><code>w₁(x) = p₁(x) / (p₁(x) + p₂(x))        and then   w₁ f / p₁ = f / (p₁ + p₂)</code></pre>
 <p>With p₁ = 1 and p₂ = 3: w₁ = 1/4 and w₂ = 3/4. The weights sum to 1, so the mean stays right.</p>
@@ -135,7 +135,7 @@ once in five, and then has β = 1. Weak paths end early, and the work goes to th
 <p>
 Two matte walls of albedo 0.5, and a light that gives each vertex the direct light D = 1. The first vertex gives D; its ray
 hits the other wall, which gives D × 0.5; and so on. The right value is D (1 + 0.5 + 0.25 + …) = 2
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/integrator/indirect_light.h"><code>indirect_light.h</code></a>).
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/integrator/indirect_light.h"><code>indirect_light.h</code></a>).
 Compare cutting the path with the roulette: the mean of each, the noise, and how many vertices each path costs.
 </p>
 <div class="estimator-sim"></div>
@@ -143,11 +143,11 @@ Compare cutting the path with the roulette: the mean of each, the noise, and how
 <h2>Where it lives in the code</h2>
 <table>
 <tr><th>Step</th><th>File</th></tr>
-<tr><td>The rendering equation; the direct light at a vertex</td><td><code>include/umbra/integrator/direct_light.h</code></td></tr>
-<tr><td>Picking a light and a point on it</td><td><code>include/umbra/light/light_sampling.h</code></td></tr>
-<tr><td>The next direction; the path continuing</td><td><code>include/umbra/integrator/indirect_light.h</code></td></tr>
-<tr><td>β, MIS at each vertex, Russian roulette</td><td><code>include/umbra/integrator/path_throughput.h</code></td></tr>
-<tr><td>The theory of MIS</td><td><code>include/umbra/sampling/mis_weight.h</code></td></tr>
+<tr><td>The rendering equation; the direct light at a vertex</td><td><code>include/umbra/render/backend/integrator/direct_light.h</code></td></tr>
+<tr><td>Picking a light and a point on it</td><td><code>include/umbra/render/backend/light/light_sampling.h</code></td></tr>
+<tr><td>The next direction; the path continuing</td><td><code>include/umbra/render/backend/integrator/indirect_light.h</code></td></tr>
+<tr><td>β, MIS at each vertex, Russian roulette</td><td><code>include/umbra/render/backend/integrator/path_throughput.h</code></td></tr>
+<tr><td>The theory of MIS</td><td><code>include/umbra/render/backend/density/mis_weight.h</code></td></tr>
 </table>
 
 <h2>Exercise · do the sums</h2>
@@ -222,7 +222,7 @@ counts twice. The roulette ends weak paths at random, and divides the survivors 
 
 <div class="source">
 <strong>Primary source to read next:</strong>
-<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/integrator/path_throughput.h"><code>path_throughput.h</code></a>,
+<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/integrator/path_throughput.h"><code>path_throughput.h</code></a>,
 the comment block at the top. It takes 5 minutes. For the full theory, sections 13.1 to 13.4 of
 <a href="https://pbr-book.org/4ed/Light_Transport_I_Surface_Reflection">pbrt-v4, “Light Transport I”</a>.
 </div>

@@ -96,7 +96,7 @@ Every lesson has these sections, in this order. Only section 5 is optional.
 - **File names are in the page's language**, with the same number:
   `en/lessons/0004-the-path-tracer.html` and `pt/lessons/0004-o-path-tracer.html`.
 - **Glossary terms stay in English** in every language, as `GLOSSARY.md` names
-  them: render node, device film, sample pass, throughput.
+  them: render node, device film, sample pass, path throughput.
 - **A change to a lesson changes its translations** in the same commit, and so
   does a change to the index or the reference.
 
@@ -113,7 +113,7 @@ Every lesson has these sections, in this order. Only section 5 is optional.
 | Component | What it shows |
 |---|---|
 | `quiz.js` | Multiple-choice questions, the free recall, and the score |
-| `work-sim.js` | A frame's work between the coordinator and a render node |
+| `work-sim.js` | A frame's work between the coordinator node and a render node |
 | `commit-sim.js` | How a change set reaches each device at a commit |
 | `module-map.js` | The modules in layers, and what each may reach |
 | `estimator-sim.js` | A path's estimate, cut at a fixed bounce or ended by Russian roulette |

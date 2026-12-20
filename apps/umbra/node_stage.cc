@@ -16,12 +16,12 @@
 //
 // None of these functions catches exceptions, and neither does
 // OpenNodeStage. Each reaches OpenUSD only through the session's public
-// functions, which catch at the delegate's edge (src/delegate/edge.h). Each
-// adds only copies of what those functions return.
+// functions, which catch at the delegate's edge
+// (include/umbra/render/frontend/delegate/edge.h). Each adds only copies of
+// what those functions return.
 
 #include "node_stage.h"
 
-#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -31,49 +31,59 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/core/error.h"
-#include "umbra/delegate/session.h"
-#include "umbra/device/device.h"
-#include "umbra/device/product_passes.h"
-#include "umbra/remote/protocol.h"
-#include "umbra/remote/render_node.h"
-#include "umbra/render/frame_statistics.h"
-#include "umbra/render/render_product.h"
-#include "umbra/render/stage_identity.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/pass/product_passes.h"
+#include "umbra/contract/product/render_product.h"
+#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/device/pipeline/device.h"
+#include "umbra/network/protocol/protocol.h"
+#include "umbra/network/service/render_node.h"
+#include "umbra/render/frontend/session/session.h"
 
 namespace umbra {
 namespace {
 
 // The stage that a render node opens, over its session.
-class SessionStage final : public remote::NodeStage {
+class SessionStage final : public network::service::NodeStage {
  public:
-  // Takes `session`, opened with the service's ProductPasses.
-  explicit SessionStage(std::unique_ptr<delegate::Session> session)
-      : session_(std::move(session)) {}
+  // Takes `session`, opened with the service's ProductPasses on `devices`,
+  // which outlive the stage.
+  SessionStage(std::unique_ptr<render::frontend::session::Session> session,
+               std::span<device::pipeline::Device* const> devices)
+      : session_(std::move(session)), devices_(devices) {}
 
-  [[nodiscard]] std::expected<render::StageIdentity, core::Error> Identity()
-      const override {
+  [[nodiscard]] std::expected<contract::provenance::StageIdentity,
+                              base::core::Error>
+  Identity() const override {
     return session_->Layers().and_then(
-        [](const std::vector<render::LayerSource>& layers) {
-          return render::IdentityOf(layers);
+        [](const std::vector<contract::provenance::LayerSource>& layers) {
+          return contract::provenance::IdentityOf(layers);
         });
   }
 
-  std::expected<std::vector<std::string>, core::Error> SyncFrame(
-      std::uint32_t number, std::optional<double> time_code) override {
+  std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
+      base::quantity::FrameIndex number,
+      std::optional<base::quantity::TimeCode> time_code) override {
     if (auto started = session_->StartFrame(number, time_code); !started) {
       return std::unexpected(started.error());
     }
     std::vector<std::string> paths;
-    for (const render::RenderProduct& product : session_->synced().products) {
+    for (const contract::product::RenderProduct& product :
+         session_->synced().products) {
       paths.push_back(product.path);
     }
     return paths;
   }
 
-  [[nodiscard]] std::vector<remote::ProductView> Views() const override {
-    std::vector<remote::ProductView> views;
-    for (const render::RenderProduct& product : session_->synced().products) {
+  [[nodiscard]] std::vector<network::protocol::ProductView> Views()
+      const override {
+    std::vector<network::protocol::ProductView> views;
+    for (const contract::product::RenderProduct& product :
+         session_->synced().products) {
       views.push_back({
           .world_to_camera = product.world_to_camera,
           .world_to_ndc = product.world_to_ndc,
@@ -83,52 +93,66 @@ class SessionStage final : public remote::NodeStage {
     return views;
   }
 
-  std::expected<std::vector<remote::DeviceCommit>, core::Error> CommitFrame()
-      override {
+  std::expected<std::vector<network::protocol::DeviceCommit>, base::core::Error>
+  CommitFrame() override {
     const auto committed = session_->CommitFrame();
     if (!committed.has_value()) {
       return std::unexpected(committed.error());
     }
-    std::vector<remote::DeviceCommit> devices;
-    for (const render::DeviceCommitStatistics& device : committed->by_device) {
+    std::vector<network::protocol::DeviceCommit> devices;
+    for (const contract::metric::DeviceCommitStatistics& device :
+         committed->by_device) {
       devices.push_back({
-          .fit = device.fit == render::CommitFit::kFits
-                     ? remote::DeviceFit::kFits
-                     : remote::DeviceFit::kSatOut,
+          .fit = device.fit == contract::metric::CommitFit::kFits
+                     ? network::protocol::DeviceFit::kFits
+                     : network::protocol::DeviceFit::kSatOut,
           .held_bytes = device.figures.held_bytes,
       });
     }
     return devices;
   }
 
-  std::expected<void, core::Error> FinishFrame() override {
+  std::expected<void, base::core::Error> FinishFrame() override {
     return session_->FinishFrame();
   }
 
-  [[nodiscard]] render::FrameStatistics FrameFigures() const override {
+  [[nodiscard]] contract::metric::FrameStatistics FrameFigures()
+      const override {
     return session_->statistics();
   }
 
-  [[nodiscard]] render::LoadStatistics LoadFigures() const override {
+  [[nodiscard]] contract::metric::LoadStatistics LoadFigures() const override {
     return session_->load_statistics();
+  }
+
+  [[nodiscard]] std::vector<base::machine::LiveFigures> LiveFigures()
+      const override {
+    std::vector<base::machine::LiveFigures> figures;
+    for (const device::pipeline::Device* const device : devices_) {
+      figures.push_back(device->live());
+    }
+    return figures;
   }
 
  private:
   // The session the stage runs on. Never null.
-  std::unique_ptr<delegate::Session> session_;
+  std::unique_ptr<render::frontend::session::Session> session_;
+  // The devices the session renders on.
+  std::span<device::pipeline::Device* const> devices_;
 };
 
 }  // namespace
 
-std::expected<std::unique_ptr<remote::NodeStage>, core::Error> OpenNodeStage(
-    std::string_view scene, std::string_view settings,
-    device::ProductPasses& passes, std::span<device::Device* const> devices) {
-  auto session = delegate::OpenSession(
+std::expected<std::unique_ptr<network::service::NodeStage>, base::core::Error>
+OpenNodeStage(std::string_view scene, std::string_view settings,
+              contract::pass::ProductPasses& passes,
+              std::span<device::pipeline::Device* const> devices) {
+  auto session = render::frontend::session::OpenSession(
       scene, {.settings = std::string(settings), .passes = &passes}, devices);
   if (!session.has_value()) {
     return std::unexpected(session.error());
   }
-  return std::make_unique<SessionStage>(std::move(*session));
+  return std::make_unique<SessionStage>(std::move(*session), devices);
 }
 
 }  // namespace umbra

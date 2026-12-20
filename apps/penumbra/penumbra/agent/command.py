@@ -3,8 +3,8 @@
 """``penumbra agent`` runs the agent of this host until SIGTERM.
 
 The agent reaches the engine at --engine, or PENUMBRA_ENGINE, with the farm
-token (penumbra.token). It reaches podman at --podman, the URL of the
-rootless podman socket that the agent's container is given.
+token (penumbra.token). It reaches podman's REST API at --podman, the URL
+of the rootless podman socket that the agent's container is given.
 
 The agent introduces the host under --name, the machine's name by default.
 The introduction gives the host's CPUs, its memory, and its NVIDIA GPUs as
@@ -46,8 +46,9 @@ def add_parser(commands: argparse._SubParsersAction) -> None:
     )
     parser.add_argument(
         "--podman",
-        help="the URL of the podman service, such as"
-        " unix:///run/podman/podman.sock (default: podman's own)",
+        default=podman_module.DEFAULT_URL,
+        help="the URL of the podman service: unix://<path> or"
+        " tcp://<host>:<port> (default: %(default)s)",
     )
     parser.add_argument(
         "--name", help="the host's name (default: the machine's)"
@@ -73,12 +74,15 @@ def run(arguments: argparse.Namespace) -> int:
     """Runs the agent until SIGTERM or SIGINT.
 
     Returns:
-        0 once stopped. 2 when the token is refused. 1 when the engine
-        refuses the agent.
+        0 once stopped. 2 when the token is refused, or --podman names no
+        podman service. 1 when the engine refuses the agent.
     """
     logging.basicConfig(
         level=logging.INFO, format="penumbra agent: %(message)s"
     )
+    # httpx logs each request at INFO: those to podman and to the engine,
+    # several every heartbeat period.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
         farm_token = token_module.load(
             None
@@ -88,11 +92,16 @@ def run(arguments: argparse.Namespace) -> int:
     except token_module.TokenError as error:
         print(f"penumbra: {error}", file=sys.stderr)
         return 2
+    try:
+        podman = podman_module.Podman(arguments.podman)
+    except podman_module.PodmanError as error:
+        print(f"penumbra: {error}", file=sys.stderr)
+        return 2
     agent = agent_module.Agent(
         engine_module.Engine.connect(
             arguments.engine or client.engine_url(), farm_token
         ),
-        podman_module.Podman(arguments.podman),
+        podman,
         agent_module.Host(
             name=arguments.name or socket.gethostname(),
             cpus=os.cpu_count() or 1,

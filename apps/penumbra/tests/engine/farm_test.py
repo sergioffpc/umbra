@@ -66,7 +66,7 @@ class QueueTest(fixtures.FarmTestCase):
         its one frame.
         """
         submission = fixtures.job("shot", (1,))
-        submission.settings = "/Render/final"
+        submission.settings = "final"
         self.farm.submit(submission)
         self.introduce()
         assignment = self.take()
@@ -76,7 +76,7 @@ class QueueTest(fixtures.FarmTestCase):
             [
                 "render",
                 "--frames=1..1",
-                "--settings=/Render/final",
+                "--render-settings=final",
                 "--root=/mnt/renders",
                 "/mnt/shots/shot.usda",
             ],

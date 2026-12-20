@@ -3,12 +3,12 @@
 #
 # The weekly check of the dependencies that the deps image pins.
 #
-# bump: opens one pull request per submodule whose upstream has published a
-# newer release tag, moving the submodule and its third_party/versions.md row
-# together. Release tags are the tags shaped like the pinned one (same prefix,
-# then X.Y.Z), so pre-releases are ignored. Dependabot handles only GitHub
-# Actions: it would move submodules to branch heads, not release tags. The
-# job runs python3 -m forge deps --bump-submodules
+# deps-bump-submodules: opens one pull request per submodule whose upstream has
+# published a newer release tag, moving the submodule and its
+# third_party/versions.md row together. Release tags are the tags shaped like
+# the pinned one (same prefix, then X.Y.Z), so pre-releases are ignored.
+# Dependabot handles only GitHub Actions: it would move submodules to branch
+# heads, not release tags. The job runs python3 -m forge deps --bump-submodules
 # (forge/bump_submodules.py), which skips a submodule whose bump branch exists
 # and labels the pull requests, creating the label when missing.
 #
@@ -17,14 +17,14 @@
 # with this token start no workflow runs: dispatch the deps workflow on the
 # branch, which builds and pins the image and then dispatches CI on it.
 #
-# downloads: compares each download that the Dockerfiles pin by version and
-# SHA-256 (CUDA, its components, OptiX, ISPC and the prebuilt tools) with its
-# newest stable release upstream, with python3 -m forge deps
+# deps-check-downloads: compares each download that the Dockerfiles pin by
+# version and SHA-256 (CUDA, its components, OptiX, ISPC and the prebuilt tools)
+# with its newest stable release upstream, with python3 -m forge deps
 # --check-downloads (forge/check_downloads.py). It only reports, in one issue
-# labeled dependencies, opened when a download is behind, updated on later
-# runs and closed once all are current: a newer CUDA or OptiX raises the
-# minimum driver of every GPU host, and CI has no GPU to prove it works, so
-# each is bumped by hand.
+# labeled dependencies, opened when a download is behind, updated on later runs
+# and closed once all are current: a newer CUDA or OptiX raises the minimum
+# driver of every GPU host, and CI has no GPU to prove it works, so each is
+# bumped by hand.
 name: submodules
 
 on:
@@ -40,7 +40,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  bump:
+  deps-bump-submodules:
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -62,7 +62,7 @@ jobs:
           python3 -m forge deps --bump-submodules
           --base "${BASE}" --label "${LABEL}"
 
-  downloads:
+  deps-check-downloads:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:

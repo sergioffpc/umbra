@@ -3,17 +3,35 @@
 """The target graph (modules, executables, tests) must be acyclic.
 
 CMake accepts cycles between static libraries. So this command checks the
-graph that the debug configure writes with --graphviz, in build/graph/. It
+graph that the debug configure writes with --graphviz, in build/graph/.
+That graph holds the links. The configure also writes the edges that link
+nothing, which --graphviz leaves out (UmbraModules.cmake). A loadable
+module, or a LOADABLE bridge, sees the headers of the modules in its
+HEADERS, and a loadable module compiles sources of other modules. Both
+kinds are edges of the graph below, under the same rules. The command
 prints every edge of the graph, and reports a cycle with the targets along
-it. It makes two more checks:
+it. It makes four more checks:
 
-- No module reaches a target that it must stay apart from. APART holds the
-  rules that docs/architecture.md (Level 1) states and explains. Examples
-  are no OpenUSD below the render delegate, and no bridge under `device`.
+- No module reaches a group that its own group does not stand on. GROUPS
+  and BELOW hold the groups and their order, which docs/architecture.md
+  (Level 1) draws and explains.
+- No module reaches a target that it must stay apart from. APART holds
+  those rules, which the same section states. Examples are Hydra in the
+  render frontend alone, and no bridge under the render backend.
 - Only tests and benchmarks reach test-only code. That is a test-support
   library (umbra_add_test_support), FuzzTest, or RE2. FuzzTest is the
   framework of the property tests, and links RE2. No code that umbra ships
   exists only for the tests (Testing policy in CONTRIBUTING.md).
+- A module includes the headers of its own module and of the modules it
+  depends on directly, and no other. A module's files are those under
+  src/<module>/ and include/umbra/<module>/, and the include
+  "umbra/<module>/<header>.h" names the module. A module reached only
+  through another is not one of them: the build sees its headers through
+  the other, and loses them when the other drops it.
+
+A rule that names no target of the graph is an error: a rule about a
+renamed target would hold of nothing, and pass. So is an edge that links
+nothing to a module the graph does not hold.
 
 Usage: python3 -m forge lint --only modules
 """
@@ -24,6 +42,7 @@ import fnmatch
 import re
 
 from checks import git
+from checks import sources
 from forge import github
 
 GRAPH = "build/graph/umbra.dot"
@@ -31,13 +50,23 @@ GRAPH = "build/graph/umbra.dot"
 EDGE = re.compile(
     r'^\s*"node[0-9]+" -> "node[0-9]+".*// (?P<source>.+) -> (?P<target>.+)$'
 )
+# Each target is a node labelled with its name, then its alias if it has
+# one, after an escaped line break.
+NODE = re.compile(r'^\s*"node[0-9]+" \[ label = "(?P<target>[^"\\]+)')
+# The edges that link nothing, one a line: <target> <module's target>. The
+# debug configure writes them in its build tree.
+UNLINKED = "build/debug/unlinked-edges.txt"
+# An include of a module's header: umbra/<module>/<header>.h.
+INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]umbra/(?P<header>[^">]+)[">]')
+# The roots of a module's files, each followed by the module's path.
+MODULE_ROOTS = ("src/", "include/umbra/")
 
 
-# Hydra's libraries, which only the render delegate links.
+# Hydra's libraries, which only the render frontend links.
 HYDRA = ("hd", "hdsi", "hdx", "hf", "usdImaging")
-# OpenUSD's libraries, Hydra's among them, and umbra's bridge to OpenUSD.
-# The list holds the pxr targets that umbra links and those below them. A
-# pxr target that umbra starts to link joins the list.
+# OpenUSD's libraries, Hydra's among them. The list holds the pxr targets
+# that umbra links and those below them. A pxr target that umbra starts to
+# link joins the list.
 OPENUSD = HYDRA + (
     "ar",
     "arch",
@@ -61,62 +90,75 @@ OPENUSD = HYDRA + (
     "usdVol",
     "vt",
     "work",
-    "umbra_ext_usd",
 )
-# What a module below the render delegate must not reach.
-BELOW_DELEGATE = OPENUSD + ("umbra_delegate",)
-# The devices' backends, which only a render node creates.
-DEVICE_BACKENDS = ("umbra_device_cpu", "umbra_device_gpu")
 # Every bridge module, as an fnmatch pattern.
-BRIDGES = ("umbra_ext_*",)
-# The single-source rendering modules. They lie between `device` and the
-# devices' backends
-# (docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md).
-RENDERING = (
-    "umbra_camera",
-    "umbra_film",
-    "umbra_integrator",
-    "umbra_light",
-    "umbra_material",
-    "umbra_sampling",
-    "umbra_spectrum",
-)
+BRIDGES = ("umbra_base_bridge_*",)
 
-# The targets that each module must not reach, directly or through others,
-# by name or fnmatch pattern.
+# The groups of modules, each with the fnmatch pattern of its modules'
+# targets. A module's target is named for its directory:
+# src/render/backend/sampler builds umbra_render_backend_sampler.
+GROUPS: dict[str, str] = {
+    "base": "umbra_base_*",
+    "contract": "umbra_contract_*",
+    "network": "umbra_network_*",
+    "coordinator": "umbra_coordinator_*",
+    "render/backend": "umbra_render_backend_*",
+    "device": "umbra_device_*",
+    "render/frontend": "umbra_render_frontend_*",
+    "movie": "umbra_movie",
+}
+# The groups each group stands on. A module reaches its own group and these
+# alone. The render frontend stands on the devices, and the devices on the
+# render backend. The coordinator stands on the network. Neither side
+# reaches the other.
+BELOW: dict[str, tuple[str, ...]] = {
+    "base": (),
+    "contract": ("base",),
+    "network": ("contract", "base"),
+    "coordinator": ("network", "contract", "base"),
+    "render/backend": ("contract", "base"),
+    "device": ("render/backend", "contract", "base"),
+    "render/frontend": ("device", "render/backend", "contract", "base"),
+    "movie": ("base",),
+}
+
+# What a module of base other than a bridge must not reach: OpenUSD and
+# every bridge. It holds of each such module of the graph, whatever its name.
+BASE_APART = OPENUSD + BRIDGES
+
+# The targets that modules must not reach, directly or through others,
+# beyond the order of the groups. A key and a value are each a name or an
+# fnmatch pattern. A rule holds of every module that its key matches.
 APART: dict[str, tuple[str, ...]] = {
-    "umbra_coordinator": HYDRA
-    + ("umbra_delegate",)
-    + DEVICE_BACKENDS
-    + RENDERING,
-    "umbra_delegate": ("umbra_remote",),
-    "umbra_remote": HYDRA + ("umbra_delegate",),
-    "umbra_resume": HYDRA + ("umbra_delegate",),
-    "umbra_core": BELOW_DELEGATE,
-    # umbra's math types, under every module: Imath and core only.
-    "umbra_math": BELOW_DELEGATE
-    + BRIDGES
-    + (
-        "umbra_cluster",
-        "umbra_coordinator",
-        "umbra_device*",
-        "umbra_discovery",
-        "umbra_movie",
-        "umbra_remote",
-        "umbra_render",
-        "umbra_resume",
-    )
-    + RENDERING,
-    "umbra_render": BELOW_DELEGATE + RENDERING,
-    "umbra_device": BELOW_DELEGATE + BRIDGES + RENDERING,
-    # The rendering modules lie below the devices' backends, and over no
-    # bridge. Both clang and nvcc compile their code.
-    **{
-        module: BELOW_DELEGATE + BRIDGES + DEVICE_BACKENDS
-        for module in RENDERING
-    },
-    "umbra_device_cpu": BELOW_DELEGATE,
-    "umbra_device_gpu": BELOW_DELEGATE,
+    # Hydra is linked by the render delegate, and by the commit and the
+    # session that stand on it. The rest of the render frontend holds none.
+    "umbra_render_frontend_ies": HYDRA,
+    "umbra_render_frontend_scene": HYDRA,
+    "umbra_render_frontend_subdivision": HYDRA,
+    # No bridge holds Hydra: the bridge to OpenUSD reads the stage without it.
+    "umbra_base_bridge_*": HYDRA,
+    # OpenUSD is under the render frontend, the bridge to it, and the run of
+    # a coordinator node, which reads the stage's render settings. BASE_APART
+    # holds what the other modules of base stay apart from.
+    "umbra_contract_*": OPENUSD,
+    "umbra_network_*": OPENUSD,
+    "umbra_coordinator_checkpoint": OPENUSD,
+    "umbra_coordinator_directory": OPENUSD,
+    "umbra_coordinator_image": OPENUSD,
+    "umbra_coordinator_run": HYDRA,
+    "umbra_device_*": OPENUSD,
+    "umbra_movie": OPENUSD,
+    # The render backend stands on no bridge. Both clang and nvcc compile
+    # its code.
+    "umbra_render_backend_*": OPENUSD + BRIDGES,
+    # What a device's code reads of the contract stands on no bridge, and
+    # neither do a device's check and its memory.
+    "umbra_contract_film": BRIDGES,
+    "umbra_contract_pass": BRIDGES,
+    "umbra_contract_prim": BRIDGES,
+    "umbra_contract_product": BRIDGES,
+    "umbra_device_memory": BRIDGES,
+    "umbra_device_validation": BRIDGES,
 }
 
 
@@ -143,6 +185,32 @@ def edges(dot: str) -> list[tuple[str, str]]:
         for match in map(EDGE.match, dot.splitlines())
         if match is not None
     ]
+
+
+def nodes(dot: str) -> set[str]:
+    """Returns the targets of a Graphviz file that CMake wrote."""
+    return {
+        match["target"]
+        for match in map(NODE.match, dot.splitlines())
+        if match is not None
+    }
+
+
+def unlinked_edges(text: str) -> list[tuple[str, str]]:
+    """Returns the edges that link nothing, as the configure wrote them.
+
+    Args:
+        text: The edges, one a line: a target and a module's target.
+
+    Returns:
+        The edges, sorted, each once.
+    """
+    pairs = set()
+    for line in text.splitlines():
+        if line.strip():
+            source, target = line.split()
+            pairs.add((source, target))
+    return sorted(pairs)
 
 
 def find_cycle(pairs: Iterable[tuple[str, str]]) -> list[str]:
@@ -249,6 +317,100 @@ def crossing(targets: Iterable[str], apart: Iterable[str]) -> list[str]:
     )
 
 
+def is_test_target(target: str) -> bool:
+    """Says whether a target is a test, a benchmark or their support."""
+    return any(fnmatch.fnmatchcase(target, test) for test in TEST_TARGETS)
+
+
+def modules_of(targets: Iterable[str], pattern: str) -> list[str]:
+    """Returns the module targets that a name or fnmatch pattern matches.
+
+    Args:
+        targets: The targets of the graph.
+        pattern: A target's name, or an fnmatch pattern of names.
+
+    Returns:
+        The matching targets, sorted, without the tests, the benchmarks and
+        their support.
+    """
+    return sorted(
+        target
+        for target in targets
+        if fnmatch.fnmatchcase(target, pattern) and not is_test_target(target)
+    )
+
+
+def group_of(target: str) -> str | None:
+    """Returns the group whose pattern a target matches, if any."""
+    for group, pattern in GROUPS.items():
+        if fnmatch.fnmatchcase(target, pattern):
+            return group
+    return None
+
+
+def is_bridge(target: str) -> bool:
+    """Says whether a target is a bridge to a dependency."""
+    return any(fnmatch.fnmatchcase(target, bridge) for bridge in BRIDGES)
+
+
+def groups_apart(group: str) -> tuple[str, ...]:
+    """Returns the patterns of the groups that `group` does not stand on."""
+    return tuple(
+        pattern
+        for other, pattern in GROUPS.items()
+        if other != group and other not in BELOW[group]
+    )
+
+
+def rules(targets: Iterable[str]) -> dict[str, tuple[str, ...]]:
+    """Returns what each module of the graph must not reach.
+
+    Args:
+        targets: The targets of the graph.
+
+    Returns:
+        Each module target that a group or a key of APART matches, with the
+        names and patterns of the targets it must stay apart from: the
+        groups its own does not stand on, what BASE_APART adds to a module
+        of base that is no bridge, and what APART adds.
+    """
+    names = sorted(set(targets))
+    found: dict[str, tuple[str, ...]] = {}
+    for group, pattern in GROUPS.items():
+        for module in modules_of(names, pattern):
+            found[module] = groups_apart(group)
+    for module in modules_of(names, GROUPS["base"]):
+        if not is_bridge(module):
+            found[module] += BASE_APART
+    for key, apart in APART.items():
+        for module in modules_of(names, key):
+            found[module] = found.get(module, ()) + apart
+    return found
+
+
+def naming_nothing(targets: Iterable[str]) -> list[str]:
+    """Returns the names and patterns of the rules that match no target.
+
+    A rule about a target that the graph does not hold passes whatever the
+    graph is. The names of OpenUSD's libraries are left out: a build links
+    those it needs.
+
+    Args:
+        targets: The targets of the graph.
+
+    Returns:
+        The patterns of GROUPS, the keys of APART and the umbra targets in
+        its values that match no module target, sorted.
+    """
+    names = sorted(set(targets))
+    patterns = set(GROUPS.values()) | set(APART)
+    for apart in APART.values():
+        patterns.update(name for name in apart if name.startswith("umbra_"))
+    return sorted(
+        pattern for pattern in patterns if not modules_of(names, pattern)
+    )
+
+
 def reaching_test_only(
     pairs: Sequence[tuple[str, str]],
 ) -> dict[str, list[str]]:
@@ -264,11 +426,141 @@ def reaching_test_only(
     """
     found = {}
     for target in sorted({source for source, _ in pairs}):
-        if any(fnmatch.fnmatchcase(target, test) for test in TEST_TARGETS):
+        if is_test_target(target):
             continue
         crossed = crossing(reached(pairs, target), TEST_ONLY)
         if crossed:
             found[target] = crossed
+    return found
+
+
+def module_directories() -> dict[str, str]:
+    """Returns the directory of each module, with the module's target.
+
+    A module is a directory of src/ with a CMakeLists.txt. Its target is
+    named for its path: src/render/backend/sampler builds
+    umbra_render_backend_sampler.
+
+    Returns:
+        Each module's path under src/, as render/backend/sampler, with its
+        target's name.
+    """
+    source_root = git.REPO_ROOT / "src"
+    found = {}
+    for cmake_file in source_root.rglob("CMakeLists.txt"):
+        path = cmake_file.parent.relative_to(source_root).as_posix()
+        found[path] = "umbra_" + path.replace("/", "_")
+    return found
+
+
+def module_of(path: str, directories: Iterable[str]) -> str | None:
+    """Returns the innermost module whose directory holds a path.
+
+    Args:
+        path: A path under a module root, as device/gpu/backend/module.cc.
+        directories: The modules' paths.
+
+    Returns:
+        The module's path, or None when no module holds `path`.
+    """
+    holders = [
+        directory
+        for directory in directories
+        if path.startswith(directory + "/")
+    ]
+    return max(holders, key=len, default=None)
+
+
+def file_modules(directories: Iterable[str]) -> dict[str, str]:
+    """Returns the C++ files of the modules, each with its module.
+
+    Args:
+        directories: The modules' paths.
+
+    Returns:
+        Each tracked C++ file under src/<module>/ or include/umbra/<module>/,
+        with its module's path.
+    """
+    paths = sorted(directories)
+    found = {}
+    for file in sources.tracked():
+        if not sources.is_cpp(file):
+            continue
+        for root in MODULE_ROOTS:
+            if file.startswith(root):
+                module = module_of(file.removeprefix(root), paths)
+                if module is not None:
+                    found[file] = module
+    return found
+
+
+def includes_of(file: str) -> list[tuple[int, str]]:
+    """Returns the includes of module headers in a file.
+
+    Args:
+        file: The file, relative to the repository root.
+
+    Returns:
+        The number of each line that includes umbra/<module>/<header>, with
+        the header's path after umbra/.
+    """
+    text = (git.REPO_ROOT / file).read_text(encoding="utf-8")
+    return [
+        (number, match["header"])
+        for number, match in enumerate(map(INCLUDE.match, text.splitlines()), 1)
+        if match is not None
+    ]
+
+
+def stray_includes(
+    pairs: Iterable[tuple[str, str]], targets: Iterable[str]
+) -> list[tuple[str, str]]:
+    """Returns the includes of modules that a module does not depend on.
+
+    A module includes its own headers and those of the modules it depends on
+    directly: those it links, those whose headers it sees and those whose
+    sources it compiles. A module it reaches only through another is not one
+    of them. The files of a module with no target, as the GPU module in a
+    build without CUDA, are left out.
+
+    Args:
+        pairs: The edges, from a target to a target it depends on.
+        targets: The targets of the graph.
+
+    Returns:
+        Each include of a module's file that names another module, or no
+        module, as the file and a message, in the order of the files and
+        their lines.
+    """
+    directories = module_directories()
+    names = set(targets)
+    allowed: dict[str, set[str]] = {}
+    for source, target in pairs:
+        allowed.setdefault(source, {source}).add(target)
+    found = []
+    for file, module in file_modules(directories).items():
+        target = directories[module]
+        if target not in names:
+            continue
+        for number, header in includes_of(file):
+            included = module_of(header, directories)
+            if included is None:
+                found.append(
+                    (
+                        file,
+                        f"line {number} includes umbra/{header}, which is of"
+                        " no module",
+                    )
+                )
+            elif directories[included] not in allowed.get(target, {target}):
+                found.append(
+                    (
+                        file,
+                        f"line {number} includes umbra/{header}, of"
+                        f" {directories[included]}, which {target} does not"
+                        " depend on",
+                    )
+                )
     return found
 
 
@@ -281,9 +573,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns:
         The process exit status:
         - 0 when the graph is acyclic, every module stays apart from what
-          APART says, and only tests and benchmarks reach test-only code;
+          the order of the groups and APART say, only tests and benchmarks
+          reach test-only code, and every module includes only the modules
+          it depends on;
         - the configure's status when the configure fails;
-        - 1 on a cycle, or on a target that reaches what it must not.
+        - 1 on a cycle, on a target that reaches what it must not, on an
+          include of a module it does not depend on, or on a rule or an
+          edge that names no target.
     """
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(
         argv
@@ -293,7 +589,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     ).returncode
     if status:
         return status
-    pairs = edges((git.REPO_ROOT / GRAPH).read_text(encoding="utf-8"))
+    dot = (git.REPO_ROOT / GRAPH).read_text(encoding="utf-8")
+    targets = nodes(dot)
+    unlinked = unlinked_edges(
+        (git.REPO_ROOT / UNLINKED).read_text(encoding="utf-8")
+    )
+    pairs = edges(dot) + unlinked
     print("Dependencies:")
     for source, target in pairs:
         print(f"  {source} {target}")
@@ -307,7 +608,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     print("The target graph is acyclic.")
     status = 0
-    for module, apart in APART.items():
+    for source, target in unlinked:
+        if target not in targets:
+            github.error(
+                f"{source} sees the headers or compiles the sources of"
+                f" {target}, which is no target of the graph",
+                title="Module boundary",
+            )
+            status = 1
+    for pattern in naming_nothing(targets):
+        github.error(
+            f"{pattern} names no module of the target graph",
+            title="Module boundary",
+        )
+        status = 1
+    for module, apart in rules(targets).items():
         crossed = " ".join(crossing(reached(pairs, module), apart))
         if crossed:
             github.error(
@@ -322,5 +637,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             " tests and benchmarks link",
             title="Test-only code",
         )
+        status = 1
+    for file, message in stray_includes(pairs, targets):
+        github.error(message, file=file)
         status = 1
     return status

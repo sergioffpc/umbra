@@ -38,7 +38,7 @@ each one divides its light, and why a path carries ratios. It takes about 25 min
 <button>The device has not yet measured what a pass costs.</button>
 <button>The pass counter hands out only one pass at a time.</button>
 <button>The device film has not yet been allocated on the device.</button>
-<button>The coordinator has not yet chosen the render node's T.</button>
+<button>The coordinator node has not yet chosen the render node's T.</button>
 </div>
 <div class="why">From lesson 5: the size comes from the measured time per pass, and before the first batch there is no measure (<code>batch_size.h</code>).</div>
 </div>
@@ -46,19 +46,19 @@ each one divides its light, and why a path carries ratios. It takes about 25 min
 <div class="q" data-correct="3">
 <div class="prompt">Why can the <code>spectrum</code> code not call a bridge?</div>
 <div class="opts">
-<button>Because the coordinator also links <code>spectrum</code>.</button>
-<button>Because <code>spectrum</code> lives on the delegate's side.</button>
+<button>Because the coordinator node also links <code>spectrum</code>.</button>
+<button>Because <code>spectrum</code> lives in the render frontend.</button>
 <button>Because bridges exist only in the integration tests.</button>
 <button>Because nvcc compiles it too, and does not see the bridges.</button>
 </div>
-<div class="why">From lesson 3: the rendering modules are single-source, and stay away from the bridges (ADR 0066).</div>
+<div class="why">From lesson 3: the render backend is single-source, and reaches no bridge (ADR 0066).</div>
 </div>
 
 <h2>The central idea: one path, four points of the spectrum</h2>
 <p>
 Light is a mix of wavelengths, and what a surface does to light depends on the wavelength λ. A pixel's color
 is an integral over λ, and the path tracer estimates it as it estimates any integral: it draws wavelengths
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/spectrum/wavelengths.h"><code>wavelengths.h</code></a>).
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/spectrum/wavelengths.h"><code>wavelengths.h</code></a>).
 </p>
 <p>
 With one wavelength per path, a pixel's brightness settles fast and its color slowly: a path at 450 nm says nothing
@@ -72,7 +72,7 @@ and all four use them
 Scenes are authored in ACEScg colors, three numbers
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0007-spectral-rendering-from-acescg.md">ADR 0007</a>).
 The <em>uplift</em> turns each color into a smooth spectrum, between 0 and 1, that gives back the same color under white light
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/spectrum/uplift.h"><code>uplift.h</code></a>).
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/spectrum/uplift.h"><code>uplift.h</code></a>).
 The path tracer reads that spectrum only at the path's four wavelengths.
 </p>
 
@@ -95,7 +95,7 @@ density can depend on λ: a colored metal picks its lobes in other proportions f
 Dividing all four by the hero's density alone would give colored <em>fireflies</em>: where the hero almost never draws X, and another
 wavelength carries a lot of light that way, the quotient explodes. But any of the four could have been the hero, with the same
 probability. So the density of X is the <strong>mean of the four</strong>
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/spectral_density.h"><code>spectral_density.h</code></a>):
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/density/spectral_density.h"><code>spectral_density.h</code></a>):
 </p>
 <pre><code>p(X) = (1/4) Σₖ p(X | λₖ)</code></pre>
 <p>With densities 0, 2, 4 and 2, the mean is 2. The first wavelength would never draw X, but it divides by 2, not by 0.</p>
@@ -103,7 +103,7 @@ probability. So the density of X is the <strong>mean of the four</strong>
 <h2>Along the path: the ratios</h2>
 <p>
 The same hero leads every vertex of the path. The density of the whole path is the mean of the <em>products</em>, not the product of
-the means (<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/hero_ratios.h"><code>hero_ratios.h</code></a>):
+the means (<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/density/hero_ratios.h"><code>hero_ratios.h</code></a>):
 </p>
 <pre><code>p(X₁ … Xₙ) = (1/4) Σₖ p(X₁ | λₖ) · … · p(Xₙ | λₖ)</code></pre>
 <p>
@@ -121,7 +121,7 @@ of the means would give 1.5 × 1.5 = 2.25, and the path would come out 11 % too 
 <h2>Into the film: CIE XYZ</h2>
 <p>
 The film receives the four already reduced to a CIE XYZ color, by the CIE 1931 observer curves
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/spectrum/observer.h"><code>observer.h</code></a>):
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/spectrum/observer.h"><code>observer.h</code></a>):
 <code>X ≈ (1/4) Σₖ L(λₖ) x̄(λₖ) / (k · p(λₖ))</code>, and Y and Z the same way. A single sample gives a color far from the right one; the mean
 converges to it.
 </p>
@@ -129,11 +129,11 @@ converges to it.
 <h2>Where it lives in the code</h2>
 <table>
 <tr><th>Step</th><th>File</th></tr>
-<tr><td>Drawing the four wavelengths</td><td><code>include/umbra/spectrum/wavelengths.h</code></td></tr>
-<tr><td>An ACEScg color made a spectrum</td><td><code>include/umbra/spectrum/uplift.h</code></td></tr>
-<tr><td>A sample's four densities, and their mean</td><td><code>include/umbra/sampling/spectral_density.h</code></td></tr>
-<tr><td>The ratios of a whole path</td><td><code>include/umbra/sampling/hero_ratios.h</code></td></tr>
-<tr><td>The reduction to CIE XYZ</td><td><code>include/umbra/spectrum/observer.h</code></td></tr>
+<tr><td>Drawing the four wavelengths</td><td><code>include/umbra/render/backend/spectrum/wavelengths.h</code></td></tr>
+<tr><td>An ACEScg color made a spectrum</td><td><code>include/umbra/render/backend/spectrum/uplift.h</code></td></tr>
+<tr><td>A sample's four densities, and their mean</td><td><code>include/umbra/render/backend/density/spectral_density.h</code></td></tr>
+<tr><td>The ratios of a whole path</td><td><code>include/umbra/render/backend/density/hero_ratios.h</code></td></tr>
+<tr><td>The reduction to CIE XYZ</td><td><code>include/umbra/render/backend/spectrum/observer.h</code></td></tr>
 </table>
 
 <h2>Exercise</h2>
@@ -209,7 +209,7 @@ wavelength.</p>
 
 <div class="source">
 <strong>Primary source to read next:</strong>
-<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/hero_ratios.h"><code>hero_ratios.h</code></a>,
+<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/density/hero_ratios.h"><code>hero_ratios.h</code></a>,
 the comment block at the top, with the 11 % example. It takes 5 minutes. For the theory, the paper by Wilkie et al.,
 <a href="https://doi.org/10.1111/cgf.12419">“Hero Wavelength Spectral Sampling”</a> (EGSR 2014).
 </div>

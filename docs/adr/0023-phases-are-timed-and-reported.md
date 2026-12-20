@@ -13,6 +13,13 @@ Later decisions revise this one:
   `ProgressPhase` still measures each phase's time once, in `core`. It
   reports the time to a sink. The sink of `apps/umbra` writes the phase's
   line.
+- docs/adr/0069-quantities-carry-their-unit.md. A size is written by the
+  formatter of its unit, with three significant digits and no trailing
+  zeros (`3.52 GiB`, `512 MiB`), not with one decimal.
+- docs/adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md.
+  `blocked_seconds` misses a wait on a FUSE or virtiofs mount. The load,
+  each write and each checkpoint gain two sampled times beside it,
+  `sampled_disk_blocked_seconds` and `sampled_network_blocked_seconds`.
 
 This decision settles how umbra measures the phases of a render and reports
 them. It reports them in two places:
@@ -157,7 +164,7 @@ debug: device: commit gpu0: 2.3 GiB held; 412 structures kept, 3 refit, 1 rebuil
 debug: device: commit render02: sent 3.4 GiB in 1.70 s; worker 1.40 s (copy 310 ms, structures 1.09 s)
 debug: device: render beauty.exr cpu0: 96 passes in 1 min 11 s
 debug: device: render beauty.exr gpu0: 416 passes in 1 min 11 s
-debug: device: render beauty.exr render02: 512 passes, worker 1 min 10 s; sent 12.0 KiB, received 47.5 MiB in 420 ms
+debug: device: render beauty.exr render02: 512 passes, worker 1 min 10 s; sent 12 KiB, received 47.5 MiB in 420 ms
 debug: device: merge beauty.exr: 3 films, 38 ms
 ```
 
@@ -259,8 +266,8 @@ The numbers of the log follow these rules. Core owns them, next to
   A user tells phases from milliseconds to hours apart at a glance. The two
   decimals show the changes a user measures between runs, which one decimal
   hides.
-- **Sizes** in binary units, `KiB`, `MiB`, `GiB`, with one decimal (`3.5
-  GiB`), as ADR 0002 has them.
+- **Sizes** in binary units, `KiB`, `MiB`, `GiB`, with three significant
+  digits and no trailing zeros (`3.52 GiB`), as ADR 0002 has them.
 - **Counts** in full with a comma between thousands (`2,073,600`). From 10
   million on, they use `M` or `G` and one decimal (`18.4M`). A count of
   pixels or prims stays exact up to the sizes a user checks it against.

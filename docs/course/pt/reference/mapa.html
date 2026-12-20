@@ -19,31 +19,31 @@
 
 <h2 id="roles">Os dois papéis <span class="aside">· <a href="../lessons/0001-dois-processos.html">lição 1</a></span></h2>
 <table>
-<tr><th>Coordinator</th><th>Render node</th></tr>
+<tr><th>Coordinator node</th><th>Render node</th></tr>
 <tr><td>Sem cena, sem Hydra, sem devices</td><td>Abre a stage; delegate faz sync → host copies</td></tr>
 <tr><td>Lê RenderSettings por UsdRender</td><td>Cria devices: 1 por NUMA node, 1 por GPU</td></tr>
 <tr><td>Distribui blocks de sample passes</td><td>Commit de cada frame em cada device</td></tr>
 <tr><td>Fold, denoise, escreve EXR</td><td>Devices renderizam; partial film a cada T</td></tr>
 <tr><td>Suspende, cancela, checkpoint</td><td>Do <code>fork</code>: ignora sinais do terminal. <code>umbra join</code>: Ctrl-C sai limpo, 2.º Ctrl-C mata</td></tr>
 </table>
-<p><code>umbra render</code> = coordinator + um render node por <code>fork</code>, ligados por TCP no loopback.
+<p><code>umbra render</code> = coordinator node + um render node por <code>fork</code>, ligados por TCP no loopback.
 <code>umbra join</code> = um render node de um cluster.</p>
 
 <h2>Como o trabalho se divide</h2>
 <p>run → frames → render products → sample passes (1 sample/pixel) → blocks (≈ T de um render node) → batches (≈ 100 ms de um device).</p>
-<p>O render node pede blocks; os devices renderizam batches para o seu device film e entregam-no ao host film; a cada T, o render node junta os host films num partial film e envia-o; o coordinator faz fold no product film, pesado pelos samples de cada pixel; no fim, denoise e escrita.</p>
+<p>O render node pede blocks; os devices renderizam batches para o seu device film e entregam-no ao host film; a cada T, o render node junta os host films num partial film e envia-o; o coordinator node faz fold no product film, pesado pelos samples de cada pixel; no fim, denoise e escrita.</p>
 
 <h2>Os films</h2>
 <table>
 <tr><th>Nome</th><th>Onde vive</th><th>O que guarda</th></tr>
 <tr><td>device film</td><td>na memória de um device</td><td>os samples que esse device renderizou desde o último envio</td></tr>
 <tr><td>host film</td><td>na memória do host do render node</td><td>uma cópia do device film, entregue quando um partial film é devido (no código, <code>HostFilm</code>)</td></tr>
-<tr><td>partial film</td><td>no render node, a caminho do coordinator</td><td>os host films do render node, juntos, a cada T</td></tr>
-<tr><td>product film</td><td>no coordinator</td><td>o fold de todos os partial films de um product frame</td></tr>
+<tr><td>partial film</td><td>no render node, a caminho do coordinator node</td><td>os host films do render node, juntos, a cada T</td></tr>
+<tr><td>product film</td><td>no coordinator node</td><td>o fold de todos os partial films de um product frame</td></tr>
 </table>
 
 <h2 id="commit">Do prim ao device <span class="aside">· <a href="../lessons/0002-a-cena-chega-aos-devices.html">lição 2</a></span></h2>
-<p>prim dirty → sync → host copy (tipos do umbra) → committer: host copies − ledger = change set (added / updated / removed, por dense id) → frame in progress guarda-a → o coordinator anuncia o frame → commit em cada device: cópia para a sua memória, acceleration structures → o último device liberta as host copies.</p>
+<p>prim dirty → sync → host copy (tipos do umbra) → committer: host copies − ledger = change set (added / updated / removed, por dense id) → frame in progress guarda-a → o coordinator node anuncia o frame → commit em cada device: cópia para a sua memória, acceleration structures → o último device liberta as host copies.</p>
 <ul>
 <li>Um device renderiza só da sua memória (NUMA node ou GPU).</li>
 <li>Sync de N+1 enquanto os devices renderizam N: no máximo 2 frames in progress.</li>
@@ -52,24 +52,25 @@
 
 <h2 id="modules">Os módulos <span class="aside">· <a href="../lessons/0003-mapa-dos-modulos.html">lição 3</a></span></h2>
 <table>
-<tr><th>Camada</th><th>Módulos</th></tr>
+<tr><th>Grupo</th><th>Módulos</th></tr>
 <tr><td>Aplicação</td><td><code>apps/umbra</code></td></tr>
-<tr><td>Coordinator</td><td><code>coordinator</code>, <code>resume</code>, <code>discovery</code>, <code>movie</code></td></tr>
-<tr><td>Render node</td><td><code>delegate</code>, <code>remote</code></td></tr>
-<tr><td>Partilhados</td><td><code>render</code>, <code>cluster</code></td></tr>
-<tr><td>Backends</td><td><code>device/cpu</code>, <code>device/gpu</code></td></tr>
-<tr><td>Rendering single-source</td><td><code>sampling</code>, <code>spectrum</code>, <code>camera</code>, <code>film</code>, <code>light</code>, <code>material</code>, <code>integrator</code></td></tr>
-<tr><td>Contrato</td><td><code>device</code></td></tr>
-<tr><td>Bridges</td><td><code>ext::*</code></td></tr>
-<tr><td>Fundação</td><td><code>core</code>, <code>math</code></td></tr>
+<tr><td><code>render/frontend</code></td><td><code>delegate</code>, <code>subdivision</code>, <code>ies</code>, <code>scene</code>, <code>commit</code>, <code>session</code></td></tr>
+<tr><td><code>device</code></td><td><code>validation</code>, <code>memory</code>, <code>pipeline</code>, e os device backends <code>cpu</code>, <code>gpu</code></td></tr>
+<tr><td><code>render/backend</code>, single-source</td><td><code>sampler</code>, <code>density</code>, <code>spectrum</code>, <code>camera</code>, <code>pixel</code>, <code>light</code>, <code>material</code>, <code>integrator</code></td></tr>
+<tr><td><code>coordinator</code></td><td><code>run</code>, <code>checkpoint</code>, <code>directory</code>, <code>image</code></td></tr>
+<tr><td><code>network</code></td><td><code>protocol</code>, <code>service</code>, <code>transport</code>, <code>discovery</code></td></tr>
+<tr><td><code>contract</code></td><td><code>product</code>, <code>film</code>, <code>pass</code>, <code>metric</code>, <code>provenance</code>, <code>prim</code></td></tr>
+<tr><td><code>base</code></td><td><code>core</code>, <code>quantity</code>, <code>diagnostic</code>, <code>machine</code>, <code>thread</code>, <code>math</code>, <code>colorimetry</code>, <code>bridge::*</code></td></tr>
+<tr><td>Um módulo só seu</td><td><code>movie</code></td></tr>
 </table>
-<p>Regras (<code>forge lint --only modules</code>): sem ciclos; sem OpenUSD abaixo do delegate; o coordinator não alcança Hydra, delegate, backends nem rendering; delegate e remote não se conhecem (a app liga-os); <code>device</code> e rendering não alcançam bridges, e rendering não alcança backends; <code>math</code> só usa Imath e <code>core</code>.</p>
+<p>Um render node corre <code>network</code>, <code>render</code> e <code>device</code>; o coordinator node corre <code>network</code> e <code>coordinator</code>; ambos correm <code>contract</code> e <code>base</code>. O módulo <code>run</code> é o coordinator node.</p>
+<p>Regras (<code>forge lint --only modules</code>): sem ciclos; um módulo alcança o seu grupo e os grupos abaixo dele: <code>render/frontend</code> sobre <code>device</code> sobre <code>render/backend</code>, <code>coordinator</code> sobre <code>network</code>, todos sobre <code>contract</code> sobre <code>base</code>, <code>movie</code> só sobre <code>base</code>; <code>network</code> e <code>coordinator</code> não incluem nada de <code>render</code> nem de <code>device</code>; o Hydra fica só no render frontend (<code>delegate</code>, <code>commit</code>, <code>session</code>); o OpenUSD fica debaixo do render frontend, de <code>bridge::usd</code> e de <code>run</code>; o render backend, <code>film</code>, <code>pass</code>, <code>prim</code>, <code>product</code>, <code>validation</code> e <code>memory</code> não alcançam nenhuma bridge; uma bridge só depende de <code>base</code>, e nenhum outro módulo de <code>base</code> alcança uma bridge; <code>math</code> só depende de Imath, <code>core</code> e <code>quantity</code>; o render frontend e <code>network</code> não se conhecem (a app liga-os).</p>
 
 <h2 id="path-tracer">O path tracer <span class="aside">· <a href="../lessons/0004-o-path-tracer.html">lição 4</a></span></h2>
 <p>Um sample é um path aleatório a partir da câmara. Cada sample divide o que encontra pela densidade com que foi sorteado, <code>f/p</code>; a média converge para a imagem.</p>
 <p>Em cada vértice: next event estimation (uma luz escolhida pela potência, um ponto nela, um shadow ray) → a BSDF sorteia a direção seguinte → o MIS pesa as duas → a Russian roulette pode acabar o path.</p>
 <ul>
-<li>Throughput: <code>β = Π f |cos θ| / p</code>. Albedo 0,5 duas vezes dá β = 0,25.</li>
+<li>Path throughput: <code>β = Π f |cos θ| / p</code>. Albedo 0,5 duas vezes dá β = 0,25.</li>
 <li>Balance heuristic: <code>w₁ = p₁ / (p₁ + p₂)</code>, e então <code>w₁ f / p₁ = f / (p₁ + p₂)</code>.</li>
 <li>Roulette: continua com <code>q = min(β, 0,95)</code>, e depois <code>β ← β / q</code>. A média fica β.</li>
 <li>Um path acaba quando o ray não encontra nada, encontra uma luz, ou a roulette o acaba.</li>
@@ -110,7 +111,7 @@
 <p><code>forge lint --only tense</code> falha; <code>--only readability</code> reporta. As ADRs, o <code>CHANGELOG.md</code> e o <code>ROADMAP.md</code> estão isentos da regra 1.</p>
 
 <h2>Mensagens</h2>
-<p><code>kRun</code> → <code>kJoin</code> (identidade da stage) → por frame: <code>kFrame</code>,
+<p><code>kRun</code> → <code>kReady</code> (identidade da stage) → por frame: <code>kFrame</code>,
 <code>kBlockRequest</code>/<code>kBlock</code>, partial films, <code>kFigures</code> → <code>kEnd</code>.
 <code>kStop</code> pede a um render node que saia.</p>
 
@@ -121,11 +122,12 @@
 <tr><td>Devices renderizam da sua memória, alimentados por uma change set em cada commit</td><td>0013</td></tr>
 <tr><td>Subdivision surfaces dividem-se no sync</td><td>0016</td></tr>
 <tr><td>Frames um depois do outro; o render node faz sync um à frente</td><td>0036</td></tr>
+<tr><td>Os módulos agrupam-se por componente; um grupo só inclui os grupos abaixo dele</td><td>0075</td></tr>
 <tr><td>O rendering single-source vive à parte dos devices</td><td>0066</td></tr>
 <tr><td>Só o render node renderiza</td><td>0035</td></tr>
 <tr><td>Uma ligação TCP por render node, local ou remoto; fork antes de threads</td><td>0037</td></tr>
 <tr><td>Frames em sample passes de um counter; batches de ≈ 100 ms</td><td>0021</td></tr>
-<tr><td>O coordinator escolhe o T de cada render node (1–60 s)</td><td>0040</td></tr>
+<tr><td>O coordinator node escolhe o T de cada render node (1–60 s)</td><td>0040</td></tr>
 <tr><td>Um path tracer em stages single-source; unidirecional, com NEE e MIS</td><td>0011, 0068</td></tr>
 <tr><td>CPU e GPU partilham a matemática, e cada um tem o seu fluxo de controlo</td><td>0071</td></tr>
 <tr><td>Quatro comprimentos de onda por path, liderados por um herói</td><td>0050</td></tr>

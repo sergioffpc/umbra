@@ -21,9 +21,8 @@ steps:
 4. It writes its render products as OpenEXR files, denoised, with
    checkpoints to suspend and resume a run.
 
-umbra shades light on its CPU devices. A path tracer carries light from the
-lights to the camera, over any number of matte surfaces. Its GPU devices
-compute no light yet (see the README's *Status*). penumbra is umbra's render farm manager. It queues jobs across
+umbra shades light on its CPU and GPU devices. A path tracer carries light
+from the lights to the camera, over any number of matte surfaces. penumbra is umbra's render farm manager. It queues jobs across
 hosts, and runs each task of a job as a container of umbra's release image
 (see the README's *penumbra, umbra's render farm*).
 
@@ -64,7 +63,7 @@ the work.
 
 - The run directory decides what a run does
   ([#563](https://github.com/sergioffpc/umbra/issues/563)).
-- The coordinator chooses the film interval
+- The coordinator node chooses the film interval
   ([#565](https://github.com/sergioffpc/umbra/issues/565)).
 - `umbra join` names a render node ([#569](https://github.com/sergioffpc/umbra/issues/569)).
 - A movie is never overwritten ([#567](https://github.com/sergioffpc/umbra/issues/567)).
@@ -130,6 +129,10 @@ umbra shades light end to end on `cpu0`.
 
 ### [0.6.0: every device](https://github.com/sergioffpc/umbra/milestone/2)
 
+**Released on 2026-12-20.**
+
+umbra renders on every device of a machine at once: its CPUs and its GPUs.
+
 1. Run the path tracer on the GPU through OptiX ([#103](https://github.com/sergioffpc/umbra/issues/103)).
 2. Render on every device at once, the work split by each device's speed
    ([#104](https://github.com/sergioffpc/umbra/issues/104)).
@@ -142,10 +145,13 @@ umbra shades light end to end on `cpu0`.
    stochastic presence decided in traversal ([#593](https://github.com/sergioffpc/umbra/issues/593), [ADR 0047](docs/adr/0047-opacity-is-decided-in-traversal-by-a-presence-program.md)), Ptex
    textures through a cache per CPU device ([#61](https://github.com/sergioffpc/umbra/issues/61)), and subsurface
    scattering through a random walk ([#580](https://github.com/sergioffpc/umbra/issues/580)).
+3. The shadow terminator of low-polygon meshes smoothed
+   ([#1114](https://github.com/sergioffpc/umbra/issues/1114)).
 
 ### [0.8.0: lights, geometry and volumes](https://github.com/sergioffpc/umbra/milestone/4)
 
-1. Lights: emissive meshes sampled as emitters ([#88](https://github.com/sergioffpc/umbra/issues/88)).
+1. Lights: emissive meshes sampled as emitters ([#88](https://github.com/sergioffpc/umbra/issues/88)), and many
+   emitters sampled through a hierarchy of them ([#1113](https://github.com/sergioffpc/umbra/issues/1113)).
 2. Geometry: displacement ([#96](https://github.com/sergioffpc/umbra/issues/96)), basis curves ([#91](https://github.com/sergioffpc/umbra/issues/91)) with a hair
    BSDF ([#594](https://github.com/sergioffpc/umbra/issues/594)), and points ([#92](https://github.com/sergioffpc/umbra/issues/92)).
 3. Volumes ([#93](https://github.com/sergioffpc/umbra/issues/93)).
@@ -181,8 +187,9 @@ each giving the dicing its magnification ([ADR 0049](docs/adr/0049-a-camera-is-a
 2. The lens and the shutter: a polygonal aperture and the shutter opening
    curve ([#598](https://github.com/sergioffpc/umbra/issues/598)), a tilted lens ([#590](https://github.com/sergioffpc/umbra/issues/590)), a rolling shutter ([#589](https://github.com/sergioffpc/umbra/issues/589)), and
    a realistic lens system traced from its prescription ([#612](https://github.com/sergioffpc/umbra/issues/612)).
-3. Re-baseline the benchmarks under the path tracer ([#385](https://github.com/sergioffpc/umbra/issues/385)), and
-   measure huge pages on the CPU device ([#255](https://github.com/sergioffpc/umbra/issues/255)).
+3. Re-baseline the benchmarks under the path tracer ([#385](https://github.com/sergioffpc/umbra/issues/385)),
+   measure huge pages on the CPU device ([#255](https://github.com/sergioffpc/umbra/issues/255)), and measure umbra against
+   Cycles and pbrt-v4 in time to equal noise ([#1116](https://github.com/sergioffpc/umbra/issues/1116)).
 
 ### [0.11.0: render vars and compositing](https://github.com/sergioffpc/umbra/milestone/12)
 
@@ -223,7 +230,6 @@ given in place of RGB ([#614](https://github.com/sergioffpc/umbra/issues/614), [
 - A time limit of its own: the scheduler that runs umbra on a farm limits
   a run's time by SIGTERM, which suspends it
   ([ADR 0053](docs/adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md)).
-- Many-light sampling, for now ([#100](https://github.com/sergioffpc/umbra/issues/100)).
 - Light controls with no physical counterpart, such as light filters, a
   light's per-lobe weights or colored shadows
   ([ADR 0010](docs/adr/0010-lights-are-physical.md)), or per-object

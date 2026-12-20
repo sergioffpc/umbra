@@ -4,7 +4,7 @@
 // What umbra's commands in apps/umbra/commands/ share. It holds:
 // - the exit statuses, and how an error becomes one;
 // - the options that more than one command takes;
-// - the scene a command works on;
+// - the scene a command works on, and its render plan;
 // - the cluster of --cluster, and its cluster token;
 // - the libraries a command initializes before it touches the hardware
 //   or a scene.
@@ -21,13 +21,15 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
-#include <string>
 #include <string_view>
 
 #include "command_line.h"
-#include "umbra/cluster/token.h"
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/identity/network.h"
+#include "umbra/network/discovery/cluster.h"
+#include "umbra/network/transport/token.h"
+#include "umbra/render/frontend/session/session.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -69,48 +71,55 @@ inline constexpr cli::OptionSpec kClusterTokenFileOption = cli::ValueOption(
 inline constexpr const char* kClusterTokenVariable = "UMBRA_CLUSTER_TOKEN";
 
 // Reports a usage error as "error:", and returns kExitUsage.
-int UsageError(const core::Error& error);
+int UsageError(const base::core::Error& error);
 
 // Reports a failure that umbra gives up on as "fatal:", and returns
 // kExitFailure.
-int Failure(const core::Error& error);
+int Failure(const base::core::Error& error);
 
 // Reports `error` and returns its exit status. An error of
 // kInvalidArgument is a usage error. Any other error is a failure.
-int Refused(const core::Error& error);
+int Refused(const base::core::Error& error);
 
 // Initializes the libraries that umbra uses, in order. A command calls it
 // after it configures the diagnostics. So the libraries' messages reach
 // umbra's log (docs/adr/0002-cli-diagnostics-on-stderr.md).
-[[nodiscard]] std::expected<void, core::Error> InitializeLibraries();
-
-// Shortens the commit that umbra is built from to 12 hex digits. A
-// "-dirty" suffix stays. The result is empty when the commit is unknown.
-[[nodiscard]] std::string ShortCommit(std::string_view commit);
+[[nodiscard]] std::expected<void, base::core::Error> InitializeLibraries();
 
 // The scene that `command` works on, which is its one argument. The
 // command is `render` or `encode`. Fails with kInvalidArgument when the
 // command has no argument, or more than one.
-[[nodiscard]] std::expected<std::string_view, core::Error> SceneOf(
+[[nodiscard]] std::expected<std::string_view, base::core::Error> SceneOf(
     const cli::ParsedCommand& command);
 
-// The cluster that a coordinator orchestrates, or that a render node
+// The render plan of `scene`, with the RenderSettings prim named
+// `settings`. Empty `settings` selects the stage's renderSettingsPrimPath
+// (render::frontend::session::FindRenderSettings). The plan is read
+// without the scene's payloads. On failure, ReadScenePlan reports the
+// error and returns the exit status:
+// - a usage error when the name or the stage chooses no single
+//   RenderSettings prim;
+// - a failure when the scene cannot be read.
+[[nodiscard]] std::expected<render::frontend::session::RenderPlan, int>
+ReadScenePlan(std::string_view scene, std::string_view settings);
+
+// The cluster that a coordinator node orchestrates, or that a render node
 // renders for, and where on the network it is.
 struct ClusterOptions {
-  // The cluster's name, from --cluster. CheckClusterName accepts it. It is
-  // none for a render on the machine's own devices alone. It views argv.
-  std::optional<std::string_view> cluster;
+  // The cluster's name, from --cluster. It is none for a render on the
+  // machine's own devices alone.
+  std::optional<network::discovery::ClusterName> cluster;
   // The network interface, from --interface. It is none for every
   // interface with multicast. It views argv.
   std::optional<std::string_view> interface;
-  // The TCP port that the coordinator listens on, from --port, in
+  // The TCP port that the coordinator node listens on, from --port, in
   // [1, 65535]. It is none when the system chooses the port.
-  std::optional<std::uint16_t> port;
-  // The cluster token (include/umbra/cluster/token.h), from
+  std::optional<base::identity::Port> port;
+  // The cluster token (include/umbra/network/transport/token.h), from
   // --cluster-token-file or UMBRA_CLUSTER_TOKEN. It is none for a cluster
   // open to any machine. The child that `umbra render` forks holds its
   // parent's cluster token.
-  std::optional<cluster::ClusterToken> token;
+  std::optional<network::transport::ClusterToken> token;
 };
 
 // Reads the --cluster, --interface, --port and --cluster-token-file of
@@ -122,20 +131,20 @@ struct ClusterOptions {
 // - both the variable and the file give a cluster token;
 // - the file cannot be read, or others than its owner may access it;
 // - the text is not a valid cluster token.
-[[nodiscard]] std::expected<ClusterOptions, core::Error> ParseClusterOptions(
-    const cli::ParsedCommand& command);
+[[nodiscard]] std::expected<ClusterOptions, base::core::Error>
+ParseClusterOptions(const cli::ParsedCommand& command);
 
 // Which end of a cluster a command is.
 enum class ClusterEnd : std::uint8_t {
   // `umbra render --cluster`.
-  kCoordinator,
+  kCoordinatorNode,
   // `umbra join`.
   kRenderNode,
 };
 
 // Warns that the cluster of `options` has no cluster token. For a
-// coordinator, any machine that reaches it can then join it. For a render
-// node, any machine can pose as its coordinator. Warns nothing without
+// coordinator node, any machine that reaches it can then join it. For a render
+// node, any machine can pose as its coordinator node. Warns nothing without
 // --cluster, or with a cluster token. A command calls it once, at startup.
 void WarnOpenCluster(const ClusterOptions& options, ClusterEnd end);
 

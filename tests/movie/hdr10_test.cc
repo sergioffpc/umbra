@@ -23,7 +23,8 @@
 #include <limits>
 #include <vector>
 
-#include "umbra/ext/ffmpeg/movie.h"
+#include "umbra/base/bridge/ffmpeg/movie.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::movie {
 namespace {
@@ -40,10 +41,11 @@ constexpr float kPq1000 = 0.751827F;
 // signals of 100 and 1000 cd/m², and the ends 0 and 1, decode to their
 // luminance.
 TEST(PqTest, DecodesKnownSignals) {
-  EXPECT_NEAR(PqDecode(kPq100), 100.0F, 0.01F);
-  EXPECT_NEAR(PqDecode(kPq1000), 1000.0F, 0.1F);
-  EXPECT_NEAR(PqDecode(1.0F), 10000.0F, 0.5F);
-  EXPECT_NEAR(PqDecode(0.0F), 0.0F, 1e-6F);
+  constexpr base::quantity::Nits<float> kNit(1.0F);
+  EXPECT_NEAR(PqDecode(kPq100) / kNit, 100.0F, 0.01F);
+  EXPECT_NEAR(PqDecode(kPq1000) / kNit, 1000.0F, 0.1F);
+  EXPECT_NEAR(PqDecode(1.0F) / kNit, 10000.0F, 0.5F);
+  EXPECT_NEAR(PqDecode(0.0F) / kNit, 0.0F, 1e-6F);
 }
 
 // The codes of a 2 × 2 picture of one color.
@@ -161,20 +163,25 @@ TEST(LightLevelsTest, MeasuresTheBrightestPixelAndPictureAverage) {
       Rgb{kPq100, kPq100, kPq100},
   };
   levels.Add(second);
-  const ext::ffmpeg::ContentLightLevel measured = levels.Measured();
-  EXPECT_EQ(measured.max_content_light_level, 1000);
-  EXPECT_EQ(measured.max_frame_average_light_level, 550);
+  const base::bridge::ffmpeg::ContentLightLevel measured = levels.Measured();
+  EXPECT_EQ(measured.max_content_light_level,
+            base::quantity::Nits<std::uint16_t>(1000));
+  EXPECT_EQ(measured.max_frame_average_light_level,
+            base::quantity::Nits<std::uint16_t>(550));
 }
 
 // The light levels are 0 when no picture is added, and stay 0 after a black
 // picture.
 TEST(LightLevelsTest, IsZeroForBlackOrNoPictures) {
   LightLevels levels;
-  EXPECT_EQ(levels.Measured().max_content_light_level, 0);
+  EXPECT_EQ(levels.Measured().max_content_light_level,
+            base::quantity::Nits<std::uint16_t>());
   const std::array<Rgb, 1> black{Rgb{0.0F, 0.0F, 0.0F}};
   levels.Add(black);
-  EXPECT_EQ(levels.Measured().max_content_light_level, 0);
-  EXPECT_EQ(levels.Measured().max_frame_average_light_level, 0);
+  EXPECT_EQ(levels.Measured().max_content_light_level,
+            base::quantity::Nits<std::uint16_t>());
+  EXPECT_EQ(levels.Measured().max_frame_average_light_level,
+            base::quantity::Nits<std::uint16_t>());
 }
 
 }  // namespace

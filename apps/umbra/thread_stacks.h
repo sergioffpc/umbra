@@ -25,7 +25,8 @@
 //   report does. Then it gives the number of threads, the signal, the
 //   process ID and the time, in UTC.
 // - Each thread follows, by its ID and its name
-//   (include/umbra/core/thread_setup.h), with its frames, innermost first.
+//   (include/umbra/base/thread/thread_setup.h), with its frames, innermost
+//   first.
 // - The objects the frames lie in close the report, with their build IDs.
 //
 // Frames and objects take the crash report's format (stack_trace.h). So
@@ -52,6 +53,18 @@
 // - A crash ends the process at once, with its own report
 //   (crash_report.h).
 //
+// The render node that `umbra render` forks may write through its
+// coordinator node, over a pipe (apps/umbra/commands/join.h). Its reports
+// then go two ways:
+// - SIGUSR1's report goes to stderr, the pipe. The coordinator node writes
+//   it above its progress lines.
+// - SIGQUIT's report goes to the terminal itself. Ctrl-\ ends the
+//   coordinator node too, which then relays nothing. The render node first
+//   waits for its coordinator node to end, five seconds at most. So the two
+//   reports follow each other, and do not mix. The shell's line on how the
+//   coordinator node died comes between them. A coordinator node still
+//   alive after the wait relays the report, as it does SIGUSR1's.
+//
 // The report uses only calls that are safe in a signal handler, except
 // those the crash report makes too (stack_trace.h). See thread_stacks.cc
 // for how.
@@ -60,8 +73,8 @@
 
 #include <expected>
 
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -70,7 +83,17 @@ namespace umbra {
 // Installs the report on SIGUSR1 and SIGQUIT, for the whole process. main
 // calls it once, beside the crash report, before any command runs and any
 // thread starts. Fails when a handler cannot be installed.
-std::expected<void, core::Error> InstallThreadStacks();
+std::expected<void, base::core::Error> InstallThreadStacks();
+
+// Sends the report of SIGQUIT to the file descriptor `output` from this
+// call on, not to stderr. A process calls it when its stderr is a pipe that
+// another process relays, and that process ends on the same SIGQUIT. The
+// report then waits for the reader of stderr to end, five seconds at most,
+// and 200 ms more for the shell's line on that end, before it is written.
+// A reader still there after the wait gets the report on stderr.
+// `output` stays open for the rest of the process.
+// SIGUSR1's report still goes to stderr.
+void WriteQuitStacksTo(int output);
 
 }  // namespace umbra
 

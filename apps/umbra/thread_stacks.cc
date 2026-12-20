@@ -68,6 +68,20 @@
 //   an exception being unwound. That is soon, unless the reporter
 //   interrupted a thread that holds a lock the holder then needs.
 //
+// Where the report goes. A report goes to stderr. A process whose stderr is a
+// pipe that its parent relays writes SIGQUIT's report elsewhere
+// (WriteQuitStacksTo):
+// - Ctrl-\ sends SIGQUIT to the parent too, which then relays nothing more.
+//   So the report goes to the descriptor given, the terminal itself.
+// - The parent writes a report of its own there. The reporter first waits
+//   for the parent to end, so that the two reports do not mix. A pipe with
+//   no reader left tells it so: poll(2) then reports an error on the write
+//   end. The wait lasts five seconds at most.
+// - A parent that still reads after the wait did not get the signal. It
+//   still relays the pipe, so the report goes to stderr after all.
+// - A shell says how a command died as soon as the command has. The
+//   reporter gives that line 200 ms, so that it does not land in the report.
+//
 // No watchdog bounds the reporter's waits, unlike the crash report's.
 // SIGUSR1 must not end the process. Ctrl-\ is bounded, though. A second
 // Ctrl-\, while the first report hangs, ends the process after ten seconds
@@ -82,6 +96,7 @@
 #include <fcntl.h>
 // NOLINTNEXTLINE(modernize-deprecated-headers): see above.
 #include <signal.h>
+#include <sys/poll.h>
 #include <sys/syscall.h>
 // NOLINTNEXTLINE(modernize-deprecated-headers): see above.
 #include <time.h>
@@ -92,6 +107,7 @@
 #include <atomic>
 #include <bit>
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -102,7 +118,7 @@
 #include <system_error>
 
 #include "stack_trace.h"
-#include "umbra/core/error.h"
+#include "umbra/base/core/error.h"
 
 namespace umbra {
 namespace {
@@ -114,9 +130,8 @@ namespace {
 // The most threads a report lists. The report counts the rest.
 constexpr std::size_t kMaxThreads = 256;
 
-// How long the reporter waits for every thread to answer, in all, in
-// nanoseconds. That is three seconds.
-constexpr std::int64_t kAnswerWait = 3'000'000'000;
+// How long the reporter waits for every thread to answer, in all.
+constexpr std::chrono::nanoseconds kAnswerWait = std::chrono::seconds(3);
 
 // How often the reporter looks for answers, every millisecond.
 constexpr timespec kAnswerStep{.tv_sec = 0, .tv_nsec = 1'000'000};
@@ -124,6 +139,14 @@ constexpr timespec kAnswerStep{.tv_sec = 0, .tv_nsec = 1'000'000};
 // How long a SIGQUIT waits for the report in progress to end, in steps of
 // 10 ms. After the 1000 steps, ten seconds, it ends the process anyway.
 constexpr int kQuitWaitSteps = 1000;
+
+// How long SIGQUIT's report waits for the reader of stderr to end, when the
+// report goes elsewhere (WriteQuitStacksTo).
+constexpr std::chrono::nanoseconds kReaderWait = std::chrono::seconds(5);
+
+// How long SIGQUIT's report then waits for the shell to say how the reader
+// died.
+constexpr timespec kShellWait{.tv_sec = 0, .tv_nsec = 200'000'000};
 
 // The number of low bits of a request's value that give the slot. The
 // generation is in the bits above.
@@ -189,18 +212,23 @@ ObjectList objects;
 std::uint64_t generation = 0;
 // Set while a report is in progress.
 std::atomic<bool> reporting{false};
+// The file descriptor SIGQUIT's report is written to (WriteQuitStacksTo).
+std::atomic<int> quit_output{STDERR_FILENO};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+static_assert(std::atomic<int>::is_always_lock_free);
 
 // The name of `signal`, SIGUSR1 or SIGQUIT.
 std::string_view SignalName(int signal) {
   return signal == SIGQUIT ? "SIGQUIT" : "SIGUSR1";
 }
 
-// The monotonic clock, in nanoseconds.
-std::int64_t Now() {
+// The monotonic clock's time. clock_gettime is safe in a signal handler,
+// and gives seconds and nanoseconds.
+std::chrono::nanoseconds Now() {
   timespec now{};
   clock_gettime(CLOCK_MONOTONIC, &now);
-  return (static_cast<std::int64_t>(now.tv_sec) * 1'000'000'000) + now.tv_nsec;
+  return std::chrono::seconds(now.tv_sec) +
+         std::chrono::nanoseconds(now.tv_nsec);
 }
 
 // The thread ID that `name`, an entry of /proc/self/task, gives. Returns
@@ -373,7 +401,7 @@ bool HasEveryThreadAnswered() {
 // Waits up to kAnswerWait for every asked thread to answer. Then moves the
 // requests left unanswered back to idle.
 void AwaitAnswers() {
-  const std::int64_t deadline = Now() + kAnswerWait;
+  const std::chrono::nanoseconds deadline = Now() + kAnswerWait;
   while (!HasEveryThreadAnswered() && Now() < deadline) {
     nanosleep(&kAnswerStep, nullptr);
   }
@@ -469,6 +497,39 @@ void WriteThread(ReportText& text, const Slot& slot) {
   objects.Add(slot.walk);
 }
 
+// Whether no process reads stderr, a pipe, within kReaderWait. A pipe that
+// no process reads has an error on its write end, which poll reports
+// whatever events it is asked for. Once the reader has ended, the wait goes
+// on for kShellWait.
+bool HasReaderEndedWithinWait() {
+  constexpr std::chrono::nanoseconds kMillisecond =
+      std::chrono::milliseconds(1);
+  const std::chrono::nanoseconds deadline = Now() + kReaderWait;
+  pollfd waited{.fd = STDERR_FILENO, .events = 0, .revents = 0};
+  for (auto left = kReaderWait; left > kMillisecond; left = deadline - Now()) {
+    // A wait that a signal interrupts starts again, for the time left.
+    if (poll(&waited, 1, static_cast<int>(left / kMillisecond)) > 0) {
+      nanosleep(&kShellWait, nullptr);
+      return true;
+    }
+  }
+  return false;
+}
+
+// The file descriptor the report of `signal` is written to, which may take
+// a wait to learn. It is stderr, except for a SIGQUIT whose report
+// WriteQuitStacksTo sent elsewhere. That report first waits for the reader
+// of stderr to end (HasReaderEndedWithinWait). A reader that still reads
+// relays the report, so the report then goes to stderr.
+int AwaitOutputOf(int signal) {
+  const int output = quit_output.load(std::memory_order_relaxed);
+  if (signal != SIGQUIT || output == STDERR_FILENO ||
+      !HasReaderEndedWithinWait()) {
+    return STDERR_FILENO;
+  }
+  return output;
+}
+
 // Gathers and writes the stacks of every thread, for `signal`. The calling
 // thread received the signal at `context`.
 void WriteReport(int signal, const ucontext_t& context) {
@@ -477,7 +538,7 @@ void WriteReport(int signal, const ucontext_t& context) {
   const std::size_t living = AskThreads(context);
   AwaitAnswers();
   objects = ObjectList();
-  ReportText text;
+  ReportText text(AwaitOutputOf(signal));
   WriteHeader(text, signal, living);
   for (const Slot& slot : std::span(slots)) {
     if (slot.listed_in == generation && slot.tid != 0) {
@@ -556,7 +617,11 @@ void OnSignal(int signal, siginfo_t* info, void* context) {
 
 }  // namespace
 
-std::expected<void, core::Error> InstallThreadStacks() {
+void WriteQuitStacksTo(int output) {
+  quit_output.store(output, std::memory_order_relaxed);
+}
+
+std::expected<void, base::core::Error> InstallThreadStacks() {
   PrepareStackTraces();
   struct sigaction action{};
   action.sa_sigaction = OnSignal;
@@ -566,10 +631,10 @@ std::expected<void, core::Error> InstallThreadStacks() {
   sigaddset(&action.sa_mask, SIGQUIT);
   for (const int signal : {SIGUSR1, SIGQUIT}) {
     if (sigaction(signal, &action, nullptr) != 0) {
-      return std::unexpected(
-          core::Error(core::ErrorCode::kUnavailable,
-                      std::format("cannot install the thread stacks: {}",
-                                  std::generic_category().message(errno))));
+      return std::unexpected(base::core::Error(
+          base::core::ErrorCode::kUnavailable,
+          std::format("cannot install the thread stacks: {}",
+                      std::generic_category().message(errno))));
     }
   }
   return {};

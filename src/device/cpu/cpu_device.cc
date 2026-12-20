@@ -4,8 +4,8 @@
 // The CPU device of a NUMA node runs its commits and renders on its arena,
 // bound to the node. So everything they allocate and touch lies in the
 // node's memory (docs/adr/0013-devices-render-from-their-own-memory.md). See
-// include/umbra/core/cpu_topology.h for NUMA. The device traces rays through
-// its two-level Embree BVH (src/device/cpu/trace.h).
+// include/umbra/base/machine/cpu_topology.h for NUMA. The device traces rays
+// through its two-level Embree BVH (src/device/cpu/trace.h).
 //
 // How it works:
 //
@@ -36,7 +36,7 @@
 
 #include <embree4/rtcore_device.h>
 
-#include <cstdint>
+#include <cstddef>
 #include <expected>
 #include <format>
 #include <memory>
@@ -54,38 +54,46 @@
 #include "held.h"
 #include "paths.h"
 #include "render.h"
-#include "umbra/camera/camera_rays.h"
-#include "umbra/camera/frame_camera.h"
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/batch_log.h"
-#include "umbra/device/change_set.h"
-#include "umbra/device/commit_figures.h"
-#include "umbra/device/device.h"
-#include "umbra/device/film_layout.h"
-#include "umbra/device/host_film.h"
-#include "umbra/device/pass_counter.h"
-#include "umbra/device/render_data.h"
-#include "umbra/ext/embree/owners.h"
-#include "umbra/spectrum/spectral_tables.h"
+#include "umbra/base/bridge/embree/owners.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/node_figures.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/film/host_film.h"
+#include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/render_data.h"
+#include "umbra/contract/product/frame_parameters.h"
+#include "umbra/device/memory/frame_camera.h"
+#include "umbra/device/pipeline/device.h"
+#include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/spectrum/spectral_tables.h"
 
 namespace umbra::device::cpu {
 
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
 using ::umbra::device::cpu::internal::Status;
 
 namespace {
 
 // Returns the bytes `render` holds besides what its commits gave it: its
 // film, the tables it samples with, and its threads' paths.
-std::uint64_t WorkingBytes(const internal::RenderState& render) {
+base::quantity::Bytes WorkingBytes(const internal::RenderState& render) {
+  using base::quantity::BytesOf;
   const internal::Film& film = render.film;
-  return film.sampler_cache.capacity() +
-         (film.spectral_tables == nullptr ? 0
-                                          : sizeof(spectrum::SpectralTables)) +
-         (film.planes.capacity() * sizeof(float)) +
-         (render.paths.size() * sizeof(internal::PathBuffer));
+  return BytesOf<std::byte>(film.sampler_cache.capacity()) +
+         BytesOf<render::backend::spectrum::SpectralTables>(
+             film.spectral_tables == nullptr ? 0 : 1) +
+         BytesOf<float>(film.planes.capacity()) +
+         BytesOf<internal::PathBuffer>(render.paths.size());
 }
 
 }  // namespace
@@ -95,9 +103,11 @@ std::uint64_t WorkingBytes(const internal::RenderState& render) {
 // arena then makes the render state. The rest is made on the thread that
 // makes the device, and no batch reads it.
 struct CpuDevice::State {
-  State(int node, std::int32_t tile_size)
-      : name(device::DeviceName(device::DeviceKind::kCpu, node)),
-        arena(node, name, embree_memory) {
+  State(base::identity::NumaNode node,
+        base::math::Vector2i<base::math::Raster> tile_size)
+      : name(contract::metric::DeviceName(node)),
+        arena(node, name, embree_memory),
+        meter(node) {
     internal::MonitorEmbreeMemory(embree);
     arena.Execute([this, tile_size] {
       render = internal::MakeRenderState(name, tile_size);
@@ -114,22 +124,26 @@ struct CpuDevice::State {
   internal::Arena arena;
   // The process's Embree device, as it was when the device was made. It is
   // null when Embree was not initialized, and every commit then fails.
-  RTCDevice UMBRA_NULLABLE embree = ext::embree::ProcessDevice();
+  RTCDevice UMBRA_NULLABLE embree = base::bridge::embree::ProcessDevice();
   // The device's copies, BVHs and film, and the inputs of its batches, made
   // on the arena. It is never null: the constructor makes it.
   std::unique_ptr<internal::RenderState> render;
   // What its last commit did.
-  device::CommitFigures last_commit;
+  contract::metric::CommitFigures last_commit;
+  // Reads the node's memory and slowdown, for the live progress.
+  base::machine::NodeMeter meter;
 };
 
-CpuDevice::CpuDevice(int node, std::int32_t tile_size)
+CpuDevice::CpuDevice(base::identity::NumaNode node,
+                     base::math::Vector2i<base::math::Raster> tile_size)
     : state_(std::make_unique<State>(node, tile_size)) {}
 
 CpuDevice::~CpuDevice() = default;
 
 std::string_view CpuDevice::name() const { return state_->name; }
 
-std::expected<void, Error> CpuDevice::Commit(const device::ChangeSet& changes) {
+std::expected<void, Error> CpuDevice::Commit(
+    const contract::prim::ChangeSet& changes) {
   State& state = *state_;
   internal::RenderState& render = *state.render;
   const RTCDevice UMBRA_NULLABLE embree = state.embree;
@@ -151,12 +165,12 @@ std::expected<void, Error> CpuDevice::Commit(const device::ChangeSet& changes) {
     // The BVHs may point to copies the failed commit replaced. Nothing
     // traces them until a commit succeeds. The arena releases the TLAS, so
     // that Embree's account counts the free.
-    render.held.top = ext::embree::Scene();
+    render.held.top = base::bridge::embree::Scene();
     render.held.placements.clear();
     if (status.error().code() == ErrorCode::kResourceExhausted) {
       // Out of memory, the device sits out the rest of the run, given
-      // nothing more (include/umbra/device/device.h). So it drops the rest
-      // of what it holds too, after the TLAS.
+      // nothing more (include/umbra/device/pipeline/device.h). So it drops the
+      // rest of what it holds too, after the TLAS.
       render.held = internal::Held();
     }
   });
@@ -166,29 +180,38 @@ std::expected<void, Error> CpuDevice::Commit(const device::ChangeSet& changes) {
   return status;
 }
 
-device::CommitFigures CpuDevice::last_commit() const {
+contract::metric::CommitFigures CpuDevice::last_commit() const {
   return state_->last_commit;
 }
 
+base::machine::LiveFigures CpuDevice::HardwareFigures() const {
+  return state_->meter.Read();
+}
+
 std::expected<void, Error> CpuDevice::Render(
-    const device::FrameParameters& frame, device::PassCounter& passes,
-    device::HostFilm& film, device::BatchLog& batches) {
+    const contract::product::FrameParameters& frame,
+    contract::pass::PassCounter& passes, contract::film::HostFilm& film,
+    contract::pass::BatchLog& batches) {
   State& state = *state_;
   internal::RenderState& render = *state.render;
-  const std::optional<camera::CameraModel> camera = camera::FrameCameraModel(
-      render.held.cameras, frame,
-      [](const internal::Copy<device::Camera>& held) { return held.view; });
+  const std::optional<render::backend::camera::CameraModel> camera =
+      memory::FrameCameraModel(
+          render.held.cameras, frame,
+          [](const internal::Copy<contract::prim::Camera>& held) {
+            return held.view;
+          });
   if (!camera.has_value()) {
     return std::unexpected(Error(
         ErrorCode::kInternal, std::format("{} holds no camera {}", state.name,
                                           std::to_underlying(frame.camera))));
   }
-  const std::optional<device::FilmLayout> layout = device::PlanFilm(frame);
+  const std::optional<contract::film::FilmLayout> layout =
+      contract::film::PlanFilm(frame);
   if (!layout.has_value()) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
               std::format("{} renders at most {} vars, not {}", state.name,
-                          device::kMaxFilmPlanes, frame.vars.size())));
+                          contract::film::kMaxFilmPlanes, frame.vars.size())));
   }
   Status status;
   // The arena runs the render. So the film and the sampler's cache are first

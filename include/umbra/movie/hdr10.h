@@ -8,8 +8,8 @@
 // - the decode of the PQ curve;
 // - the 10-bit Y′CbCr 4:2:0 samples that code a picture;
 // - the content light levels measured over the movie.
-// include/umbra/ext/ffmpeg/movie.h explains PQ, Y′CbCr, 4:2:0, the limited
-// range, MaxCLL and MaxFALL. This file is how umbra computes them.
+// include/umbra/base/bridge/ffmpeg/movie.h explains PQ, Y′CbCr, 4:2:0, the
+// limited range, MaxCLL and MaxFALL. This file is how umbra computes them.
 //
 // A picture arrives already encoded with PQ. OpenColorIO's view maps the
 // scene's light to a display's light, tone-mapped to at most 1000 cd/m².
@@ -64,21 +64,22 @@
 #include <span>
 #include <vector>
 
-#include "umbra/core/safety.h"
-#include "umbra/ext/ffmpeg/movie.h"
+#include "umbra/base/bridge/ffmpeg/movie.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::movie {
 
-// The luminance of the PQ signal `signal`, in cd/m² from 0 to 10000. The
+// The luminance of the PQ signal `signal`, from 0 to 10000 cd/m². The
 // signal lies in [0, 1], and PqDecode clamps a signal outside that range.
-[[nodiscard]] float PqDecode(float signal);
+[[nodiscard]] base::quantity::Nits<float> PqDecode(float signal);
 
 // A picture's three planes of 10-bit limited-range samples, as
-// ext::ffmpeg::Picture views them. Y′ is at full size. Cb and Cr are at half
-// the width and half the height. Rows run from the top. The caller keeps one
-// YCbCrPicture from one picture to the next. Converting a movie then
+// base::bridge::ffmpeg::Picture views them. Y′ is at full size. Cb and Cr are
+// at half the width and half the height. Rows run from the top. The caller
+// keeps one YCbCrPicture from one picture to the next. Converting a movie then
 // allocates the planes once.
 struct YCbCrPicture {
   // Y′: width × height samples, from 64 (black) to 940 (white).
@@ -90,7 +91,7 @@ struct YCbCrPicture {
   std::vector<std::uint16_t> cr;
 
   // The planes, as the movie encodes them.
-  [[nodiscard]] ext::ffmpeg::Picture View() const UMBRA_LIFETIMEBOUND {
+  [[nodiscard]] base::bridge::ffmpeg::Picture View() const UMBRA_LIFETIMEBOUND {
     return {.y = y, .cb = cb, .cr = cr};
   }
 };
@@ -115,13 +116,13 @@ class LightLevels {
 
   // MaxCLL and MaxFALL of the pictures added, in whole cd/m². Both are 0
   // before the first picture.
-  [[nodiscard]] ext::ffmpeg::ContentLightLevel Measured() const;
+  [[nodiscard]] base::bridge::ffmpeg::ContentLightLevel Measured() const;
 
  private:
-  // The greatest light level of a pixel so far, in cd/m².
-  double max_content_ = 0.0;
-  // The greatest mean light level of a picture so far, in cd/m².
-  double max_frame_average_ = 0.0;
+  // The greatest light level of a pixel so far.
+  base::quantity::Nits<double> max_content_;
+  // The greatest mean light level of a picture so far.
+  base::quantity::Nits<double> max_frame_average_;
 };
 
 }  // namespace umbra::movie

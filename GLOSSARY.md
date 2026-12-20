@@ -28,11 +28,11 @@ holds the device's acceleration structures and the buffers it shades from
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
 _Avoid:_ scene
 
-**Render delegate**:
-The render delegate is umbra's Hydra render delegate, `src/delegate`. It is
-the renderer of a render node. Its prims sync the stage into host copies. The
-render delegate commits the host copies to every device of the render node.
-It renders each render product through a render pass of its own
+**Render delegate**: The render delegate is umbra's Hydra render delegate,
+`src/render/frontend/delegate`. It is the renderer of a render node. Its
+prims sync the stage into host copies. The render delegate commits the host
+copies to every device of the render node. It renders each render product
+through a render pass of its own
 (docs/adr/0012-umbra-is-a-hydra-renderer.md,
 docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md,
 docs/adr/0035-only-the-render-node-renders.md).
@@ -48,7 +48,26 @@ A host copy is what a prim of the render delegate converts its sync into, in
 umbra's types. The prim holds the host copy until every device has committed
 the frame it was synced for
 (docs/adr/0013-devices-render-from-their-own-memory.md).
-_Avoid:_ scene, render data
+_Avoid:_ render data
+
+**Scene**:
+The scene is the host copies taken together: what the stage becomes on the
+host, in umbra's types. It is the module `src/render/frontend/scene`. A
+coordinator node holds none
+(docs/adr/0075-modules-are-grouped-by-component.md).
+
+**Render backend**:
+The render backend is the single-source rendering code, the group
+`src/render/backend`. clang compiles it for the CPU devices and nvcc for the
+GPU devices (docs/adr/0075-modules-are-grouped-by-component.md).
+_Avoid:_ backend alone
+
+**Device backend**:
+A device backend is the code of one kind of device: the module `cpu` or
+`gpu` of `src/device`. It traces the rays, and decides how its paths are
+laid out, queued and scheduled
+(docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+_Avoid:_ backend alone
 
 **Change set**:
 A change set lists the prims added, updated and removed since the last
@@ -58,7 +77,7 @@ commit. It names each prim by id, with what changed in it
 **Commit**:
 A commit hands a frame's change set to a device. The device applies the
 change set to its render data once the render node commits the frame. The
-render node commits the frame as its coordinator announces it
+render node commits the frame as its coordinator node announces it
 (docs/adr/0013-devices-render-from-their-own-memory.md,
 docs/adr/0036-frames-render-one-after-another.md).
 
@@ -125,21 +144,21 @@ is the same code on both
 docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 _Avoid:_ megakernel, which runs a path's every step in one function
 
-**Wavefront stage**:
-A wavefront stage is one step of the wavefront path tracer, run over a whole
-path queue. The wavefront stages generate camera rays, intersect, shade, trace
-shadow rays, and accumulate into the device film. What a wavefront stage
-computes for one path is written once for CPU and GPU devices. Intersection
-(Embree, OptiX) and OSL shading are the exceptions. Each backend decides how a
-wavefront stage runs over the path queue
+**Wavefront stage**: A wavefront stage is one step of the wavefront path
+tracer, run over a whole path queue. The wavefront stages generate camera
+rays, intersect, shade, trace shadow rays, and accumulate into the device
+film. What a wavefront stage computes for one path is written once for CPU
+and GPU devices. Intersection (Embree, OptiX) and OSL shading are the
+exceptions. Each device backend decides how a wavefront stage runs over the
+path queue
 (docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md,
 docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 _Avoid:_ stage alone, which is the USD stage; kernel, which is a GPU's
 
 **Path queue**:
 A path queue holds the paths waiting for a wavefront stage, each with its
-state. A path's state is its ray, throughput, wavelengths and bounce. Path
-queues live in the device's own memory, and are allocated outside the hot
+state. A path's state is its ray, path throughput, wavelengths and bounce.
+Path queues live in the device's own memory, and are allocated outside the hot
 path. On a GPU, path queues have a fixed capacity, and the whole device shares
 them. On a CPU, each thread has a buffer of its own, which holds a tile's
 paths
@@ -150,20 +169,21 @@ _Avoid:_ queue alone, which is the render farm's
 **Direct light**:
 Direct light goes from a light to a surface without meeting another surface on
 the way. From that surface, it goes on along the path
-(include/umbra/integrator/direct_light.h).
+(include/umbra/render/backend/integrator/direct_light.h).
 
 **Indirect light**:
 Indirect light reaches a surface by way of other surfaces. A path follows it
 by going on from each surface, in a direction that the surface's BSDF draws
-(include/umbra/integrator/indirect_light.h).
+(include/umbra/render/backend/integrator/indirect_light.h).
 
-**Throughput**:
-Throughput, β, is the weight that a path carries from the camera to its
+**Path throughput**:
+Path throughput, β, is the weight that a path carries from the camera to its
 current vertex. It says how much of the light found at the vertex reaches the
-camera. The throughput β is the product, over the path's vertices, of
+camera. The path throughput β is the product, over the path's vertices, of
 f |cos θ| over the hero's density, per wavelength. The light that a path finds
 is multiplied by β
-(include/umbra/integrator/path_throughput.h).
+(include/umbra/render/backend/integrator/path_throughput.h).
+_Avoid:_ throughput alone, which is also a rate of work or of data
 
 **Hero ratios**:
 Hero ratios compare a path's densities at each wavelength with the hero's.
@@ -171,34 +191,34 @@ For each wavelength, a path carries the product of its densities over the
 hero's product. The path divides its light by the mean of these ratios. That
 way the spectral MIS weighs the whole path
 (docs/adr/0068-densities-are-typed-by-their-measure.md,
-include/umbra/sampling/hero_ratios.h).
+include/umbra/render/backend/density/hero_ratios.h).
 
 **Russian roulette**:
 Russian roulette ends a path at random. The chance that a path goes on follows
-the light it may still carry. A path that goes on divides its throughput by
-that chance. The estimate keeps its mean, with no fixed number of bounces
-(include/umbra/integrator/path_throughput.h).
+the light it may still carry. A path that goes on divides its path throughput
+by that chance. The estimate keeps its mean, with no fixed number of bounces
+(include/umbra/render/backend/integrator/path_throughput.h).
 
 **Shadow ray**:
 A shadow ray goes from a surface to a point on a light. The light reaches the
 surface only if the shadow ray meets nothing in between
-(include/umbra/integrator/direct_light.h).
+(include/umbra/render/backend/integrator/direct_light.h).
 
 **Power**:
 Power is all the light that a Light sends out, in lumens. It is the Light's
 luminance, added up over its area and over the directions. A device chooses
 which light to sample in proportion to power
-(include/umbra/light/emitter.h).
+(include/umbra/render/backend/light/emitter.h).
 
-**Film**:
-A film holds the running mean of a render product's samples, pixel by pixel.
-umbra has three films: the device film, the partial film and the product film.
-Every film holds, in float32, the mean of the samples of every render var over
-the product's data window. It holds each pixel's count of those samples too. A
-film layout sets out its planes (include/umbra/device/film_layout.h). A film
-holds light as CIE XYZ. The light becomes ACEScg once the product film is
-folded (include/umbra/render/film_color.h). Films merge and fold each pixel
-weighted by its counts. Each render var folds as its fold kind says
+**Film**: A film holds the running mean of a render product's samples, pixel
+by pixel. umbra has three films: the device film, the partial film and the
+product film. Every film holds, in float32, the mean of the samples of every
+render var over the product's data window. It holds each pixel's count of
+those samples too. A film layout sets out its planes
+(include/umbra/contract/film/film_layout.h). A film holds light as CIE XYZ.
+The light becomes ACEScg once the product film is folded
+(include/umbra/coordinator/image/film_color.h). Films merge and fold each
+pixel weighted by its counts. Each render var folds as its fold kind says
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
 docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md). Say which
 of the three films is meant whenever it matters.
@@ -207,23 +227,23 @@ of the three films is meant whenever it matters.
 A device film holds the samples that one device has rendered of a render
 product since its last hand-over. It records the ranges of passes it holds.
 The device film lives in the device's own memory, and the host holds a copy of
-it (`device::HostFilm`, include/umbra/device/host_film.h).
+it (`film::HostFilm`, include/umbra/contract/film/host_film.h).
 _Avoid:_ the device's film, local film
 
 **Partial film**:
 A partial film is the device films of one render node, merged with each pixel
-weighted by its counts. The render node sends one to its coordinator every
-film interval T (`device::PartialFilms`,
-include/umbra/device/product_passes.h). The render node first says that a
-partial film is ready. It sends the partial film once the coordinator grants
-it (`kFilmSend`). The coordinator grants one partial film of a product frame
-at a time, and only once the product film is started.
+weighted by its counts. The render node sends one to its coordinator node
+every film interval T (`pass::PartialFilms`,
+include/umbra/contract/pass/product_passes.h). The render node first says that a
+partial film is ready. It sends the partial film once the coordinator node
+grants it (`kFilmSend`). The coordinator node grants one partial film of a
+product frame at a time, and only once the product film is started.
 _Avoid:_ let a film go
 
 **Product film**:
 The product film is the fold of every partial film of one product frame. The
-coordinator holds it, denoises it and writes it (`coordinator::ProductFilm`,
-include/umbra/coordinator/product_film.h).
+coordinator node holds it, denoises it and writes it
+(`film::ProductFilm`, include/umbra/contract/film/product_film.h).
 _Avoid:_ the product's film, global film, coordinator film
 
 **Fold kind**:
@@ -247,7 +267,7 @@ fold (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 ## Distributed renders
 
 **Cluster**:
-A cluster is one coordinator and the render nodes that render for it. A
+A cluster is one coordinator node and the render nodes that render for it. A
 string names the cluster, and both take it with `--cluster`
 (docs/adr/0024-workers-find-their-coordinator-by-mdns.md,
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). The
@@ -266,7 +286,7 @@ _Avoid:_ cluster, for this
 **Cluster token**:
 The cluster token is the secret that every machine of a cluster holds. It
 comes from `UMBRA_CLUSTER_TOKEN` or `--cluster-token-file`. With it, a
-coordinator and a render node prove to each other that both belong to the
+coordinator node and a render node prove to each other that both belong to the
 cluster. They prove it by challenge and response. The cluster token never
 crosses the network
 (docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md). A
@@ -278,23 +298,25 @@ A build is one version of umbra, built from one commit. Every machine of a
 cluster runs the same build. A run resumes only in the build that suspended it
 (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md).
 
-**Coordinator**:
-The coordinator orchestrates a render: it is `umbra render`. It reads the
+**Coordinator node**:
+The coordinator node orchestrates a render: it is `umbra render`. It reads the
 render settings and hands out blocks of sample passes. It folds the partial
 films into product films, denoises them and writes them. While the run
-renders, the coordinator has no devices, runs no sync and holds no scene
+renders, the coordinator node has no devices, runs no sync and holds no scene
 (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 
 **Render node**:
 A render node is a process of umbra that renders on its machine's devices. It
 opens the stage itself. It renders the blocks of sample passes that its
-coordinator hands it, and sends back partial films. A render node is either
-`umbra join` or the child that `umbra render` forks. `umbra join` lives on
-from one coordinator of its cluster to the next. The forked child serves its
-parent's run alone (docs/adr/0035-only-the-render-node-renders.md,
-docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). "Node" is
-never written alone.
+coordinator node hands it, and sends back partial films. A render node is
+either `umbra join` or the child that `umbra render` forks. `umbra join` lives
+on from one coordinator node of its cluster to the next. The forked child
+serves its parent's run alone (docs/adr/0035-only-the-render-node-renders.md,
+docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). A
+coordinator node numbers its render nodes from 1, in the order they connect.
+That number is the render node's id, which names it on the wire, in the log
+and in the reports. "Node" is never written alone.
 _Avoid:_ worker, node, server
 
 **Stage identity**:
@@ -302,27 +324,39 @@ The stage identity is what makes two processes render the same scene. It
 holds the SHA-1 of each layer of the stage, by the layer's identifier. The
 layers of the stage's value clips, and their manifests, count too. The stage
 identity also holds the SHA-1 of the OpenColorIO config that the stage's
-colors convert through. A coordinator accepts a render node only when the
-render node's stage has the coordinator's own identity. A checkpoint records
-the layers' digests (docs/adr/0035-only-the-render-node-renders.md).
+colors convert through. A coordinator node accepts a render node only when the
+render node's stage has the coordinator node's own identity. A checkpoint
+records the layers' digests (docs/adr/0035-only-the-render-node-renders.md).
 
 **Block of passes**:
 A block of passes is a range of sample passes of one product frame. The
-coordinator hands it to one render node at once. A block holds as many passes
-as the render node renders in its film interval. The coordinator measures
-that rate from the render node's partial films. The render node's devices take
-their batches from its blocks. The render node asks for the next block before
-they run out (docs/adr/0035-only-the-render-node-renders.md).
+coordinator node hands it to one render node at once. A block holds as many
+passes as the render node renders in its film interval. The coordinator node
+measures that rate from the render node's partial films. The render node's
+devices take their batches from its blocks. The render node asks for the next
+block before they run out (docs/adr/0035-only-the-render-node-renders.md).
 
 **Film interval**:
 The film interval, T, is how often a render node sends a partial film of each
 product frame it renders. So T is also how long each block keeps the render
-node busy. The coordinator chooses T per render node, from what the render
-node's partial films cost the coordinator. It picks the shortest T that keeps
-the partial films of every render node within a tenth of the coordinator's
-time. T stays from 1 s to 60 s. The coordinator sends T with each block
+node busy. The coordinator node chooses T per render node, from what the
+render node's partial films cost the coordinator node. It picks the shortest T
+that keeps the partial films of every render node within a tenth of the
+coordinator node's time. T stays from 1 s to 60 s. The coordinator node sends
+T with each block
 (docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md).
 _Avoid:_ partial-film interval
+
+**Film wait**:
+The film wait is the time a render node's devices waited for passes, with
+none at hand, during a partial film's send. It is summed over the devices.
+The frame may lose that time to its partial films.
+
+**Aside wait**:
+The aside wait is the time a render node's devices waited after they stepped
+aside, during a partial film's send. It is summed over the devices. The faster devices render meanwhile, so the frame goes on
+(docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md).
+_Avoid:_ idle wait, tail wait
 
 ## The render farm
 
@@ -506,6 +540,23 @@ camera's `shutter:open` to its `shutter:close`, relative to the frame. A frame
 has no shutter when the render settings disable motion blur
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
 
+**Frame offset**:
+A frame offset is a time relative to a frame, in frames. The frame itself is
+at 0, and the next frame at 1. The shutter's open and close are frame
+offsets, and so is the time of a motion sample
+(docs/adr/0069-quantities-carry-their-unit.md).
+
+**Shutter fraction**:
+A shutter fraction is a time within the shutter, from 0 at its open to 1 at
+its close. A ray carries the shutter fraction at which it is cast. The
+devices move the scene to it (docs/adr/0069-quantities-carry-their-unit.md).
+
+**Time code**:
+A time code is a position on a stage's timeline, as USD counts it. Each
+frame of a run renders the stage at one time code. The stage's time codes
+per second say how long a time code lasts. A time code is not a frame's
+number in the run (docs/adr/0069-quantities-carry-their-unit.md).
+
 **Motion sample**:
 A motion sample is the value of a transform or of a mesh's points at one time.
 For a prim that moves, the times are equally spaced within the shutter. For
@@ -536,17 +587,17 @@ _Avoid:_ output directory, render folder
 
 **Frame in progress**:
 A frame in progress is a frame of a run that is started and not finished. On
-the coordinator, it is the frame whose passes the coordinator hands out and
-folds. A checkpoint holds that frame. On a render node, it is the frame that
-the devices render. The next frame is in progress too, synced on the host
-ahead of the devices. So a render node has two frames in progress at most
-(docs/adr/0036-frames-render-one-after-another.md).
+the coordinator node, it is the frame whose passes the coordinator node hands
+out and folds. A checkpoint holds that frame. On a render node, it is the
+frame that the devices render. The next frame is in progress too, synced on
+the host ahead of the devices. So a render node has two frames in progress at
+most (docs/adr/0036-frames-render-one-after-another.md).
 _Avoid:_ frame in flight
 
 **Checkpoint**:
 A checkpoint is the one file from which a suspended or failed run resumes. It
 holds the run's frame in progress, its product films and the passes they
-hold, with the run's identity. The coordinator writes it every 15 minutes
+hold, with the run's identity. The coordinator node writes it every 15 minutes
 while the run renders, and as the run suspends
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
 docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
@@ -563,16 +614,16 @@ _Avoid:_ restart (a run that starts over from its first frame)
 
 **Suspend**:
 To suspend is to stop a running run so that it can be resumed. The
-coordinator asks every render node to stop. The devices of each render node
-finish the batch each renders, and the render node sends its partial films.
-Then the coordinator writes the checkpoint from its product films
+coordinator node asks every render node to stop. The devices of each render
+node finish the batch each renders, and the render node sends its partial
+films. Then the coordinator node writes the checkpoint from its product films
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Avoid:_ pause, for a run that ends its process
 
 **Cancel**:
 To cancel is to stop a running run for good. Its devices finish the batch each
-renders. The coordinator writes nothing of the frame in progress, and deletes
-the checkpoint (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+renders. The coordinator node writes nothing of the frame in progress, and
+deletes the checkpoint (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Avoid:_ abort, kill
 
 **Phase**:
@@ -591,6 +642,19 @@ was measured, and the state of the system that explains it. It gives the
 setting that would lift the wait, as a value or as the commands that measure
 one (docs/adr/0025-a-run-ends-with-measured-hints.md).
 _Avoid:_ suggestion, tip, recommendation
+
+**Wait sampler**:
+The wait sampler is what counts a process's waits on FUSE and virtiofs
+mounts, which PSI misses. A thread of its own looks at every other thread of
+the process, every 10 ms in a phase that reads or writes a file, and every
+100 ms in a render. A look that finds a thread asleep in a read, a write or
+a sync on such a mount counts one interval. A wait on virtiofs counts
+toward the disk, and a wait on a FUSE network mount toward the network
+(docs/adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md). A
+render node's heartbeat carries what its sampler caught, so that the IO
+line of its coordinator node's machine counts it
+(docs/adr/0077-a-hello-names-the-render-nodes-host.md).
+_Avoid:_ profiler, tracer
 
 **Movie**:
 A movie is one HDR10 AV1 file in MP4, for people to play. `umbra encode`
@@ -620,7 +684,7 @@ A measure is what a density is per unit of. It is solid angle for a
 direction, area for a point on a surface, or wavelength. A density of one
 measure becomes one of another only through the geometry between them. For
 example, `ToSolidAngle` takes an `AreaDensity` to a `SolidAngleDensity`
-(include/umbra/sampling/density.h).
+(include/umbra/render/backend/density/density.h).
 
 **Density**:
 A density says how likely a sampling strategy is to draw a sample. It is per
@@ -633,21 +697,20 @@ the four densities that a path's wavelengths give one sample
 _Avoid:_ PDF, for this, outside citations; pdf; probability, which is a
 discrete choice's
 
-**Probability**:
-A probability says how likely a discrete choice is, such as the choice of a
-light or of a lobe. It is a number in [0, 1], per unit of nothing. A
-probability times the density of what is drawn after the choice gives the
-sample's density (include/umbra/sampling/density.h). Choosing one of 4 lights
-with probability 0.25, then a direction of density 2 per steradian, gives a
-density of 0.5 per steradian.
-_Avoid:_ density, for this
+**Probability**: A probability says how likely a discrete choice is, such as
+the choice of a light or of a lobe. It is a number in [0, 1], per unit of
+nothing. A probability times the density of what is drawn after the choice
+gives the sample's density (include/umbra/render/backend/density/density.h).
+Choosing one of 4 lights with probability 0.25, then a direction of density
+2 per steradian, gives a density of 0.5 per steradian. _Avoid:_ density, for
+this
 
 **Delta**:
 A delta is what a strategy has instead of a density when it draws a single
 sample. A point light, a distant light of angle 0 and a perfectly specular
 lobe each have one. Only that strategy can draw the sample, so its MIS weight
 is 1. A `SampledDensity` is a density or a `Delta`
-(include/umbra/sampling/sampled_density.h).
+(include/umbra/render/backend/density/sampled_density.h).
 
 ## Geometry
 
@@ -724,9 +787,9 @@ _Avoid:_ matrix, for this
 
 **Quantity**:
 A quantity is a number with its unit. An angle in radians, a length in
-meters, a duration and a size in bytes are quantities. Quantities of one unit
-add and compare. They change unit only through a named conversion
-(docs/adr/0069-quantities-carry-their-unit.md).
+meters, a luminance in nits, a duration and a size in bytes are quantities.
+Quantities of one unit add and compare. They change unit only through a named
+conversion (docs/adr/0069-quantities-carry-their-unit.md).
 
 **Index**:
 An index is a position in an ordered sequence of one kind: a frame, a pass or
@@ -750,25 +813,25 @@ Spectral uplift converts an ACEScg color into a spectrum that the renderer
 samples per wavelength. It scales the spectrum by its spectral kind:
 reflectance, unbounded or illuminant
 (docs/adr/0007-spectral-rendering-from-acescg.md,
-include/umbra/spectrum/uplift.h).
+include/umbra/render/backend/spectrum/uplift.h).
 
 **Hero wavelength**:
 The hero wavelength is the wavelength that a path draws. It leads the three
 others that the path carries. Each of them lies a quarter of the visible range
 after the one before
 (docs/adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md,
-include/umbra/spectrum/wavelengths.h).
+include/umbra/render/backend/spectrum/wavelengths.h).
 
 **Observer**:
 The observer is the CIE 1931 2° standard observer: an eye's response to each
 wavelength. umbra reduces the light of a path to CIE XYZ through it
-(include/umbra/spectrum/observer.h).
+(include/umbra/render/backend/spectrum/observer.h).
 
 **White**:
 White is the spectrum whose color is ACEScg's (1, 1, 1), that of daylight near
 6000 K. An authored reflectance color is the color the reflectance has under
 white. An illuminant's uplift is scaled by white
-(include/umbra/spectrum/observer.h).
+(include/umbra/render/backend/spectrum/observer.h).
 
 ## Acronyms
 
@@ -779,7 +842,7 @@ entry names it.
 **AABB**:
 Axis-aligned bounding box: the smallest box, with faces parallel to the axes,
 that holds a piece of geometry. Every node of a BVH holds one
-(include/umbra/device/accel_update.h).
+(include/umbra/device/memory/accel_update.h).
 
 **ABI**:
 Application binary interface: how compiled code calls other compiled code. It
@@ -829,12 +892,11 @@ libaom encodes it. It is the codec of a movie.
 Advanced Vector Extensions 2 and 512: x86 SIMD instruction sets on 256-bit and
 512-bit registers.
 
-**BLAS**:
-Bottom-level acceleration structure: the BVH over one prototype's triangles,
-or over one shaped light's single primitive, in its object space. The TLAS
-places it once per instance. At a commit, a device keeps, refits or rebuilds
-each BLAS (include/umbra/device/accel_update.h). A CPU device's BLASes are
-Embree's geometry scenes. A GPU's are OptiX's GASes.
+**BLAS**: Bottom-level acceleration structure: the BVH over one prototype's
+triangles, or over one shaped light's single primitive, in its object space.
+The TLAS places it once per instance. At a commit, a device keeps, refits or
+rebuilds each BLAS (include/umbra/device/memory/accel_update.h). A CPU
+device's BLASes are Embree's geometry scenes. A GPU's are OptiX's GASes.
 
 **BMI2**:
 Bit Manipulation Instruction Set 2: x86 instructions on the bits of an
@@ -846,12 +908,12 @@ of a linked binary from a profile of its runs.
 
 **BRDF**:
 Bidirectional reflectance distribution function: the reflective half of a
-BSDF (src/delegate/material.h).
+BSDF (include/umbra/render/frontend/delegate/material.h).
 
-**BSDF**:
-Bidirectional scattering distribution function: how much of the light that
-arrives at a surface point from one direction leaves it in another. The light
-leaves by reflection or transmission (src/delegate/material.h).
+**BSDF**: Bidirectional scattering distribution function: how much of the
+light that arrives at a surface point from one direction leaves it in
+another. The light leaves by reflection or transmission
+(include/umbra/render/frontend/delegate/material.h).
 
 **BT.709, BT.2020, BT.2100**:
 ITU-R Recommendations of the BT series (broadcasting service, television),
@@ -861,13 +923,13 @@ television, whose PQ encoding a movie uses.
 
 **BTDF**:
 Bidirectional transmittance distribution function: the transmissive half of a
-BSDF (src/delegate/material.h).
+BSDF (include/umbra/render/frontend/delegate/material.h).
 
 **BVH**:
 Bounding volume hierarchy: a tree of AABBs over geometry. Through it, a ray
 finds what it hits without testing every triangle. A CPU device's
 acceleration structures are BVHs, and so are OptiX's GAS and IAS on a GPU
-(include/umbra/device/accel_update.h).
+(include/umbra/device/memory/accel_update.h).
 
 **CCCL**:
 CUDA Core Compute Libraries: the C++ libraries of the CUDA toolkit (Thrust,
@@ -906,7 +968,7 @@ P3-D65.
 
 **DAZ**:
 Denormals are zero: a floating-point mode that reads subnormal inputs as zero
-(include/umbra/core/floating_point.h).
+(include/umbra/base/thread/floating_point.h).
 
 **DCC**:
 Digital content creation: an application that artists build scenes in, such
@@ -918,8 +980,9 @@ signs off on each commit, with `git commit -s`.
 
 **DNS-SD**:
 DNS-based service discovery (RFC 6763): finding the instances of a service
-through their PTR, SRV and TXT records. A render node finds its coordinator by
-DNS-SD over mDNS (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+through their PTR, SRV and TXT records. A render node finds its coordinator
+node by DNS-SD over mDNS
+(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 
 **DOI**:
 Digital object identifier: the persistent identifier of a paper, resolved at
@@ -952,11 +1015,17 @@ Fowler–Noll–Vo hash, variant 1a: a fast, non-cryptographic hash of bytes.
 
 **FPCR**:
 Floating-point control register: the arm64 register of a thread that sets the
-thread's rounding and its FTZ mode (include/umbra/core/floating_point.h).
+thread's rounding and its FTZ mode (include/umbra/base/thread/floating_point.h).
 
 **FTZ**:
 Flush to zero: a floating-point mode that writes subnormal results as zero
-(include/umbra/core/floating_point.h).
+(include/umbra/base/thread/floating_point.h).
+
+**FUSE**:
+Filesystem in userspace: a Linux file system whose reads and writes a
+server outside the kernel answers. sshfs is one. virtiofs works the same
+way, with the host of a virtual machine as its server
+(include/umbra/base/machine/thread_wait.h).
 
 **GAS**:
 Geometry acceleration structure: OptiX's BLAS, a BVH over the triangles of a
@@ -977,9 +1046,9 @@ the static metadata of SMPTE ST 2086 and CTA-861.3
 
 **HMAC**:
 Hash-based message authentication code (RFC 2104): a tag computed from a
-secret key and a message, through a hash. A coordinator and a render node
+secret key and a message, through a hash. A coordinator node and a render node
 prove that they hold the cluster token with it. Each sends the HMAC-SHA-256 of
-the other's challenge (include/umbra/cluster/token.h).
+the other's challenge (include/umbra/network/transport/token.h).
 
 **HPG**:
 High-Performance Graphics: the yearly conference on the performance of
@@ -995,7 +1064,7 @@ instance points at its prototype's GAS (src/device/gpu/backend/accel.h).
 **IES**:
 Illuminating Engineering Society: the North American lighting society. An IES
 profile is a file in its LM-63 format. A light's `shaping:ies:file` names the
-profile (src/delegate/ies_profile.h).
+profile (src/render/frontend/delegate/ies_profile.h).
 
 **IESNA**:
 Illuminating Engineering Society of North America: the IES's former name. LM-63
@@ -1032,12 +1101,12 @@ repository, by pointer.
 **LM-63**:
 The IES standard file format for photometric data (ANSI/IES LM-63-19), in
 which an IES profile is written. LM names the IES's series of lighting
-measurement documents (src/delegate/ies_profile.h).
+measurement documents (src/render/frontend/delegate/ies_profile.h).
 
 **LPE**:
 Light path expression: a regular expression over the events of a light path.
 It is the source of a render var whose `sourceType` is `lpe`
-(include/umbra/render/render_vars.h).
+(include/umbra/contract/product/render_vars.h).
 
 **LTO**:
 Link-time optimization: optimizing across translation units when the program
@@ -1051,8 +1120,8 @@ tone-map the movie.
 
 **mDNS**:
 Multicast DNS (RFC 6762): DNS questions and answers sent to every host on the
-local link, with no DNS server. A coordinator announces its cluster by mDNS
-(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+local link, with no DNS server. A coordinator node announces its cluster by
+mDNS (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 
 **MIS**:
 Multiple importance sampling: combining samples drawn from several
@@ -1070,13 +1139,12 @@ the machines of a cluster.
 
 **MXCSR**:
 The control and status register of x86 SSE. It sets a thread's rounding and
-its FTZ and DAZ modes (include/umbra/core/floating_point.h).
+its FTZ and DAZ modes (include/umbra/base/thread/floating_point.h).
 
-**NDC**:
-Normalized device coordinates: positions on an image or a screen window,
-scaled so that the window spans 0 to 1 on each axis
-(include/umbra/camera/camera_rays.h). NDC is not a coordinate space, since the
-camera's projection onto its image is not affine.
+**NDC**: Normalized device coordinates: positions on an image or a screen
+window, scaled so that the window spans 0 to 1 on each axis
+(include/umbra/render/backend/camera/camera_rays.h). NDC is not a coordinate
+space, since the camera's projection onto its image is not affine.
 
 **NEON**:
 Arm's SIMD instruction set on 128-bit registers, Advanced SIMD. NEON is a
@@ -1135,12 +1203,12 @@ GPU to its host's CPU and memory.
 **PDF**:
 Probability density function: in a Monte Carlo estimator, the density with
 which a sample is drawn. The sample's contribution is divided by it
-(include/umbra/sampling/sampler.h). umbra says density.
+(include/umbra/render/backend/sampler/sampler.h). umbra says density.
 
 **PMJ02**:
 Progressive multi-jittered (0, 2) sequence: the sequence that a pixel's
 samples are drawn from. It is well spread at every prefix
-(include/umbra/sampling/sampler.h).
+(include/umbra/render/backend/sampler/sampler.h).
 
 **PQ**:
 Perceptual quantizer (SMPTE ST 2084): the transfer function of HDR10. It
@@ -1150,7 +1218,7 @@ apart (include/umbra/movie/hdr10.h).
 **PSI**:
 Pressure stall information: the share of time that tasks stalled waiting for
 CPU, memory or IO. Linux reports it per system and per cgroup
-(include/umbra/core/io_wait.h).
+(include/umbra/base/machine/io_wait.h).
 
 **PTR, SRV, TXT**:
 DNS records (RFC 6763). A PTR (pointer) record names an instance of a
@@ -1190,7 +1258,7 @@ delegate.
 **SAH**:
 Surface area heuristic: the expected cost of tracing a ray through a BVH,
 from the surface areas of its nodes. It is the standard measure of a tree's
-quality (include/umbra/device/accel_update.h).
+quality (include/umbra/device/memory/accel_update.h).
 
 **SARIF**:
 Static Analysis Results Interchange Format: the JSON format of the results
@@ -1215,7 +1283,7 @@ luminance, up to a paper white of about 100 cd/m².
 
 **SHA-1**:
 Secure Hash Algorithm 1, with a 160-bit digest: the hash of each layer in a
-stage identity (include/umbra/render/stage_identity.h).
+stage identity (include/umbra/contract/provenance/stage_identity.h).
 
 **SHA-256**:
 Secure Hash Algorithm 2 with a 256-bit digest: the hash that pins a download.
@@ -1261,13 +1329,13 @@ parallel loops that umbra's CPU work runs on
 Not an acronym: a keyword of an IES profile, and the data its line points at.
 The TILT line says whether a lamp's output changes with the inclination of its
 luminaire. Its value is `NONE`, `INCLUDE` or the name of a file. The tilt
-factor comes from the TILT data (src/delegate/ies_tilt.h).
+factor comes from the TILT data (include/umbra/render/frontend/ies/ies_tilt.h).
 
 **TLAS**:
 Top-level acceleration structure: the BVH over a device's instances. Each of
 its leaves places a prototype's or a shaped light's BVH in world space, with
 its transform. A device rebuilds the TLAS at every commit
-(include/umbra/device/accel_update.h). A CPU device's TLAS is Embree's
+(include/umbra/device/memory/accel_update.h). A CPU device's TLAS is Embree's
 instance scene. A GPU's is OptiX's IAS.
 
 **TOG**:

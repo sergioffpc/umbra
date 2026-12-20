@@ -7,8 +7,10 @@ umbra_add_module(
   encode.cc
   hdr10.cc
   DEPENDS
-  core
-  ext::ffmpeg
-  ext::ocio
-  ext::oiio
-  math)
+  base::bridge::ffmpeg
+  base::bridge::ocio
+  base::bridge::oiio
+  base::core
+  base::diagnostic
+  base::math
+  base::quantity)

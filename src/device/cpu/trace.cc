@@ -43,22 +43,26 @@
 #include <span>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include "bvh.h"
 #include "held.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/color.h"
+#include "umbra/base/bridge/embree/conversions.h"
+#include "umbra/base/bridge/embree/nonblocking.h"
+#include "umbra/base/colorimetry/color.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/math/ray.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/transform.h"
+#include "umbra/base/math/values.h"
+#include "umbra/base/quantity/shutter_time.h"
+#include "umbra/contract/prim/prim_id.h"
+#include "umbra/contract/prim/prototype.h"
+#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/device/render_data.h"
-#include "umbra/ext/embree/conversions.h"
-#include "umbra/ext/embree/nonblocking.h"
-#include "umbra/integrator/direct_light.h"
-#include "umbra/light/emitter.h"
-#include "umbra/material/base_color.h"
-#include "umbra/math/ray.h"
-#include "umbra/math/spaces.h"
-#include "umbra/math/transform.h"
-#include "umbra/math/values.h"
+#include "umbra/render/backend/integrator/direct_light.h"
+#include "umbra/render/backend/light/emitter.h"
+#include "umbra/render/backend/material/base_color.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -73,8 +77,8 @@ RTCRay RayOf(const Ray& ray) [[clang::nonblocking]] {
   traced.dir_x = ray.direction.x();
   traced.dir_y = ray.direction.y();
   traced.dir_z = ray.direction.z();
-  ext::embree::SetRange(traced, ray.t_min, ray.t_max);
-  traced.time = ray.time;
+  base::bridge::embree::SetRange(traced, ray.t_min, ray.t_max);
+  base::bridge::embree::SetTime(traced, ray.time);
   traced.mask = ~0U;
   return traced;
 }
@@ -92,7 +96,7 @@ RTCRayHit RayHitOf(const Ray& ray) [[clang::nonblocking]] {
 // How the surface at a hit faces the ray that met it.
 struct Facing {
   // The geometric normal, in the world, turned to face the ray.
-  math::Normalf<math::World> normal;
+  base::math::Normalf<base::math::World> normal;
   // The side the ray met.
   HitSide side = HitSide::kFront;
 };
@@ -103,35 +107,35 @@ struct Facing {
 //
 // 1. FacingOf normalizes it. Embree's normal is not of unit length.
 // 2. The instance's transform at the ray's time carries it, by the
-//    transform's cofactor matrix (include/umbra/math/transform.h).
+//    transform's cofactor matrix (include/umbra/base/math/transform.h).
 // 3. FacingOf turns it to face the ray. So a two-sided surface shows the
 //    side the ray came from.
 //
 // A transform that mirrors turns a normal over in step 2. That does not
 // matter to a prototype, whose two sides look alike. It matters to a light,
-// which emits from one side. So light::EmittingSide turns the normal back
-// first.
+// which emits from one side. So render::backend::light::FacingOf turns the
+// normal back first, and tells the side met.
 template <typename Space>
 Facing FacingOf(RTCScene top, const RTCRayHit& ray_hit, const Ray& ray)
     [[clang::nonblocking]] {
-  const auto normal = math::Normalf<Space>::Along(
+  const auto normal = base::math::Normalf<Space>::Along(
       {ray_hit.hit.Ng_x, ray_hit.hit.Ng_y, ray_hit.hit.Ng_z});
-  // Embree's column-major 4×4 matrix for column vectors equals, number for
-  // number, umbra's row-vector matrix row by row. A Transform holds that
-  // matrix as its bytes (include/umbra/math/transform.h).
-  math::Transformf<Space, math::World> to_world;
-  rtcGetGeometryTransformFromScene(top, ray_hit.hit.instID[0], ray.time,
-                                   RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR, &to_world);
-  if constexpr (std::is_same_v<Space, math::Light>) {
-    const math::Normalf<math::World> emitting =
-        light::EmittingSide(to_world, normal);
-    return math::Dot(emitting, ray.direction) > 0.0F
-               ? Facing{.normal = -emitting, .side = HitSide::kBack}
-               : Facing{.normal = emitting, .side = HitSide::kFront};
-  } else {
-    const math::Normalf<math::World> world = to_world(normal);
+  const base::math::Transformf<Space, base::math::World> to_world =
+      base::bridge::embree::InstanceToWorld<Space>(top, ray_hit.hit.instID[0],
+                                                   ray.time);
+  if constexpr (std::is_same_v<Space, base::math::Light>) {
+    const render::backend::light::EmitterFacing facing =
+        render::backend::light::FacingOf(to_world, normal, ray.direction);
     return {
-        .normal = math::Dot(world, ray.direction) > 0.0F ? -world : world,
+        .normal = facing.normal,
+        .side = facing.side == render::backend::light::EmitterSide::kBack
+                    ? HitSide::kBack
+                    : HitSide::kFront,
+    };
+  } else {
+    const base::math::Normalf<base::math::World> world = to_world(normal);
+    return {
+        .normal = base::math::Dot(world, ray.direction) > 0.0F ? -world : world,
         .side = HitSide::kFront,
     };
   }
@@ -141,8 +145,8 @@ Facing FacingOf(RTCScene top, const RTCRayHit& ray_hit, const Ray& ray)
 // `placement` places. It is the prototype's first material when the
 // prototype gives none per triangle. It is none when the prototype has no
 // material, or when the index is out of range.
-std::optional<device::MaterialId> MaterialOf(const Placement& placement,
-                                             std::uint32_t primitive)
+std::optional<contract::prim::MaterialId> MaterialOf(const Placement& placement,
+                                                     std::uint32_t primitive)
     [[clang::nonblocking]] {
   const std::span<const std::uint32_t> per_triangle =
       placement.triangle_materials;
@@ -178,28 +182,30 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
   // is out of range.
   const Placement& placement =
       placements.subspan(ray_hit.hit.instID[0], 1).front();
-  const bool prototype = placement.kind == HitKind::kPrototype;
+  const bool prototype =
+      std::holds_alternative<contract::prim::PrototypeId>(placement.prim);
   // Embree's normal is in the object's space for a prototype, and in the
   // light's for a light.
-  const Facing facing = prototype ? FacingOf<math::Object>(top, ray_hit, ray)
-                                  : FacingOf<math::Light>(top, ray_hit, ray);
+  const Facing facing = prototype
+                            ? FacingOf<base::math::Object>(top, ray_hit, ray)
+                            : FacingOf<base::math::Light>(top, ray_hit, ray);
   return Hit{
-      .kind = placement.kind,
-      .id = placement.id,
-      .instance = placement.instance,
-      .placement = ray_hit.hit.instID[0],
+      .prim = placement.prim,
+      .placement = TlasIndex(ray_hit.hit.instID[0]),
       .side = facing.side,
       // A light's user geometry has one primitive.
-      .primitive = prototype ? ray_hit.hit.primID : 0U,
-      .parameter = ext::embree::HitParameterOf(ray_hit.ray),
+      .primitive =
+          contract::prim::TriangleIndex(prototype ? ray_hit.hit.primID : 0U),
+      .parameter = base::bridge::embree::HitParameterOf(ray_hit.ray),
       .normal = facing.normal,
       .material =
           prototype ? MaterialOf(placement, ray_hit.hit.primID) : std::nullopt,
   };
 }
 
-bool IsOccluded(RTCScene UMBRA_NULLABLE top, const integrator::ShadowRay& ray,
-                float time) [[clang::nonblocking]] {
+bool IsOccluded(RTCScene UMBRA_NULLABLE top,
+                const render::backend::integrator::ShadowRay& ray,
+                base::quantity::ShutterFraction time) [[clang::nonblocking]] {
   if (top == nullptr) {
     return false;
   }
@@ -207,27 +213,32 @@ bool IsOccluded(RTCScene UMBRA_NULLABLE top, const integrator::ShadowRay& ray,
       .origin = ray.origin,
       .direction = ray.direction,
       .time = time,
-      .t_min = math::RayParameter<float>(0.0F),
-      .t_max = math::RayParameter<float>(1.0F),
+      .t_min = base::math::RayParameter<float>(0.0F),
+      .t_max = base::math::RayParameter<float>(1.0F),
   });
   // Default occlusion arguments: any hit, with no filter function.
   rtcOccluded1(top, &traced, nullptr);
-  return ext::embree::IsOccluded(traced);
+  return base::bridge::embree::IsOccluded(traced);
 }
 
 const Placement& PlacementOf(const Held& held, const Hit& hit)
     [[clang::nonblocking]] {
-  return std::span(held.placements).subspan(hit.placement, 1).front();
+  return std::span(held.placements)
+      .subspan(hit.placement.Position(), 1)
+      .front();
 }
 
-device::Color BaseColorOf(const Held& held, const Hit& hit)
+base::colorimetry::Color BaseColorOf(const Held& held, const Hit& hit)
     [[clang::nonblocking]] {
-  if (hit.kind == HitKind::kLight) {
-    return hit.id < held.light_colors.size()
-               ? std::span(held.light_colors).subspan(hit.id, 1).front()
-               : device::Color();
+  if (const auto* const light = std::get_if<contract::prim::LightId>(&hit.prim);
+      light != nullptr) {
+    const auto number = std::to_underlying(*light);
+    return number < held.light_colors.size()
+               ? std::span(held.light_colors).subspan(number, 1).front()
+               : base::colorimetry::Color();
   }
-  const device::Color& fallback = material::kFallbackColor;
+  const base::colorimetry::Color& fallback =
+      render::backend::material::kFallbackColor;
   if (!hit.material.has_value()) {
     return fallback;
   }

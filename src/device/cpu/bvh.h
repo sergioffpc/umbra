@@ -10,7 +10,7 @@
 // space. It holds one instance per placement, with one transform per motion
 // sample.
 // See src/device/cpu/trace.h for how a ray traces these two levels, and
-// include/umbra/device/accel_update.h for BVHs and when one is built,
+// include/umbra/device/memory/accel_update.h for BVHs and when one is built,
 // refitted or rebuilt.
 
 #pragma once
@@ -22,17 +22,20 @@
 #include <expected>
 #include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/bridge/embree/owners.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/math/box.h"
+#include "umbra/base/math/reach.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/contract/prim/instance.h"
+#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/device/render_data.h"
-#include "umbra/ext/embree/owners.h"
-#include "umbra/light/light_shapes.h"
-#include "umbra/math/box.h"
-#include "umbra/math/reach.h"
-#include "umbra/math/spaces.h"
+#include "umbra/render/backend/light/emitter.h"
+#include "umbra/render/backend/light/light_shapes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -40,9 +43,9 @@ namespace umbra::device::cpu::internal {
 
 // The outcome of a build, refit or commit step. It is nothing, or why the
 // step failed. Embree's error is kUnavailable, or kResourceExhausted when
-// Embree runs out of memory (include/umbra/ext/embree/errors.h).
-using Status = std::expected<void, core::Error>;
-using ::umbra::ext::embree::Scene;
+// Embree runs out of memory (include/umbra/base/bridge/embree/errors.h).
+using Status = std::expected<void, base::core::Error>;
+using ::umbra::base::bridge::embree::Scene;
 
 // How a prototype's BVH is built. The kind trades the cost of tracing the
 // BVH against the cost of updating it when its points move.
@@ -62,8 +65,8 @@ enum class BvhKind : std::uint8_t {
 // and triangles in place. So they must stay where they are while the BVH
 // lives, as the device's own copies do. A prototype with no triangles gets
 // an empty scene. It fails with Embree's error.
-[[nodiscard]] std::expected<Scene, core::Error> BuildPrototype(
-    RTCDevice device, const device::Prototype& prototype, BvhKind kind);
+[[nodiscard]] std::expected<Scene, base::core::Error> BuildPrototype(
+    RTCDevice device, const contract::prim::Prototype& prototype, BvhKind kind);
 
 // Refits `scene`, a kRefittable BVH of `prototype`, to the prototype's
 // points. The points changed, but are as many, with as many motion samples,
@@ -71,37 +74,36 @@ enum class BvhKind : std::uint8_t {
 // grow or shrink to the new points. So it traces slower the farther the
 // points moved. It fails with Embree's error.
 [[nodiscard]] Status RefitPrototype(RTCDevice device, const Scene& scene,
-                                    const device::Prototype& prototype);
+                                    const contract::prim::Prototype& prototype);
 
 // Builds a BVH of one user primitive, `shape`, in light space. Embree bounds
 // and intersects it through the analytic functions of
-// include/umbra/light/light_shapes.h. `shape` must outlive the BVH and stay
-// where it is. The BVH only reads it. It fails with Embree's error.
-[[nodiscard]] std::expected<Scene, core::Error> BuildLight(
-    RTCDevice device, light::LightShape& shape);
+// include/umbra/render/backend/light/light_shapes.h. `shape` must outlive the
+// BVH and stay where it is. The BVH only reads it. It fails with Embree's
+// error.
+[[nodiscard]] std::expected<Scene, base::core::Error> BuildLight(
+    RTCDevice device, render::backend::light::LightShape& shape);
 
 // What a TLAS instance places. A hit's instance id indexes these records,
 // to name what the ray met.
 struct Placement {
-  // Whether the instance places a prototype's BVH or a light's.
-  HitKind kind = HitKind::kPrototype;
-  // The PrototypeId or LightId, by its number.
-  std::uint32_t id = 0;
+  // The prototype or the light whose BVH the instance places.
+  HitPrim prim;
   // Which instance of the prototype or light, by index into its instances.
-  std::uint32_t instance = 0;
+  contract::prim::InstanceIndex instance;
   // A prototype's materials, and for each triangle the index of its
   // material among them. Both view the prototype's copy, which stays put
   // until the next commit rebuilds the TLAS. Both are empty for a light.
-  std::span<const device::MaterialId> materials;
+  std::span<const contract::prim::MaterialId> materials;
   std::span<const std::uint32_t> triangle_materials;
   // A light's emitter, by its index in the device's table of them
-  // (include/umbra/light/emitter.h). It is 0 for a prototype, which has
-  // none.
-  std::uint32_t emitter = 0;
+  // (include/umbra/render/backend/light/emitter.h). It is 0 for a prototype,
+  // which has none.
+  render::backend::light::EmitterIndex emitter;
   // How large the numbers are that place the instance's surface in the
   // world, over the shutter. They bound the rounding of a point on it
-  // (include/umbra/math/reach.h). Tlas::Add fills it in.
-  math::Reach reach;
+  // (include/umbra/base/math/reach.h). Tlas::Add fills it in.
+  base::math::Reach reach;
 };
 
 // The TLAS being built: an instance of a BVH per placement. It is built
@@ -117,14 +119,14 @@ class Tlas {
   // instance id, with the reach of its surface. It does nothing when `bvh`
   // or the TLAS is null. An Embree failure shows at Build.
   template <typename Space>
-  void Add(const Scene& bvh, const device::Placement<Space>& instance,
+  void Add(const Scene& bvh, const contract::prim::Placement<Space>& instance,
            const Placement& placement);
 
   // Builds the TLAS, and returns it with what each of its instances places,
   // by instance id. Its BVH bounds each instance's world-space box over the
   // shutter. It fails with Embree's error.
   [[nodiscard]] std::expected<std::pair<Scene, std::vector<Placement>>,
-                              core::Error>
+                              base::core::Error>
   Build() &&;
 
  private:
@@ -139,7 +141,7 @@ class Tlas {
 
 // Returns the box that holds every instance of `top`, a built TLAS, over the
 // whole shutter. Returns the empty box for a null or empty TLAS.
-[[nodiscard]] math::Boxf<math::World> WorldBoundsOf(
+[[nodiscard]] base::math::Boxf<base::math::World> WorldBoundsOf(
     RTCScene UMBRA_NULLABLE top);
 
 }  // namespace umbra::device::cpu::internal

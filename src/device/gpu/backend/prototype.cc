@@ -3,8 +3,8 @@
 //
 // How a GPU uploads a prototype, builds its GAS, and keeps the GAS in step
 // with the prototype's updates. See prototype.h for what a GPU holds of a
-// prototype. See include/umbra/device/accel_update.h for the plan to keep,
-// refit or rebuild.
+// prototype. See include/umbra/device/memory/accel_update.h for the plan to
+// keep, refit or rebuild.
 //
 // 1. Add a prototype:
 //    a. Upload the points of every motion key into one buffer. Upload the
@@ -44,45 +44,55 @@
 #include "held.h"
 #include "instances.h"
 #include "support.h"
-#include "umbra/core/log.h"
-#include "umbra/device/accel_update.h"
-#include "umbra/device/change_set.h"
-#include "umbra/device/render_data.h"
-#include "umbra/ext/cuda/owners.h"
-#include "umbra/ext/cuda/runtime.h"
-#include "umbra/math/spaces.h"
+#include "umbra/base/bridge/cuda/owners.h"
+#include "umbra/base/bridge/cuda/runtime.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/math/box.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/prototype.h"
+#include "umbra/contract/prim/render_data.h"
+#include "umbra/device/memory/accel_update.h"
 
 namespace umbra::device::gpu::backend {
 
-using ext::cuda::DeviceBuffer;
-using ext::cuda::Replace;
+using base::bridge::cuda::DeviceBuffer;
+using base::bridge::cuda::Replace;
 
 namespace {
 
-using ::umbra::device::ChangeFlags;
+using ::umbra::contract::prim::ChangeFlags;
 
 // Uploads the points of every motion key, one after another, into
-// `held.points`. The buffer is reallocated only when its size changes. A
-// refit thus writes the same memory the GAS was built from.
+// `held.points`, and boxes them into `held.bounds`. The buffer is
+// reallocated only when its size changes. A refit thus writes the same
+// memory the GAS was built from.
 Result<void> UploadPoints(
-    std::span<const std::span<const device::Float3>> points, GpuPrototype& held,
-    cudaStream_t stream) {
+    std::span<const std::span<const contract::prim::Float3>> points,
+    GpuPrototype& held, cudaStream_t stream) {
   const std::size_t count = points.empty() ? 0 : points.front().size();
-  const std::size_t bytes = count * sizeof(device::Float3) * points.size();
-  if (held.points.size() != bytes) {
-    auto buffer = DeviceBuffer::Allocate(bytes);
+  const base::quantity::Bytes size =
+      base::quantity::BytesOf<contract::prim::Float3>(count * points.size());
+  if (held.points.size() != size) {
+    auto buffer = DeviceBuffer::Allocate(size);
     if (!buffer.has_value()) {
       return std::unexpected(buffer.error());
     }
     held.points = std::move(*buffer);
   }
-  std::size_t offset = 0;
-  for (const std::span<const device::Float3> key : points) {
+  base::quantity::Bytes offset;
+  held.bounds = {};
+  for (const std::span<const contract::prim::Float3> key : points) {
     if (auto written = held.points.Write(std::as_bytes(key), offset, stream);
         !written.has_value()) {
       return written;
     }
-    offset += key.size_bytes();
+    offset += base::quantity::BytesOf<contract::prim::Float3>(key.size());
+    for (const contract::prim::Float3& point : key) {
+      held.bounds.ExtendBy(point.value);
+    }
   }
   held.point_count = static_cast<std::uint32_t>(count);
   held.motion_keys = static_cast<std::uint32_t>(points.size());
@@ -91,7 +101,7 @@ Result<void> UploadPoints(
 
 // Uploads the triangles of `prototype` and what follows them: its source
 // faces, its faces' vertex counts and its sidedness.
-Result<void> UploadTopology(const device::Prototype& prototype,
+Result<void> UploadTopology(const contract::prim::Prototype& prototype,
                             GpuPrototype& held, cudaStream_t stream) {
   held.triangle_count = static_cast<std::uint32_t>(prototype.triangles.size());
   held.sidedness = prototype.sidedness;
@@ -107,7 +117,7 @@ Result<void> UploadTopology(const device::Prototype& prototype,
 
 // Uploads the normals and the other primvars of `prototype`. Replaces the
 // primvars of `held` only once every upload succeeded.
-Result<void> UploadPrimvars(const device::Prototype& prototype,
+Result<void> UploadPrimvars(const contract::prim::Prototype& prototype,
                             GpuPrototype& held, cudaStream_t stream) {
   auto normals = UploadPrimvar(prototype.normals, stream);
   if (!normals.has_value()) {
@@ -115,7 +125,7 @@ Result<void> UploadPrimvars(const device::Prototype& prototype,
   }
   std::vector<HeldPrimvar> primvars;
   primvars.reserve(prototype.primvars.size());
-  for (const device::Primvar& primvar : prototype.primvars) {
+  for (const contract::prim::Primvar& primvar : prototype.primvars) {
     auto uploaded = UploadPrimvar(primvar, stream);
     if (!uploaded.has_value()) {
       return std::unexpected(uploaded.error());
@@ -128,7 +138,7 @@ Result<void> UploadPrimvars(const device::Prototype& prototype,
 }
 
 // Uploads the materials of `prototype`, and the material of each triangle.
-Result<void> UploadMaterials(const device::Prototype& prototype,
+Result<void> UploadMaterials(const contract::prim::Prototype& prototype,
                              GpuPrototype& held, cudaStream_t stream) {
   return Replace(held.materials, prototype.materials, stream).and_then([&] {
     return Replace(held.triangle_materials, prototype.triangle_materials,
@@ -154,7 +164,8 @@ Result<void> BuildGas(GpuPrototype& held, GasBuild build, const Gpu& gpu) {
   // takes one vertex buffer per key, all with the same triangles.
   std::vector<CUdeviceptr> keys;
   keys.reserve(held.motion_keys);
-  const std::size_t key_bytes = held.point_count * sizeof(device::Float3);
+  const std::size_t key_bytes =
+      held.point_count * sizeof(contract::prim::Float3);
   for (std::uint32_t key = 0; key < held.motion_keys; ++key) {
     keys.push_back(held.points.address() + (key * key_bytes));
   }
@@ -163,11 +174,11 @@ Result<void> BuildGas(GpuPrototype& held, GasBuild build, const Gpu& gpu) {
   triangles.vertexBuffers = keys.data();
   triangles.numVertices = held.point_count;
   triangles.vertexFormat = OPTIX_VERTEX_FORMAT_FLOAT3;
-  triangles.vertexStrideInBytes = sizeof(device::Float3);
+  triangles.vertexStrideInBytes = sizeof(contract::prim::Float3);
   triangles.indexBuffer = held.triangles.address();
   triangles.numIndexTriplets = held.triangle_count;
   triangles.indexFormat = OPTIX_INDICES_FORMAT_UNSIGNED_INT3;
-  triangles.indexStrideInBytes = sizeof(device::Triangle);
+  triangles.indexStrideInBytes = sizeof(contract::prim::Triangle);
   triangles.flags = &flags;
   triangles.numSbtRecords = 1;
   const std::array inputs = {
@@ -218,25 +229,27 @@ void CopyValue(std::span<const T> from, std::vector<T>& into,
 // that does not give the primvar, or gives it with another count of
 // components. The values are floats or integers, as `first` is.
 Result<HeldPrimvar> PackPrimvar(
-    const device::Primvar& first,
-    std::span<const device::Instance* const> ordered, cudaStream_t stream) {
-  const std::size_t width = first.components;
+    const contract::prim::Primvar& first,
+    std::span<const contract::prim::Instance* const> ordered,
+    cudaStream_t stream) {
+  const std::size_t width = first.components.Value();
   const std::size_t numbers = width * ordered.size();
   std::vector<float> floats(first.floats.empty() ? 0 : numbers);
   std::vector<std::int32_t> integers(first.floats.empty() ? numbers : 0);
   std::size_t offset = 0;
-  for (const device::Instance* const instance : ordered) {
+  for (const contract::prim::Instance* const instance : ordered) {
     const auto own = std::ranges::find(instance->primvars, first.name,
-                                       &device::Primvar::name);
-    if (own != instance->primvars.end() && own->components == width) {
+                                       &contract::prim::Primvar::name);
+    if (own != instance->primvars.end() &&
+        own->components == first.components) {
       CopyValue(own->floats, floats, offset, width);
       CopyValue(own->integers, integers, offset, width);
     }
     offset += width;
   }
-  const device::Primvar packed{
+  const contract::prim::Primvar packed{
       .name = first.name,
-      .rate = device::PrimvarRate::kConstant,
+      .rate = contract::prim::PrimvarRate::kConstant,
       .components = first.components,
       .floats = floats,
       .integers = integers,
@@ -247,15 +260,16 @@ Result<HeldPrimvar> PackPrimvar(
 
 // The first primvar of each name among those of `ordered`. It sets the
 // name's components and kind.
-std::vector<const device::Primvar*> FirstOfEachName(
-    std::span<const device::Instance* const> ordered) {
-  std::vector<const device::Primvar*> firsts;
-  const auto primvars_of = [](const device::Instance* instance) {
+std::vector<const contract::prim::Primvar*> FirstOfEachName(
+    std::span<const contract::prim::Instance* const> ordered) {
+  std::vector<const contract::prim::Primvar*> firsts;
+  const auto primvars_of = [](const contract::prim::Instance* instance) {
     return instance->primvars;
   };
-  for (const device::Primvar& primvar :
+  for (const contract::prim::Primvar& primvar :
        ordered | std::views::transform(primvars_of) | std::views::join) {
-    if (!std::ranges::contains(firsts, primvar.name, &device::Primvar::name)) {
+    if (!std::ranges::contains(firsts, primvar.name,
+                               &contract::prim::Primvar::name)) {
       firsts.push_back(&primvar);
     }
   }
@@ -265,10 +279,10 @@ std::vector<const device::Primvar*> FirstOfEachName(
 // Uploads the primvars of the instances, in the order of their records.
 // The i-th value of each primvar is the i-th record's.
 Result<void> UploadInstancePrimvars(
-    std::span<const device::Instance* const> ordered, GpuPrototype& held,
-    cudaStream_t stream) {
+    std::span<const contract::prim::Instance* const> ordered,
+    GpuPrototype& held, cudaStream_t stream) {
   std::vector<HeldPrimvar> primvars;
-  for (const device::Primvar* const first : FirstOfEachName(ordered)) {
+  for (const contract::prim::Primvar* const first : FirstOfEachName(ordered)) {
     auto packed = PackPrimvar(*first, ordered, stream);
     if (!packed.has_value()) {
       return std::unexpected(packed.error());
@@ -281,10 +295,11 @@ Result<void> UploadInstancePrimvars(
 
 // Uploads the records of every instance of `instances`, and their primvars,
 // and waits for them.
-Result<void> UploadInstances(std::span<const device::Instance> instances,
-                             GpuPrototype& held, const Gpu& gpu) {
-  const OrderedInstances<math::Object> ordered = Order(instances);
-  std::vector<const device::Instance*> all = ordered.still;
+Result<void> UploadInstances(
+    std::span<const contract::prim::Instance> instances, GpuPrototype& held,
+    const Gpu& gpu) {
+  const OrderedInstances<base::math::Object> ordered = Order(instances);
+  std::vector<const contract::prim::Instance*> all = ordered.still;
   all.insert(all.end(), ordered.moving.begin(), ordered.moving.end());
   const RecordKind kind{
       .prim = std::to_underlying(held.id),
@@ -294,15 +309,15 @@ Result<void> UploadInstances(std::span<const device::Instance> instances,
   return UploadRecords(ordered, kind, held.gas.handle, held.instances, gpu)
       .and_then([&] { return UploadInstancePrimvars(all, held, gpu.stream); })
       .and_then([&] {
-        return ext::cuda::Synchronize(gpu.stream,
-                                      "cannot upload the instances");
+        return base::bridge::cuda::Synchronize(gpu.stream,
+                                               "cannot upload the instances");
       });
 }
 
 // Logs that the GAS of `held` was built or rebuilt (`done`), and why.
 void LogGas(const GpuPrototype& held, std::string_view done,
             std::string_view why, const Gpu& gpu) {
-  Log(core::LogLevel::kTrace,
+  Log(base::diagnostic::LogLevel::kTrace,
       "{}: {} the GAS of {}{}: {} triangles, {} motion key{}{}", gpu.name, done,
       held.path, why, held.triangle_count, held.motion_keys,
       held.motion_keys == 1 ? "" : "s",
@@ -310,17 +325,17 @@ void LogGas(const GpuPrototype& held, std::string_view done,
 }
 
 // Why `update` rebuilds the GAS of a prototype for new points, for the log.
-std::string_view RebuildReason(device::AccelUpdate update) {
+std::string_view RebuildReason(memory::AccelUpdate update) {
   switch (update) {
-    case device::AccelUpdate::kRebuildToRefit:
+    case memory::AccelUpdate::kRebuildToRefit:
       return " (it deforms)";
-    case device::AccelUpdate::kRebuildPoints:
+    case memory::AccelUpdate::kRebuildPoints:
       return " (its motion keys or points changed)";
-    case device::AccelUpdate::kRebuildAfterRefits:
+    case memory::AccelUpdate::kRebuildAfterRefits:
       return " (after its refits)";
-    case device::AccelUpdate::kKeep:
-    case device::AccelUpdate::kRefit:
-    case device::AccelUpdate::kRebuildTopology:
+    case memory::AccelUpdate::kKeep:
+    case memory::AccelUpdate::kRefit:
+    case memory::AccelUpdate::kRebuildTopology:
       break;
   }
   return {};
@@ -331,12 +346,12 @@ std::string_view RebuildReason(device::AccelUpdate update) {
 // - the first time the points change, so that the GAS refits from then on;
 // - when the count of motion keys or of points changed;
 // - after kMaxRefits refits in a row.
-Result<void> RefitOrRebuild(GpuPrototype& held, device::AccelUpdate update,
+Result<void> RefitOrRebuild(GpuPrototype& held, memory::AccelUpdate update,
                             const Gpu& gpu) {
   if (held.gas.handle == 0) {
     return {};
   }
-  if (update != device::AccelUpdate::kRefit) {
+  if (update != memory::AccelUpdate::kRefit) {
     held.deformation = Deformation::kDeforms;
     held.refits = 0;
     return BuildGas(held, GasBuild::kBuild, gpu).transform([&] {
@@ -345,34 +360,40 @@ Result<void> RefitOrRebuild(GpuPrototype& held, device::AccelUpdate update,
   }
   ++held.refits;
   return BuildGas(held, GasBuild::kRefit, gpu).transform([&] {
-    Log(core::LogLevel::kTrace, "{}: refitted the GAS of {} ({} of {})",
-        gpu.name, held.path, held.refits, device::kMaxRefits);
+    Log(base::diagnostic::LogLevel::kTrace,
+        "{}: refitted the GAS of {} ({} of {})", gpu.name, held.path,
+        held.refits, memory::kMaxRefits.Value());
   });
 }
 
 // The GAS of `held` before an update, as it was built or last refitted. It
 // is in the form PlanAccelUpdate reads.
-device::HeldAccel HeldOf(const GpuPrototype& held) {
+memory::HeldAccel HeldOf(const GpuPrototype& held) {
   return {
       .kind = held.deformation == Deformation::kDeforms
-                  ? device::AccelKind::kRefittable
-                  : device::AccelKind::kStatic,
-      .points = {.motion_samples = held.motion_keys, .count = held.point_count},
-      .refits = static_cast<int>(held.refits),
+                  ? memory::AccelKind::kRefittable
+                  : memory::AccelKind::kStatic,
+      .points =
+          {
+              .motion_samples =
+                  base::quantity::MotionSampleCount(held.motion_keys),
+              .count = contract::prim::PointCount(held.point_count),
+          },
+      .refits = memory::RefitCount(held.refits),
   };
 }
 
 // Applies the geometry of `update` to `held`. Rebuilds the GAS for new
 // triangles. Refits or rebuilds it for new points, as RefitOrRebuild
 // decides.
-Result<void> UpdateGeometry(const device::UpdatedPrototype& update,
+Result<void> UpdateGeometry(const contract::prim::UpdatedPrototype& update,
                             GpuPrototype& held, const Gpu& gpu) {
-  const device::AccelUpdate plan = device::PlanAccelUpdate(
-      HeldOf(held), update.changes, device::AccelPointsOf(update.prototype));
+  const memory::AccelUpdate plan = memory::PlanAccelUpdate(
+      HeldOf(held), update.changes, memory::AccelPointsOf(update.prototype));
   switch (plan) {
-    case device::AccelUpdate::kKeep:
+    case memory::AccelUpdate::kKeep:
       return {};
-    case device::AccelUpdate::kRebuildTopology:
+    case memory::AccelUpdate::kRebuildTopology:
       held.refits = 0;
       return UploadPoints(update.prototype.points, held, gpu.stream)
           .and_then([&] {
@@ -383,10 +404,10 @@ Result<void> UpdateGeometry(const device::UpdatedPrototype& update,
             LogGas(held, held.gas.handle == 0 ? "dropped" : "rebuilt",
                    " (new topology)", gpu);
           });
-    case device::AccelUpdate::kRefit:
-    case device::AccelUpdate::kRebuildToRefit:
-    case device::AccelUpdate::kRebuildPoints:
-    case device::AccelUpdate::kRebuildAfterRefits:
+    case memory::AccelUpdate::kRefit:
+    case memory::AccelUpdate::kRebuildToRefit:
+    case memory::AccelUpdate::kRebuildPoints:
+    case memory::AccelUpdate::kRebuildAfterRefits:
       break;
   }
   return UploadPoints(update.prototype.points, held, gpu.stream).and_then([&] {
@@ -395,15 +416,15 @@ Result<void> UpdateGeometry(const device::UpdatedPrototype& update,
 }
 
 // Applies what `update` gives besides geometry to `held`.
-Result<void> UpdateShading(const device::UpdatedPrototype& update,
+Result<void> UpdateShading(const contract::prim::UpdatedPrototype& update,
                            GpuPrototype& held, cudaStream_t stream) {
-  if (HasAny(update.changes, ChangeFlags::kPrimvars)) {
+  if (contract::prim::HasAny(update.changes, ChangeFlags::kPrimvars)) {
     if (auto uploaded = UploadPrimvars(update.prototype, held, stream);
         !uploaded.has_value()) {
       return uploaded;
     }
   }
-  if (HasAny(update.changes, ChangeFlags::kMaterials)) {
+  if (contract::prim::HasAny(update.changes, ChangeFlags::kMaterials)) {
     return UploadMaterials(update.prototype, held, stream);
   }
   return {};
@@ -411,7 +432,7 @@ Result<void> UpdateShading(const device::UpdatedPrototype& update,
 
 }  // namespace
 
-Result<GpuPrototype> AddPrototype(const device::Prototype& prototype,
+Result<GpuPrototype> AddPrototype(const contract::prim::Prototype& prototype,
                                   const Gpu& gpu) {
   GpuPrototype held;
   held.id = prototype.id;
@@ -428,13 +449,13 @@ Result<GpuPrototype> AddPrototype(const device::Prototype& prototype,
       .transform([&] { return std::move(held); });
 }
 
-Result<void> UpdatePrototype(const device::UpdatedPrototype& update,
+Result<void> UpdatePrototype(const contract::prim::UpdatedPrototype& update,
                              GpuPrototype& held, const Gpu& gpu) {
   const OptixTraversableHandle old_gas = held.gas.handle;
   return UpdateGeometry(update, held, gpu)
       .and_then([&] { return UpdateShading(update, held, gpu.stream); })
       .and_then([&] -> Result<void> {
-        if (HasAny(update.changes, ChangeFlags::kPlacement)) {
+        if (contract::prim::HasAny(update.changes, ChangeFlags::kPlacement)) {
           return UploadInstances(update.prototype.instances, held, gpu);
         }
         if (held.gas.handle != old_gas) {
@@ -443,7 +464,8 @@ Result<void> UpdatePrototype(const device::UpdatedPrototype& update,
         return {};
       })
       .and_then([&] {
-        return ext::cuda::Synchronize(gpu.stream, "cannot update a prototype");
+        return base::bridge::cuda::Synchronize(gpu.stream,
+                                               "cannot update a prototype");
       });
 }
 

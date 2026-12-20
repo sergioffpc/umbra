@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+
+find_package(pxr CONFIG REQUIRED)
+
+# The session drives OpenUSD and Hydra: it is built with exceptions and
+# RTTI, as the delegate is.
+umbra_add_module(
+  render/frontend/session
+  EXCEPTIONS
+  SOURCES
+  device_lines.cc
+  frames_in_progress.cc
+  render_plan.cc
+  render_task.cc
+  session.cc
+  sync_lines.cc
+  DEPENDS
+  base::bridge::usd
+  base::core
+  base::diagnostic
+  base::machine
+  base::quantity
+  contract::metric
+  contract::pass
+  contract::prim
+  contract::product
+  contract::provenance
+  device::pipeline
+  render::frontend::commit
+  render::frontend::delegate
+  render::frontend::ies
+  render::frontend::scene
+  LINK
+  tf
+  gf
+  sdf
+  usd
+  usdGeom
+  usdRender
+  hd
+  hdsi
+  usdImaging)

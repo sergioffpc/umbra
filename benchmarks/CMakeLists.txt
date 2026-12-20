@@ -5,11 +5,13 @@
 # directory per module, mirroring src/ as tests/ does, and one executable
 # each (umbra_add_benchmark, in cmake/UmbraModules.cmake):
 #
-#   cluster/     umbra_cluster_benchmarks   the connections between machines;
-#   delegate/    umbra_delegate_benchmarks  a session opened on a scene;
-#   device/      umbra_device_benchmarks    the CPU device, the films' merge;
-#   device/gpu/  umbra_gpu_benchmarks       the GPU device (GPU module).
+#   network/transport/        the connections between machines;
+#   render/frontend/session/  a session opened on a scene;
+#   device/pipeline/          the films' merge and the pass counter;
+#   device/cpu/               the CPU device;
+#   device/gpu/               the GPU device (GPU module).
 #
+# An executable is named for its directory: umbra_device_cpu_benchmarks.
 # Every executable links umbra_benchmark_support: the synthetic scenes of
 # fixtures/ and the films the merge cases fold, and the defaults of a micro
 # benchmark (micro.h).
@@ -21,7 +23,15 @@ add_library(umbra_benchmark_support STATIC micro.cc fixtures/films.cc
 target_include_directories(umbra_benchmark_support
                            PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(umbra_benchmark_support PUBLIC benchmark::benchmark
-                                                     umbra::core umbra::device)
+                      umbra::base::core
+                      umbra::base::machine
+                      umbra::base::math
+                      umbra::base::quantity
+                      umbra::base::thread
+                      umbra::contract::film
+                      umbra::contract::prim
+                      umbra::contract::product
+                      umbra::device::pipeline)
 # The directory the cases that write files write into, whose file system
 # the context of every run names (main.cc).
 target_compile_definitions(
@@ -33,6 +43,10 @@ add_library(umbra_benchmark_main OBJECT main.cc)
 target_link_libraries(umbra_benchmark_main PRIVATE umbra_benchmark_support)
 umbra_apply_settings(umbra_benchmark_main)
 
-add_subdirectory(cluster)
-add_subdirectory(delegate)
-add_subdirectory(device)
+add_subdirectory(network/transport)
+add_subdirectory(render/frontend/session)
+add_subdirectory(device/pipeline)
+add_subdirectory(device/cpu)
+if(UMBRA_GPU_ENABLED)
+  add_subdirectory(device/gpu)
+endif()

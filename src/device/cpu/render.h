@@ -12,8 +12,9 @@
 // - the hand-off of the device film to the host.
 //
 // Each sample of a pixel is one path, which carries direct light
-// (include/umbra/integrator/direct_light.h). The mean of a batch's paths
-// joins the pixel's running mean (include/umbra/film/accumulation.h).
+// (include/umbra/render/backend/integrator/direct_light.h). The mean of a
+// batch's paths joins the pixel's running mean
+// (include/umbra/render/backend/pixel/accumulation.h).
 //
 // A batch is one pass or more over every pixel. The device cuts the batch
 // into square tiles of the data window. One thread of the arena renders a
@@ -28,8 +29,9 @@
 // Within a tile, the thread carries its paths through the wavefront stages,
 // in a path buffer of its own (src/device/cpu/paths.h).
 //
-// include/umbra/device/pass_counter.h explains sample passes and the counter
-// that devices share. src/device/cpu/trace.h explains how a ray is traced.
+// include/umbra/contract/pass/pass_counter.h explains sample passes and the
+// counter that devices share. src/device/cpu/trace.h explains how a ray is
+// traced.
 //
 // Within a batch, the render neither allocates nor locks
 // (docs/adr/0003-no-allocations-on-the-hot-path.md). It reads only the
@@ -39,7 +41,8 @@
 // - the BVHs;
 // - the device film;
 // - the sampler's cache;
-// - the spectral tables (include/umbra/spectrum/spectral_tables.h);
+// - the spectral tables
+//   (include/umbra/render/backend/spectrum/spectral_tables.h);
 // - a copy of what the product and the batch give the device.
 
 #pragma once
@@ -53,17 +56,21 @@
 
 #include "held.h"
 #include "paths.h"
-#include "umbra/camera/camera_rays.h"
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/batch_log.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/film/host_film.h"
+#include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/device/film_layout.h"
-#include "umbra/device/frame_parameters.h"
-#include "umbra/device/host_film.h"
-#include "umbra/device/image.h"
-#include "umbra/device/pass_counter.h"
-#include "umbra/spectrum/spectral_tables.h"
+#include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/spectrum/spectral_tables.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -81,7 +88,8 @@ struct Film {
   std::vector<std::byte> sampler_cache;
   // The tables of the uplift and the observer. They are the same for every
   // product.
-  std::unique_ptr<spectrum::SpectralTables> UMBRA_NULLABLE spectral_tables;
+  std::unique_ptr<render::backend::spectrum::SpectralTables> UMBRA_NULLABLE
+      spectral_tables;
   // The planes, in float32. They are as large as the largest product
   // rendered so far. They grow, and never shrink.
   std::vector<float> planes;
@@ -93,20 +101,20 @@ struct Film {
 // tiles only read it.
 struct BatchInputs {
   // A copy of the product's camera model, fixed while the product renders.
-  camera::CameraModel camera;
+  render::backend::camera::CameraModel camera;
   // Where each var's plane lies in the device film, and the var's channels.
   // Fixed while the product renders.
-  device::FilmLayout layout;
+  contract::film::FilmLayout layout;
   // The product's data window, which the device film covers.
-  device::PixelWindow window;
+  contract::product::PixelWindow window;
   // The frame's number in the run. The frame's samples are drawn by it.
   // Fixed while the product renders.
-  std::uint32_t frame = 0;
+  base::quantity::FrameIndex frame;
   // The batch's passes. Each pixel draws one sample per pass.
-  device::PassBatch passes{.first = 0, .end = 0};
+  contract::film::PassBatch passes{};
   // The passes that the device film holds before the batch, and the
   // batch's passes.
-  device::PassCounts counts;
+  contract::film::PassCounts counts;
 };
 
 // Everything a CPU device's batches read: the device's copies and BVHs, its
@@ -126,15 +134,20 @@ struct RenderState {
   // arena. They are made as the first product starts, and never read before
   // they are written.
   std::vector<std::unique_ptr<PathBuffer>> paths;
-  // The side of the device's tiles, in pixels. At least 1.
-  std::int32_t tile_size = kTileSize;
+  // The size of the device's tiles, in pixels across and down. At least 1
+  // each way.
+  base::math::Vector2i<base::math::Raster> tile_size = kTileSize;
+  // The size of the device's batches. It keeps the device's time per
+  // sample from one product to the next, for the whole run.
+  contract::pass::BatchSize batch_size;
 };
 
 // A device's render state that holds nothing yet, made on the arena of the
-// calling thread. Its tiles are `tile_size` pixels a side, at least 1. Logs
+// calling thread. Its tiles are `tile_size` pixels across and down, at least
+// 1 each way. Logs
 // the NUMA node the state lies on, as the device `name`, at debug level.
 [[nodiscard]] std::unique_ptr<RenderState> MakeRenderState(
-    std::string_view name, std::int32_t tile_size);
+    std::string_view name, base::math::Vector2i<base::math::Raster> tile_size);
 
 // Readies `state`, on the device's arena, to render the product that
 // `frame` describes. The product is seen by `camera`, and has a device film
@@ -149,16 +162,18 @@ struct RenderState {
 //
 // Logs the NUMA node of what it allocates, as the device `name`, at debug
 // level.
-void StartProduct(RenderState& state, const camera::CameraModel& camera,
-                  const device::FilmLayout& layout,
-                  const device::FrameParameters& frame, std::string_view name);
+void StartProduct(RenderState& state,
+                  const render::backend::camera::CameraModel& camera,
+                  const contract::film::FilmLayout& layout,
+                  const contract::product::FrameParameters& frame,
+                  std::string_view name);
 
 // Where a device takes its batches of passes from, and records them.
 struct BatchSource {
   // The counter every device of the product takes passes from.
-  device::PassCounter* counter;
+  contract::pass::PassCounter* counter;
   // The device's own log of the batches it renders.
-  device::BatchLog* log;
+  contract::pass::BatchLog* log;
 };
 
 // Renders batches of passes into the device film of `state`, on the arena
@@ -166,14 +181,15 @@ struct BatchSource {
 //
 // - It takes each batch from `passes`' counter, and records the batch in
 //   `passes`' log.
-// - It writes the device film into `host` as a device::FilmHandOff of
+// - It writes the device film into `host` as a contract::film::FilmHandOff of
 //   `frame` decides.
 //
 // Returns when the counter has no pass left. Fails as
-// PassCounter::ForEachBatch does.
-[[nodiscard]] std::expected<void, core::Error> RenderBatches(
-    RenderState& state, const device::FrameParameters& frame,
-    const BatchSource& passes, device::HostFilm& host);
+// PassCounter::ForEachBatch does, once it has told the counter the passes it
+// lost (PassCounter::Lose).
+[[nodiscard]] std::expected<void, base::core::Error> RenderBatches(
+    RenderState& state, const contract::product::FrameParameters& frame,
+    const BatchSource& passes, contract::film::HostFilm& host);
 
 }  // namespace umbra::device::cpu::internal
 

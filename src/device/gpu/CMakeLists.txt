@@ -4,8 +4,24 @@
 # The loader of the GPU module, linked into umbra, and (with UMBRA_GPU) the
 # GPU module itself, libumbra-gpu.so, in backend/.
 
-umbra_add_module(device/gpu SOURCES module.cc DEPENDS core device
-                 LINK ${CMAKE_DL_LIBS})
+umbra_add_module(
+  device/gpu
+  SOURCES
+  module.cc
+  DEPENDS
+  base::core
+  base::diagnostic
+  base::identity
+  base::machine
+  base::quantity
+  contract::film
+  contract::metric
+  contract::pass
+  contract::prim
+  contract::product
+  device::pipeline
+  LINK
+  ${CMAKE_DL_LIBS})
 # Reported with the GPU module, apart from the rest (UmbraCoverage.cmake).
 umbra_add_coverage_object(umbra_device_gpu GPU)
 

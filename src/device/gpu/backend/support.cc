@@ -9,12 +9,12 @@
 
 #include "support.h"
 
-#include "umbra/core/log_hook.h"
+#include "umbra/base/diagnostic/log_hook.h"
 
 namespace umbra::device::gpu::backend {
 
-core::LogHook& Logging() {
-  static core::LogHook hook;
+base::diagnostic::LogHook& Logging() {
+  static base::diagnostic::LogHook hook;
   return hook;
 }
 

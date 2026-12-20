@@ -5,10 +5,19 @@
 The command writes the step output ``exists``, ``true`` or ``false``. The
 steps that build the image then run only when it is missing. When the image
 is published, the command also writes ``sha256``. A Dockerfile built on the
-image pins it by that digest. The command needs docker, logged in to the
-registry.
+image pins it by that digest.
+
+With --missing, the command tells which image layers miss an image
+(forge/layer_image.py). It writes a step output per layer, ``toolchain`` and
+``deps``: ``true`` when the manifest list of the layer's tag, or the
+platform image of an architecture, is not published. The deps workflow
+builds only the layers that miss one.
+
+The command needs docker, logged in to the registry. --missing also needs
+git and GITHUB_REPOSITORY_OWNER.
 
 Usage: python3 -m forge image --published REF
+       python3 -m forge image --missing
 """
 
 import argparse
@@ -17,6 +26,7 @@ import json
 
 from checks import git
 from forge import github
+from forge import layer_image
 
 
 def is_published(ref: str) -> bool:
@@ -64,18 +74,56 @@ def digest_of(ref: str) -> str | None:
     return digest
 
 
+def layer_refs(layer: str) -> list[str]:
+    """Returns the images of a layer: its manifest list and platform images.
+
+    Raises:
+        StepError: An input of the layer is not tracked.
+    """
+    ref = f"{layer_image.image_of(layer)}:{layer_image.tag_of(layer)}"
+    return [
+        ref,
+        *(layer_image.platform_ref(ref, arch) for arch in layer_image.ARCHES),
+    ]
+
+
+def missing_layers() -> int:
+    """Writes, for each layer, whether it misses a published image."""
+    for layer in layer_image.LAYERS:
+        missing = [ref for ref in layer_refs(layer) if not is_published(ref)]
+        for ref in missing:
+            print(f"{ref} is not published.")
+        if not missing:
+            print(f"Every image of the {layer} layer is published.")
+        github.set_output(layer, "true" if missing else "false")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Tells whether the image is published, and its digest when it is.
 
     Args:
-        argv: The arguments without the program name: the image.
+        argv: The arguments without the program name: the image, or
+            --missing.
 
     Returns:
         The process exit status: 0.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("ref", metavar="REF", help="the image reference")
-    ref = parser.parse_args(argv).ref
+    parser.add_argument(
+        "ref", nargs="?", metavar="REF", help="the image reference"
+    )
+    parser.add_argument(
+        "--missing",
+        action="store_true",
+        help="tell which layers miss a published image",
+    )
+    args = parser.parse_args(argv)
+    if args.missing:
+        return missing_layers()
+    if args.ref is None:
+        parser.error("give REF or --missing")
+    ref = args.ref
     digest = digest_of(ref)
     github.set_output("exists", "false" if digest is None else "true")
     if digest is not None:

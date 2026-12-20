@@ -14,8 +14,15 @@ line. You give it a USD stage. Umbra renders the render products that the
 stage's render settings describe, frame by frame. It writes each product as
 an OpenEXR file, with its color, albedo, normals, depth and denoised color.
 
-Umbra renders on every NUMA node of the machine at once, or on the ones you
-choose. You can watch the frames clear up, pass by pass, in
+![A scene rendered by umbra's latest release](docs/images/showcase.png)
+
+This image shows what the latest release renders. Each release renders
+[examples/showcase.usda](examples/showcase.usda) again, and the scene grows
+with what the release adds. The image is the denoised color, through the
+ACES 2.0 SDR view for sRGB.
+
+Umbra renders on every NUMA node and NVIDIA GPU of the machine at once, or
+on the ones you choose. You can watch the frames clear up, pass by pass, in
 [tev](https://github.com/Tom94/tev). Umbra's lights behave as real lights
 do: every light lights everything. Umbra ignores the artistic controls that
 USD offers, such as light linking and diffuse and specular multipliers. It
@@ -62,8 +69,8 @@ bounces from surface to surface:
   diffuse color of a UsdPreviewSurface, or the base color of a standard or
   OpenPBR surface. A base color that is textured renders as 18% gray. So does
   a base color read from a primvar such as `displayColor`.
-- **CPU devices render.** GPU devices compute no light. A render leaves them
-  out, with a warning.
+- **CPU and NVIDIA GPU devices render**, alone or together. A GPU computes
+  the same light as a CPU.
 
 **Until 1.0.0, any release may break compatibility.** A breaking change bumps
 the minor version.
@@ -230,7 +237,7 @@ version carries its release notes and these Sigstore bundles:
 
 `umbra help` lists the commands. `umbra help <command>` lists every option
 of one command. The repository's reference scene, the Cornell box, renders
-into `renders/cornell_box/final/default/cornell_box.exr`:
+into `output/cornell_box/final/default/cornell_box.exr`:
 
 ```sh
 umbra render examples/cornell_box.usda

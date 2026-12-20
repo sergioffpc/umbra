@@ -22,9 +22,10 @@
 # produce recognizable garbage instead of zeros.
 #
 # Every check is fatal (no recovery), so a test that triggers one fails. The
-# wrapping arithmetic helpers of include/umbra/core/wrapping.h are the only
-# umbra code exempt from the overflow checks; the headers of a dependency
-# that overflows on purpose are exempt through sanitizers/ubsan_ignorelist.txt.
+# wrapping arithmetic helpers of include/umbra/base/quantity/wrapping.h are
+# the only umbra code exempt from the overflow checks; the headers of a
+# dependency that overflows on purpose are exempt through
+# sanitizers/ubsan_ignorelist.txt.
 #
 # Every executable of a sanitizer build links sanitizers/default_options.cc,
 # which sets the default runtime options (halt and abort on the first error,

@@ -4,10 +4,13 @@
 // Checks the phases of a render as a user sees them on stderr
 // (apps/umbra/progress_output.h). The tests check that:
 // - a phase's "done." line shows its counts, its sizes, and the time that
-//   core measured (docs/adr/0023-phases-are-timed-and-reported.md);
+//   the phase measured (docs/adr/0023-phases-are-timed-and-reported.md);
 // - one phase shows its line at a time;
 // - a phase finished after its work ended shows when the work ended;
-// - a notice ends the line drawn on a terminal, and is one line elsewhere.
+// - a notice ends the line drawn on a terminal, and is one line elsewhere;
+// - the machine's lines follow the phase's line on a terminal only, and
+//   the phase's last line erases them;
+// - a figure that holds the render back is drawn in reverse video.
 //
 // The phases write to file descriptor 2. Each test points that descriptor
 // at its own file in memory for its duration (stderr_capture.h), and reads
@@ -26,6 +29,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cstddef>
@@ -33,6 +37,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <regex>
 #include <string>
 #include <system_error>
@@ -40,16 +45,21 @@
 
 #include "log_output.h"
 #include "stderr_capture.h"
-#include "umbra/core/progress.h"
+#include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::umbra {
 namespace {
 
-using ::umbra::core::LogLevel;
-using ::umbra::core::ProgressLine;
-using ::umbra::core::ProgressPhase;
-using ::umbra::core::ProgressRate;
-using ::umbra::core::SizeUnit;
+using ::umbra::base::diagnostic::LogLevel;
+using ::umbra::base::diagnostic::ProgressLine;
+using ::umbra::base::diagnostic::ProgressPhase;
+using ::umbra::base::diagnostic::ProgressRate;
 using ::umbra::diagnostics::ConfigureLogging;
 using ::umbra::diagnostics::ConfigureProgress;
 using ::umbra::diagnostics::LogSettings;
@@ -114,8 +124,8 @@ TEST_F(ProgressOutputTest, FinishedLineShowsCountsTimeAndSizes) {
       << Capture().Text();
   std::this_thread::sleep_for(milliseconds{20});
   const auto time = phase.Finish({
-      {.value = 1204, .noun = "prims", .unit = SizeUnit::kCount},
-      {.value = 33135820, .noun = "", .unit = SizeUnit::kBytes},
+      {.value = std::uint64_t{1204}, .noun = "prims"},
+      {.value = base::quantity::Bytes(33135820), .noun = ""},
   });
 
   const std::string text = Capture().Text();
@@ -200,18 +210,18 @@ TEST_F(ProgressOutputTest, FinishAtReportsTheTimeTheWorkEnded) {
 // set again after it was taken away is written again.
 TEST_F(ProgressOutputTest, ANoticeIsOneLineOffATerminal) {
   ASSERT_TRUE(ConfigureLogging(LogSettings()).has_value());
-  core::SetProgressNotice("Ctrl-C again within 5 s to cancel");
+  base::diagnostic::SetProgressNotice("Ctrl-C again within 5 s to cancel");
   ProgressPhase phase("Rendering a.exr", "passes", 10);
-  core::SetProgressNotice("Ctrl-C again within 4 s to cancel");
+  base::diagnostic::SetProgressNotice("Ctrl-C again within 4 s to cancel");
   phase.Add(5);
   ASSERT_TRUE(Capture().HasWrittenWithin(
       "Rendering a.exr:  50% (5/10 passes)\n", kLineDeadline))
       << Capture().Text();
   phase.Add(5);
   static_cast<void>(phase.Finish());
-  core::SetProgressNotice({});
-  core::SetProgressNotice("Ctrl-C again within 5 s to cancel");
-  core::SetProgressNotice({});
+  base::diagnostic::SetProgressNotice({});
+  base::diagnostic::SetProgressNotice("Ctrl-C again within 5 s to cancel");
+  base::diagnostic::SetProgressNotice({});
 
   const std::regex lines(
       R"(^Ctrl-C again within 5 s to cancel\n)"
@@ -245,8 +255,8 @@ TEST(HiddenProgressTest, WritesNothing) {
   phase.Add(2);
   std::this_thread::sleep_for(milliseconds{150});
   EXPECT_GT(phase.Finish(), milliseconds{100});
-  core::SetProgressNotice("Ctrl-C again within 5 s to cancel");
-  core::SetProgressNotice({});
+  base::diagnostic::SetProgressNotice("Ctrl-C again within 5 s to cancel");
+  base::diagnostic::SetProgressNotice({});
   EXPECT_EQ(capture.Text(), "");
   ASSERT_TRUE(ConfigureLogging(LogSettings()).has_value());
 }
@@ -266,9 +276,9 @@ TEST(HiddenProgressTest, ANoticeIsTheClustersInfoLine) {
     phase.Add(2);
     static_cast<void>(phase.Finish());
   }
-  core::SetProgressNotice("Ctrl-C again within 5 s to cancel");
-  core::SetProgressNotice("Ctrl-C again within 4 s to cancel");
-  core::SetProgressNotice({});
+  base::diagnostic::SetProgressNotice("Ctrl-C again within 5 s to cancel");
+  base::diagnostic::SetProgressNotice("Ctrl-C again within 4 s to cancel");
+  base::diagnostic::SetProgressNotice({});
   EXPECT_EQ(capture.Text(), "Ctrl-C again within 5 s to cancel\n");
   ASSERT_TRUE(ConfigureLogging(LogSettings()).has_value());
 }
@@ -372,7 +382,7 @@ TEST(ProgressOnATerminalTest, ANoticeEndsTheLineDrawnWhole) {
   {
     ProgressPhase phase("Rendering a.exr", "passes", 64);
     phase.Add(8);
-    core::SetProgressNotice("Ctrl-C again within 3 s to cancel");
+    base::diagnostic::SetProgressNotice("Ctrl-C again within 3 s to cancel");
     EXPECT_TRUE(terminal.HasDrawnWithin(
         "\rRendering a.e | Ctrl-C again within 3 s to cancel\x1b[K",
         kLineDeadline))
@@ -380,7 +390,7 @@ TEST(ProgressOnATerminalTest, ANoticeEndsTheLineDrawnWhole) {
     EXPECT_FALSE(
         terminal.drawn().contains("Ctrl-C again within 3 s to cancel\n"))
         << terminal.drawn();
-    core::SetProgressNotice({});
+    base::diagnostic::SetProgressNotice({});
     terminal.Forget();
     EXPECT_TRUE(terminal.HasDrawnWithin(
         "\rRendering a.exr:  12% (8/64 passes)\x1b[K", kLineDeadline))
@@ -390,6 +400,207 @@ TEST(ProgressOnATerminalTest, ANoticeEndsTheLineDrawnWhole) {
   }
   ConfigureProgress(ProgressDisplay::kHidden);
   EXPECT_FALSE(terminal.drawn().contains("Ctrl-C")) << terminal.drawn();
+}
+
+// A machine whose disk reads 10 MB at each sample, taken every 100 ms. Its
+// cgroup holds half of its memory.
+base::machine::MachineSample BusyDisk() {
+  static std::atomic<std::uint64_t> read{0};
+  base::machine::MachineSample sample{.time = Clock::now(),
+                                      .disk = {},
+                                      .network_mounts = {},
+                                      .cluster_link = {},
+                                      .cpu = {},
+                                      .memory = {},
+                                      .devices = {},
+                                      .host = {},
+                                      .node_waits = {}};
+  sample.disk = {
+      .in = base::quantity::Bytes(read.fetch_add(10'000'000) + 10'000'000),
+      .out = base::quantity::Bytes(0),
+      .blocked = std::nullopt,
+      .sampled_blocked = std::nullopt,
+  };
+  sample.memory = {
+      .held = base::quantity::Bytes(500),
+      .limit = base::quantity::Bytes(1000),
+      .stalled = std::nullopt,
+  };
+  return sample;
+}
+
+// On a terminal, the CPU and memory line, then the IO line, follow the
+// phase's line while the phase runs. The phase's last line erases them:
+// the end clears down to the screen's end, after the cursor moves up to the
+// phase's line. The terminal writes each newline as a return and a
+// newline.
+TEST(ProgressOnATerminalTest, TheMachinesLinesFollowThePhasesLineUntilItsEnd) {
+  StderrTerminal terminal(120);
+  if (!terminal.IsOpen()) {
+    GTEST_SKIP() << "no pseudo-terminal";
+  }
+  ConfigureProgress(ProgressDisplay::kShown, &BusyDisk);
+  {
+    ProgressPhase phase("Loading stage", "layers", 4);
+    phase.Add(1);
+    EXPECT_TRUE(terminal.HasDrawnWithin(
+        "Loading stage:  25% (1/4 layers)\x1b[K\r\n  ram 50%\x1b[K\r\n  "
+        "disk ↓",
+        kLineDeadline))
+        << terminal.drawn();
+    phase.Add(3);
+    terminal.Forget();
+    static_cast<void>(phase.Finish());
+  }
+  ConfigureProgress(ProgressDisplay::kHidden);
+  EXPECT_TRUE(terminal.HasDrawnWithin(
+      "\r\x1b[2ALoading stage: 100% (4/4 layers)", kLineDeadline))
+      << terminal.drawn();
+  EXPECT_TRUE(terminal.drawn().contains("done.\x1b[J\r\n")) << terminal.drawn();
+}
+
+// A machine with one render device, heard every 100 ms, that waits all the
+// time.
+base::machine::MachineSample WaitingDevice() {
+  static std::atomic<std::int64_t> waited{0};
+  base::machine::MachineSample sample = BusyDisk();
+  sample.devices = {{
+      .node = base::identity::HostName("render-01"),
+      .render_node = base::identity::RenderNodeId{1},
+      .named = {.device = "cpu0",
+                .memory = base::machine::DeviceMemory::kRam,
+                .figures = {.waited = std::chrono::nanoseconds(
+                                waited.fetch_add(100'000'000) + 100'000'000),
+                            .memory_used = std::nullopt,
+                            .memory_total = std::nullopt,
+                            .slowdown = std::nullopt,
+                            .busy = std::nullopt,
+                            .throttled = std::nullopt,
+                            .others = std::nullopt}},
+      .heard = sample.time,
+      .before = std::nullopt,
+  }};
+  return sample;
+}
+
+// A machine of host render-01 whose one GPU device is half busy, with a
+// quarter of its VRAM in use.
+base::machine::MachineSample HalfBusyGpu() {
+  base::machine::MachineSample sample = BusyDisk();
+  sample.host = base::identity::HostName("render-01");
+  sample.devices = {{
+      .node = base::identity::HostName("render-01"),
+      .render_node = base::identity::kNoRenderNode,
+      .named = {.device = "gpu0",
+                .memory = base::machine::DeviceMemory::kVram,
+                .figures = {.waited = std::nullopt,
+                            .memory_used = base::quantity::Bytes(25),
+                            .memory_total = base::quantity::Bytes(100),
+                            .slowdown = std::nullopt,
+                            .busy = base::quantity::Fraction(0.5F),
+                            .throttled = std::nullopt,
+                            .others = std::nullopt}},
+      .heard = sample.time,
+      .before = std::nullopt,
+  }};
+  return sample;
+}
+
+// Any phase draws the GPU line, between the CPU and memory line and the IO
+// line.
+TEST(ProgressOnATerminalTest, TheGpuLineFollowsTheCpuAndMemoryLine) {
+  StderrTerminal terminal(120);
+  if (!terminal.IsOpen()) {
+    GTEST_SKIP() << "no pseudo-terminal";
+  }
+  ConfigureProgress(ProgressDisplay::kShown, &HalfBusyGpu);
+  {
+    ProgressPhase phase("Loading stage", "layers", 4);
+    phase.Add(1);
+    EXPECT_TRUE(terminal.HasDrawnWithin(
+        "\r\n  ram 50%\x1b[K\r\n  gpu 50% busy · vram 25%\x1b[K\r\n  disk ↓",
+        kLineDeadline))
+        << terminal.drawn();
+    phase.Add(3);
+    static_cast<void>(phase.Finish());
+  }
+  ConfigureProgress(ProgressDisplay::kHidden);
+}
+
+// Only a render phase draws the render devices' lines, after the machine's.
+TEST(ProgressOnATerminalTest, ARenderPhaseDrawsTheDevicesLines) {
+  StderrTerminal terminal(120);
+  if (!terminal.IsOpen()) {
+    GTEST_SKIP() << "no pseudo-terminal";
+  }
+  ConfigureProgress(ProgressDisplay::kShown, &WaitingDevice);
+  {
+    ProgressPhase loading("Loading stage", "layers", 4);
+    loading.Add(1);
+    EXPECT_TRUE(terminal.HasDrawnWithin("disk ↓", kLineDeadline))
+        << terminal.drawn();
+    EXPECT_FALSE(terminal.drawn().contains("render-01")) << terminal.drawn();
+    loading.Add(3);
+    static_cast<void>(loading.Finish());
+  }
+  {
+    ProgressPhase rendering("Rendering cornell_box.exr", "spp", 4);
+    rendering.Add(1);
+    EXPECT_TRUE(
+        terminal.HasDrawnWithin("\r\n  render-01 cpu0\x1b[K", kLineDeadline))
+        << terminal.drawn();
+    rendering.Add(3);
+    static_cast<void>(rendering.Finish());
+  }
+  ConfigureProgress(ProgressDisplay::kHidden);
+}
+
+// A render device that waited all of the time since its heartbeat before.
+base::machine::MachineSample StarvedDevice() {
+  base::machine::MachineSample sample = WaitingDevice();
+  base::machine::LiveDevice& device = sample.devices.front();
+  device.before = base::machine::HeardWait{
+      .waited = *device.named.figures.waited - milliseconds{100},
+      .heard = device.heard - milliseconds{100},
+  };
+  return sample;
+}
+
+// On a terminal, a figure that holds the render back is drawn in reverse
+// video, and only the figure.
+TEST(ProgressOnATerminalTest, MarksTheFigureThatHoldsTheRenderBack) {
+  StderrTerminal terminal(120);
+  if (!terminal.IsOpen()) {
+    GTEST_SKIP() << "no pseudo-terminal";
+  }
+  ConfigureProgress(ProgressDisplay::kShown, &StarvedDevice);
+  {
+    ProgressPhase rendering("Rendering cornell_box.exr", "spp", 4);
+    rendering.Add(1);
+    EXPECT_TRUE(terminal.HasDrawnWithin(
+        "\r\n  render-01 cpu0 \x1b[7m100% waiting\x1b[27m\x1b[K",
+        kLineDeadline))
+        << terminal.drawn();
+    rendering.Add(3);
+    static_cast<void>(rendering.Finish());
+  }
+  ConfigureProgress(ProgressDisplay::kHidden);
+}
+
+// Off a terminal, a phase writes no machine line, whatever the machine
+// reads.
+TEST(ProgressOffATerminalTest, WritesNoMachineLine) {
+  const StderrCapture capture;
+  ConfigureProgress(ProgressDisplay::kShown, &BusyDisk);
+  {
+    ProgressPhase phase("Loading stage", "layers", 4);
+    std::this_thread::sleep_for(milliseconds{350});
+    phase.Add(4);
+    static_cast<void>(phase.Finish());
+  }
+  ConfigureProgress(ProgressDisplay::kHidden);
+  EXPECT_FALSE(capture.Text().contains("disk")) << capture.Text();
+  EXPECT_FALSE(capture.Text().contains("ram")) << capture.Text();
 }
 
 }  // namespace

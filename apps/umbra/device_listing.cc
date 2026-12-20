@@ -32,21 +32,25 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include "devices.h"
-#include "umbra/core/cpu_topology.h"
-#include "umbra/core/number_format.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/base/machine/cpu_topology.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/gpu/module_abi.h"
 
 namespace umbra::devices {
 namespace {
 
-using ::umbra::core::CacheLevel;
-using ::umbra::core::CacheType;
-using ::umbra::core::CoreGroup;
-using ::umbra::core::CpuNode;
+using ::umbra::base::machine::CacheLevel;
+using ::umbra::base::machine::CacheType;
+using ::umbra::base::machine::CoreGroup;
+using ::umbra::base::machine::CpuNode;
 using ::umbra::device::gpu::GpuDevice;
 using ::umbra::device::gpu::GpuDevices;
 using ::umbra::device::gpu::GpuUsability;
@@ -61,31 +65,30 @@ constexpr std::string_view kIndent = "      ";
 std::string CacheName(const CacheLevel& cache) {
   switch (cache.type) {
     case CacheType::kData:
-      return std::format("L{}d", cache.level);
+      return std::format("L{}d", std::to_underlying(cache.level));
     case CacheType::kInstruction:
-      return std::format("L{}i", cache.level);
+      return std::format("L{}i", std::to_underlying(cache.level));
     case CacheType::kUnified:
-      return std::format("L{}", cache.level);
+      return std::format("L{}", std::to_underlying(cache.level));
   }
-  return std::format("L{}", cache.level);
+  return std::format("L{}", std::to_underlying(cache.level));
 }
 
-// A cache's name and size, "L2 512.0 KiB". The name stands alone when the
+// A cache's name and size, "L2 512 KiB". The name stands alone when the
 // size is unknown (CacheLevel::size_bytes), so it never reads as empty.
 std::string NamedCache(const CacheLevel& cache) {
-  if (cache.size_bytes == 0) {
+  if (cache.size_bytes == base::quantity::Bytes()) {
     return CacheName(cache);
   }
-  return std::format("{} {}", CacheName(cache),
-                     core::FormatBytes(cache.size_bytes));
+  return std::format("{} {}", CacheName(cache), cache.size_bytes);
 }
 
 // The caches that each core has to itself, or empty when there are none:
-// "L1d 32.0 KiB, L2 512.0 KiB per core".
+// "L1d 32 KiB, L2 512 KiB per core".
 std::string PerCoreCaches(const CoreGroup& group) {
   std::string text;
   for (const CacheLevel& cache : group.caches) {
-    if (cache.cores_per_instance == 1) {
+    if (cache.cores_per_instance == base::machine::CoreCount(1)) {
       std::format_to(std::back_inserter(text), "{}{}", text.empty() ? "" : ", ",
                      NamedCache(cache));
     }
@@ -95,24 +98,22 @@ std::string PerCoreCaches(const CoreGroup& group) {
 
 // A cache shared by several cores. The text takes three forms:
 //
-//   "L3 16.0 MiB per 4 cores, 128.0 MiB in 8 slices"   several slices
-//   "L3 32.0 MiB shared by 8 cores"                    one slice
-//   "L3 per 4 cores, 8 slices"                         size unknown
+//   "L3 16 MiB per 4 cores, 128 MiB in 8 slices"   several slices
+//   "L3 32 MiB shared by 8 cores"                  one slice
+//   "L3 per 4 cores, 8 slices"                     size unknown
 std::string SharedCache(const CacheLevel& cache) {
-  if (cache.instances == 1) {
+  if (cache.instances == base::machine::CacheInstanceCount(1)) {
     return std::format("{} shared by {} cores", NamedCache(cache),
                        cache.cores_per_instance);
   }
-  if (cache.size_bytes == 0) {
+  if (cache.size_bytes == base::quantity::Bytes()) {
     return std::format("{} per {} cores, {} slices", CacheName(cache),
                        cache.cores_per_instance, cache.instances);
   }
-  return std::format(
-      "{} per {} cores, {} in {} slices", NamedCache(cache),
-      cache.cores_per_instance,
-      core::FormatBytes(cache.size_bytes *
-                        static_cast<std::uint64_t>(cache.instances)),
-      cache.instances);
+  return std::format("{} per {} cores, {} in {} slices", NamedCache(cache),
+                     cache.cores_per_instance,
+                     cache.size_bytes * std::uint64_t{cache.instances.Value()},
+                     cache.instances);
 }
 
 // The caches of `group` shared by more than one core, one SharedCache line
@@ -120,7 +121,7 @@ std::string SharedCache(const CacheLevel& cache) {
 std::vector<std::string> SharedCaches(const CoreGroup& group) {
   std::vector<std::string> lines;
   for (const CacheLevel& cache : group.caches) {
-    if (cache.cores_per_instance > 1) {
+    if (cache.cores_per_instance > base::machine::CoreCount(1)) {
       lines.push_back(SharedCache(cache));
     }
   }
@@ -132,8 +133,8 @@ std::vector<std::string> SharedCaches(const CoreGroup& group) {
 void AppendUniformCaches(const CpuNode& node, std::string& text) {
   const CoreGroup& group = node.core_groups.front();
   std::string per_core = PerCoreCaches(group);
-  if (node.cache_line_bytes > 0) {
-    std::format_to(std::back_inserter(per_core), "{}{} B lines",
+  if (node.cache_line_bytes > base::quantity::Bytes()) {
+    std::format_to(std::back_inserter(per_core), "{}{} lines",
                    per_core.empty() ? "" : ", ", node.cache_line_bytes);
   }
   if (!per_core.empty()) {
@@ -145,7 +146,7 @@ void AppendUniformCaches(const CpuNode& node, std::string& text) {
 }
 
 // The cache lines of a node with groups of different cores: one line per
-// group, "8 cores: L2 1.0 MiB per core; L3 96.0 MiB shared by 8 cores".
+// group, "8 cores: L2 1 MiB per core; L3 96 MiB shared by 8 cores".
 void AppendGroupedCaches(const CpuNode& node, std::string& text) {
   for (const CoreGroup& group : node.core_groups) {
     std::string line = PerCoreCaches(group);
@@ -169,12 +170,10 @@ std::string NameColumn(std::string_view name) {
 void AppendCpu(const CpuNode& node, const Hardware& hardware,
                std::string& text) {
   std::format_to(std::back_inserter(text), "{}{}\n",
-                 NameColumn(DeviceName(DeviceKind::kCpu, node.node)),
-                 node.model);
+                 NameColumn(DeviceName(node.node)), node.model);
   std::format_to(std::back_inserter(text),
                  "{}NUMA node {}: {} cores, {} threads, {}\n", kIndent,
-                 node.node, node.cores, node.threads,
-                 core::FormatBytes(node.memory_bytes));
+                 node.node, node.cores, node.threads, node.memory_bytes);
   if (node.core_groups.size() == 1) {
     AppendUniformCaches(node, text);
   } else {
@@ -205,23 +204,6 @@ std::string UnusableReason(const GpuDevice& gpu, const GpuDevices& gpus) {
   return gpus.optix_error;
 }
 
-// A CUDA version written major.minor, such as "13.4" for 13040. CUDA
-// encodes it as 1000 × major + 10 × minor.
-std::string CudaVersion(int version) {
-  constexpr int kMajor = 1000;
-  constexpr int kMinor = 10;
-  return std::format("{}.{}", version / kMajor, version % kMajor / kMinor);
-}
-
-// An OptiX version written major.minor.micro, such as "9.1.0" for 90100.
-// OptiX encodes it as 10000 × major + 100 × minor + micro.
-std::string OptixVersion(int version) {
-  constexpr int kMajor = 10000;
-  constexpr int kMinor = 100;
-  return std::format("{}.{}.{}", version / kMajor, version / kMinor % kMinor,
-                     version % kMinor);
-}
-
 // Appends the lines of `gpu`, one of `gpus`. `gpus` gives the driver, CUDA
 // and OptiX versions. An unusable GPU has one line. A usable GPU has three,
 // and one more that says renders leave it out.
@@ -234,16 +216,14 @@ void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
     return;
   }
   if (gpu.usability != GpuUsability::kUsable) {
-    std::format_to(std::back_inserter(text), "{}{} (sm_{}{}): not usable, {}\n",
-                   NameColumn("-"), gpu.name, gpu.sm_major, gpu.sm_minor,
+    std::format_to(std::back_inserter(text), "{}{} ({}): not usable, {}\n",
+                   NameColumn("-"), gpu.name, gpu.capability,
                    UnusableReason(gpu, gpus));
     return;
   }
-  std::format_to(std::back_inserter(text), "{}{} (sm_{}{})\n",
-                 NameColumn(DeviceName(DeviceKind::kGpu, gpu.ordinal)),
-                 gpu.name, gpu.sm_major, gpu.sm_minor);
-  std::format_to(std::back_inserter(text), "{}{}", kIndent,
-                 core::FormatBytes(gpu.memory_bytes));
+  std::format_to(std::back_inserter(text), "{}{} ({})\n",
+                 NameColumn(DeviceName(gpu.ordinal)), gpu.name, gpu.capability);
+  std::format_to(std::back_inserter(text), "{}{}", kIndent, gpu.memory_bytes);
   if (gpu.numa_node.has_value()) {
     std::format_to(std::back_inserter(text), ", NUMA node {}", *gpu.numa_node);
   }
@@ -252,12 +232,7 @@ void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
           ? std::string()
           : std::format("driver {}, ", gpus.driver_version);
   std::format_to(std::back_inserter(text), "\n{}{}CUDA {}, OptiX {}\n", kIndent,
-                 driver, CudaVersion(gpus.cuda_driver_version),
-                 OptixVersion(gpus.optix_version));
-  if (!CanRender(DeviceKind::kGpu)) {
-    std::format_to(std::back_inserter(text),
-                   "{}left out of renders: it computes no light\n", kIndent);
-  }
+                 driver, gpus.cuda_driver_version, gpus.optix_version);
 }
 
 // Appends the lines of every GPU, or one "gpu  none" line. That line gives
@@ -282,9 +257,9 @@ void AppendGpus(const Hardware& hardware, std::string& text) {
 // hold the device.
 std::string DeviceSummary(const Hardware& hardware,
                           const RenderDevice& device) {
-  if (device.kind == DeviceKind::kCpu) {
-    const auto node =
-        std::ranges::find(hardware.cpus, device.index, &CpuNode::node);
+  if (const auto* const numa =
+          std::get_if<base::identity::NumaNode>(&device.id)) {
+    const auto node = std::ranges::find(hardware.cpus, *numa, &CpuNode::node);
     return node == hardware.cpus.end()
                ? std::string()
                : std::format("{}, {} threads", node->model, node->threads);
@@ -292,12 +267,12 @@ std::string DeviceSummary(const Hardware& hardware,
   if (!hardware.gpus.has_value()) {
     return {};
   }
-  const auto gpu =
-      std::ranges::find(hardware.gpus->gpus, device.index, &GpuDevice::ordinal);
+  const auto gpu = std::ranges::find(
+      hardware.gpus->gpus, std::get<base::identity::CudaOrdinal>(device.id),
+      &GpuDevice::ordinal);
   return gpu == hardware.gpus->gpus.end()
              ? std::string()
-             : std::format("{}, {}", gpu->name,
-                           core::FormatBytes(gpu->memory_bytes));
+             : std::format("{}, {}", gpu->name, gpu->memory_bytes);
 }
 
 }  // namespace

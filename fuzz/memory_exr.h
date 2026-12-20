@@ -3,9 +3,9 @@
 //
 // One file in memory, behind two functions of the OpenImageIO bridge. A
 // checkpoint is written and read through those two, WriteMultipartExr and
-// ReadMultipartExr (include/umbra/ext/oiio/oiio.h). memory_exr.cc defines
-// them instead of the bridge. So the fuzz targets link neither OpenImageIO
-// nor OpenEXR. OSS-Fuzz fuzzes OpenEXR's own decoding.
+// ReadMultipartExr (include/umbra/base/bridge/oiio/oiio.h). memory_exr.cc
+// defines them instead of the bridge. So the fuzz targets link neither
+// OpenImageIO nor OpenEXR. OSS-Fuzz fuzzes OpenEXR's own decoding.
 //
 // What umbra parses of a checkpoint starts where the bridge ends, at the
 // parts of the file. The parts hold attributes, windows, channels and
@@ -32,18 +32,18 @@
 #include <cstddef>
 #include <span>
 
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::fuzz {
 
-// Makes `bytes` the file that ext::oiio::ReadMultipartExr reads, whatever
-// path it is given.
+// Makes `bytes` the file that base::bridge::oiio::ReadMultipartExr reads,
+// whatever path it is given.
 void SetExrFile(std::span<const std::byte> bytes);
 
-// The bytes of the file, as SetExrFile or ext::oiio::WriteMultipartExr left
-// them. They hold until the next call of either.
+// The bytes of the file, as SetExrFile or base::bridge::oiio::WriteMultipartExr
+// left them. They hold until the next call of either.
 [[nodiscard]] std::span<const std::byte> ExrFile();
 
 }  // namespace umbra::fuzz

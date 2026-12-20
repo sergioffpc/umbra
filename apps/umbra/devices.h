@@ -9,10 +9,10 @@
 //
 // A device renders a render product's sample passes from render data in its
 // own memory. It takes the passes from a counter that every device of the
-// render shares. See include/umbra/device/device.h and
-// include/umbra/device/pass_counter.h.
-// include/umbra/core/cpu_topology.h describes the CPU topology behind the
-// cpu devices.
+// render shares. See include/umbra/device/pipeline/device.h and
+// include/umbra/contract/pass/pass_counter.h.
+// include/umbra/base/machine/cpu_topology.h describes the CPU topology behind
+// the cpu devices.
 
 #pragma once
 
@@ -23,15 +23,17 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
-#include "umbra/core/cpu_topology.h"
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
-#include "umbra/delegate/session.h"
-#include "umbra/device/device.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/base/machine/cpu_topology.h"
+#include "umbra/coordinator/image/denoiser.h"
 #include "umbra/device/gpu/module.h"
-#include "umbra/render/denoiser.h"
+#include "umbra/device/pipeline/device.h"
+#include "umbra/render/frontend/session/session.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -41,9 +43,9 @@ namespace umbra::devices {
 // and a render chooses its devices from it. A command reads it once.
 struct Hardware {
   // The NUMA nodes with CPUs, by node number. Never empty once read.
-  std::vector<core::CpuNode> cpus;
+  std::vector<base::machine::CpuNode> cpus;
   // The GPUs, or why there are none, such as no module or no driver.
-  std::expected<device::gpu::GpuDevices, core::Error> gpus;
+  std::expected<device::gpu::GpuDevices, base::core::Error> gpus;
   // The CPU's widest vector ISA ("AVX2", "NEON").
   std::string_view cpu_isa;
   // The ISA that Embree chose ("AVX2", "2xNEON").
@@ -55,7 +57,7 @@ struct Hardware {
 // Reads the hardware: the CPU topology from sysfs, the GPUs from the GPU
 // module, and what Embree and OSL chose. The libraries must be initialized
 // first. Fails when sysfs describes no CPU.
-[[nodiscard]] std::expected<Hardware, core::Error> ReadHardware();
+[[nodiscard]] std::expected<Hardware, base::core::Error> ReadHardware();
 
 // What a render device is.
 enum class DeviceKind : std::uint8_t {
@@ -67,44 +69,37 @@ enum class DeviceKind : std::uint8_t {
 
 // The name of a render device: "cpu0" for NUMA node 0, "gpu0" for CUDA
 // ordinal 0.
-[[nodiscard]] std::string DeviceName(DeviceKind kind, int index);
+[[nodiscard]] std::string DeviceName(base::identity::NumaNode node);
+[[nodiscard]] std::string DeviceName(base::identity::CudaOrdinal ordinal);
 
 // A device of the machine as --devices names it, before it is created.
 struct RenderDevice {
-  // Whether `index` is a NUMA node or a CUDA ordinal.
-  DeviceKind kind = DeviceKind::kCpu;
-  // The NUMA node for a CPU, the CUDA ordinal for a GPU.
-  int index = 0;
+  // What the device runs on: the NUMA node of a CPU device, or the CUDA
+  // ordinal of a GPU device.
+  std::variant<base::identity::NumaNode, base::identity::CudaOrdinal> id;
   // The device's DeviceName.
   std::string name;
+
+  // The device's kind, which `id` decides.
+  [[nodiscard]] DeviceKind kind() const {
+    return std::holds_alternative<base::identity::NumaNode>(id)
+               ? DeviceKind::kCpu
+               : DeviceKind::kGpu;
+  }
 };
 
 // The devices of `hardware` that --devices can name: the CPU nodes, then
 // the usable GPUs.
 [[nodiscard]] std::vector<RenderDevice> RenderDevices(const Hardware& hardware);
 
-// Whether a render may use the devices of `kind`. CPU devices compute the
-// light of a scene. GPU devices compute no light. They show the base color
-// of what each camera ray meets (include/umbra/integrator/placeholder.h).
-// The devices of a frame share its passes. So a GPU next to a CPU would mix
-// two images.
-[[nodiscard]] bool CanRender(DeviceKind kind);
-
 // The devices among `devices` that the --devices value `spec` names
-// ("cpu0,cpu1"), in its order. "all" and an empty `spec` give every device
-// a render may use (see CanRender). "none" gives no device. Only
+// ("cpu0,gpu0"), in its order. "all" and an empty `spec` give every device:
+// every CPU node and every usable GPU. "none" gives no device. Only
 // `umbra render` takes "none": it then forks no render node of its own, and
 // renders with its cluster's render nodes alone. Fails with
-// kInvalidArgument on an empty, unknown or repeated name. Fails the same on
-// the name of a device that a render may not use.
-[[nodiscard]] std::expected<std::vector<RenderDevice>, core::Error>
+// kInvalidArgument on an empty, unknown or repeated name.
+[[nodiscard]] std::expected<std::vector<RenderDevice>, base::core::Error>
 ResolveDevices(std::string_view spec, std::span<const RenderDevice> devices);
-
-// Warns once of the devices among `devices` that the --devices value `spec`
-// leaves out because a render may not use them, and says why. Only "all"
-// and an empty `spec` leave any out.
-void WarnDevicesLeftOut(std::string_view spec,
-                        std::span<const RenderDevice> devices);
 
 // The devices of a render, made from the RenderDevices it chose. It holds
 // too the GPU module that makes the GPU devices, which outlives them.
@@ -114,12 +109,12 @@ struct CreatedDevices {
   // made.
   std::optional<device::gpu::Module> module;
   // The devices, owned here for the whole render.
-  std::vector<std::unique_ptr<device::Device>> owned;
+  std::vector<std::unique_ptr<device::pipeline::Device>> owned;
   // The devices of `owned`, in its order. The render commits to them.
-  std::vector<device::Device*> devices;
+  std::vector<device::pipeline::Device*> devices;
   // The GPUs among the devices. The denoiser chooses from them (see
-  // include/umbra/render/denoiser.h).
-  std::vector<render::Gpu> gpus;
+  // include/umbra/coordinator/image/denoiser.h).
+  std::vector<coordinator::image::Gpu> gpus;
 };
 
 // Creates the devices that `chosen` names, in its order, for a render to
@@ -127,7 +122,7 @@ struct CreatedDevices {
 // made through the GPU module. The module loads only when `chosen` has a
 // GPU. Fails with the cause, naming the device, when the module cannot be
 // loaded or a GPU cannot be used.
-[[nodiscard]] std::expected<CreatedDevices, core::Error> CreateDevices(
+[[nodiscard]] std::expected<CreatedDevices, base::core::Error> CreateDevices(
     std::span<const RenderDevice> chosen);
 
 }  // namespace umbra::devices

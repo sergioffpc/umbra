@@ -8,24 +8,24 @@
 // TLAS.
 //
 // A change set names the prims added, updated and removed by id (see
-// include/umbra/device/change_set.h). Whether a prototype's BVH is kept,
-// refitted or rebuilt follows include/umbra/device/accel_update.h. The TLAS
-// is always rebuilt. It is cheap beside the BLASes, and any placement may
+// include/umbra/contract/prim/change_set.h). Whether a prototype's BVH is kept,
+// refitted or rebuilt follows include/umbra/device/memory/accel_update.h. The
+// TLAS is always rebuilt. It is cheap beside the BLASes, and any placement may
 // have changed. See src/device/cpu/trace.h for the two levels, and
-// include/umbra/device/commit_figures.h for what a commit counts.
+// include/umbra/contract/metric/commit_figures.h for what a commit counts.
 
 #pragma once
 
 #include <embree4/rtcore_device.h>
 
-#include <cstdint>
 #include <string_view>
 
 #include "bvh.h"
 #include "held.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/change_set.h"
-#include "umbra/device/commit_figures.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/prim/change_set.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -37,16 +37,17 @@ namespace umbra::device::cpu::internal {
 // as the device `name`.
 //
 // It fails with kInternal when an id of `changes` does not apply to what
-// `held` holds (device::ApplyIds). It fails with Embree's error when Embree
+// `held` holds (memory::ApplyIds). It fails with Embree's error when Embree
 // cannot build a BVH (see Status). `figures` are then incomplete.
-[[nodiscard]] Status Commit(Held& held, const device::ChangeSet& changes,
+[[nodiscard]] Status Commit(Held& held,
+                            const contract::prim::ChangeSet& changes,
                             RTCDevice device, std::string_view name,
-                            device::CommitFigures& figures);
+                            contract::metric::CommitFigures& figures);
 
 // Returns the bytes of the copies and records `held` holds, and of its
 // TLAS's placements. That is what the device allocates itself, besides its
 // film and what Embree allocates for it.
-[[nodiscard]] std::uint64_t HeldBytes(const Held& held);
+[[nodiscard]] base::quantity::Bytes HeldBytes(const Held& held);
 
 }  // namespace umbra::device::cpu::internal
 

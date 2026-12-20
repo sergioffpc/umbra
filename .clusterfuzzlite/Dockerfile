@@ -5,11 +5,12 @@
 # (fuzz/), with .clusterfuzzlite/build.sh, which runs python3 -m forge fuzz
 # --oss-fuzz; the fuzz workflow (.github/workflows/fuzz.yml) runs it.
 #
-# It is OSS-Fuzz's base-builder, not umbra's toolchain image. ClusterFuzzLite
-# runs the targets it builds in its own runner image, OSS-Fuzz's base-runner
-# (Ubuntu 20.04), so they must link against that image's C library; the
+# It is OSS-Fuzz's base-builder, not umbra's toolchain image. The batch and
+# pruning runs fuzz the targets in ClusterFuzzLite's runner image, OSS-Fuzz's
+# base-runner (Ubuntu 20.04). The other jobs fuzz them on the CI runner,
+# whose C library is newer. So the targets link against base-runner's; the
 # builder's clang, libc++ and libFuzzer are built for it. umbra's toolchain
-# image is Ubuntu 26.04, whose C library is newer than the runner's, and a
+# image is Ubuntu 26.04, whose C library is newer than base-runner's, and a
 # private package. The targets need only Imath, mjansson/mdns and the
 # header-only OpenQMC, which forge builds from the commits of their
 # submodules, the sources of OpenUSD's IES parser, which the targets compile

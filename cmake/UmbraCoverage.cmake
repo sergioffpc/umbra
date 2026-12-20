@@ -19,9 +19,9 @@
 # every test executable and every module library: a file no test reaches is
 # listed at 0% instead of missing. The umbra executable is not one: it only
 # glues the modules together, and no test runs it. The bridges
-# (src/ext) wrap the dependencies and stay out of the totals. The GPU module
-# needs a GPU to run, which CI does not have, so it is reported apart, from
-# its own objects.
+# (src/base/bridge) wrap the dependencies and stay out of the totals. The GPU
+# module needs a GPU to run, which CI does not have, so it is reported apart,
+# from its own objects.
 #
 # The settings apply through umbra_apply_coverage(<target>), called by the
 # helpers in UmbraModules.cmake, which also call

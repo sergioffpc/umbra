@@ -5,7 +5,7 @@
 // runs the Google Benchmark cases linked into the executable. The main
 // thread has the floating-point state that umbra renders with, so a
 // benchmark times the arithmetic that a render does.
-// include/umbra/core/floating_point.h owns subnormal flushing.
+// include/umbra/base/thread/floating_point.h owns subnormal flushing.
 //
 // A number means something only beside what produced it. Each run thus
 // records its context: the header of its console output, and the "context"
@@ -102,12 +102,13 @@
 #include <vector>
 
 #include "micro.h"
-#include "umbra/core/build_info.h"
-#include "umbra/core/cpu_topology.h"
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
-#include "umbra/core/thread_setup.h"
-#include "umbra/core/version.h"
+#include "umbra/base/core/build.h"
+#include "umbra/base/core/build_info.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/core/version.h"
+#include "umbra/base/machine/cpu_topology.h"
+#include "umbra/base/thread/thread_setup.h"
 
 // glibc's allocator, under the names glibc exports for an allocator that
 // replaces malloc and forwards to glibc's.
@@ -122,7 +123,7 @@ void __libc_free(void* pointer) noexcept;
 namespace {
 
 // The integrator that the CPU devices render with
-// (include/umbra/integrator/path_throughput.h).
+// (include/umbra/render/backend/integrator/path_throughput.h).
 constexpr std::string_view kIntegrator = "path-tracer";
 
 // The flags a run starts from, before the command line's.
@@ -328,28 +329,28 @@ std::string FileSystemOf(const std::filesystem::path& directory) {
 // Adds umbra's context to every run's output (the file's description lists
 // it).
 void AddUmbraContext() {
-  const umbra::core::BuildInfo build = umbra::core::GetBuildInfo();
-  benchmark::AddCustomContext("umbra_version",
-                              std::string(umbra::core::Version()));
-  benchmark::AddCustomContext("umbra_commit", std::string(build.commit));
+  const umbra::base::core::BuildInfo build = umbra::base::core::GetBuildInfo();
+  const umbra::base::core::Build this_build = umbra::base::core::ThisBuild();
+  benchmark::AddCustomContext("umbra_version", this_build.version);
+  benchmark::AddCustomContext("umbra_commit", this_build.commit);
   benchmark::AddCustomContext("umbra_build_type",
                               std::string(build.build_type));
   benchmark::AddCustomContext("umbra_arch", std::string(build.arch));
   benchmark::AddCustomContext("integrator", std::string(kIntegrator));
 
-  const auto nodes = umbra::core::ReadCpuNodes();
+  const auto nodes = umbra::base::machine::ReadCpuNodes();
   std::string model;
-  int cores = 0;
+  umbra::base::machine::CoreCount cores;
   if (nodes.has_value() && !nodes->empty()) {
     model = nodes->front().model;
-    for (const umbra::core::CpuNode& node : *nodes) {
+    for (const umbra::base::machine::CpuNode& node : *nodes) {
       cores += node.cores;
     }
   }
   benchmark::AddCustomContext("cpu_model", OrUnknown(model));
-  benchmark::AddCustomContext("cpu_cores", std::to_string(cores));
-  benchmark::AddCustomContext("cpu_isa",
-                              std::string(umbra::core::CpuVectorIsa()));
+  benchmark::AddCustomContext("cpu_cores", std::to_string(cores.Value()));
+  benchmark::AddCustomContext(
+      "cpu_isa", std::string(umbra::base::machine::CpuVectorIsa()));
   benchmark::AddCustomContext(
       "numa_nodes", std::to_string(nodes.has_value() ? nodes->size() : 0));
   benchmark::AddCustomContext(
@@ -458,7 +459,7 @@ extern "C" {
 int main(int argc, char** argv) {
   // This runs before any case. With unflushed subnormals, a case would
   // time microcode assists that a render never pays.
-  umbra::core::ConfigureThread();
+  umbra::base::thread::ConfigureThread();
 
   // SAFETY: the C runtime passes argc arguments in argv.
   UMBRA_UNSAFE_BUFFER_BEGIN

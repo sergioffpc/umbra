@@ -14,9 +14,10 @@
 #include "commands/command.h"
 #include "frames.h"
 #include "tev.h"
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
-#include "umbra/resume/run_directory.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
+#include "umbra/coordinator/directory/run_directory.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -27,12 +28,13 @@ namespace umbra::commands {
 struct RenderRequest {
   // The path of the USD file to render, as given. It views argv.
   std::string_view scene;
-  // The RenderSettings prim from --settings. Empty means the stage's.
+  // The name of the RenderSettings prim from --render-settings. Empty means
+  // the stage's.
   std::string settings;
   // The frames from --frames. None means the stage's.
   std::optional<umbra::FrameRange> frames;
   // The time codes between two frames, from --step, above 0.
-  double step = 1.0;
+  base::quantity::TimeCodeInterval step{1.0};
   // The devices of the own render node, from --devices. "all" or empty
   // means every device. "none" means no render node of its own.
   std::string_view devices;
@@ -40,8 +42,8 @@ struct RenderRequest {
   std::optional<umbra::TevAddress> display;
   // The root of the run directories, from --root, or kDefaultRoot. It views
   // argv or static storage.
-  std::string_view root = resume::kDefaultRoot;
-  // The cluster that the coordinator orchestrates, if any.
+  std::string_view root = coordinator::directory::kDefaultRoot;
+  // The cluster that the coordinator node orchestrates, if any.
   ClusterOptions cluster;
 };
 
@@ -52,7 +54,7 @@ struct RenderRequest {
 // Reads the scene and options of `umbra render`. Fails with
 // kInvalidArgument when the command line has no scene or more than one,
 // or an option is malformed.
-[[nodiscard]] std::expected<RenderRequest, core::Error> ParseRender(
+[[nodiscard]] std::expected<RenderRequest, base::core::Error> ParseRender(
     const cli::ParsedCommand& render);
 
 }  // namespace umbra::commands

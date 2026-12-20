@@ -14,7 +14,7 @@
 //
 // The copy of a prototype is split by the groups of members an update
 // replaces. So an update of its points copies only its points. See
-// include/umbra/device/change_set.h for the change flags.
+// include/umbra/contract/prim/change_set.h for the change flags.
 //
 // The copies are the one place a CPU device allocates through an arena of
 // its own. This ADR says why, and why nowhere else:
@@ -24,7 +24,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -32,9 +31,10 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/core/safety.h"
-#include "umbra/device/change_set.h"
-#include "umbra/device/render_data.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -63,13 +63,13 @@ class UMBRA_OWNER Storage {
       : chunks_(std::move(other.chunks_)),
         open_(std::exchange(other.open_, {})),
         open_size_(std::exchange(other.open_size_, 0)),
-        bytes_(std::exchange(other.bytes_, 0)) {}
+        bytes_(std::exchange(other.bytes_, {})) {}
   Storage& operator=(Storage&& other) noexcept {
     if (this != &other) {
       chunks_ = std::move(other.chunks_);
       open_ = std::exchange(other.open_, {});
       open_size_ = std::exchange(other.open_size_, 0);
-      bytes_ = std::exchange(other.bytes_, 0);
+      bytes_ = std::exchange(other.bytes_, {});
     }
     return *this;
   }
@@ -126,7 +126,7 @@ class UMBRA_OWNER Storage {
 
   // Returns the bytes of the chunks the storage holds, as allocated. The
   // room left in the open chunk counts too.
-  [[nodiscard]] std::uint64_t bytes() const { return bytes_; }
+  [[nodiscard]] base::quantity::Bytes bytes() const { return bytes_; }
 
  private:
   // A chunk's bytes, and their owner. No value is written to the bytes
@@ -142,7 +142,8 @@ class UMBRA_OWNER Storage {
   // first holds the arrays of a small prim. The largest bounds the room a
   // storage leaves unused.
   static constexpr std::size_t kFirstChunk = 256;
-  static constexpr std::size_t kLargestChunk = std::size_t{64} << 10U;
+  static constexpr std::size_t kLargestChunk =
+      (64U * base::quantity::kKiB).Value();
 
   // Returns the bytes of an array of `count` elements of T, with no element
   // made yet. `count` is above 0. T is trivially destructible, since Clear
@@ -150,7 +151,7 @@ class UMBRA_OWNER Storage {
   template <typename T>
   [[nodiscard]] std::span<T> Array(std::size_t count) {
     static_assert(std::is_trivially_destructible_v<T>);
-    static_assert(alignof(T) <= device::kBufferAlignment);
+    static_assert(alignof(T) <= contract::prim::kBufferAlignment);
     const std::span<std::byte> bytes = Bytes(count * sizeof(T));
     // SAFETY: Bytes gives count * sizeof(T) bytes that no other array
     // holds, at a multiple of kBufferAlignment, which alignof(T) divides.
@@ -174,14 +175,14 @@ class UMBRA_OWNER Storage {
   // The bytes of the open chunk. It is 0 before the storage opens one.
   std::size_t open_size_ = 0;
   // See bytes().
-  std::uint64_t bytes_ = 0;
+  base::quantity::Bytes bytes_{0};
 };
 
 // A prototype, copied, with the storage of each group of members an update
 // replaces together.
 struct PrototypeCopy {
   // The prototype. Its spans point into the storages below.
-  device::Prototype view;
+  contract::prim::Prototype view;
   // The prototype's path.
   Storage path;
   // kPlacement: its instances.
@@ -207,30 +208,31 @@ struct Copy {
 };
 
 // Returns the bytes the storages of `copy` hold.
-[[nodiscard]] std::uint64_t BytesOf(const PrototypeCopy& copy);
+[[nodiscard]] base::quantity::Bytes BytesOf(const PrototypeCopy& copy);
 
 // Copies `prototype` into `copy`, every member. Returns the bytes it
 // copied.
-std::uint64_t CopyPrototype(const device::Prototype& prototype,
-                            PrototypeCopy& copy);
+base::quantity::Bytes CopyPrototype(const contract::prim::Prototype& prototype,
+                                    PrototypeCopy& copy);
 
 // Applies `updated` to `copy`. It copies the members the flags name, and
 // keeps the others. Returns the bytes it copied.
-std::uint64_t UpdatePrototype(const device::UpdatedPrototype& updated,
-                              PrototypeCopy& copy);
+base::quantity::Bytes UpdatePrototype(
+    const contract::prim::UpdatedPrototype& updated, PrototypeCopy& copy);
 
 // Return copies of a light, a camera, a material network and a texture. The
 // arrays and strings they point to are copied into `storage`. `storage` must
 // outlive the copy.
-[[nodiscard]] device::Light CopyOf(const device::Light& light,
-                                   Storage& storage UMBRA_LIFETIMEBOUND);
-[[nodiscard]] device::Camera CopyOf(const device::Camera& camera,
-                                    Storage& storage UMBRA_LIFETIMEBOUND);
-[[nodiscard]] device::MaterialNetwork CopyOf(
-    const device::MaterialNetwork& material,
+[[nodiscard]] contract::prim::Light CopyOf(
+    const contract::prim::Light& light, Storage& storage UMBRA_LIFETIMEBOUND);
+[[nodiscard]] contract::prim::Camera CopyOf(
+    const contract::prim::Camera& camera, Storage& storage UMBRA_LIFETIMEBOUND);
+[[nodiscard]] contract::prim::MaterialNetwork CopyOf(
+    const contract::prim::MaterialNetwork& material,
     Storage& storage UMBRA_LIFETIMEBOUND);
-[[nodiscard]] device::Texture CopyOf(const device::Texture& texture,
-                                     Storage& storage UMBRA_LIFETIMEBOUND);
+[[nodiscard]] contract::prim::Texture CopyOf(
+    const contract::prim::Texture& texture,
+    Storage& storage UMBRA_LIFETIMEBOUND);
 
 }  // namespace umbra::device::cpu::internal
 

@@ -8,7 +8,7 @@ that renders the last passes. The other render nodes have nothing left to
 take. This wait is the frame's tail, and more devices make it larger.
 
 This module measures the tail without a second machine. It runs a
-coordinator with no render node of its own, and RENDER_NODES render nodes
+coordinator node with no render node of its own, and RENDER_NODES render nodes
 (`umbra join`):
 
 - Each render node is a process with its own CPU device.
@@ -16,12 +16,12 @@ coordinator with no render node of its own, and RENDER_NODES render nodes
   The render nodes then render side by side, as the machines of a cluster
   do, rather than share every core.
 - The CPUs that this process may run on are split as evenly as they go.
-- The coordinator only folds films and writes. It runs on all the CPUs.
+- The coordinator node only folds films and writes. It runs on all the CPUs.
 
-Each render node finds the coordinator at an address of its own machine.
+Each render node finds the coordinator node at an address of its own machine.
 So it connects over the loopback, and gets the loopback's film interval T.
 
-The render nodes find their coordinator by mDNS. mDNS needs an interface
+The render nodes find their coordinator node by mDNS. mDNS needs an interface
 with multicast other than loopback. So the cluster runs in a network
 namespace of its own, with the veth pair that forge/cluster_network.py
 makes. The host's network is never touched. The namespace needs
@@ -30,7 +30,7 @@ unprivileged user namespaces, or CAP_SYS_ADMIN as root.
 Usage: python3 -m forge.bench_cluster ROOT SCENE [UMBRA_RENDER_OPTION...]
 
 The command renders SCENE with ``--root=ROOT`` and the options given. It
-then stops the render nodes. Its exit status is the coordinator's.
+then stops the render nodes. Its exit status is the coordinator node's.
 """
 
 from collections.abc import Sequence
@@ -91,7 +91,7 @@ def render(root: str, scene: str, options: Sequence[str]) -> int:
     """Runs the cluster inside the namespace.
 
     Returns:
-        The coordinator's exit status.
+        The coordinator node's exit status.
     """
     interface = os.environ.get(INTERFACE_VARIABLE, cluster_network.INTERFACE)
     cluster = f"bench-{os.getpid()}"
@@ -139,7 +139,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             INSIDE comes first.
 
     Returns:
-        The coordinator's exit status; 1 when the namespace or its network
+        The coordinator node's exit status; 1 when the namespace or its network
         cannot be made, or the arguments are missing.
     """
     args = list(argv or ())

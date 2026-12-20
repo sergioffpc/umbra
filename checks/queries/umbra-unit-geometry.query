@@ -5,8 +5,8 @@
 # optional of raw numbers, as a member, a parameter or a return type whose
 # name says an angle or a length (an angle, degrees, radians, a distance, a
 # radius, a diameter, a depth, an aperture, a focal length, a near, far or
-# clipping distance, the t_min or t_max of a ray): use core::Radians,
-# core::Meters or math::RayParameter
+# clipping distance, the t_min or t_max of a ray): use quantity::Radians,
+# quantity::Meters or math::RayParameter
 # (docs/adr/0069-quantities-carry-their-unit.md, rules 4 and 5). A name says
 # one when one of its words, between underscores in snake_case or capitalized
 # in CamelCase, is one of them. A template's own parameter, T, is a number

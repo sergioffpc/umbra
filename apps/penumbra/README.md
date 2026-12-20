@@ -120,8 +120,9 @@ digest it was submitted with, its resumes included.
 
 As the farm's user on the host, start the user's podman socket, then the
 agent. The agent reaches the engine and the socket, and sees the farm's
-mounts and the GPUs. It introduces the host to the engine under the host's
-name:
+mounts and the GPUs. It speaks podman's REST API over the socket, so the
+tasks' containers run in the user's podman. It introduces the host to the
+engine under the host's name:
 
 ```sh
 systemctl --user enable --now podman.socket
@@ -162,7 +163,8 @@ penumbra render /mnt/shots/shot010.usda --frames=1..240 --chunk=8 \
 ```
 
 `penumbra render` takes the options of `umbra render` that choose the
-frames and where they go: `--frames`, `--step`, `--settings` and `--root`.
+frames and where they go: `--frames`, `--step`, `--render-settings` and
+`--root`.
 It then takes these steps:
 
 1. It refuses a scene or a root outside the farm's mounts.
@@ -170,8 +172,9 @@ It then takes these steps:
 3. It runs `umbra render --dry-run` in that image (see
    [Checking a render without rendering it](../umbra/README.md#checking-a-render-without-rendering-it)).
    When umbra refuses the scene, settings or frames, penumbra refuses the
-   job, with umbra's message. penumbra also refuses an image whose umbra
-   prints that line with no `schema`, or another than this penumbra reads.
+   job, with umbra's message. penumbra also refuses an image whose umbra is
+   of another build than penumbra's: another version, or another commit.
+   The job's image must hold penumbra's own release.
 4. It splits the frames into tasks of `--chunk` frames, 1 by default. Each
    task is named as umbra names its run directory: `1-8`, `9-16`, …, or
    `1-15x2` with a step.

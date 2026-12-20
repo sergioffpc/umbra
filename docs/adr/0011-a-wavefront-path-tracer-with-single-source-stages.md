@@ -11,6 +11,13 @@ flow is written once for each. A GPU runs the stages over queues of a fixed
 capacity. A CPU renders tiles, and each thread runs the stages over a buffer
 of paths of its own.
 
+Built since this record: the path tracer of the GPU and the lights of the
+sky. The GPU runs the stages as a wavefront over 2²⁰ paths, each stage an
+OptiX launch (`src/device/gpu/backend/paths.h`). It no longer renders a
+placeholder. A ray that leaves the scene adds the light of the domes and
+distant lights it sees
+(`include/umbra/render/backend/integrator/light_met.h`).
+
 umbra's path tracer, the integrator, is a wavefront path tracer. Its work is
 split into wavefront stages, joined by path queues. Each stage is written
 once, in C++ that clang compiles for the CPU devices and nvcc for the GPU
@@ -74,7 +81,7 @@ Humphreys, *Physically Based Rendering*, 4th edition, 2023, chapter 15).
 ### Single-source stages
 
 - Each stage is written once, as `UMBRA_HOST_DEVICE` C++
-  (`include/umbra/core/single_source.h`). Under nvcc that macro is
+  (`include/umbra/base/core/single_source.h`). Under nvcc that macro is
   `__host__ __device__`. On a CPU device, a stage iterates over its queue
   on the device's oneTBB arena. On a GPU, a stage is a CUDA kernel.
 - Two stages have one implementation per backend, behind the same queues:

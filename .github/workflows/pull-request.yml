@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# Checks what a pull request's author writes on GitHub: its title and its
+# description (forge/pull_request.py). An edit of either runs this workflow
+# alone, since the ci workflow does not run on the edited type. So an edit
+# neither builds again nor cancels the builds in progress. The
+# ci-conventions job of the ci workflow checks the branch name and the
+# commits.
+#
+# The rulesets of develop and main require the ci-title-and-description check,
+# so a run reports it on every head of a pull request. A commit made with a
+# workflow's token starts no run. The deps workflow dispatches this workflow
+# after its pin commit, as it dispatches the ci workflow.
+#
+# An edit may also change the base branch. The pull request then merges into
+# another branch, and no synchronize event comes. So the ci-dispatch job
+# dispatches the ci workflow on the head branch (see forge/dispatch.py).
+name: pull-request
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  # The pull request is then the open one whose head is the branch.
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  # The title is a Conventional Commit: features and bugfixes are
+  # squash-merged, and the title becomes the commit header on develop. The
+  # description names every reference image (tests/references/*.exr) that the
+  # pull request changes. Without a pull request, the checks are skipped.
+  # Runs directly on the runner: it needs only Python 3 and the GitHub API.
+  # A newer run of the pull request replaces this one. The group is the
+  # job's and not the workflow's, so that it never cancels ci-dispatch.
+  ci-title-and-description:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Title and description
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m forge ci --title-and-description
+
+  # Runs only when an edit changes the base branch: the event then says which
+  # branch the base changes from. The dispatched run builds the head branch,
+  # and its jobs report on the head of the pull request. It is the only job
+  # of the workflow that can dispatch a workflow. A fork's or Dependabot's
+  # pull request has a read-only token, which cannot dispatch one. The job
+  # is skipped there.
+  ci-dispatch:
+    if: >-
+      github.event.action == 'edited'
+      && github.event.changes.base.ref.from != ''
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Dispatch the ci workflow on the head branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: python3 -m forge ci --dispatch --branch "${BRANCH}"

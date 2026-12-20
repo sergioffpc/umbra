@@ -22,21 +22,21 @@
 
 #include "rows.h"
 #include "support.h"
-#include "umbra/device/render_data.h"
-#include "umbra/ext/cuda/owners.h"
-#include "umbra/math/spaces.h"
-#include "umbra/math/transform.h"
+#include "umbra/base/bridge/cuda/owners.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/transform.h"
+#include "umbra/contract/prim/render_data.h"
 
 namespace umbra::device::gpu::backend {
 
-using ext::cuda::Replace;
+using base::bridge::cuda::Replace;
 
-Result<HeldPrimvar> UploadPrimvar(const device::Primvar& primvar,
+Result<HeldPrimvar> UploadPrimvar(const contract::prim::Primvar& primvar,
                                   cudaStream_t stream) {
   HeldPrimvar held{
       .name = std::string(primvar.name),
       .rate = primvar.rate,
-      .components = primvar.components,
+      .components = primvar.components.Value(),
       .floats = {},
       .integers = {},
       .indices = {},
@@ -50,16 +50,17 @@ Result<HeldPrimvar> UploadPrimvar(const device::Primvar& primvar,
 
 template <typename Space>
 Result<HeldPlacements> UploadPlacements(
-    std::span<const device::Placement<Space>> instances, cudaStream_t stream) {
+    std::span<const contract::prim::Placement<Space>> instances,
+    cudaStream_t stream) {
   std::vector<KeyRange> ranges;
   ranges.reserve(instances.size());
   std::vector<std::array<float, 12>> keys;
-  for (const device::Placement<Space>& instance : instances) {
+  for (const contract::prim::Placement<Space>& instance : instances) {
     ranges.push_back({
         .first = static_cast<std::uint32_t>(keys.size()),
         .count = static_cast<std::uint32_t>(instance.to_world.size()),
     });
-    for (const math::Transformd<Space, math::World>& transform :
+    for (const base::math::Transformd<Space, base::math::World>& transform :
          instance.to_world) {
       keys.push_back(RowsOf(transform));
     }
@@ -79,10 +80,11 @@ Result<HeldPlacements> UploadPlacements(
 
 // The kinds of placement uploaded: of lights and of cameras.
 template Result<HeldPlacements> UploadPlacements(
-    std::span<const device::LightInstance> instances, cudaStream_t stream);
+    std::span<const contract::prim::LightInstance> instances,
+    cudaStream_t stream);
 // See the placements of lights.
 template Result<HeldPlacements> UploadPlacements(
-    std::span<const device::Placement<math::Camera>> instances,
+    std::span<const contract::prim::Placement<base::math::Camera>> instances,
     cudaStream_t stream);
 
 }  // namespace umbra::device::gpu::backend

@@ -60,9 +60,9 @@
 #include <string_view>
 
 #include "absl/debugging/symbolize.h"
-#include "umbra/core/build_info.h"
-#include "umbra/core/safety.h"
-#include "umbra/core/version.h"
+#include "umbra/base/core/build_info.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/core/version.h"
 
 namespace umbra {
 namespace {
@@ -513,7 +513,7 @@ void ReportText::Flush() {
   size_ = 0;
   while (!text.empty()) {
     // NOLINTNEXTLINE(misc-include-cleaner): <unistd.h> declares ssize_t.
-    const ssize_t written = write(STDERR_FILENO, text.data(), text.size());
+    const ssize_t written = write(output_, text.data(), text.size());
     // A write interrupted before any byte is retried. Any other failure
     // ends the flush, since nothing is left to report it to.
     if (written < 0 && errno == EINTR) {
@@ -557,11 +557,11 @@ void ObjectList::Write(ReportText& text) const {
 // declare ucontext_t and ssize_t through internal headers.
 
 void PrepareStackTraces() {
-  const core::BuildInfo build = core::GetBuildInfo();
+  const base::core::BuildInfo build = base::core::GetBuildInfo();
   auto& version = prepared.version;
   const auto formatted =
       std::format_to_n(version.data(), version.size(), "{} ({}, {})",
-                       core::Version(), build.build_type, build.arch);
+                       base::core::Version(), build.build_type, build.arch);
   prepared.version_size =
       std::min(static_cast<std::size_t>(formatted.size), version.size());
   auto& path = prepared.program_path;

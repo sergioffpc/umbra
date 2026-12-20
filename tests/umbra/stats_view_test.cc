@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Checks the text and the JSON that `umbra stats` makes of a run's reports
+// (apps/umbra/stats_view.h). The tests check that:
+// - a frame shows its time by phase, its products, its render nodes and
+//   their devices, one figure or one subject a line;
+// - a lost render node shows the coordinator node's measures of it alone;
+// - --node keeps one render node, and names those there are when it is
+//   missing;
+// - a run of several frames shows its totals and a line per frame;
+// - the IO lines show the bytes of network mounts, when not zero, and a
+//   rate over the time blocked, when that time is not zero;
+// - the films line shows the bytes received a second of the render, but
+//   not for a lost render node or a render of no time;
+// - a run's totals sum the IO of its frames, network bytes included;
+// - a hint fired by several frames shows once;
+// - the joined JSON holds the reports and their totals.
+//
+// The reports are written here as the coordinator node writes them, from the
+// stats file of a render of examples/cornell_box.usda.
+
+#include "stats_view.h"
+
+#include <gtest/gtest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "stats_files.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/error.h"
+
+namespace umbra::umbra {
+namespace {
+
+using ::umbra::base::bridge::json::Value;
+using ::umbra::base::core::ErrorCode;
+using ::umbra::stats::FrameFile;
+using ::umbra::stats::FrameText;
+using ::umbra::stats::JoinedReport;
+using ::umbra::stats::RunText;
+
+// The report of one frame of examples/cornell_box.usda, at `frame` (a JSON
+// number, or null), that took `seconds`. Its render node 1 rendered it on
+// one CPU device. `nodes` holds more render nodes, and `members` more
+// members of the report, each with a leading comma.
+std::string Report(std::string_view frame, double seconds,
+                   std::string_view nodes = {}, std::string_view members = {}) {
+  return std::format(
+      R"({{"schema":1,"run":{{"umbra":"0.5.0","commit":null,)"
+      R"("scene":"examples/cornell_box.usda","settings":"/Render/final"}},)"
+      R"("frame":{},"seconds":{},"end_seconds":9.3,"render_seconds":8.5,)"
+      R"("peak_rss_bytes":568365056,)"
+      R"("products":[{{"file":"output/cornell_box.exr","pixels":262144,)"
+      R"("render":{{"samples_per_pixel":256,"films":9}},)"
+      R"("denoise":{{"seconds":0.75,"device":"cpu"}},)"
+      R"("write":{{"seconds":0.088,"bytes":1875930,"vars":5,"channels":15,)"
+      R"("compression":"zip","blocked_seconds":null,"major_faults":0,)"
+      R"("read_bytes":0,"written_bytes":1875968}}}}],)"
+      R"("render_nodes":[{{"number":1,"host":"render-01","passes":256,)"
+      R"("films":9,"received_bytes":113256833,"rate":30.2,)"
+      R"("passes_returned":0,"film_interval_seconds":1.0,)"
+      R"("film_seconds":0.021,)"
+      R"("load":{{"seconds":0.0035,"layers":1,"prims":35,"layer_bytes":9005,)"
+      R"("fileless_layers":0,"blocked_seconds":0.0,"major_faults":0,)"
+      R"("read_bytes":0,"written_bytes":0}},)"
+      R"("seconds":9.33,"peak_rss_bytes":181293056,)"
+      R"("sync":{{"seconds":0.012,"prims":17,"triangles":30,)"
+      R"("host_copy_bytes":6657,"prim_types":{{)"
+      R"("meshes":{{"prims":7,"work_seconds":0.0038}},)"
+      R"("instancers":{{"prims":0,"work_seconds":0.0}}}},)"
+      R"("dicing":{{"meshes":0,"work_seconds":0.0,"seconds":0.0,)"
+      R"("cpu_seconds":0.0,"cage_triangles":0,"triangles":0}}}},)"
+      R"("commit_seconds":0.0017,)"
+      R"("devices":[{{"name":"cpu0","kind":"cpu","fit":"fits",)"
+      R"("commit":{{"name":"cpu0","seconds":0.0016,"held_bytes":36712,)"
+      R"("copied_bytes":16640,"copy_seconds":0.0,"structures_kept":0,)"
+      R"("structures_refit":0,"structures_rebuilt":8,)"
+      R"("structures_seconds":0.0015,"tlas_instances":8,)"
+      R"("tlas_seconds":0.0001}},"passes":256,"dropped_samples":0,)"
+      R"("products":[{{"passes":256,"batches":126,"batch_seconds":0.067,)"
+      R"("seconds":8.47,"waiting_seconds":0.0084}}],)"
+      R"("waiting_seconds":0.933}}],)"
+      R"("film_wait_seconds":0.0045,"aside_wait_seconds":0.012,)"
+      R"("system":{{"major_faults":1,"memory_stalled_seconds":0.0,)"
+      R"("memory_limit_bytes":null,"memory_limit_reached":0,)"
+      R"("cpu_limit":null,"throttled_seconds":0.0,"cpus":12}},)"
+      R"("scene_file_system":null,"scene_file_system_kind":null}}{}]{}}})",
+      frame, seconds, nodes, members);
+}
+
+// A render node lost during the frame, as the coordinator node reports it.
+constexpr std::string_view kLostNode =
+    R"(,{"number":2,"host":"render-02","passes":128,"films":4,)"
+    R"("received_bytes":1048576,"rate":4.3,"passes_returned":6,)"
+    R"("film_interval_seconds":null,"film_seconds":null,)"
+    R"("lost":true,"reason":"its connection closed"})";
+
+// A hint, as the coordinator node reports it.
+constexpr std::string_view kHint =
+    R"(,"hints":[{"rule":"cpu-limit","figures":{},)"
+    R"("finding":"the CPU limit held umbra back",)"
+    R"("remedy":"podman run --cpus=12 ..."}])";
+
+// `text` parsed. The test fails when it is not JSON.
+Value Parsed(std::string_view text) {
+  auto value = base::bridge::json::Parse(text);
+  EXPECT_TRUE(value.has_value()) << value.error().message();
+  return value.has_value() ? std::move(*value) : Value();
+}
+
+// The frames of `reports`, as ReadStats would give them.
+std::vector<FrameFile> Frames(std::initializer_list<std::string> reports) {
+  std::vector<FrameFile> frames;
+  for (const std::string& report : reports) {
+    frames.push_back({.path = {}, .report = Parsed(report)});
+  }
+  return frames;
+}
+
+// Whether `text` holds `line` as a whole line.
+bool HasLine(std::string_view text, std::string_view line) {
+  return text.find(std::format("\n{}\n", line)) != std::string_view::npos ||
+         text.starts_with(std::format("{}\n", line));
+}
+
+TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
+  const auto text = FrameText(Parsed(Report("null", 9.34)), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  for (const std::string_view line : {
+           "Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0",
+           "Frame default: 9.34 s",
+           "  render: 8.50 s (91%)",
+           "  denoise: 750 ms (8%)",
+           "  write: 88 ms (1%)",
+           "  peak RSS: 542 MiB, coordinator node",
+           "Product output/cornell_box.exr",
+           "  pixels: 262,144",
+           "  samples per pixel: 256",
+           "  films: 9",
+           "  denoise: 750 ms, cpu",
+           "  write: 88 ms, 1.79 MiB, 5 vars, 15 channels, zip",
+           "  write IO: 0 major faults, 0 B read, 1.79 MiB written",
+           "Render node 1 (render-01)",
+           "  passes: 256, 30.2 passes/s",
+           "  films: 9 films, 108 MiB received, 13.3 MB/s, every 1.00 s, "
+           "cost 21 ms",
+           "  film wait: 5 ms",
+           "  aside wait: 12 ms",
+           "  time: 9.33 s",
+           "  load: 4 ms, 1 layer, 35 prims, 8.79 KiB",
+           "  load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written",
+           "  sync: 12 ms, 17 prims, 30 triangles, 6.5 KiB copied",
+           "    meshes: 7 prims, 4 ms",
+           "  commit: 2 ms",
+           "  peak RSS: 173 MiB",
+           "  system: 12 CPUs, 1 major fault, memory stalled 0 ms, "
+           "throttled 0 ms",
+           "  Device cpu0 (cpu): fits",
+           "    commit: 2 ms, 35.9 KiB held, 16.3 KiB copied, copy 0 ms",
+           "    structures: 8 rebuilt, 0 refit, 0 kept, 2 ms",
+           "    TLAS: 8 instances, 0 ms",
+           "    passes: 256 passes in 126 batches, each 67 ms",
+           "    waiting: 933 ms (10%)",
+       }) {
+    EXPECT_TRUE(HasLine(*text, line)) << "no line '" << line << "' in\n"
+                                      << *text;
+  }
+  EXPECT_EQ(text->find("instancers"), std::string::npos) << *text;
+  EXPECT_EQ(text->find("dicing"), std::string::npos) << *text;
+  EXPECT_EQ(text->find(';'), std::string::npos) << *text;
+}
+
+// `report` with `from` replaced by `to`, once.
+std::string Replaced(std::string report, std::string_view from,
+                     std::string_view to) {
+  const std::size_t at = report.find(from);
+  EXPECT_NE(at, std::string::npos) << "no '" << from << "' in " << report;
+  return at == std::string::npos ? report : report.replace(at, from.size(), to);
+}
+
+// The load's IO of Report(), and the write's.
+constexpr std::string_view kLoadIo = R"("read_bytes":0,"written_bytes":0})";
+constexpr std::string_view kWriteIo =
+    R"("read_bytes":0,"written_bytes":1875968})";
+
+TEST(StatsViewTest, TheIoLinesShowTheBytesOfNetworkMounts) {
+  std::string report = Replaced(
+      Report("null", 9.34), kLoadIo,
+      R"("read_bytes":0,"written_bytes":0,"network_read_bytes":1288490188,)"
+      R"("network_written_bytes":4194304})");
+  report = Replaced(
+      report, kWriteIo,
+      R"("read_bytes":0,"written_bytes":1875968,"network_read_bytes":0,)"
+      R"("network_written_bytes":1875968})");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  for (const std::string_view line : {
+           "  load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written, "
+           "1.2 GiB read from network mounts, "
+           "4 MiB written to network mounts",
+           "  write IO: 0 major faults, 0 B read, 1.79 MiB written, "
+           "1.79 MiB written to network mounts",
+       }) {
+    EXPECT_TRUE(HasLine(*text, line)) << "no line '" << line << "' in\n"
+                                      << *text;
+  }
+}
+
+// The dicing line counts the cage's triangles, as it counts the triangles
+// diced from them. A render node that dices 2 meshes of 1,536 cage
+// triangles shows "1,536 cage triangles".
+TEST(StatsViewTest, TheDicingLineCountsTheCageTriangles) {
+  const std::string report =
+      Replaced(Report("null", 9.34),
+               R"("dicing":{"meshes":0,"work_seconds":0.0,"seconds":0.0,)"
+               R"("cpu_seconds":0.0,"cage_triangles":0,"triangles":0})",
+               R"("dicing":{"meshes":2,"work_seconds":0.0,"seconds":0.0,)"
+               R"("cpu_seconds":0.0,"cage_triangles":1536,"triangles":24576})");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_NE(text->find("2 meshes"), std::string::npos) << *text;
+  EXPECT_NE(text->find("1,536 cage triangles, 24,576 triangles"),
+            std::string::npos)
+      << *text;
+}
+
+// The scene's file system shows its kind beside its type.
+TEST(StatsViewTest, TheScenesFileSystemShowsItsKind) {
+  const std::string report =
+      Replaced(Report("null", 9.34),
+               R"("scene_file_system":null,"scene_file_system_kind":null)",
+               R"("scene_file_system":"virtiofs",)"
+               R"("scene_file_system_kind":"other")");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(HasLine(*text, "  scene file system: virtiofs, other mount"))
+      << *text;
+}
+
+TEST(StatsViewTest, TheIoLinesLeaveOutNullOrZeroNetworkBytes) {
+  std::string report =
+      Replaced(Report("null", 9.34), kLoadIo,
+               R"("read_bytes":0,"written_bytes":0,"network_read_bytes":0,)"
+               R"("network_written_bytes":0})");
+  report = Replaced(
+      report, kWriteIo,
+      R"("read_bytes":0,"written_bytes":1875968,"network_read_bytes":null,)"
+      R"("network_written_bytes":null})");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(HasLine(*text,
+                      "  load IO: blocked 0 ms, 0 major faults, 0 B read, "
+                      "0 B written"))
+      << *text;
+  EXPECT_TRUE(HasLine(*text,
+                      "  write IO: 0 major faults, 0 B read, "
+                      "1.79 MiB written"))
+      << *text;
+  EXPECT_EQ(text->find("network"), std::string::npos) << *text;
+}
+
+// A write blocked for 500 ms that wrote 1.79 MiB moved 3.8 MB a second
+// while blocked.
+TEST(StatsViewTest, AnIoLineShowsItsThroughputWhileBlocked) {
+  const std::string report = Replaced(
+      Report("null", 9.34), R"("compression":"zip","blocked_seconds":null,)",
+      R"("compression":"zip","blocked_seconds":0.5,)");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(HasLine(*text,
+                      "  write IO: blocked 500 ms, 0 major faults, 0 B read, "
+                      "1.79 MiB written, 3.8 MB/s while blocked"))
+      << *text;
+}
+
+// A render of no time gives its films no rate.
+TEST(StatsViewTest, TheFilmsLineHasNoRateOverNoTime) {
+  const std::string report =
+      Replaced(Report("null", 9.34), R"("render_seconds":8.5,)",
+               R"("render_seconds":0.0,)");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(HasLine(*text,
+                      "  films: 9 films, 108 MiB received, every 1.00 s, "
+                      "cost 21 ms"))
+      << *text;
+}
+
+TEST(StatsViewTest, ALostRenderNodeShowsTheCoordinatorNodesMeasuresAlone) {
+  const auto text =
+      FrameText(Parsed(Report("1001", 9.34, kLostNode)), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(HasLine(*text, "Frame 1001: 9.34 s")) << *text;
+  EXPECT_TRUE(
+      HasLine(*text, "Render node 2 (render-02), lost: its connection closed"))
+      << *text;
+  EXPECT_TRUE(HasLine(*text, "  returned: 6 passes")) << *text;
+  EXPECT_TRUE(
+      text->ends_with("Render node 2 (render-02), lost: its connection closed\n"
+                      "  passes: 128, 4.3 passes/s\n"
+                      "  returned: 6 passes\n"
+                      "  films: 4 films, 1 MiB received\n"))
+      << *text;
+}
+
+TEST(StatsViewTest, NodeKeepsOneRenderNode) {
+  const auto text =
+      FrameText(Parsed(Report("1001", 9.34, kLostNode)), std::uint64_t{2});
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_EQ(*text,
+            "Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0\n"
+            "Frame 1001: 9.34 s\n"
+            "Render node 2 (render-02), lost: its connection closed\n"
+            "  passes: 128, 4.3 passes/s\n"
+            "  returned: 6 passes\n"
+            "  films: 4 films, 1 MiB received\n");
+}
+
+TEST(StatsViewTest, NodeNamesTheRenderNodesThereAre) {
+  const auto text =
+      FrameText(Parsed(Report("1001", 9.34, kLostNode)), std::uint64_t{3});
+  ASSERT_FALSE(text.has_value());
+  EXPECT_EQ(text.error().code(), ErrorCode::kInvalidArgument);
+  EXPECT_EQ(text.error().message(),
+            "stats: frame 1001 has no render node 3; it has 1, 2");
+}
+
+TEST(StatsViewTest, ARunShowsItsTotalsAndALinePerFrame) {
+  const std::vector<FrameFile> frames = Frames({
+      Report("1", 10.0, {}, kHint),
+      Report("2", 12.0, {}, kHint),
+  });
+  EXPECT_EQ(RunText(frames),
+            "Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0\n"
+            "Frames 1 to 2: 2 frames in 22.00 s\n"
+            "  render: 17.00 s (77%), 8.50 s a frame\n"
+            "  denoise: 1.50 s (7%), 750 ms a frame\n"
+            "  write: 176 ms (1%), 88 ms a frame\n"
+            "  slowest frame: 2, 12.00 s\n"
+            "  peak RSS: 542 MiB, coordinator node, frame 1\n"
+            "  load IO: blocked 0 ms, 0 B read, 0 B written\n"
+            "  write IO: 0 B read, 3.58 MiB written\n"
+            "  films: 216 MiB received, 13.3 MB/s\n"
+            "Frame 1: 10.00 s, render 8.50 s\n"
+            "Frame 2: 12.00 s, render 8.50 s\n"
+            "hint: the CPU limit held umbra back\n"
+            "      podman run --cpus=12 ...\n");
+}
+
+// Frame 2 loaded its stage from NFS: 1.2 GiB read and 4 MiB written,
+// blocked for 500 ms. The totals hold its bytes, which frame 1 lacks.
+std::vector<FrameFile> FramesWithANetworkLoad() {
+  return Frames({
+      Report("1", 10.0),
+      Replaced(Report("2", 12.0),
+               R"("blocked_seconds":0.0,"major_faults":0,)"
+               R"("read_bytes":0,"written_bytes":0})",
+               R"("blocked_seconds":0.5,"major_faults":0,)"
+               R"("read_bytes":0,"written_bytes":0,)"
+               R"("network_read_bytes":1288490188,)"
+               R"("network_written_bytes":4194304})"),
+  });
+}
+
+TEST(StatsViewTest, ARunSumsTheBytesOfNetworkMounts) {
+  const std::string text = RunText(FramesWithANetworkLoad());
+  EXPECT_TRUE(HasLine(text,
+                      "  load IO: blocked 500 ms, 0 B read, 0 B written, "
+                      "1.2 GiB read from network mounts, "
+                      "4 MiB written to network mounts, "
+                      "2.6 GB/s while blocked"))
+      << text;
+}
+
+TEST(StatsViewTest, TheJoinedTotalsHoldTheBytesOfNetworkMounts) {
+  const Value joined = JoinedReport(FramesWithANetworkLoad());
+  const Value* const totals = base::bridge::json::Find(joined, "totals");
+  ASSERT_NE(totals, nullptr);
+  const auto written = base::bridge::json::Serialize(*totals);
+  ASSERT_TRUE(written.has_value());
+  EXPECT_TRUE(written->contains(
+      R"("load_blocked_seconds":0.5,"load_read_bytes":0,)"
+      R"("load_written_bytes":0,"load_network_read_bytes":1288490188,)"
+      R"("load_network_written_bytes":4194304,"write_read_bytes":0,)"))
+      << *written;
+}
+
+TEST(StatsViewTest, TheJoinedReportHoldsTheReportsAndTheirTotals) {
+  const std::vector<FrameFile> frames = Frames({
+      Report("1", 10.0),
+      Report("2", 12.0),
+  });
+  const Value joined = JoinedReport(frames);
+  const Value* const totals = base::bridge::json::Find(joined, "totals");
+  ASSERT_NE(totals, nullptr);
+  const auto written = base::bridge::json::Serialize(*totals);
+  ASSERT_TRUE(written.has_value());
+  EXPECT_EQ(*written,
+            R"({"frames":2,"seconds":22.0,"render_seconds":17.0,)"
+            R"("denoise_seconds":1.5,"write_seconds":0.176,)"
+            R"("peak_rss_bytes":568365056,"load_blocked_seconds":0.0,)"
+            R"("load_read_bytes":0,"load_written_bytes":0,)"
+            R"("write_read_bytes":0,"write_written_bytes":3751936,)"
+            R"("received_bytes":226513666})");
+  const Value* const reports = base::bridge::json::Find(joined, "frames");
+  ASSERT_NE(reports, nullptr);
+  EXPECT_EQ(std::get<base::bridge::json::Array>(reports->data()).size(), 2U);
+}
+
+}  // namespace
+}  // namespace umbra::umbra

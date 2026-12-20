@@ -11,10 +11,17 @@ conversion. Three records decide that rule for narrower cases:
 This decision revises docs/adr/0057-the-protocol-has-no-version-of-its-own.md
 on one point: the protocol carries every duration as nanoseconds.
 
+It revises docs/adr/0002-cli-diagnostics-on-stderr.md and
+docs/adr/0023-phases-are-timed-and-reported.md on one point too: a size in
+bytes is written with three significant digits, not with one decimal (rule
+11).
+
 It is built module by module. At the decision, umbra's code held about 500
 declarations of a raw `float`, `double`, integer or `std::string` that carry
 a unit or an identity. The angles and the lengths are the first to be typed
-(#851). That work revised rule 2 on the calls into a dependency.
+(#851). That work revised rule 2 on the calls into a dependency. The last
+step of rule 10 (#857) revised rules 2 and 10 on the exceptions: those of
+`umbra-raw-arithmetic` are a list beside its matcher, not `NOLINT`s.
 
 A raw number says nothing of what it is. umbra's code shows it:
 
@@ -72,11 +79,14 @@ None of this is a bug today. Every one of them compiles when it becomes one.
      Hydra's values. So is a call its bridge does not wrap, as some of the
      CUDA runtime's.
 
-   An exception is listed by its `NOLINT` and its reason.
+   Under the `umbra-unit-*` rules, an exception is listed by its `NOLINT`
+   and its reason. Under `umbra-raw-arithmetic`, it is an entry of that
+   rule's list (rule 10).
 3. **Identities, indices and counts.**
    - An identity only compares: a render node, a CUDA ordinal, a NUMA node,
      a port, a prim. It is an `enum class` with an explicit underlying type,
-     as `device`'s prim ids are.
+     as `device`'s prim ids are. A render node's id, a NUMA node and a CUDA
+     ordinal live in `identity`, apart from the numbers of `quantity`.
    - An index orders and steps: a frame, a pass, a render product. It is an
      `Index<Tag>`. The difference of two indices is a `Count<Tag>`. An index
      plus a count is an index. Two indices do not add. An index's position
@@ -125,14 +135,17 @@ None of this is a bug today. Every one of them compiles when it becomes one.
    sentinel. A quantity that may be absent is an `std::optional` on the
    host. In a record a GPU reads, it sits beside an `enum class` that says
    whether it is there. A color is a `device::Color`, whose three floats are
-   the only raw ones. A normal is a `math::Normal<World>`, also in a pixel's
-   value. A parameter without unit and within [0, 1], such as a roughness,
-   is a `Fraction`.
+   the only raw ones. A normal is a `math::Normal<World>`. A pixel's value
+   holds the mean of its samples' normals. That mean is shorter than 1, so
+   it is a `math::Vector<World>`, as a sum of normals is. A parameter
+   without unit and within [0, 1], such as a roughness, is a `Fraction`.
 9. **The network, builds and rationals.**
    - There is one IPv4 address and one `cluster::Endpoint`. mDNS's own
      address stands at its bridge. A port is an identity.
    - A host's name is a `HostName` and a cluster's a `ClusterName`, neither
      a bare string.
+   - The address, the port and the host's name live in the module
+     `identity`, apart from the numbers of `quantity`.
    - A version and a commit travel together as `cluster::Build`, wherever
      they appear.
    - One `Rational`, with a signed numerator and denominator, is every exact
@@ -145,6 +158,10 @@ None of this is a bug today. Every one of them compiles when it becomes one.
        whose name says a unit or a role:
        - `umbra-unit-geometry` for the angles and the lengths: an angle, a
          distance, a radius, a depth, an aperture...;
+       - `umbra-unit-identity` for the identities, the indices and the
+         counts of rule 3, where a module has migrated them: a raw integer
+         named for a frame, a pass, a product, the samples per pixel, an
+         index, an ordinal, a session, a render node or a NUMA node;
        - `umbra-unit-field`, `umbra-unit-parameter` and `umbra-unit-return`
          for the others. They are a duration, bytes, a percentage, a frame,
          a pass, an index, an ordinal, a session, a port, a host, a commit,
@@ -153,10 +170,16 @@ None of this is a bug today. Every one of them compiles when it becomes one.
        `ext/` and the encoders are exempt. An exception elsewhere is a
        `NOLINT` with its reason. Each module's warnings become errors once
        it is migrated. The angles and the lengths become errors apart from
-       the rest.
+       the rest. So do the identities, the indices and the counts.
     2. Last, once every module is migrated, no public header of
        `include/umbra/` holds a raw arithmetic member or parameter outside a
-       listed set of exceptions.
+       listed set of exceptions. `umbra-raw-arithmetic` fails on any other.
+       It exempts the bridges, `base/quantity`, which implements the typed
+       numbers, and the encoders. Its other exceptions live only in the
+       reviewed list of its query file,
+       `checks/queries/umbra-raw-arithmetic.query`. The list groups them by
+       reason, one reason per group. A `NOLINT` does not suppress the rule,
+       so a new exception is a new entry, reviewed with its pull request.
 11. **A quantity writes itself with its unit.** Each unit has a
     `std::formatter`. It is host-only, since `std::format` is not on the
     device. So `std::format("{}", distance)` and every log line write a
@@ -164,19 +187,29 @@ None of this is a bug today. Every one of them compiles when it becomes one.
     it scales:
     - by SI prefixes, a step of 1000: millimeters, meters, kilometers;
       candelas; nits;
-    - by binary prefixes, a step of 1024, for bytes (KiB, MiB, GiB).
-      `core::FormatBytes` becomes this formatter;
+    - by binary prefixes, a step of 1024, for bytes (KiB, MiB, GiB). This
+      formatter is the one way a size is written. `core::FormatBytes` is
+      gone;
     - by the divisions of time, for durations: ns, µs, ms, s, then minutes
       and hours;
     - not at all, for kelvin, nanometers, stops and angles. Angles are
       written in degrees whatever they hold.
 
-    A fraction is written as a percentage. Identities, indices and counts are
-    written as numbers. By default a value has three significant digits. An
-    option of the format fixes its unit, for columns that align. What
-    programs read keeps raw numbers, with the unit in the key's name: JSON,
-    reports for machines, the wire and the files. The text the diagnostics
-    write today does not change where it already shows a unit.
+    A fraction is written as a percentage, with no space before its sign
+    (`12.5%`). An option of its format fixes its decimals and its width:
+    none (`15%`), one (`1.8%`), and a column of three digits (`  5%`). A
+    percentage that is not rounded to the nearest is rounded before it is
+    written. A progress line's is rounded down. Those that add up to 100
+    are shared out by Hamilton's method. Identities, indices and counts are
+    written as numbers. By default a value has three significant digits, and
+    no trailing zeros. An option of the format fixes its unit, for columns
+    that align. What programs read keeps raw numbers, with the unit in the
+    key's name: JSON, reports for machines, the wire and the files.
+
+    The text the diagnostics write does not change where it already shows a
+    unit, with one exception. A size had one decimal (`512.0 MiB`, `9.8
+    GiB`). It has the three significant digits of every quantity (`512 MiB`,
+    `9.77 GiB`).
 
 ## Considered options
 

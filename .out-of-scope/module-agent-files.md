@@ -15,11 +15,11 @@ the agent works there. The file would say four things: what the module is,
 which ADRs govern it, where its tests are and what it must not depend on.
 Each of the four has an owner, so a file per module would copy all four:
 
-- **What the module is** is in `src/<module>/README.md`. CONTRIBUTING.md
+- **What the module is** is in `src/<group>/<module>/README.md`. CONTRIBUTING.md
   requires every module to have one.
 - **Where its tests are** follows one convention for every module:
-  `tests/<module>/`, built as `umbra_<module>_tests`. That is one line of
-  the root `CLAUDE.md`, not a line per module.
+  `tests/<group>/<module>/`, built as `umbra_<group>_<module>_tests`. That
+  is one line of the root `CLAUDE.md`, not a line per module.
 - **What it must not depend on** is checked by a tool.
   `python3 -m forge lint --only modules` fails when a module reaches a
   target it must stay apart from. The lint tells an agent that breaks the
@@ -29,7 +29,8 @@ Each of the four has an owner, so a file per module would copy all four:
 
 A file per module adds only one thing: its text loads by itself. Even that
 fails for a whole module. A module's files lie in three places:
-`src/<module>/`, `include/umbra/<module>/` and `tests/<module>/`. A
+`src/<group>/<module>/`, `include/umbra/<group>/<module>/` and
+`tests/<group>/<module>/`. A
 `CLAUDE.md` in the first is not loaded for a header in the second. Covering
 all three takes three files per module. The alternative, a rule under
 `.claude/rules/`, is a third kind of `.claude/` file to commit.

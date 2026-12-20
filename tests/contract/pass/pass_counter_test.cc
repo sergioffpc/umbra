@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests the counter that devices take their sample passes from
+// (include/umbra/contract/pass/pass_counter.h). The counter is right when
+// these hold:
+//
+// - A device that fails to hand its film over before a wait renders no
+//   batch it takes after, and that batch goes back to the feed. So no pass
+//   a failed device took is held for good.
+// - A slower device that refuses the passes left leaves them to the faster
+//   one. On a counter of its own, it leaves the product. On a feed, it
+//   hands its film over, as when no pass is at hand, and waits.
+// - A device that refused takes the passes once the faster device leaves.
+// - A device that starts a product ahead of the devices the counter expects
+//   takes one pass first.
+//
+// The tests give the devices their times per pass before they render. The
+// batches' own times, read from the clock, change no decision.
+
+#include "umbra/contract/pass/pass_counter.h"
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <expected>
+#include <latch>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/blocks.h"
+#include "umbra/contract/pass/pass_feed.h"
+
+namespace umbra::contract::pass {
+namespace {
+
+using base::quantity::PassCount;
+using base::quantity::PassIndex;
+using base::quantity::SampleCount;
+using film::PassBatch;
+
+// The passes [first, end), as a batch.
+PassBatch Passes(std::uint32_t first, std::uint32_t end) {
+  return {.first = PassIndex(first), .end = PassIndex(end)};
+}
+
+// A feed that takes lost passes back, as a render node's does. Its one
+// block comes while its device hands its film over before a wait.
+class TakingBackFeed final : public PassFeed {
+ public:
+  film::PassBatch Take(PassCount /*size*/) override { return {}; }
+
+  film::PassBatch TakeOrIdle(PassCount /*size*/, FeedIdle& idle) override {
+    if (given_) {
+      return {};
+    }
+    idle.BeforeWait();
+    given_ = true;
+    return Passes(0, 4);
+  }
+
+  [[nodiscard]] bool CanTakeBack() const override { return true; }
+
+  void Lost(const film::LostPasses& lost) override { lost_.push_back(lost); }
+
+  // The passes lost, in the order they came back.
+  [[nodiscard]] const std::vector<film::LostPasses>& lost() const {
+    return lost_;
+  }
+
+ private:
+  bool given_ = false;
+  std::vector<film::LostPasses> lost_;
+};
+
+// A device whose hand-over fails before a wait renders no batch it takes
+// after. That batch goes back to the feed, none of it finished.
+TEST(PassCounterTest, ABatchTakenAfterAFailedHandOverGoesBack) {
+  TakingBackFeed feed;
+  PassCounter passes(SampleCount(16), feed);
+  BatchLog log;
+  std::vector<PassBatch> rendered;
+
+  const auto result = passes.ForEachBatch(
+      BatchSize::Fixed(PassCount(2)), log,
+      [&rendered](PassBatch batch) -> std::expected<void, base::core::Error> {
+        rendered.push_back(batch);
+        return {};
+      },
+      []() -> std::expected<void, base::core::Error> {
+        return std::unexpected(base::core::Error(
+            base::core::ErrorCode::kUnavailable, "the copy failed"));
+      });
+
+  ASSERT_FALSE(result.has_value());
+  EXPECT_TRUE(rendered.empty());
+  ASSERT_EQ(feed.lost().size(), 1U);
+  EXPECT_EQ(feed.lost().front().ranges, film::PassRanges{Passes(0, 4)});
+  EXPECT_EQ(feed.lost().front().finished, PassCount());
+}
+
+// What a batch renders into: success, or a failure.
+using Rendered = std::expected<void, base::core::Error>;
+
+// A device of 1 ms a pass, which takes one pass at a time. Its first batch
+// holds until the test releases it. It renders on a thread of its own.
+class FastDevice {
+ public:
+  // Renders from `passes`. Its first batch fails, once released, when
+  // `fails` says so.
+  enum class Fails : std::uint8_t { kNo, kFirstBatch };
+
+  FastDevice(PassCounter& passes, Fails fails) {
+    size_.Rendered(PassCount(1), std::chrono::milliseconds(1));
+    thread_ = std::jthread([this, &passes, fails] {
+      static_cast<void>(passes.ForEachBatch(
+          size_, log_, [this, fails](PassBatch /*batch*/) -> Rendered {
+            if (std::exchange(first_, Batch::kLater) == Batch::kFirst) {
+              holding_.count_down();
+              release_.wait();
+              if (fails == Fails::kFirstBatch) {
+                return std::unexpected(base::core::Error(
+                    base::core::ErrorCode::kUnavailable, "the launch failed"));
+              }
+            }
+            return {};
+          }));
+    });
+    holding_.wait();
+  }
+
+  // Lets the first batch end, and waits for the device to leave.
+  void Release() {
+    release_.count_down();
+    thread_.join();
+  }
+
+  // The device's batches.
+  [[nodiscard]] const BatchLog& log() const { return log_; }
+
+ private:
+  // Whether the next batch is the device's first.
+  enum class Batch : std::uint8_t { kFirst, kLater };
+
+  BatchSize size_ = BatchSize::Fixed(PassCount(1));
+  BatchLog log_;
+  Batch first_ = Batch::kFirst;
+  std::latch holding_{1};
+  std::latch release_{1};
+  std::jthread thread_;
+};
+
+// The size of a device of 10 s a pass: far slower than FastDevice.
+BatchSize SlowSize() {
+  BatchSize size;
+  size.Rendered(PassCount(1), std::chrono::seconds(10));
+  return size;
+}
+
+// A slower device leaves a counter of its own to the faster device. The
+// faster device holds its first pass. The slower one would render one of
+// the 15 passes left in 10 s, while the faster renders all of them in
+// 15 ms. So it takes none, and leaves the product.
+TEST(PassCounterTest, ASlowerDeviceLeavesTheTailToTheFasterOne) {
+  PassCounter passes(SampleCount(16));
+  FastDevice fast(passes, FastDevice::Fails::kNo);
+  BatchSize slow = SlowSize();
+  BatchLog log;
+  const Rendered rendered =
+      passes.ForEachBatch(slow, log, [](PassBatch /*batch*/) -> Rendered {
+        ADD_FAILURE() << "the slower device rendered a batch";
+        return {};
+      });
+  fast.Release();
+
+  EXPECT_TRUE(rendered.has_value());
+  EXPECT_EQ(log.passes(), PassCount());
+  EXPECT_EQ(fast.log().passes(), PassCount(16));
+}
+
+// A refused batch on a feed counts as none at hand. The slower device hands
+// its film over, and waits. It takes nothing of what the faster device
+// renders, and leaves once the feed ends.
+TEST(PassCounterTest, ARefusedBatchOnAFeedCountsAsNoneAtHand) {
+  BlockFeed feed;
+  feed.Give(Passes(0, 16));
+  PassCounter passes(SampleCount(16), feed);
+  FastDevice fast(passes, FastDevice::Fails::kNo);
+  std::atomic<int> idles{0};
+  std::latch idled(1);
+  BatchLog log;
+  std::jthread slow([&] {
+    BatchSize size = SlowSize();
+    const Rendered rendered = passes.ForEachBatch(
+        size, log, [](PassBatch /*batch*/) -> Rendered { return {}; },
+        [&]() -> Rendered {
+          if (idles.fetch_add(1) == 0) {
+            idled.count_down();
+          }
+          return {};
+        });
+    EXPECT_TRUE(rendered.has_value());
+  });
+  idled.wait();
+  feed.Give({});
+  fast.Release();
+  slow.join();
+
+  EXPECT_EQ(log.passes(), PassCount());
+  EXPECT_EQ(fast.log().passes(), PassCount(16));
+}
+
+// The limit goes when the faster device leaves. The faster device fails on
+// its first pass. The slower device, alone, then takes the other 15.
+TEST(PassCounterTest, ADeviceThatRefusedTakesOnceTheFasterLeaves) {
+  BlockFeed feed;
+  feed.Give(Passes(0, 16));
+  PassCounter passes(SampleCount(16), feed);
+  FastDevice fast(passes, FastDevice::Fails::kFirstBatch);
+  std::latch idled(1);
+  std::atomic<int> idles{0};
+  BatchLog log;
+  std::jthread slow([&] {
+    BatchSize size = SlowSize();
+    const Rendered rendered = passes.ForEachBatch(
+        size, log, [](PassBatch /*batch*/) -> Rendered { return {}; },
+        [&]() -> Rendered {
+          if (idles.fetch_add(1) == 0) {
+            idled.count_down();
+          }
+          return {};
+        });
+    EXPECT_TRUE(rendered.has_value());
+  });
+  idled.wait();
+  fast.Release();
+  feed.Give({});
+  slow.join();
+
+  EXPECT_EQ(fast.log().passes(), PassCount());
+  EXPECT_EQ(log.passes(), PassCount(15));
+}
+
+// A device that starts a product before the other device the counter
+// expects takes one pass first, though its time asks for all 16. Then,
+// still alone, it takes the other 15.
+TEST(PassCounterTest, ADeviceAheadOfTheOthersTakesOnePassFirst) {
+  PassCounter passes(SampleCount(16));
+  passes.ExpectDevices(base::quantity::DeviceCount(2));
+  BatchSize size;
+  size.Rendered(PassCount(1), std::chrono::milliseconds(1));
+  BatchLog log{base::quantity::BatchCount(16)};
+  const Rendered rendered = passes.ForEachBatch(
+      size, log, [](PassBatch /*batch*/) -> Rendered { return {}; });
+
+  EXPECT_TRUE(rendered.has_value());
+  ASSERT_EQ(log.records().size(), 2U);
+  EXPECT_EQ(log.records().front().passes, PassCount(1));
+  EXPECT_EQ(log.passes(), PassCount(16));
+}
+
+}  // namespace
+}  // namespace umbra::contract::pass

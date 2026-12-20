@@ -5,9 +5,9 @@
 // builds them. A GAS holds the geometry of a prototype or of a light's shape.
 // The IAS holds their instances. Every ray of a launch traverses the IAS. An
 // acceleration structure is a BVH over bounding boxes. See
-// include/umbra/device/accel_update.h for BVHs, and for when one is built,
-// refitted or rebuilt. See pipeline.h for the traversable graph a ray walks,
-// and for how motion keys are interpolated.
+// include/umbra/device/memory/accel_update.h for BVHs, and for when one is
+// built, refitted or rebuilt. See pipeline.h for the traversable graph a ray
+// walks, and for how motion keys are interpolated.
 
 #pragma once
 
@@ -20,8 +20,8 @@
 #include <string_view>
 
 #include "support.h"
-#include "umbra/core/safety.h"
-#include "umbra/ext/cuda/owners.h"
+#include "umbra/base/bridge/cuda/owners.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -29,7 +29,7 @@ namespace umbra::device::gpu::backend {
 
 // The builds and refits of a device's GASes during one commit. BuildAccel
 // counts them here, for the commit's figures
-// (include/umbra/device/commit_figures.h).
+// (include/umbra/contract/metric/commit_figures.h).
 struct BuildTally {
   // The GASes built anew.
   std::uint64_t builds = 0;
@@ -58,7 +58,8 @@ struct Gpu {
 // The visibility masks of the instances of the IAS, one bit each. A ray
 // meets an instance only when the ray's mask and the instance's mask share
 // a bit. Geometry and lights each have a bit of their own. A ray can thus
-// see one and not the other. The placeholder integrator's rays see both.
+// see one and not the other. A path's rays and its shadow rays see both, as
+// a CPU's do.
 inline constexpr std::uint32_t kGeometryMask = 1U << 0U;
 inline constexpr std::uint32_t kLightMask = 1U << 1U;
 
@@ -80,7 +81,7 @@ inline constexpr float kMotionEnd = 1.0F;
 // holds the structure. A build anew replaces both. A refit keeps both.
 struct AccelStructure {
   // The built structure, of the size OptiX asked for.
-  ext::cuda::DeviceBuffer memory;
+  base::bridge::cuda::DeviceBuffer memory;
   // What an instance or motion transform points to, and what optixTrace
   // starts from for the IAS.
   OptixTraversableHandle handle = 0;
@@ -93,11 +94,13 @@ struct AccelStructure {
 // structure built with OPTIX_BUILD_FLAG_ALLOW_UPDATE. Waits for the build,
 // so that the inputs may be freed when it returns. Counts the build, and
 // its time, into the GPU's tally, if there is one. Fails with OptiX's or
-// CUDA's message. A build anew that fails leaves `accel` as it was.
-[[nodiscard]] Result<void> BuildAccel(const Gpu& gpu,
-                                      const OptixAccelBuildOptions& options,
-                                      std::span<const OptixBuildInput> inputs,
-                                      AccelStructure& accel);
+// CUDA's message. A build anew that fails leaves `accel` as it was. The build
+// writes the properties that `emitted` asks for, such as its box, into the
+// GPU memory each names.
+[[nodiscard]] Result<void> BuildAccel(
+    const Gpu& gpu, const OptixAccelBuildOptions& options,
+    std::span<const OptixBuildInput> inputs, AccelStructure& accel,
+    std::span<const OptixAccelEmitDesc> emitted = {});
 
 // The options of a build of `flags` (OptixBuildFlags), as `operation`, with
 // `keys` motion keys over the shutter (MotionOptions).

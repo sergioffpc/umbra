@@ -2,12 +2,14 @@
 // Copyright The Umbra Authors
 //
 // How a CPU device counts the bytes that Embree allocates for it: its BVHs,
-// and what Embree keeps beside them. include/umbra/device/commit_figures.h
-// says what a device counts, and why.
+// and what Embree keeps beside them.
+// include/umbra/contract/metric/commit_figures.h says what a device counts, and
+// why.
 //
-// The process has one Embree device (include/umbra/ext/embree/embree.h).
-// Every CPU device builds its BVHs with it. Embree reports every allocation
-// and free to one memory monitor function, on the thread that makes it.
+// The process has one Embree device
+// (include/umbra/base/bridge/embree/embree.h). Every CPU device builds its BVHs
+// with it. Embree reports every allocation and free to one memory monitor
+// function, on the thread that makes it.
 //
 // The monitor charges each allocation to the device whose arena the calling
 // thread is in. That works for two reasons:
@@ -33,7 +35,8 @@
 #include <atomic>
 #include <cstdint>
 
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -58,16 +61,17 @@ class EmbreeMemory {
 
   // The bytes held now. It is 0 when frees outnumber allocations, as when
   // a BVH built before the account existed is freed.
-  [[nodiscard]] std::uint64_t bytes() const;
+  [[nodiscard]] base::quantity::Bytes bytes() const;
 
   // Counts `bytes` allocated, or freed when negative. Callable from any
   // thread at once.
+  // NOLINTNEXTLINE(umbra-unit-parameter): Embree's signed count of bytes.
   void Add(std::int64_t bytes);
 
  private:
   // See id().
   std::uint64_t id_;
-  // The sum of what Add counted. Relaxed: it orders nothing else.
+  // The sum of what Add counted, in bytes. Relaxed: it orders nothing else.
   std::atomic<std::int64_t> bytes_{0};
 };
 

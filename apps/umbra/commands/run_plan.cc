@@ -7,10 +7,12 @@
 
 #include "commands/run_plan.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <optional>
 #include <print>
 #include <string>
@@ -22,17 +24,20 @@
 #include "commands/command.h"
 #include "commands/render_request.h"
 #include "frames.h"
-#include "umbra/coordinator/coordinator.h"
-#include "umbra/core/error.h"
-#include "umbra/delegate/session.h"
-#include "umbra/ext/json/json.h"
-#include "umbra/resume/run_directory.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/build.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/time_code.h"
+#include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/coordinator/run/coordinator_node.h"
+#include "umbra/render/frontend/session/session.h"
 
 namespace umbra::commands {
 namespace {
 
-using core::Error;
-using core::ErrorCode;
+using base::core::Error;
+using base::core::ErrorCode;
 
 // What a run of a request renders, as its plan resolves it from the
 // scene's layers before anything is created: its frames and where they go.
@@ -55,29 +60,37 @@ struct ResolvedRun {
 // their payloads. It works out the frames, and names the run directory,
 // which it does not look at. On failure, ResolveRun reports the error and
 // returns the exit status:
+// - a usage error when the name or the stage chooses no single
+//   RenderSettings prim;
 // - a usage error when the run renders several frames, and a product's
 //   name has no frame token;
 // - a failure when the scene cannot be read, or the frames are invalid.
 std::expected<ResolvedRun, int> ResolveRun(const RenderRequest& request) {
-  auto read = delegate::ReadRenderPlan(request.scene, request.settings);
+  auto read = ReadScenePlan(request.scene, request.settings);
   if (!read.has_value()) {
-    return std::unexpected(Failure(read.error()));
+    return std::unexpected(read.error());
   }
   auto frames = umbra::FramesOf(request.frames, read->time_codes, request.step);
   if (!frames.has_value()) {
     return std::unexpected(Failure(frames.error()));
   }
-  if (auto checked = resume::CheckFrameTokens(read->products, frames->count());
+  // The check asks only whether the run has several frames, so a count
+  // beyond 32 bits is clamped.
+  const base::quantity::FrameCount count(
+      static_cast<std::uint32_t>(std::min<std::uint64_t>(
+          frames->count(), std::numeric_limits<std::uint32_t>::max())));
+  if (auto checked =
+          coordinator::directory::CheckFrameTokens(read->products, count);
       !checked.has_value()) {
     return std::unexpected(UsageError(checked.error()));
   }
   const std::optional<umbra::FrameRange> range = frames->range();
   return ResolvedRun{
-      .settings_directory = resume::SettingsDirectory(
+      .settings_directory = coordinator::directory::SettingsDirectory(
           request.root, request.scene, read->settings),
-      .directory = resume::RunDirectory(
+      .directory = coordinator::directory::RunDirectory(
           request.root, request.scene, read->settings,
-          range.has_value() ? std::optional(resume::RunFrames{
+          range.has_value() ? std::optional(coordinator::directory::RunFrames{
                                   .first = range->start,
                                   .last = range->end,
                                   .step = frames->step(),
@@ -104,26 +117,25 @@ std::expected<std::string, Error> AbsoluteScene(std::string_view scene) {
   return absolute.lexically_normal().string();
 }
 
-// The version of the fields of the line that `umbra render --dry-run`
-// prints. The README documents the line, and penumbra checks it. Its
-// format outlives a build, since penumbra reads the line of whichever
-// build a job's image holds
-// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
-constexpr int kDryRunSchema = 1;
-
 // The line that `umbra render --dry-run` prints for `run` of `request`.
-// It holds:
-// - the version of its fields;
+// The README documents it. penumbra reads it, from its own release alone,
+// and refuses a line of another build than its own. So the line carries no
+// schema (docs/adr/0057-the-protocol-has-no-version-of-its-own.md). It
+// holds:
+// - umbra's version, and the commit it is built from, in full;
 // - the scene's name;
 // - the settings' name;
 // - the settings' directory, as an absolute path;
 // - the time codes the run would render, with null for the default time.
-ext::json::Value DryRunLine(const RenderRequest& request,
-                            const ResolvedRun& run) {
-  ext::json::Array frames;
-  for (const std::optional<double> time_code : TimeCodesOf(run.frames)) {
-    frames.push_back(time_code.has_value() ? ext::json::Value(*time_code)
-                                           : ext::json::Value(nullptr));
+base::bridge::json::Value DryRunLine(const RenderRequest& request,
+                                     const ResolvedRun& run) {
+  base::bridge::json::Array frames;
+  for (const std::optional<base::quantity::TimeCode> time_code :
+       TimeCodesOf(run.frames)) {
+    // The line holds each time code as its number.
+    frames.push_back(time_code.has_value()
+                         ? base::bridge::json::Value(time_code->Value())
+                         : base::bridge::json::Value(nullptr));
   }
   std::error_code error;
   std::filesystem::path directory =
@@ -132,8 +144,10 @@ ext::json::Value DryRunLine(const RenderRequest& request,
     directory = run.settings_directory;
   }
   std::string scene = std::filesystem::path(request.scene).stem().string();
-  return ext::json::Object{
-      {.name = "schema", .value = kDryRunSchema},
+  base::core::Build build = base::core::ThisBuild();
+  return base::bridge::json::Object{
+      {.name = "version", .value = std::move(build.version)},
+      {.name = "commit", .value = std::move(build.commit)},
       {.name = "scene", .value = std::move(scene)},
       {.name = "settings", .value = run.settings},
       {.name = "directory", .value = directory.lexically_normal().string()},
@@ -152,7 +166,8 @@ std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
   if (!scene.has_value()) {
     return std::unexpected(Failure(scene.error()));
   }
-  const auto state = resume::ClassifyRunDirectory(run->directory);
+  const auto state =
+      coordinator::directory::ClassifyRunDirectory(run->directory);
   if (!state.has_value()) {
     return std::unexpected(state.error().code() == ErrorCode::kInvalidArgument
                                ? UsageError(state.error())
@@ -160,17 +175,18 @@ std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
   }
   return RunPlan{
       .directory = run->directory.string(),
-      .start = *state == resume::RunDirectoryState::kResumable
-                   ? coordinator::RunStart::kResume
-                   : coordinator::RunStart::kNew,
+      .start = *state == coordinator::directory::RunDirectoryState::kResumable
+                   ? coordinator::run::RunStart::kResume
+                   : coordinator::run::RunStart::kNew,
       .frames = run->frames,
       .settings_path = std::move(run->settings_path),
       .scene = *std::move(scene),
   };
 }
 
-std::vector<std::optional<double>> TimeCodesOf(const umbra::Frames& frames) {
-  std::vector<std::optional<double>> time_codes;
+std::vector<std::optional<base::quantity::TimeCode>> TimeCodesOf(
+    const umbra::Frames& frames) {
+  std::vector<std::optional<base::quantity::TimeCode>> time_codes;
   time_codes.reserve(frames.count());
   for (std::uint64_t index = 0; index < frames.count(); ++index) {
     time_codes.push_back(frames.At(index));
@@ -186,7 +202,7 @@ int DryRun(const RenderRequest& request) {
   if (!run.has_value()) {
     return kExitUsage;
   }
-  const auto line = ext::json::Serialize(DryRunLine(request, *run));
+  const auto line = base::bridge::json::Serialize(DryRunLine(request, *run));
   if (!line.has_value()) {
     return Failure(line.error());
   }

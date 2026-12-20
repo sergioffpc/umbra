@@ -30,8 +30,11 @@ flavors keep the caches to the size of one build each:
   run's ref. The image that a key names does not matter. A
   failed or cancelled job deletes nothing. The last good cache then
   survives beside the untrimmed one, and the next successful run removes
-  both. ``--prune`` deletes only caches of earlier runs, or of earlier
-  attempts of this run, never a newer run's.
+  both. A job that the run's profile skips deletes nothing either. So a
+  push to develop, which builds the debug preset alone, keeps the caches
+  of the presets that only a nightly run builds. ``--prune`` deletes only
+  caches of earlier runs, or of earlier attempts of this run, never a
+  newer run's.
 - ``--drop`` runs when a pull request closes. It deletes every cache of the
   pull request's merge ref, ``refs/pull/<n>/merge``. Only that pull request
   restores them.
@@ -71,12 +74,12 @@ KEY = re.compile(
 )
 # The jobs of ci.yml that save a ccache, and their presets.
 JOB_PRESETS = {
-    "build-debug": "debug",
-    "build-release": "release",
-    "sanitize-address": "asan",
-    "sanitize-thread": "tsan",
-    "sanitize-realtime": "rtsan",
-    "coverage": "coverage",
+    "check-umbra-debug": "debug",
+    "check-umbra-release": "release",
+    "check-umbra-asan": "asan",
+    "check-umbra-tsan": "tsan",
+    "check-umbra-rtsan": "rtsan",
+    "coverage-umbra": "coverage",
 }
 
 

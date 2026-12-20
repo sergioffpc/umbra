@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The template of how the binary was built: cmake/GenerateBuildInfo.cmake
+// replaces each @VARIABLE@ on every build and writes the result to the build
+// tree; do not edit that output.
+//
+// 1. Return the build type, the architecture and the compiler as string
+//    literals, so that the views BuildInfo holds are of static storage.
+// 2. Return the commit in this binary's Build, with umbra's version. The
+//    commit enters umbra here, and nowhere else.
+
+#include <string>
+
+#include "umbra/base/core/build.h"
+#include "umbra/base/core/build_info.h"
+#include "umbra/base/core/version.h"
+
+namespace umbra::base::core {
+
+// See include/umbra/base/core/build_info.h.
+BuildInfo GetBuildInfo() {
+  return {
+      .build_type = "@UMBRA_BUILD_TYPE@",
+      .arch = "@UMBRA_ARCH@",
+      .compiler = "@UMBRA_COMPILER@",
+  };
+}
+
+// See include/umbra/base/core/build.h.
+Build ThisBuild() {
+  return {
+      .version = std::string(Version()),
+      .commit = "@UMBRA_COMMIT@",
+  };
+}
+
+}  // namespace umbra::base::core

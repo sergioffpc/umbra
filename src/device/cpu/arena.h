@@ -8,9 +8,9 @@
 //
 // On a NUMA machine, each node's memory is nearer to its own cores than to
 // the others'. Linux places a page on the node of the thread that first
-// touches it (include/umbra/core/cpu_topology.h). The device runs its work
-// only on its node's cores, with their memory policy bound to the node. This
-// keeps its render data and film in local memory.
+// touches it (include/umbra/base/machine/cpu_topology.h). The device runs its
+// work only on its node's cores, with their memory policy bound to the node.
+// This keeps its render data and film in local memory.
 //
 // The observer also points each thread's Embree allocations at the device's
 // account. So the device counts the bytes Embree holds for it (see
@@ -25,7 +25,8 @@
 #include <string_view>
 
 #include "embree_memory.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/identity/identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -48,8 +49,8 @@ class ArenaObserver final : public tbb::task_scheduler_observer {
  public:
   // Observes `arena`, of the device `name` of NUMA node `node`. The
   // arena's Embree allocations go to `embree`.
-  ArenaObserver(tbb::task_arena& arena, int node, std::string_view name,
-                EmbreeMemory& embree);
+  ArenaObserver(tbb::task_arena& arena, base::identity::NumaNode node,
+                std::string_view name, EmbreeMemory& embree);
   ArenaObserver(const ArenaObserver&) = delete;
   ArenaObserver& operator=(const ArenaObserver&) = delete;
   ArenaObserver(ArenaObserver&&) = delete;
@@ -57,8 +58,8 @@ class ArenaObserver final : public tbb::task_scheduler_observer {
   ~ArenaObserver() override;
 
   // Configures the entering thread as every umbra thread is (see
-  // include/umbra/core/thread_setup.h). It binds the thread's memory to the
-  // node, and saves the policy the thread had. It charges the thread's
+  // include/umbra/base/thread/thread_setup.h). It binds the thread's memory to
+  // the node, and saves the policy the thread had. It charges the thread's
   // Embree allocations to the device. It warns once, as the device, when the
   // policy cannot be bound. The pages then lie where the kernel places them.
   // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
@@ -71,7 +72,7 @@ class ArenaObserver final : public tbb::task_scheduler_observer {
 
  private:
   // The NUMA node the threads' memory is bound to.
-  int node_;
+  base::identity::NumaNode node_;
   // The device's name, for the warning. The device owns it, and outlives
   // the observer.
   std::string_view name_;
@@ -92,7 +93,8 @@ class Arena {
   // `name`. Its threads charge their Embree allocations to `embree`. `name`
   // and `embree` outlive the arena. It logs its threads and its node, as the
   // device component at debug level.
-  Arena(int node, std::string_view name, EmbreeMemory& embree);
+  Arena(base::identity::NumaNode node, std::string_view name,
+        EmbreeMemory& embree);
   Arena(const Arena&) = delete;
   Arena& operator=(const Arena&) = delete;
   Arena(Arena&&) = delete;

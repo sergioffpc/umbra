@@ -7,7 +7,9 @@
 # <target>. The template sees these variables (@VAR@ syntax):
 #
 #   UMBRA_COMMIT      full hash of HEAD, with "-dirty" appended when tracked
-#                     files have uncommitted changes; "unknown" outside git
+#                     files have uncommitted changes; "unknown" outside git.
+#                     The environment variable UMBRA_COMMIT, when set at
+#                     build time, replaces it
 #   UMBRA_BUILD_TYPE  the build type (CMAKE_BUILD_TYPE)
 #   UMBRA_ARCH        the target architecture
 #   UMBRA_COMPILER    the compiler name and version, e.g. "clang 23.1.7"

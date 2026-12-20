@@ -16,9 +16,9 @@ module creates when it is missing.
 
 Branches and pull requests that the workflow's token creates start no
 workflow runs. Someone dispatches the deps workflow on the branch by hand. That
-workflow builds and pins the image, then dispatches CI on the branch. The
-module needs git, access to the upstream repositories, and gh authenticated
-with ``GH_TOKEN``.
+workflow builds and pins the image. It then dispatches the ci and
+pull-request workflows on the branch. The module needs git, access to the
+upstream repositories, and gh authenticated with ``GH_TOKEN``.
 
 Usage: python3 -m forge deps --bump-submodules --base BRANCH --label NAME
 """
@@ -255,8 +255,8 @@ def bump(base: Base, entry: third_party.Entry, url: str) -> None:
             "--body",
             f"{body}\n\nUpstream: {url}\n\nPull requests opened by this"
             " workflow start no workflow runs: run the\ndeps workflow on"
-            f" `{branch}` to build and pin the image; it then\ndispatches CI"
-            " on the branch.",
+            f" `{branch}` to build and pin the image; it then\ndispatches"
+            " the ci and pull-request workflows on the branch.",
         ),
         end="",
     )

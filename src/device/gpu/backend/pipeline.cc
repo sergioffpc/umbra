@@ -5,27 +5,27 @@
 // trace through the IAS, motion transforms and GASes. See pipeline.h for how
 // OptiX traces a ray and picks a record of the SBT.
 //
-// 1. Compile the PTX of placeholder.cu into a module, with the pipeline's
+// 1. Compile the PTX of wavefront.cu into a module, with the pipeline's
 //    compile options:
 //    - motion blur on;
 //    - any traversable graph;
-//    - eight payload values and three attribute values;
+//    - two payload values and three attribute values;
 //    - triangles and custom primitives.
 // 2. Create a program group per entry point:
-//    a. the ray generation;
+//    a. a ray generation per stage of the wavefront (paths.h);
 //    b. the miss;
 //    c. the hit group of triangles, a closest-hit program only, since the
 //       RT cores intersect triangles;
 //    d. the hit group of the lights' shapes, an intersection and a
 //       closest-hit program.
 // 3. Link the groups into a pipeline that traces one level deep. Only the
-//    ray generation program traces. Size the stacks for that, and for a
+//    ray generation programs trace. Size the stacks for that, and for a
 //    traversable graph three levels deep.
 // 4. Pack a header-only SBT record per group, and upload the records
-//    together. Point the SBT's ray generation, miss and hit-group entries at
-//    them.
+//    together. Point the SBT's miss and hit-group entries at them.
 // 5. A launch hands OptiX the launch parameters, already in the GPU's
-//    memory, the SBT and the grid's size.
+//    memory, the SBT with the ray generation record of its stage, and the
+//    grid's size.
 
 #include "pipeline.h"
 
@@ -42,19 +42,20 @@
 
 #include "launch.h"
 #include "support.h"
-#include "umbra/core/safety.h"
-#include "umbra/ext/cuda/owners.h"
-#include "umbra/ext/optix/host.h"
-#include "umbra/ext/optix/owners.h"
+#include "umbra/base/bridge/cuda/owners.h"
+#include "umbra/base/bridge/optix/host.h"
+#include "umbra/base/bridge/optix/owners.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::device::gpu::backend {
 
-using ext::cuda::DeviceBuffer;
+using base::bridge::cuda::DeviceBuffer;
 
-// The PTX of placeholder.cu, as text, not NUL-terminated. The build embeds
+// The PTX of wavefront.cu, as text, not NUL-terminated. The build embeds
 // it into the module through umbra_add_optix_programs (cmake/UmbraCuda.cmake).
 // The driver compiles it for the GPU it runs on.
-std::span<const char> PlaceholderPrograms();
+std::span<const char> WavefrontPrograms();
 
 namespace {
 
@@ -63,13 +64,11 @@ namespace {
 // debug information, so that a debugger can step through them.
 constexpr bool kDeviceDebug = UMBRA_GPU_DEVICE_DEBUG == 1;
 
-// The 32-bit payload registers of a ray, as TraceRay of placeholder.cu reads
-// them:
-// - the ray parameter t of the hit;
-// - the three components of the hit's normal;
-// - the three components of its base color;
-// - the kind of that color.
-constexpr int kPayloadValues = 8;
+// The 32-bit payload registers of a ray, as the stages of wavefront.cu
+// trace it:
+// - the path's slot, where a closest-hit program writes the hit;
+// - whether the ray met something.
+constexpr int kPayloadValues = 2;
 // The 32-bit attribute registers of a light shape's hit: the three
 // components of its normal in the light's space. The intersection program
 // hands them to the closest-hit program.
@@ -84,7 +83,7 @@ constexpr unsigned kTraversableGraphDepth = 3;
 // - any graph, since a GAS sits under the IAS directly or under a motion
 //   transform;
 // - triangles and custom primitives;
-// - the launch parameters in the `params` constant of placeholder.cu.
+// - the launch parameters in the `params` constant of wavefront.cu.
 // Exceptions are off. They would check stack overflows and invalid
 // traversables, at a cost on every ray.
 OptixPipelineCompileOptions PipelineOptions() {
@@ -102,18 +101,18 @@ OptixPipelineCompileOptions PipelineOptions() {
   return options;
 }
 
-// The module of the placeholder integrator's programs, compiled from their
-// PTX on the GPU of `context`. It is optimized, or compiled for debugging.
-Result<ext::optix::Module> CreateModule(OptixDeviceContext context) {
+// The module of the path tracer's programs, compiled from their PTX on the
+// GPU of `context`. It is optimized, or compiled for debugging.
+Result<base::bridge::optix::Module> CreateModule(OptixDeviceContext context) {
   OptixModuleCompileOptions options{};
   options.maxRegisterCount = OPTIX_COMPILE_DEFAULT_MAX_REGISTER_COUNT;
   options.optLevel = kDeviceDebug ? OPTIX_COMPILE_OPTIMIZATION_LEVEL_0
                                   : OPTIX_COMPILE_OPTIMIZATION_DEFAULT;
   options.debugLevel = kDeviceDebug ? OPTIX_COMPILE_DEBUG_LEVEL_FULL
                                     : OPTIX_COMPILE_DEBUG_LEVEL_MINIMAL;
-  return ext::optix::CreateModule(context, options, PipelineOptions(),
-                                  PlaceholderPrograms(),
-                                  "cannot compile the programs");
+  return base::bridge::optix::CreateModule(context, options, PipelineOptions(),
+                                           WavefrontPrograms(),
+                                           "cannot compile the programs");
 }
 
 // The description of a hit group of `module`'s closest-hit program
@@ -139,26 +138,35 @@ OptixProgramGroupDesc HitGroup(OptixModule module,
   };
 }
 
+// The description of the ray generation program group of `module`'s
+// program `entry`.
+OptixProgramGroupDesc RayGeneration(OptixModule module,
+                                    const char* const entry) {
+  return {
+      .kind = OPTIX_PROGRAM_GROUP_KIND_RAYGEN,
+      .flags = OPTIX_PROGRAM_GROUP_FLAGS_NONE,
+      .raygen = {.module = module, .entryFunctionName = entry},
+  };
+}
+
 // The descriptions of the program groups, in the order of kProgramGroups.
 std::array<OptixProgramGroupDesc, kProgramGroups> GroupDescriptions(
     OptixModule module) {
   return {
-      OptixProgramGroupDesc{
-          .kind = OPTIX_PROGRAM_GROUP_KIND_RAYGEN,
-          .flags = OPTIX_PROGRAM_GROUP_FLAGS_NONE,
-          .raygen =
-              {
-                  .module = module,
-                  .entryFunctionName = "__raygen__placeholder",
-              },
-      },
+      RayGeneration(module, "__raygen__wave"),
+      RayGeneration(module, "__raygen__camera"),
+      RayGeneration(module, "__raygen__intersect"),
+      RayGeneration(module, "__raygen__shade"),
+      RayGeneration(module, "__raygen__shadow"),
+      RayGeneration(module, "__raygen__finish"),
+      RayGeneration(module, "__raygen__gather"),
       OptixProgramGroupDesc{
           .kind = OPTIX_PROGRAM_GROUP_KIND_MISS,
           .flags = OPTIX_PROGRAM_GROUP_FLAGS_NONE,
           .miss =
               {
                   .module = module,
-                  .entryFunctionName = "__miss__placeholder",
+                  .entryFunctionName = "__miss__wavefront",
               },
       },
       HitGroup(module, "__closesthit__triangle", nullptr),
@@ -171,43 +179,45 @@ std::array<OptixProgramGroupDesc, kProgramGroups> GroupDescriptions(
 // fails, and are destroyed with `owned`.
 Result<void> CreateGroups(
     OptixDeviceContext context, OptixModule module,
-    std::array<ext::optix::ProgramGroup, kProgramGroups>& owned) {
+    std::array<base::bridge::optix::ProgramGroup, kProgramGroups>& owned) {
   const auto descriptions = GroupDescriptions(module);
-  return ext::optix::CreateProgramGroups(context, descriptions,
-                                         OptixProgramGroupOptions{}, owned,
-                                         "cannot create the program groups");
+  return base::bridge::optix::CreateProgramGroups(
+      context, descriptions, OptixProgramGroupOptions{}, owned,
+      "cannot create the program groups");
 }
 
 // Links the program groups `owned` into a pipeline on `context`, and sizes
-// its stacks. maxTraceDepth is 1: the ray generation program calls
+// its stacks. maxTraceDepth is 1: the ray generation programs call
 // optixTrace, and no hit or miss program does. The stacks are sized from the
 // call depths: one level of tracing, no callable programs, and the depth of
 // the traversable graph.
-Result<ext::optix::Pipeline> CreatePipeline(
+Result<base::bridge::optix::Pipeline> CreatePipeline(
     OptixDeviceContext context,
-    const std::array<ext::optix::ProgramGroup, kProgramGroups>& owned) {
+    const std::array<base::bridge::optix::ProgramGroup, kProgramGroups>&
+        owned) {
   std::array<OptixProgramGroup, kProgramGroups> groups{};
-  std::ranges::transform(
-      owned, groups.begin(),
-      [](const ext::optix::ProgramGroup& group) { return group.get(); });
+  std::ranges::transform(owned, groups.begin(),
+                         [](const base::bridge::optix::ProgramGroup& group) {
+                           return group.get();
+                         });
   OptixPipelineLinkOptions link{};
   link.maxTraceDepth = 1;
-  return ext::optix::CreatePipeline(context, PipelineOptions(), link, groups,
-                                    "cannot link the pipeline")
-      .and_then(
-          [&](ext::optix::Pipeline pipeline) -> Result<ext::optix::Pipeline> {
-            return ext::optix::SetStackSizes(
-                       pipeline.get(),
-                       {
-                           .trace = 1,
-                           .continuation_callable = 0,
-                           .direct_callable_from_state = 0,
-                           .direct_callable_from_traversal = 0,
-                           .traversable_graph = kTraversableGraphDepth,
-                       },
-                       "cannot size the pipeline's stacks")
-                .transform([&] { return std::move(pipeline); });
-          });
+  return base::bridge::optix::CreatePipeline(context, PipelineOptions(), link,
+                                             groups, "cannot link the pipeline")
+      .and_then([&](base::bridge::optix::Pipeline pipeline)
+                    -> Result<base::bridge::optix::Pipeline> {
+        return base::bridge::optix::SetStackSizes(
+                   pipeline.get(),
+                   {
+                       .trace = 1,
+                       .continuation_callable = 0,
+                       .direct_callable_from_state = 0,
+                       .direct_callable_from_traversal = 0,
+                       .traversable_graph = kTraversableGraphDepth,
+                   },
+                   "cannot size the pipeline's stacks")
+            .transform([&] { return std::move(pipeline); });
+      });
 }
 
 // An SBT record with no data: its header only, which names its program
@@ -220,11 +230,12 @@ struct alignas(OPTIX_SBT_RECORD_ALIGNMENT) Record {
 // The records of `groups`, one each, in their order. OptiX writes the
 // header that identifies each group.
 Result<std::array<Record, kProgramGroups>> PackRecords(
-    const std::array<ext::optix::ProgramGroup, kProgramGroups>& groups) {
+    const std::array<base::bridge::optix::ProgramGroup, kProgramGroups>&
+        groups) {
   std::array<Record, kProgramGroups> records{};
   for (auto [group, record] : std::views::zip(groups, records)) {
-    if (auto packed = ext::optix::PackHeader(group.get(), record.header,
-                                             "cannot pack an SBT record");
+    if (auto packed = base::bridge::optix::PackHeader(
+            group.get(), record.header, "cannot pack an SBT record");
         !packed.has_value()) {
       return std::unexpected(packed.error());
     }
@@ -232,18 +243,20 @@ Result<std::array<Record, kProgramGroups>> PackRecords(
   return records;
 }
 
+// The bytes from one SBT record to the next.
+constexpr CUdeviceptr kStride = sizeof(Record);
+
 // The SBT of the records at `address`, in the order of kProgramGroups. The
-// ray generation record comes first, then one miss record. The two hit
-// records follow, at the indices that a hit selects with its instance's SBT
-// offset.
+// ray generation records come first, one per stage; the SBT names the
+// first. Then comes one miss record. The two hit records follow, at the
+// indices that a hit selects with its instance's SBT offset.
 OptixShaderBindingTable TableOf(CUdeviceptr address) {
-  constexpr CUdeviceptr kStride = sizeof(Record);
   OptixShaderBindingTable sbt{};
   sbt.raygenRecord = address;
-  sbt.missRecordBase = address + kStride;
+  sbt.missRecordBase = address + (kStages * kStride);
   sbt.missRecordStrideInBytes = static_cast<unsigned>(kStride);
   sbt.missRecordCount = 1;
-  sbt.hitgroupRecordBase = address + (2 * kStride);
+  sbt.hitgroupRecordBase = address + ((kStages + 1) * kStride);
   sbt.hitgroupRecordStrideInBytes = static_cast<unsigned>(kStride);
   sbt.hitgroupRecordCount = 2;
   return sbt;
@@ -265,7 +278,7 @@ Result<Pipeline> Pipeline::Create(OptixDeviceContext context,
   auto built =
       CreateGroups(context, made.module_.get(), made.groups_)
           .and_then([&] { return CreatePipeline(context, made.groups_); })
-          .and_then([&](ext::optix::Pipeline pipeline) {
+          .and_then([&](base::bridge::optix::Pipeline pipeline) {
             made.pipeline_ = std::move(pipeline);
             return PackRecords(made.groups_);
           })
@@ -282,15 +295,21 @@ Result<Pipeline> Pipeline::Create(OptixDeviceContext context,
   return made;
 }
 
-Result<void> Pipeline::Launch(CUdeviceptr params, std::uint32_t width,
-                              std::uint32_t height, std::uint32_t depth,
+Result<void> Pipeline::Launch(Stage stage, CUdeviceptr params,
+                              std::uint32_t width, std::uint32_t height,
                               cudaStream_t stream) const {
-  return ext::optix::Launch(
+  OptixShaderBindingTable sbt = sbt_;
+  sbt.raygenRecord += std::to_underlying(stage) * kStride;
+  return base::bridge::optix::Launch(
       pipeline_.get(), stream,
       {
-          .params = {.address = params, .size = sizeof(LaunchParams)},
-          .sbt = sbt_,
-          .size = {.width = width, .height = height, .depth = depth},
+          .params =
+              {
+                  .address = params,
+                  .size = base::quantity::BytesOf<LaunchParams>(1),
+              },
+          .sbt = sbt,
+          .size = {.width = width, .height = height, .depth = 1},
       },
       "cannot launch the programs");
 }

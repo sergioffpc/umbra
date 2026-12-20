@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The OptiX pipeline that a GPU renders with. It holds the placeholder
-// integrator's programs (placeholder.cu), compiled from their PTX and linked
-// with OptiX's traversal. It also holds the shader binding table, which tells
+// The OptiX pipeline that a GPU renders with. It holds the path tracer's
+// programs (wavefront.cu), compiled from their PTX and linked with OptiX's
+// traversal. It also holds the shader binding table, which tells
 // OptiX which program runs for which hit. Every launch of a GPU device runs
 // the pipeline. This file explains how a GPU traces a ray.
 //
@@ -11,9 +11,10 @@
 // compiles them together with its own traversal code. A launch runs a grid
 // of W × H × D threads:
 // 1. Each thread runs the ray generation program. The program builds a ray
-//    and calls optixTrace. The ray has an origin o and a direction d in
-//    world space, an interval [t_min, t_max] of the ray parameter t, and a
-//    time.
+//    and calls optixTrace. Each stage of the wavefront is a ray generation
+//    program of its own (paths.h), and a launch runs one stage. The ray has an
+//    origin o and a direction d in world space, an interval [t_min, t_max] of
+//    the ray parameter t, and a time.
 // 2. OptiX walks the traversable graph. It finds every primitive that the
 //    ray meets at o + t·d with t in the interval:
 //    a. The RT cores intersect triangles in hardware.
@@ -25,16 +26,17 @@
 //
 // An any-hit program could reject a candidate, for alpha cut-outs. It is
 // disabled here, so every candidate is accepted. Results return to the
-// caller of optixTrace in payload registers. umbra uses eight 32-bit
-// payload values: the hit's t, the normal's x, y and z, the base color's
-// three components, and the color's kind. An intersection program hands
+// caller of optixTrace in payload registers. umbra uses two 32-bit payload
+// values: the slot of the ray's path, where the closest-hit program writes
+// the hit, and whether the ray met something. An intersection program hands
 // values to the closest-hit program in attribute registers. umbra uses
 // three: the shape's normal.
 //
 // The traversable graph is made of acceleration structures and transforms.
 // Each acceleration structure is a BVH over bounding boxes. Many instances
-// share one GAS. See include/umbra/device/accel_update.h for BVHs, and for
-// when one is built, refitted or rebuilt. The graph has three kinds of node:
+// share one GAS. See include/umbra/device/memory/accel_update.h for BVHs, and
+// for when one is built, refitted or rebuilt. The graph has three kinds of
+// node:
 // 1. The IAS (instance acceleration structure) is the root. It is a BVH in
 //    world space over the instances of every prototype, and of every light
 //    with a shape. Each instance carries:
@@ -60,12 +62,13 @@
 //
 // OptiX does not renormalize d', so a hit's t is the same in object and world
 // space. Camera rays have a unit direction in world space
-// (include/umbra/camera/camera_rays.h). So t is the hit's distance in meters.
-// A normal n found in object space reaches world space as (M⁻¹)ᵀ·n (see
-// include/umbra/math/transform.h). The graph is at most three levels deep:
-// IAS, motion transform, GAS. The pipeline's stacks are sized for that depth.
-// src/delegate/motion.h explains motion blur itself: the shutter, and how a
-// transform's samples are spaced.
+// (include/umbra/render/backend/camera/camera_rays.h). So t is the hit's
+// distance in meters. A normal n found in object space reaches world space as
+// (M⁻¹)ᵀ·n (see include/umbra/base/math/transform.h). The graph is at most
+// three levels deep: IAS, motion transform, GAS. The pipeline's stacks are
+// sized for that depth. include/umbra/render/frontend/delegate/motion.h
+// explains motion blur itself: the shutter, and how a transform's samples are
+// spaced.
 //
 // The shader binding table (SBT) is an array of records in the GPU's memory.
 // Each record is a header of OPTIX_SBT_RECORD_HEADER_SIZE bytes that names a
@@ -105,21 +108,43 @@
 #include <cstdint>
 
 #include "support.h"
-#include "umbra/core/safety.h"
-#include "umbra/ext/cuda/owners.h"
-#include "umbra/ext/optix/owners.h"
+#include "umbra/base/bridge/cuda/owners.h"
+#include "umbra/base/bridge/optix/owners.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
+// The stages of the wavefront, each a ray generation program of
+// wavefront.cu (paths.h). A launch runs one of them.
+enum class Stage : std::uint8_t {
+  // Starts the next wave of the batch, in one thread.
+  kWave,
+  // Casts each path's camera ray.
+  kCamera,
+  // Traces the ray of each path that goes on.
+  kIntersect,
+  // Shades each hit, and draws a light and the next bounce.
+  kShade,
+  // Traces the shadow rays.
+  kShadow,
+  // Carries each path still going to its end.
+  kFinish,
+  // Folds the wave's samples into the device film.
+  kGather,
+};
+
+// The count of stages, and so of ray generation programs.
+inline constexpr std::size_t kStages = 7;
+
 // The program groups of the pipeline, in the order of its SBT records:
-// 1. the ray generation;
+// 1. a ray generation per stage, in the order of Stage;
 // 2. the miss;
 // 3. the hit group of triangles, at SBT offset kTriangleHitGroup of the hit
 //    records (accel.h);
 // 4. the hit group of the lights' shapes, at SBT offset kLightHitGroup.
-inline constexpr std::size_t kProgramGroups = 4;
+inline constexpr std::size_t kProgramGroups = kStages + 3;
 
 // The pipeline of a GPU and its SBT. A device compiles it once, at its first
 // render, and keeps it for every render product after. It owns the module,
@@ -135,29 +160,31 @@ class Pipeline {
   [[nodiscard]] static Result<Pipeline> Create(OptixDeviceContext context,
                                                cudaStream_t stream);
 
-  // Launches a grid of `width` × `height` × `depth` threads on `stream`,
-  // with the LaunchParams at `params`, in the GPU's memory. Each thread runs
-  // the ray generation program once, at its launch index. The launch is
+  // Launches a grid of `width` × `height` threads on `stream`, with the
+  // LaunchParams at `params`, in the GPU's memory. Each thread runs the ray
+  // generation program of `stage` once, at its launch index. The launch is
   // queued, and Launch returns before it runs. `params` must stay valid
   // until the stream has run it.
-  [[nodiscard]] Result<void> Launch(CUdeviceptr params, std::uint32_t width,
-                                    std::uint32_t height, std::uint32_t depth,
+  [[nodiscard]] Result<void> Launch(Stage stage, CUdeviceptr params,
+                                    std::uint32_t width, std::uint32_t height,
                                     cudaStream_t stream) const;
 
  private:
   Pipeline() = default;
 
-  // The programs of placeholder.cu, compiled from their PTX.
-  ext::optix::Module module_;
+  // The programs of wavefront.cu, compiled from their PTX.
+  base::bridge::optix::Module module_;
   // A program group per entry point of the module, in the order of
   // kProgramGroups. The pipeline links them.
-  std::array<ext::optix::ProgramGroup, kProgramGroups> groups_;
+  std::array<base::bridge::optix::ProgramGroup, kProgramGroups> groups_;
   // The program groups linked with OptiX's traversal, with sized stacks.
-  ext::optix::Pipeline pipeline_;
+  base::bridge::optix::Pipeline pipeline_;
   // The SBT's records in the GPU's memory, one per program group, in their
   // order. sbt_ points into it.
-  ext::cuda::DeviceBuffer records_;
-  // Where the ray generation, miss and hit records are within records_.
+  base::bridge::cuda::DeviceBuffer records_;
+  // Where the miss and hit records are within records_, and the ray
+  // generation record of the first stage. A launch points the SBT at its
+  // stage's record.
   OptixShaderBindingTable sbt_{};
 };
 

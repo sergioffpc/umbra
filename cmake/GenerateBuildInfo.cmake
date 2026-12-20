@@ -8,11 +8,17 @@
 #         -DUMBRA_COMPILER=<compiler> -P GenerateBuildInfo.cmake
 #
 # configure_file() leaves OUTPUT untouched when its contents do not change.
+#
+# The environment variable UMBRA_COMMIT, when set and not empty, is the
+# commit, and git is not asked. A build without a git checkout, such as the
+# release image's (docker/umbra.Dockerfile), is given its commit that way.
 
 cmake_minimum_required(VERSION 4.2)
 
 set(UMBRA_COMMIT "unknown")
-if(GIT_EXECUTABLE)
+if(NOT "$ENV{UMBRA_COMMIT}" STREQUAL "")
+  set(UMBRA_COMMIT "$ENV{UMBRA_COMMIT}")
+elseif(GIT_EXECUTABLE)
   execute_process(
     COMMAND "${GIT_EXECUTABLE}" rev-parse --verify HEAD
     WORKING_DIRECTORY "${SOURCE_DIR}"

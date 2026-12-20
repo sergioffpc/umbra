@@ -7,13 +7,22 @@ pushing it, so GitHub signs it. The commit goes on top of the branch's
 current head, and edits the file as it is there.
 
 Commits made with the workflow's token start no workflow runs, except
-workflow_dispatch. So the command then dispatches the ci workflow on the
-branch, and its jobs report on the pin commit. When the branch already pins
-the image, the command dispatches CI all the same. The image may have been
-missing when CI last ran on the branch. The command needs gh, authenticated
-with ``GH_TOKEN``.
+workflow_dispatch. So the command then dispatches the ci and pull-request
+workflows on the branch, and their jobs report on the pin commit
+(forge/dispatch.py). When the branch already pins the image, the command
+dispatches them only when CI has something new to check:
+
+- the run published the image (``--published``), which CI may have lacked
+  when it last ran on the branch;
+- the last ci run of the branch's head failed for want of the image: its
+  IMAGE_JOB job, which resolves the pinned image, failed.
+
+Otherwise it dispatches nothing: a run of the head is there already. The
+command needs gh, authenticated with ``GH_TOKEN`` with ``actions: write``
+and ``contents: write``.
 
 Usage: python3 -m forge deps --pin-devcontainer IMAGE --tag TAG --branch NAME
+                             [--published]
 """
 
 import argparse
@@ -21,8 +30,13 @@ import base64
 from collections.abc import Sequence
 import re
 
+from forge import dispatch
 from forge import github
 from forge import image
+
+# The job of the ci workflow that resolves the pinned image, and fails when
+# it is not published.
+IMAGE_JOB = "image-deps"
 
 # The "image" line, matched one line at a time: its start, the image and its
 # end.
@@ -44,20 +58,49 @@ mutation($repository: String!, $branch: String!, $head: GitObjectID!,
 """
 
 
-def dispatch_ci(repository: str, branch: str) -> None:
-    """Dispatches the ci workflow on a branch."""
-    github.gh(
-        "workflow", "run", "ci.yml", "--repo", repository, "--ref", branch
-    )
-    print(f"Dispatched the ci workflow on {branch}.")
+def lacked_image(repository: str, head: str) -> bool:
+    """Returns whether the last ci run of a commit failed for want of the image.
+
+    Args:
+        repository: The repository, as ``owner/name``.
+        head: The commit.
+
+    Returns:
+        Whether the newest ci run of the commit has an IMAGE_JOB job that
+        failed. False when the commit has no ci run.
+
+    Raises:
+        StepError: gh fails.
+    """
+    run = github.gh(
+        "api",
+        f"repos/{repository}/actions/workflows/{dispatch.CI}/runs"
+        f"?head_sha={head}&per_page=1",
+        "--jq",
+        ".workflow_runs[0].id // empty",
+    ).strip()
+    if not run:
+        print(f"{head} has no ci run.")
+        return False
+    conclusions = github.gh(
+        "api",
+        "--paginate",
+        f"repos/{repository}/actions/runs/{run}/jobs?per_page=100",
+        "--jq",
+        f'.jobs[] | select(.name == "{IMAGE_JOB}") | .conclusion',
+    ).split()
+    lacked = "failure" in conclusions
+    if lacked:
+        print(f"The {IMAGE_JOB} job of ci run {run} of {head} failed.")
+    return lacked
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Pins the image on the branch, then dispatches CI on it.
+    """Pins the image on the branch, then dispatches its workflows.
 
     Args:
         argv: The arguments without the program name: ``--ref IMAGE --tag
-            TAG --branch NAME``.
+            TAG --branch NAME [--published]``.
 
     Returns:
         The process exit status: 0 when the branch pins the image, 1 when
@@ -70,6 +113,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ref", required=True, metavar="IMAGE")
     parser.add_argument("--tag", required=True, help="the image's tag")
     parser.add_argument("--branch", required=True, metavar="NAME")
+    parser.add_argument(
+        "--published",
+        action="store_true",
+        help="the run published the image",
+    )
     args = parser.parse_args(argv)
     repository = github.variable("GITHUB_REPOSITORY")
     head = github.gh(
@@ -90,7 +138,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     if pinned == args.ref:
         print(f"{image.PIN_FILE} already pins {args.ref}.")
-        dispatch_ci(repository, args.branch)
+        if args.published or lacked_image(repository, head):
+            dispatch.pull_request_workflows(repository, args.branch)
+        else:
+            print("CI has nothing new to check: nothing is dispatched.")
         return 0
     pin = IMAGE_LINE.sub(
         lambda line: line.group("start") + args.ref + line.group("end"),
@@ -122,5 +173,5 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
         end="",
     )
-    dispatch_ci(repository, args.branch)
+    dispatch.pull_request_workflows(repository, args.branch)
     return 0

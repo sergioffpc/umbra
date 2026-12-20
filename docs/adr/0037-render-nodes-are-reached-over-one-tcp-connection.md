@@ -7,6 +7,31 @@ T no longer depends on where a render node connected from, and
 `--film-interval` is gone. The coordinator chooses each render node's T
 from what its films cost, and sends it with each block.
 
+Revised by #1078: the child no longer writes on the terminal while the
+coordinator draws its progress there. The machine's lines under the
+progress line (docs/adr/0074-the-progress-shows-the-machines-io.md) made a
+block of several lines. A line the child wrote under that block moved the
+cursor, and the coordinator's next redraw landed one line low. Now, when
+the coordinator draws its progress on a terminal, the child's stderr is a
+pipe opened before the fork. A thread of the coordinator relays it, and
+writes each whole line above the progress lines. The section "The child
+obeys its connection, not the terminal" below still holds off a terminal
+and with `-q`. Two choices follow from the pipe:
+
+- The child's SIGQUIT report goes to the terminal itself, which the child
+  keeps open. Ctrl-\ ends the coordinator too, so no one relays then. The
+  child first waits five seconds at most for the coordinator to end, so
+  the two reports do not mix. Its crash report and its SIGUSR1 report take
+  the pipe.
+- The child ignores SIGPIPE. A coordinator that dies first leaves a pipe
+  with no reader. The child's writes then fail and are dropped, and the
+  child ends on its lost connection as before.
+
+Carrying the child's diagnostics over the protocol was the other way
+considered. It would also serve render nodes on other machines. It was
+left out: a library that writes on stderr by itself would bypass it, and
+so would the reports written from a signal handler.
+
 The command `umbra render-node` this ADR introduces is now `umbra join`.
 
 This decision revises docs/adr/0022-remote-devices-are-reached-over-tcp.md.

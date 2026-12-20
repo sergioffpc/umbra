@@ -44,21 +44,23 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/core/error.h"
-#include "umbra/core/progress.h"
-#include "umbra/ext/ffmpeg/movie.h"
-#include "umbra/ext/ocio/ocio.h"
-#include "umbra/ext/oiio/oiio.h"
+#include "umbra/base/bridge/ffmpeg/movie.h"
+#include "umbra/base/bridge/ocio/ocio.h"
+#include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/rational.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/movie/hdr10.h"
 
 namespace umbra::movie {
 namespace {
 
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
-using ::umbra::ext::ffmpeg::Rational;
-using ::umbra::ext::oiio::ExrHeader;
-using ::umbra::ext::oiio::ExrRational;
+using ::umbra::base::bridge::oiio::ExrHeader;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
+using ::umbra::base::quantity::Rational;
 
 // The greatest denominator of a ratio read from a float. The float is a
 // pixel aspect ratio, or the time codes between two frames. Authored values
@@ -77,20 +79,28 @@ constexpr std::size_t kMissingListed = 20;
 // The mastering display of kView. It has P3's red, green and blue
 // primaries and D65's white, as CIE 1931 xy. Its luminance runs from 0.0001
 // to 1000 cd/m².
-const ext::ffmpeg::MasteringDisplay kMasteringDisplay{
+const base::bridge::ffmpeg::MasteringDisplay kMasteringDisplay{
     .primaries =
         {
-            ext::ffmpeg::Chromaticity{.x = 0.680, .y = 0.320},
-            ext::ffmpeg::Chromaticity{.x = 0.265, .y = 0.690},
-            ext::ffmpeg::Chromaticity{.x = 0.150, .y = 0.060},
+            base::bridge::ffmpeg::Chromaticity{.x = 0.680, .y = 0.320},
+            base::bridge::ffmpeg::Chromaticity{.x = 0.265, .y = 0.690},
+            base::bridge::ffmpeg::Chromaticity{.x = 0.150, .y = 0.060},
         },
     .white_point = {.x = 0.3127, .y = 0.3290},
-    .min_luminance = 0.0001,
-    .max_luminance = 1000.0,
+    .min_luminance = base::quantity::Nits<double>(0.0001),
+    .max_luminance = base::quantity::Nits<double>(1000.0),
 };
 
 // The text of `time_code`, as umbra names the frame at it: "12", or "12.5".
-std::string FrameText(double time_code) { return std::format("{}", time_code); }
+std::string FrameText(base::quantity::TimeCode time_code) {
+  return std::format("{}", time_code);
+}
+
+// The text of `spacing`, the time codes between two frames, as a bare
+// number: "1", or "0.5".
+std::string SpacingText(base::quantity::TimeCodeInterval spacing) {
+  return std::format("{}", spacing.Value());
+}
 
 // A fraction of two integers, not reduced.
 struct Fraction {
@@ -164,10 +174,8 @@ std::optional<Rational> Reduced(Fraction fraction) {
   if (top > kMax || bottom > kMax) {
     return std::nullopt;
   }
-  return Rational{
-      .numerator = static_cast<std::int32_t>(top),
-      .denominator = static_cast<std::int32_t>(bottom),
-  };
+  return Rational(static_cast<std::int32_t>(top),
+                  static_cast<std::int32_t>(bottom));
 }
 
 // A usage error about `file`: "'<file>' <what>".
@@ -182,23 +190,21 @@ struct Frame {
   // Its header.
   ExrHeader header;
   // Its time code, from its frame attribute.
-  double time_code = 0.0;
+  base::quantity::TimeCode time_code{0.0};
   // Its framesPerSecond attribute.
-  ExrRational rate;
+  Rational rate;
 };
 
 // Checks that `frame` shares the rate, display window and pixel aspect
 // ratio of `first`.
 std::expected<void, Error> CheckLike(const Frame& frame, const Frame& first) {
-  if (static_cast<std::int64_t>(frame.rate.numerator) *
-          first.rate.denominator !=
-      static_cast<std::int64_t>(first.rate.numerator) *
-          frame.rate.denominator) {
-    return std::unexpected(Refused(
-        frame.file,
-        std::format("is at {}/{} frames per second, '{}' at {}/{}",
-                    frame.rate.numerator, frame.rate.denominator, first.file,
-                    first.rate.numerator, first.rate.denominator)));
+  if (frame.rate != first.rate) {
+    return std::unexpected(
+        Refused(frame.file,
+                std::format("is at {}/{} frames per second, '{}' at {}/{}",
+                            frame.rate.Numerator(), frame.rate.Denominator(),
+                            first.file, first.rate.Numerator(),
+                            first.rate.Denominator())));
   }
   const ExrHeader& header = frame.header;
   if (header.display_origin != first.header.display_origin ||
@@ -248,8 +254,8 @@ std::expected<Frame, Error> FrameOf(const std::string& file, ExrHeader header) {
                 "stage's timeCodesPerSecond is a frame rate, since a version "
                 "that encodes movies"));
   }
-  const double time_code = *header.time_code;
-  const ExrRational rate = *header.frames_per_second;
+  const base::quantity::TimeCode time_code = *header.time_code;
+  const Rational rate = *header.frames_per_second;
   return Frame{
       .file = file,
       .header = std::move(header),
@@ -265,7 +271,7 @@ std::expected<std::vector<Frame>, Error> ReadFrames(
   std::vector<Frame> frames;
   frames.reserve(files.size());
   for (const std::string& file : files) {
-    auto frame = ext::oiio::ReadExrHeader(file).and_then(
+    auto frame = base::bridge::oiio::ReadExrHeader(file).and_then(
         [&file](ExrHeader header) { return FrameOf(file, std::move(header)); });
     if (!frame.has_value()) {
       return std::unexpected(frame.error());
@@ -302,7 +308,9 @@ std::expected<void, Error> CheckLayer(std::span<const Frame> frames,
 // missing. The frames run from `first` to `last`, `spacing` apart. `steps`
 // holds, sorted, how many spacings after `first` each present frame lies.
 std::optional<Error> MissingFrames(std::span<const std::size_t> steps,
-                                   double first, double last, double spacing) {
+                                   base::quantity::TimeCode first,
+                                   base::quantity::TimeCode last,
+                                   base::quantity::TimeCodeInterval spacing) {
   std::string list;
   std::size_t count = 0;
   std::size_t next = 0;
@@ -327,16 +335,16 @@ std::optional<Error> MissingFrames(std::span<const std::size_t> steps,
   return Error(
       ErrorCode::kInvalidArgument,
       std::format("the frames from {} to {}, every {}, lack {}: {}",
-                  FrameText(first), FrameText(last), FrameText(spacing),
+                  FrameText(first), FrameText(last), SpacingText(spacing),
                   count == 1 ? "frame" : "frames", list));
 }
 
 // Checks that `frames`, sorted by time code, lie `spacing` apart from the
 // first to the last, with none missing. Fails when a frame lies off that
 // grid, or lists the missing frames.
-std::expected<void, Error> CheckSpacing(std::span<const Frame> frames,
-                                        double spacing) {
-  const double first = frames.front().time_code;
+std::expected<void, Error> CheckSpacing(
+    std::span<const Frame> frames, base::quantity::TimeCodeInterval spacing) {
+  const base::quantity::TimeCode first = frames.front().time_code;
   std::vector<std::size_t> steps_of_frames;
   steps_of_frames.reserve(frames.size());
   for (const Frame& frame : frames) {
@@ -347,7 +355,7 @@ std::expected<void, Error> CheckSpacing(std::span<const Frame> frames,
           std::format("holds frame {}, which is not a whole number of {} "
                       "time codes after the first, {}: the frames are not "
                       "evenly spaced",
-                      FrameText(frame.time_code), FrameText(spacing),
+                      FrameText(frame.time_code), SpacingText(spacing),
                       FrameText(first))));
     }
     steps_of_frames.push_back(static_cast<std::size_t>(std::llround(steps)));
@@ -363,16 +371,19 @@ std::expected<void, Error> CheckSpacing(std::span<const Frame> frames,
 // The time codes between two frames of `frames`, sorted by time code. The
 // spacing is the least gap between two frames, or 1 for a single frame.
 // Fails when two files hold the same frame.
-std::expected<double, Error> SpacingOf(std::span<const Frame> frames) {
+std::expected<base::quantity::TimeCodeInterval, Error> SpacingOf(
+    std::span<const Frame> frames) {
   if (frames.size() == 1) {
-    return 1.0;
+    return base::quantity::TimeCodeInterval(1.0);
   }
-  double spacing = std::numeric_limits<double>::infinity();
+  base::quantity::TimeCodeInterval spacing(
+      std::numeric_limits<double>::infinity());
   for (std::size_t index = 1; index < frames.size(); ++index) {
     const Frame& before = frames.subspan(index - 1, 1).front();
     const Frame& frame = frames.subspan(index, 1).front();
-    const double gap = frame.time_code - before.time_code;
-    if (gap <= kTolerance) {
+    const base::quantity::TimeCodeInterval gap =
+        frame.time_code - before.time_code;
+    if (gap <= base::quantity::TimeCodeInterval(kTolerance)) {
       return std::unexpected(Refused(
           frame.file, std::format("holds frame {}, as '{}' does",
                                   FrameText(frame.time_code), before.file)));
@@ -386,23 +397,26 @@ std::expected<double, Error> SpacingOf(std::span<const Frame> frames) {
 // time codes per second. With p/q the ratio of the spacing:
 //
 //   rate / (p / q) = rate·q / p
-std::expected<Rational, Error> FrameRateOf(ExrRational rate, double spacing) {
-  const auto ratio = RatioOf(spacing);
+std::expected<Rational, Error> FrameRateOf(
+    Rational rate, base::quantity::TimeCodeInterval spacing) {
+  // The spacing as a number of time codes, which the ratio is fitted to.
+  const auto ratio = RatioOf(spacing.Value());
   std::optional<Rational> reduced;
-  if (ratio.has_value() && rate.numerator > 0) {
+  if (ratio.has_value() && rate.Numerator() > 0) {
     reduced = Reduced({
         .numerator =
-            static_cast<std::int64_t>(rate.numerator) * ratio->denominator,
+            static_cast<std::int64_t>(rate.Numerator()) * ratio->denominator,
         .denominator =
-            static_cast<std::int64_t>(rate.denominator) * ratio->numerator,
+            static_cast<std::int64_t>(rate.Denominator()) * ratio->numerator,
     });
   }
   if (!reduced.has_value()) {
-    return std::unexpected(Error(
-        ErrorCode::kInvalidArgument,
-        std::format("frames {} time codes apart at {}/{} time codes per "
-                    "second make no frame rate a movie holds",
-                    FrameText(spacing), rate.numerator, rate.denominator)));
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("frames {} time codes apart at {}/{} time codes per "
+                          "second make no frame rate a movie holds",
+                          SpacingText(spacing), rate.Numerator(),
+                          rate.Denominator())));
   }
   return *reduced;
 }
@@ -478,16 +492,16 @@ void PlaceInWindow(const Sequence& sequence, const ExrHeader& header,
 std::expected<void, Error> LoadPicture(const Sequence& sequence,
                                        const std::string& file,
                                        Pixels& pixels) {
-  const auto header = ext::oiio::ReadExrHeader(file);
+  const auto header = base::bridge::oiio::ReadExrHeader(file);
   if (!header.has_value()) {
     return std::unexpected(header.error());
   }
-  const auto rgb = ext::oiio::ReadExrRgb(file, sequence.layer);
+  const auto rgb = base::bridge::oiio::ReadExrRgb(file, sequence.layer);
   if (!rgb.has_value()) {
     return std::unexpected(rgb.error());
   }
   PlaceInWindow(sequence, *header, *rgb, pixels);
-  return ext::ocio::ConvertToDisplay(kDisplay, kView, pixels);
+  return base::bridge::ocio::ConvertToDisplay(kDisplay, kView, pixels);
 }
 
 // The number of pixels of a picture of `sequence`.
@@ -499,11 +513,12 @@ std::size_t PixelCount(const Sequence& sequence) {
 // The first pass, which measures the light levels of every picture of
 // `sequence`. Measure reads each picture into `pixels`. It runs as the
 // phase "Measuring <file>", and adds the phase's time to `time`.
-std::expected<ext::ffmpeg::ContentLightLevel, Error> Measure(
+std::expected<base::bridge::ffmpeg::ContentLightLevel, Error> Measure(
     const Sequence& sequence, std::string_view file, Pixels& pixels,
     std::chrono::duration<double>& time) {
-  core::ProgressPhase phase(std::format("Measuring {}", file), "frames",
-                            sequence.files.size(), core::ProgressRate::kShown);
+  base::diagnostic::ProgressPhase phase(std::format("Measuring {}", file),
+                                        "frames", sequence.files.size(),
+                                        base::diagnostic::ProgressRate::kShown);
   LightLevels levels;
   for (const std::string& frame : sequence.files) {
     if (auto loaded = LoadPicture(sequence, frame, pixels);
@@ -524,9 +539,9 @@ std::int32_t EncoderThreads() {
 }
 
 // The movie of `sequence` in `file`, with the light levels `light_level`.
-ext::ffmpeg::MovieSpec MovieSpecOf(const Sequence& sequence,
-                                   std::string_view file,
-                                   ext::ffmpeg::ContentLightLevel light_level) {
+base::bridge::ffmpeg::MovieSpec MovieSpecOf(
+    const Sequence& sequence, std::string_view file,
+    base::bridge::ffmpeg::ContentLightLevel light_level) {
   return {
       .file = file,
       .size = sequence.size,
@@ -548,17 +563,18 @@ ext::ffmpeg::MovieSpec MovieSpecOf(const Sequence& sequence,
 // `file`. The movie carries the levels `light_level`. EncodePictures reads
 // each picture into `pixels`. It runs as the phase "Encoding <file>", and
 // adds the phase's time to `time`.
-std::expected<ext::ffmpeg::MovieWritten, Error> EncodePictures(
+std::expected<base::bridge::ffmpeg::MovieWritten, Error> EncodePictures(
     const Sequence& sequence, std::string_view file,
-    ext::ffmpeg::ContentLightLevel light_level, Pixels& pixels,
+    base::bridge::ffmpeg::ContentLightLevel light_level, Pixels& pixels,
     std::chrono::duration<double>& time) {
-  auto movie =
-      ext::ffmpeg::Movie::Open(MovieSpecOf(sequence, file, light_level));
+  auto movie = base::bridge::ffmpeg::Movie::Open(
+      MovieSpecOf(sequence, file, light_level));
   if (!movie.has_value()) {
     return std::unexpected(movie.error());
   }
-  core::ProgressPhase phase(std::format("Encoding {}", file), "frames",
-                            sequence.files.size(), core::ProgressRate::kShown);
+  base::diagnostic::ProgressPhase phase(std::format("Encoding {}", file),
+                                        "frames", sequence.files.size(),
+                                        base::diagnostic::ProgressRate::kShown);
   YCbCrPicture planes;
   for (const std::string& frame : sequence.files) {
     if (auto loaded = LoadPicture(sequence, frame, pixels);
@@ -575,13 +591,7 @@ std::expected<ext::ffmpeg::MovieWritten, Error> EncodePictures(
   if (!written.has_value()) {
     return std::unexpected(written.error());
   }
-  time += phase.Finish({
-      {
-          .value = written->bytes,
-          .noun = "",
-          .unit = core::SizeUnit::kBytes,
-      },
-  });
+  time += phase.Finish({{.value = written->bytes, .noun = ""}});
   return written;
 }
 
@@ -640,7 +650,7 @@ std::expected<Sequence, Error> ReadSequence(std::span<const std::string> files,
 
 std::expected<Encoded, Error> Encode(const Sequence& sequence,
                                      std::string_view file) {
-  if (auto checked = ext::ocio::ConvertToDisplay(kDisplay, kView, {});
+  if (auto checked = base::bridge::ocio::ConvertToDisplay(kDisplay, kView, {});
       !checked.has_value()) {
     return std::unexpected(checked.error());
   }

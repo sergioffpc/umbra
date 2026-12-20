@@ -21,10 +21,15 @@
 //   the first file's.
 //
 // Encode is right when the movie it writes holds one picture per frame and
-// replaces its temporary file. Encode measures light where the frames have
-// some, and none where they are black. A frame that cannot be read, or a
-// movie that cannot be written, makes Encode fail. A failure leaves no file
-// behind.
+// replaces its temporary file. Encoding the same frames again writes the
+// same bytes. Encode measures light where the frames have some, and none
+// where they are black. A frame that cannot be read, or a movie that cannot
+// be written, makes Encode fail. A failure leaves no file behind.
+//
+// The encoder's quality and speed are two small integers. They are right
+// when neither passes for the other, nor a bare integer for either: the
+// tests check it as the code compiles. A level outside libaom's range
+// aborts.
 
 #include "umbra/movie/encode.h"
 
@@ -37,23 +42,34 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <ios>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <vector>
 
-#include "umbra/core/error.h"
-#include "umbra/ext/ffmpeg/ffmpeg.h"
-#include "umbra/ext/ocio/ocio.h"
-#include "umbra/ext/oiio/oiio.h"
+#include "umbra/base/bridge/ffmpeg/ffmpeg.h"
+#include "umbra/base/bridge/ffmpeg/movie.h"
+#include "umbra/base/bridge/ocio/ocio.h"
+#include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/rational.h"
+#include "umbra/base/quantity/time_code.h"
 
 namespace umbra::movie {
 namespace {
 
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
-using ::umbra::ext::oiio::ExrRational;
+using ::umbra::base::bridge::ffmpeg::Encoding;
+using ::umbra::base::bridge::ffmpeg::Quality;
+using ::umbra::base::bridge::ffmpeg::Speed;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
+using ::umbra::base::quantity::Rational;
 
 // The layer the frames' color is in, as umbra names a product's.
 constexpr std::string_view kLayer = "color";
@@ -62,16 +78,16 @@ constexpr std::string_view kLayer = "color";
 constexpr std::array<std::string_view, 3> kChannels = {"R", "G", "B"};
 
 // A stage's usual rate: 24 time codes per second.
-constexpr ExrRational kFilm{.numerator = 24, .denominator = 1};
+constexpr Rational kFilm{24, 1};
 
 // A frame to write. It says where the frame lies in time, how it is framed,
 // and the value of all its pixels.
 struct FrameSpec {
   // Its time code, written as its frame attribute. None writes no frame
   // attribute.
-  std::optional<double> time_code;
+  std::optional<base::quantity::TimeCode> time_code;
   // Its framesPerSecond attribute. None writes no such attribute.
-  std::optional<ExrRational> rate = kFilm;
+  std::optional<Rational> rate = kFilm;
   // Its display window, from (0, 0).
   std::array<std::int32_t, 2> resolution = {8, 6};
   // Its data window, which may cover less than the display window.
@@ -89,9 +105,9 @@ struct FrameSpec {
 // process.
 const std::expected<void, Error>& InitializeOnce() {
   static const std::expected<void, Error> kInitialized =
-      ext::oiio::Initialize()
-          .and_then(ext::ocio::Initialize)
-          .and_then(ext::ffmpeg::Initialize);
+      base::bridge::oiio::Initialize()
+          .and_then(base::bridge::ocio::Initialize)
+          .and_then(base::bridge::ffmpeg::Initialize);
   return kInitialized;
 }
 
@@ -135,13 +151,13 @@ class EncodeTest : public ::testing::Test {
         static_cast<std::size_t>(spec.data_size.at(0)) *
             static_cast<std::size_t>(spec.data_size.at(1)) * kChannels.size(),
         spec.value);
-    const std::array<ext::oiio::ExrLayer, 1> layers = {{{
+    const std::array<base::bridge::oiio::ExrLayer, 1> layers = {{{
         .name = spec.layer,
         .channels = kChannels,
-        .format = ext::oiio::ChannelFormat::kFloat,
+        .format = base::bridge::oiio::ChannelFormat::kFloat,
         .pixels = pixels,
     }}};
-    const auto written = ext::oiio::WriteExr({
+    const auto written = base::bridge::oiio::WriteExr({
         .file = file,
         .resolution = spec.resolution,
         .data_origin = spec.data_origin,
@@ -166,7 +182,7 @@ class EncodeTest : public ::testing::Test {
       const std::vector<double>& time_codes, FrameSpec spec = {}) const {
     std::vector<std::string> files;
     for (const double time_code : time_codes) {
-      spec.time_code = time_code;
+      spec.time_code = base::quantity::TimeCode(time_code);
       files.push_back(Write(std::format("beauty.{}.exr", time_code), spec));
     }
     return files;
@@ -182,6 +198,19 @@ class EncodeTest : public ::testing::Test {
   // The directory the test writes frames and movies into, removed with the
   // test.
   std::filesystem::path directory_;
+};
+
+// The bytes of `file`, which is on disk.
+std::string BytesOf(const std::string& file) {
+  std::ifstream stream(file, std::ios::binary);
+  return {std::istreambuf_iterator<char>(stream),
+          std::istreambuf_iterator<char>()};
+}
+
+// Whether an Encoding takes a `Q` as its quality and an `S` as its speed.
+template <typename Q, typename S>
+concept MakesAnEncoding = requires(Q quality, S speed) {
+  Encoding{.quality = quality, .speed = speed, .threads = 1};
 };
 
 // Expects `result` to have failed with `code`, with a message that holds
@@ -207,8 +236,8 @@ TEST_F(EncodeTest, ReadsTheFramesInTheOrderOfTheirFrames) {
                                             files.at(0)};
   EXPECT_EQ(sequence->files, ordered);
   EXPECT_EQ(sequence->layer, kLayer);
-  EXPECT_EQ(sequence->frame_rate.numerator, 24);
-  EXPECT_EQ(sequence->frame_rate.denominator, 1);
+  EXPECT_EQ(sequence->frame_rate.Numerator(), 24);
+  EXPECT_EQ(sequence->frame_rate.Denominator(), 1);
 }
 
 // The movie's rate is the stage's rate over the spacing. Frames 1, 3 and 5
@@ -217,8 +246,8 @@ TEST_F(EncodeTest, PlaysFramesOfEverySecondTimeCodeAtHalfTheRate) {
   const auto sequence = ReadSequence(WriteFrames({1.0, 3.0, 5.0}), kLayer);
 
   ASSERT_TRUE(sequence.has_value()) << sequence.error().message();
-  EXPECT_EQ(sequence->frame_rate.numerator, 12);
-  EXPECT_EQ(sequence->frame_rate.denominator, 1);
+  EXPECT_EQ(sequence->frame_rate.Numerator(), 12);
+  EXPECT_EQ(sequence->frame_rate.Denominator(), 1);
 }
 
 // The movie's rate is an exact fraction. A stage at NTSC's 24000/1001
@@ -226,14 +255,14 @@ TEST_F(EncodeTest, PlaysFramesOfEverySecondTimeCodeAtHalfTheRate) {
 TEST_F(EncodeTest, KeepsAnNtscRateExact) {
   const FrameSpec ntsc{
       .time_code = std::nullopt,
-      .rate = ExrRational{.numerator = 24000, .denominator = 1001},
+      .rate = Rational(24000, 1001),
   };
 
   const auto sequence = ReadSequence(WriteFrames({1.0, 2.0}, ntsc), kLayer);
 
   ASSERT_TRUE(sequence.has_value()) << sequence.error().message();
-  EXPECT_EQ(sequence->frame_rate.numerator, 24000);
-  EXPECT_EQ(sequence->frame_rate.denominator, 1001);
+  EXPECT_EQ(sequence->frame_rate.Numerator(), 24000);
+  EXPECT_EQ(sequence->frame_rate.Denominator(), 1001);
 }
 
 // A spacing below one time code raises the rate. Frames 1, 1.5 and 2 at 24
@@ -242,8 +271,8 @@ TEST_F(EncodeTest, SpacesFractionalFramesByTheirStep) {
   const auto sequence = ReadSequence(WriteFrames({1.0, 1.5, 2.0}), kLayer);
 
   ASSERT_TRUE(sequence.has_value()) << sequence.error().message();
-  EXPECT_EQ(sequence->frame_rate.numerator, 48);
-  EXPECT_EQ(sequence->frame_rate.denominator, 1);
+  EXPECT_EQ(sequence->frame_rate.Numerator(), 48);
+  EXPECT_EQ(sequence->frame_rate.Denominator(), 1);
 }
 
 // A single frame has a spacing of one time code. Frame 7 alone plays at the
@@ -252,8 +281,8 @@ TEST_F(EncodeTest, ReadsASingleFrameAtTheStagesRate) {
   const auto sequence = ReadSequence(WriteFrames({7.0}), kLayer);
 
   ASSERT_TRUE(sequence.has_value()) << sequence.error().message();
-  EXPECT_EQ(sequence->frame_rate.numerator, 24);
-  EXPECT_EQ(sequence->frame_rate.denominator, 1);
+  EXPECT_EQ(sequence->frame_rate.Numerator(), 24);
+  EXPECT_EQ(sequence->frame_rate.Denominator(), 1);
 }
 
 // The picture is the display window, and its aspect is the pixel aspect
@@ -274,8 +303,8 @@ TEST_F(EncodeTest, FramesThePictureByTheDisplayWindowAndItsAspect) {
   ASSERT_TRUE(sequence.has_value()) << sequence.error().message();
   EXPECT_EQ(sequence->origin, (std::array<std::int32_t, 2>{0, 0}));
   EXPECT_EQ(sequence->size, (std::array<std::int32_t, 2>{10, 4}));
-  EXPECT_EQ(sequence->sample_aspect_ratio.numerator, 2);
-  EXPECT_EQ(sequence->sample_aspect_ratio.denominator, 1);
+  EXPECT_EQ(sequence->sample_aspect_ratio.Numerator(), 2);
+  EXPECT_EQ(sequence->sample_aspect_ratio.Denominator(), 1);
 }
 
 // A movie needs at least one frame. An empty list of files fails.
@@ -306,8 +335,9 @@ TEST_F(EncodeTest, RefusesAFileWithNoFrame) {
 // Every file must have a framesPerSecond attribute. A frame with none
 // fails.
 TEST_F(EncodeTest, RefusesAFileWithNoRate) {
-  const std::vector<std::string> files = {
-      Write("frame.exr", {.time_code = 1.0, .rate = std::nullopt})};
+  const std::vector<std::string> files = {Write(
+      "frame.exr",
+      {.time_code = base::quantity::TimeCode(1.0), .rate = std::nullopt})};
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
                 "has no framesPerSecond attribute");
@@ -317,9 +347,9 @@ TEST_F(EncodeTest, RefusesAFileWithNoRate) {
 // after one at 24 fails.
 TEST_F(EncodeTest, RefusesFramesAtAnotherRate) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.time_code = 1.0}),
-      Write("b.exr", {.time_code = 2.0,
-                      .rate = ExrRational{.numerator = 25, .denominator = 1}}),
+      Write("a.exr", {.time_code = base::quantity::TimeCode(1.0)}),
+      Write("b.exr", {.time_code = base::quantity::TimeCode(2.0),
+                      .rate = Rational(25, 1)}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -330,9 +360,10 @@ TEST_F(EncodeTest, RefusesFramesAtAnotherRate) {
 // after an 8 × 6 one fails.
 TEST_F(EncodeTest, RefusesFramesOfAnotherDisplayWindow) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.time_code = 1.0}),
-      Write("b.exr",
-            {.time_code = 2.0, .resolution = {10, 6}, .data_size = {10, 6}}),
+      Write("a.exr", {.time_code = base::quantity::TimeCode(1.0)}),
+      Write("b.exr", {.time_code = base::quantity::TimeCode(2.0),
+                      .resolution = {10, 6},
+                      .data_size = {10, 6}}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -343,8 +374,9 @@ TEST_F(EncodeTest, RefusesFramesOfAnotherDisplayWindow) {
 // ratio 2 after one of ratio 1 fails.
 TEST_F(EncodeTest, RefusesFramesOfAnotherPixelAspectRatio) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.time_code = 1.0}),
-      Write("b.exr", {.time_code = 2.0, .pixel_aspect_ratio = 2.0F}),
+      Write("a.exr", {.time_code = base::quantity::TimeCode(1.0)}),
+      Write("b.exr", {.time_code = base::quantity::TimeCode(2.0),
+                      .pixel_aspect_ratio = 2.0F}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -354,8 +386,9 @@ TEST_F(EncodeTest, RefusesFramesOfAnotherPixelAspectRatio) {
 // 4:2:0 needs an even width and height. A 7 × 6 frame fails.
 TEST_F(EncodeTest, RefusesAnOddWidthOrHeight) {
   const std::vector<std::string> files = {
-      Write("odd.exr",
-            {.time_code = 1.0, .resolution = {7, 6}, .data_size = {7, 6}}),
+      Write("odd.exr", {.time_code = base::quantity::TimeCode(1.0),
+                        .resolution = {7, 6},
+                        .data_size = {7, 6}}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -367,7 +400,8 @@ TEST_F(EncodeTest, RefusesAnOddWidthOrHeight) {
 // and fails.
 TEST_F(EncodeTest, RefusesAPixelAspectRatioNoMovieHolds) {
   const std::vector<std::string> files = {
-      Write("odd.exr", {.time_code = 1.0, .pixel_aspect_ratio = 0.0001234567F}),
+      Write("odd.exr", {.time_code = base::quantity::TimeCode(1.0),
+                        .pixel_aspect_ratio = 0.0001234567F}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -378,8 +412,9 @@ TEST_F(EncodeTest, RefusesAPixelAspectRatioNoMovieHolds) {
 // is albedo fails.
 TEST_F(EncodeTest, RefusesAFrameWithoutTheLayer) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.time_code = 1.0}),
-      Write("b.exr", {.time_code = 2.0, .layer = "albedo"}),
+      Write("a.exr", {.time_code = base::quantity::TimeCode(1.0)}),
+      Write("b.exr",
+            {.time_code = base::quantity::TimeCode(2.0), .layer = "albedo"}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -389,8 +424,8 @@ TEST_F(EncodeTest, RefusesAFrameWithoutTheLayer) {
 // Every frame must be distinct. Two files of frame 1 fail.
 TEST_F(EncodeTest, RefusesTwoFilesOfOneFrame) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.time_code = 1.0}),
-      Write("b.exr", {.time_code = 1.0}),
+      Write("a.exr", {.time_code = base::quantity::TimeCode(1.0)}),
+      Write("b.exr", {.time_code = base::quantity::TimeCode(1.0)}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -437,9 +472,25 @@ TEST_F(EncodeTest, WritesOnePicturePerFrame) {
 
   ASSERT_TRUE(encoded.has_value()) << encoded.error().message();
   EXPECT_EQ(encoded->written.pictures, 3U);
-  EXPECT_GT(encoded->written.bytes, 0U);
+  EXPECT_GT(encoded->written.bytes, base::quantity::Bytes());
   EXPECT_TRUE(Holds("beauty.mp4"));
   EXPECT_FALSE(Holds("beauty.mp4.tmp"));
+}
+
+// The same frames encode into the same bytes. Two movies of one sequence,
+// encoded one after the other, hold the same bytes.
+TEST_F(EncodeTest, WritesTheSameBytesForTheSameFrames) {
+  const auto sequence = ReadSequence(WriteFrames({1.0, 2.0, 3.0}), kLayer);
+  ASSERT_TRUE(sequence.has_value()) << sequence.error().message();
+
+  const auto first = Encode(*sequence, PathOf("first.mp4"));
+  const auto second = Encode(*sequence, PathOf("second.mp4"));
+
+  ASSERT_TRUE(first.has_value()) << first.error().message();
+  ASSERT_TRUE(second.has_value()) << second.error().message();
+  const std::string bytes = BytesOf(PathOf("first.mp4"));
+  EXPECT_EQ(base::quantity::Bytes(bytes.size()), first->written.bytes);
+  EXPECT_TRUE(bytes == BytesOf(PathOf("second.mp4")));
 }
 
 // The light levels follow the frames' light. Frames of one gray everywhere
@@ -459,7 +510,8 @@ TEST_F(EncodeTest, MeasuresTheLightOfTheFrames) {
   ASSERT_TRUE(bright.has_value()) << bright.error().message();
 
   const auto& levels = dim->light_level;
-  EXPECT_GT(levels.max_content_light_level, 0);
+  EXPECT_GT(levels.max_content_light_level,
+            base::quantity::Nits<std::uint16_t>());
   EXPECT_EQ(levels.max_frame_average_light_level,
             levels.max_content_light_level);
   EXPECT_GT(bright->light_level.max_content_light_level,
@@ -477,8 +529,10 @@ TEST_F(EncodeTest, MeasuresNoLightInBlackFrames) {
   const auto encoded = Encode(*sequence, PathOf("black.mp4"));
 
   ASSERT_TRUE(encoded.has_value()) << encoded.error().message();
-  EXPECT_EQ(encoded->light_level.max_content_light_level, 0);
-  EXPECT_EQ(encoded->light_level.max_frame_average_light_level, 0);
+  EXPECT_EQ(encoded->light_level.max_content_light_level,
+            base::quantity::Nits<std::uint16_t>());
+  EXPECT_EQ(encoded->light_level.max_frame_average_light_level,
+            base::quantity::Nits<std::uint16_t>());
 }
 
 // The display window outside the data window is black. A data window of a
@@ -525,7 +579,8 @@ TEST_F(EncodeTest, EncodesADataWindowOutsideThePictureAsBlack) {
   const auto encoded = Encode(*sequence, PathOf("outside.mp4"));
 
   ASSERT_TRUE(encoded.has_value()) << encoded.error().message();
-  EXPECT_EQ(encoded->light_level.max_content_light_level, 0);
+  EXPECT_EQ(encoded->light_level.max_content_light_level,
+            base::quantity::Nits<std::uint16_t>());
 }
 
 // A failure leaves no file behind. A frame removed after ReadSequence makes
@@ -554,6 +609,47 @@ TEST_F(EncodeTest, FailsWhenTheMovieCannotBeWritten) {
   ASSERT_FALSE(encoded.has_value());
   EXPECT_EQ(encoded.error().code(), ErrorCode::kUnavailable)
       << encoded.error().message();
+}
+
+// The quality and the speed are two types, and neither is an integer. So
+// an encoding whose quality and speed are swapped does not compile, nor
+// does one made of bare integers. The checks run as this file compiles.
+TEST(EncodingTest, TakesNoSpeedForItsQualityAndNoQualityForItsSpeed) {
+  static_assert(MakesAnEncoding<Quality, Speed>);
+  static_assert(!MakesAnEncoding<Speed, Quality>);
+  static_assert(!MakesAnEncoding<std::int32_t, std::int32_t>);
+  static_assert(!std::is_convertible_v<Speed, Quality>);
+  static_assert(!std::is_convertible_v<Quality, Speed>);
+  static_assert(!std::is_constructible_v<Quality, Speed>);
+  static_assert(!std::is_constructible_v<Speed, Quality>);
+  static_assert(!std::is_convertible_v<std::int32_t, Quality>);
+  static_assert(!std::is_convertible_v<std::int32_t, Speed>);
+  static_assert(!std::is_convertible_v<Quality, std::int32_t>);
+  static_assert(!std::is_convertible_v<Speed, std::int32_t>);
+}
+
+// umbra encodes at libaom's cq-level 20 and cpu-used 6. Each gives its
+// level back, and a default one is 0.
+TEST(EncodingTest, HoldsTheLevelsUmbraEncodesAt) {
+  static_assert(kQuality.Level() == 20);
+  static_assert(kSpeed.Level() == 6);
+  static_assert(Quality().Level() == 0);
+  static_assert(Speed().Level() == 0);
+  static_assert(Quality(63) == Quality(Quality::kMaxLevel));
+  static_assert(Speed(8) == Speed(Speed::kMaxLevel));
+}
+
+// libaom's cq-level lies within [0, 63], and its cpu-used within [0, 8]. A
+// level outside its range aborts, in every build. So a speed's level never
+// makes a quality by mistake unnoticed: 64 is no quality, and 9 no speed.
+TEST(EncodingDeathTest, AbortsOnALevelOutsideItsRange) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_DEATH(static_cast<void>(Quality(64)),
+               "fatal: invariant broken: .*cq-level");
+  EXPECT_DEATH(static_cast<void>(Quality(-1)), "invariant broken");
+  EXPECT_DEATH(static_cast<void>(Speed(9)),
+               "fatal: invariant broken: .*cpu-used");
+  EXPECT_DEATH(static_cast<void>(Speed(-1)), "invariant broken");
 }
 
 }  // namespace

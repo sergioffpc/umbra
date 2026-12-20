@@ -4,11 +4,12 @@
 // The records in the IAS of the instances of a prim that has a GAS of its
 // own: a prototype, or a light with a shape. Instancing places one GAS many
 // times. Each placement is a record of the IAS, with its own transform. The
-// geometry is thus held once (see src/delegate/instancer.h). An instance
-// that moves within the shutter cannot carry a single matrix. Its record
-// points to a motion transform instead. The motion transform holds the
-// instance's keys, and points to the GAS. See pipeline.h for the
-// traversable graph that these records make.
+// geometry is thus held once (see
+// include/umbra/render/frontend/delegate/instancer.h). An instance that moves
+// within the shutter cannot carry a single matrix. Its record points to a
+// motion transform instead. The motion transform holds the instance's keys, and
+// points to the GAS. See pipeline.h for the traversable graph that these
+// records make.
 
 #pragma once
 
@@ -22,9 +23,10 @@
 
 #include "accel.h"
 #include "support.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/render_data.h"
-#include "umbra/ext/cuda/owners.h"
+#include "umbra/base/bridge/cuda/owners.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -48,17 +50,17 @@ struct RecordKind {
 struct InstanceRecords {
   // The records of the still instances, each with its object-to-world
   // transform, pointing to the GAS.
-  ext::cuda::DeviceBuffer still;
+  base::bridge::cuda::DeviceBuffer still;
   std::uint32_t still_count = 0;
   // The records of the moving instances. Each has the identity transform,
   // and points to the motion transform that places the instance.
-  ext::cuda::DeviceBuffer moving;
+  base::bridge::cuda::DeviceBuffer moving;
   std::uint32_t moving_count = 0;
   // The motion transforms of the moving instances, in their order, and
   // `transform_stride` bytes apart. The stride has room for the most keys
   // any of them has, rounded up to OPTIX_TRANSFORM_BYTE_ALIGNMENT.
-  ext::cuda::DeviceBuffer transforms;
-  std::size_t transform_stride = 0;
+  base::bridge::cuda::DeviceBuffer transforms;
+  base::quantity::Bytes transform_stride{0};
 };
 
 // The instances of a prim, still ones first. This order is the order of
@@ -68,16 +70,16 @@ struct InstanceRecords {
 template <typename Space>
 struct OrderedInstances {
   // The instances with one key, in their order.
-  std::vector<const device::Placement<Space>*> still;
+  std::vector<const contract::prim::Placement<Space>*> still;
   // The instances with more than one key, in their order.
-  std::vector<const device::Placement<Space>*> moving;
+  std::vector<const contract::prim::Placement<Space>*> moving;
 };
 
 // Orders `instances`, still ones first. An instance moves when it has more
 // than one key.
 template <typename Space>
 [[nodiscard]] OrderedInstances<Space> Order(
-    std::span<const device::Placement<Space>> instances);
+    std::span<const contract::prim::Placement<Space>> instances);
 
 // Uploads the records of `ordered` into `records`. Each record is of the
 // `kind` given, and points to `gas`. It uploads, in this order:
@@ -105,7 +107,7 @@ template <typename Space>
 // `first` on: the still records, then the moving ones. The copies are
 // queued on `stream`, within the GPU's memory.
 [[nodiscard]] Result<void> CopyRecords(const InstanceRecords& records,
-                                       ext::cuda::DeviceBuffer& input,
+                                       base::bridge::cuda::DeviceBuffer& input,
                                        std::uint32_t first,
                                        cudaStream_t stream);
 

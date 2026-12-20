@@ -16,13 +16,15 @@
 //    c. Read at most kMaxTokenBytes and a line break.
 // 2. Otherwise, read UMBRA_CLUSTER_TOKEN. Both at once are refused. So a
 //    stray variable never silently replaces the file, or conflicts with it.
-// 3. Turn the text into a cluster token (cluster::ClusterToken::FromText),
-//    and wipe the buffer that held the file's text.
+// 3. Turn the text into a cluster token
+//    (network::transport::ClusterToken::FromText), and wipe the buffer that
+//    held the file's text.
 
 #include "commands/command.h"
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #include <array>
@@ -39,34 +41,37 @@
 #include <utility>
 
 #include "command_line.h"
-#include "umbra/cluster/token.h"
-#include "umbra/core/error.h"
-#include "umbra/core/log.h"
-#include "umbra/discovery/cluster.h"
-#include "umbra/ext/embree/embree.h"
-#include "umbra/ext/ffmpeg/ffmpeg.h"
-#include "umbra/ext/ocio/ocio.h"
-#include "umbra/ext/oidn/oidn.h"
-#include "umbra/ext/oiio/oiio.h"
-#include "umbra/ext/opensubdiv/opensubdiv.h"
-#include "umbra/ext/openvdb/openvdb.h"
-#include "umbra/ext/osl/osl.h"
-#include "umbra/ext/sodium/sodium.h"
-#include "umbra/ext/usd/usd.h"
+#include "umbra/base/bridge/embree/embree.h"
+#include "umbra/base/bridge/ffmpeg/ffmpeg.h"
+#include "umbra/base/bridge/ocio/ocio.h"
+#include "umbra/base/bridge/oidn/oidn.h"
+#include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/bridge/opensubdiv/opensubdiv.h"
+#include "umbra/base/bridge/openvdb/openvdb.h"
+#include "umbra/base/bridge/osl/osl.h"
+#include "umbra/base/bridge/sodium/sodium.h"
+#include "umbra/base/bridge/usd/usd.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/network/discovery/cluster.h"
+#include "umbra/network/transport/token.h"
+#include "umbra/render/frontend/session/session.h"
 
 namespace umbra::commands {
 
-using core::Error;
-using core::ErrorCode;
-using core::LogLevel;
+using base::core::Error;
+using base::core::ErrorCode;
+using base::diagnostic::LogLevel;
 
 int UsageError(const Error& error) {
-  core::Log(LogLevel::kError, core::LogComponent::kCore, error.message());
+  base::diagnostic::Log(LogLevel::kError, base::diagnostic::LogComponent::kCore,
+                        error.message());
   return kExitUsage;
 }
 
 int Failure(const Error& error) {
-  core::Log(LogLevel::kFatal, core::LogComponent::kCore, error.message());
+  base::diagnostic::Log(LogLevel::kFatal, base::diagnostic::LogComponent::kCore,
+                        error.message());
   return kExitFailure;
 }
 
@@ -76,27 +81,16 @@ int Refused(const Error& error) {
 }
 
 std::expected<void, Error> InitializeLibraries() {
-  return ext::sodium::Initialize()
-      .and_then(ext::ocio::Initialize)
-      .and_then(ext::oiio::Initialize)
-      .and_then(ext::oidn::Initialize)
-      .and_then(ext::openvdb::Initialize)
-      .and_then(ext::opensubdiv::Initialize)
-      .and_then(ext::embree::Initialize)
-      .and_then(ext::usd::Initialize)
-      .and_then(ext::osl::Initialize)
-      .and_then(ext::ffmpeg::Initialize);
-}
-
-std::string ShortCommit(std::string_view commit) {
-  constexpr std::size_t kShortLength = 12;
-  constexpr std::string_view kDirty = "-dirty";
-  if (commit == "unknown" || commit.empty()) {
-    return {};
-  }
-  const std::string_view suffix =
-      commit.ends_with(kDirty) ? kDirty : std::string_view();
-  return std::string(commit.substr(0, kShortLength)) + std::string(suffix);
+  return base::bridge::sodium::Initialize()
+      .and_then(base::bridge::ocio::Initialize)
+      .and_then(base::bridge::oiio::Initialize)
+      .and_then(base::bridge::oidn::Initialize)
+      .and_then(base::bridge::openvdb::Initialize)
+      .and_then(base::bridge::opensubdiv::Initialize)
+      .and_then(base::bridge::embree::Initialize)
+      .and_then(base::bridge::usd::Initialize)
+      .and_then(base::bridge::osl::Initialize)
+      .and_then(base::bridge::ffmpeg::Initialize);
 }
 
 std::expected<std::string_view, Error> SceneOf(
@@ -113,6 +107,23 @@ std::expected<std::string_view, Error> SceneOf(
                           command.name(), scenes.size(), command.name())));
   }
   return scenes.front();
+}
+
+std::expected<render::frontend::session::RenderPlan, int> ReadScenePlan(
+    std::string_view scene, std::string_view settings) {
+  const auto found =
+      render::frontend::session::FindRenderSettings(scene, settings);
+  if (!found.has_value()) {
+    return std::unexpected(Failure(found.error()));
+  }
+  if (!found->has_value()) {
+    return std::unexpected(UsageError(found->error()));
+  }
+  auto plan = render::frontend::session::ReadRenderPlan(scene, **found);
+  if (!plan.has_value()) {
+    return std::unexpected(Failure(plan.error()));
+  }
+  return std::move(*plan);
 }
 
 namespace {
@@ -195,7 +206,7 @@ std::expected<std::size_t, std::string> ReadInto(int descriptor,
 // access. Fails with kInvalidArgument, naming the path, when the file
 // cannot be opened or read, WhyNotOwnersAlone gives a reason, or the file
 // holds no valid cluster token.
-std::expected<cluster::ClusterToken, Error> ReadTokenFile(
+std::expected<network::transport::ClusterToken, Error> ReadTokenFile(
     std::string_view path) {
   const auto failed = [path](std::string_view why) {
     return std::unexpected(
@@ -215,14 +226,14 @@ std::expected<cluster::ClusterToken, Error> ReadTokenFile(
   }
   // The buffer holds the longest token, a line break of two bytes, and one
   // byte more. The extra byte tells a file too long from one that fits.
-  std::array<char, cluster::kMaxTokenBytes + 3> buffer{};
+  std::array<char, network::transport::kMaxTokenBytes + 3> buffer{};
   const auto length = ReadInto(file.get(), buffer);
   if (!length.has_value()) {
     return failed(length.error());
   }
-  auto token =
-      cluster::ClusterToken::FromText(std::string_view(buffer.data(), *length));
-  ext::sodium::Wipe(std::as_writable_bytes(std::span(buffer)));
+  auto token = network::transport::ClusterToken::FromText(
+      std::string_view(buffer.data(), *length));
+  base::bridge::sodium::Wipe(std::as_writable_bytes(std::span(buffer)));
   if (!token.has_value()) {
     return failed(token.error().message());
   }
@@ -232,9 +243,9 @@ std::expected<cluster::ClusterToken, Error> ReadTokenFile(
 // The cluster token of `command`, whose cluster is `cluster` or none. The
 // cluster token comes from --cluster-token-file or UMBRA_CLUSTER_TOKEN, or
 // is none. Fails as ParseClusterOptions does.
-std::expected<std::optional<cluster::ClusterToken>, Error> ParseToken(
-    const cli::ParsedCommand& command,
-    const std::optional<std::string_view>& cluster) {
+std::expected<std::optional<network::transport::ClusterToken>, Error>
+ParseToken(const cli::ParsedCommand& command,
+           const std::optional<network::discovery::ClusterName>& cluster) {
   // NOLINTNEXTLINE(concurrency-mt-unsafe): read at startup, before threads.
   const char* const variable = std::getenv(kClusterTokenVariable);
   if (command.Count("cluster-token-file") > 0) {
@@ -257,7 +268,7 @@ std::expected<std::optional<cluster::ClusterToken>, Error> ParseToken(
   if (variable == nullptr) {
     return std::nullopt;
   }
-  auto token = cluster::ClusterToken::FromText(variable);
+  auto token = network::transport::ClusterToken::FromText(variable);
   if (!token.has_value()) {
     return std::unexpected(OptionError(
         command,
@@ -296,13 +307,13 @@ std::expected<ClusterOptions, Error> ParseClusterOptions(
     const cli::ParsedCommand& command) {
   ClusterOptions options;
   if (command.Count("cluster") > 0) {
-    const std::string_view name = command.Value("cluster");
-    if (auto checked = discovery::CheckClusterName(name);
-        !checked.has_value()) {
+    auto name =
+        network::discovery::ClusterName::FromText(command.Value("cluster"));
+    if (!name.has_value()) {
       return std::unexpected(OptionError(
-          command, std::format("--cluster: {}", checked.error().message())));
+          command, std::format("--cluster: {}", name.error().message())));
     }
-    options.cluster = name;
+    options.cluster = std::move(*name);
   }
   if (auto parsed = ParseNetworkOptions(command, options);
       !parsed.has_value()) {
@@ -321,10 +332,10 @@ void WarnOpenCluster(const ClusterOptions& options, ClusterEnd end) {
     return;
   }
   const std::string_view open =
-      end == ClusterEnd::kCoordinator
-          ? "any machine that reaches this coordinator can join it as a "
+      end == ClusterEnd::kCoordinatorNode
+          ? "any machine that reaches this coordinator node can join it as a "
             "render node"
-          : "any machine on the network can pose as its coordinator";
+          : "any machine on the network can pose as its coordinator node";
   UMBRA_LOG_WARNING(kCluster,
                     "Cluster '{}' has no cluster token: {}; set {} or "
                     "--cluster-token-file on every machine of it, and keep "

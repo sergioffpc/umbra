@@ -38,6 +38,9 @@ SOURCE_DIRS = (".githooks/", ".github/workflows/")
 # Every file in .githooks/ is a Python 3 script without an extension.
 HOOKS_DIR = ".githooks/"
 WORKFLOWS_DIR = ".github/workflows/"
+# The kinds of files that lint checks apart, each in a CI job of its own
+# (python3 -m forge lint --cpp, --python, --workflows; see kind_of).
+KINDS = ("cpp", "python", "workflows", "docs")
 
 # Reads the content of a file given its path.
 Reader = Callable[[str], str]
@@ -107,6 +110,13 @@ def is_header(path: str) -> bool:
     return path.endswith(HEADER_SUFFIXES)
 
 
+def is_cmake(path: str) -> bool:
+    """Returns whether the file is CMake: a CMakeLists.txt or a module."""
+    return (
+        path.endswith(".cmake") or path.rpartition("/")[2] == "CMakeLists.txt"
+    )
+
+
 def is_python(path: str) -> bool:
     """Returns whether the file is a Python script or module."""
     return path.endswith(".py") or path.startswith(HOOKS_DIR)
@@ -115,6 +125,27 @@ def is_python(path: str) -> bool:
 def is_workflow(path: str) -> bool:
     """Returns whether the file is a GitHub Actions workflow."""
     return path.startswith(WORKFLOWS_DIR) and path.endswith((".yml", ".yaml"))
+
+
+def kind_of(path: str) -> str:
+    """Returns the kind of a file, one of KINDS.
+
+    A Python file is ``python``, a workflow ``workflows`` and a Markdown
+    file ``docs``. Every other file is ``cpp``: the C++ sources and what
+    builds them, and the configuration files, which a C++ job checks too.
+    """
+    if is_python(path):
+        return "python"
+    if is_workflow(path):
+        return "workflows"
+    if path.endswith(".md"):
+        return "docs"
+    return "cpp"
+
+
+def of_kind(paths: Iterable[str], kind: str | None) -> list[str]:
+    """Returns the files of a kind among paths; every one when kind is None."""
+    return [path for path in paths if kind is None or kind_of(path) == kind]
 
 
 def is_source(path: str) -> bool:
@@ -198,8 +229,10 @@ class FileArguments(NamedTuple):
 
 
 def parse_file_arguments(argv: Sequence[str] | None) -> FileArguments:
-    """Parses the ``[--staged] [--json FILE] [PATH...]`` arguments of a
-    file validator.
+    """Parses the ``[--staged] [--kind KIND] [--json FILE] [PATH...]``
+    arguments of a file validator.
+
+    --kind keeps the files of that kind alone (see kind_of).
 
     Args:
         argv: The arguments without the program name; ``sys.argv[1:]`` when
@@ -215,6 +248,11 @@ def parse_file_arguments(argv: Sequence[str] | None) -> FileArguments:
         help="validate the staged content of the staged files",
     )
     parser.add_argument(
+        "--kind",
+        choices=KINDS,
+        help="validate only the files of that kind",
+    )
+    parser.add_argument(
         "paths",
         nargs="*",
         metavar="PATH",
@@ -223,5 +261,7 @@ def parse_file_arguments(argv: Sequence[str] | None) -> FileArguments:
     report.add_json_argument(parser)
     args = parser.parse_args(argv)
     if args.staged:
-        return FileArguments(args.paths or staged(), read_staged, args.json)
-    return FileArguments(args.paths or tracked(), read_working_tree, args.json)
+        paths = of_kind(args.paths or staged(), args.kind)
+        return FileArguments(paths, read_staged, args.json)
+    paths = of_kind(args.paths or tracked(), args.kind)
+    return FileArguments(paths, read_working_tree, args.json)

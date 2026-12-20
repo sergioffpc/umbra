@@ -6,7 +6,7 @@
 // number of vertices darkens the image; Russian roulette keeps the mean, at the
 // cost of noise. The page's `lang` chooses the text, and English stands in for
 // a language the tables lack.
-// Source: include/umbra/integrator/path_throughput.h and indirect_light.h.
+// Source: include/umbra/render/backend/integrator/path_throughput.h and indirect_light.h.
 (function () {
   // The page's language, and its entry of a table of texts, or English.
   const LANG = document.documentElement.lang.split("-")[0];

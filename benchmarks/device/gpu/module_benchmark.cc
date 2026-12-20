@@ -6,37 +6,50 @@
 // runs in CI.
 //
 // BM_Render measures the render throughput of the first usable GPU, over the
-// plane and the cloud. benchmarks/device/render_throughput.h describes the
-// cases and their figures. The module loads from beside the executable, as
+// plane and the cloud. benchmarks/device/pipeline/render_throughput.h describes
+// the cases and their figures. The module loads from beside the executable, as
 // umbra loads it. The device renders from the GPU's own memory. Render itself
 // copies the film to the host. So the time is what umbra's render phase
 // spends on that GPU.
+//
+// BM_Render/combined renders the same cases on the GPU and on the CPU device
+// of NUMA node 0 at once. They take the passes from one counter, each on a
+// host thread of its own, as a render node's devices do. On a machine of one
+// NUMA node, the CPU device is the whole CPU. The case reports each device's
+// share of the passes. Set against BM_Render of the GPU here and of the CPU
+// (umbra_device_cpu_benchmarks), it shows whether the CPU pays for itself
+// beside the GPU
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 //
 // The device's first render compiles the OptiX pipeline, or loads it from the
 // driver's cache. The cases' warm-up of 1 s keeps that out of the times.
 // Without a usable GPU, every case is skipped, with the reason. Any other
 // failure fails the case.
 //
-// The cases of benchmarks/device/commit_cases.h run on the first usable GPU.
-// They are BM_GpuBuild, BM_GpuRebuild, BM_GpuRefit and BM_GpuCopy. The BLASes
-// are OptiX's geometry acceleration structures (GAS). The TLAS is its
-// instance acceleration structure (IAS). The device builds them in the GPU's
-// memory. A commit's time includes the upload of what changed and the waits
-// for the GPU. So it is what a render waits for. Without a usable GPU, these
-// cases are skipped too.
+// The cases of benchmarks/device/pipeline/commit_cases.h run on the first
+// usable GPU. They are BM_GpuBuild, BM_GpuRebuild, BM_GpuRefit and BM_GpuCopy.
+// The BLASes are OptiX's geometry acceleration structures (GAS). The TLAS is
+// its instance acceleration structure (IAS). The device builds them in the
+// GPU's memory. A commit's time includes the upload of what changed and the
+// waits for the GPU. So it is what a render waits for. Without a usable GPU,
+// these cases are skipped too.
 
 #include <benchmark/benchmark.h>
 
+#include <array>
 #include <expected>
 #include <memory>
 #include <string>
 
-#include "device/commit_cases.h"
-#include "device/render_throughput.h"
-#include "umbra/core/error.h"
-#include "umbra/device/device.h"
+#include "device/pipeline/commit_cases.h"
+#include "device/pipeline/render_throughput.h"
+#include "umbra/base/bridge/embree/embree.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/gpu/module_abi.h"
+#include "umbra/device/pipeline/device.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -44,28 +57,31 @@ namespace {
 // The GPU module, or the error that says why it could not be loaded. The
 // module loads at its first use. It is never unloaded, since the devices it
 // made are never destroyed.
-const std::expected<Module, core::Error>& LoadedModule() {
-  static const auto* const module = new std::expected<Module, core::Error>(
-      [] -> std::expected<Module, core::Error> {
-        auto path = DefaultModulePath();
-        if (!path.has_value()) {
-          return std::unexpected(path.error());
-        }
-        return Module::Load(*path);
-      }());
+const std::expected<Module, base::core::Error>& LoadedModule() {
+  static const auto* const module =
+      new std::expected<Module, base::core::Error>(
+          [] -> std::expected<Module, base::core::Error> {
+            auto path = DefaultModulePath();
+            if (!path.has_value()) {
+              return std::unexpected(path.error());
+            }
+            return Module::Load(*path);
+          }());
   return *module;
 }
 
 // A device of the first usable GPU, or the error that says why there is none.
-using MadeDevice = std::expected<std::unique_ptr<Device>, core::Error>;
+using MadeDevice =
+    std::expected<std::unique_ptr<pipeline::Device>, base::core::Error>;
 
 // Makes a new device of the first usable GPU, which holds nothing.
 MadeDevice MakeDevice() {
-  const std::expected<Module, core::Error>& module = LoadedModule();
+  const std::expected<Module, base::core::Error>& module = LoadedModule();
   if (!module.has_value()) {
     return std::unexpected(module.error());
   }
-  const std::expected<GpuDevices, core::Error> gpus = module->DescribeDevices();
+  const std::expected<GpuDevices, base::core::Error> gpus =
+      module->DescribeDevices();
   if (!gpus.has_value()) {
     return std::unexpected(gpus.error());
   }
@@ -75,16 +91,17 @@ MadeDevice MakeDevice() {
     }
   }
   return std::unexpected(
-      core::Error(core::ErrorCode::kUnavailable, "no usable GPU"));
+      base::core::Error(base::core::ErrorCode::kUnavailable, "no usable GPU"));
 }
 
 // Makes a new device of the first usable GPU, which holds `scene`.
-MadeDevice MakeCommitted(RenderedScene scene) {
+MadeDevice MakeCommitted(pipeline::RenderedScene scene) {
   MadeDevice device = MakeDevice();
   if (!device.has_value()) {
     return device;
   }
-  if (auto committed = CommitScene(**device, scene); !committed.has_value()) {
+  if (auto committed = pipeline::CommitScene(**device, scene);
+      !committed.has_value()) {
     return std::unexpected(committed.error());
   }
   return device;
@@ -94,39 +111,94 @@ MadeDevice MakeCommitted(RenderedScene scene) {
 // and committed at its first use, and kept for every later case. So no case
 // times the commit. The device is never destroyed. A device torn down after
 // main returns would outlive the CUDA runtime's own teardown.
-const MadeDevice& CommittedDevice(RenderedScene scene) {
-  if (scene == RenderedScene::kPlane) {
+const MadeDevice& CommittedDevice(pipeline::RenderedScene scene) {
+  if (scene == pipeline::RenderedScene::kPlane) {
     static const auto* const plane =
-        new MadeDevice(MakeCommitted(RenderedScene::kPlane));
+        new MadeDevice(MakeCommitted(pipeline::RenderedScene::kPlane));
     return *plane;
   }
   static const auto* const cloud =
-      new MadeDevice(MakeCommitted(RenderedScene::kCloud));
+      new MadeDevice(MakeCommitted(pipeline::RenderedScene::kCloud));
   return *cloud;
 }
 
+// Ends `state` for want of `device`. A machine without a usable GPU has
+// nothing to time, so the case is skipped. Any other failure fails the case.
+void SkipFor(benchmark::State& state, const MadeDevice& device) {
+  if (device.error().code() == base::core::ErrorCode::kUnavailable) {
+    state.SkipWithMessage(std::string(device.error().message()));
+  } else {
+    state.SkipWithError(std::string(device.error().message()));
+  }
+}
+
 // Measures the render throughput of the first usable GPU over `scene`.
-void BM_Render(benchmark::State& state, RenderedScene scene) {
+void BM_Render(benchmark::State& state, pipeline::RenderedScene scene) {
   const MadeDevice& device = CommittedDevice(scene);
   if (!device.has_value()) {
-    // A machine without a usable GPU has nothing to time, so the case is
-    // skipped. Any other failure fails the case.
-    if (device.error().code() == core::ErrorCode::kUnavailable) {
-      state.SkipWithMessage(std::string(device.error().message()));
-    } else {
-      state.SkipWithError(std::string(device.error().message()));
-    }
+    SkipFor(state, device);
     return;
   }
-  RenderThroughput(state, **device);
+  pipeline::RenderThroughput(state, **device);
 }
-BENCHMARK_CAPTURE(BM_Render, plane, RenderedScene::kPlane)
-    ->Apply(RenderThroughputCases);
-BENCHMARK_CAPTURE(BM_Render, cloud, RenderedScene::kCloud)
-    ->Apply(RenderThroughputCases);
+BENCHMARK_CAPTURE(BM_Render, plane, pipeline::RenderedScene::kPlane)
+    ->Apply(pipeline::RenderThroughputCases);
+BENCHMARK_CAPTURE(BM_Render, cloud, pipeline::RenderedScene::kCloud)
+    ->Apply(pipeline::RenderThroughputCases);
+
+// Makes a new CPU device of NUMA node 0, which holds `scene`.
+MadeDevice MakeCommittedCpu(pipeline::RenderedScene scene) {
+  if (auto initialized = base::bridge::embree::Initialize();
+      !initialized.has_value()) {
+    return std::unexpected(initialized.error());
+  }
+  std::unique_ptr<pipeline::Device> device =
+      std::make_unique<cpu::CpuDevice>(base::identity::NumaNode{0});
+  if (auto committed = pipeline::CommitScene(*device, scene);
+      !committed.has_value()) {
+    return std::unexpected(committed.error());
+  }
+  return device;
+}
+
+// The CPU device of NUMA node 0 that holds `scene`, made at its first use
+// and never destroyed, as the GPU's.
+const MadeDevice& CommittedCpu(pipeline::RenderedScene scene) {
+  if (scene == pipeline::RenderedScene::kPlane) {
+    static const auto* const plane =
+        new MadeDevice(MakeCommittedCpu(pipeline::RenderedScene::kPlane));
+    return *plane;
+  }
+  static const auto* const cloud =
+      new MadeDevice(MakeCommittedCpu(pipeline::RenderedScene::kCloud));
+  return *cloud;
+}
+
+// Measures the render throughput of the CPU device of node 0 and the first
+// usable GPU over `scene`, rendering at once.
+void BM_RenderCombined(benchmark::State& state, pipeline::RenderedScene scene) {
+  const MadeDevice& gpu = CommittedDevice(scene);
+  if (!gpu.has_value()) {
+    SkipFor(state, gpu);
+    return;
+  }
+  const MadeDevice& cpu = CommittedCpu(scene);
+  if (!cpu.has_value()) {
+    state.SkipWithError(std::string(cpu.error().message()));
+    return;
+  }
+  const std::array devices = {cpu->get(), gpu->get()};
+  pipeline::RenderThroughput(state, devices);
+}
+BENCHMARK_CAPTURE(BM_RenderCombined, plane, pipeline::RenderedScene::kPlane)
+    ->Name("BM_Render/combined/plane")
+    ->Apply(pipeline::RenderThroughputCases);
+BENCHMARK_CAPTURE(BM_RenderCombined, cloud, pipeline::RenderedScene::kCloud)
+    ->Name("BM_Render/combined/cloud")
+    ->Apply(pipeline::RenderThroughputCases);
 
 [[maybe_unused]] const bool kCommitCasesRegistered =
-    RegisterCommitCases("BM_Gpu", MakeDevice);
+    pipeline::RegisterCommitCases("BM_Gpu", MakeDevice);
 
 }  // namespace
 }  // namespace umbra::device::gpu

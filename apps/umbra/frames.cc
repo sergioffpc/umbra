@@ -28,18 +28,20 @@
 #include <string_view>
 #include <system_error>
 
-#include "umbra/core/error.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 
 namespace umbra {
 namespace {
 
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
 
-// Parses a time code: an integer or a decimal fraction without an exponent
-// ("12", "12.5", "-3"). Fails naming `what` and `text`.
-std::expected<double, Error> ParseTimeCode(std::string_view text,
-                                           std::string_view what) {
+// Parses the number of a time code, or of an interval of them: an integer
+// or a decimal fraction without an exponent ("12", "12.5", "-3"). Fails
+// naming `what` and `text`.
+std::expected<double, Error> ParseNumber(std::string_view text,
+                                         std::string_view what) {
   // A digit leads, after the sign. So ".5" and "1...3" are malformed.
   const std::string_view digits = text.starts_with('-') ? text.substr(1) : text;
   const bool leads_with_digit =
@@ -71,11 +73,11 @@ std::expected<FrameRange, Error> ParseFrames(std::string_view text) {
       separator == std::string_view::npos
           ? first
           : text.substr(separator + kSeparator.size());
-  const auto start = ParseTimeCode(first, "first frame");
+  const auto start = ParseNumber(first, "first frame");
   if (!start.has_value()) {
     return std::unexpected(start.error());
   }
-  const auto end = ParseTimeCode(last, "last frame");
+  const auto end = ParseNumber(last, "last frame");
   if (!end.has_value()) {
     return std::unexpected(end.error());
   }
@@ -85,23 +87,28 @@ std::expected<FrameRange, Error> ParseFrames(std::string_view text) {
         std::format("invalid frames '{}': the first frame follows the last",
                     text)));
   }
-  return FrameRange{.start = *start, .end = *end};
+  return FrameRange{
+      .start = base::quantity::TimeCode(*start),
+      .end = base::quantity::TimeCode(*end),
+  };
 }
 
-std::expected<double, Error> ParseStep(std::string_view text) {
-  const auto step = ParseTimeCode(text, "step");
+std::expected<base::quantity::TimeCodeInterval, Error> ParseStep(
+    std::string_view text) {
+  const auto step = ParseNumber(text, "step");
   if (!step.has_value()) {
-    return step;
+    return std::unexpected(step.error());
   }
   if (*step <= 0.0) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
               std::format("invalid step '{}': it must be above 0", text)));
   }
-  return step;
+  return base::quantity::TimeCodeInterval(*step);
 }
 
-std::expected<Frames, Error> Frames::Of(const FrameRange& range, double step) {
+std::expected<Frames, Error> Frames::Of(const FrameRange& range,
+                                        base::quantity::TimeCodeInterval step) {
   // The most frames that a range gives, so that its frame indices stay
   // exact.
   constexpr double kMaxCount = 9007199254740992.0;  // 2⁵³
@@ -120,19 +127,22 @@ std::expected<Frames, Error> Frames::Of(const FrameRange& range, double step) {
   return Frames(range, step, static_cast<std::uint64_t>(count));
 }
 
-std::optional<double> Frames::At(std::uint64_t index) const {
+std::optional<base::quantity::TimeCode> Frames::At(std::uint64_t index) const {
   if (!range_.has_value()) {
     return std::nullopt;
   }
   // Nanoframes per time code, the precision that a time code is rounded to.
   constexpr double kNanoframes = 1e9;
-  const double time_code = range_->start + (static_cast<double>(index) * step_);
-  return std::round(time_code * kNanoframes) / kNanoframes;
+  const base::quantity::TimeCode time_code =
+      range_->start + (static_cast<double>(index) * step_);
+  return base::quantity::TimeCode(std::round(time_code.Value() * kNanoframes) /
+                                  kNanoframes);
 }
 
 std::expected<Frames, Error> FramesOf(
     const std::optional<FrameRange>& requested,
-    const std::optional<FrameRange>& stage, double step) {
+    const std::optional<FrameRange>& stage,
+    base::quantity::TimeCodeInterval step) {
   // ParseFrames has already checked the order of a requested range. This
   // function checks the stage's range.
   if (requested.has_value()) {

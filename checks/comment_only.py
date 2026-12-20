@@ -14,9 +14,13 @@ commit, as a pull request's diff does. For each file changed:
   line break ends it and a space after a macro's name changes it.
 - Python: the syntax tree is the same before and after, once the
   docstrings are removed. The tree holds no comments.
+- CMake, a CMakeLists.txt or a module: the code is the same before and
+  after, once the line and bracket comments are removed. Each run of spaces
+  and line breaks counts as one space, outside quoted and bracket
+  arguments, which stay as they are.
 - Markdown: anything goes, since it is prose.
-- Any other file, or a C++ or Python file added, deleted or renamed: the
-  guard fails, since that is a change to code.
+- Any other file, or a C++, Python or CMake file added, deleted or
+  renamed: the guard fails, since that is a change to code.
 
 Documentation pull requests run it (CONTRIBUTING.md, Writing). It is not
 part of ``forge lint``'s default checks, since most pull requests change
@@ -60,6 +64,52 @@ CPP_TOKEN = re.compile(
     r"|[^\s\w]",
     re.MULTILINE,
 )
+
+
+# A part of CMake code is one of these, in order:
+# - a bracket comment, #[[...]] with any count of = between the brackets;
+# - a line comment, which ends at the line's end;
+# - a bracket argument, [[...]] likewise, or a quoted argument, which may
+#   span lines, or an escaped character, such as \#;
+# - a run of spaces and line breaks;
+# - a run of any other characters, or one character that starts none of the
+#   others.
+CMAKE_PART = re.compile(
+    r"(?P<comment>#\[(?P<comment_level>=*)\[.*?\](?P=comment_level)\]"
+    r"|#[^\n]*)"
+    r"|(?P<argument>\[(?P<argument_level>=*)\[.*?\](?P=argument_level)\]"
+    r'|"(?:\\.|[^"\\])*"|\\.)'
+    r"|(?P<space>\s+)"
+    r'|[^\s#"\[\\]+|.',
+    re.DOTALL,
+)
+
+
+def cmake_code(text: str) -> str:
+    """Returns CMake code without its comments, its spacing made one space.
+
+    Args:
+        text: The content of a CMakeLists.txt or a CMake module.
+
+    Returns:
+        The code. A comment and each run of spaces and line breaks between
+        arguments count as one space. Quoted and bracket arguments stay as
+        they are.
+    """
+    parts = []
+    for part in CMAKE_PART.finditer(text):
+        if part.group("comment") is not None or part.group("space"):
+            if parts and parts[-1] != " ":
+                parts.append(" ")
+        else:
+            parts.append(part.group(0))
+    return "".join(parts).strip()
+
+
+def is_code(path: str) -> bool:
+    """Returns whether the guard reads the file's code: C++, Python or
+    CMake."""
+    return prose.is_code(path) or sources.is_cmake(path)
 
 
 def cpp_tokens(text: str) -> list[str]:
@@ -113,7 +163,7 @@ def same_code(path: str, before: str, after: str) -> bool:
     """Returns whether two versions of a code file hold the same code.
 
     Args:
-        path: The file, which says whether it is C++ or Python.
+        path: The file, which says whether it is C++, Python or CMake.
         before: The content at the base.
         after: The content at HEAD.
 
@@ -122,6 +172,8 @@ def same_code(path: str, before: str, after: str) -> bool:
     """
     if sources.is_cpp(path):
         return cpp_tokens(before) == cpp_tokens(after)
+    if sources.is_cmake(path):
+        return cmake_code(before) == cmake_code(after)
     return python_tree(before) == python_tree(after)
 
 
@@ -138,7 +190,7 @@ def check_file(base: str, status: str, path: str) -> list[report.Failure]:
     """
     if is_prose_file(path):
         return []
-    if not prose.is_code(path):
+    if not is_code(path):
         message = "not prose: a documentation change changes no such file"
         return [report.Failure(RULE, message, path)]
     if status != "M":

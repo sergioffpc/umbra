@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // How a GPU builds an OptiX acceleration structure. See accel.h for what
-// the structures are, and include/umbra/device/accel_update.h for when one
-// is built, refitted or rebuilt.
+// the structures are, and include/umbra/device/memory/accel_update.h for when
+// one is built, refitted or rebuilt.
 //
 // 1. Ask OptiX how much memory the build needs. It needs the output, and
 //    a temporary buffer. An update needs a smaller temporary buffer.
@@ -25,37 +25,33 @@
 #include <utility>
 
 #include "support.h"
-#include "umbra/ext/cuda/owners.h"
-#include "umbra/ext/cuda/runtime.h"
-#include "umbra/ext/optix/host.h"
+#include "umbra/base/bridge/cuda/owners.h"
+#include "umbra/base/bridge/cuda/runtime.h"
+#include "umbra/base/bridge/optix/host.h"
 
 namespace umbra::device::gpu::backend {
 
-using ext::cuda::DeviceBuffer;
+using base::bridge::cuda::DeviceBuffer;
 
 namespace {
 
-// Runs a build or an update of `inputs` into `output`, with the scratch
-// memory `temp`, and waits for it. Returns the handle once the GPU has
-// finished. The caller frees `temp` as soon as Run returns.
-Result<OptixTraversableHandle> Run(const Gpu& gpu,
-                                   const OptixAccelBuildOptions& options,
-                                   std::span<const OptixBuildInput> inputs,
-                                   const DeviceBuffer& temp,
-                                   const DeviceBuffer& output) {
-  auto handle = ext::optix::AccelBuild(
-      gpu.context, gpu.stream,
-      {
-          .options = options,
-          .inputs = inputs,
-          .temp = {.address = temp.address(), .size = temp.size()},
-          .output = {.address = output.address(), .size = output.size()},
-      },
-      "cannot build an acceleration structure");
+// The memory that `buffer` holds, as a build takes it.
+base::bridge::optix::DeviceMemory MemoryOf(const DeviceBuffer& buffer) {
+  return {.address = buffer.address(), .size = buffer.size()};
+}
+
+// Runs the build or the update that `request` describes, and waits for it.
+// Returns the handle once the GPU has finished. The caller frees the scratch
+// memory as soon as Run returns.
+Result<OptixTraversableHandle> Run(
+    const Gpu& gpu, const base::bridge::optix::AccelBuildRequest& request) {
+  auto handle =
+      base::bridge::optix::AccelBuild(gpu.context, gpu.stream, request,
+                                      "cannot build an acceleration structure");
   if (!handle.has_value()) {
     return handle;
   }
-  if (auto done = ext::cuda::Synchronize(
+  if (auto done = base::bridge::cuda::Synchronize(
           gpu.stream, "an acceleration structure build failed");
       !done.has_value()) {
     return std::unexpected(done.error());
@@ -67,8 +63,9 @@ Result<OptixTraversableHandle> Run(const Gpu& gpu,
 Result<void> BuildUncounted(const Gpu& gpu,
                             const OptixAccelBuildOptions& options,
                             std::span<const OptixBuildInput> inputs,
-                            AccelStructure& accel) {
-  const auto sizes = ext::optix::AccelMemoryUsage(
+                            AccelStructure& accel,
+                            std::span<const OptixAccelEmitDesc> emitted) {
+  const auto sizes = base::bridge::optix::AccelMemoryUsage(
       gpu.context, options, inputs, "cannot size an acceleration structure");
   if (!sizes.has_value()) {
     return std::unexpected(sizes.error());
@@ -76,35 +73,44 @@ Result<void> BuildUncounted(const Gpu& gpu,
   // An update refits the boxes of the structure in place, in the memory it
   // was built into, and needs only the update's smaller scratch memory.
   const bool updates = options.operation == OPTIX_BUILD_OPERATION_UPDATE;
-  auto temp = DeviceBuffer::Allocate(updates ? sizes->tempUpdateSizeInBytes
-                                             : sizes->tempSizeInBytes);
+  auto temp =
+      DeviceBuffer::Allocate(updates ? sizes->temp_update : sizes->temp);
   if (!temp.has_value()) {
     return std::unexpected(temp.error());
   }
+  const auto run = [&](const DeviceBuffer& output) {
+    return Run(gpu, {
+                        .options = options,
+                        .inputs = inputs,
+                        .temp = MemoryOf(*temp),
+                        .output = MemoryOf(output),
+                        .emitted = emitted,
+                    });
+  };
   if (updates) {
-    return Run(gpu, options, inputs, *temp, accel.memory)
-        .transform(
-            [&](OptixTraversableHandle handle) { accel.handle = handle; });
+    return run(accel.memory).transform([&](OptixTraversableHandle handle) {
+      accel.handle = handle;
+    });
   }
   // A build anew goes into memory of its own, which replaces the old one
   // only once the build succeeds.
-  auto output = DeviceBuffer::Allocate(sizes->outputSizeInBytes);
+  auto output = DeviceBuffer::Allocate(sizes->output);
   if (!output.has_value()) {
     return std::unexpected(output.error());
   }
-  return Run(gpu, options, inputs, *temp, *output)
-      .transform([&](OptixTraversableHandle handle) {
-        accel = {.memory = std::move(*output), .handle = handle};
-      });
+  return run(*output).transform([&](OptixTraversableHandle handle) {
+    accel = {.memory = std::move(*output), .handle = handle};
+  });
 }
 
 }  // namespace
 
 Result<void> BuildAccel(const Gpu& gpu, const OptixAccelBuildOptions& options,
                         std::span<const OptixBuildInput> inputs,
-                        AccelStructure& accel) {
+                        AccelStructure& accel,
+                        std::span<const OptixAccelEmitDesc> emitted) {
   const auto start = std::chrono::steady_clock::now();
-  Result<void> built = BuildUncounted(gpu, options, inputs, accel);
+  Result<void> built = BuildUncounted(gpu, options, inputs, accel, emitted);
   if (built.has_value() && gpu.tally != nullptr) {
     BuildTally& tally = *gpu.tally;
     if (options.operation == OPTIX_BUILD_OPERATION_UPDATE) {

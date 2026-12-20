@@ -17,15 +17,16 @@
 #include "commands/command.h"
 #include "frames.h"
 #include "tev.h"
-#include "umbra/core/error.h"
-#include "umbra/resume/run_directory.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
+#include "umbra/coordinator/directory/run_directory.h"
 
 namespace umbra::commands {
 namespace {
 
-using core::Error;
-using core::ErrorCode;
-using resume::kDefaultRoot;
+using base::core::Error;
+using base::core::ErrorCode;
+using coordinator::directory::kDefaultRoot;
 
 // The tev of `render`'s --display, if it has one.
 std::expected<std::optional<umbra::TevAddress>, Error> DisplayOf(
@@ -74,17 +75,17 @@ std::expected<void, Error> CheckRoot(const RenderRequest& request) {
 }
 
 // Checks the --devices of `request` against its --cluster. Without
-// devices of its own, the coordinator renders only with the render nodes
-// that join it. Those render nodes need a cluster to find the coordinator.
+// devices of its own, the coordinator node renders only with the render nodes
+// that join it. Those render nodes need a cluster to find the coordinator node.
 // Fails when --devices=none comes without --cluster.
 std::expected<void, Error> ParseRenderNodeOptions(
     const RenderRequest& request) {
   if (!HasOwnRenderNode(request) && !request.cluster.cluster.has_value()) {
-    return std::unexpected(
-        Error(ErrorCode::kInvalidArgument,
-              "render: --devices=none needs --cluster: without devices of "
-              "its own, the coordinator renders only with render nodes that "
-              "join it"));
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        "render: --devices=none needs --cluster: without devices of "
+        "its own, the coordinator node renders only with render nodes that "
+        "join it"));
   }
   return {};
 }
@@ -111,9 +112,9 @@ std::expected<RenderRequest, Error> ParseRender(
   }
   RenderRequest request{
       .scene = *scene,
-      .settings = std::string(render.Value("settings")),
+      .settings = std::string(render.Value("render-settings")),
       .frames = std::nullopt,
-      .step = 1.0,
+      .step = base::quantity::TimeCodeInterval(1.0),
       .devices = render.Value("devices"),
       .display = std::move(*display),
       .root = render.Count("root") > 0 ? render.Value("root") : kDefaultRoot,

@@ -2,15 +2,36 @@
 # Copyright The Umbra Authors
 name: ci
 
+# A nightly run is named nightly. Any other run has an empty run-name, and
+# so keeps the name GitHub gives it. forge/nightly.py finds the nightly runs
+# of develop by this name.
+run-name: ${{ (github.event_name == 'schedule' || inputs.nightly) && 'nightly' || '' }}
+
 on:
+  # The edited type is left out: an edit of the title or of the description
+  # runs only the pull-request workflow, which checks them.
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
   push:
     branches: [main, develop]
   # The deps workflow dispatches CI on a branch after committing its image
-  # pin, since that commit starts no run. The pull request jobs then look up
-  # the open pull request of the branch.
+  # pin, since that commit starts no run. The pull-request workflow dispatches
+  # it when the base branch of a pull request changes, which is an edit. The
+  # pull request jobs then look up the open pull request of the branch.
+  # With the nightly input, the dispatched run is a nightly run: it runs
+  # every check, on any branch.
   workflow_dispatch:
+    inputs:
+      nightly:
+        description: Run every check, as the nightly run does
+        type: boolean
+        default: false
+  # The nightly run, every day, on develop, the default branch. Its cron
+  # differs from the two of fuzz.yml, whose jobs tell their runs apart by
+  # the cron. It comes after the daily batch run of fuzz.yml usually ends,
+  # so that the nightly fuzzing starts from that day's corpus.
+  schedule:
+    - cron: '23 5 * * *'
 
 permissions:
   contents: read
@@ -19,7 +40,7 @@ permissions:
 # actions/cache, one per preset, architecture and ref (see
 # docs/maintaining.md, Continuous integration), and the coverage job's, on
 # amd64. Each run saves a new one: after a successful build, trimmed to the
-# entries the build used, the size of one build; the caches job then deletes
+# entries the build used, the size of one build; ci-prune-caches then deletes
 # the ones it supersedes, and a closed pull request's go with it
 # (caches.yml), so that develop's and the open pull requests' fit in the
 # repository's cache quota.
@@ -31,9 +52,13 @@ env:
   CCACHE_MAXSIZE: 500M
   CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime
 
+# A newer run of a pull request or of a branch cancels the one in progress.
+# The nightly runs have a group of their own, which cancels no run in
+# progress. So no push and no other dispatched run cancels a nightly run, or
+# is cancelled by one. A second nightly run waits for the one in progress.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ (github.event_name == 'schedule' || inputs.nightly) && 'nightly-' || '' }}${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !(github.event_name == 'schedule' || inputs.nightly) }}
 
 # Each job's timeout-minutes is its usual duration, a cold compiler cache
 # included, with margin: a hung step ends the job instead of holding the
@@ -41,11 +66,13 @@ concurrency:
 jobs:
   # Runs directly on the runner: it needs only Python 3 and the GitHub API,
   # not the deps image. On a dispatched run (after the deps workflow pins
-  # the image) it checks the open pull request of the branch, if any.
-  conventions:
-    if: >-
-      github.event_name == 'pull_request'
-      || github.event_name == 'workflow_dispatch'
+  # the image, or after the base branch changes) it checks the open pull
+  # request of the branch, if any. It runs in the pull request, nightly and
+  # release profiles. The nightly run checks the image pin of develop. The
+  # push profile does not run it.
+  ci-conventions:
+    needs: ci-changes
+    if: contains(fromJSON('["pull-request", "nightly", "release"]'), needs.ci-changes.outputs.profile)
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -68,23 +95,25 @@ jobs:
           REF: ${{ steps.deps-image.outputs.ref }}
         run: python3 -m forge deps --pin "$REF"
 
-      # The pull request of the event, or on a dispatched run the open pull
-      # request whose head is the branch: its branch name (Dependabot's
-      # dependabot/<ecosystem>/<dependency> branches are exempt), its title
-      # (features and bugfixes are squash-merged: the title becomes the commit
-      # header on develop), its commits, and its description, which names
-      # every reference image it changes (tests/references/*.exr). Without
-      # one, the checks are skipped.
-      - name: Pull request
+      # The step checks the pull request of the event. On a dispatched run,
+      # it checks the open pull request whose head is the branch. It checks
+      # the branch name and the commits. Dependabot's
+      # dependabot/<ecosystem>/<dependency> branches are exempt from the
+      # first. Without a pull request, the checks are skipped. The
+      # pull-request workflow checks the title and the description.
+      - name: Branch name and commits
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m forge ci --pull-request
+        run: python3 -m forge ci --branch-and-commits
 
   # Checks third_party/versions.md against the submodule commits recorded in
   # the tree and against the upstream release tags, and every license against
   # the allow-list. Runs directly on the runner: it needs only Python 3 and
-  # git.
-  third-party:
+  # git. It runs when the run changes the submodules, and in the nightly and
+  # release profiles, which change every component.
+  deps-third-party:
+    needs: ci-changes
+    if: needs.ci-changes.outputs.deps_third_party == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -99,44 +128,22 @@ jobs:
       - name: Versions manifest and licenses
         run: python3 -m forge deps --third-party
 
-  # Every C++ file in src/, include/, apps/umbra/, tests/ and benchmarks/ opens
-  # with a description block after its SPDX header (CONTRIBUTING.md,
-  # Documentation). Only the block's presence is checked; review judges what
-  # it says. Runs directly on the runner: it needs only Python 3 and git.
-  descriptions:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: File descriptions
-        run: python3 -m forge lint --only descriptions
-
-  # On release and hotfix pull requests into main: the version in the branch
-  # name must equal the CMake project version and git-cliff's bumped version,
-  # and CHANGELOG.md must have a dated section for it; every release tag must be
-  # signed. The same branch's pull request into develop is merged after the tag,
+  # In the release profile: the version in the branch name must equal the
+  # CMake project version and git-cliff's bumped version, and CHANGELOG.md
+  # must have a dated section for it; every release tag must be signed. The
+  # same branch's pull request into develop is merged after the tag,
   # which these checks would refuse as released already. git-cliff comes from
   # the pinned deps image.
-  release:
-    if: >-
-      ((github.event_name == 'pull_request' && github.base_ref == 'main')
-       || github.event_name == 'workflow_dispatch')
-      && (startsWith(github.head_ref || github.ref_name, 'release/')
-          || startsWith(github.head_ref || github.ref_name, 'hotfix/'))
-    needs: image
+  release-branch:
+    needs: [ci-changes, image-deps]
+    if: needs.ci-changes.outputs.profile == 'release'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
       packages: read
     container:
-      image: ${{ needs.image.outputs.ref }}
+      image: ${{ needs.image-deps.outputs.ref }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -157,19 +164,82 @@ jobs:
       - name: Versions, changelog and tags
         run: python3 -m forge release --branch
 
-  # Which jobs a pull request needs, by the kinds of files it changes
-  # (forge/changes.py, which owns the rules). GitHub counts a skipped
-  # required check as passed. Pushes and dispatched runs run every job.
-  changes:
+  # Which checks the run needs. A pull request needs those of the components
+  # of the repository it changes (forge/changes.py, which owns the table).
+  # GitHub counts a skipped required check as passed. A push needs those of
+  # the components its merge changes, and a run dispatched on a branch those
+  # of the branch's pull request. A scheduled run, a nightly run, or a
+  # release or hotfix pull request into main counts as a change to every
+  # component. The job also decides the run's profile, which the later jobs
+  # read. A night that does not start, as ci-night decides, reads no changed
+  # files and takes the idle profile: ci-night and this job are the only ones
+  # of the run.
+  ci-changes:
+    needs: ci-night
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      code: ${{ steps.files.outputs.code }}
-      cpp: ${{ steps.files.outputs.cpp }}
-      penumbra: ${{ steps.files.outputs.penumbra }}
+      # The checks the run needs, one output each (forge/changes.py).
+      lint_cpp: ${{ steps.files.outputs.lint_cpp }}
+      lint_cpp_scope: ${{ steps.files.outputs.lint_cpp_scope }}
+      lint_python: ${{ steps.files.outputs.lint_python }}
+      lint_workflows: ${{ steps.files.outputs.lint_workflows }}
+      lint_docs: ${{ steps.files.outputs.lint_docs }}
+      check_umbra_debug: ${{ steps.files.outputs.check_umbra_debug }}
+      check_penumbra: ${{ steps.files.outputs.check_penumbra }}
+      deps_third_party: ${{ steps.files.outputs.deps_third_party }}
+      image: ${{ steps.files.outputs.image }}
+      # The run's profile: how much of the workflow the run pays for. This
+      # expression alone decides it. Each job that depends on the profile
+      # reads needs.ci-changes.outputs.profile, and tests no event for it.
+      # - pull-request: ci-conventions, check-umbra-debug, the lint jobs and
+      #   check-penumbra run, each when the changed components need it, on
+      #   amd64 only. No sanitizer job runs.
+      # - push: check-umbra-debug runs, on both architectures, when the
+      #   merge changes a component that needs it: a merge of documents only
+      #   builds nothing. Neither ci-conventions, the lint jobs nor
+      #   check-penumbra runs.
+      # - nightly: every check runs but release-branch. The profile adds
+      #   check-umbra-release, the sanitizer jobs, coverage-umbra,
+      #   bench-umbra, release-umbra-image, release-penumbra-image,
+      #   audit-umbra-repeatable, fuzz and vulnerabilities. The check,
+      #   lint-cpp and release image jobs run on both architectures, and the
+      #   lint jobs read every file.
+      # - release: every check runs, the nightly profile's and
+      #   release-branch.
+      # - idle: no job runs.
+      # The expression is a list of cases, one a line. The first case that
+      # holds gives the profile:
+      # 1. a scheduled run that does not start, since develop holds no
+      #    commit newer than the head of the last nightly run that passed,
+      #    or only commits that change documents;
+      # 2. a scheduled run that starts, or a run dispatched with the nightly
+      #    input;
+      # 3. a pull request into main from a release or a hotfix branch;
+      # 4. any other pull request;
+      # 5. a push to main or to develop;
+      # 6. a run dispatched on a release or a hotfix branch;
+      # 7. a run dispatched on develop or on main. The deps workflow
+      #    dispatches one after each push that changes its inputs;
+      # 8. a run dispatched on any other ref. The deps workflow dispatches
+      #    one on a pull request's branch, to report on the pull request's
+      #    head.
+      profile: >-
+        ${{ needs.ci-night.outputs.starts == 'false' && 'idle'
+            || (github.event_name == 'schedule' || inputs.nightly) && 'nightly'
+            || github.event_name == 'pull_request' && github.base_ref == 'main'
+              && (startsWith(github.head_ref, 'release/')
+                  || startsWith(github.head_ref, 'hotfix/')) && 'release'
+            || github.event_name == 'pull_request' && 'pull-request'
+            || github.event_name == 'push' && 'push'
+            || (startsWith(github.ref, 'refs/heads/release/')
+                || startsWith(github.ref, 'refs/heads/hotfix/')) && 'release'
+            || (github.ref == 'refs/heads/develop'
+                || github.ref == 'refs/heads/main') && 'push'
+            || 'pull-request' }}
     steps:
       # A depth of 2 holds the merge commit's first parent, the base
       # branch's tip, which a file's change is compared with.
@@ -181,17 +251,47 @@ jobs:
 
       - name: Changed files
         id: files
+        if: needs.ci-night.outputs.starts != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m forge ci --changes
+
+  # Whether a scheduled run starts (forge/nightly.py). It starts when the
+  # last night failed, or when develop holds commits newer than the last
+  # night that passed and they change more than documents. Only a scheduled
+  # run asks: a nightly run that is dispatched always starts. On any other
+  # event the job runs no step and starts the run, since a skipped job would
+  # skip every job after it.
+  ci-night:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      # Lists the workflow's runs, to find the last nightly run.
+      actions: read
+      contents: read
+    outputs:
+      starts: ${{ steps.night.outputs.starts }}
+    steps:
+      - name: Check out
+        if: github.event_name == 'schedule'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Whether the nightly run starts
+        id: night
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m forge ci --nightly-start
 
   # Resolves the deps image pinned in the devcontainer configuration, so that
   # the build jobs run in it, and fails clearly when it is not published yet.
   # Its digest pins it in the release image's build. The image is a manifest
   # list, from which each runner pulls the image of its own architecture.
-  image:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+  image-deps:
+    needs: ci-changes
+    if: needs.ci-changes.outputs.image == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -217,25 +317,26 @@ jobs:
         id: pin
         run: python3 -m forge image --resolve
 
-  # A pull request runs the build, sanitizer and lint jobs on amd64 only;
-  # a push to develop or main, or a dispatched run, runs them on arm64 too.
-  build-debug:
-    name: build-debug (${{ matrix.arch }})
-    needs: [changes, image]
-    if: needs.changes.outputs.cpp == 'true'
-    # amd64 only on a pull request; both architectures on a push or a
-    # dispatched run.
+  # The pull request profile runs check-umbra-debug and lint-cpp on amd64 only.
+  # The other profiles run check-umbra-debug on arm64 too. ci-changes decides
+  # the profile.
+  check-umbra-debug:
+    name: check-umbra-debug (${{ matrix.arch }})
+    needs: [ci-changes, image-deps]
+    if: needs.ci-changes.outputs.check_umbra_debug == 'true'
+    # amd64 only in the pull request profile, and both architectures in the
+    # others.
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+        arch: ${{ fromJSON(needs.ci-changes.outputs.profile == 'pull-request' && '["amd64"]' || '["amd64", "arm64"]') }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 60
     permissions:
       contents: read
       packages: read
     container:
-      image: ${{ needs.image.outputs.ref }}
+      image: ${{ needs.image-deps.outputs.ref }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -249,8 +350,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-debug-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-debug-
+          key: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-debug-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-debug-
 
       - name: Reset the compiler cache's statistics
         run: ccache --zero-stats
@@ -298,7 +399,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-debug-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-debug-${{ github.run_id }}-${{ github.run_attempt }}
 
       # The image carries nvcc and the OptiX headers on both architectures,
       # so UMBRA_GPU (AUTO) builds the GPU module; its tests need a GPU and
@@ -307,14 +408,14 @@ jobs:
       - name: Build tree
         run: python3 -m forge audit --preset debug
 
-  # Not on pull requests: build-debug and the sanitizers run the tests
-  # there, and every push to develop runs this on both architectures.
-  build-release:
-    name: build-release (${{ matrix.arch }})
-    needs: [changes, image]
+  # In the nightly and release profiles only, on both architectures. In the
+  # pull request and push profiles, check-umbra-debug alone runs the tests.
+  check-umbra-release:
+    name: check-umbra-release (${{ matrix.arch }})
+    needs: [ci-changes, image-deps]
     if: >-
-      needs.changes.outputs.cpp == 'true'
-      && github.event_name != 'pull_request'
+      needs.ci-changes.outputs.check_umbra_debug == 'true'
+      && contains(fromJSON('["nightly", "release"]'), needs.ci-changes.outputs.profile)
     strategy:
       fail-fast: false
       matrix:
@@ -329,7 +430,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ${{ needs.image.outputs.ref }}
+      image: ${{ needs.image-deps.outputs.ref }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -343,8 +444,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-
+          key: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-release-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-release-
 
       - name: Reset the compiler cache's statistics
         run: ccache --zero-stats
@@ -392,7 +493,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-release-${{ github.run_id }}-${{ github.run_attempt }}
 
       # The image carries nvcc and the OptiX headers on both architectures,
       # so UMBRA_GPU (AUTO) builds the GPU module; its tests need a GPU and
@@ -401,7 +502,7 @@ jobs:
       - name: Build tree
         run: python3 -m forge audit --preset release
 
-  # On release and hotfix pull requests into main: builds the release image
+  # In the nightly and release profiles: builds the release image
   # (docker/umbra.Dockerfile) of each architecture, natively, on the pinned
   # deps image, without publishing it, and checks its contract and that it
   # starts, without network: every run loads the libraries umbra links, and
@@ -410,17 +511,11 @@ jobs:
   # CUDA's error. The runners have no GPU, so the GPU path is not
   # checked. Then the assets of the GitHub Release that it can make without
   # publishing, the image's SBOM and the release notes, are written and kept
-  # as an artifact of the run. The penumbra image is built and checked
-  # beside it, natively too, with penumbra's wheel and the image's SBOM
-  # among the assets.
-  release-image:
-    name: release-image (${{ matrix.arch }})
-    if: >-
-      ((github.event_name == 'pull_request' && github.base_ref == 'main')
-       || github.event_name == 'workflow_dispatch')
-      && (startsWith(github.head_ref || github.ref_name, 'release/')
-          || startsWith(github.head_ref || github.ref_name, 'hotfix/'))
-    needs: image
+  # as an artifact of the run.
+  release-umbra-image:
+    name: release-umbra-image (${{ matrix.arch }})
+    needs: [ci-changes, image-deps]
+    if: contains(fromJSON('["nightly", "release"]'), needs.ci-changes.outputs.profile)
     strategy:
       fail-fast: false
       matrix:
@@ -436,7 +531,6 @@ jobs:
       packages: read
     env:
       IMAGE: umbra:release-check
-      PENUMBRA: penumbra:release-check
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -461,8 +555,9 @@ jobs:
           file: docker/umbra.Dockerfile
           target: release
           build-args: |
-            DEPS_IMAGE=${{ needs.image.outputs.ref }}
-            DEPS_SHA256=${{ needs.image.outputs.sha256 }}
+            DEPS_IMAGE=${{ needs.image-deps.outputs.ref }}
+            DEPS_SHA256=${{ needs.image-deps.outputs.sha256 }}
+            UMBRA_COMMIT=${{ github.sha }}
           builder: ${{ steps.buildx.outputs.name }}
           load: true
           push: false
@@ -480,6 +575,16 @@ jobs:
       - name: SBOM
         run: python3 -m forge image --sbom "$IMAGE" --output sbom.spdx.json
 
+      # The scan-umbra-image job of vulnerabilities scans the image through
+      # this SBOM.
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sbom-${{ matrix.arch }}
+          path: sbom.spdx.json
+          if-no-files-found: error
+          retention-days: 5
+
       - name: Release assets
         env:
           ARCH: ${{ matrix.arch }}
@@ -487,10 +592,50 @@ jobs:
           python3 -m forge release --assets release-assets
           --arch "${ARCH}" --sbom sbom.spdx.json
 
-      # The penumbra image, from the wheel of penumbra's command line, as
-      # the release builds them
-      # (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+      - name: Upload the release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-${{ matrix.arch }}
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 5
+
+  # In the nightly and release profiles: the penumbra image, from the wheel
+  # of penumbra's command line, as the release builds them
+  # (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md), on
+  # each architecture, natively. It is checked, described by its SBOM, and
+  # its assets, the wheel among them, are kept as an artifact of the run.
+  release-penumbra-image:
+    name: release-penumbra-image (${{ matrix.arch }})
+    needs: ci-changes
+    if: contains(fromJSON('["nightly", "release"]'), needs.ci-changes.outputs.profile)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PENUMBRA: penumbra:release-check
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Buildx
+        id: buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
       - name: penumbra's wheel
+        env:
+          UMBRA_COMMIT: ${{ github.sha }}
         run: python3 -m forge release --wheel release-assets
 
       - name: Build the penumbra image
@@ -507,8 +652,9 @@ jobs:
           tags: ${{ env.PENUMBRA }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
 
-      # Its user, entrypoint, command and working directory, and penumbra,
-      # of the CMake project version, and podman starting in it.
+      # Its user, entrypoint, command and working directory, Python as its
+      # one program, with no shell and no container engine, and penumbra,
+      # of the CMake project version, starting in it.
       - name: penumbra's contract and start
         run: python3 -m forge release --penumbra-image "$PENUMBRA"
 
@@ -516,6 +662,18 @@ jobs:
         run: >-
           python3 -m forge release --penumbra-sbom "$PENUMBRA"
           penumbra.spdx.json
+
+      # The scan-penumbra-image job of vulnerabilities scans the image
+      # through this SBOM. The two platform images hold the same packages,
+      # and the release describes them by the SBOM of amd64, as here.
+      - name: Upload the SBOM
+        if: matrix.arch == 'amd64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-penumbra-sbom
+          path: penumbra.spdx.json
+          if-no-files-found: error
+          retention-days: 5
 
       - name: penumbra's release assets
         run: >-
@@ -525,30 +683,37 @@ jobs:
       - name: Upload the release assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-assets-${{ matrix.arch }}
+          name: release-penumbra-assets-${{ matrix.arch }}
           path: release-assets/
           if-no-files-found: error
           retention-days: 5
 
+  # The three sanitizer jobs run in the nightly and release profiles only, on
+  # both architectures: no pull request and no push runs one.
+  #
   # ASan + UBSan (with pattern auto-var-init). As in the devcontainer, ptrace
   # and an unconfined seccomp profile let LeakSanitizer stop the process.
-  sanitize-address:
-    name: sanitize-address (${{ matrix.arch }})
-    needs: [changes, image]
-    if: needs.changes.outputs.cpp == 'true'
-    # amd64 only on a pull request; both architectures on a push or a
-    # dispatched run.
+  check-umbra-asan:
+    name: check-umbra-asan (${{ matrix.arch }})
+    needs: [ci-changes, image-deps]
+    if: >-
+      needs.ci-changes.outputs.check_umbra_debug == 'true'
+      && contains(fromJSON('["nightly", "release"]'), needs.ci-changes.outputs.profile)
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
       contents: read
       packages: read
     container:
-      image: ${{ needs.image.outputs.ref }}
+      image: ${{ needs.image-deps.outputs.ref }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -563,8 +728,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-asan-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-asan-
+          key: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-asan-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-asan-
 
       - name: Reset the compiler cache's statistics
         run: ccache --zero-stats
@@ -612,7 +777,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-asan-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-asan-${{ github.run_id }}-${{ github.run_attempt }}
 
       # No binary needs a GCC runtime, nor the CUDA driver unless it is a
       # module loaded at run time.
@@ -623,23 +788,27 @@ jobs:
   # auto-var-init). The unconfined seccomp profile lets TSan re-execute itself
   # with address space randomization disabled when the runner's randomization
   # is too strong for its memory layout.
-  sanitize-thread:
-    name: sanitize-thread (${{ matrix.arch }})
-    needs: [changes, image]
-    if: needs.changes.outputs.cpp == 'true'
-    # amd64 only on a pull request; both architectures on a push or a
-    # dispatched run.
+  check-umbra-tsan:
+    name: check-umbra-tsan (${{ matrix.arch }})
+    needs: [ci-changes, image-deps]
+    if: >-
+      needs.ci-changes.outputs.check_umbra_debug == 'true'
+      && contains(fromJSON('["nightly", "release"]'), needs.ci-changes.outputs.profile)
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
       contents: read
       packages: read
     container:
-      image: ${{ needs.image.outputs.ref }}
+      image: ${{ needs.image-deps.outputs.ref }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -654,8 +823,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-tsan-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-tsan-
+          key: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-tsan-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-tsan-
 
       - name: Reset the compiler cache's statistics
         run: ccache --zero-stats
@@ -703,7 +872,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-tsan-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-tsan-${{ github.run_id }}-${{ github.run_attempt }}
 
       # No binary needs a GCC runtime, nor the CUDA driver unless it is a
       # module loaded at run time.
@@ -712,26 +881,28 @@ jobs:
 
   # RTSan: the functions declared [[clang::nonblocking]], and what they call
   # in third-party libraries, neither allocate, lock nor block. Any C++ change
-  # may break that, through a callee whose effects clang infers or a library,
-  # so it runs on every pull request that changes C++, as the other
-  # sanitizers do.
-  sanitize-realtime:
-    name: sanitize-realtime (${{ matrix.arch }})
-    needs: [changes, image]
-    if: needs.changes.outputs.cpp == 'true'
-    # amd64 only on a pull request; both architectures on a push or a
-    # dispatched run.
+  # may break that, through a callee whose effects clang infers or a library.
+  check-umbra-rtsan:
+    name: check-umbra-rtsan (${{ matrix.arch }})
+    needs: [ci-changes, image-deps]
+    if: >-
+      needs.ci-changes.outputs.check_umbra_debug == 'true'
+      && contains(fromJSON('["nightly", "release"]'), needs.ci-changes.outputs.profile)
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
       contents: read
       packages: read
     container:
-      image: ${{ needs.image.outputs.ref }}
+      image: ${{ needs.image-deps.outputs.ref }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -745,8 +916,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-rtsan-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-rtsan-
+          key: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-rtsan-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-rtsan-
 
       - name: Reset the compiler cache's statistics
         run: ccache --zero-stats
@@ -794,7 +965,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-rtsan-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-rtsan-${{ github.run_id }}-${{ github.run_attempt }}
 
       # No binary needs a GCC runtime, nor the CUDA driver unless it is a
       # module loaded at run time.
@@ -804,21 +975,19 @@ jobs:
   # The coverage of every source file of src/, for information: the coverage
   # per module goes to the job's summary and the HTML report is kept as an
   # artifact of the run. It has no minimum and fails only when the build or
-  # a test does. Not a required check: it runs on pushes to develop and on
-  # dispatched runs, not on pull requests.
-  coverage:
-    needs: [changes, image]
+  # a test does. It runs in the nightly and release profiles only.
+  coverage-umbra:
+    needs: [ci-changes, image-deps]
     if: >-
-      needs.changes.outputs.cpp == 'true'
-      && ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
-          || github.event_name == 'workflow_dispatch')
+      needs.ci-changes.outputs.check_umbra_debug == 'true'
+      && contains(fromJSON('["nightly", "release"]'), needs.ci-changes.outputs.profile)
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     permissions:
       contents: read
       packages: read
     container:
-      image: ${{ needs.image.outputs.ref }}
+      image: ${{ needs.image-deps.outputs.ref }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -832,8 +1001,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image.outputs.ref }}-coverage-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-${{ needs.image.outputs.ref }}-coverage-
+          key: ccache-${{ needs.image-deps.outputs.ref }}-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ needs.image-deps.outputs.ref }}-coverage-
 
       - name: Reset the compiler cache's statistics
         run: ccache --zero-stats
@@ -855,7 +1024,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image.outputs.ref }}-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ needs.image-deps.outputs.ref }}-coverage-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Coverage per module
         run: python3 -m forge coverage --summary
@@ -868,28 +1037,93 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Two builds of the release preset give the same installed files, bit for
+  # bit (forge/repeatable.py). Each build is cold: a new tree, without ccache.
+  # In the nightly and release profiles only, on amd64.
+  audit-umbra-repeatable:
+    needs: [ci-changes, image-deps]
+    if: contains(fromJSON('["nightly", "release"]'), needs.ci-changes.outputs.profile)
+    runs-on: ubuntu-26.04
+    # Two cold release builds, each within the time limit of
+    # check-umbra-release.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image-deps.outputs.ref }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The job runs as root on a checkout owned by the runner's user.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Two release builds, compared
+        run: python3 -m forge audit --repeatable
+
+  # ClusterFuzzLite fuzzes every target under ASan and under UBSan: the
+  # release job of fuzz.yml. In the nightly and release profiles only. A job
+  # that calls a workflow cannot set timeout-minutes, and the called jobs set
+  # their own. The permissions are those of every job of fuzz.yml, which
+  # GitHub checks even for the jobs that the call skips.
+  fuzz:
+    needs: ci-changes
+    if: contains(fromJSON('["nightly", "release"]'), needs.ci-changes.outputs.profile)
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/fuzz.yml
+    with:
+      release: true
+
+  # The scans of vulnerabilities.yml: the submodules, and the images that
+  # release-umbra-image and release-penumbra-image build, through the SBOMs they
+  # keep. In the nightly and release profiles only. A finding fails its scan's
+  # job, and so ci-gate: fix it, or ignore it with its reason in
+  # .github/vulnerabilities/.
+  vulnerabilities:
+    needs: [ci-changes, release-umbra-image, release-penumbra-image]
+    if: contains(fromJSON('["nightly", "release"]'), needs.ci-changes.outputs.profile)
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/vulnerabilities.yml
+    with:
+      release: true
+
   # Keeps one compiler cache per preset and architecture on the run's ref:
   # for each build, sanitizer or coverage job that passed, on every
   # architecture it ran on, it deletes the older ccaches of its preset on
   # the ref, of any image, once this run's is saved (see forge/ci_caches.py).
   # A job that failed or was cancelled saved its cache untrimmed, and the one
-  # before stays until a successful run. It runs on the runner, where gh is, and
+  # before stays until a successful run. A job that the profile skips saved
+  # none, and its preset's caches stay. So a push to develop, which builds
+  # the debug preset alone, deletes no cache of the presets that only a
+  # nightly run builds. It runs on the runner, where gh is, and
   # is the only job of the workflow that can delete caches. A fork's or
   # Dependabot's pull request gets a read-only token, so it is skipped there;
   # its caches go when it closes, or when GitHub evicts them after a week
   # unused.
-  caches:
+  ci-prune-caches:
     needs:
-      - changes
-      - build-debug
-      - build-release
-      - sanitize-address
-      - sanitize-thread
-      - sanitize-realtime
-      - coverage
+      - ci-changes
+      - check-umbra-debug
+      - check-umbra-release
+      - check-umbra-asan
+      - check-umbra-tsan
+      - check-umbra-rtsan
+      - coverage-umbra
     if: >-
       always()
-      && needs.changes.outputs.cpp == 'true'
+      && needs.ci-changes.outputs.check_umbra_debug == 'true'
       && (github.event_name != 'pull_request'
           || (github.event.pull_request.head.repo.full_name == github.repository
               && github.actor != 'dependabot[bot]'))
@@ -910,26 +1144,44 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: python3 -m forge ci --prune-caches
 
-  # The one check the rulesets of develop and main require for the build and
-  # sanitizer jobs, whichever architectures the event runs; it needs lint's
-  # and penumbra's too. A matrix job that its if skips is
-  # reported under its unexpanded name, never as build-debug (amd64), so the
-  # rulesets cannot name those jobs: a pull request that changes no C++ would
-  # wait on them forever. It runs whatever they did, and passes when each
-  # passed or was skipped (see forge/gate.py); it also needs changes and
-  # image, so that their failure, which skips the builds, fails it.
-  gate:
+  # The one check the rulesets of develop and main require for the build jobs,
+  # whichever architectures the profile runs. It needs the lint jobs and
+  # check-penumbra too, and the jobs that only the nightly and release profiles
+  # run, the sanitizer jobs among them. A matrix job that its if skips is
+  # reported under its unexpanded name, never as check-umbra-debug (amd64), so
+  # the rulesets cannot name those jobs: a pull request that changes no C++
+  # would wait on them forever. It runs whatever they did, and passes when each
+  # passed or was skipped (see forge/gate.py). It also needs ci-night,
+  # ci-changes and image-deps, so that their failure, which skips the builds,
+  # fails it. It needs ci-conventions and deps-third-party too, so that the
+  # rulesets require it alone of this workflow. A nightly run waits for every
+  # check through it. Only the idle profile skips it.
+  ci-gate:
     needs:
-      - changes
-      - image
-      - build-debug
-      - build-release
-      - sanitize-address
-      - sanitize-thread
-      - sanitize-realtime
-      - lint
-      - penumbra
-    if: always()
+      - ci-night
+      - ci-changes
+      - ci-conventions
+      - image-deps
+      - deps-third-party
+      - check-umbra-debug
+      - check-umbra-release
+      - check-umbra-asan
+      - check-umbra-tsan
+      - check-umbra-rtsan
+      - lint-cpp
+      - lint-python
+      - lint-workflows
+      - lint-docs
+      - check-penumbra
+      - coverage-umbra
+      - bench-umbra
+      - release-branch
+      - release-umbra-image
+      - release-penumbra-image
+      - audit-umbra-repeatable
+      - fuzz
+      - vulnerabilities
+    if: always() && needs.ci-changes.outputs.profile != 'idle'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -940,39 +1192,86 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Every build, sanitizer and lint job passed or was skipped
+      - name: Every job the run needs passed or was skipped
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: python3 -m forge ci --gate
 
-  # The shared validators (SPDX, NOLINT, SAFETY, assume-nonnull, namespaces),
-  # the formatting, then clang-tidy, the clang-query rules, pylint, actionlint
-  # and the checks of the Python embedded in the workflows. On a pull request,
-  # the static analysis covers only the files it changes and what they affect:
-  # the checkout is the merge of the pull request into its base, whose first
-  # parent is the base (see checks/lint.py). A push lints every file, which
-  # keeps the cache warm for the pull requests. clang-tidy's cache is restored
-  # from the latest one of the image, on the branch or else its base branch, and
-  # saved even when the job fails. Then the target graph.
-  # On a push or a dispatched run it runs on both architectures, so that the
-  # code only arm64 compiles is linted too, each with its own clang-tidy
-  # cache: the image ref names one manifest list for both.
-  lint:
-    name: lint (${{ matrix.arch }})
-    needs: image
-    # amd64 only on a pull request; both architectures on a push or a
-    # dispatched run.
+  # Keeps the one issue of a failed nightly run on develop (forge/nightly.py).
+  # A night that fails opens the issue, or comments on the open one, with
+  # the failed jobs, the run and the commits since the last nightly run that
+  # passed. A night that passes comments on the open issue and closes it.
+  # It runs after every other job, whatever they did, unless the run is
+  # cancelled, and reads their results from the GitHub API. A nightly run
+  # dispatched on another branch reports nothing. It is the only job of the
+  # workflow that can write to an issue.
+  ci-night-report:
+    needs:
+      - ci-night
+      - ci-changes
+      - ci-prune-caches
+      - ci-gate
+    if: >-
+      !cancelled()
+      && needs.ci-changes.outputs.profile == 'nightly'
+      && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      # Lists the run's jobs and the workflow's runs.
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Report the night
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m forge ci --nightly-report
+
+  # The four lint jobs, one per kind of file, each run when the run changes
+  # a component it reads (forge/changes.py). The nightly and release
+  # profiles run all four on every file, and the push profile none. A
+  # failure's records go to the job's summary, and to an artifact.
+  #
+  # lint-cpp: the file validators on the C++ sources and what builds them,
+  # clang-format, clang-tidy, the clang-query rules and the description
+  # blocks, then the target graph. On a pull request whose components allow
+  # it, the static analysis covers only the translation units that its files
+  # affect: the checkout is the merge of the pull request into its base,
+  # whose first parent is the base (see checks/lint.py). Otherwise it
+  # analyzes every file, and the nightly run keeps the cache of develop that
+  # the pull requests start from. The caches of clang-tidy and of the
+  # clang-query rules start from the image's latest ones. Those come from the
+  # branch, or else from its base branch. The job saves them even when it
+  # fails. In the nightly and release profiles it runs on both
+  # architectures, so that the code only arm64 compiles is linted too, each
+  # with its own caches: the image ref names one manifest list for both.
+  # Only C++ differs between the two architectures, so the other lint jobs
+  # run on amd64 alone.
+  lint-cpp:
+    name: lint-cpp (${{ matrix.arch }})
+    needs: [ci-changes, image-deps]
+    if: >-
+      needs.ci-changes.outputs.lint_cpp == 'true'
+      && contains(fromJSON('["pull-request", "nightly", "release"]'), needs.ci-changes.outputs.profile)
+    # amd64 only in the pull request profile, and both architectures in the
+    # nightly and release profiles.
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+        arch: ${{ fromJSON(needs.ci-changes.outputs.profile == 'pull-request' && '["amd64"]' || '["amd64", "arm64"]') }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 45
     permissions:
       contents: read
       packages: read
     container:
-      image: ${{ needs.image.outputs.ref }}
+      image: ${{ needs.image-deps.outputs.ref }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -988,19 +1287,25 @@ jobs:
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Restore the clang-tidy cache
+      - name: Restore the C++ linters' caches
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/umbra/clang-tidy
-          key: clang-tidy-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: clang-tidy-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-
+          path: |
+            ~/.cache/umbra/clang-tidy
+            ~/.cache/umbra/clang-query
+          key: lint-cpp-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: lint-cpp-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-
 
-      - name: Lint
+      - name: Lint the C++ code
         id: lint
         env:
-          SINCE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+          SINCE: >-
+            ${{ needs.ci-changes.outputs.profile == 'pull-request'
+                && github.event_name == 'pull_request'
+                && needs.ci-changes.outputs.lint_cpp_scope == 'changed'
+                && 'HEAD^1' || '' }}
         run: >-
-          python3 -m forge lint --json build/lint.json
+          python3 -m forge lint --cpp --json build/lint.json
           ${SINCE:+--since "$SINCE"}
 
       # The failures, each with its file and line, in the job's summary, and
@@ -1013,39 +1318,171 @@ jobs:
         if: failure() && steps.lint.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: lint-${{ matrix.arch }}
+          name: lint-cpp-${{ matrix.arch }}
           path: build/lint.json
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Save the clang-tidy cache
+      - name: Save the C++ linters' caches
         if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/umbra/clang-tidy
-          key: clang-tidy-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ~/.cache/umbra/clang-tidy
+            ~/.cache/umbra/clang-query
+          key: lint-cpp-${{ matrix.arch }}-${{ needs.image-deps.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # The target graph (modules, executables, tests) must be acyclic. CMake
-      # accepts cycles between static libraries, so forge checks the graph
-      # that CMake writes. arm64's graph is amd64's, so it is acyclic when
-      # amd64's is: amd64 alone checks it.
+      # The target graph (modules, executables, tests) must be acyclic and
+      # keep the layers, and each module includes only the modules it
+      # depends on. CMake accepts cycles between static libraries, so forge
+      # checks the graph that CMake writes. arm64's graph is amd64's, so it
+      # holds when amd64's does: amd64 alone checks it.
       - name: Module graph
         if: matrix.arch == 'amd64'
         run: python3 -m forge lint --only modules
 
-  # penumbra's tests (apps/penumbra), in the deps image, whose pip installs
-  # its dependencies by hash: on a pull request that changes it, and on every
-  # push and dispatched run. Its Python is linted by lint.
-  penumbra:
-    needs: [changes, image]
-    if: needs.changes.outputs.penumbra == 'true'
+  # lint-python: the file validators on every Python file, pyink, isort and
+  # pylint, in the deps image, whose tools are pinned.
+  lint-python:
+    needs: [ci-changes, image-deps]
+    if: >-
+      needs.ci-changes.outputs.lint_python == 'true'
+      && contains(fromJSON('["pull-request", "nightly", "release"]'), needs.ci-changes.outputs.profile)
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
       packages: read
     container:
-      image: ${{ needs.image.outputs.ref }}
+      image: ${{ needs.image-deps.outputs.ref }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The job runs as root on a checkout owned by the runner's user.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Lint the Python
+        id: lint
+        run: python3 -m forge lint --python --json build/lint.json
+
+      - name: Lint failures
+        if: failure() && steps.lint.outcome == 'failure'
+        run: python3 -m forge lint --summary build/lint.json
+
+      - name: Upload the lint failures
+        if: failure() && steps.lint.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-python
+          path: build/lint.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # lint-workflows: the file validators on every workflow, actionlint, with
+  # shellcheck, and the checks of the Python embedded in the workflows, in
+  # the deps image.
+  lint-workflows:
+    needs: [ci-changes, image-deps]
+    if: >-
+      needs.ci-changes.outputs.lint_workflows == 'true'
+      && contains(fromJSON('["pull-request", "nightly", "release"]'), needs.ci-changes.outputs.profile)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image-deps.outputs.ref }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The job runs as root on a checkout owned by the runner's user.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Lint the workflows
+        id: lint
+        run: python3 -m forge lint --workflows --json build/lint.json
+
+      - name: Lint failures
+        if: failure() && steps.lint.outcome == 'failure'
+        run: python3 -m forge lint --summary build/lint.json
+
+      - name: Upload the lint failures
+        if: failure() && steps.lint.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-workflows
+          path: build/lint.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # lint-docs: the file validators on every tracked file, which read the
+  # documents and the comments of the code (SPDX, NOLINT, SAFETY, the tense,
+  # the size of the reference images), and CLAUDE.md against what it copies.
+  # A pull request of documents or comments only runs it alone. Runs directly
+  # on the runner: it needs only Python 3 and git, not the deps image.
+  lint-docs:
+    needs: ci-changes
+    if: >-
+      needs.ci-changes.outputs.lint_docs == 'true'
+      && contains(fromJSON('["pull-request", "nightly", "release"]'), needs.ci-changes.outputs.profile)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint the documents and comments
+        id: lint
+        run: python3 -m forge lint --docs --json build/lint.json
+
+      - name: Lint failures
+        if: failure() && steps.lint.outcome == 'failure'
+        run: python3 -m forge lint --summary build/lint.json
+
+      - name: Upload the lint failures
+        if: failure() && steps.lint.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-docs
+          path: build/lint.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # penumbra's tests (apps/penumbra), in the deps image, whose pip installs
+  # its dependencies by hash: on a pull request that changes it, and in the
+  # nightly and release profiles. The push profile does not run them. Its
+  # Python is linted by lint-python.
+  check-penumbra:
+    needs: [ci-changes, image-deps]
+    if: >-
+      needs.ci-changes.outputs.check_penumbra == 'true'
+      && contains(fromJSON('["pull-request", "nightly", "release"]'), needs.ci-changes.outputs.profile)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image-deps.outputs.ref }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -1061,20 +1498,18 @@ jobs:
   # The benchmarks, for information: every case once (smoke), which catches a
   # case that crashes, then the quick suite, whose results are kept as the
   # bench-results artifact of the run for 90 days, the history of the numbers.
-  # The job's summary compares them with those of the last successful develop
-  # run, on the same machine where one of the last runs was. It fails only when
-  # a case or the build does, never on a slower number, and leaves out the cases
-  # that need a GPU. Not a required check: it runs on pushes to develop and on
-  # dispatched runs, not on pull requests. Its macro cases render one scene on a
-  # cluster of render nodes on the runner, in a network namespace of its own
-  # (forge/cluster_network.py), so the container has CAP_SYS_ADMIN and
-  # CAP_NET_ADMIN.
-  bench:
-    needs: [changes, image]
+  # The job's summary compares them with those of the last successful nightly
+  # run on develop, on the same machine where one of the last runs was. It fails
+  # only when a case or the build does, never on a slower number, and leaves out
+  # the cases that need a GPU. It runs in the nightly and release profiles only.
+  # Its macro cases render one scene on a cluster of render nodes on the
+  # runner, in a network namespace of its own (forge/cluster_network.py), so
+  # the container has CAP_SYS_ADMIN and CAP_NET_ADMIN.
+  bench-umbra:
+    needs: [ci-changes, image-deps]
     if: >-
-      needs.changes.outputs.cpp == 'true'
-      && ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
-          || github.event_name == 'workflow_dispatch')
+      needs.ci-changes.outputs.check_umbra_debug == 'true'
+      && contains(fromJSON('["nightly", "release"]'), needs.ci-changes.outputs.profile)
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:
@@ -1082,7 +1517,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ${{ needs.image.outputs.ref }}
+      image: ${{ needs.image-deps.outputs.ref }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -1099,13 +1534,13 @@ jobs:
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      # It starts from build-release's compiler cache, and saves none.
+      # It starts from check-umbra-release's compiler cache, and saves none.
       - name: Restore the compiler cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image.outputs.ref }}-release-
-          restore-keys: ccache-${{ needs.image.outputs.ref }}-release-
+          key: ccache-${{ needs.image-deps.outputs.ref }}-release-
+          restore-keys: ccache-${{ needs.image-deps.outputs.ref }}-release-
 
       - name: Smoke run
         run: python3 -m forge bench --suite smoke
@@ -1121,13 +1556,13 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Results of the last successful develop run
+      - name: Results of the last successful nightly run on develop
         id: baseline
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m forge bench --baseline
 
-      - name: Compare with the last successful develop run
+      - name: Compare with the last successful nightly run on develop
         if: steps.baseline.outputs.results != ''
         env:
           BASE: ${{ steps.baseline.outputs.results }}

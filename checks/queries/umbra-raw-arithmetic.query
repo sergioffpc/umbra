@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# umbra-raw-arithmetic: no raw arithmetic member or parameter in a public
+# header of include/umbra/, whatever its name. A value with a unit, a count,
+# an index or an identity is typed by it
+# (docs/adr/0069-quantities-carry-their-unit.md, rules 2 and 10). A raw
+# arithmetic type is a builtin number, or a reference to one, through any
+# alias. The character types count, since std::uint8_t is one; bool has its
+# own rules. Containers of numbers, locals, return types and private
+# implementation files are out of the rule. So are a lambda's parameters,
+# an override's, whose base names its types, a C function's, and the int
+# that marks a postfix ++ or --.
+# checks/clang_query.py exempts the bridges, base/quantity, which implements
+# the typed numbers, and the encoders of the wire and of the files.
+#
+# The exceptions below are the reviewed list: a raw number stands there with
+# the reason above it. Each names its headers and its declarations. A NOLINT
+# does not suppress this rule: a new exception is an entry here.
+set traversal IgnoreUnlessSpelledInSource
+set bind-root false
+set output diag
+let raw qualType(hasCanonicalType(builtinType()), unless(hasCanonicalType(booleanType())), unless(hasCanonicalType(asString("void"))), unless(hasCanonicalType(asString("std::nullptr_t"))))
+let typed qualType(anyOf(raw, references(raw)))
+let public isExpansionInFileMatching("/(include|module-include/[^/]+)/umbra/")
+# The raw value inside a type of its own: a density, a probability, a
+# spectral weight or a spectrum (ADR 0068), and the factor that scales it.
+let wrapped allOf(isExpansionInFileMatching("/umbra/render/backend/(density/(density|spectral_density)|spectrum/sampled_spectrum)[.]h$"), hasAnyName("value", "value_", "contribution", "weight", "number", "factor"))
+# A uniform number before it is used, a position in [0, 1] and its
+# harmonics, and a choice among lights. Each is a fraction of an interval.
+let uniform allOf(isExpansionInFileMatching("/umbra/render/backend/(density/discrete_choice|integrator/path_throughput|spectrum/wavelengths|light/light_sampling|light/shape_sampling|pixel/pixel_filter|pixel/pixel_filter_cumulative)[.]h$"), hasAnyName("uniform", "choice", "across", "around", "newton", "low", "high", "cos_1", "sin_1", "cos_2", "sin_2", "cos_3", "sin_3"))
+# A cosine, and the dot products that a quadratic in a light's own space
+# takes as its coefficients.
+let cosine allOf(isExpansionInFileMatching("/umbra/render/backend/(material/bsdf_sample|light/emitter|light/light_shapes)[.]h$"), hasAnyName("cosine", "cone_cosine", "spread", "dir_dir", "org_dir", "org_org", "closest_sq"))
+# A spectral value or coefficient: a color matching function, an uplift's
+# channels and fractions, a blackbody's scale.
+let spectral allOf(isExpansionInFileMatching("/umbra/render/backend/spectrum/(spectral_tables|uplift|blackbody)[.]h$"), hasAnyName("x", "y", "z", "white", "fraction", "value", "channel", "largest", "next", "after", "log_scale"))
+# A ratio of two quantities of one unit, a factor, a weight, a probability or
+# a coverage: a pixel's aspect, an f-number, an exposure scale, an alpha, a
+# roulette's survival, a blend between motion samples, a crease's sharpness.
+let ratio allOf(isExpansionInFileMatching("/umbra/(base/colorimetry/color|contract/prim/camera|contract/product/(image|render_product|settings_products)|network/protocol/protocol|render/backend/(camera/camera_rays|pixel/accumulation|integrator/(indirect_light|pixel_sums))|render/frontend/(delegate/camera_prim|delegate/motion|scene/host_copy|subdivision/subdivision))[.]h$"), hasAnyName("pixel_aspect_ratio", "file_pixel_aspect_ratio", "f_stop", "exposure_f_stop_", "exposure_scale", "alpha", "roulette", "scale", "weight", "sharpness"))
+# The floats of a film's planes: the mean of a var of any quantity, and a
+# sample count as the count plane encodes it, which SamplesOf decodes.
+let film allOf(isExpansionInFileMatching("/umbra/(contract/film/film_layout|render/backend/pixel/accumulation)[.]h$"), hasAnyName("mean", "batch", "count"))
+# A number of any quantity: a test of any float, a figure of the report, a
+# PQ signal, and a number written as text or shown as progress, whose unit
+# the caller chooses at runtime.
+let any allOf(isExpansionInFileMatching("/umbra/(base/math/scalar|base/core/safety|base/diagnostic/(number_format|plural|progress)|contract/metric/hints|movie/hdr10)[.]h$"), hasAnyName("value", "number", "per_second", "count", "total", "signal"))
+# Bits with no number in them: a set of flags, a seed, padding.
+let bits allOf(isExpansionInFileMatching("/umbra/(contract/prim/(change_set|prototype)|network/discovery/(browser|responder))[.]h$"), hasAnyName("bits", "bits_", "seed", "padding"))
+# Hydra's values, as Hydra hands them: dirty bits, a time, a primvar's
+# element size, and an int that ProductsOf checks before it types it.
+let hydra allOf(isExpansionInFileMatching("/umbra/(render/frontend/delegate/(mesh_prim|motion_samples|primvar)|contract/product/settings_products)[.]h$"), hasAnyName("bits", "hydra_time", "element_size", "value"))
+# The operating system's and the C++ runtime's numbers: a socket's
+# descriptor, a std::source_location line, a system call's argument, and the
+# interrupts a signal-safe atomic counts, which wrap.
+let system allOf(isExpansionInFileMatching("/umbra/(network/transport/tcp_transport|base/diagnostic/log|base/machine/thread_wait|coordinator/run/cancel_confirmation)[.]h$"), hasAnyName("listening", "socket", "line", "first_argument", "seen_"))
+# The film's wire encoder: the bytes of a pixel, and a position in the
+# encoder's own vector.
+let wire allOf(isExpansionInFileMatching("/umbra/network/protocol/protocol[.]h$"), hasAnyName("pixel", "next_"))
+# The two parts of a compute capability, which encode one version.
+let capability allOf(isExpansionInFileMatching("/umbra/device/gpu/module_abi[.]h$"), hasAnyName("major", "minor"))
+# A prim's id of any kind, erased to its number to name it in a message.
+let erased allOf(isExpansionInFileMatching("/umbra/device/memory/(id_table|held_prims)[.]h$"), hasAnyName("id", "key"))
+let excepted anyOf(wrapped, uniform, cosine, spectral, ratio, film, any, bits, hydra, system, wire, capability, erased)
+match fieldDecl(hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr()))).bind("umbra-raw-arithmetic")
+match parmVarDecl(hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr())), unless(hasAncestor(functionDecl(anyOf(cxxMethodDecl(isOverride()), isExternC(), hasAnyOverloadedOperatorName("++", "--")))))).bind("umbra-raw-arithmetic")

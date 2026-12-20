@@ -18,7 +18,7 @@
 //       on the node. StartProduct logs where each lies.
 //    d. It copies the product's camera model, film layout, data window and
 //       frame number into the batch's inputs.
-// 3. RenderBatches takes batches of about device::kBatchTarget from the
+// 3. RenderBatches takes batches of about contract::pass::kBatchTarget from the
 //    counter. It writes each batch's passes and counts into the inputs.
 // 4. Within a batch, oneTBB hands the data window's tiles out to the
 //    arena's threads. Each thread reads only the device's state. oneTBB
@@ -28,8 +28,8 @@
 // 5. Each thread renders its tiles in its own path buffer. The thread finds
 //    the buffer by its index in the arena. StartProduct made one buffer per
 //    thread, so a batch allocates nothing.
-// 6. device::FilmHandOff decides when the device film, and the ranges of
-//    the passes it holds, go to the host's film:
+// 6. contract::film::FilmHandOff decides when the device film, and the ranges
+//    of the passes it holds, go to the host's film:
 //    a. after the batch that follows a copy request;
 //    b. on a render node, before the device waits for passes;
 //    c. once after the last batch, when no copy holds the film yet.
@@ -53,17 +53,22 @@
 
 #include "paths.h"
 #include "stages.h"
-#include "umbra/camera/camera_rays.h"
-#include "umbra/core/error.h"
-#include "umbra/core/log.h"
-#include "umbra/core/memory_policy.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/batch_size.h"
-#include "umbra/device/film_layout.h"
-#include "umbra/device/host_film.h"
-#include "umbra/device/image.h"
-#include "umbra/sampling/sampler.h"
-#include "umbra/spectrum/spectral_tables.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/machine/memory_policy.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/film/host_film.h"
+#include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/ray_counts.h"
+#include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image.h"
+#include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/sampler/sampler.h"
+#include "umbra/render/backend/spectrum/spectral_tables.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -72,26 +77,29 @@ namespace {
 // of tiles, numbered from the top left tile.
 using TileRange = tbb::blocked_range2d<std::int32_t>;
 
-// The number of tiles of side `tile_size` that cover `pixels` pixels. The
-// last tile covers pixels only in part when `tile_size` does not divide
+// The number of tiles `tile_size` pixels long that cover `pixels` pixels.
+// The last tile covers pixels only in part when `tile_size` does not divide
 // them. It is 0 for no pixel.
 std::int32_t TilesAcross(std::int32_t pixels, std::int32_t tile_size) {
   return pixels <= 0 ? 0 : ((pixels - 1) / tile_size) + 1;
 }
 
 // The pixels of the tile at `row` and `column` of the grid of tiles over
-// `window`, of side `tile_size`. The tile is a square, cut at the window's
-// right and bottom edges.
-device::PixelWindow TileAt(const device::PixelWindow& window,
-                           std::int32_t tile_size, std::int32_t row,
-                           std::int32_t column) [[clang::nonblocking]] {
-  const std::int32_t x_min = window.x_min + (column * tile_size);
-  const std::int32_t y_min = window.y_min + (row * tile_size);
+// `window`, of size `tile_size`. The tile is cut at the window's right and
+// bottom edges.
+contract::product::PixelWindow TileAt(
+    const contract::product::PixelWindow& window,
+    const base::math::Vector2i<base::math::Raster>& tile_size, std::int32_t row,
+    std::int32_t column) [[clang::nonblocking]] {
+  const base::math::Point2i<base::math::Raster> first =
+      window.first + base::math::Vector2i<base::math::Raster>(
+                         column * tile_size.x(), row * tile_size.y());
+  const base::math::Vector2i<base::math::Raster> left = window.end - first;
   return {
-      .x_min = x_min,
-      .y_min = y_min,
-      .x_end = x_min + std::min(tile_size, window.x_end - x_min),
-      .y_end = y_min + std::min(tile_size, window.y_end - y_min),
+      .first = first,
+      .end = first + base::math::Vector2i<base::math::Raster>(
+                         std::min(tile_size.x(), left.x()),
+                         std::min(tile_size.y(), left.y())),
   };
 }
 
@@ -127,7 +135,7 @@ auto CopyOf(const RenderState& state) {
   return [&state](std::span<float> into) {
     std::ranges::copy(std::span(state.film.planes).first(into.size()),
                       into.begin());
-    return std::expected<void, core::Error>();
+    return std::expected<void, base::core::Error>();
   };
 }
 
@@ -135,11 +143,11 @@ auto CopyOf(const RenderState& state) {
 // touched `what` at `address`.
 void LogNode(std::string_view device, std::string_view what,
              const void* const address) {
-  if (!core::IsLogEnabled(core::LogComponent::kDevice,
-                          core::LogLevel::kDebug)) {
+  if (!base::diagnostic::IsLogEnabled(base::diagnostic::LogComponent::kDevice,
+                                      base::diagnostic::LogLevel::kDebug)) {
     return;
   }
-  const auto node = core::NodeOfPage(address);
+  const auto node = base::machine::NodeOfPage(address);
   UMBRA_LOG_DEBUG(kDevice, "{}: {} on NUMA node {}", device, what,
                   node.has_value()
                       ? std::format("{}", *node)
@@ -150,20 +158,22 @@ void LogNode(std::string_view device, std::string_view what,
 // cache and the spectral tables the first time, and planes large enough.
 // The calling thread of the arena touches each first, so each is placed on
 // the thread's node. Logs where each lies, as the device `name`.
-void PrepareFilm(Film& film, const device::FilmLayout& layout,
+void PrepareFilm(Film& film, const contract::film::FilmLayout& layout,
                  std::string_view name) {
   if (film.sampler_cache.empty()) {
-    film.sampler_cache.resize(sampling::kSamplerCacheSize);
-    sampling::InitializeSamplerCache(film.sampler_cache);
+    film.sampler_cache.resize(render::backend::sampler::kSamplerCacheSize);
+    render::backend::sampler::InitializeSamplerCache(film.sampler_cache);
     LogNode(name, "sampler cache", film.sampler_cache.data());
   }
   if (film.spectral_tables == nullptr) {
-    film.spectral_tables = std::make_unique<spectrum::SpectralTables>();
-    spectrum::InitializeSpectralTables(*film.spectral_tables);
+    film.spectral_tables =
+        std::make_unique<render::backend::spectrum::SpectralTables>();
+    render::backend::spectrum::InitializeSpectralTables(*film.spectral_tables);
     LogNode(name, "spectral tables", film.spectral_tables.get());
   }
-  if (film.planes.size() < layout.floats) {
-    film.planes = std::vector<float>(layout.floats);
+  if (film.planes.size() < layout.floats.Value()) {
+    film.planes =
+        std::vector<float>(static_cast<std::size_t>(layout.floats.Value()));
     LogNode(name, "film", film.planes.data());
   }
 }
@@ -197,11 +207,22 @@ std::uint64_t TakeDropped(const RenderState& state) {
   return dropped;
 }
 
+// The rays that the threads of `state` traced since the last call, by
+// kind. Each thread's counts start again from 0. Runs between two batches,
+// when no thread renders.
+contract::pass::RayCounts TakeRays(const RenderState& state) {
+  contract::pass::RayCounts rays;
+  for (const std::unique_ptr<PathBuffer>& paths : state.paths) {
+    rays += std::exchange(paths->traced, contract::pass::RayCounts());
+  }
+  return rays;
+}
+
 }  // namespace
 
-std::unique_ptr<RenderState> MakeRenderState(std::string_view name,
-                                             std::int32_t tile_size) {
-  UMBRA_ASSERT(tile_size > 0,
+std::unique_ptr<RenderState> MakeRenderState(
+    std::string_view name, base::math::Vector2i<base::math::Raster> tile_size) {
+  UMBRA_ASSERT(tile_size.x() > 0 && tile_size.y() > 0,
                "a device's tile size is kTileSize, or one its maker chose, "
                "which CpuDevice requires to be at least 1");
   auto state = std::make_unique<RenderState>();
@@ -210,9 +231,11 @@ std::unique_ptr<RenderState> MakeRenderState(std::string_view name,
   return state;
 }
 
-void StartProduct(RenderState& state, const camera::CameraModel& camera,
-                  const device::FilmLayout& layout,
-                  const device::FrameParameters& frame, std::string_view name) {
+void StartProduct(RenderState& state,
+                  const render::backend::camera::CameraModel& camera,
+                  const contract::film::FilmLayout& layout,
+                  const contract::product::FrameParameters& frame,
+                  std::string_view name) {
   PrepareFilm(state.film, layout, name);
   PreparePaths(state, name);
   state.inputs.camera = camera;
@@ -221,24 +244,27 @@ void StartProduct(RenderState& state, const camera::CameraModel& camera,
   state.inputs.frame = frame.number;
 }
 
-std::expected<void, core::Error> RenderBatches(
-    RenderState& state, const device::FrameParameters& frame,
-    const BatchSource& passes, device::HostFilm& host) {
-  device::FilmHandOff hand_off(frame, state.inputs.layout, host);
+std::expected<void, base::core::Error> RenderBatches(
+    RenderState& state, const contract::product::FrameParameters& frame,
+    const BatchSource& passes, contract::film::HostFilm& host) {
+  contract::film::FilmHandOff hand_off(frame, state.inputs.layout, host);
   const auto copy = CopyOf(state);
   const std::span<float> film(state.film.planes);
   const TileRange tiles(
-      0, TilesAcross(state.inputs.window.height(), state.tile_size), 0,
-      TilesAcross(state.inputs.window.width(), state.tile_size));
+      0, TilesAcross(state.inputs.window.height(), state.tile_size.y()), 0,
+      TilesAcross(state.inputs.window.width(), state.tile_size.x()));
+  state.batch_size.ForProduct(state.inputs.layout.pixels);
   auto result = passes.counter->ForEachBatch(
-      device::BatchSize(), *passes.log,
-      [&](const device::PassBatch& batch) -> std::expected<void, core::Error> {
+      state.batch_size, *passes.log,
+      [&](const contract::film::PassBatch& batch)
+          -> std::expected<void, base::core::Error> {
         // Between two batches. The tiles read the batch's passes and counts
         // from the device's render state, not from this thread's stack.
+        hand_off.Rendering(batch);
         state.inputs.passes = batch;
         state.inputs.counts = {
-            .before = hand_off.passes(),
-            .batch = batch.size(),
+            .before = base::quantity::SamplesIn(hand_off.passes()),
+            .batch = base::quantity::SamplesIn(batch.size()),
         };
         const RenderState& read = state;
         // Finding the thread's buffer asks oneTBB, which no annotation
@@ -246,14 +272,18 @@ std::expected<void, core::Error> RenderBatches(
         tbb::parallel_for(tiles, [&read, film](const TileRange& range) {
           RenderTiles(read, PathsOfThisThread(read), film, range);
         });
-        passes.log->Dropped(TakeDropped(state));
+        passes.log->Dropped(base::quantity::SampleTotal(TakeDropped(state)));
+        passes.log->Traced(TakeRays(state));
         return hand_off.AfterBatch(batch, copy);
       },
       [&] { return hand_off.BeforeWait(copy); });
-  if (!result.has_value()) {
-    return result;
+  if (result.has_value()) {
+    result = hand_off.AtTheEnd(copy);
   }
-  return hand_off.AtTheEnd(copy);
+  if (!result.has_value()) {
+    passes.counter->Lose(hand_off.Lost());
+  }
+  return result;
 }
 
 }  // namespace umbra::device::cpu::internal

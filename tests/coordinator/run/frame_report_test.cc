@@ -1,0 +1,430 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests how the coordinator node sums up a frame
+// (include/umbra/coordinator/run/frame_report.h). Each test builds a frame's
+// report by hand. The tests check three things:
+//
+// 1. The hints. The coordinator node reads them from its own figures, from each
+//    render node's figures, and from the frame's passes. Each hint names
+//    what it is about.
+// 2. The summary line.
+// 3. The frame's line of the report. Each render node's entry holds its raw
+//    figures, device by device.
+
+#include "umbra/coordinator/run/frame_report.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
+#include "umbra/base/machine/cpu_topology.h"
+#include "umbra/base/machine/file_system.h"
+#include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/film/product_film.h"
+#include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/metric/hints.h"
+#include "umbra/network/protocol/protocol.h"
+#include "umbra/network/protocol/render_node_figures.h"
+
+namespace umbra::coordinator::run {
+namespace {
+
+using base::quantity::kGiB;
+using base::quantity::kKiB;
+using contract::metric::PhaseTime;
+
+// Returns a healthy render node's entry, with the figures it sent. The
+// render node is number `number` on host `host`, with `devices` CPU devices.
+// Each device fits the frame, and renders `passes` passes of the one
+// product in 30 s. The render node's sync takes `sync`.
+RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
+                       std::uint32_t devices, std::uint32_t passes,
+                       PhaseTime sync) {
+  RenderNodeFrame node;
+  node.number = base::identity::RenderNodeId{number};
+  node.host = base::identity::HostName(std::move(host));
+  node.fit = devices;
+  network::protocol::RenderNodeFigures figures;
+  figures.sync.time = sync;
+  figures.commit = PhaseTime(0.5);
+  figures.time = PhaseTime(32.0);
+  figures.peak_rss_bytes = 2U * kGiB;
+  figures.system.cpus = base::machine::CpuCount(32);
+  for (std::uint32_t index = 0; index < devices; ++index) {
+    const std::string name = contract::metric::DeviceName(
+        base::identity::NumaNode{static_cast<std::int32_t>(index)});
+    node.devices.push_back({.name = name,
+                            .kind = contract::metric::DeviceKind::kCpu,
+                            .memory_bytes = base::quantity::Bytes()});
+    figures.devices.push_back({
+        .name = name,
+        .fit = contract::metric::CommitFit::kFits,
+        .commit = {},
+        .products = {{.passes = base::quantity::PassCount(passes),
+                      .batches = base::quantity::BatchCount(4),
+                      .batch_time = PhaseTime(7.25),
+                      .time = PhaseTime(30.0),
+                      .waiting = PhaseTime(1.0),
+                      .dropped_samples = base::quantity::SampleTotal(0)}},
+        .waiting = PhaseTime(1.5),
+    });
+  }
+  node.measures.passes = base::quantity::PassTotal(passes * devices);
+  node.measures.films = contract::film::PartialFilmCount(3);
+  node.measures.received_bytes = 3U * 64U * kKiB;
+  node.measures.rate = static_cast<double>(passes * devices) / 30.0;
+  node.measures.film_interval = std::chrono::duration<double>(12.0);
+  node.measures.film_cost = std::chrono::duration<double>(0.25);
+  node.measures.folding_cost = std::chrono::duration<double>(0.05);
+  node.figures = figures;
+  return node;
+}
+
+// Returns the report of a frame of one product, at `samples` samples per
+// pixel. The render nodes `nodes` render the frame in 30 s, on a healthy
+// coordinator node.
+FrameReport ReportOf(std::uint32_t samples,
+                     std::vector<RenderNodeFrame> nodes) {
+  FrameReport report;
+  report.frame = base::quantity::FrameIndex(0);
+  report.time_code = base::quantity::TimeCode(1001.0);
+  report.render = PhaseTime(30.0);
+  report.time = PhaseTime(31.0);
+  report.end = PhaseTime(40.0);
+  report.products.push_back(
+      {.file = "beauty.exr",
+       .pixels = base::quantity::PixelCount(4),
+       .samples_per_pixel = base::quantity::SampleCount(samples),
+       .films = contract::film::PartialFilmCount(6),
+       .denoise = std::nullopt,
+       .write = {}});
+  report.render_nodes = std::move(nodes);
+  report.peak_rss_bytes = kGiB;
+  report.system.cpus = base::machine::CpuCount(8);
+  report.product_file_systems = {base::machine::FileSystem{}};
+  return report;
+}
+
+// A healthy frame fires no hint. It has 64 passes on 4 devices, and no
+// render node waits or reaches a limit.
+TEST(FrameReportTest, AHealthyFrameFiresNoHint) {
+  const FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0)),
+                    NodeOf(2, "render-02", 2, 16, PhaseTime(3.0))});
+  EXPECT_TRUE(ReportHints(report).empty());
+}
+
+// Fewer passes than devices fire too-few-passes. The frame has one pass
+// for 4 devices, so 3 devices render nothing.
+TEST(FrameReportTest, FewerPassesThanDevicesThatFitFireTooFewPasses) {
+  const FrameReport report =
+      ReportOf(1, {NodeOf(1, "render-01", 2, 1, PhaseTime(2.0)),
+                   NodeOf(2, "render-02", 2, 0, PhaseTime(3.0))});
+  const std::vector<contract::metric::Hint> hints = ReportHints(report);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.front().rule, "too-few-passes");
+  ASSERT_EQ(hints.front().figures.size(), 3U);
+  EXPECT_EQ(hints.front().figures.at(0).value, 1.0);
+  EXPECT_EQ(hints.front().figures.at(1).value, 4.0);
+  EXPECT_EQ(hints.front().figures.at(2).value, 3.0);
+}
+
+// A render node that is still committing counts its devices that fit. Its
+// kCommitted message arrives after the frame's last pass. Its devices count
+// from its own figures, and the hint still fires.
+TEST(FrameReportTest, ARenderNodeStillCommittingCountsItsDevicesThatFit) {
+  RenderNodeFrame late = NodeOf(2, "render-02", 1, 0, PhaseTime(3.0));
+  late.fit = std::nullopt;
+  const FrameReport report =
+      ReportOf(1, {NodeOf(1, "render-01", 1, 1, PhaseTime(2.0)), late});
+  const std::vector<contract::metric::Hint> hints = ReportHints(report);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.front().rule, "too-few-passes");
+  ASSERT_EQ(hints.front().figures.size(), 3U);
+  EXPECT_EQ(hints.front().figures.at(1).value, 2.0);
+}
+
+// Devices that wait on their partial films over a capped buffer fire
+// network-buffer, about their render node. The devices wait a tenth of
+// their render. The coordinator node's kernel caps the connection's buffer.
+TEST(FrameReportTest, DevicesWaitingOnTheirFilmsOverACappedBufferFire) {
+  RenderNodeFrame slow = NodeOf(2, "render-02", 2, 16, PhaseTime(3.0));
+  slow.figures->film_wait = PhaseTime(9.0);
+  slow.measures.receive_buffer_ceiling = 208U * kKiB;
+  const FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0)), slow});
+  const std::vector<contract::metric::Hint> hints = ReportHints(report);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.front().rule, "network-buffer");
+  EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-02"));
+}
+
+// Devices that stepped aside while their films went out fire nothing, over
+// the same capped buffer. The faster devices rendered meanwhile. The line
+// holds both waits.
+TEST(FrameReportTest, DevicesWaitingAsideFireNoHintAndAreReported) {
+  RenderNodeFrame aside = NodeOf(2, "render-02", 2, 16, PhaseTime(3.0));
+  aside.figures->film_wait = PhaseTime(0.25);
+  aside.figures->aside_wait = PhaseTime(9.0);
+  aside.measures.receive_buffer_ceiling = 208U * kKiB;
+  const FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0)), aside});
+  EXPECT_TRUE(ReportHints(report).empty());
+  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("film_wait_seconds":0.25,"aside_wait_seconds":9.0,)"),
+            std::string::npos)
+      << *line;
+}
+
+// A render node whose machine reaches its container's memory limit fires
+// memory-limit, about that render node.
+TEST(FrameReportTest, ARenderNodesMemoryLimitFiresAboutIt) {
+  RenderNodeFrame tight = NodeOf(1, "render-01", 1, 64, PhaseTime(2.0));
+  tight.figures->system.memory_limit = 2U * kGiB;
+  tight.figures->system.memory_limit_reached =
+      base::machine::MemoryLimitHitCount(3);
+  tight.figures->system.major_faults = base::machine::MajorFaultCount(5000);
+  const std::vector<contract::metric::Hint> hints =
+      ReportHints(ReportOf(64, {tight}));
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.front().rule, "memory-limit");
+  EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-01"));
+}
+
+// The summary line names the slowest sync and every render node lost. Of
+// three render nodes, render node 2 syncs slowest, in 3.5 s. Render node 3
+// is lost when its connection closes.
+TEST(FrameReportTest, TheSummaryNamesTheSlowestSyncAndTheRenderNodesLost) {
+  RenderNodeFrame lost = NodeOf(3, "render-03", 1, 4, PhaseTime(0.0));
+  lost.figures.reset();
+  lost.lost = RenderNodeFrame::Lost::kYes;
+  lost.gone = "its connection closed";
+  const FrameReport report =
+      ReportOf(36, {NodeOf(1, "render-01", 2, 8, PhaseTime(2.0)),
+                    NodeOf(2, "render-02", 1, 16, PhaseTime(3.5)), lost});
+  const std::string line = SummaryLine(report);
+  EXPECT_NE(line.find("Frame 1001: 36 passes on 3 render nodes"),
+            std::string::npos)
+      << line;
+  EXPECT_NE(line.find("3 devices"), std::string::npos) << line;
+  EXPECT_NE(line.find("\n  slowest sync: 3.50 s, render node 2 (render-02)"),
+            std::string::npos)
+      << line;
+  EXPECT_NE(line.find("\n  lost: render node 3 (render-03)"), std::string::npos)
+      << line;
+}
+
+// The frame's line holds the frame's figures, then one entry per render
+// node. Each entry holds each device's passes, batches, and time waiting
+// for work.
+TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
+  const FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
+  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_EQ(line->rfind(R"({"frame":1001,)", 0), 0U) << *line;
+  EXPECT_NE(line->find(R"("render_nodes":[{"number":1,"host":"render-01",)"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"({"name":"cpu1","kind":"cpu","fit":"fits",)"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("passes":16,"dropped_samples":0,)"
+                       R"("products":[{"passes":16,"batches":4,)"
+                       R"("batch_seconds":7.25,"seconds":30)"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("waiting_seconds":1.5,)"), std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("film_interval_seconds":12.0,"film_seconds":0.25,)"),
+            std::string::npos)
+      << *line;
+  EXPECT_EQ(line->find("hints"), std::string::npos) << *line;
+}
+
+// A render node's entry holds the type and the kind of the scene's file
+// system, for a mount. Both are null on a local disk.
+TEST(FrameReportTest, TheLineHoldsTheScenesFileSystemOnAMount) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 1, 16, PhaseTime(2.0)),
+                    NodeOf(2, "render-02", 1, 16, PhaseTime(2.0)),
+                    NodeOf(3, "render-03", 1, 16, PhaseTime(2.0))});
+  report.render_nodes.at(0).figures->scene_file_system = {
+      .kind = base::machine::FileSystemKind::kLocalDisk, .type = "xfs"};
+  report.render_nodes.at(1).figures->scene_file_system = {
+      .kind = base::machine::FileSystemKind::kNetworkMount, .type = "nfs"};
+  report.render_nodes.at(2).figures->scene_file_system = {
+      .kind = base::machine::FileSystemKind::kOtherMount, .type = "virtiofs"};
+  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("scene_file_system":null,)"
+                       R"("scene_file_system_kind":null)"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("scene_file_system":"nfs",)"
+                       R"("scene_file_system_kind":"network")"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("scene_file_system":"virtiofs",)"
+                       R"("scene_file_system_kind":"other")"),
+            std::string::npos)
+      << *line;
+}
+
+// Each device's entry holds the samples it dropped over the frame, summed
+// over the products. A frame that dropped samples warns once: the total,
+// and the device that dropped the most. A frame that dropped none does not.
+TEST(FrameReportTest, ADroppedSampleIsCountedPerDeviceAndWarned) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0)),
+                    NodeOf(2, "render-02", 2, 16, PhaseTime(3.0))});
+  EXPECT_FALSE(DroppedSamplesWarning(report).has_value());
+  network::protocol::RenderNodeFigures& second =
+      *report.render_nodes.at(1).figures;
+  second.devices.at(0).products.front().dropped_samples =
+      base::quantity::SampleTotal(5);
+  second.devices.at(1).products.front().dropped_samples =
+      base::quantity::SampleTotal(30);
+  report.render_nodes.at(0)
+      .figures->devices.at(1)
+      .products.front()
+      .dropped_samples = base::quantity::SampleTotal(2);
+  EXPECT_EQ(DroppedSamplesWarning(report),
+            "Frame 1001: 37 samples dropped as NaN or infinite (most on "
+            "render node 2 (render-02) cpu1)");
+  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"({"name":"cpu1","kind":"cpu","fit":"fits",)"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("passes":16,"dropped_samples":30,"products")"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("passes":16,"dropped_samples":0,"products")"),
+            std::string::npos)
+      << *line;
+}
+
+// A render node whose T is held at the longest fires film-interval. In a
+// run of several frames, the remedy is a render farm. A T held at no bound
+// fires no hint, as the healthy frame shows.
+TEST(FrameReportTest, AFilmIntervalHeldAtTheLongestFires) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
+  report.run_frames = base::quantity::FrameCount(24);
+  report.render_nodes.front().measures.film_cost =
+      std::chrono::duration<double>(2.0);
+  report.render_nodes.front().measures.film_interval_held =
+      FilmIntervalOf(PhaseTime(2.0), base::quantity::RenderNodeCount(4));
+  const std::vector<contract::metric::Hint> hints = ReportHints(report);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.front().rule, "film-interval");
+  EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-01"));
+  EXPECT_TRUE(hints.front().remedy.contains("render farm"))
+      << hints.front().remedy;
+}
+
+// A device whose heartbeats said it ran slowed down a tenth of its render
+// fires device-throttled, about its render node and itself. Its entry holds
+// the time and the reason. A device whose heartbeats could not tell has
+// null figures. The case slows cpu1 down by heat 6 s of its 30 s.
+TEST(FrameReportTest, ADeviceSlowedDownFiresAboutItAndIsReported) {
+  RenderNodeFrame hot = NodeOf(1, "render-01", 2, 16, PhaseTime(2.0));
+  hot.measures.slowdowns = {
+      {.device = "cpu1", .thermal = PhaseTime(6.0), .power = PhaseTime(0.0)}};
+  FrameReport report = ReportOf(64, {hot});
+  report.hints = ReportHints(report);
+  const std::vector<contract::metric::Hint>& hints = report.hints;
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.front().rule, "device-throttled");
+  EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-01"));
+  EXPECT_EQ(hints.front().device, "cpu1");
+  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("waiting_seconds":1.5,"throttled_seconds":null,)"
+                       R"("throttle_reason":null})"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("waiting_seconds":1.5,"throttled_seconds":6.0,)"
+                       R"("throttle_reason":"thermal"})"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("device":"cpu1")"), std::string::npos) << *line;
+}
+
+// A device that rendered too small a share of its render node's passes
+// fires device-share, about its render node and itself. A device that sat
+// the frame out counts for neither. The case renders 2 passes on cpu0 and
+// 62 on cpu1, and cpu2 sits out.
+TEST(FrameReportTest, ADeviceOfASmallShareFiresAboutIt) {
+  RenderNodeFrame node = NodeOf(1, "render-01", 3, 62, PhaseTime(2.0));
+  node.figures->devices.at(0).products.front().passes =
+      base::quantity::PassCount(2);
+  node.figures->devices.at(2).fit = contract::metric::CommitFit::kSatOut;
+  node.figures->devices.at(2).products.front().passes =
+      base::quantity::PassCount(0);
+  const std::vector<contract::metric::Hint> hints =
+      ReportHints(ReportOf(64, {node}));
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.front().rule, "device-share");
+  EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-01"));
+  EXPECT_EQ(hints.front().device, "cpu0");
+  EXPECT_TRUE(hints.front().remedy.ends_with("--devices=cpu1"))
+      << hints.front().remedy;
+}
+
+// The coordinator node's checkpoints fire checkpoint-io as its writes fire
+// write-io. The frame's line holds each checkpoint written, and the
+// coordinator node's own machine with its CPU figures. The case blocks 3 s of a
+// 4 s checkpoint of 64 KiB on a local disk.
+TEST(FrameReportTest, ACheckpointBlockedOnIoFiresAndIsReported) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
+  contract::metric::CheckpointWriteStatistics checkpoint;
+  checkpoint.time = PhaseTime(4.0);
+  checkpoint.bytes = 64U * kKiB;
+  checkpoint.io.blocked = PhaseTime(3.0);
+  checkpoint.io.written_bytes = 64U * kKiB;
+  checkpoint.io.sampled_disk_blocked = PhaseTime(0.0);
+  checkpoint.io.sampled_network_blocked = PhaseTime(0.0);
+  report.checkpoints = {checkpoint};
+  report.system.cpu_pressure = PhaseTime(0.5);
+  const std::vector<contract::metric::Hint> hints = ReportHints(report);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.front().rule, "checkpoint-io");
+  EXPECT_TRUE(hints.front().render_node.IsEmpty());
+  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("checkpoints":[{"seconds":4.0,"bytes":65536,)"
+                       R"("blocked_seconds":3.0,"major_faults":0,)"
+                       R"("read_bytes":0,"written_bytes":65536,)"
+                       R"("network_read_bytes":null,)"
+                       R"("network_written_bytes":null,)"
+                       R"("sampled_disk_blocked_seconds":0.0,)"
+                       R"("sampled_network_blocked_seconds":0.0}])"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("peak_rss_bytes":1073741824,"system":{)"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("cpus":8,"cpu_pressure_seconds":0.5,)"
+                       R"("cpu_usage_seconds":null})"),
+            std::string::npos)
+      << *line;
+}
+
+}  // namespace
+}  // namespace umbra::coordinator::run

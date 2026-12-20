@@ -6,10 +6,11 @@
 //
 // A film holds the running mean of a render product's samples (GLOSSARY.md).
 // Its layout is a count plane, then one float32 plane per render var
-// (include/umbra/device/film_layout.h). A render node merges its device
+// (include/umbra/contract/film/film_layout.h). A render node merges its device
 // films into the render buffers of a partial film
-// (include/umbra/device/host_film.h). The coordinator folds the partial
-// films into the product film (include/umbra/coordinator/product_film.h).
+// (include/umbra/contract/film/host_film.h). The coordinator node folds the
+// partial films into the product film
+// (include/umbra/contract/film/product_film.h).
 //
 // A merge reads every film once. It reads and writes the buffers once per
 // film. Each float costs a subtraction and a multiply-add. That is too
@@ -48,9 +49,10 @@
 #include <span>
 #include <vector>
 
-#include "umbra/core/safety.h"
-#include "umbra/device/device.h"
-#include "umbra/device/film_layout.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/film/film_layout.h"
+#include "umbra/device/pipeline/device.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -64,21 +66,21 @@ inline constexpr std::uint32_t k8K = 4320;
 // The layout of a film over a 16:9 window `height` pixels tall. The film
 // holds `vars` vars: 1 is the color, and 4 is the color, albedo, depth and
 // normal. Any other count takes the color alone.
-[[nodiscard]] device::FilmLayout FilmLayoutOf(std::uint32_t height,
-                                              std::uint32_t vars);
+[[nodiscard]] contract::film::FilmLayout FilmLayoutOf(std::uint32_t height,
+                                                      std::uint32_t vars);
 
 // The render buffers of the vars over `buffer`, one var per plane of
 // `layout`. Each var views its plane's floats in `buffer`. The count plane
 // comes first in `buffer`. The result is what the render pass hands
 // TakeFilms. `buffer` holds layout.floats floats.
-[[nodiscard]] std::vector<device::FilmVar> FilmVarsOver(
-    const device::FilmLayout& layout,
+[[nodiscard]] std::vector<contract::product::FilmVar> FilmVarsOver(
+    const contract::film::FilmLayout& layout,
     std::span<float> buffer UMBRA_LIFETIMEBOUND);
 
 // Whether `bytes` of buffers fit in half the memory that the machine has
 // available now. The other half stays for the system and whatever else
 // runs. Affordable returns true when it cannot read the available memory.
-[[nodiscard]] bool Affordable(std::uint64_t bytes);
+[[nodiscard]] bool Affordable(base::quantity::Bytes bytes);
 
 // The rate of a plain copy of each of `films`, in turn, into `into`. The
 // rate is in bytes of `films` read per second. `into` is as large as each
@@ -92,7 +94,7 @@ inline constexpr std::uint32_t k8K = 4320;
 // - "bytes_per_second";
 // - "roofline": the merge's rate as a percentage of `copy_rate`, the
 //   CopyRate over the same buffers.
-void ReportMergeRates(benchmark::State& state, std::uint64_t bytes,
+void ReportMergeRates(benchmark::State& state, base::quantity::Bytes bytes,
                       std::chrono::duration<double> loop, double copy_rate);
 
 }  // namespace umbra::fixtures

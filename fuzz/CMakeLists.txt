@@ -5,18 +5,21 @@
 # build, built only with UMBRA_FUZZ, which builds nothing else (see the
 # top-level CMakeLists.txt). Three parse bytes from the network:
 #
-#   mdns_records_fuzzer        the mDNS records decoder of src/ext/mdns;
-#   cluster_connection_fuzzer  the framing and the handshake of src/cluster;
+#   mdns_records_fuzzer        the mDNS records decoder of
+#                              src/base/bridge/mdns;
+#   cluster_connection_fuzzer  the framing and the handshake of
+#                              src/network/transport;
 #   remote_protocol_fuzzer     the decoders of the messages of a run, of
-#                              src/remote/protocol.cc;
+#                              src/network/protocol/protocol.cc;
 #
 # and three parse files:
 #
 #   ies_profile_fuzzer         the photometry of an IES profile, of
-#                              src/delegate/ies_photometry.cc;
-#   ies_tilt_fuzzer            its TILT data, of src/delegate/ies_tilt.cc;
+#                              src/render/frontend/ies/ies_photometry.cc;
+#   ies_tilt_fuzzer            its TILT data, of
+#                              src/render/frontend/ies/ies_tilt.cc;
 #   checkpoint_fuzzer          the parts of a run's checkpoint, of
-#                              src/resume/resume.cc;
+#                              src/coordinator/checkpoint/resume.cc;
 #
 # and umbra_fuzz_seeds writes their seed corpora, corpus/<target>/ (the
 # fuzz-seeds target runs it).
@@ -54,8 +57,9 @@ find_path(UMBRA_MDNS_INCLUDE_DIR mdns.h HINTS "${umbra_mdns_prefix}/include"
           NO_DEFAULT_PATH REQUIRED)
 
 # The source tree of OpenUSD, whose IES parser, pxrIES, umbra compiles: the
-# dependency prefix keeps it in src/OpenUSD/ (see src/delegate/CMakeLists.txt),
-# and ClusterFuzzLite's build names its own.
+# dependency prefix keeps it in src/OpenUSD/ (see
+# src/render/frontend/ies/CMakeLists.txt), and ClusterFuzzLite's build names
+# its own.
 find_path(UMBRA_OPENUSD_SOURCE_DIR pxr/pxr.h.in
           PATH_SUFFIXES src/OpenUSD
           NO_DEFAULT_PATH PATHS ${CMAKE_PREFIX_PATH} ENV CMAKE_PREFIX_PATH
@@ -96,14 +100,15 @@ function(umbra_apply_fuzz_settings target)
   endif()
 endfunction()
 
-# The parts of core the parsers use: errors and the log.
+# The parts of base the parsers use: errors, a build's text and the log.
 add_library(umbra_fuzz_core STATIC
-  "${PROJECT_SOURCE_DIR}/src/core/error.cc"
-  "${PROJECT_SOURCE_DIR}/src/core/log.cc")
+  "${PROJECT_SOURCE_DIR}/src/base/core/build.cc"
+  "${PROJECT_SOURCE_DIR}/src/base/core/error.cc"
+  "${PROJECT_SOURCE_DIR}/src/base/diagnostic/log.cc")
 umbra_apply_fuzz_settings(umbra_fuzz_core)
 
 # OpenUSD's IES parser, with the one source of its Gf library that the parser
-# calls, and pxr.h, which OpenUSD's configure writes: built as the delegate
+# calls, and pxr.h, which OpenUSD's configure writes: built as the module ies
 # builds it, with exceptions and RTTI and without umbra's warnings.
 include("${UMBRA_OPENUSD_SOURCE_DIR}/cmake/defaults/Version.cmake")
 set(PXR_USE_NAMESPACES 1)
@@ -131,33 +136,33 @@ target_compile_options(umbra_fuzz_pxr_ies PRIVATE
   -fexceptions -frtti -w "SHELL:-include cstdlib")
 
 # The sources of each parser.
-set(umbra_fuzz_mdns_sources "${PROJECT_SOURCE_DIR}/src/ext/mdns/records.cc")
+set(umbra_fuzz_mdns_sources
+  "${PROJECT_SOURCE_DIR}/src/base/bridge/mdns/records.cc")
 set(umbra_fuzz_cluster_sources
-  "${PROJECT_SOURCE_DIR}/src/cluster/connection.cc"
-  "${PROJECT_SOURCE_DIR}/src/cluster/frame.cc"
-  "${PROJECT_SOURCE_DIR}/src/cluster/handshake.cc"
-  "${PROJECT_SOURCE_DIR}/src/cluster/message.cc"
-  "${PROJECT_SOURCE_DIR}/src/cluster/transport.cc")
+  "${PROJECT_SOURCE_DIR}/src/network/transport/connection.cc"
+  "${PROJECT_SOURCE_DIR}/src/network/transport/frame.cc"
+  "${PROJECT_SOURCE_DIR}/src/network/transport/handshake.cc"
+  "${PROJECT_SOURCE_DIR}/src/network/transport/message.cc"
+  "${PROJECT_SOURCE_DIR}/src/network/transport/transport.cc")
 # The decoders of a run's messages, with the pass ranges they read; they
-# send through the connection of src/cluster.
+# send through the connection of src/network/transport.
 set(umbra_fuzz_remote_sources
-  "${PROJECT_SOURCE_DIR}/src/device/pass_ranges.cc"
-  "${PROJECT_SOURCE_DIR}/src/remote/figures_wire.cc"
-  "${PROJECT_SOURCE_DIR}/src/remote/protocol.cc")
+  "${PROJECT_SOURCE_DIR}/src/contract/film/pass_ranges.cc"
+  "${PROJECT_SOURCE_DIR}/src/network/protocol/figures_wire.cc"
+  "${PROJECT_SOURCE_DIR}/src/network/protocol/protocol.cc")
 set(umbra_fuzz_ies_profile_sources
-  "${PROJECT_SOURCE_DIR}/src/delegate/ies_photometry.cc")
+  "${PROJECT_SOURCE_DIR}/src/render/frontend/ies/ies_photometry.cc")
 set(umbra_fuzz_ies_tilt_sources
-  "${PROJECT_SOURCE_DIR}/src/delegate/ies_tilt.cc")
+  "${PROJECT_SOURCE_DIR}/src/render/frontend/ies/ies_tilt.cc")
 # The checkpoint's read and its write, over the file in memory.
 set(umbra_fuzz_checkpoint_sources
   memory_exr.cc
-  "${PROJECT_SOURCE_DIR}/src/device/pass_ranges.cc"
-  "${PROJECT_SOURCE_DIR}/src/resume/checkpoint_file.cc"
-  "${PROJECT_SOURCE_DIR}/src/resume/resume.cc")
+  "${PROJECT_SOURCE_DIR}/src/contract/film/pass_ranges.cc"
+  "${PROJECT_SOURCE_DIR}/src/coordinator/checkpoint/checkpoint_file.cc"
+  "${PROJECT_SOURCE_DIR}/src/coordinator/checkpoint/resume.cc")
 # The directories of the parsers' private headers.
 set(umbra_fuzz_private_dirs
-  "${PROJECT_SOURCE_DIR}/src/cluster"
-  "${PROJECT_SOURCE_DIR}/src/delegate")
+  "${PROJECT_SOURCE_DIR}/src/network/transport")
 
 # Adds the executable <name> from SOURCES, linked with LINK.
 function(umbra_add_fuzz_executable name)
@@ -183,9 +188,8 @@ target_link_libraries(remote_protocol_fuzzer PRIVATE OpenQMC::OpenQMC)
 umbra_add_fuzz_executable(ies_profile_fuzzer
   SOURCES ies_profile_fuzzer.cc ${umbra_fuzz_ies_profile_sources}
   LINK ${UMBRA_FUZZ_ENGINE})
-target_link_libraries(ies_profile_fuzzer PRIVATE umbra_fuzz_pxr_ies
-                      OpenQMC::OpenQMC)
-# What pxrIES throws, the parser catches: it is built as the delegate is.
+target_link_libraries(ies_profile_fuzzer PRIVATE umbra_fuzz_pxr_ies)
+# What pxrIES throws, the parser catches: it is built as the module ies is.
 target_compile_options(ies_profile_fuzzer PRIVATE -fexceptions -frtti)
 umbra_add_fuzz_executable(ies_tilt_fuzzer
   SOURCES ies_tilt_fuzzer.cc ${umbra_fuzz_ies_tilt_sources}

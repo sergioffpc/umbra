@@ -18,11 +18,16 @@ inputs match those of an earlier clean run. The inputs are:
 - clang-tidy's arguments;
 - clang-tidy's configuration (``--dump-config``).
 
+ctcache hashes paths relative to the tree's root, so every worktree of a
+machine shares the cache.
+
 The cache lives under ``$XDG_CACHE_HOME/umbra/clang-tidy`` (``~/.cache`` by
-default). Each clang-tidy binary has its own directory, so another
-clang-tidy starts from an empty cache. This module removes the directories
-of other binaries. ctcache caches only clean runs, so it analyzes a
-translation unit with findings again every time.
+default), a directory per clang-tidy binary (``checks.tool_cache``).
+ctcache caches only clean runs, so it analyzes a translation unit with
+findings again every time.
+
+The clang-query rules run through a cache of their own, beside it
+(``checks.clang_query_cache``).
 
 With --since BASE, the files are those changed between BASE and HEAD. A
 renamed file counts by both names. A pull request's CI lints its changes
@@ -45,15 +50,19 @@ failure is:
 - a pylint message's symbol;
 - an actionlint error's rule.
 
+--kind runs the linters of one kind of file alone (see
+``checks.sources.kind_of``): ``cpp``, clang-tidy and the clang-query rules;
+``python``, pylint; ``workflows``, actionlint and the embedded Python. CI
+runs each kind in a job of its own.
+
 --json FILE also writes the failures as JSON records.
 
-Usage: python3 -m checks.lint [-p BUILD_DIR] [--json FILE]
+Usage: python3 -m checks.lint [-p BUILD_DIR] [--kind KIND] [--json FILE]
                               [--since BASE | PATH...]
 """
 
 import argparse
 from collections.abc import Sequence
-import hashlib
 import os
 import pathlib
 import posixpath
@@ -69,6 +78,7 @@ from checks import formatting
 from checks import git
 from checks import report
 from checks import sources
+from checks import tool_cache
 
 # ctcache's client, which the image installs.
 CTCACHE_CLIENT = pathlib.Path("/opt/ctcache/clang_tidy_cache.py")
@@ -124,19 +134,20 @@ ACTIONLINT = re.compile(
     re.MULTILINE,
 )
 
-TOOLS = (
-    "cmake",
-    "run-clang-tidy",
-    "clang-tidy",
-    "clang-query",
-    "pylint",
-    "actionlint",
-)
+# The linters' programs, by the kind of file they lint.
+TOOLS = {
+    "cpp": ("cmake", "run-clang-tidy", "clang-tidy", "clang-query"),
+    "python": ("pylint",),
+    "workflows": ("actionlint", "pylint"),
+}
+# The kinds of file that the linters lint.
+KINDS = tuple(TOOLS)
 
 
-def missing_tools() -> list[str]:
-    """Returns the lint tools that are not on PATH."""
-    return [tool for tool in TOOLS if shutil.which(tool) is None]
+def missing_tools(kinds: Sequence[str] = KINDS) -> list[str]:
+    """Returns the tools that the linters of some kinds need and PATH lacks."""
+    needed = dict.fromkeys(tool for kind in kinds for tool in TOOLS[kind])
+    return [tool for tool in needed if shutil.which(tool) is None]
 
 
 class ClangTidyCache(NamedTuple):
@@ -150,23 +161,6 @@ class ClangTidyCache(NamedTuple):
 
     arguments: list[str]
     environment: dict[str, str]
-
-
-def clang_tidy_cache_root() -> pathlib.Path:
-    """Returns the directory that holds clang-tidy's caches."""
-    base = os.environ.get("XDG_CACHE_HOME") or str(
-        pathlib.Path.home() / ".cache"
-    )
-    return pathlib.Path(base) / "umbra" / "clang-tidy"
-
-
-def binary_digest(path: pathlib.Path) -> str:
-    """Returns a short digest of the contents of a file."""
-    digest = hashlib.sha256()
-    with path.open("rb") as binary:
-        for chunk in iter(lambda: binary.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()[:16]
 
 
 def prepare_clang_tidy_cache() -> ClangTidyCache:
@@ -183,13 +177,7 @@ def prepare_clang_tidy_cache() -> ClangTidyCache:
     if not CTCACHE_CLIENT.is_file() or found is None:
         return ClangTidyCache([], {})
     binary = pathlib.Path(found).resolve()
-    root = clang_tidy_cache_root()
-    directory = root / binary_digest(binary)
-    if root.is_dir():
-        for other in root.iterdir():
-            if other != directory and other.is_dir():
-                shutil.rmtree(other, ignore_errors=True)
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = tool_cache.prepare("clang-tidy", binary)
     return ClangTidyCache(
         ["-clang-tidy-binary", str(CLANG_TIDY_CACHE)],
         {
@@ -197,6 +185,9 @@ def prepare_clang_tidy_cache() -> ClangTidyCache:
             "CTCACHE_CLANG_TIDY": str(binary),
             "CTCACHE_DIR": str(directory),
             "CTCACHE_KEEP_COMMENTS": "1",
+            # ctcache removes the tree's root from the paths it hashes, so
+            # every worktree shares the cache.
+            "CTCACHE_STRIP": re.escape(f"{git.PACKAGE_ROOT}/"),
         },
     )
 
@@ -419,18 +410,23 @@ def actionlint(paths: Sequence[str]) -> int:
     )
 
 
-def run(paths: Sequence[str] | None, build_dir: pathlib.Path) -> int:
+def run(
+    paths: Sequence[str] | None,
+    build_dir: pathlib.Path,
+    kinds: Sequence[str] = KINDS,
+) -> int:
     """Lints the given files, or the whole repository.
 
     Args:
         paths: The changed files, relative to the repository root; None for
             every file.
         build_dir: The build tree holding compile_commands.json.
+        kinds: The kinds of file whose linters run.
 
     Returns:
         The process exit status: 0 when every linter passes, 1 otherwise.
     """
-    missing = missing_tools()
+    missing = missing_tools(kinds)
     if missing:
         return report.fail(
             "cannot lint",
@@ -442,29 +438,47 @@ def run(paths: Sequence[str] | None, build_dir: pathlib.Path) -> int:
                 ],
             ),
         )
-    if ensure_compile_database(build_dir):
-        return 1
     if paths is None:
         files = sources.tracked()
-        units = affected.database_sources(build_dir)
     else:
-        units = affected.translation_units(paths, build_dir)
         # A deleted or renamed file has nothing left to lint.
         files = [path for path in paths if (git.REPO_ROOT / path).is_file()]
     status = 0
-    if units:
-        status = clang_tidy(units, build_dir) or status
-        status = clang_query.run(units, build_dir) or status
+    if "cpp" in kinds:
+        status = lint_cpp(paths, build_dir)
     python = [path for path in files if sources.is_python(path)]
-    if python:
+    if python and "python" in kinds:
         status = pylint(python) or status
     workflows = [path for path in files if sources.is_workflow(path)]
-    if workflows:
+    if workflows and "workflows" in kinds:
         status = actionlint(workflows) or status
         scripts = embedded.scripts_of(workflows)
         if scripts:
             status = embedded_python(scripts) or status
     return status
+
+
+def lint_cpp(paths: Sequence[str] | None, build_dir: pathlib.Path) -> int:
+    """Runs clang-tidy and the clang-query rules.
+
+    Args:
+        paths: The changed files, relative to the repository root; None for
+            every file.
+        build_dir: The build tree holding compile_commands.json.
+
+    Returns:
+        The process exit status: 0 when both pass, 1 otherwise.
+    """
+    if ensure_compile_database(build_dir):
+        return 1
+    if paths is None:
+        units = affected.database_sources(build_dir)
+    else:
+        units = affected.translation_units(paths, build_dir)
+    if not units:
+        return 0
+    status = clang_tidy(units, build_dir)
+    return clang_query.run(units, build_dir) or status
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -491,6 +505,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="lint the files changed between BASE and HEAD",
     )
     parser.add_argument(
+        "--kind",
+        choices=KINDS,
+        help="run only the linters of that kind of file",
+    )
+    parser.add_argument(
         "paths",
         nargs="*",
         metavar="PATH",
@@ -500,12 +519,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.since is not None and args.paths:
         parser.error("--since takes no PATH")
+    kinds = KINDS if args.kind is None else (args.kind,)
     with report.json_records(args.json):
-        return lint(args.since, args.paths, args.build_dir)
+        return lint(args.since, args.paths, args.build_dir, kinds)
 
 
 def lint(
-    since: str | None, paths: Sequence[str], build_dir: pathlib.Path
+    since: str | None,
+    paths: Sequence[str],
+    build_dir: pathlib.Path,
+    kinds: Sequence[str] = KINDS,
 ) -> int:
     """Lints what the command line names.
 
@@ -514,22 +537,23 @@ def lint(
             the paths.
         paths: The changed files; every file when empty.
         build_dir: The build tree holding compile_commands.json.
+        kinds: The kinds of file whose linters run.
 
     Returns:
         The process exit status: 0 when every linter passes, 1 otherwise.
     """
     if since is None:
-        return run(paths or None, build_dir)
+        return run(paths or None, build_dir, kinds)
     changed = changed_since(since)
     wide = [path for path in changed if is_wide(path)]
     if wide:
         print(f"{wide[0]} changed: linting every file.")
-        return run(None, build_dir)
+        return run(None, build_dir, kinds)
     print(
         f"Linting what the {len(changed)} paths changed since {since}"
         " affect."
     )
-    return run(with_dependents(changed), build_dir)
+    return run(with_dependents(changed), build_dir, kinds)
 
 
 if __name__ == "__main__":

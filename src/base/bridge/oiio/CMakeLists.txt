@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+
+find_package(OpenImageIO 3 CONFIG REQUIRED)
+
+umbra_add_bridge(
+  oiio
+  SOURCES
+  oiio.cc
+  DEPENDS
+  base::core
+  base::diagnostic
+  base::quantity
+  LINK
+  OpenImageIO::OpenImageIO)

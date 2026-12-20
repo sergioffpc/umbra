@@ -12,7 +12,7 @@
 // 2. The observer, made on the arena, sees every thread enter it.
 //    a. It sets the thread's floating-point state.
 //    b. It names a oneTBB pool thread the first time the thread enters
-//       (include/umbra/core/thread_setup.h).
+//       (include/umbra/base/thread/thread_setup.h).
 //    c. It charges the thread's Embree allocations to the device.
 //    d. It binds the thread's memory policy to the node. It keeps the policy
 //       the thread had in a thread-local slot.
@@ -32,13 +32,15 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "embree_memory.h"
-#include "umbra/core/error.h"
-#include "umbra/core/log.h"
-#include "umbra/core/memory_policy.h"
-#include "umbra/core/thread_setup.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/base/machine/memory_policy.h"
+#include "umbra/base/thread/thread_setup.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -46,24 +48,27 @@ namespace {
 // Returns the slot of the calling thread's memory policy from before it
 // entered a CPU device's arena. The slot holds a policy only while the
 // thread is in the arena.
-std::optional<core::MemoryPolicy>& SavedPolicy() {
-  thread_local std::optional<core::MemoryPolicy> policy;
+std::optional<base::machine::MemoryPolicy>& SavedPolicy() {
+  thread_local std::optional<base::machine::MemoryPolicy> policy;
   return policy;
 }
 
 // Returns the constraints of the arena of NUMA node `node`. They bind the
 // arena to the node when oneTBB knows of it, and are automatic otherwise.
-tbb::task_arena::constraints ConstraintsOf(int node) {
+// oneTBB names a node by the number that the kernel gives it.
+tbb::task_arena::constraints ConstraintsOf(base::identity::NumaNode node) {
+  const tbb::numa_node_id number = std::to_underlying(node);
   const std::vector<tbb::numa_node_id> nodes = tbb::info::numa_nodes();
-  if (std::ranges::contains(nodes, node)) {
-    return tbb::task_arena::constraints(node);
+  if (std::ranges::contains(nodes, number)) {
+    return tbb::task_arena::constraints(number);
   }
   return {};
 }
 
 }  // namespace
 
-ArenaObserver::ArenaObserver(tbb::task_arena& arena, int node,
+ArenaObserver::ArenaObserver(tbb::task_arena& arena,
+                             base::identity::NumaNode node,
                              std::string_view name, EmbreeMemory& embree)
     : tbb::task_scheduler_observer(arena),
       node_(node),
@@ -76,12 +81,12 @@ ArenaObserver::~ArenaObserver() { observe(false); }
 
 // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
 void ArenaObserver::on_scheduler_entry(bool is_worker) {
-  core::ConfigureThread();
+  base::thread::ConfigureThread();
   if (is_worker) {
-    core::NameThreadPoolWorker();
+    base::thread::NameThreadPoolWorker();
   }
   ChargeThreadTo(embree_);
-  auto bound = core::BindThreadMemory(node_);
+  auto bound = base::machine::BindThreadMemory(node_);
   if (bound.has_value()) {
     SavedPolicy() = *bound;
   } else if (!warned_.exchange(true, std::memory_order_relaxed)) {
@@ -95,14 +100,15 @@ void ArenaObserver::on_scheduler_entry(bool is_worker) {
 // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
 void ArenaObserver::on_scheduler_exit(bool /*is_worker*/) {
   ChargeThreadTo(nullptr);
-  std::optional<core::MemoryPolicy>& saved = SavedPolicy();
+  std::optional<base::machine::MemoryPolicy>& saved = SavedPolicy();
   if (saved.has_value()) {
-    core::RestoreThreadMemory(*saved);
+    base::machine::RestoreThreadMemory(*saved);
     saved.reset();
   }
 }
 
-Arena::Arena(int node, std::string_view name, EmbreeMemory& embree)
+Arena::Arena(base::identity::NumaNode node, std::string_view name,
+             EmbreeMemory& embree)
     : constraints_(ConstraintsOf(node)),
       arena_(constraints_),
       observer_(arena_, node, name, embree) {

@@ -2,28 +2,30 @@
 // Copyright The Umbra Authors
 //
 // The fuzz target of the framing and the handshake of the connections
-// between a coordinator and its render nodes (include/umbra/cluster/frame.h,
-// include/umbra/cluster/transport.h). The input is a stream of bytes from a
-// peer that nobody vouches for. A coordinator accepts any machine that
-// connects. A render node reads whatever answers at its coordinator's
+// between a coordinator node and its render nodes
+// (include/umbra/network/transport/frame.h,
+// include/umbra/network/transport/transport.h). The input is a stream of bytes
+// from a peer that nobody vouches for. A coordinator node accepts any machine
+// that connects. A render node reads whatever answers at its coordinator node's
 // address. See fuzz/fuzz.h for fuzzing.
 //
 // The two readers. The target reads the stream as each end reads it,
 // through a connection in memory (fuzz/replay_connection.h):
 //
-// - A coordinator waits for a hello, and for the answer to its challenge of
-//   the cluster token. Then it reads every message after them.
+// - A coordinator node waits for a hello, and for the answer to its challenge
+//   of the cluster token. Then it reads every message after them.
 // - A render node waits for the welcome to its hello, the challenge and the
-//   verdict (include/umbra/cluster/token.h).
+//   verdict (include/umbra/network/transport/token.h).
 //
 // The contract, on any stream:
 //
 // - The handshake gives a greeting that passes its checks, or it fails. It
 //   fails with kUnavailable, with kPeerGone when the stream ends first, or
 //   with kFailedPrecondition for another build.
-// - A greeting that passes is checked further. The coordinator's hello is
-//   of its build and a role, and encodes back into the bytes it came from.
-//   The render node's session is not 0.
+// - A greeting that passes is checked further. The coordinator node's hello is
+//   of its build and a role, and encodes back into the bytes it came from,
+//   with its host or without one. The render node's id is not that of no
+//   render node.
 // - The token's challenge, answer and verdict each decode, or fail with
 //   kUnavailable or kPeerGone. Each one that decodes encodes back into the
 //   bytes it came from. The target does not check the proofs, since the
@@ -34,7 +36,7 @@
 // - A Receive that fails gives kPeerGone or kOutOfRange. kPeerGone is for a
 //   stream that ends within a message.
 //
-// 1. Read the stream as a coordinator: the hello, the answer, then the
+// 1. Read the stream as a coordinator node: the hello, the answer, then the
 //    messages after them until the stream ends or a frame is refused.
 // 2. Read it as a render node: the welcome, the challenge, the verdict.
 
@@ -48,19 +50,20 @@
 #include "fuzz.h"
 #include "handshake.h"
 #include "replay_connection.h"
-#include "umbra/cluster/connection.h"
-#include "umbra/cluster/frame.h"
-#include "umbra/cluster/message.h"
-#include "umbra/core/error.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/network/transport/connection.h"
+#include "umbra/network/transport/frame.h"
+#include "umbra/network/transport/message.h"
 
 namespace umbra::fuzz {
 namespace {
 
-using cluster::Greeting;
-using cluster::kControlRole;
-using cluster::MessageKind;
-using cluster::ReceiveStatus;
-using core::ErrorCode;
+using base::core::ErrorCode;
+using network::transport::Greeting;
+using network::transport::kControlRole;
+using network::transport::MessageKind;
+using network::transport::ReceiveStatus;
 
 // The timeout of every wait. A connection in memory never waits.
 constexpr std::chrono::milliseconds kNow{0};
@@ -84,8 +87,8 @@ bool IsHandshakeFailure(ErrorCode code) {
 template <typename T, typename Send>
 bool CheckTokenMessage(ReplayConnection& connection,
                        std::span<const std::byte> stream, std::size_t start,
-                       const std::expected<T, core::Error>& decoded, Send send,
-                       const char* what) {
+                       const std::expected<T, base::core::Error>& decoded,
+                       Send send, const char* what) {
   if (!decoded.has_value()) {
     Require(IsMissingMessage(decoded.error().code()), what);
     return false;
@@ -118,26 +121,29 @@ void ReadMessages(ReplayConnection& connection,
       return;
     }
     const std::size_t length = received->payload.size();
-    const auto limit = cluster::MaxPayload(received->kind);
+    const auto limit = network::transport::MaxPayload(received->kind);
     Require(limit.has_value() && length <= *limit,
             "a message's payload is within its kind's MaxPayload");
     // The message ends where the stream was read up to. Its header lies just
     // before its payload.
     const std::size_t end = connection.consumed();
-    Require(end >= length + cluster::kFrameHeaderBytes,
+    Require(end >= length + network::transport::kFrameHeaderBytes,
             "a message lies within the stream read so far");
-    const auto header = stream.subspan(
-        end - length - cluster::kFrameHeaderBytes, cluster::kFrameHeaderBytes);
+    const auto header =
+        stream.subspan(end - length - network::transport::kFrameHeaderBytes,
+                       network::transport::kFrameHeaderBytes);
     Require(std::ranges::equal(
-                cluster::EncodeFrameHeader(received->kind, length), header),
+                network::transport::EncodeFrameHeader(received->kind, length),
+                header),
             "a frame's header encodes back into its bytes");
   }
 }
 
-// Reads `stream` as a coordinator: its hello, then the messages after it.
-void ReadAsCoordinator(std::span<const std::byte> stream) {
+// Reads `stream` as a coordinator node: its hello, then the messages after it.
+void ReadAsCoordinatorNode(std::span<const std::byte> stream) {
   ReplayConnection connection(stream);
-  const auto hello = cluster::AwaitHello(connection, RecordedBuild(), kNow);
+  const auto hello =
+      network::transport::AwaitHello(connection, RecordedBuild(), kNow);
   if (!hello.has_value()) {
     Require(IsHandshakeFailure(hello.error().code()),
             "a refused hello fails with kUnavailable, kPeerGone or "
@@ -145,19 +151,21 @@ void ReadAsCoordinator(std::span<const std::byte> stream) {
     return;
   }
   Require(hello->build == RecordedBuild(),
-          "an accepted hello is of the coordinator's build");
+          "an accepted hello is of the coordinator node's build");
   Require(hello->role == kControlRole,
           "an accepted hello is for a connection of a role");
   // The greeting, sent again, is the frame it was read from.
   const std::size_t greeting_end = connection.consumed();
-  Require(cluster::SendGreeting(connection, MessageKind::kHello, *hello)
-              .has_value(),
-          "an accepted hello can be sent back");
+  Require(
+      network::transport::SendGreeting(connection, MessageKind::kHello, *hello)
+          .has_value(),
+      "an accepted hello can be sent back");
   Require(std::ranges::equal(connection.sent(), stream.first(greeting_end)),
           "an accepted hello encodes back into its bytes");
-  const auto answer = cluster::AwaitAnswer(connection, kNow);
+  const auto answer = network::transport::AwaitAnswer(connection, kNow);
   if (!CheckTokenMessage(
-          connection, stream, greeting_end, answer, cluster::SendAnswer,
+          connection, stream, greeting_end, answer,
+          network::transport::SendAnswer,
           "a refused answer fails with kUnavailable or kPeerGone")) {
     return;
   }
@@ -168,25 +176,28 @@ void ReadAsCoordinator(std::span<const std::byte> stream) {
 void ReadAsRenderNode(std::span<const std::byte> stream,
                       const Greeting& hello) {
   ReplayConnection connection(stream);
-  const auto session = cluster::AwaitWelcome(connection, hello, kNow);
-  if (!session.has_value()) {
-    Require(IsHandshakeFailure(session.error().code()),
+  const auto render_node =
+      network::transport::AwaitWelcome(connection, hello, kNow);
+  if (!render_node.has_value()) {
+    Require(IsHandshakeFailure(render_node.error().code()),
             "a refused welcome fails with kUnavailable, kPeerGone or "
             "kFailedPrecondition");
     return;
   }
-  Require(*session != 0, "a welcome gives a session");
+  Require(*render_node != base::identity::kNoRenderNode,
+          "a welcome gives a render node its id");
   const std::size_t welcome_end = connection.consumed();
-  const auto challenge = cluster::AwaitChallenge(connection, kNow);
+  const auto challenge = network::transport::AwaitChallenge(connection, kNow);
   if (!CheckTokenMessage(
-          connection, stream, welcome_end, challenge, cluster::SendChallenge,
+          connection, stream, welcome_end, challenge,
+          network::transport::SendChallenge,
           "a refused challenge fails with kUnavailable or kPeerGone")) {
     return;
   }
   const std::size_t challenge_end = connection.consumed();
-  const auto verdict = cluster::AwaitVerdict(connection, kNow);
+  const auto verdict = network::transport::AwaitVerdict(connection, kNow);
   CheckTokenMessage(connection, stream, challenge_end, verdict,
-                    cluster::SendVerdict,
+                    network::transport::SendVerdict,
                     "a refused verdict fails with kUnavailable or kPeerGone");
 }
 
@@ -197,12 +208,13 @@ void ReadAsRenderNode(std::span<const std::byte> stream,
 // `data`.
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size) {
-  using umbra::cluster::kControlRole;
+  using umbra::network::transport::kControlRole;
   const std::span<const std::byte> stream = umbra::fuzz::InputBytes(data, size);
-  umbra::fuzz::ReadAsCoordinator(stream);
-  umbra::fuzz::ReadAsRenderNode(stream,
-                                {.role = kControlRole,
-                                 .session = 0,
-                                 .build = umbra::fuzz::RecordedBuild()});
+  umbra::fuzz::ReadAsCoordinatorNode(stream);
+  umbra::fuzz::ReadAsRenderNode(
+      stream, {.role = kControlRole,
+               .render_node = umbra::base::identity::kNoRenderNode,
+               .build = umbra::fuzz::RecordedBuild(),
+               .host = {}});
   return 0;
 }

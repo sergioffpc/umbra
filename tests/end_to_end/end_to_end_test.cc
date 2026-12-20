@@ -6,8 +6,9 @@
 // that the test writes. Two setups run:
 //
 // - `umbra render` on one machine, which forks a render node of its own.
-// - A coordinator with two render nodes, `umbra join`. The render nodes find
-//   the coordinator by mDNS and join it over TCP on the machine's loopback.
+// - A coordinator node with two render nodes, `umbra join`. The render nodes
+//   find the coordinator node by mDNS and join it over TCP on the machine's
+//   loopback.
 //
 // Two renders of one stage give the same images, up to the rounding of the
 // films' merges. That holds however the render nodes share the passes. A
@@ -19,9 +20,9 @@
 // A terminal sends its signals to its whole foreground process group. That
 // group holds the render node of the fork too. So each run here has a
 // process group of its own, and the test signals the group, as a terminal
-// does. The render node ignores the signals, so its coordinator alone
+// does. The render node ignores the signals, so its coordinator node alone
 // decides. A render node that did not ignore them would be lost to its
-// coordinator, and the coordinator would say so.
+// coordinator node, and the coordinator node would say so.
 //
 // apps/umbra glues the modules together. tests/umbra/ and tests/cpu_check/
 // test the parts it owns beyond the glue. These tests check the glue
@@ -66,13 +67,15 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/ext/oiio/oiio.h"
+#include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/core/build.h"
 
 // Defined when ThreadSanitizer (TSan) instruments the build. OpenUSD
 // registers its plugins on oneTBB. The OpenUSD libraries are not
 // instrumented, so TSan cannot see that synchronization. Under TSan, every
 // umbra here runs OpenUSD's work on one thread.
-// tests/ext/usd/render_settings_test.cc does the same in its own process.
+// tests/base/bridge/usd/render_settings_test.cc does the same in its own
+// process.
 #ifdef __has_feature
 #if __has_feature(thread_sanitizer)
 #define UMBRA_END_TO_END_TEST_UNDER_TSAN
@@ -333,13 +336,13 @@ std::optional<std::string> MulticastInterface() {
 // `file`. Empty when the file cannot be read.
 std::vector<float> VarOf(const std::filesystem::path& file,
                          std::string_view var) {
-  const auto parts = ext::oiio::ReadMultipartExr(file.string());
+  const auto parts = base::bridge::oiio::ReadMultipartExr(file.string());
   EXPECT_TRUE(parts.has_value())
       << file << ": " << (parts ? "" : parts.error().message());
   if (!parts.has_value() || parts->empty()) {
     return {};
   }
-  const ext::oiio::ExrReadPart& part = parts->front();
+  const base::bridge::oiio::ExrReadPart& part = parts->front();
   std::vector<std::size_t> columns;
   for (std::size_t index = 0; index < part.channels.size(); ++index) {
     if (part.channels.at(index).starts_with(std::string(var) + ".")) {
@@ -568,6 +571,17 @@ class EndToEndTest : public testing::Test {
     return {std::move(ended), Contents(output)};
   }
 
+  // Runs `umbra stats <arguments>`. Returns how it ended, and its stdout.
+  std::pair<Ended, std::string> Stats(std::vector<std::string> arguments) {
+    arguments.insert(arguments.begin(), "stats");
+    const std::filesystem::path output =
+        directory_ / std::format("stats-{}.txt", renders_);
+    Umbra umbra(std::move(arguments),
+                directory_ / std::format("stats-{}.log", renders_++), output);
+    Ended ended = umbra.Wait();
+    return {std::move(ended), Contents(output)};
+  }
+
   // Starts `umbra join <options>`. Its stderr goes to a file named after
   // `name`.
   std::unique_ptr<Umbra> Join(std::string_view name,
@@ -579,21 +593,21 @@ class EndToEndTest : public testing::Test {
   }
 
   // Renders `scene` under `root` with `options`, on a cluster. The
-  // coordinator has no render node of its own. Two render nodes join its
+  // coordinator node has no render node of its own. Two render nodes join its
   // cluster on `interface`, each on cpu0. The test stops them once the
-  // coordinator ends. Returns how the coordinator ended.
+  // coordinator node ends. Returns how the coordinator node ended.
   Ended RenderOnACluster(std::string_view root,
                          const std::filesystem::path& scene,
                          const std::string& interface,
                          std::vector<std::string> options = {}) {
     const std::string cluster = std::format("e2e-{}", getpid());
-    std::vector<std::string> coordinator{
+    std::vector<std::string> coordinator_node{
         "--devices=none",
         std::format("--cluster={}", cluster),
         std::format("--interface={}", interface),
     };
-    std::ranges::move(options, std::back_inserter(coordinator));
-    auto run = Render(root, scene, coordinator);
+    std::ranges::move(options, std::back_inserter(coordinator_node));
+    auto run = Render(root, scene, coordinator_node);
     const std::vector<std::string> node{
         std::format("--cluster={}", cluster),
         std::format("--interface={}", interface),
@@ -618,8 +632,8 @@ class EndToEndTest : public testing::Test {
 };
 
 // `umbra render` on one machine renders every frame with the render node it
-// forks. That render node joins its coordinator over the loopback. Two such
-// renders give the same images. The test needs no multicast, so it runs on
+// forks. That render node joins its coordinator node over the loopback. Two
+// such renders give the same images. The test needs no multicast, so it runs on
 // any machine. It is the one-machine half of
 // OneMachineAndAClusterRenderTheSameImages, which needs a cluster.
 TEST_F(EndToEndTest, OneMachineRendersWithTheRenderNodeOfItsFork) {
@@ -640,8 +654,8 @@ TEST_F(EndToEndTest, OneMachineRendersWithTheRenderNodeOfItsFork) {
 
 // A .usda that references an Alembic file renders the archive's geometry
 // as it moves. OpenUSD's usdAbc plugin reads the file as a layer. The quad
-// of tests/ext/usd/data/animated.abc slides and stretches over its three
-// time codes. So the first and last frames differ.
+// of tests/base/bridge/usd/data/animated.abc slides and stretches over its
+// three time codes. So the first and last frames differ.
 TEST_F(EndToEndTest, RendersAnAlembicFileAUsdaReferences) {
   const auto scene = WriteScene(std::format(R"(#usda 1.0
 (
@@ -714,8 +728,8 @@ def Scope "Render"
 
 // A cluster renders the same images as one machine. The test renders the
 // stage once with `umbra render` alone. It renders it again on a coordinator
-// with two render nodes that join by mDNS. Both color and depth match, frame
-// by frame. The test skips on a machine with no multicast interface.
+// node with two render nodes that join by mDNS. Both color and depth match,
+// frame by frame. The test skips on a machine with no multicast interface.
 TEST_F(EndToEndTest, OneMachineAndAClusterRenderTheSameImages) {
   const auto interface = MulticastInterface();
   if (!interface.has_value()) {
@@ -919,7 +933,7 @@ TEST_F(EndToEndTest, TheRunDirectoryOptionsAreUnknown) {
     EXPECT_TRUE(ended.errors.contains("unknown option"))
         << option << ": " << ended.errors;
   }
-  EXPECT_FALSE(std::filesystem::exists(SettingsOf("run")));
+  EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
 }
 
 // A cancelled render exits with 130 and leaves no checkpoint. A first
@@ -977,8 +991,8 @@ TEST_F(EndToEndTest, OneCtrlCCancelsNothingAndASuspendIgnoresLaterSignals) {
 // The tasks run at once, each on frames of its own of one scene and
 // settings. They share the root, as on a shared disk. Each task writes into
 // a run directory named after its frames. Its report holds one file per
-// frame. Then `umbra encode` joins their frames into one movie beside
-// them.
+// frame. Then `umbra encode`, given the settings by name, joins their frames
+// into one movie beside them.
 TEST_F(EndToEndTest, FarmTasksSharingARootRenderAndEncodeAsOne) {
   const auto scene = WriteScene(StageOf(4, 24, 16, 8));
 
@@ -995,7 +1009,7 @@ TEST_F(EndToEndTest, FarmTasksSharingARootRenderAndEncodeAsOne) {
         << frames << " " << frame;
     const std::string stats = Contents(RunOf("farm", frames) /
                                        std::format("stats.{:04}.json", frame));
-    EXPECT_TRUE(stats.starts_with("{\"schema\":3,")) << stats;
+    EXPECT_TRUE(stats.starts_with("{\"schema\":1,")) << stats;
     EXPECT_TRUE(stats.contains(std::format("\"frame\":{},", frame))) << stats;
     EXPECT_TRUE(stats.ends_with("}\n")) << stats;
   }
@@ -1005,7 +1019,8 @@ TEST_F(EndToEndTest, FarmTasksSharingARootRenderAndEncodeAsOne) {
         std::filesystem::exists(RunOf("farm", frames) / "stats.jsonl"));
   }
 
-  const Ended encoded = Encode("farm", scene)->Wait();
+  const Ended encoded =
+      Encode("farm", scene, {"--render-settings=final"})->Wait();
   ASSERT_EQ(encoded.status, 0) << encoded.errors;
   EXPECT_TRUE(encoded.errors.contains("4 frames")) << encoded.errors;
   EXPECT_TRUE(std::filesystem::exists(SettingsOf("farm") / "beauty.mp4"));
@@ -1026,6 +1041,60 @@ TEST_F(EndToEndTest, TheRunDirectoryIsNamedAfterTheFramesAndTheStep) {
   EXPECT_TRUE(std::filesystem::exists(FrameOf("run", "1-3", 2)));
   EXPECT_TRUE(std::filesystem::exists(FrameOf("run", "1-3x2", 3)));
   EXPECT_FALSE(std::filesystem::exists(FrameOf("run", "1-3x2", 2)));
+}
+
+// A render ends with the command that shows its stats report. `umbra stats`
+// shows the run's totals with a line per frame, and one frame's render
+// node in detail.
+TEST_F(EndToEndTest, StatsShowsTheReportOfTheRunARenderNames) {
+  const auto scene = WriteScene(StageOf(3, 24, 16, 8));
+  const Ended render = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(render.status, 0) << render.errors;
+  const std::string run = RunOf("run", "1-3").string();
+  EXPECT_TRUE(render.errors.contains(std::format("Stats: umbra stats {}", run)))
+      << render.errors;
+
+  const auto [ended, totals] = Stats({run});
+  ASSERT_EQ(ended.status, 0) << ended.errors;
+  EXPECT_TRUE(totals.contains("Frames 1 to 3: 3 frames in ")) << totals;
+  EXPECT_TRUE(totals.contains("\nFrame 2: ")) << totals;
+
+  const auto [shown, frame] = Stats({"--frame=2", "--node=1", run});
+  ASSERT_EQ(shown.status, 0) << shown.errors;
+  EXPECT_TRUE(frame.contains("\nFrame 2: ")) << frame;
+  EXPECT_TRUE(frame.contains("\n  Device cpu0 (cpu): fits\n")) << frame;
+
+  const auto [refused, nothing] = Stats({"--node=1", run});
+  EXPECT_EQ(refused.status, 2) << refused.errors;
+  EXPECT_TRUE(nothing.empty()) << nothing;
+}
+
+// `umbra stats --against` compares a run with a base run of the same frames,
+// as text and as JSON. It shows one run's figures only, so it takes no
+// --node.
+TEST_F(EndToEndTest, StatsAgainstComparesARunWithABaseRun) {
+  const auto scene = WriteScene(StageOf(3, 24, 16, 8));
+  const Ended base = Render("base", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(base.status, 0) << base.errors;
+  const Ended current = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(current.status, 0) << current.errors;
+  const std::string against =
+      std::format("--against={}", RunOf("base", "1-3").string());
+  const std::string run = RunOf("run", "1-3").string();
+
+  const auto [ended, text] = Stats({run, against});
+  ASSERT_EQ(ended.status, 0) << ended.errors;
+  EXPECT_TRUE(text.contains("\nFrames 1 to 3: 3 frames in both\n")) << text;
+  EXPECT_TRUE(text.contains("\nFrame 2: ")) << text;
+  EXPECT_TRUE(text.contains(" (was ")) << text;
+
+  const auto [written, json] = Stats({"--json", run, against});
+  ASSERT_EQ(written.status, 0) << written.errors;
+  EXPECT_TRUE(json.contains(R"("only_in_base":[],"only_in_new":[]})")) << json;
+
+  const auto [refused, nothing] = Stats({"--node=1", run, against});
+  EXPECT_EQ(refused.status, 2) << refused.errors;
+  EXPECT_TRUE(nothing.empty()) << nothing;
 }
 
 // `umbra encode` refuses a frame that two runs both hold, and frames with
@@ -1112,7 +1181,7 @@ TEST_F(EndToEndTest, EncodeHasNoOverwriteOption) {
       << ended.errors;
 }
 
-// --devices=none without --cluster is a usage error. A coordinator without
+// --devices=none without --cluster is a usage error. A coordinator node without
 // devices renders only with render nodes that join it, so it needs a
 // cluster.
 TEST_F(EndToEndTest, DevicesNoneWithoutAClusterIsAUsageError) {
@@ -1121,13 +1190,13 @@ TEST_F(EndToEndTest, DevicesNoneWithoutAClusterIsAUsageError) {
   EXPECT_EQ(ended.status, 2);
   EXPECT_TRUE(ended.errors.contains(
       "--devices=none needs --cluster: without devices of its own, the "
-      "coordinator renders only with render nodes that join it"))
+      "coordinator node renders only with render nodes that join it"))
       << ended.errors;
 }
 
 // --dry-run checks a render without rendering it, and prints what it would
-// render. The output holds the schema version of its fields, which penumbra
-// checks. It holds the scene, the settings, their directory and the frames.
+// render. The output holds umbra's build, which penumbra checks. It holds
+// the scene, the settings, their directory and the frames.
 // A dry run creates nothing, not even the root. Here --frames and --step
 // pick the frames, and a device the machine lacks does not fail it.
 TEST_F(EndToEndTest, ADryRunPrintsWhatItWouldRenderAndWritesNothing) {
@@ -1135,10 +1204,12 @@ TEST_F(EndToEndTest, ADryRunPrintsWhatItWouldRenderAndWritesNothing) {
   const auto [ended, output] =
       DryRun(scene, {"--frames=2..6", "--step=2", "--devices=cpu99"});
   EXPECT_EQ(ended.status, 0) << ended.errors;
-  EXPECT_EQ(output, std::format("{{\"schema\":1,\"scene\":\"scene\","
-                                "\"settings\":\"final\","
+  const base::core::Build build = base::core::ThisBuild();
+  EXPECT_EQ(output, std::format("{{\"version\":\"{}\",\"commit\":\"{}\","
+                                "\"scene\":\"scene\",\"settings\":\"final\","
                                 "\"directory\":\"{}\",\"frames\":[2.0,4.0,"
                                 "6.0]}}\n",
+                                build.version, build.commit,
                                 SettingsOf("run").string()));
   EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
 }
@@ -1152,12 +1223,56 @@ TEST_F(EndToEndTest, ADryRunWithoutFramesGivesTheStagesRange) {
 }
 
 // A dry run refuses what a render refuses, with the same message and exit
-// status 2. Here the settings it names are not on the stage.
+// status 2. Here no RenderSettings prim has the name it gives. The message
+// lists the names the stage's settings have. --settings is no option.
 TEST_F(EndToEndTest, ADryRunRefusesSettingsThatAreNotThere) {
   const auto scene = WriteScene(StageOf(3, 24, 16, 8));
-  const auto [ended, output] = DryRun(scene, {"--settings=/Render/draft"});
+  const auto [ended, output] = DryRun(scene, {"--render-settings=draft"});
   EXPECT_EQ(ended.status, 2) << ended.errors;
-  EXPECT_TRUE(ended.errors.contains("/Render/draft")) << ended.errors;
+  EXPECT_TRUE(ended.errors.contains("'draft'")) << ended.errors;
+  EXPECT_TRUE(ended.errors.contains("named: final")) << ended.errors;
+  EXPECT_TRUE(output.empty()) << output;
+  const auto [old, old_output] = DryRun(scene, {"--settings=/Render/final"});
+  EXPECT_EQ(old.status, 2) << old.errors;
+  EXPECT_TRUE(old.errors.contains("unknown option '--settings'")) << old.errors;
+  EXPECT_TRUE(old_output.empty()) << old_output;
+}
+
+// A render and an encode refuse a name that no RenderSettings prim has,
+// as a dry run does. Both exit with the usage status, and name the name.
+TEST_F(EndToEndTest, ARenderRefusesSettingsThatAreNotThere) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  const Ended render =
+      Render("run", scene, {"--devices=cpu0", "--render-settings=draft"})
+          ->Wait();
+  EXPECT_EQ(render.status, 2) << render.errors;
+  EXPECT_TRUE(render.errors.contains("'draft'")) << render.errors;
+  EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
+  const Ended encode =
+      Encode("run", scene, {"--render-settings=draft"})->Wait();
+  EXPECT_EQ(encode.status, 2) << encode.errors;
+  EXPECT_TRUE(encode.errors.contains("'draft'")) << encode.errors;
+}
+
+// --render-settings names the settings by their prim's name, as the run
+// directory does.
+TEST_F(EndToEndTest, ADryRunFindsTheSettingsByName) {
+  const auto scene = WriteScene(StageOf(3, 24, 16, 8));
+  const auto [ended, output] = DryRun(scene, {"--render-settings=final"});
+  EXPECT_EQ(ended.status, 0) << ended.errors;
+  EXPECT_TRUE(output.contains("\"settings\":\"final\"")) << output;
+}
+
+// A name that two RenderSettings prims share names no settings. The message
+// lists both prims' paths.
+TEST_F(EndToEndTest, ADryRunRefusesANameThatTwoSettingsShare) {
+  std::string stage = StageOf(3, 24, 16, 8);
+  stage += "\ndef Scope \"Shot\"\n{\n    def RenderSettings \"final\" {}\n}\n";
+  const auto scene = WriteScene(stage);
+  const auto [ended, output] = DryRun(scene, {"--render-settings=final"});
+  EXPECT_EQ(ended.status, 2) << ended.errors;
+  EXPECT_TRUE(ended.errors.contains("/Render/final, /Shot/final"))
+      << ended.errors;
   EXPECT_TRUE(output.empty()) << output;
 }
 
@@ -1179,8 +1294,8 @@ TEST_F(EndToEndTest, ADryRunRefusesAProductWithoutAFrameTokenOverFrames) {
 }
 
 // A device that the machine lacks, such as cpu99, is a usage error. The
-// render node of the fork would refuse it, and never join. The coordinator
-// would wait for it, so the coordinator refuses the device first.
+// render node of the fork would refuse it, and never join. The coordinator node
+// would wait for it, so the coordinator node refuses the device first.
 TEST_F(EndToEndTest, ADeviceThatIsNoneOfTheMachinesIsAUsageError) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   const Ended ended = Render("run", scene, {"--devices=cpu99"})->Wait();
@@ -1188,8 +1303,8 @@ TEST_F(EndToEndTest, ADeviceThatIsNoneOfTheMachinesIsAUsageError) {
   EXPECT_TRUE(ended.errors.contains("cpu99")) << ended.errors;
 }
 
-// The film interval is no option, since the coordinator chooses each render
-// node's film interval. --film-interval is unknown, a usage error.
+// The film interval is no option, since the coordinator node chooses each
+// render node's film interval. --film-interval is unknown, a usage error.
 TEST_F(EndToEndTest, TheFilmIntervalIsNoOption) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   const Ended ended = Render("run", scene, {"--film-interval=1,30"})->Wait();
@@ -1198,7 +1313,7 @@ TEST_F(EndToEndTest, TheFilmIntervalIsNoOption) {
       << ended.errors;
 }
 
-// The render node of the fork holds its coordinator's cluster token. Here
+// The render node of the fork holds its coordinator node's cluster token. Here
 // the token comes from UMBRA_CLUSTER_TOKEN, which the render node inherits.
 // It proves the token, and joins.
 TEST_F(EndToEndTest, TheRenderNodeOfTheForkHoldsTheClusterToken) {

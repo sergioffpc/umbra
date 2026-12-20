@@ -7,9 +7,10 @@ policy.
 
 - The benchmarks have one directory per module, mirroring `src/` as
   `tests/` does. Each module has one executable, in `bin/` of the build
-  tree: `umbra_cluster_benchmarks`, `umbra_delegate_benchmarks`,
-  `umbra_device_benchmarks` and, with the GPU module,
-  `umbra_gpu_benchmarks` (`benchmarks/device/gpu/`).
+  tree, named by its path: `umbra_network_transport_benchmarks`,
+  `umbra_render_frontend_session_benchmarks`,
+  `umbra_device_pipeline_benchmarks`, `umbra_device_cpu_benchmarks` and,
+  with the GPU module, `umbra_device_gpu_benchmarks`.
 - `UMBRA_BENCHMARKS` builds them. The debug and release presets keep it on,
   so that the benchmarks keep compiling. The asan, tsan, rtsan, coverage
   and fuzz presets turn it off. Numbers count only from the release preset.
@@ -46,17 +47,28 @@ policy.
 - A case whose buffers do not fit in half the available memory is skipped
   with a message, never failed (`fixtures::Affordable`). An example is an
   8K merge of dozens of films.
-- `benchmarks/device/render_throughput.h` holds the `BM_Render` cases that
-  the CPU and the GPU devices share. They time `Device::Render` of the
-  plane and the cloud, committed once, over windows, passes and vars. They
-  report samples per second. Their warm-up of 1 s covers the OptiX JIT.
-  `umbra_gpu_benchmarks` skips them without a usable GPU.
-- `BM_RenderTiles` (`benchmarks/device/cpu_device_benchmark.cc`) runs in
+- `benchmarks/device/pipeline/render_throughput.h` holds the `BM_Render`
+  cases that the CPU and the GPU devices share. They time `Device::Render`
+  of the plane and the cloud, committed once, over windows, passes and vars.
+  They report samples per second, the devices' occupancy and their time
+  waiting for work. They also report rays per second, in all and by kind:
+  camera, bounce and shadow rays
+  (`include/umbra/contract/pass/ray_counts.h`). Their warm-up of 1 s covers the OptiX JIT.
+  `umbra_device_gpu_benchmarks` skips them without a usable GPU.
+- `BM_Render/combined` (`benchmarks/device/gpu/module_benchmark.cc`) renders
+  the same cases on the first GPU and the CPU device of NUMA node 0 at once.
+  The two take the passes from one `PassCounter`, each on a host thread of
+  its own. The case reports each device's share of the passes and its time
+  waiting. Set against `BM_Render` of each device alone, it shows whether
+  the CPU pays for itself beside the GPU. The threshold of the
+  `device-share` hint comes from it
+  (`src/contract/metric/device_hints.cc`).
+- `BM_RenderTiles` (`benchmarks/device/cpu/cpu_device_benchmark.cc`) runs in
   the full suite only. It is `BM_Render` of a CPU device with tiles of 8,
   16, 32 and 64 pixels a side, at 1080p and 4K. `kTileSize` is set from it,
   on a machine with nothing else running.
-- `BM_PassTail` (`benchmarks/device/device_benchmark.cc`) times the tail of
-  a product's passes:
+- `BM_PassTail` (`benchmarks/device/pipeline/device_benchmark.cc`) times the
+  tail of a product's passes:
   - It simulates 2 to 64 devices of different speeds, as threads that sleep
     for each batch.
   - The devices take a product's passes from one `PassCounter`, in batches
@@ -69,7 +81,7 @@ policy.
 
 ```sh
 cmake --build build/release
-build/release/bin/umbra_device_benchmarks --benchmark_format=json
+build/release/bin/umbra_device_pipeline_benchmarks --benchmark_format=json
 ```
 
 Add a case to the file of its module's source (`cpu_device_benchmark.cc`
@@ -91,7 +103,7 @@ executables. It files every case of the run in
   `UMBRA_BENCH_SUITE`.
 - Other options choose the cases:
   - `--label gpu` runs only the cases that need a GPU
-    (`umbra_gpu_benchmarks`), which are otherwise left out;
+    (`umbra_device_gpu_benchmarks`), which are otherwise left out;
   - `--tier micro` runs only the Google Benchmark cases;
   - `--tier macro` runs only the macro cases, below;
   - `--filter REGEX` runs only the cases whose name matches.
@@ -124,8 +136,9 @@ and add no timer.
   render, `/Render/open` and `/Render/denoise`. The generator writes each
   scene as `.usda`, and OpenUSD's `usdcat` converts it to `.usdc`. A scene
   is made again only when the generator or its parameters change.
-  `BM_SessionOpen` (`benchmarks/delegate/`) opens the same scenes in one
-  process. It times their load and sync without umbra's start-up.
+  `BM_SessionOpen` (`benchmarks/render/frontend/session/`) opens the same
+  scenes in one process. It times their load and sync without umbra's
+  start-up.
 - Production scenes come only from the paths in `UMBRA_BENCH_SCENES`,
   separated by `:`. Each path is a USD file or a directory of them. They
   render with their own settings and frames. They are never fetched or
@@ -156,7 +169,7 @@ and add no timer.
   the seconds they rendered over the devices times that wall time.
 - Without a label, `animated` also renders on a cluster on this machine,
   as `macro/animated/cluster/...` (`forge/bench_cluster.py`):
-  - a coordinator with no render node of its own (`--devices=none`);
+  - a coordinator node with no render node of its own (`--devices=none`);
   - four render nodes (`umbra join`), each on a CPU device pinned to a CPU
     set of its own.
 
@@ -182,31 +195,35 @@ summary. The command exits 0 whatever the verdicts, and 1 only when a run
 cannot be read. `forge clean` keeps the results. `forge clean --all`
 removes them with the build trees.
 
-CI's `bench` job runs on every push to `develop` and on dispatched runs,
-never on pull requests. No ruleset requires it. The job runs these steps:
+CI's `bench-umbra` job runs in the `nightly` and `release` profiles (see
+[Continuous integration](../docs/maintaining.md#continuous-integration)).
+Those are the nightly run on `develop`, a release or hotfix pull request
+into `main`, and the dispatched runs of both profiles. It runs on no pull
+request into `develop` and on no push. So the history of `develop` holds
+at most one point a day. The job runs these steps:
 
 1. It runs the smoke suite, which catches a case that crashes.
 2. It runs the quick suite.
 3. It keeps `build/bench/results/` as the `bench-results` artifact of the
    run for 90 days. That artifact is the history.
 4. `forge bench --baseline` downloads the results of the last successful
-   `develop` runs, newest first. It stops at one that ran on the same
-   machine and suite, since GitHub's runners are not all one. Else it takes
-   the newest.
+   nightly runs on `develop`, newest first. It stops at one that ran on the
+   same machine and suite, since GitHub's runners are not all one. Else it
+   takes the newest.
 5. `forge bench --compare` writes the table against that baseline to the
    job's summary.
 
 The job fails only when a case or the build does, never on a slower number.
 The cases that need a GPU never run in CI.
 
-`umbra_cluster_benchmarks` times the cluster's transfers in one process, in
-memory and over TCP on the loopback. It times a connection's throughput and
-round trip for messages of 64 B to 1 MiB, the largest a message carries.
-Its loopback cases are named and labeled `loopback`. No packet leaves the
-machine, so they time the kernel's TCP path, not a network. To measure a
-real link, render on two machines with umbra itself:
+`umbra_network_transport_benchmarks` times the cluster's transfers in one
+process, in memory and over TCP on the loopback. It times a connection's
+throughput and round trip for messages of 64 B to 1 MiB, the largest a
+message carries. Its loopback cases are named and labeled `loopback`. No
+packet leaves the machine, so they time the kernel's TCP path, not a
+network. To measure a real link, render on two machines with umbra itself:
 
-1. On the coordinator, `umbra render scene.usda --cluster=bench
+1. On the coordinator node, `umbra render scene.usda --cluster=bench
    --devices=none`, so that every pass is the render node's and every byte
    crosses the link.
 2. On the render node, `umbra join --cluster=bench`, on the same
@@ -214,5 +231,61 @@ real link, render on two machines with umbra itself:
 3. Read the `stats.<frame>.json` files in the run directory. Under
    `render_nodes[]`, `received_bytes` gives the films' bytes.
    `film_wait_seconds` gives the time the render node's devices waited for
-   a film still being sent, which a faster link shortens. Note both
+   a film still being sent, with no pass at hand, which a faster link
+   shortens. `aside_wait_seconds` gives the same wait for devices that
+   stepped aside, which the faster devices fill. Note both
    machines and the link (`ethtool <interface>`) beside the numbers.
+
+## Profiling a device
+
+The cases time a device from the host. What the GPU and the memory did
+meanwhile is measured with Nsight Systems and perf, outside the code.
+Profile the release build, one case at a time, with `--benchmark_filter`.
+
+Nsight Systems (`nsys`) traces the CUDA calls and launches, and samples the
+GPU's own counters. It is not in the deps image: install it from NVIDIA on
+the machine of the GPU.
+
+```sh
+nsys profile --trace=cuda,osrt --gpu-metrics-devices=all \
+  --output=render build/release/bin/umbra_device_gpu_benchmarks \
+  --benchmark_filter='BM_Render/combined/cloud/window:1080' \
+  --benchmark_repetitions=1
+nsys stats --report cuda_gpu_kern_sum,cuda_api_sum render.nsys-rep
+```
+
+- The GPU metrics give the SMs' active share and the DRAM's read and write
+  bandwidth over time. The timeline of `nsys-ui render.nsys-rep` shows them
+  under the GPU. The GPU's utilization is the SMs' active share, not
+  `nvidia-smi`'s, which counts any kernel running as busy.
+- `cuda_gpu_kern_sum` gives the time of each stage's launch.
+  `cuda_api_sum` gives the host's time in `cudaStreamSynchronize`, the
+  device's wait for each batch.
+- The GPU metrics need the driver's profiling counters. Without root, they
+  need the driver loaded with `NVreg_RestrictProfilingToAdminUsers=0`. A
+  container needs the GPU's profiling capability as well.
+
+perf samples the CPU device's threads, and counts what they did:
+
+```sh
+perf stat -e task-clock,cycles:u,instructions:u,cache-misses:u \
+  build/release/bin/umbra_device_cpu_benchmarks \
+  --benchmark_filter='BM_Render/cloud/window:512'
+perf record -e cycles:u --call-graph dwarf --user-callchains \
+  build/release/bin/umbra_device_cpu_benchmarks \
+  --benchmark_filter='BM_Render/cloud/window:512'
+perf report --no-children
+```
+
+- `kernel.perf_event_paranoid` decides what a user may count. At 2, a user
+  counts and samples only the user space of its own processes: the `:u`
+  events above. At 1, the kernel's side too. At 0 or below, the whole
+  machine.
+- The machine's memory bandwidth comes from the counters of its memory
+  controllers: the uncore of an Intel CPU, the data fabric of an AMD one.
+  They count the whole machine, so they need `perf_event_paranoid` at 0 or
+  below, or root. `perf list metricgroups` names the metrics the CPU has.
+  `perf stat -a -M <metric>` reads one over the run.
+- A GPU's host thread that spins shows in the case's CPU time. With
+  `cudaDeviceScheduleBlockingSync`, the GPU's `BM_Render` takes a fraction
+  of its wall time on the CPU. Without it, both times are about equal.
