@@ -42,8 +42,16 @@ struct SourceFace {
   using Rep = std::uint32_t;
 };
 
+// Is the tag of a mesh's triangles. Triangle 0 is the first of
+// Prototype::triangles.
+struct MeshTriangle {
+  using Rep = std::uint32_t;
+};
+
 // A point's position among its mesh's points.
 using PointIndex = base::quantity::Index<MeshPoint>;
+// A triangle's position among its mesh's triangles.
+using TriangleIndex = base::quantity::Index<MeshTriangle>;
 // How many points a mesh has.
 using PointCount = base::quantity::Count<MeshPoint>;
 // How many source faces a mesh has.

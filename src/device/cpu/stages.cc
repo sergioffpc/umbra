@@ -41,6 +41,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <variant>
 
 #include "held.h"
 #include "paths.h"
@@ -54,6 +55,7 @@
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/ray_counts.h"
+#include "umbra/contract/prim/prim_id.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/camera/camera_rays.h"
@@ -337,7 +339,7 @@ void ShadeHits(const RenderState& state, PathBuffer& paths,
   for (std::uint32_t entry = 0; entry < paths.hits.size; ++entry) {
     const std::uint32_t path = At(paths.hits.paths, entry);
     const Hit& hit = At(paths.hits.entries, entry);
-    if (hit.kind == HitKind::kLight) {
+    if (std::holds_alternative<contract::prim::LightId>(hit.prim)) {
       render::backend::spectrum::SampledSpectrum& light = At(paths.light, path);
       light = light + LightOfEmitter(state, paths, path, hit, bounces);
     } else if (ShadeSurface(state, paths, path, hit, bounces) ==

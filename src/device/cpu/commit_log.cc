@@ -24,6 +24,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "bvh.h"
@@ -33,8 +34,8 @@
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/prim_id.h"
 #include "umbra/contract/prim/render_data.h"
-#include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/memory/accel_update.h"
 #include "umbra/device/memory/id_table.h"
 
@@ -98,7 +99,9 @@ void LogLight(std::string_view name, const Held& held,
 // Logs the TLAS of `held`: its prototype and light instances.
 void LogTlas(std::string_view name, const Held& held) {
   const auto lights = static_cast<std::size_t>(
-      std::ranges::count(held.placements, HitKind::kLight, &Placement::kind));
+      std::ranges::count_if(held.placements, [](const Placement& placement) {
+        return std::holds_alternative<contract::prim::LightId>(placement.prim);
+      }));
   const std::size_t prototypes = held.placements.size() - lights;
   UMBRA_LOG_TRACE(kDevice,
                   "{}: TLAS rebuilt: {} prototype instances, {} light "

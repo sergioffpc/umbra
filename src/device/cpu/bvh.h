@@ -22,6 +22,7 @@
 #include <expected>
 #include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "umbra/base/bridge/embree/owners.h"
@@ -30,6 +31,7 @@
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/reach.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/contract/prim/instance.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/light/emitter.h"
@@ -85,12 +87,10 @@ enum class BvhKind : std::uint8_t {
 // What a TLAS instance places. A hit's instance id indexes these records,
 // to name what the ray met.
 struct Placement {
-  // Whether the instance places a prototype's BVH or a light's.
-  HitKind kind = HitKind::kPrototype;
-  // The PrototypeId or LightId, by its number.
-  std::uint32_t id = 0;
+  // The prototype or the light whose BVH the instance places.
+  HitPrim prim;
   // Which instance of the prototype or light, by index into its instances.
-  std::uint32_t instance = 0;
+  contract::prim::InstanceIndex instance;
   // A prototype's materials, and for each triangle the index of its
   // material among them. Both view the prototype's copy, which stays put
   // until the next commit rebuilds the TLAS. Both are empty for a light.

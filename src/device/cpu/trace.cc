@@ -43,6 +43,7 @@
 #include <span>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include "bvh.h"
 #include "held.h"
@@ -55,6 +56,8 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/shutter_time.h"
+#include "umbra/contract/prim/prim_id.h"
+#include "umbra/contract/prim/prototype.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/integrator/direct_light.h"
@@ -179,20 +182,20 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
   // is out of range.
   const Placement& placement =
       placements.subspan(ray_hit.hit.instID[0], 1).front();
-  const bool prototype = placement.kind == HitKind::kPrototype;
+  const bool prototype =
+      std::holds_alternative<contract::prim::PrototypeId>(placement.prim);
   // Embree's normal is in the object's space for a prototype, and in the
   // light's for a light.
   const Facing facing = prototype
                             ? FacingOf<base::math::Object>(top, ray_hit, ray)
                             : FacingOf<base::math::Light>(top, ray_hit, ray);
   return Hit{
-      .kind = placement.kind,
-      .id = placement.id,
-      .instance = placement.instance,
+      .prim = placement.prim,
       .placement = TlasIndex(ray_hit.hit.instID[0]),
       .side = facing.side,
       // A light's user geometry has one primitive.
-      .primitive = prototype ? ray_hit.hit.primID : 0U,
+      .primitive =
+          contract::prim::TriangleIndex(prototype ? ray_hit.hit.primID : 0U),
       .parameter = base::bridge::embree::HitParameterOf(ray_hit.ray),
       .normal = facing.normal,
       .material =
@@ -227,9 +230,11 @@ const Placement& PlacementOf(const Held& held, const Hit& hit)
 
 base::colorimetry::Color BaseColorOf(const Held& held, const Hit& hit)
     [[clang::nonblocking]] {
-  if (hit.kind == HitKind::kLight) {
-    return hit.id < held.light_colors.size()
-               ? std::span(held.light_colors).subspan(hit.id, 1).front()
+  if (const auto* const light = std::get_if<contract::prim::LightId>(&hit.prim);
+      light != nullptr) {
+    const auto number = std::to_underlying(*light);
+    return number < held.light_colors.size()
+               ? std::span(held.light_colors).subspan(number, 1).front()
                : base::colorimetry::Color();
   }
   const base::colorimetry::Color& fallback =

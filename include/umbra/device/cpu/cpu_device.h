@@ -23,6 +23,7 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <variant>
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
@@ -39,6 +40,8 @@
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/prim_id.h"
+#include "umbra/contract/prim/prototype.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
@@ -66,15 +69,11 @@ struct Ray {
   base::math::RayParameter<float> t_max{__builtin_huge_valf()};
 };
 
-// What a ray meets first.
-enum class HitKind : std::uint8_t {
-  // A triangle of a prototype's instance. It is geometry, which a material
-  // shades.
-  kPrototype,
-  // The shape of a light's instance (sphere, rect, disk or cylinder), which
-  // only emits.
-  kLight,
-};
+// What a ray meets first: a triangle of a prototype's instance, or the shape
+// of a light's instance (sphere, rect, disk or cylinder). A material shades
+// a prototype's geometry. A light's shape only emits.
+using HitPrim =
+    std::variant<contract::prim::PrototypeId, contract::prim::LightId>;
 
 // Which side of a light's shape a ray meets. The side matters to a light,
 // which emits from its front only.
@@ -99,20 +98,17 @@ using TlasIndex = base::quantity::Index<TlasInstanceTag>;
 
 // Where a ray first meets a prototype or a shaped light.
 struct Hit {
-  // Whether `id` is a PrototypeId or a LightId.
-  HitKind kind = HitKind::kPrototype;
-  // The id of the prototype or of the light, by its number.
-  std::uint32_t id = 0;
-  // Which instance of the prototype or light, by index into its instances.
-  std::uint32_t instance = 0;
+  // The prototype or the light the ray meets.
+  HitPrim prim;
   // Which instance of the TLAS the ray meets, by index into the device's
-  // table of them (src/device/cpu/bvh.h).
+  // table of them (src/device/cpu/bvh.h). The table names the instance of
+  // the prototype or light.
   TlasIndex placement;
   // The side the ray meets. A prototype's is always kFront.
   HitSide side = HitSide::kFront;
   // The triangle of a prototype, by index into its triangles. It is 0 for
   // a light, whose shape is one primitive.
-  std::uint32_t primitive = 0;
+  contract::prim::TriangleIndex primitive;
   // The t of the hit along the ray. It is a distance in meters when the
   // ray's direction has unit length (base::math::DistanceAlong).
   base::math::RayParameter<float> parameter{0.0F};
