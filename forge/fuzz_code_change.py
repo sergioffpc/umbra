@@ -3,9 +3,9 @@
 """Fuzzes the targets that ClusterFuzzLite built, with few API requests.
 
 The fuzz workflow's code-change jobs run this command in place of
-ClusterFuzzLite's run_fuzzers. They are fuzz-pull-request, fuzz-release
-and fuzz-daily-undefined, the run under UBSan after the batch run. The
-nightly run and a release call fuzz-release. ClusterFuzzLite's
+ClusterFuzzLite's run_fuzzers. They are fuzz-release and
+fuzz-daily-undefined, the run under UBSan after the batch run. The nightly
+run and a release call fuzz-release. ClusterFuzzLite's
 build_fuzzers builds the targets first, in GITHUB_WORKSPACE/build-out, with
 each target's seed corpus beside it. The command then:
 

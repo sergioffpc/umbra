@@ -66,7 +66,7 @@ The jobs of the other workflows:
 | `pull-request` | `ci-title-and-description`, which runs `ci --title-and-description`, and `ci-dispatch`, which runs `ci --dispatch` when the base branch changes |
 | `caches` | `ci-drop-caches` |
 | `deps` | `image-published`, `build-toolchain-image`, `image-toolchain-manifest`, `build-deps-image`, `image-deps-manifest` and `deps-pin-devcontainer` |
-| `fuzz` | `ci-changes`, `fuzz-pull-request`, `fuzz-release`, `fuzz-daily` and `prune-weekly` |
+| `fuzz` | `fuzz-release`, `fuzz-daily`, `fuzz-daily-undefined` and `prune-weekly` |
 | `vulnerabilities` | `deps-vulnerability-ignores`, `scan-submodules`, `scan-umbra-image` and `scan-penumbra-image` |
 | `codeql` | `ci-changes`, `analyze-actions`, `analyze-cpp` and `analyze-python` |
 | `scorecard` | `analyze-scorecard` |
@@ -339,17 +339,17 @@ file:
 | --- | --- | --- |
 | Versions manifest | `third_party/versions.md` | `deps`, `deps-third-party` |
 | Documents | `*.md`, `docs/` | `lint-docs` |
-| C++ code | `src/`, `include/`, `apps/umbra/`, `tests/`, `benchmarks/` | `lint-cpp` on what changes, `check-umbra-debug`, `fuzz` |
-| Build | `CMakeLists.txt`, `cmake/`, `CMakePresets.json`, `sanitizers/` | `lint-cpp` on every file, `check-umbra-debug`, `fuzz` |
+| C++ code | `src/`, `include/`, `apps/umbra/`, `tests/`, `benchmarks/` | `lint-cpp` on what changes, `check-umbra-debug` |
+| Build | `CMakeLists.txt`, `cmake/`, `CMakePresets.json`, `sanitizers/` | `lint-cpp` on every file, `check-umbra-debug` |
 | C++ lint rules | `.clang-tidy`, `.clang-format`, `checks/queries/` | `lint-cpp` on every file |
-| Fuzz targets | `fuzz/`, `.clusterfuzzlite/` | `lint-cpp` on what changes, `fuzz` |
-| Fuzz runner | `forge/fuzz_code_change.py` | `lint-python`, `fuzz` |
+| Fuzz targets | `fuzz/`, `.clusterfuzzlite/` | `lint-cpp` on what changes |
+| Fuzz runner | `forge/fuzz_code_change.py` | `lint-python` |
 | Reference images | `*.exr` | `check-umbra-debug`, `ci-title-and-description` |
 | Example scenes | `examples/` | `check-umbra-debug` |
 | Release images | `docker/umbra.Dockerfile`, `docker/penumbra.Dockerfile`, their `.dockerignore`, `docker/chisel/` | `lint-docs` |
 | Image inputs | the rest of `docker/`, `.devcontainer/` | every check |
-| Submodules | `third_party/`, `.gitmodules` | `deps`, `deps-third-party`, `lint-cpp` on every file, `check-umbra-debug`, `fuzz` |
-| Python that the builds run | forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import | `lint-python`, `check-umbra-debug`, `fuzz` |
+| Submodules | `third_party/`, `.gitmodules` | `deps`, `deps-third-party`, `lint-cpp` on every file, `check-umbra-debug` |
+| Python that the builds run | forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import | `lint-python`, `check-umbra-debug` |
 | Third-party check | `forge/third_party.py`, with every module it imports | `lint-python`, `deps-third-party` |
 | Lint scripts | `checks/lint.py`, `checks/affected.py`, with every module they import | `lint-python`, `lint-cpp` on every file |
 | The rest of forge and checks | `forge/`, `checks/`, `.githooks/` | `lint-python` |
@@ -375,10 +375,8 @@ file:
   of the whole build tree, so the build cannot be narrowed.
 - `ci-conventions` runs on every pull request, and
   `ci-title-and-description` on every pull request and every edit of one.
-- `deps` and `vulnerabilities` start by the `paths` of their own workflows,
-  and the `fuzz` workflow's pull request job fuzzes only when the change
-  needs `fuzz`. The table names them so that it tells every check a
-  component needs.
+- `deps` and `vulnerabilities` start by the `paths` of their own workflows.
+  The table names them so that it tells every check a component needs.
 
 A run tells its change from its event:
 
@@ -412,23 +410,19 @@ Two of the nightly jobs inform, and fail on no number:
 - `bench-umbra` fails only when a case or the build does, never on a slower
   number (see [Benchmarks](../benchmarks/README.md)).
 
-A pull request that changes a fuzzed parser, its fuzz targets or their
-build also runs the `fuzz` workflow (see [Fuzz
-targets](../CONTRIBUTING.md#fuzz-targets)). The workflow fuzzes only when
-the pull request needs `fuzz` by the table above, and so not for comments
-alone. On a pull request,
-`fuzz-pull-request` fuzzes under ASan. Every day, `fuzz-daily` fuzzes
-`develop` under ASan, then under UBSan, and keeps the corpus. The nightly
-run and a release pull request fuzz under both, through the `fuzz` job of
-`ci.yml`. They start from that corpus.
+No pull request into `develop` fuzzes (see [Fuzz
+targets](../CONTRIBUTING.md#fuzz-targets)). Every day, `fuzz-daily` fuzzes
+`develop` under ASan and keeps the corpus, and `fuzz-daily-undefined` then
+fuzzes it under UBSan. The nightly run and a release pull request fuzz
+under both, through the `fuzz` job of `ci.yml`. They start from that
+corpus.
 
 Every job of the fuzz workflow builds the targets with ClusterFuzzLite's
 `build_fuzzers`. `fuzz-daily` and `prune-weekly` then fuzz with its
 `run_fuzzers`, which keeps each target's corpus as an artifact of the run.
 The other jobs fuzz on the runner, through
 `python3 -m forge fuzz --code-change` (`forge/fuzz_code_change.py`). They
-are `fuzz-pull-request`, `fuzz-release` and `fuzz-daily-undefined`, the
-run under UBSan.
+are `fuzz-release` and `fuzz-daily-undefined`, the run under UBSan.
 
 - forge downloads each target's kept corpus, the newest artifact named
   `cifuzz-corpus-<target>`. It makes two requests to the GitHub API for
@@ -447,8 +441,7 @@ repository shares the limit of `GITHUB_TOKEN`. So `ci-drop-caches`,
 until it resets.
 `forge/fuzz_code_change.py` describes the listing.
 
-The `build_fuzzers` of a pull request keeps every target, for the same
-reason (`keep-unaffected-fuzz-targets`). To drop some, it would search the
+Every `build_fuzzers` keeps every target, for the same reason (`keep-unaffected-fuzz-targets`). To drop some, it would search the
 artifacts for a coverage report.
 
 The four lint jobs each read one kind of file, and each runs when the
