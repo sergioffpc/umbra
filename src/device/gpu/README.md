@@ -81,7 +81,11 @@ CUDA sources are compiled with a workaround for Imath's intrinsics
 The workaround is needed while nvcc's front end does not read the intrinsic
 headers of its clang, and Imath includes them outside the device pass.
 
-Each device that the module creates has its own stream and OptiX context. It
+Each device that the module creates has its own stream and OptiX context.
+The module makes the GPU's context with `cudaDeviceScheduleBlockingSync`.
+So the device's host thread sleeps while it waits for a batch, and leaves
+its core to the CPU devices
+(`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`). It
 holds what the commits gave it in the GPU's memory, by id, in the id tables
 of `umbra/device/memory/id_table.h`:
 
