@@ -160,8 +160,8 @@ class JobSubmission(Model):
     )
     settings: str | None = pydantic.Field(
         default=None,
-        description="The RenderSettings prim of --settings; none for the"
-        " stage's.",
+        description="The name of the RenderSettings prim of"
+        " --render-settings; none for the stage's.",
     )
     root: str = pydantic.Field(
         min_length=1, description="The root of the run directories."

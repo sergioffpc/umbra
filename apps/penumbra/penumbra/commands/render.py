@@ -3,7 +3,7 @@
 """``penumbra render`` checks a job, then queues it, or resumes it.
 
 The command line is ``penumbra render <scene> [--frames] [--step]
-[--settings] [--root] [--chunk=N] [--image=<ref>] [--name] [--wait]``. It
+[--render-settings] [--root] [--chunk=N] [--image=<ref>] [--name] [--wait]``. It
 takes the options of ``umbra render`` that choose a render's frames and
 where they go. The command then takes these steps:
 
@@ -153,9 +153,9 @@ def add_parser(commands: argparse._SubParsersAction) -> None:
         "--step", help="the time codes between two frames (default: 1)"
     )
     parser.add_argument(
-        "--settings",
-        metavar="PRIM",
-        help="the RenderSettings prim (default: the stage's)",
+        "--render-settings",
+        metavar="NAME",
+        help="the name of the RenderSettings prim (default: the stage's)",
     )
     parser.add_argument(
         "--root",
@@ -218,8 +218,12 @@ def dry_run_arguments(
 ) -> list[str]:
     """Returns the arguments of ``umbra render --dry-run`` of a job."""
     command = ["render", "--dry-run"]
-    for option in ("frames", "step", "settings"):
-        value = getattr(arguments, option)
+    for option, attribute in (
+        ("frames", "frames"),
+        ("step", "step"),
+        ("render-settings", "render_settings"),
+    ):
+        value = getattr(arguments, attribute)
         if value is not None:
             command.append(f"--{option}={value}")
     return [*command, f"--root={root}", scene]
@@ -360,7 +364,7 @@ def render(arguments: argparse.Namespace) -> int:
             or f"{resolved["scene"]}/{resolved["settings"]}",
             user=os.environ.get("USER") or getpass.getuser(),
             scene=scene,
-            settings=arguments.settings,
+            settings=arguments.render_settings,
             root=root,
             image=image,
             tasks=queued,

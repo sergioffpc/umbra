@@ -6,7 +6,7 @@
 // include/umbra/render/frontend/session/session.h.
 //
 // 1. ReadRenderPlan opens the stage without its payloads.
-// 2. It finds the RenderSettings prim.
+// 2. It finds the RenderSettings prim by its name.
 // 3. It loads the settings' prim and its products' prims alone, in case
 //    payloads hold them.
 // 4. It reads the products' names through UsdRender, and the stage's time
@@ -112,7 +112,7 @@ std::expected<RenderPlan, Error> ReadRenderPlanOf(std::string_view path,
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
   }
-  const auto settings_path = SettingsPath(**stage, settings);
+  const auto settings_path = SettingsPathNamed(**stage, settings);
   if (!settings_path.has_value()) {
     return std::unexpected(settings_path.error());
   }

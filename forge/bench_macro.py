@@ -505,7 +505,10 @@ def scenes() -> list[tuple[str, pathlib.Path, list[str]]]:
         (
             name,
             bench_scenes.generate(name),
-            [f"--settings={bench_scenes.BENCH_SETTINGS}"],
+            [
+                "--render-settings="
+                + bench_scenes.settings_name(bench_scenes.BENCH_SETTINGS)
+            ],
         )
         for name in bench_scenes.SCENES
     ]
@@ -701,7 +704,8 @@ def measure(suite: str, pattern: str | None) -> list[dict[str, Any]]:
         except bench_scenes.SceneError as error:
             raise MacroError(str(error)) from error
         options = [
-            f"--settings={bench_scenes.DENOISE_SETTINGS}",
+            "--render-settings="
+            + bench_scenes.settings_name(bench_scenes.DENOISE_SETTINGS),
             f"--frames=1..{DENOISE_FRAMES}",
         ]
         runs = kept_runs(path, options, devices)

@@ -13,6 +13,12 @@ tasks share a root" gives why.
 
 The default root was `renders/` until #1082, which named it `output/`.
 
+The option that chooses the settings was revised by #1139. It was
+`--settings=<prim>`, the prim's path. It is `--render-settings=<name>`, the
+prim's name, the same name the run directory carries. umbra finds the one
+RenderSettings prim of that name, and refuses a name that no prim or
+several prims have.
+
 This decision is revised by
 docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md. Under
 ADR 0039, a run directory's contents decide what a run does:
@@ -154,7 +160,7 @@ without one.
 ## `umbra encode` reads the render settings
 
 ```
-umbra encode shot010.usda [--settings=<prim>] [--root=<dir>] [--overwrite]
+umbra encode shot010.usda [--render-settings=<name>] [--root=<dir>] [--overwrite]
 ```
 
 `umbra encode` opens the stage without loading its payloads, only to read

@@ -111,7 +111,7 @@ inline constexpr std::string_view kSamplesPerPixelName =
 // Neither the command line nor the stage's renderSettingsPrimPath named
 // one.
 inline constexpr std::string_view kNoSettingsMessage =
-    "no render settings: give --settings, or author the stage's "
+    "no render settings: give --render-settings, or author the stage's "
     "renderSettingsPrimPath";
 
 // An image file that the render writes: an EXR whose layers are the

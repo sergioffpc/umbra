@@ -438,7 +438,7 @@ writes `stats.json`.
 the files themselves:
 
 ```sh
-umbra render scene.usda --settings=/Render/final --frames=1..24
+umbra render scene.usda --render-settings=final --frames=1..24
 jq '.render_seconds' output/scene/final/1-24/stats.*.json   # each frame's render time
 jq -s 'map(.render_seconds) | add' output/scene/final/*/stats.*.json   # over every run
 ```

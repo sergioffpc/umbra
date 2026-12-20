@@ -338,5 +338,59 @@ TEST(RenderSettingsTest, SettingsPathIsTheGivenOneOrTheStages) {
             ErrorCode::kInvalidArgument);
 }
 
+// Render settings in two scopes: "final" in one, "draft" in both.
+constexpr std::string_view kTwoScopes = R"usda(#usda 1.0
+(
+    renderSettingsPrimPath = "/Render/final"
+)
+
+def Scope "Render"
+{
+    def RenderSettings "final" {}
+    def RenderSettings "draft" {}
+}
+
+def Scope "Shot"
+{
+    def RenderSettings "draft" {}
+    def Xform "preview" {}
+}
+)usda";
+
+// A name gives the path of the one RenderSettings prim it names, wherever
+// it is. No name gives the stage's renderSettingsPrimPath.
+TEST(RenderSettingsTest, ANameGivesThePathOfItsSettings) {
+  const pxr::UsdStageRefPtr stage = StageOf(kTwoScopes);
+  EXPECT_EQ(SettingsPathNamed(*stage, "final"), "/Render/final");
+  EXPECT_EQ(SettingsPathNamed(*stage, ""), "/Render/final");
+  EXPECT_EQ(SettingsPathNamed(*StageOf("#usda 1.0\n"), ""), std::nullopt);
+}
+
+// A name that no RenderSettings prim has fails, and lists the names the
+// stage's settings have. An Xform of that name is no RenderSettings prim.
+TEST(RenderSettingsTest, AMissingNameListsTheSettingsNames) {
+  const auto missing = SettingsPathNamed(*StageOf(kTwoScopes), "preview");
+  ASSERT_FALSE(missing.has_value());
+  EXPECT_EQ(missing.error().code(), ErrorCode::kInvalidArgument);
+  EXPECT_TRUE(missing.error().message().contains("'preview'"))
+      << missing.error().message();
+  EXPECT_TRUE(missing.error().message().contains("final, draft, draft"))
+      << missing.error().message();
+  const auto none = SettingsPathNamed(*StageOf("#usda 1.0\n"), "final");
+  ASSERT_FALSE(none.has_value());
+  EXPECT_TRUE(none.error().message().ends_with("none"))
+      << none.error().message();
+}
+
+// A name that several RenderSettings prims have fails, and lists their
+// paths.
+TEST(RenderSettingsTest, ASharedNameListsTheSettingsPaths) {
+  const auto shared = SettingsPathNamed(*StageOf(kTwoScopes), "draft");
+  ASSERT_FALSE(shared.has_value());
+  EXPECT_EQ(shared.error().code(), ErrorCode::kInvalidArgument);
+  EXPECT_TRUE(shared.error().message().contains("/Render/draft, /Shot/draft"))
+      << shared.error().message();
+}
+
 }  // namespace
 }  // namespace umbra::base::bridge::usd

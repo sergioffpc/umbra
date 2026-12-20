@@ -1046,7 +1046,8 @@ The render settings are also read without Hydra, through the UsdRender
 schema, by `bridge::usd` (`include/umbra/base/bridge/usd/render_settings.h`). It
 reads the following at a given time code, as umbra's plain types:
 
-- the RenderSettings prim a render uses;
+- the RenderSettings prim a render uses, by the name the command line gives
+  or at the stage's `renderSettingsPrimPath`;
 - its products, with the framing they inherit;
 - their vars;
 - the stage's time codes.

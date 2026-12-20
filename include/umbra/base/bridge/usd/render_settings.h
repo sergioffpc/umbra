@@ -77,6 +77,16 @@ namespace umbra::base::bridge::usd {
 [[nodiscard]] std::expected<std::optional<std::string>, core::Error>
 SettingsPathOf(const PXR_NS::UsdStage& stage, std::string_view given);
 
+// The path of the RenderSettings prim named `name`: "final" names
+// /Render/final. The prim may be anywhere among the prims the stage has
+// loaded. When `name` is empty, the path is the stage's
+// renderSettingsPrimPath, as SettingsPathOf gives it. Fails with
+// kInvalidArgument when no RenderSettings prim has the name, and lists the
+// names the stage's RenderSettings prims have. Also fails with
+// kInvalidArgument when several have it, and lists their paths.
+[[nodiscard]] std::expected<std::optional<std::string>, core::Error>
+SettingsPathNamed(const PXR_NS::UsdStage& stage, std::string_view name);
+
 // The RenderSettings prim at `path` of `stage`. Its attributes are read at
 // `time_code`, or at the default time when `time_code` is empty. The samples
 // per pixel of the settings and of each product come from the attribute
