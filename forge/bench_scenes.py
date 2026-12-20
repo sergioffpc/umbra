@@ -68,6 +68,11 @@ OPEN_SETTINGS = "/Render/open"
 DENOISE_SETTINGS = "/Render/denoise"
 DENOISE_SCALE = 3
 
+# The Cornell box of the examples, which the cornell_box scene renders.
+CORNELL_BOX = git.REPO_ROOT / "examples" / "cornell_box.usda"
+
+Vector = tuple[float, float, float]
+
 
 def settings_name(path: str) -> str:
     """Returns the name of the RenderSettings prim at a path.
@@ -76,12 +81,6 @@ def settings_name(path: str) -> str:
     ``/Render/bench``.
     """
     return path.rpartition("/")[2]
-
-
-# The Cornell box of the examples, which the cornell_box scene renders.
-CORNELL_BOX = git.REPO_ROOT / "examples" / "cornell_box.usda"
-
-Vector = tuple[float, float, float]
 
 
 class SceneError(Exception):

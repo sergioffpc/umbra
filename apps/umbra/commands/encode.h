@@ -7,8 +7,7 @@
 // product's frames in every completed run directory of that scene and those
 // settings (include/umbra/coordinator/directory/run_directory.h). The `1-24/`
 // and `25-48/` of two render farm tasks count alike. Each movie is HDR10 AV1,
-// named
-// `<product>.mp4`. It goes in the settings' directory, beside the run
+// named `<product>.mp4`. It goes in the settings' directory, beside the run
 // directories (apps/umbra/movies.h, include/umbra/movie/encode.h).
 //
 // 1. Check the options, then initialize the libraries.

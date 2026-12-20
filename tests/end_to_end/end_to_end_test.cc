@@ -1232,9 +1232,10 @@ TEST_F(EndToEndTest, ADryRunRefusesSettingsThatAreNotThere) {
   EXPECT_TRUE(ended.errors.contains("'draft'")) << ended.errors;
   EXPECT_TRUE(ended.errors.contains("named: final")) << ended.errors;
   EXPECT_TRUE(output.empty()) << output;
-  const auto [old, none] = DryRun(scene, {"--settings=/Render/final"});
+  const auto [old, old_output] = DryRun(scene, {"--settings=/Render/final"});
   EXPECT_EQ(old.status, 2) << old.errors;
-  EXPECT_TRUE(none.empty()) << none;
+  EXPECT_TRUE(old.errors.contains("unknown option '--settings'")) << old.errors;
+  EXPECT_TRUE(old_output.empty()) << old_output;
 }
 
 // --render-settings names the settings by their prim's name, as the run

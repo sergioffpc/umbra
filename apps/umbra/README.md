@@ -188,9 +188,10 @@ umbra renders a stage through its `UsdRender` settings:
 - **Render settings**: the prim that `--render-settings` names, or else the
   one the stage's `renderSettingsPrimPath` names. umbra looks for a
   RenderSettings prim of that name anywhere among the prims of the scene's
-  layers, outside its payloads. The name must be one prim's alone. A name that
-  no RenderSettings prim has, or that several have, is refused, with the names
-  or the paths found. The settings must name a camera. umbra honors
+  layers, outside its payloads. Settings inside a payload are chosen through
+  the stage's `renderSettingsPrimPath`. The name must be one prim's alone. A
+  name that no RenderSettings prim has, or that several have, is refused, with
+  the names or the paths found. The settings must name a camera. umbra honors
   `disableMotionBlur` and `disableDepthOfField`.
 - **Render products**: umbra writes each product as the OpenEXR file its
   `productName` names (`.exr` only). A relative name is relative to the run
