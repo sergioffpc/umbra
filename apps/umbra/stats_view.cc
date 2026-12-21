@@ -290,8 +290,10 @@ void AddDeviceCommit(Lines& lines, const Value& commit) {
       }));
 }
 
-// Adds a device of a render node whose time on the frame is `node_time`.
-void AddDevice(Lines& lines, const Value& device, Seconds node_time) {
+// Adds a device of a render node whose time on the frame is `node_time`, in
+// a frame whose products are `products`.
+void AddDevice(Lines& lines, const Value& device, Seconds node_time,
+               std::span<const Value> products) {
   const std::string_view fit = Text(device, "fit");
   lines.Add(
       1, std::format("Device {} ({}): {}", Text(device, "name"),
@@ -300,6 +302,10 @@ void AddDevice(Lines& lines, const Value& device, Seconds node_time) {
     AddDeviceCommit(lines, *commit);
   }
   lines.Add(2, "passes", BatchesLine(device));
+  if (const auto rays = DeviceRaysOf(device, products)) {
+    lines.Add(2, "rays",
+              std::format("{} ({})", RaysText(*rays), RaySharesText(*rays)));
+  }
   if (Count(device, "dropped_samples").value_or(0) > 0) {
     lines.Add(2, "dropped samples",
               NumberPart(Count(device, "dropped_samples")));
@@ -320,8 +326,10 @@ std::string SceneFileSystemText(const Value& node) {
                                       : std::format("{}, {} mount", type, kind);
 }
 
-// Adds what a render node measured of its own work on the frame.
-void AddRenderNodeWork(Lines& lines, const Value& node) {
+// Adds what a render node measured of its own work on a frame whose products
+// are `products`.
+void AddRenderNodeWork(Lines& lines, const Value& node,
+                       std::span<const Value> products) {
   lines.Add(1, "film wait", DurationPart(TimeOf(node, "film_wait_seconds")));
   lines.Add(1, "aside wait", DurationPart(TimeOf(node, "aside_wait_seconds")));
   lines.Add(1, "time", DurationPart(TimeOf(node, "seconds")));
@@ -339,18 +347,20 @@ void AddRenderNodeWork(Lines& lines, const Value& node) {
   lines.Add(1, "scene file system", SceneFileSystemText(node));
   const Seconds node_time = TimeOf(node, "seconds").value_or(Seconds());
   for (const Value& device : Elements(node, "devices")) {
-    AddDevice(lines, device, node_time);
+    AddDevice(lines, device, node_time, products);
   }
 }
 
-// Adds a render node and its devices, over a render that took `render`.
+// Adds a render node and its devices, over a render that took `render`, of
+// a frame whose products are `products`.
 void AddRenderNode(Lines& lines, const Value& node,
-                   std::optional<Seconds> render) {
+                   std::optional<Seconds> render,
+                   std::span<const Value> products) {
   lines.Add(0, RenderNodeHeading(node));
   const bool lost = Find(node, "lost") != nullptr;
   AddRenderNodeFilms(lines, node, lost ? std::nullopt : render);
   if (!lost) {
-    AddRenderNodeWork(lines, node);
+    AddRenderNodeWork(lines, node, products);
   }
 }
 
@@ -466,6 +476,9 @@ struct Totals {
   const Value* UMBRA_NULLABLE largest = nullptr;
   // The IO of the frames, summed.
   FrameIo io;
+  // The rays of the frames, summed over their render times. Empty when no
+  // frame holds rays.
+  std::optional<Rays> rays;
 };
 
 // Sums the times of `frames`, and finds their slowest and largest.
@@ -482,6 +495,9 @@ Totals TotalsOf(std::span<const FrameFile> frames) {
     totals.products.denoised += times.denoised;
     totals.products.write += times.write;
     Accumulate(totals.io, FrameIoOf(report));
+    if (const auto rays = FrameRaysOf(report)) {
+      totals.rays = totals.rays.value_or(Rays()) += *rays;
+    }
     if (totals.slowest == nullptr ||
         whole > TimeOf(*totals.slowest, "seconds").value_or(Seconds())) {
       totals.slowest = &report;
@@ -592,6 +608,9 @@ void AddTotals(Lines& lines, std::span<const FrameFile> frames) {
     lines.Add(1, "denoise", PhaseTotal(totals.products.denoise, totals));
   }
   lines.Add(1, "write", PhaseTotal(totals.products.write, totals));
+  if (totals.rays.has_value()) {
+    lines.Add(1, "rays", RaysText(*totals.rays));
+  }
   AddFrameSpreads(lines, frames);
   if (totals.slowest != nullptr) {
     lines.Add(1, "slowest frame",
@@ -620,7 +639,8 @@ std::expected<std::string, Error> FrameText(const Value& report,
     }
     lines.Add(0, std::format("Frame {}: {}", FrameName(report),
                              DurationPart(TimeOf(report, "seconds"))));
-    AddRenderNode(lines, **chosen, TimeOf(report, "render_seconds"));
+    AddRenderNode(lines, **chosen, TimeOf(report, "render_seconds"),
+                  Elements(report, "products"));
     return lines.Take();
   }
   AddFrameTimes(lines, report);
@@ -628,7 +648,8 @@ std::expected<std::string, Error> FrameText(const Value& report,
     AddProduct(lines, product);
   }
   for (const Value& render_node : Elements(report, "render_nodes")) {
-    AddRenderNode(lines, render_node, TimeOf(report, "render_seconds"));
+    AddRenderNode(lines, render_node, TimeOf(report, "render_seconds"),
+                  Elements(report, "products"));
   }
   const std::array<const Value*, 1> reports = {&report};
   AddHints(lines, reports);
@@ -665,8 +686,13 @@ Value JoinedReport(std::span<const FrameFile> frames) {
       {.name = "render_seconds", .value = totals.render.count()},
       {.name = "denoise_seconds", .value = totals.products.denoise.count()},
       {.name = "write_seconds", .value = totals.products.write.count()},
-      {.name = "peak_rss_bytes", .value = peak},
   };
+  if (totals.rays.has_value()) {
+    sums.push_back({.name = "rays_camera", .value = totals.rays->camera});
+    sums.push_back({.name = "rays_bounce", .value = totals.rays->bounce});
+    sums.push_back({.name = "rays_shadow", .value = totals.rays->shadow});
+  }
+  sums.push_back({.name = "peak_rss_bytes", .value = peak});
   for (Member& member : IoMembers(totals.io)) {
     sums.push_back(std::move(member));
   }

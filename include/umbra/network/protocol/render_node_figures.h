@@ -53,6 +53,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/pass/ray_counts.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -74,6 +75,9 @@ struct DeviceProductFigures {
   // The samples the device dropped of the product frame as not finite
   // (include/umbra/render/backend/integrator/pixel_sums.h).
   base::quantity::SampleTotal dropped_samples;
+  // The rays the device traced of the product frame, by kind
+  // (include/umbra/contract/pass/ray_counts.h).
+  contract::pass::RayCounts rays;
 };
 
 // One device of a render node over one frame.

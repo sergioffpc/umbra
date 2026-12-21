@@ -35,6 +35,7 @@
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
+#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
 
@@ -77,7 +78,8 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
                       .batch_time = PhaseTime(7.25),
                       .time = PhaseTime(30.0),
                       .waiting = PhaseTime(1.0),
-                      .dropped_samples = base::quantity::SampleTotal(0)}},
+                      .dropped_samples = base::quantity::SampleTotal(0),
+                      .rays = {}}},
         .waiting = PhaseTime(1.5),
     });
   }
@@ -243,6 +245,7 @@ TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
             std::string::npos)
       << *line;
   EXPECT_NE(line->find(R"("passes":16,"dropped_samples":0,)"
+                       R"("rays":{"camera":0,"bounce":0,"shadow":0},)"
                        R"("products":[{"passes":16,"batches":4,)"
                        R"("batch_seconds":7.25,"seconds":30)"),
             std::string::npos)
@@ -310,10 +313,50 @@ TEST(FrameReportTest, ADroppedSampleIsCountedPerDeviceAndWarned) {
   EXPECT_NE(line->find(R"({"name":"cpu1","kind":"cpu","fit":"fits",)"),
             std::string::npos)
       << *line;
-  EXPECT_NE(line->find(R"("passes":16,"dropped_samples":30,"products")"),
+  EXPECT_NE(
+      line->find(
+          R"("passes":16,"dropped_samples":30,"rays":{"camera":0,"bounce":0,"shadow":0},"products")"),
+      std::string::npos)
+      << *line;
+  EXPECT_NE(
+      line->find(
+          R"("passes":16,"dropped_samples":0,"rays":{"camera":0,"bounce":0,"shadow":0},"products")"),
+      std::string::npos)
+      << *line;
+}
+
+// Each device's render of a product holds the rays it traced, by kind, and
+// the device's entry sums them over its products. A device that sat the
+// frame out rendered no product, so its rays are null.
+TEST(FrameReportTest, ADeviceHoldsItsRaysPerProductAndSummed) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
+  network::protocol::RenderNodeFigures& node =
+      *report.render_nodes.at(0).figures;
+  network::protocol::DeviceFigures& cpu0 = node.devices.at(0);
+  cpu0.products.front().rays = {.camera = contract::pass::RayCount(100),
+                                .bounce = contract::pass::RayCount(250),
+                                .shadow = contract::pass::RayCount(400)};
+  cpu0.products.push_back(cpu0.products.front());
+  cpu0.products.back().rays = {.camera = contract::pass::RayCount(1),
+                               .bounce = contract::pass::RayCount(2),
+                               .shadow = contract::pass::RayCount(3)};
+  network::protocol::DeviceFigures& cpu1 = node.devices.at(1);
+  cpu1.fit = contract::metric::CommitFit::kSatOut;
+  cpu1.products.clear();
+  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("rays":{"camera":100,"bounce":250,"shadow":400}})"),
             std::string::npos)
       << *line;
-  EXPECT_NE(line->find(R"("passes":16,"dropped_samples":0,"products")"),
+  EXPECT_NE(line->find(R"("rays":{"camera":1,"bounce":2,"shadow":3}})"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("dropped_samples":0,)"
+                       R"("rays":{"camera":101,"bounce":252,"shadow":403},)"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("dropped_samples":0,"rays":null,"products":[])"),
             std::string::npos)
       << *line;
 }

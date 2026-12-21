@@ -565,13 +565,17 @@ Render node 1 (render-01)
     structures: 8 rebuilt, 0 refit, 0 kept, 1 ms
     TLAS: 8 instances, 0 ms
     passes: 256 passes in 126 batches, each 67 ms
+    rays: 268.4M, 4.0 a sample, 31.7 Mrays/s (camera 25%, bounce 50%, shadow 25%)
     waiting: 853 ms (9%)
 ```
 
 The frame's time comes first, split by phase. Then come each product, each
 render node and each of its devices, and last the frame's hints. A lost
 render node shows only what the coordinator node measured of it. A line
-whose figures the file lacks is left out. NFS and SMB mounts that moved
+whose figures the file lacks is left out. A device's `rays` line gives the
+rays it traced, their rays a sample and their rate over its busy time,
+then each kind's share. Rays a sample tell how deep the paths went. NFS and
+SMB mounts that moved
 bytes end the `load IO` and `write IO` lines: `1.2 GiB read from network
 mounts, 4 MiB written to network mounts`. An IO line ends with its rate:
 the bytes it moved over its time blocked on IO. The network bytes are the
@@ -596,6 +600,7 @@ Frames 1 to 48: 48 frames in 51.98 s
   render: 25.90 s (50%), 539 ms a frame
   denoise: 25.12 s (48%), 523 ms a frame
   write: 582 ms (1%), 12 ms a frame
+  rays: 9.7G, 3.6 a sample, 374.3 Mrays/s
   frame time: median 1.08 s, 95th percentile 1.15 s, 836 ms to 1.18 s
     ▃▆▆▆▇▆▆▆▆▆▇██▇▆▇▇▆▆▆▇▇▆▆▆▆▆▆▆▆▆▆▆▇▇▇▇█▇▇▇▆▆▆▅▆█▁
   render time: median 537 ms, 95th percentile 585 ms, 402 ms to 614 ms
@@ -628,7 +633,8 @@ frame's time is in `--json`.
 time. `--node` takes a render node's number, and needs one frame. `--json`
 writes one JSON object: the files' reports as they are, under `frames`, and
 their `totals`. The totals give the `frames`, their `seconds`,
-`render_seconds`, `denoise_seconds` and `write_seconds` summed, and the
+`render_seconds`, `denoise_seconds` and `write_seconds` summed, the rays
+summed by kind, `rays_camera`, `rays_bounce` and `rays_shadow`, and the
 largest `peak_rss_bytes`. They also give the IO summed:
 `load_blocked_seconds`, `load_read_bytes`, `load_written_bytes`,
 `load_network_read_bytes` and `load_network_written_bytes`, the same five
@@ -671,6 +677,7 @@ Frame 1001: 27.80 s (was 31.20 s, −11%)
   films received: 982 MiB (was 1.1 GiB, −13%)
 Device cpu0
   rate: 14.4 passes/s (was 12.5 passes/s, +15%)
+  rays: 2.1G (was 2.1G), 3.6 a sample (was 3.6, 0%), 80.6 Mrays/s (was 70.1 Mrays/s, +15%)
   waiting: 300 ms (was 700 ms, −57%)
 ```
 
@@ -678,11 +685,15 @@ Frames are matched by their time code. A run of one frame shared, or the
 frame of `--frame`, shows that frame in detail. Its sync and commit are
 those of the slowest render node. Devices are matched by their name, and
 summed over the render nodes, since the hosts may differ between the runs.
-A device's rate is then the passes a second of all its namesakes. A device
-that one run alone holds is named, with that run.
+A device's rate is then the passes a second of all its namesakes. Its rays
+line compares the rays it traced, their rays a sample and their rate over
+its busy time. The same rays a sample at a higher rate is a faster device.
+More rays a sample is a deeper scene. A device that one run alone holds is
+named, with that run.
 
 Several frames show the totals of the frames both runs hold, with their
-mean a frame: render, denoise, write, sync and commit. Then come the
+mean a frame: render, denoise, write, sync and commit. The rays follow,
+over the render's time. Then come the
 slowest frame, the coordinator node's largest peak memory, the IO, and a line
 per frame.
 The frames that one run alone holds are named last. Three or more

@@ -82,6 +82,10 @@ struct Figures {
   std::string_view node_members;
   // More members of the product's write, each with a leading comma: its IO.
   std::string_view write_members;
+  // More members of the product, each with a leading comma: its pixels.
+  std::string_view product_members;
+  // More members of cpu0, each with a trailing comma: its rays.
+  std::string_view device_members;
 };
 
 // The report of the frame that `figures` describe, rendered by render node
@@ -91,18 +95,19 @@ FrameFile Frame(const Figures& figures) {
       R"({{"schema":1,"run":{{"umbra":"{}","commit":"{}",)"
       R"("scene":"{}","settings":"/Render/final"}},)"
       R"("frame":{},"seconds":{},"render_seconds":{},"peak_rss_bytes":{},)"
-      R"("products":[{{"file":"beauty.exr","denoise":{{"seconds":{}}},)"
+      R"("products":[{{"file":"beauty.exr"{},"denoise":{{"seconds":{}}},)"
       R"("write":{{"seconds":{}{}}}}}],)"
       R"("render_nodes":[{{"number":1,"host":"render-01",{})"
       R"("sync":{{"seconds":{}}},"commit_seconds":{},)"
-      R"("devices":[{{"name":"cpu0","kind":"cpu","passes":{},)"
+      R"("devices":[{{"name":"cpu0","kind":"cpu",{}"passes":{},)"
       R"("products":[{{"passes":{},"seconds":{}}}],)"
       R"("waiting_seconds":{}}}]}}]}})",
       figures.umbra, figures.commit, figures.scene, figures.frame,
-      figures.seconds, figures.render, figures.peak_rss_bytes, figures.denoise,
-      figures.write, figures.write_members, figures.node_members, figures.sync,
-      figures.commit_seconds, figures.passes, figures.passes,
-      figures.device_seconds, figures.waiting);
+      figures.seconds, figures.render, figures.peak_rss_bytes,
+      figures.product_members, figures.denoise, figures.write,
+      figures.write_members, figures.node_members, figures.sync,
+      figures.commit_seconds, figures.device_members, figures.passes,
+      figures.passes, figures.device_seconds, figures.waiting);
   auto report = base::bridge::json::Parse(text);
   EXPECT_TRUE(report.has_value()) << report.error().message();
   return {.path = {},
@@ -127,6 +132,8 @@ const Figures kFaster{
     .waiting = 0.3,
     .node_members = {},
     .write_members = {},
+    .product_members = {},
+    .device_members = {},
 };
 
 TEST(StatsCompareTest, AFrameShowsEachPhaseNewFirstThenTheBaseAndTheChange) {
@@ -148,6 +155,46 @@ TEST(StatsCompareTest, AFrameShowsEachPhaseNewFirstThenTheBaseAndTheChange) {
             "Device cpu0\n"
             "  rate: 14.4 passes/s (was 12.5 passes/s, +15%)\n"
             "  waiting: 300 ms (was 700 ms, −57%)\n");
+}
+
+// The rays of cpu0 over 100 pixels at 384 passes: 4 rays a sample.
+constexpr std::string_view kRays =
+    R"("rays":{"camera":38400,"bounce":76800,"shadow":38400},)";
+
+// `figures` with 100 pixels in its product, and cpu0's rays.
+Figures WithRays(Figures figures) {
+  figures.product_members = R"(,"pixels":100)";
+  figures.device_members = kRays;
+  return figures;
+}
+
+// A device compares its rays, their rays a sample and their rate, without
+// a mark: the same rays a sample at a higher rate is a faster device. The
+// totals of several frames compare the run's rays.
+TEST(StatsCompareTest, ADeviceAndTheTotalsCompareTheirRays) {
+  const std::vector<FrameFile> base = {Frame(WithRays(kBase))};
+  const std::vector<FrameFile> current = {Frame(WithRays(kFaster))};
+  const auto text = CompareText(base, current);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(text->contains(
+      "\n  rays: 153,600 (was 153,600), 4.0 a sample (was 4.0, 0%), "
+      "5.8 krays/s (was 5.0 krays/s, +15%)\n"))
+      << *text;
+
+  Figures second_base = WithRays(kBase);
+  second_base.frame = "1002";
+  Figures second = WithRays(kFaster);
+  second.frame = "1002";
+  const std::vector<FrameFile> bases = {Frame(WithRays(kBase)),
+                                        Frame(second_base)};
+  const std::vector<FrameFile> currents = {Frame(WithRays(kFaster)),
+                                           Frame(second)};
+  const auto totals = CompareText(bases, currents);
+  ASSERT_TRUE(totals.has_value()) << totals.error().message();
+  EXPECT_TRUE(totals->contains(
+      "\n  rays: 307,200 (was 307,200), 4.0 a sample (was 4.0, 0%), "
+      "5.8 krays/s (was 5.1 krays/s, +13%)\n"))
+      << *totals;
 }
 
 // A frame of `seconds`, of which `render` rendered, at time code `frame`.

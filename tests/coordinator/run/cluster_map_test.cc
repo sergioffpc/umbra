@@ -114,7 +114,8 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
                       .batch_time = PhaseTime(one.seconds - one.waiting),
                       .time = PhaseTime(one.seconds),
                       .waiting = PhaseTime(one.waiting),
-                      .dropped_samples = base::quantity::SampleTotal(0)}},
+                      .dropped_samples = base::quantity::SampleTotal(0),
+                      .rays = {}}},
         .waiting = PhaseTime(one.waiting),
     });
     node.measures.passes += base::quantity::PassTotal(one.passes);

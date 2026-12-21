@@ -48,9 +48,10 @@ namespace umbra::stats {
 // - `base` and `new`, each run's `run` as its reports name it, and its
 //   totals over the frames both runs hold: their `frames`, their
 //   `seconds`, `render_seconds`, `denoise_seconds`, `write_seconds`,
-//   `sync_seconds` and `commit_seconds` summed, the largest
-//   `peak_rss_bytes`, and the IO figures the run holds, named as
-//   IoFiguresOf names them;
+//   `sync_seconds` and `commit_seconds` summed, the rays by kind,
+//   `rays_camera`, `rays_bounce` and `rays_shadow`, when the run holds
+//   them, the largest `peak_rss_bytes`, and the IO figures the run holds,
+//   named as IoFiguresOf names them;
 // - `frames`, one entry per frame both hold, in the new run's order: its
 //   `frame`, as its reports give it, and its figures in `base` and `new`,
 //   named as in the totals;

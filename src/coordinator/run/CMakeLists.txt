@@ -8,6 +8,7 @@ umbra_add_module(
   checkpoints.cc
   cluster_map.cc
   coordinator_node.cc
+  device_report.cc
   film_display.cc
   film_interval.cc
   frame_measures.cc

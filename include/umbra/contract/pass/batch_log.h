@@ -12,7 +12,7 @@
 // have yet, too, the samples it dropped as not finite
 // (include/umbra/render/backend/integrator/pixel_sums.h), and the rays it
 // traced (include/umbra/contract/pass/ray_counts.h). A render node reports
-// all but the rays to its coordinator node for each device
+// them all to its coordinator node for each device
 // (include/umbra/network/protocol/render_node_figures.h). See
 // include/umbra/contract/pass/pass_counter.h for sample passes and the batches
 // devices take them in.

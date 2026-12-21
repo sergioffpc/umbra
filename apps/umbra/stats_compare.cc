@@ -66,6 +66,9 @@ struct FrameFigures {
   std::optional<base::quantity::Bytes> peak_rss_bytes;
   // The IO of the frame's loads, writes and films.
   FrameIo io;
+  // The rays of the frame's devices, over its render time. Empty when no
+  // device holds rays.
+  std::optional<Rays> rays;
 };
 
 // One device's figures over a frame, summed over the render nodes that
@@ -77,6 +80,8 @@ struct DeviceFigures {
   double rate = 0.0;
   // Its time waiting for passes.
   Seconds waiting{};
+  // Its rays, over its busy time. Empty when it holds none.
+  std::optional<Rays> rays;
 };
 
 // The figures of the frame that `report` reports.
@@ -87,6 +92,7 @@ FrameFigures FiguresOf(const Value& report) {
       .products = ProductTimesOf(report),
       .peak_rss_bytes = Size(report, "peak_rss_bytes"),
       .io = FrameIoOf(report),
+      .rays = FrameRaysOf(report),
   };
   for (const Value& node : Elements(report, "render_nodes")) {
     if (const Value* const sync = Child(node, "sync")) {
@@ -111,13 +117,24 @@ double RateOf(const Value& device) {
   return rendering > Seconds::zero() ? passes / rendering.count() : 0.0;
 }
 
-// The figures of `device` on one render node.
-DeviceFigures DeviceOf(const Value& device) {
+// The figures of `device` on one render node, in a frame whose products are
+// `products`.
+DeviceFigures DeviceOf(const Value& device, std::span<const Value> products) {
   return {
       .name = std::string(Text(device, "name")),
       .rate = RateOf(device),
       .waiting = TimeOf(device, "waiting_seconds").value_or(Seconds()),
+      .rays = DeviceRaysOf(device, products),
   };
+}
+
+// `sum` with `rays` added, or `sum` alone without them.
+std::optional<Rays> Summed(std::optional<Rays> sum,
+                           const std::optional<Rays>& rays) {
+  if (rays.has_value()) {
+    sum = sum.value_or(Rays()) += *rays;
+  }
+  return sum;
 }
 
 // The devices of every render node of the frame that `report` reports.
@@ -125,7 +142,7 @@ std::vector<DeviceFigures> EveryDeviceOf(const Value& report) {
   std::vector<DeviceFigures> devices;
   for (const Value& node : Elements(report, "render_nodes")) {
     for (const Value& device : Elements(node, "devices")) {
-      devices.push_back(DeviceOf(device));
+      devices.push_back(DeviceOf(device, Elements(report, "products")));
     }
   }
   return devices;
@@ -144,6 +161,7 @@ std::vector<DeviceFigures> DevicesOf(const Value& report) {
     }
     found->rate += figures.rate;
     found->waiting += figures.waiting;
+    found->rays = Summed(found->rays, figures.rays);
   }
   return devices;
 }
@@ -185,6 +203,41 @@ std::string SizesCompared(base::quantity::Bytes now,
   return Was(std::format("{}", now), std::format("{}", was),
              Change(static_cast<double>(now.Value()),
                     static_cast<double>(was.Value())));
+}
+
+// Rays compared: their total, their rays a sample and their rate, each
+// "<now> (was <was>, <change>)". A figure either run cannot give is left
+// out. It takes no mark: the rays a sample and the rate tell a deeper scene
+// from a slower device, which a mark would not.
+std::string RaysCompared(const Rays& now, const Rays& was) {
+  const auto per_sample = [](const Rays& rays) {
+    return rays.samples > 0 ? static_cast<double>(rays.Total()) /
+                                  static_cast<double>(rays.samples)
+                            : 0.0;
+  };
+  const auto rate = [](const Rays& rays) {
+    return rays.time > Seconds::zero()
+               ? static_cast<double>(rays.Total()) / rays.time.count()
+               : 0.0;
+  };
+  const double now_per_sample = per_sample(now);
+  const double was_per_sample = per_sample(was);
+  return Joined({
+      Was(base::diagnostic::FormatCount(now.Total()),
+          base::diagnostic::FormatCount(was.Total()),
+          Change(static_cast<double>(now.Total()),
+                 static_cast<double>(was.Total()))),
+      now_per_sample > 0.0 && was_per_sample > 0.0
+          ? Was(std::format("{:.1f} a sample", now_per_sample),
+                std::format("{:.1f}", was_per_sample),
+                Change(now_per_sample, was_per_sample))
+          : std::string(),
+      rate(now) > 0.0 && rate(was) > 0.0
+          ? Was(base::diagnostic::FormatRate(rate(now), "rays"),
+                base::diagnostic::FormatRate(rate(was), "rays"),
+                Change(rate(now), rate(was)))
+          : std::string(),
+  });
 }
 
 // Whether a phase that took `was`, then `now`, changed beyond the noise: by
@@ -293,6 +346,9 @@ void AddDevices(Lines& lines, const Value& base, const Value& current) {
               Was(base::diagnostic::FormatRate(device.rate, "passes"),
                   base::diagnostic::FormatRate(before->rate, "passes"),
                   Change(device.rate, before->rate)));
+    if (device.rays.has_value() && before->rays.has_value()) {
+      lines.Add(1, "rays", RaysCompared(*device.rays, *before->rays));
+    }
     lines.Add(1, "waiting", DurationsCompared(device.waiting, before->waiting));
   }
   AddDevicesOnlyIn(lines, now, was, "the new run");
@@ -430,6 +486,7 @@ void Accumulate(FrameFigures& sum, const FrameFigures& frame) {
                  *frame.peak_rss_bytes);
   }
   Accumulate(sum.io, frame.io);
+  sum.rays = Summed(sum.rays, frame.rays);
 }
 
 // The totals of `pairs`.
@@ -471,6 +528,9 @@ void AddTotalPhases(Lines& lines, const PairTotals& totals,
             TotalText(now.products.write, was.products.write, frames));
   lines.Add(1, "sync", TotalText(now.sync, was.sync, frames));
   lines.Add(1, "commit", TotalText(now.commit, was.commit, frames));
+  if (now.rays.has_value() && was.rays.has_value()) {
+    lines.Add(1, "rays", RaysCompared(*now.rays, *was.rays));
+  }
 }
 
 // Adds the totals of the frames that both runs hold, their slowest, and
@@ -527,6 +587,11 @@ Object FiguresJson(const FrameFigures& figures) {
       {.name = "commit_seconds", .value = figures.commit.count()},
       {.name = "peak_rss_bytes", .value = BytesJson(figures.peak_rss_bytes)},
   };
+  if (figures.rays.has_value()) {
+    members.push_back({.name = "rays_camera", .value = figures.rays->camera});
+    members.push_back({.name = "rays_bounce", .value = figures.rays->bounce});
+    members.push_back({.name = "rays_shadow", .value = figures.rays->shadow});
+  }
   for (base::bridge::json::Member& member : IoMembers(figures.io)) {
     members.push_back(std::move(member));
   }

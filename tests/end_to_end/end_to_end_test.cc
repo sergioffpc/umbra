@@ -884,6 +884,44 @@ TEST_F(EndToEndTest, ACorruptCheckpointIsRefusedAndKept) {
   EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint"));
 }
 
+// The number after `key` in `text`, from `from` on, or none.
+std::optional<std::uint64_t> NumberAfter(std::string_view text,
+                                         std::string_view key,
+                                         std::size_t from) {
+  const std::size_t at = text.find(key, from);
+  if (at == std::string_view::npos) {
+    return std::nullopt;
+  }
+  const std::string_view digits = text.substr(at + key.size());
+  std::uint64_t number = 0;
+  const auto [end, error] = std::from_chars(
+      std::to_address(digits.begin()), std::to_address(digits.end()), number);
+  return error == std::errc() && end != std::to_address(digits.begin())
+             ? std::optional(number)
+             : std::nullopt;
+}
+
+// A device's stats hold the rays it traced, by kind. A ball lit by a lamp
+// traces rays of every kind: from the camera, bouncing off the ball, and
+// toward the lamp.
+TEST_F(EndToEndTest, TheStatsHoldTheRaysEachDeviceTraced) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  const Ended render = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(render.status, 0) << render.errors;
+  const std::string stats = Contents(RunOf("run", "1-1") / "stats.0001.json");
+  const std::size_t device = stats.find(R"("name":"cpu0")");
+  ASSERT_NE(device, std::string::npos) << stats;
+  const std::size_t rays = stats.find(R"("rays":{)", device);
+  ASSERT_NE(rays, std::string::npos) << stats;
+  for (const std::string_view kind :
+       {R"("camera":)", R"("bounce":)", R"("shadow":)"}) {
+    EXPECT_GT(NumberAfter(stats, kind, rays).value_or(0), 0U)
+        << kind << " in " << stats;
+  }
+  // One camera ray a sample: 24 × 16 pixels at 8 passes.
+  EXPECT_EQ(NumberAfter(stats, R"("camera":)", rays), 24U * 16U * 8U) << stats;
+}
+
 // umbra refuses a run directory that holds files and no checkpoint, before
 // anything renders. Here the files are a completed run's and a user's. The
 // error names the run directory and says to remove it. Every file in it

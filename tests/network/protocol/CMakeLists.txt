@@ -27,6 +27,7 @@ umbra_add_test(
   base::quantity
   contract::film
   contract::metric
+  contract::pass
   contract::product
   network::protocol
   network::transport)
