@@ -54,7 +54,7 @@
 //
 // What the token does not do. The token authenticates the two ends when
 // the connection opens. It neither encrypts nor authenticates the messages
-// after that, since the films are hundreds of megabytes a frame. A peer
+// after that, since the films are hundreds of megabytes per frame. A peer
 // that can change the traffic in flight can relay a handshake, then alter
 // what follows it. A cluster on a network that it does not trust runs
 // inside a private network or a VPN. That network gives the

@@ -17,7 +17,7 @@
 //
 // 1. The first query goes 20 to 120 ms after the render node starts. The
 //    random delay keeps render nodes started together from asking in step.
-// 2. The next queries go after 1 s, 2 s, 4 s and so on, up to once an hour.
+// 2. The next queries go after 1 s, 2 s, 4 s and so on, up to once per hour.
 //
 // Queries can be that rare because a coordinator node that starts later
 // announces itself unsolicited. The render node hears it without asking. Every

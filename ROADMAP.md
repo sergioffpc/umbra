@@ -5,7 +5,7 @@ December 2027. Each item is a GitHub issue, which holds its detail and its
 state. Each release is a GitHub milestone that holds its issues. This file
 gives the direction and the order. The maintainer (see
 [GOVERNANCE.md](GOVERNANCE.md)) reviews it when a release ships, and at
-least once a year. Until 1.0.0, any release may break compatibility (see
+least once per year. Until 1.0.0, any release may break compatibility (see
 *Compatibility policy* in
 [CONTRIBUTING.md](CONTRIBUTING.md#compatibility-policy)).
 

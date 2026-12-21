@@ -35,7 +35,7 @@ double Millis(std::chrono::duration<double> time) {
   return std::chrono::duration<double, std::milli>(time).count();
 }
 
-// GPUs of 1 and 2 ms a pass render 1.5 passes a millisecond together: one
+// GPUs of 1 and 2 ms per pass render 1.5 passes a millisecond together: one
 // pass in 2/3 ms. The fastest renders a pass in 1 ms.
 TEST(OtherDevicesTest, TheFiguresComeOfTheTimes) {
   OtherDevices others;

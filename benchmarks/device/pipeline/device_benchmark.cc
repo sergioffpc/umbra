@@ -57,7 +57,7 @@
 // BM_PassTail simulates D devices, a thread each. Their speeds spread evenly
 // from 1 to 4 times the slowest's. They take batches through
 // PassCounter::ForEachBatch. A device "renders" a batch by sleeping for its
-// passes' time: 1 ms or 20 ms a pass on the slowest device.
+// passes' time: 1 ms or 20 ms per pass on the slowest device.
 //
 // The batches are either fixed, 4 passes each, or adaptive. Adaptive batches
 // are sized as a render's devices size theirs

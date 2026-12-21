@@ -930,7 +930,7 @@ TEST_F(EndToEndTest, TheStatsHoldTheRaysEachDeviceTraced) {
     EXPECT_GT(NumberAfter(stats, kind, rays).value_or(0), 0U)
         << kind << " in " << stats;
   }
-  // One camera ray a sample: 24 × 16 pixels at 8 passes.
+  // One camera ray per sample: 24 × 16 pixels at 8 passes.
   EXPECT_EQ(NumberAfter(stats, R"("camera":)", rays), 24U * 16U * 8U) << stats;
 }
 

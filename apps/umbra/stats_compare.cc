@@ -46,7 +46,7 @@ using ::umbra::base::bridge::json::Value;
 // The share of a change beyond which a phase is marked: 5%.
 constexpr base::quantity::Fraction kMarkedShare(0.05F);
 
-// The time a phase must take in either run, a frame, for its mark to count.
+// The time a phase must take in either run, per frame, for its mark to count.
 constexpr Seconds kMarkedTime{1.0};
 
 // The figures of one frame that a comparison shows, or their totals over
@@ -76,7 +76,7 @@ struct FrameFigures {
 struct DeviceFigures {
   // The device's name, such as "cpu0".
   std::string name;
-  // Its passes a second.
+  // Its passes per second.
   double rate = 0.0;
   // Its time waiting for passes.
   Seconds waiting{};
@@ -105,7 +105,7 @@ FrameFigures FiguresOf(const Value& report) {
   return figures;
 }
 
-// The passes a second of `device`: its passes over the time it rendered
+// The passes per second of `device`: its passes over the time it rendered
 // them, summed over its products.
 double RateOf(const Value& device) {
   Seconds rendering{};
@@ -113,7 +113,7 @@ double RateOf(const Value& device) {
     rendering += TimeOf(product, "seconds").value_or(Seconds());
   }
   const double passes = Number(device, "passes").value_or(0.0);
-  // A rate is passes a second.
+  // A rate is passes per second.
   return rendering > Seconds::zero() ? passes / rendering.count() : 0.0;
 }
 
@@ -205,9 +205,9 @@ std::string SizesCompared(base::quantity::Bytes now,
                     static_cast<double>(was.Value())));
 }
 
-// Rays compared: their total, their rays a sample and their rate, each
+// Rays compared: their total, their rays per sample and their rate, each
 // "<now> (was <was>, <change>)". A figure either run cannot give is left
-// out. It takes no mark: the rays a sample and the rate tell a deeper scene
+// out. It takes no mark: the rays per sample and the rate tell a deeper scene
 // from a slower device, which a mark would not.
 std::string RaysCompared(const Rays& now, const Rays& was) {
   const auto per_sample = [](const Rays& rays) {
@@ -228,7 +228,7 @@ std::string RaysCompared(const Rays& now, const Rays& was) {
           Change(static_cast<double>(now.Total()),
                  static_cast<double>(was.Total()))),
       now_per_sample > 0.0 && was_per_sample > 0.0
-          ? Was(std::format("{:.1f} a sample", now_per_sample),
+          ? Was(std::format("{:.1f} per sample", now_per_sample),
                 std::format("{:.1f}", was_per_sample),
                 Change(now_per_sample, was_per_sample))
           : std::string(),
@@ -509,7 +509,7 @@ PairTotals TotalsOf(std::span<const FramePair> pairs) {
 // frame. Its mark goes by the mean, as a frame's would.
 std::string TotalText(Seconds now, Seconds was, std::size_t frames) {
   const double count = static_cast<double>(std::max<std::size_t>(frames, 1));
-  return std::format("{}, {} a frame (was {}){}", DurationsCompared(now, was),
+  return std::format("{}, {} per frame (was {}){}", DurationsCompared(now, was),
                      Duration(now / count), Duration(was / count),
                      IsMarked(now / count, was / count) ? " *" : "");
 }

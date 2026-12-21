@@ -382,7 +382,7 @@ double MeanLuminanceOf(const StageRender& render) {
   return luminance / static_cast<double>(kPixels);
 }
 
-// How far the mean luminance of `samples` samples a pixel may lie from
+// How far the mean luminance of `samples` samples per pixel may lie from
 // `expected`. `largest` bounds one sample's luminance. The wavelengths add
 // the spread of white light (tests/render/backend/integrator/form_factors.h).
 double LuminanceTolerance(double expected, double largest, int samples) {

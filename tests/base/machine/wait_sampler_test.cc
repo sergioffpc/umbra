@@ -227,7 +227,7 @@ TEST(WaitSampler, CountsNoOtherThreadTowardTheDisk) {
 }
 
 // The time is a wall time: two threads that wait on the disk at once count
-// one interval a sample, as one does. So the disk's time stays the
+// one interval per sample, as one does. So the disk's time stays the
 // network's, which one thread waits on.
 TEST(WaitSampler, CountsOneIntervalHoweverManyThreadsWait) {
   const FakeProcess process;
@@ -244,9 +244,9 @@ TEST(WaitSampler, CountsOneIntervalHoweverManyThreadsWait) {
   EXPECT_EQ(waits.disk, waits.network);
 }
 
-// Under a phase's span, the sampler counts 10 ms a sample. While the span
+// Under a phase's span, the sampler counts 10 ms per sample. While the span
 // is open, its time is a whole number of them. The time never passes the
-// time since the span opened. A sampler that counted 100 ms a sample, or
+// time since the span opened. A sampler that counted 100 ms per sample, or
 // sampled faster than its pace, would pass it.
 TEST(WaitSampler, SamplesEveryTenMillisecondsInAMeteredPhase) {
   const FakeProcess process;
@@ -261,7 +261,7 @@ TEST(WaitSampler, SamplesEveryTenMillisecondsInAMeteredPhase) {
   EXPECT_LE(waits.disk, passed);
 }
 
-// Under a render's span, the sampler counts 100 ms a sample, and takes its
+// Under a render's span, the sampler counts 100 ms per sample, and takes its
 // samples 100 ms apart or more. So three samples take 300 ms or more. A
 // sampler that sampled every 10 ms would take them in 30 ms.
 TEST(WaitSampler, SamplesEveryHundredMillisecondsDuringTheRender) {

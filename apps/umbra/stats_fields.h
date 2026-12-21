@@ -153,8 +153,8 @@ struct ProductTimes {
     const base::bridge::json::Value& report);
 
 // The rays some devices traced, with the samples and the time they took
-// (include/umbra/contract/pass/ray_counts.h). Rays a sample tell how deep
-// the paths went. Rays a second tell how fast the devices traced.
+// (include/umbra/contract/pass/ray_counts.h). Rays per sample tell how deep
+// the paths went. Rays per second tell how fast the devices traced.
 struct Rays {
   // The rays from the camera.
   std::uint64_t camera = 0;
@@ -188,8 +188,8 @@ struct Rays {
 [[nodiscard]] std::optional<Rays> FrameRaysOf(
     const base::bridge::json::Value& report);
 
-// The total of `rays`, rays a sample and rays a second:
-// "268.4M, 4.0 a sample, 31.7 Mrays/s". A figure over nothing is left out.
+// The total of `rays`, rays per sample and rays per second:
+// "268.4M, 4.0 per sample, 31.7 Mrays/s". A figure over nothing is left out.
 [[nodiscard]] std::string RaysText(const Rays& rays);
 
 // Each kind's share of the rays: "camera 25%, bounce 50%, shadow 25%".

@@ -15,7 +15,7 @@
 // A device is what a render runs on: the cores of one NUMA node, or one GPU.
 // Reading memory across sockets, or over the PCIe bus, is slower than
 // reading local memory. A path tracer reads its geometry and textures at
-// random, billions of times a frame. So every device renders as if it were a
+// random, billions of times per frame. So every device renders as if it were a
 // machine of its own. While it renders, its hot path reads only its own
 // memory. That memory holds its own copy of the render data, built from what
 // the commit gave it. A machine with two NUMA nodes and a GPU holds the

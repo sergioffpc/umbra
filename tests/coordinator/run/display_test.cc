@@ -124,7 +124,7 @@ def Scope "Render"
 )";
 
 // The pixels of each product, and the floats of each product's var plane.
-// The beauty has 4 channels a pixel, and the aux has 1.
+// The beauty has 4 channels per pixel, and the aux has 1.
 constexpr std::uint64_t kPixels = 4 * 2;
 constexpr std::uint64_t kBeautyFloats = kPixels * 4;
 constexpr std::uint64_t kAuxFloats = kPixels;

@@ -10,7 +10,7 @@
 //   device of one run alone is named;
 // - several frames show the totals of the frames in both runs, a line per
 //   frame, and the frames only one run holds;
-// - a total is marked by its time a frame, not by its sum;
+// - a total is marked by its time per frame, not by its sum;
 // - consecutive frames that one run alone holds are named as a range;
 // - runs that share no frame are refused, naming each run's frames;
 // - a base of another scene is named beside its build, with a warning;
@@ -157,7 +157,7 @@ TEST(StatsCompareTest, AFrameShowsEachPhaseNewFirstThenTheBaseAndTheChange) {
             "  waiting: 300 ms (was 700 ms, −57%)\n");
 }
 
-// The rays of cpu0 over 100 pixels at 384 passes: 4 rays a sample.
+// The rays of cpu0 over 100 pixels at 384 passes: 4 rays per sample.
 constexpr std::string_view kRays =
     R"("rays":{"camera":38400,"bounce":76800,"shadow":38400},)";
 
@@ -168,8 +168,8 @@ Figures WithRays(Figures figures) {
   return figures;
 }
 
-// A device compares its rays, their rays a sample and their rate, without
-// a mark: the same rays a sample at a higher rate is a faster device. The
+// A device compares its rays, their rays per sample and their rate, without
+// a mark: the same rays per sample at a higher rate is a faster device. The
 // totals of several frames compare the run's rays.
 TEST(StatsCompareTest, ADeviceAndTheTotalsCompareTheirRays) {
   const std::vector<FrameFile> base = {Frame(WithRays(kBase))};
@@ -177,7 +177,7 @@ TEST(StatsCompareTest, ADeviceAndTheTotalsCompareTheirRays) {
   const auto text = CompareText(base, current);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(text->contains(
-      "\n  rays: 153,600 (was 153,600), 4.0 a sample (was 4.0, 0%), "
+      "\n  rays: 153,600 (was 153,600), 4.0 per sample (was 4.0, 0%), "
       "5.8 krays/s (was 5.0 krays/s, +15%)\n"))
       << *text;
 
@@ -192,7 +192,7 @@ TEST(StatsCompareTest, ADeviceAndTheTotalsCompareTheirRays) {
   const auto totals = CompareText(bases, currents);
   ASSERT_TRUE(totals.has_value()) << totals.error().message();
   EXPECT_TRUE(totals->contains(
-      "\n  rays: 307,200 (was 307,200), 4.0 a sample (was 4.0, 0%), "
+      "\n  rays: 307,200 (was 307,200), 4.0 per sample (was 4.0, 0%), "
       "5.8 krays/s (was 5.1 krays/s, +13%)\n"))
       << *totals;
 }
@@ -227,12 +227,12 @@ TEST(StatsCompareTest, FramesShowTheTotalsOfThoseInBothAndALineEach) {
             "  base: umbra 0.5.0 (a1b2c3d4e5f6)\n"
             "  new: umbra 0.5.0 (a1b2c3d4e5f6)\n"
             "Frames 1 to 2: 2 frames in both\n"
-            "  render: 15.00 s (was 17.00 s, −12%), 7.50 s a frame "
+            "  render: 15.00 s (was 17.00 s, −12%), 7.50 s per frame "
             "(was 8.50 s) *\n"
-            "  denoise: 1.00 s (was 1.00 s), 500 ms a frame (was 500 ms)\n"
-            "  write: 200 ms (was 200 ms), 100 ms a frame (was 100 ms)\n"
-            "  sync: 4.62 s (was 4.62 s), 2.31 s a frame (was 2.31 s)\n"
-            "  commit: 6.24 s (was 6.24 s), 3.12 s a frame (was 3.12 s)\n"
+            "  denoise: 1.00 s (was 1.00 s), 500 ms per frame (was 500 ms)\n"
+            "  write: 200 ms (was 200 ms), 100 ms per frame (was 100 ms)\n"
+            "  sync: 4.62 s (was 4.62 s), 2.31 s per frame (was 2.31 s)\n"
+            "  commit: 6.24 s (was 6.24 s), 3.12 s per frame (was 3.12 s)\n"
             "  slowest frame: 2, 10.00 s (was 12.00 s, −17%)\n"
             "  peak RSS: 1 GiB (was 1 GiB), coordinator node\n"
             "Frame 1: 9.00 s (was 10.00 s, −10%)\n"
@@ -257,7 +257,7 @@ TEST(StatsCompareTest, ATotalIsMarkedByItsTimeAFrame) {
   const auto text = CompareText(base, current);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(text->contains(
-      "\n  render: 900 ms (was 1.80 s, −50%), 300 ms a frame (was 600 ms)\n"))
+      "\n  render: 900 ms (was 1.80 s, −50%), 300 ms per frame (was 600 ms)\n"))
       << *text;
 }
 

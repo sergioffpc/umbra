@@ -108,7 +108,7 @@ set(UMBRA_MODULE_INCLUDE_ROOT "${PROJECT_BINARY_DIR}/module-include")
 # The edges of the module graph that link nothing, which CMake's --graphviz
 # leaves out: a loadable module or a LOADABLE bridge sees the headers of the
 # modules in its HEADERS, and a loadable module compiles the sources of other
-# modules, without linking them. The configure writes them one a line,
+# modules, without linking them. The configure writes them one per line,
 # "<target> <module's target>", and `forge lint --only modules` checks them
 # with the graph.
 set(UMBRA_UNLINKED_EDGES "${PROJECT_BINARY_DIR}/unlinked-edges.txt")

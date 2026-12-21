@@ -4,7 +4,7 @@
 // Checks the text and the JSON that `umbra stats` makes of a run's reports
 // (apps/umbra/stats_view.h). The tests check that:
 // - a frame shows its time by phase, its products, its render nodes and
-//   their devices, one figure or one subject a line;
+//   their devices, one figure or one subject per line;
 // - a lost render node shows the coordinator node's measures of it alone;
 // - --node keeps one render node, and names those there are when it is
 //   missing;
@@ -12,7 +12,7 @@
 //   spread, with a sparkline each, and the frames whose time stands out;
 // - the IO lines show the bytes of network mounts, when not zero, and a
 //   rate over the time blocked, when that time is not zero;
-// - the films line shows the bytes received a second of the render, but
+// - the films line shows the bytes received per second of the render, but
 //   not for a lost render node or a render of no time;
 // - a run's totals sum the IO of its frames, network bytes included;
 // - the hints of a rule show once, the slowest frame's, with how many
@@ -174,7 +174,7 @@ TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
            "    structures: 8 rebuilt, 0 refit, 0 kept, 2 ms",
            "    TLAS: 8 instances, 0 ms",
            "    passes: 256 passes in 126 batches, each 67 ms",
-           "    rays: 268.4M, 4.0 a sample, 31.7 Mrays/s (camera 25%, "
+           "    rays: 268.4M, 4.0 per sample, 31.7 Mrays/s (camera 25%, "
            "bounce 50%, shadow 25%)",
            "    waiting: 933 ms (10%)",
        }) {
@@ -291,7 +291,7 @@ TEST(StatsViewTest, TheIoLinesLeaveOutNullOrZeroNetworkBytes) {
   EXPECT_EQ(text->find("network"), std::string::npos) << *text;
 }
 
-// A write blocked for 500 ms that wrote 1.79 MiB moved 3.8 MB a second
+// A write blocked for 500 ms that wrote 1.79 MiB moved 3.8 MB per second
 // while blocked.
 TEST(StatsViewTest, AnIoLineShowsItsThroughputWhileBlocked) {
   const std::string report = Replaced(
@@ -365,10 +365,10 @@ TEST(StatsViewTest, ARunShowsItsTotalsAndTheSpreadOfItsFrames) {
   EXPECT_EQ(RunText(frames, {}),
             "Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0\n"
             "Frames 1 to 2: 2 frames in 22.00 s\n"
-            "  render: 17.00 s (77%), 8.50 s a frame\n"
-            "  denoise: 1.50 s (7%), 750 ms a frame\n"
-            "  write: 176 ms (1%), 88 ms a frame\n"
-            "  rays: 536.9M, 4.0 a sample, 31.6 Mrays/s\n"
+            "  render: 17.00 s (77%), 8.50 s per frame\n"
+            "  denoise: 1.50 s (7%), 750 ms per frame\n"
+            "  write: 176 ms (1%), 88 ms per frame\n"
+            "  rays: 536.9M, 4.0 per sample, 31.6 Mrays/s\n"
             "  frame time: median 11.00 s, 95th percentile 12.00 s,"
             " 10.00 s to 12.00 s\n"
             "    ▁█\n"

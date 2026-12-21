@@ -328,7 +328,7 @@ preset and architecture, the size of one build (`forge/ci_caches.py`):
 `develop` then holds eleven ccaches, about 1 GB in all: five presets on two
 architectures, and `coverage-umbra`'s on amd64. A pull request holds one,
 the debug preset's on amd64. The caches of clang-tidy and of the
-clang-query rules sit beside them, under one key a run. The nightly run
+clang-query rules sit beside them, under one key per run. The nightly run
 saves those of `develop`, which the pull requests start from. On a machine,
 they live in `~/.cache/umbra/clang-tidy` and `~/.cache/umbra/clang-query`,
 under `$XDG_CACHE_HOME` when it is set.

@@ -27,7 +27,7 @@ namespace umbra::contract::product {
 enum class FilmValue : std::uint8_t {
   // The var's own channels, as they are.
   kAsShown,
-  // CIE XYZ and an alpha, four floats a pixel. The var shows ACEScg and
+  // CIE XYZ and an alpha, four floats per pixel. The var shows ACEScg and
   // the same alpha.
   kXyz,
 };

@@ -21,7 +21,7 @@ this direction. Kajiya's rendering equation is what all of umbra estimates. PBRT
 |---|---|---|---|
 | 1 | Christensen and Jarosz, [*The Path to Path-Traced Movies*](https://doi.org/10.1561/9781680832112), Foundations and Trends in Computer Graphics and Vision 10(2), 2016 | The map: why studios moved from REYES to path tracing | umbra is such a renderer |
 | 2 | Shirley, [*Ray Tracing in One Weekend*](https://raytracing.github.io/), the series of three books | A ray tracer written in a weekend: intuition before theory | |
-| 3 | Appel, [*Some Techniques for Shading Machine Renderings of Solids*](https://doi.org/10.1145/1468075.1468082), AFIPS 1968 | The first ray cast: one ray a pixel, to the first surface | The camera rays |
+| 3 | Appel, [*Some Techniques for Shading Machine Renderings of Solids*](https://doi.org/10.1145/1468075.1468082), AFIPS 1968 | The first ray cast: one ray per pixel, to the first surface | The camera rays |
 | 4 | Whitted, [*An Improved Illumination Model for Shaded Display*](https://doi.org/10.1145/358876.358882), CACM 23(6), 1980 | Recursive rays: shadows, reflection, refraction | The recursion the wavefront unrolls |
 | 5 | Nicodemus et al., [*Geometrical Considerations and Nomenclature for Reflectance*](https://doi.org/10.6028/NBS.MONO.160), NBS Monograph 160, 1977 | The BRDF and radiance, defined with rigor | The unit types (nits, sr) |
 | 6 | Kajiya, [*The Rendering Equation*](https://doi.org/10.1145/15886.15902), SIGGRAPH 1986 | The equation every path tracer estimates, and path tracing as its Monte Carlo solution | code: `backend/integrator/direct_light.h`, `frontend/delegate/material.h` |
@@ -72,7 +72,7 @@ PBRT, chapter 5.
 ## Level 5: color and spectrum
 
 umbra takes ACEScg colors and carries light by wavelength. It needs the eye's integral of a
-spectrum, the step from RGB to a spectrum, and four wavelengths a path. PBRT, chapters 4.4 to 4.6.
+spectrum, the step from RGB to a spectrum, and four wavelengths per path. PBRT, chapters 4.4 to 4.6.
 
 | # | Paper | Why here | In umbra |
 |---|---|---|---|

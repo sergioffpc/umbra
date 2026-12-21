@@ -4,7 +4,7 @@
 // What `umbra stats` shows of a run's stats report
 // (docs/adr/0073-umbra-stats-shows-a-runs-report.md). It reads the stats
 // files of a run directory (apps/umbra/stats_report.h). It lays out their
-// figures as text, one figure, or one subject with its qualifiers, a line.
+// figures as text, one figure, or one subject with its qualifiers, per line.
 // The frame summary and the cluster map are laid out the same way.
 //
 // A run of one frame shows the frame's detail. The frame's time comes

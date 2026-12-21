@@ -151,7 +151,7 @@ and add no timer.
   `load`, `sync`, `commit`, `render`, `denoise` (when a product denoises),
   `write` and `frame`. Each case is the phase's seconds summed over the
   frames of a run. The counters are:
-  - the millions of triangles a second of the sync and the commit;
+  - the millions of triangles per second of the sync and the commit;
   - the bytes the devices hold after the last commit;
   - the time blocked on IO, and the major faults, of the load and the
     writes;
@@ -162,7 +162,7 @@ and add no timer.
   - `macro/<scene>/cpu/denoise/cold` is the first frame's denoise, which
     sets the denoiser up;
   - `.../denoise/warm` is the mean of the later frames' denoises, with the
-    millions of pixels denoised a second.
+    millions of pixels denoised per second.
 - A scene of several frames also has a `steady` case. It is the seconds a
   frame takes after the first: from the first frame's end to the last's
   (`end_seconds` of the report). It also reports the devices' occupancy:
@@ -200,7 +200,7 @@ CI's `bench-umbra` job runs in the `nightly` and `release` profiles (see
 Those are the nightly run on `develop`, a release or hotfix pull request
 into `main`, and the dispatched runs of both profiles. It runs on no pull
 request into `develop` and on no push. So the history of `develop` holds
-at most one point a day. The job runs these steps:
+at most one point per day. The job runs these steps:
 
 1. It runs the smoke suite, which catches a case that crashes.
 2. It runs the quick suite.

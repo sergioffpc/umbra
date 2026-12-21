@@ -6,7 +6,7 @@
 // samples casts a shadow ray
 // (include/umbra/render/backend/integrator/direct_light.h). So the rays of a
 // sample tell how deep its path went, which samples per second hide. A scene
-// whose paths bounce more costs more a sample, on any device. So rays per
+// whose paths bounce more costs more per sample, on any device. So rays per
 // second set against samples per second tell a deeper scene from a slower
 // device.
 //
@@ -39,7 +39,7 @@ using RayCount = base::quantity::Count<TracedRay>;
 
 // The rays a device traced, by kind.
 struct RayCounts {
-  // The rays from the camera: one a sample.
+  // The rays from the camera: one per sample.
   RayCount camera;
   // The rays that paths go on along after they meet a surface.
   RayCount bounce;

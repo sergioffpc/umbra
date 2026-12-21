@@ -15,7 +15,7 @@
 // its frames'. A figure that no report holds stays absent, so a run without
 // network mounts shows no network bytes.
 //
-// A rate of bytes a second tells whether a disk or a link held a phase
+// A rate of bytes per second tells whether a disk or a link held a phase
 // back. A load's or a write's is the bytes it moved over its time blocked
 // on IO. Its network bytes are the machine's, so other processes' traffic
 // on the same mounts counts too. The films' rate is their bytes over the

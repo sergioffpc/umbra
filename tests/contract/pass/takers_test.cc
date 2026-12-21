@@ -52,7 +52,7 @@ Seen SeenBy(const Taker& taker) {
   };
 }
 
-// A CPU of 10 ms a pass beside GPUs of 1 and 2 ms. The GPUs render 1.5
+// A CPU of 10 ms per pass beside GPUs of 1 and 2 ms. The GPUs render 1.5
 // passes a millisecond together: one pass in 2/3 ms. Each device sees the
 // others only.
 TEST(TakersTest, EachDeviceSeesTheOthersTimes) {
@@ -87,7 +87,7 @@ TEST(TakersTest, ADeviceShowsItsNewestTime) {
   EXPECT_DOUBLE_EQ(SeenBy(cpu).fastest, 4.0);
 }
 
-// The limit goes when the faster device leaves. A CPU of 10 ms a pass,
+// The limit goes when the faster device leaves. A CPU of 10 ms per pass,
 // beside a GPU of 1 ms, takes none of 10 passes. Once the GPU leaves, the
 // CPU is alone, and takes them.
 TEST(TakersTest, TheLimitGoesWhenTheOthersLeave) {

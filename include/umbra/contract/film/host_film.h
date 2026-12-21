@@ -53,7 +53,7 @@
 // subtracted.
 //
 // From frame to frame. A host film is as large as the product's film: 48
-// bytes a pixel is 398 MB at 4K. Allocating it and faulting its pages in
+// bytes per pixel is 398 MB at 4K. Allocating it and faulting its pages in
 // costs more than the copy from a GPU that fills it. So as a product frame
 // ends, its host films give their memory up (HostFilm::Release). The host
 // films of the next frame of the product take it before their first

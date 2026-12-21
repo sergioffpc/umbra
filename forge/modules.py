@@ -53,7 +53,7 @@ EDGE = re.compile(
 # Each target is a node labelled with its name, then its alias if it has
 # one, after an escaped line break.
 NODE = re.compile(r'^\s*"node[0-9]+" \[ label = "(?P<target>[^"\\]+)')
-# The edges that link nothing, one a line: <target> <module's target>. The
+# The edges that link nothing, one per line: <target> <module's target>. The
 # debug configure writes them in its build tree.
 UNLINKED = "build/debug/unlinked-edges.txt"
 # An include of a module's header: umbra/<module>/<header>.h.
@@ -200,7 +200,7 @@ def unlinked_edges(text: str) -> list[tuple[str, str]]:
     """Returns the edges that link nothing, as the configure wrote them.
 
     Args:
-        text: The edges, one a line: a target and a module's target.
+        text: The edges, one per line: a target and a module's target.
 
     Returns:
         The edges, sorted, each once.

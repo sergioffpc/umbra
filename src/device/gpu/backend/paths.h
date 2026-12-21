@@ -174,7 +174,7 @@ struct PendingLight {
 struct BatchTally {
   // The samples the batch dropped as not finite.
   std::uint64_t dropped = 0;
-  // The camera rays the batch traced: one a sample.
+  // The camera rays the batch traced: one per sample.
   std::uint64_t camera_rays = 0;
   // The rays the batch's paths went on along after a surface.
   std::uint64_t bounce_rays = 0;
