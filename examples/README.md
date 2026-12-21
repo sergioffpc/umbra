@@ -23,6 +23,13 @@ from. See
     pixel. The product holds the color, albedo, normal, depth and denoised
     color.
 
+- `cornell_box_movie.usda`: the Cornell box as a movie of 48 frames, two
+  seconds at 24 frames per second.
+  - The camera moves 100 mm towards the box over the frames.
+  - Each frame is a 256×256 product, `cornell_box.<frame>.exr`, at 64
+    samples per pixel, so that the frames render quickly.
+  - `umbra encode` joins the frames of its runs into `cornell_box.mp4`.
+
 - `showcase.usda`: the scene of the README's image, which shows what the
   latest release renders. Each release changes it to show what it adds.
   Here, it is the Cornell box, with its product named `showcase.exr`.
@@ -38,6 +45,19 @@ umbra render <repository>/examples/cornell_box.usda
 `--devices=cpu0` picks the devices. `--display=tev` shows the frame in tev
 as it renders. `--display=tev://<host>[:<port>]` shows it in a tev on
 another machine.
+
+To render the movie in two runs, as two tasks of a render farm would, and
+encode it:
+
+```sh
+umbra render <repository>/examples/cornell_box_movie.usda --frames=1..24
+umbra render <repository>/examples/cornell_box_movie.usda --frames=25..48
+umbra encode <repository>/examples/cornell_box_movie.usda
+```
+
+The frames go into `output/cornell_box_movie/final/1-24/` and `25-48/`, and
+the movie beside them, in `output/cornell_box_movie/final/cornell_box.mp4`.
+See [Making a movie](../apps/umbra/README.md#making-a-movie).
 
 ## More scenes
 
