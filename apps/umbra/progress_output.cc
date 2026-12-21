@@ -65,6 +65,7 @@ namespace umbra::diagnostics {
 namespace {
 
 using ::umbra::base::diagnostic::PhaseSize;
+using ::umbra::base::diagnostic::PhaseStop;
 using ::umbra::base::diagnostic::ProgressPhase;
 using ::umbra::base::diagnostic::ProgressRate;
 
@@ -316,6 +317,12 @@ class StderrProgress final : public base::diagnostic::ProgressSink {
 
   void Failed(const ProgressPhase& phase) override {
     End(phase, RunningLine(phase, ProgressRate::kHidden) + ", failed.");
+  }
+
+  void Stopped(const ProgressPhase& phase, PhaseStop why) override {
+    End(phase,
+        RunningLine(phase, ProgressRate::kHidden) +
+            (why == PhaseStop::kCancelled ? ", cancelled." : ", suspended."));
   }
 
   void Noticed(std::string_view notice) override {

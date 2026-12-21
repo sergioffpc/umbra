@@ -149,6 +149,20 @@ void AddCheckpoints(Checkpoints* UMBRA_NULLABLE checkpoints,
       base::machine::FileSystemOf(checkpoints->path());
 }
 
+// Ends the line of each product frame of `product_frames` as stopped for
+// `why`, before the line that says the run stopped. Left to its
+// destructor, a phase would end as failed, after that line.
+void StopPhases(
+    const std::vector<std::unique_ptr<ProductFrameState>>& product_frames,
+    base::diagnostic::PhaseStop why) {
+  for (const std::unique_ptr<ProductFrameState>& product_frame :
+       product_frames) {
+    if (product_frame->phase != nullptr) {
+      product_frame->phase->Stop(why);
+    }
+  }
+}
+
 }  // namespace
 
 std::expected<RunFigures, Error> Run::Render() {
@@ -305,8 +319,10 @@ std::expected<checkpoint::RunStop, Error> Run::Stopped(
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
   switch (ran.end) {
     case FrameEnd::kSuspended:
+      StopPhases(product_frames, base::diagnostic::PhaseStop::kSuspended);
       return Suspend(frame, product_frames);
     case FrameEnd::kCancelled:
+      StopPhases(product_frames, base::diagnostic::PhaseStop::kCancelled);
       UMBRA_LOG_INFO(kCluster,
                      "Cancelled: the frame in progress is not written, "
                      "and the frames written before it stay");

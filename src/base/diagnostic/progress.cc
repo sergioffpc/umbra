@@ -10,8 +10,8 @@
 // 2. Add, SetTotal and Remove touch only the relaxed counters. The sink
 //    reads them at its own pace.
 // 3. Finish reads the clock first, so the time excludes the sink's work.
-//    Then it reports the time. Fail reports the failure. Either one ends
-//    the phase, once.
+//    Then it reports the time. Fail reports the failure, and Stop the
+//    reason the phase stopped. Each one ends the phase, once.
 
 #include "umbra/base/diagnostic/progress.h"
 
@@ -115,6 +115,16 @@ void ProgressPhase::Fail() {
   state_ = State::kEnded;
   if (sink_ != nullptr) {
     sink_->Failed(*this);
+  }
+}
+
+void ProgressPhase::Stop(PhaseStop why) {
+  if (state_ == State::kEnded) {
+    return;
+  }
+  state_ = State::kEnded;
+  if (sink_ != nullptr) {
+    sink_->Stopped(*this, why);
   }
 }
 

@@ -8,6 +8,14 @@ Before 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-21
+
+### Fixed
+
+- **ci:** Run lint-cpp over every file when the module check changes (#1163)
+- **coordinator:** Send to a joining render node through its outbox (#1162)
+- **diagnostic:** End a cancelled or suspended frame's line with why (#1165)
+
 ## [0.6.0] - 2026-12-20
 
 ### ⚠ Breaking Changes

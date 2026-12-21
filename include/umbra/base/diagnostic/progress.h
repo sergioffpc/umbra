@@ -15,7 +15,8 @@
 // Reports. A phase reports to the installed sink (ProgressSink):
 //
 // - when it begins;
-// - when it ends, finished or failed.
+// - when it ends: finished, failed, or stopped before its work was done
+//   (PhaseStop).
 //
 // In between, the sink reads the phase's counters at its own pace. That is
 // how the sink sees the phase advance. A report on every Add would cost
@@ -86,6 +87,15 @@ enum class ProgressLine : std::uint8_t {
   kLater,
 };
 
+// Why a phase stopped before its work was done, without failing. The user
+// asked it to stop.
+enum class PhaseStop : std::uint8_t {
+  // The run is suspended, and resumes later from its checkpoint.
+  kSuspended,
+  // The run is cancelled.
+  kCancelled,
+};
+
 // One size a finished phase reports after its time. The sizes say how much
 // work the phase was.
 struct PhaseSize {
@@ -104,13 +114,14 @@ class ProgressPhase;
 //
 // The contract of a phase with its sink:
 //
-// - The phase's owner thread calls Began, then Finished or Failed, in that
-//   order.
+// - The phase's owner thread calls Began, then Finished, Failed or Stopped,
+//   in that order.
 // - Began is missing for a phase of ProgressLine::kLater that ended before
 //   ShowLine.
 // - Between Began and the end, the sink may read the phase's counters and
 //   fixed fields from any thread.
-// - Once Finished or Failed returns, the sink no longer touches the phase.
+// - Once Finished, Failed or Stopped returns, the sink no longer touches the
+//   phase.
 //   The phase may then be destroyed.
 //
 // The phases' owner threads and the notices' threads call the methods,
@@ -136,6 +147,9 @@ class ProgressSink {
                         std::span<const PhaseSize> sizes) = 0;
   // Says that `phase` failed, at the work it had done.
   virtual void Failed(const ProgressPhase& phase) = 0;
+  // Says that `phase` stopped for `why`, at the work it had done. It did not
+  // fail.
+  virtual void Stopped(const ProgressPhase& phase, PhaseStop why) = 0;
   // Says that `notice` stays in view from now on, in place of the one
   // before. An empty `notice` takes the notice away.
   virtual void Noticed(std::string_view notice) = 0;
@@ -158,8 +172,8 @@ void SetProgressNotice(std::string_view notice);
 // A phase destroyed before Finish() fails. So a phase left on an error
 // reports its failure before the caller reports the error.
 //
-// The owner thread calls ShowLine, Finish, FinishAt and Fail. The owner is
-// the thread that constructs the phase, or a thread it is handed to with a
+// The owner thread calls ShowLine, Finish, FinishAt, Fail and Stop. The owner
+// is the thread that constructs the phase, or a thread it is handed to with a
 // happens-before. Any thread adds work and reads the counters.
 class ProgressPhase {
  public:
@@ -257,12 +271,17 @@ class ProgressPhase {
   // the phase has ended.
   void Fail();
 
+  // Ends the phase as stopped for `why`, at the work done so far. The phase
+  // has not failed: the user asked it to stop. Does nothing once the phase
+  // has ended.
+  void Stop(PhaseStop why);
+
  private:
   // Whether the phase has ended. A phase ends once.
   enum class State : std::uint8_t {
     // The phase counts its work. The sink sees it, if it began.
     kRunning,
-    // Finished or failed.
+    // Finished, failed or stopped.
     kEnded,
   };
 
@@ -293,7 +312,8 @@ class ProgressPhase {
   // When the phase was constructed. The duration and the sink's rate run
   // from here.
   std::chrono::steady_clock::time_point start_;
-  // The time Finish measured. Zero until then, and for a failed phase.
+  // The time Finish measured. Zero until then, and for a failed or stopped
+  // phase.
   std::chrono::duration<double> elapsed_{};
   // The work done, added from any thread. Relaxed, since it orders nothing.
   std::atomic<std::uint64_t> done_{0};
