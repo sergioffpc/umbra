@@ -513,11 +513,12 @@ follows, with the rate, the size, MaxCLL and MaxFALL.
 
 `umbra stats` shows the figures that a run wrote into its stats files. It
 shows where the time and the memory went, phase by phase, and on which
-render node and device. A render ends with the command for its run
-directory:
+render node and device. A render ends with the command for its stats
+file, or for its run directory when the run has several frames:
 
 ```text
-Stats: umbra stats output/cornell_box/final/default
+Stats: umbra stats output/cornell_box/final/default/stats.json
+Stats: umbra stats output/shot010/final/1-24
 ```
 
 ```sh
