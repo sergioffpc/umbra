@@ -134,10 +134,11 @@ Private headers (`src/coordinator/run/`):
     silent for too long is lost.
   - A watchdog closes a connection whose sends make no progress.
 - `member_outbox.h`: `MemberOutbox`, what the coordinator node sends one
-  render node in the run, on a thread of that render node's own. The
-  render's thread and the heartbeat thread post to it, and never wait on a
-  send. A send that stalls to one render node thus delays no message to
-  another, and loses only its own render node.
+  render node from its admission on, on a thread of that render node's own.
+  The run, `kAccepted` and a refusal go through it too. The render's thread
+  and the heartbeat thread post to it, and never wait on a send. A send that
+  stalls to one render node thus delays no message to another, and loses
+  only its own render node, joining or accepted.
 - `checkpoints.h`: `Checkpoints`, the run's checkpoints on the coordinator
   node. The periodic checkpoint is written on a thread of its own, while the
   coordinator node answers its render nodes. The checkpoint as the run stops

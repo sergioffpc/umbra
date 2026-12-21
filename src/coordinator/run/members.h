@@ -28,15 +28,17 @@
 //   coordinator node's thread may spend longer than kSilence joining the last
 //   frame's write. Without the heartbeat thread, every render node would
 //   then hold the coordinator node lost.
-// - Each render node in the run has an outbox, with a thread of its own
-//   (src/coordinator/run/member_outbox.h). The coordinator node's thread and
-//   the heartbeat thread post to it, and never send themselves. A send that
-//   stalls on one render node's connection thus holds up no message to any
-//   other, and neither thread waits on it.
-// - A watchdog thread looks at every outbox. It closes the connection of an
-//   outbox whose sends have made no progress for kSilence. Closing ends the
-//   send, and loses the render node. So only the render node that stopped
-//   reading is lost.
+// - Each render node has an outbox from the moment it is admitted, with a
+//   thread of its own (src/coordinator/run/member_outbox.h). The coordinator
+//   node's thread and the heartbeat thread post to it, and never send
+//   themselves. The run, kAccepted and a refusal go through it too. A send
+//   that stalls on one render node's connection thus holds up no message to
+//   any other, and neither thread waits on it.
+// - A watchdog thread looks at every outbox: a joining render node's, an
+//   accepted one's, and a refused one's while its refusal goes. It closes the
+//   connection of an outbox whose sends have made no progress for kSilence.
+//   Closing ends the send, and loses the render node. So only the render node
+//   that stopped reading is lost, joining or accepted.
 
 #pragma once
 
@@ -94,13 +96,13 @@ struct Member {
   // When the render node was last heard from. It is first when the render
   // node was sent the run, from which it beats.
   std::chrono::steady_clock::time_point heard;
-  // What the coordinator node sends the render node, from its acceptance
-  // on. It is made once, before the heartbeat and watchdog threads see the
-  // render node, and stays. It is declared after `link`, so it stops before
-  // the connection goes.
+  // What the coordinator node sends the render node, from its admission on.
+  // It is made once, before the watchdog thread sees the render node, and
+  // stays. It is declared after `link`, so it stops before the connection
+  // goes.
   std::optional<MemberOutbox> outbox;
 
-  // The render node's outbox, which it has once it is accepted.
+  // The render node's outbox, which it has once it is admitted.
   [[nodiscard]] MemberOutbox& Outbox();
   // How the coordinator node's log lines name the render node: "render node 2
   // (render-02)". One whose hello named no host: "render node 2 (joining)".
@@ -186,7 +188,7 @@ class Members {
   // Fails with the listener's error when the listener fails.
   [[nodiscard]] std::expected<MemberEvent, base::core::Error> Next();
 
-  // Sends a copy of `message` to `member`, accepted, through its outbox,
+  // Sends a copy of `message` to `member` through its outbox,
   // and returns at once. A send that fails, or that the watchdog ends,
   // closes the connection. The next look at the connection gives the render
   // node as lost.
@@ -246,8 +248,9 @@ class Members {
   void Close() UMBRA_EXCLUDES(in_run_mutex_);
 
  private:
-  // Sends the run to the render node of `link`, which then joins.
-  void Admit(network::transport::Link link);
+  // Gives the render node of `link` its outbox, and posts it the run. The
+  // render node then joins.
+  void Admit(network::transport::Link link) UMBRA_EXCLUDES(in_run_mutex_);
   // Handles the connection of the render node at `position` of members_,
   // which closed or failed. Gives kLost for an accepted render node, and
   // forgets a joining one.
@@ -258,7 +261,8 @@ class Members {
   // Forgets the joining render node at `position` of members_, lost for
   // `why`. Warns of it, closes its connection, and takes its sampled waits
   // off the process's board.
-  void ForgetJoining(std::size_t position, std::string_view why);
+  void ForgetJoining(std::size_t position, std::string_view why)
+      UMBRA_EXCLUDES(in_run_mutex_);
   // Handles `received`, which the render node at `position` of members_ sent.
   // Gives the message for an accepted render node. Deals with it, as
   // Joining does, for a joining one.
@@ -282,18 +286,33 @@ class Members {
                                  network::protocol::NodeReady ready)
       UMBRA_EXCLUDES(in_run_mutex_);
   // Refuses the joining render node at `position`, which joined, for `reason`.
-  // Warns of it, tells the render node (kRefused), and turns it away.
-  void Refuse(std::size_t position, std::string reason);
+  // Warns of it, and turns it away. Posts it the refusal (kRefused), and
+  // keeps it in leaving_ while the refusal goes.
+  void Refuse(std::size_t position, std::string reason)
+      UMBRA_EXCLUDES(in_run_mutex_);
   // Turns the joining render node at `position` away for `reason`, which was
   // already warned of. Keeps it in turned_away_, closes its connection and
   // forgets it.
-  void TurnAway(std::size_t position, std::string reason);
+  void TurnAway(std::size_t position, std::string reason)
+      UMBRA_EXCLUDES(in_run_mutex_);
+  // Takes the joining render node at `position` out of members_ and
+  // watched_, and keeps it in turned_away_ for `reason`. Gives the render
+  // node, whose connection is still open.
+  [[nodiscard]] std::unique_ptr<Member> Release(std::size_t position,
+                                                std::string reason)
+      UMBRA_EXCLUDES(in_run_mutex_);
+  // Closes and forgets each refused render node of leaving_ whose refusal
+  // has gone, or failed.
+  void ReapLeaving() UMBRA_EXCLUDES(in_run_mutex_);
+  // Takes `member` out of watched_. The watchdog then looks at its outbox no
+  // more, and the render node may go.
+  void Unwatch(const Member& member) UMBRA_EXCLUDES(in_run_mutex_);
   // Accepts the connections the listener opens, until stopped.
   void Accept(const std::stop_token& stop);
   // Posts a heartbeat to each render node in the run every
   // kHeartbeatInterval of the clock, until stopped.
   void Beat(const std::stop_token& stop) UMBRA_EXCLUDES(in_run_mutex_);
-  // Posts `message` to the outbox of `member`, which is accepted.
+  // Posts `message` to the outbox of `member`, which is admitted.
   static void Post(Member& member, MemberOutbox::Message message);
   // A copy of in_run_, for the heartbeat and watchdog threads.
   [[nodiscard]] std::vector<Member*> InRun() UMBRA_EXCLUDES(in_run_mutex_);
@@ -302,7 +321,7 @@ class Members {
   // closed, or is of a render node silent too long. Gives nothing when the
   // connection has nothing.
   [[nodiscard]] std::optional<MemberEvent> Look(std::size_t position);
-  // Watches the outbox of each render node in the run, until stopped
+  // Watches the outbox of each render node of watched_, until stopped
   // (MemberOutbox::Watch).
   void Watch(const std::stop_token& stop) UMBRA_EXCLUDES(in_run_mutex_);
 
@@ -324,6 +343,9 @@ class Members {
   std::size_t next_ = 0;
   // See turned_away().
   std::vector<TurnedAway> turned_away_;
+  // The render nodes refused whose refusal has not gone yet. Each leaves
+  // once its outbox has sent the refusal, or failed to.
+  std::vector<std::unique_ptr<Member>> leaving_;
   // Whether a render node was lost before it joined. See HasLostJoining().
   enum class LostJoining : std::uint8_t { kNo, kYes };
   LostJoining lost_joining_ = LostJoining::kNo;
@@ -333,7 +355,7 @@ class Members {
   std::deque<network::transport::Link> connected_ UMBRA_GUARDED_BY(mutex_);
   // The listener's error, once it fails.
   std::optional<base::core::Error> failed_ UMBRA_GUARDED_BY(mutex_);
-  // Guards in_run_.
+  // Guards in_run_ and watched_.
   std::mutex in_run_mutex_;
   // The render nodes the heartbeat and watchdog threads look after:
   // accepted, and neither removed nor closed since. An accepted Member, and
@@ -341,6 +363,11 @@ class Members {
   // to a Member it copied from here, after the coordinator node's thread
   // removed it. The send then fails on its closed connection.
   std::vector<Member*> in_run_ UMBRA_GUARDED_BY(in_run_mutex_);
+  // The render nodes whose outbox the watchdog looks at: joining, accepted
+  // and in the run, or leaving. A joining or leaving Member goes once it is
+  // taken out of here. So the watchdog looks at it under the lock, never at
+  // a copy.
+  std::vector<Member*> watched_ UMBRA_GUARDED_BY(in_run_mutex_);
   // The threads that accept, watch the sends, and beat. They are declared
   // last, so they stop before what they use is destroyed.
   std::jthread accepting_;

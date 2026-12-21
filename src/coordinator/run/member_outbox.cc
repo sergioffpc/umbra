@@ -20,6 +20,7 @@
 //    fails, and keeps no reason of its own.
 // 5. AwaitSent waits until the outbox's thread has taken every message
 //    posted, and ended its send. A failed send counts as ended.
+//    HasSent says the same without waiting.
 // 6. As the outbox is destroyed, its thread ends the send under way, drops
 //    what is left, and stops.
 
@@ -70,6 +71,11 @@ void MemberOutbox::AwaitSent() {
          stopping_ == Stopping::kNo) {
     changed_.wait(mutex_);
   }
+}
+
+bool MemberOutbox::HasSent() const {
+  const std::scoped_lock lock(mutex_);
+  return posted_.empty() && sending_ == Sending::kNo;
 }
 
 void MemberOutbox::Watch() {

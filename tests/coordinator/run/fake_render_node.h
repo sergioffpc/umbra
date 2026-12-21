@@ -236,13 +236,28 @@ class FakeRenderNode {
   // stage does. The render node is then joining. Returns the run, or nothing
   // when a step fails.
   std::optional<network::protocol::RunMessage> Connect() {
+    if (!Arrive()) {
+      return std::nullopt;
+    }
+    return ReadRun();
+  }
+
+  // Connects, and reads nothing yet. The coordinator node sends the run as
+  // it admits the render node. Returns whether the render node connected.
+  bool Arrive() {
     auto link = network_->Connect(network::transport::Endpoint{},
                                   base::identity::HostName(host_));
     if (!link.has_value()) {
       ADD_FAILURE() << link.error().message();
-      return std::nullopt;
+      return false;
     }
     link_ = *std::move(link);
+    return true;
+  }
+
+  // Reads the run, once the render node has arrived. Returns the run, or
+  // nothing when it does not come.
+  std::optional<network::protocol::RunMessage> ReadRun() {
     const Message run = Next();
     EXPECT_EQ(run.kind, MessageKind::kRun);
     auto read = network::protocol::ReadRun(run.payload);
