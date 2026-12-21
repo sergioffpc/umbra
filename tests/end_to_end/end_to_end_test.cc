@@ -1044,8 +1044,8 @@ TEST_F(EndToEndTest, TheRunDirectoryIsNamedAfterTheFramesAndTheStep) {
 }
 
 // A render ends with the command that shows its stats report. `umbra stats`
-// shows the run's totals with a line per frame, and one frame's render
-// node in detail.
+// shows the run's totals with the spread of its frames' times, and one
+// frame's render node in detail.
 TEST_F(EndToEndTest, StatsShowsTheReportOfTheRunARenderNames) {
   const auto scene = WriteScene(StageOf(3, 24, 16, 8));
   const Ended render = Render("run", scene, {"--devices=cpu0"})->Wait();
@@ -1057,7 +1057,8 @@ TEST_F(EndToEndTest, StatsShowsTheReportOfTheRunARenderNames) {
   const auto [ended, totals] = Stats({run});
   ASSERT_EQ(ended.status, 0) << ended.errors;
   EXPECT_TRUE(totals.contains("Frames 1 to 3: 3 frames in ")) << totals;
-  EXPECT_TRUE(totals.contains("\nFrame 2: ")) << totals;
+  EXPECT_TRUE(totals.contains("\n  frame time: median ")) << totals;
+  EXPECT_FALSE(totals.contains("\nFrame 2: ")) << totals;
 
   const auto [shown, frame] = Stats({"--frame=2", "--node=1", run});
   ASSERT_EQ(shown.status, 0) << shown.errors;
@@ -1085,17 +1086,17 @@ TEST_F(EndToEndTest, StatsNamesTheFileOfARunOfOneFrame) {
   EXPECT_TRUE(frame.contains("\nFrame 1: ")) << frame;
 }
 
-// `umbra stats --against` compares a run with a base run of the same frames,
+// `umbra stats --compare` compares a run with a base run of the same frames,
 // as text and as JSON. It shows one run's figures only, so it takes no
 // --node.
-TEST_F(EndToEndTest, StatsAgainstComparesARunWithABaseRun) {
+TEST_F(EndToEndTest, StatsCompareComparesARunWithABaseRun) {
   const auto scene = WriteScene(StageOf(3, 24, 16, 8));
   const Ended base = Render("base", scene, {"--devices=cpu0"})->Wait();
   ASSERT_EQ(base.status, 0) << base.errors;
   const Ended current = Render("run", scene, {"--devices=cpu0"})->Wait();
   ASSERT_EQ(current.status, 0) << current.errors;
   const std::string against =
-      std::format("--against={}", RunOf("base", "1-3").string());
+      std::format("--compare={}", RunOf("base", "1-3").string());
   const std::string run = RunOf("run", "1-3").string();
 
   const auto [ended, text] = Stats({run, against});

@@ -17,6 +17,7 @@
 #include <format>
 #include <initializer_list>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -26,6 +27,7 @@
 #include "stats_fields.h"
 #include "stats_files.h"
 #include "stats_io.h"
+#include "stats_spread.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
@@ -473,8 +475,70 @@ std::string PhaseTotal(Seconds phase, const Totals& totals) {
                static_cast<double>(std::max<std::uint64_t>(totals.frames, 1))));
 }
 
-// Adds the run's totals: its time by phase, its slowest frame and its
-// largest peak memory.
+// A frame over this many times the median frame time is an outlier.
+constexpr double kOutlierRatio = 1.5;
+
+// The most outliers named. The rest are counted.
+constexpr std::size_t kOutliersNamed = 8;
+
+// The time `name` of each frame of `frames`, in their order. A frame
+// without it counts no time.
+std::vector<Seconds> TimesOf(std::span<const FrameFile> frames,
+                             std::string_view name) {
+  std::vector<Seconds> times;
+  times.reserve(frames.size());
+  for (const FrameFile& frame : frames) {
+    times.push_back(TimeOf(frame.report, name).value_or(Seconds()));
+  }
+  return times;
+}
+
+// Adds how `times` spread over the frames, then their sparkline.
+void AddSpread(Lines& lines, std::string_view label,
+               std::span<const Seconds> times) {
+  const Spread spread = SpreadOf(times);
+  lines.Add(1, label,
+            std::format("median {}, 95th percentile {}, {} to {}",
+                        Duration(spread.median), Duration(spread.percentile_95),
+                        Duration(spread.least), Duration(spread.most)));
+  lines.Add(2, Sparkline(times));
+}
+
+// The frames of `frames` whose time, in `times`, is over kOutlierRatio
+// times the median: "12, 31", "none", or the first kOutliersNamed and how
+// many more.
+std::string OutliersText(std::span<const FrameFile> frames,
+                         std::span<const Seconds> times) {
+  const Seconds limit = kOutlierRatio * SpreadOf(times).median;
+  std::vector<std::string> names;
+  for (const auto& [frame, time] : std::views::zip(frames, times)) {
+    if (time > limit) {
+      names.emplace_back(FrameName(frame.report));
+    }
+  }
+  std::string text = names.empty() ? std::string("none") : std::string();
+  for (std::size_t name = 0; name < std::min(names.size(), kOutliersNamed);
+       ++name) {
+    text += name == 0 ? names.at(name) : ", " + names.at(name);
+  }
+  if (names.size() > kOutliersNamed) {
+    text += std::format(" and {} more", names.size() - kOutliersNamed);
+  }
+  return text;
+}
+
+// Adds the spread of the frames' times and of their render times, and the
+// frames whose time stands out.
+void AddFrameSpreads(Lines& lines, std::span<const FrameFile> frames) {
+  const std::vector<Seconds> wholes = TimesOf(frames, "seconds");
+  AddSpread(lines, "frame time", wholes);
+  AddSpread(lines, "render time", TimesOf(frames, "render_seconds"));
+  lines.Add(1, std::format("frames over {}× the median", kOutlierRatio),
+            OutliersText(frames, wholes));
+}
+
+// Adds the run's totals: its time by phase, the spread of its frames'
+// times, its slowest frame and its largest peak memory.
 void AddTotals(Lines& lines, std::span<const FrameFile> frames) {
   const Totals totals = TotalsOf(frames);
   lines.Add(0, std::format("Frames {} to {}: {} in {}",
@@ -487,6 +551,7 @@ void AddTotals(Lines& lines, std::span<const FrameFile> frames) {
     lines.Add(1, "denoise", PhaseTotal(totals.products.denoise, totals));
   }
   lines.Add(1, "write", PhaseTotal(totals.products.write, totals));
+  AddFrameSpreads(lines, frames);
   if (totals.slowest != nullptr) {
     lines.Add(1, "slowest frame",
               std::format("{}, {}", FrameName(*totals.slowest),
@@ -534,15 +599,8 @@ std::string RunText(std::span<const FrameFile> frames) {
   lines.Add(0, RunLine(frames.front().report));
   AddTotals(lines, frames);
   std::vector<const Value*> reports;
+  reports.reserve(frames.size());
   for (const FrameFile& frame : frames) {
-    lines.Add(
-        0,
-        std::format(
-            "Frame {}: {}", FrameName(frame.report),
-            Joined({
-                DurationPart(TimeOf(frame.report, "seconds")),
-                DurationPart(TimeOf(frame.report, "render_seconds"), "render"),
-            })));
     reports.push_back(&frame.report);
   }
   AddHints(lines, reports);

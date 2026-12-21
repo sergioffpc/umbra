@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What `umbra stats --against` shows: one run's stats report compared with
+// What `umbra stats --compare` shows: one run's stats report compared with
 // a base run's (docs/adr/0073-umbra-stats-shows-a-runs-report.md). It
 // answers whether a change made a render faster or slower, and where.
 //

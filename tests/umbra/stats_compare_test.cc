@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks how `umbra stats --against` compares a run with a base run
+// Checks how `umbra stats --compare` compares a run with a base run
 // (apps/umbra/stats_compare.h). The tests check that:
 // - one frame shows each phase's new time, then the base's and the change;
 // - a phase of a second or more that changed by over 5% is marked;

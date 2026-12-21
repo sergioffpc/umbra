@@ -5,13 +5,13 @@
 // apps/umbra/commands/stats.h.
 //
 // 1. Check the options: one run, a --node that is a number, and no --node
-//    with --json or --against.
+//    with --json or --compare.
 // 2. Read the run's stats files.
 // 3. Choose the frames: the one of --frame, or all of them.
-// 4. With --against, read the base run too, and choose its frames alike.
+// 4. With --compare, read the base run too, and choose its frames alike.
 // 5. Print them: as JSON with --json, as one frame's detail when there is
 //    one frame, or as the run's totals. --node needs one frame. With
-//    --against, print the comparison instead (apps/umbra/stats_compare.h).
+//    --compare, print the comparison instead (apps/umbra/stats_compare.h).
 
 #include "commands/stats.h"
 
@@ -61,8 +61,8 @@ struct StatsRequest {
   std::optional<std::uint64_t> node;
   // How the figures are written.
   StatsOutput output = StatsOutput::kText;
-  // The base run of --against, or empty for none. It views argv.
-  std::string_view against;
+  // The base run of --compare, or empty for none. It views argv.
+  std::string_view base_run;
 };
 
 // A usage error of `umbra stats`, saying `message`.
@@ -99,11 +99,11 @@ std::expected<StatsRequest, Error> ParseStats(const cli::ParsedCommand& stats) {
       .node = std::nullopt,
       .output =
           stats.Count("json") > 0 ? StatsOutput::kJson : StatsOutput::kText,
-      .against = stats.Value("against"),
+      .base_run = stats.Value("compare"),
   };
-  if (stats.Count("against") > 0 && request.against.empty()) {
+  if (stats.Count("compare") > 0 && request.base_run.empty()) {
     return std::unexpected(
-        StatsUsage("--against takes the base run's directory"));
+        StatsUsage("--compare takes the base run's directory"));
   }
   if (stats.Count("node") > 0) {
     const auto node = ParseNode(stats.Value("node"));
@@ -116,9 +116,9 @@ std::expected<StatsRequest, Error> ParseStats(const cli::ParsedCommand& stats) {
     return std::unexpected(
         StatsUsage("--json writes every render node; leave out --node"));
   }
-  if (request.node.has_value() && !request.against.empty()) {
+  if (request.node.has_value() && !request.base_run.empty()) {
     return std::unexpected(StatsUsage(
-        "--against compares devices by name over the render nodes; leave "
+        "--compare compares devices by name over the render nodes; leave "
         "out --node"));
   }
   return request;
@@ -212,16 +212,16 @@ std::expected<std::vector<FrameFile>, Error> ReadChosen(
   return std::vector<FrameFile>(chosen->begin(), chosen->end());
 }
 
-// Prints what `request` asks, of its run, or of its run against its base.
+// Prints what `request` asks, of its run, or of its run compared with its base.
 std::expected<void, Error> Show(const StatsRequest& request) {
   const auto current = ReadChosen(request.run, request.frame);
   if (!current.has_value()) {
     return std::unexpected(current.error());
   }
-  if (request.against.empty()) {
+  if (request.base_run.empty()) {
     return PrintStats(request, *current);
   }
-  const auto base = ReadChosen(request.against, request.frame);
+  const auto base = ReadChosen(request.base_run, request.frame);
   if (!base.has_value()) {
     return std::unexpected(base.error());
   }

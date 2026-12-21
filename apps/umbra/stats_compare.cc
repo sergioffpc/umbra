@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How `umbra stats --against` lays out the comparison of two runs. See
+// How `umbra stats --compare` lays out the comparison of two runs. See
 // apps/umbra/stats_compare.h.
 //
 // 1. Read each frame's figures from its report: its time, its phases, and
