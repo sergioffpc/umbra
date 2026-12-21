@@ -4,6 +4,7 @@ This bibliography lists public sources for ray tracing and physically based rend
 research. They cover BVHs, OptiX/CUDA, many-light sampling, path tracing, and film/denoising.
 Each link is checked against the primary source: the venue, studio, lab or repository. Entries
 marked *(unverified)* could not be confirmed on the verification date below.
+`docs/papers.md` orders the papers into a reading list, from the basics to umbra's roadmap.
 
 **ACM Digital Library access.** ACM is a fully open-access publisher from 1 January 2026, as
 ACM's own pages say. Every ACM journal, conference and magazine article, back archive included,
