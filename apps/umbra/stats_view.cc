@@ -594,15 +594,30 @@ void AddFrameSpreads(Lines& lines, std::span<const FrameFile> frames) {
             OutliersText(frames, wholes));
 }
 
+// The runs of `not_completed`, each with the frames it has written:
+// "25-48 (12 of 24 frames)", separated by commas.
+std::string NotCompletedText(std::span<const RunNotCompleted> not_completed) {
+  std::string text;
+  for (const RunNotCompleted& run : not_completed) {
+    text += std::format("{}{} ({} of {})", text.empty() ? "" : ", ", run.name,
+                        run.written.Value(),
+                        Counted(run.frames.Value(), "frame", "frames"));
+  }
+  return text;
+}
+
 // Adds the run's totals: its time by phase, the spread of its frames'
-// times, its slowest frame and its largest peak memory.
-void AddTotals(Lines& lines, std::span<const FrameFile> frames) {
+// times, its slowest frame and its largest peak memory. A line under the
+// frames' heading names the runs of `not_completed`.
+void AddTotals(Lines& lines, std::span<const FrameFile> frames,
+               std::span<const RunNotCompleted> not_completed) {
   const Totals totals = TotalsOf(frames);
   lines.Add(0, std::format("Frames {} to {}: {} in {}",
                            FrameName(frames.front().report),
                            FrameName(frames.back().report),
                            Counted(totals.frames, "frame", "frames"),
                            Duration(totals.whole)));
+  lines.Add(1, "runs not completed", NotCompletedText(not_completed));
   lines.Add(1, "render", PhaseTotal(totals.render, totals));
   if (totals.products.denoised > 0) {
     lines.Add(1, "denoise", PhaseTotal(totals.products.denoise, totals));
@@ -656,10 +671,11 @@ std::expected<std::string, Error> FrameText(const Value& report,
   return lines.Take();
 }
 
-std::string RunText(std::span<const FrameFile> frames) {
+std::string RunText(std::span<const FrameFile> frames,
+                    std::span<const RunNotCompleted> not_completed) {
   Lines lines;
   lines.Add(0, RunLine(frames.front().report));
-  AddTotals(lines, frames);
+  AddTotals(lines, frames, not_completed);
   std::vector<const Value*> reports;
   reports.reserve(frames.size());
   for (const FrameFile& frame : frames) {

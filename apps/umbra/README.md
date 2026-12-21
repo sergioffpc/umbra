@@ -547,25 +547,40 @@ MaxCLL and MaxFALL.
 
 ## Reading a run's figures
 
-`umbra stats` shows the figures that a run wrote into its stats files. It
-shows where the time and the memory went, phase by phase, and on which
-render node and device. A render ends with the command for its stats
-file, or for its run directory when the run has several frames:
+`umbra stats` shows the figures that a scene's runs wrote into their stats
+files. It shows where the time and the memory went, phase by phase, and on
+which render node and device. It finds the runs as `umbra encode` does: in
+`<root>/<scene>/<settings>/`, with `--root` and `--render-settings` as
+`umbra render` takes them. A render ends with the command for its scene,
+and the options it was given:
 
 ```text
-Stats: umbra stats output/cornell_box/final/default/stats.json
-Stats: umbra stats output/shot010/final/1-24
+Stats: umbra stats examples/cornell_box.usda
+Stats: umbra stats shot010.usda --render-settings=final --root=/mnt/renders
 ```
 
 ```sh
-umbra stats output/shot010/final/1-24                 # the run's totals, and its frames' spread
-umbra stats output/shot010/final/1-24 --frame=12      # frame 12 in detail
-umbra stats output/shot010/final/1-24 --frame=12 --node=2   # render node 2 of frame 12
-umbra stats output/shot010/final/1-24/stats.0012.json # one file
-umbra stats output/shot010/final/1-24 --json | jq '.totals'
+umbra stats shot010.usda                          # the runs' totals, and their frames' spread
+umbra stats shot010.usda --frame=12               # frame 12 in detail
+umbra stats shot010.usda --frame=12 --node=2      # render node 2 of frame 12
+umbra stats shot010.usda --render-settings=preview
+umbra stats shot010.usda --json | jq '.totals'
 ```
 
-A run of one frame shows that frame in detail. Each line holds one
+`umbra stats` joins every run directory of the settings: each run of
+frames, and the run of the default time, whose frame is `default`. So the
+tasks of a render farm, `1-24/` and `25-48/`, show as one run. A frame
+that two run directories hold is a usage error. The error lists the frames
+and the directories of each, as `umbra encode`'s does: delete the run
+directory whose frames do not belong. A run that holds a checkpoint is
+suspended, failed or still rendering. It joins with the frames whose stats
+files exist, and the totals name it with how many it has written:
+
+```text
+  runs not completed: 25-48 (12 of 24 frames)
+```
+
+One frame joined, or the frame of `--frame`, shows in detail. Each line holds one
 figure, or one subject with its qualifiers:
 
 ```text
@@ -621,14 +636,14 @@ lost render node. A rate over no time is left out. [Reporting a render's
 figures](diagnostics.md#reporting-a-renders-figures) says what each figure
 means.
 
-A run of several frames shows its totals by phase. Then it shows how its
-frames' times spread: their median, their 95th percentile and their range,
-with a sparkline of the times below, one column a frame. The render times
-follow the same way. The run's frames over 1.5 times the median are named,
-the first eight of them. Its slowest frame and its coordinator node's
-largest peak memory come next. Its IO follows, summed over the frames: the
-loads, the writes and the bytes received in films. The hints end it, one
-for each rule that fired:
+Several frames show their totals by phase, and the runs not completed.
+Then they show how the frames' times spread: their median, their 95th
+percentile and their range, with a sparkline of the times below, one column
+a frame. The render times follow the same way. The frames over 1.5 times
+the median are named, the first eight of them. The slowest frame and the
+coordinator node's largest peak memory come next. The IO follows, summed
+over the frames: the loads, the writes and the bytes received in films. The
+hints end the text, one for each rule that fired:
 
 ```text
 Run: shot010.usda, /Render/final, umbra 0.5.0
@@ -678,21 +693,32 @@ for `write_`, and `received_bytes`. A figure no frame holds is left out.
 
 `umbra stats` reads the files of a run that is still rendering, too. It
 shows the frames that run has finished. It reads only the files of the
-schema its build writes, and names the schema of any other. It opens no
-scene and touches no device. It fails with a usage error (exit status 2)
-for a path with no stats file, a file that is not JSON, or a frame or
-render node the run lacks.
+schema its build writes, and names the schema of any other. Without
+`--render-settings`, it reads the stage's render settings from the scene's
+layers, without their payloads. It touches no device. It fails (exit
+status 1) for a scene it cannot read, such as a run directory or a stats
+file. It fails with a usage error (exit status 2) when the settings hold no
+run, naming the `umbra render` command that renders one. It does the same
+for runs with no stats file, a file that is not JSON, or a frame or render
+node the runs lack.
 
 ### Comparing two runs
 
-`--compare` compares the run with a base run: the same scene rendered
-before a change, or by another build. It answers whether the change made
-the render faster or slower, and in which phase:
+`--compare`, `--compare-render-settings` and `--compare-root` compare the
+runs with a base: the same scene rendered before a change, or by another
+build. It answers whether the change made the render faster or slower, and
+in which phase. The three give the base's scene, render settings and root.
+Each defaults to the runs' own, and any one of them asks for a comparison:
 
 ```sh
-umbra stats output/after/shot010/final/1-24 --compare=output/before/shot010/final/1-24
-umbra stats output/after/shot010/final/1-24 --compare=output/before/shot010/final/1-24 --frame=12
+umbra stats shot010.usda --compare-root=before/output             # the same scene, by another build
+umbra stats shot010.usda --compare-root=before/output --frame=12
+umbra stats shot010.usda --render-settings=final --compare-render-settings=preview
+umbra stats shot010_v2.usda --compare=shot010.usda
 ```
+
+The base joins its runs as the runs do. A base that is the runs themselves,
+of the same scene, render settings and root, is a usage error.
 
 Each figure shows the run's value first, then the base's and the change:
 

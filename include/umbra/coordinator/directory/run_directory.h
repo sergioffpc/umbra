@@ -51,7 +51,8 @@
 //
 // A run directory with a checkpoint holds a run that has not completed. The
 // run is suspended, failed or still rendering. `umbra encode` makes no movie
-// of its frames.
+// of its frames. `umbra stats` shows the frames it has written, and names
+// the run.
 //
 // A product's productName may hold a frame token: $F, $F4 or $FF. The render
 // expands the token for each frame (ExpandFrame in
@@ -203,11 +204,63 @@ ClassifyRunDirectory(const std::filesystem::path& directory);
 [[nodiscard]] std::expected<void, base::core::Error> CreateRunDirectory(
     const std::filesystem::path& directory);
 
+// Whether the run in a run directory has completed.
+enum class RunProgress : std::uint8_t {
+  // The directory holds no checkpoint: the run completed, or was cancelled.
+  kCompleted,
+  // The directory holds a checkpoint: the run is suspended, failed or still
+  // rendering.
+  kNotCompleted,
+};
+
+// A run directory of a settings' directory, as RunsIn finds it.
+struct FoundRun {
+  // The run's frames, as the directory's name gives them. None for the run
+  // of the default time alone, named kDefaultTimeName.
+  std::optional<RunFrames> frames;
+  // The run directory.
+  std::filesystem::path directory;
+  // Whether the run has completed.
+  RunProgress progress = RunProgress::kCompleted;
+};
+
+// Every run directory in `settings`, a settings' directory: each
+// subdirectory named kDefaultTimeName, or whose name ParseFramesName takes.
+// The run of the default time comes first. The runs of frames follow, in
+// the order of their first frames, then of their last. Every other entry
+// is left out. The list is empty when `settings` does not exist. Fails with
+// kUnavailable when `settings` cannot be read.
+[[nodiscard]] std::expected<std::vector<FoundRun>, base::core::Error> RunsIn(
+    const std::filesystem::path& settings);
+
+// The advice that ends the refusal of a settings' directory with no run in
+// it. `render` is the command that renders the scene into it, and `root`
+// the root it was looked for under: "render the scene first, with
+// 'umbra render shot010.usda', or give the --root it was rendered under
+// (now 'output')".
+[[nodiscard]] std::string RenderFirst(std::string_view render,
+                                      std::string_view root);
+
+// A frame that two run directories of one settings' directory hold.
+struct FrameHeldTwice {
+  // The frame's file below each run directory: "beauty.0024.exr".
+  std::string name;
+  // The run directory where the frame was found first.
+  std::filesystem::path first;
+  // The other run directory that holds the frame.
+  std::filesystem::path second;
+};
+
+// The frames `twice`, as the refusals of `umbra encode` and `umbra stats`
+// list them: "'beauty.0024.exr' in 'output/a/final/1-24' and
+// 'output/a/final/24-48'", separated by "; ". The first ten are named, and
+// the rest counted: "; and 3 more".
+[[nodiscard]] std::string HeldTwiceList(std::span<const FrameHeldTwice> twice);
+
 // The run directories in `settings` whose frames `umbra encode` joins into
 // movies. `settings` is a settings' directory under `root`. The result holds
-// each subdirectory whose name ParseFramesName takes. They are in the order
-// of their first frames, then of their last. The run of the default time
-// alone, a still, is left out, and so is every other entry.
+// the runs of frames of RunsIn, in its order. The run of the default time
+// alone, a still, is left out.
 //
 // Fails with kInvalidArgument when:
 // - `settings` does not exist, or holds no run directory of frames. The

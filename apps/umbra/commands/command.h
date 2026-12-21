@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <string>
 #include <string_view>
 
 #include "command_line.h"
@@ -87,10 +88,19 @@ int Refused(const base::core::Error& error);
 [[nodiscard]] std::expected<void, base::core::Error> InitializeLibraries();
 
 // The scene that `command` works on, which is its one argument. The
-// command is `render` or `encode`. Fails with kInvalidArgument when the
-// command has no argument, or more than one.
+// command is `render`, `encode` or `stats`. Fails with kInvalidArgument when
+// the command has no argument, or more than one.
 [[nodiscard]] std::expected<std::string_view, base::core::Error> SceneOf(
     const cli::ParsedCommand& command);
+
+// The command line of `umbra <command>` on `scene`, as a command names the
+// next one to run: "umbra stats shots/shot010.usda". --render-settings
+// follows when `settings` is not empty, and --root when `root` is not
+// coordinator::directory::kDefaultRoot.
+[[nodiscard]] std::string SceneCommand(std::string_view command,
+                                       std::string_view scene,
+                                       std::string_view settings,
+                                       std::string_view root);
 
 // The render plan of `scene`, with the RenderSettings prim named
 // `settings`. Empty `settings` selects the stage's renderSettingsPrimPath

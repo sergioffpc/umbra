@@ -1,40 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How `umbra stats` chooses what to show of a run. See
-// apps/umbra/commands/stats.h.
+// How `umbra stats` finds a scene's runs, and chooses what to show of them.
+// See apps/umbra/commands/stats.h for the steps.
 //
-// 1. Check the options: one run, a --node that is a number, and no --node
-//    with --json or --compare.
-// 2. Read the run's stats files.
-// 3. Choose the frames: the one of --frame, or all of them.
-// 4. With --compare, read the base run too, and choose its frames alike.
-// 5. Print them: as JSON with --json, as one frame's detail when there is
-//    one frame, or as the run's totals. --node needs one frame. With
-//    --compare, print the comparison instead (apps/umbra/stats_compare.h).
+// The runs and the base are each a scene, a settings' name and a root. The
+// base's three default to the runs' own. A base of the stage's settings
+// thus takes the name the runs' stage gives, and the command reads no
+// stage of the base.
+// The command line that renders either side names --render-settings when
+// that side's stage may not choose it.
 
 #include "commands/stats.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <print>
 #include <span>
+#include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "command_line.h"
 #include "commands/command.h"
+#include "frames.h"
 #include "stats_compare.h"
 #include "stats_files.h"
 #include "stats_view.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/coordinator/directory/run_directory.h"
 
 namespace umbra::commands {
 namespace {
@@ -42,6 +47,7 @@ namespace {
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 using ::umbra::stats::FrameFile;
+using ::umbra::stats::JoinedRuns;
 
 // How `umbra stats` writes the figures.
 enum class StatsOutput : std::uint8_t {
@@ -51,18 +57,42 @@ enum class StatsOutput : std::uint8_t {
   kJson,
 };
 
+// The base of --compare, --compare-render-settings and --compare-root.
+// Each is empty for the runs' own, and views argv.
+struct BaseOptions {
+  // The base's scene.
+  std::string_view scene;
+  // The name of the base's RenderSettings prim.
+  std::string_view settings;
+  // The base's root.
+  std::string_view root;
+};
+
+// The runs of one scene and one render settings, under one root.
+struct SettingsRuns {
+  // The path of the USD file the runs rendered, as given. It views argv.
+  std::string_view scene;
+  // The name of the RenderSettings prim, as the command line gives it.
+  // Empty means the stage's.
+  std::string given;
+  // The name of the RenderSettings prim: `given`, or the stage's.
+  std::string settings;
+  // The root of the run directories. It views argv or static storage.
+  std::string_view root = coordinator::directory::kDefaultRoot;
+};
+
 // What `umbra stats` shows.
 struct StatsRequest {
-  // The run directory, or one stats file. It views argv.
-  std::string_view run;
+  // The runs. Their settings stay empty until the stage gives them.
+  SettingsRuns runs;
   // The frame of --frame, or empty for every frame. It views argv.
   std::string_view frame;
   // The render node of --node, or none for every one.
   std::optional<std::uint64_t> node;
   // How the figures are written.
   StatsOutput output = StatsOutput::kText;
-  // The base run of --compare, or empty for none. It views argv.
-  std::string_view base_run;
+  // The base the runs are compared with, or none.
+  std::optional<BaseOptions> base;
 };
 
 // A usage error of `umbra stats`, saying `message`.
@@ -85,26 +115,81 @@ std::expected<std::uint64_t, Error> ParseNode(std::string_view text) {
   return node;
 }
 
-// Reads the run and options of `umbra stats`. Fails with kInvalidArgument
-// when there is not exactly one run, --node is not a number, or --node
-// comes with --json.
-std::expected<StatsRequest, Error> ParseStats(const cli::ParsedCommand& stats) {
-  if (stats.arguments().size() != 1) {
+// Checks that each option of `stats` that takes a value has one. Fails
+// with kInvalidArgument, naming the first that is given empty.
+std::expected<void, Error> CheckValues(const cli::ParsedCommand& stats) {
+  for (const std::string_view option : {
+           "render-settings",
+           "root",
+           "compare",
+           "compare-render-settings",
+           "compare-root",
+       }) {
+    if (stats.Count(option) > 0 && stats.Value(option).empty()) {
+      return std::unexpected(
+          StatsUsage(std::format("--{} needs a value", option)));
+    }
+  }
+  return {};
+}
+
+// The base of `stats`, or none when no base option is given.
+std::optional<BaseOptions> BaseOptionsOf(const cli::ParsedCommand& stats) {
+  if (stats.Count("compare") == 0 &&
+      stats.Count("compare-render-settings") == 0 &&
+      stats.Count("compare-root") == 0) {
+    return std::nullopt;
+  }
+  return BaseOptions{
+      .scene = stats.Value("compare"),
+      .settings = stats.Value("compare-render-settings"),
+      .root = stats.Value("compare-root"),
+  };
+}
+
+// Checks the options of `request` that exclude each other. Fails with
+// kInvalidArgument for --node with --json or with a base.
+std::expected<void, Error> CheckExclusive(const StatsRequest& request) {
+  if (request.node.has_value() && request.output == StatsOutput::kJson) {
     return std::unexpected(
-        StatsUsage("give one run directory, or one stats file"));
+        StatsUsage("--json writes every render node; leave out --node"));
+  }
+  if (request.node.has_value() && request.base.has_value()) {
+    return std::unexpected(StatsUsage(
+        "--compare compares devices by name over the render nodes; leave "
+        "out --node"));
+  }
+  return {};
+}
+
+// Reads the scene and options of `umbra stats`. Fails with
+// kInvalidArgument when there is not exactly one scene, an option is
+// given empty, --node is not a number, or --node comes with --json or a
+// base.
+std::expected<StatsRequest, Error> ParseStats(const cli::ParsedCommand& stats) {
+  const auto scene = SceneOf(stats);
+  if (!scene.has_value()) {
+    return std::unexpected(scene.error());
+  }
+  if (auto checked = CheckValues(stats); !checked.has_value()) {
+    return std::unexpected(checked.error());
   }
   StatsRequest request{
-      .run = stats.arguments().front(),
+      .runs =
+          {
+              .scene = *scene,
+              .given = std::string(stats.Value("render-settings")),
+              .settings = {},
+              .root = stats.Count("root") > 0
+                          ? stats.Value("root")
+                          : coordinator::directory::kDefaultRoot,
+          },
       .frame = stats.Value("frame"),
       .node = std::nullopt,
       .output =
           stats.Count("json") > 0 ? StatsOutput::kJson : StatsOutput::kText,
-      .base_run = stats.Value("compare"),
+      .base = BaseOptionsOf(stats),
   };
-  if (stats.Count("compare") > 0 && request.base_run.empty()) {
-    return std::unexpected(
-        StatsUsage("--compare takes the base run's directory"));
-  }
   if (stats.Count("node") > 0) {
     const auto node = ParseNode(stats.Value("node"));
     if (!node.has_value()) {
@@ -112,16 +197,106 @@ std::expected<StatsRequest, Error> ParseStats(const cli::ParsedCommand& stats) {
     }
     request.node = *node;
   }
-  if (request.node.has_value() && request.output == StatsOutput::kJson) {
-    return std::unexpected(
-        StatsUsage("--json writes every render node; leave out --node"));
-  }
-  if (request.node.has_value() && !request.base_run.empty()) {
-    return std::unexpected(StatsUsage(
-        "--compare compares devices by name over the render nodes; leave "
-        "out --node"));
+  if (auto checked = CheckExclusive(request); !checked.has_value()) {
+    return std::unexpected(checked.error());
   }
   return request;
+}
+
+// The runs of `request`, with their settings' name: --render-settings, or
+// the stage's. On failure, Resolve reports the error and returns the exit
+// status: a failure when the libraries or the scene cannot be read, and a
+// usage error when the stage chooses no single RenderSettings prim.
+std::expected<SettingsRuns, int> Resolve(const StatsRequest& request) {
+  SettingsRuns runs = request.runs;
+  if (!runs.given.empty()) {
+    runs.settings = runs.given;
+    return runs;
+  }
+  if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
+    return std::unexpected(Failure(initialized.error()));
+  }
+  auto plan = ReadScenePlan(runs.scene, {});
+  if (!plan.has_value()) {
+    return std::unexpected(plan.error());
+  }
+  runs.settings = std::move(plan->settings);
+  return runs;
+}
+
+// The base `options`, of the runs `runs`. Each of its scene, settings and
+// root defaults to the runs' own. Its command line names the settings,
+// unless both sides take them from the same stage.
+SettingsRuns BaseOf(const BaseOptions& options, const SettingsRuns& runs) {
+  SettingsRuns base = runs;
+  if (!options.scene.empty()) {
+    base.scene = options.scene;
+  }
+  if (!options.settings.empty()) {
+    base.settings = std::string(options.settings);
+  }
+  if (!options.root.empty()) {
+    base.root = options.root;
+  }
+  const bool same_stage = runs.given.empty() && base.scene == runs.scene &&
+                          options.settings.empty();
+  base.given = same_stage ? std::string() : base.settings;
+  return base;
+}
+
+// The settings' directory of `runs`.
+std::filesystem::path DirectoryOf(const SettingsRuns& runs) {
+  return coordinator::directory::SettingsDirectory(runs.root, runs.scene,
+                                                   runs.settings);
+}
+
+// How many frames `run` renders: 1 for the default time. A count beyond 32
+// bits is clamped, as the line that counts it needs no more.
+base::quantity::FrameCount FrameCountOf(
+    const coordinator::directory::FoundRun& run) {
+  if (!run.frames.has_value()) {
+    return base::quantity::FrameCount(1);
+  }
+  const auto frames = umbra::Frames::Of(
+      {.start = run.frames->first, .end = run.frames->last}, run.frames->step);
+  const std::uint64_t count = frames.has_value()
+                                  ? frames->count()
+                                  : std::numeric_limits<std::uint32_t>::max();
+  return base::quantity::FrameCount(
+      static_cast<std::uint32_t>(std::min<std::uint64_t>(
+          count, std::numeric_limits<std::uint32_t>::max())));
+}
+
+// Joins the stats files of every run directory of `runs`. Fails with
+// kInvalidArgument when there is no run directory, naming the command that
+// renders one, and as stats::JoinRuns does. Fails with kUnavailable when
+// the settings' directory cannot be read.
+std::expected<JoinedRuns, Error> Join(const SettingsRuns& runs) {
+  const std::filesystem::path settings = DirectoryOf(runs);
+  const auto found = coordinator::directory::RunsIn(settings);
+  if (!found.has_value()) {
+    return std::unexpected(
+        Error(found.error().code(),
+              std::format("stats: {}", found.error().message())));
+  }
+  if (found->empty()) {
+    return std::unexpected(StatsUsage(std::format(
+        "there is no run in '{}'; {}", settings.string(),
+        coordinator::directory::RenderFirst(
+            SceneCommand("render", runs.scene, runs.given, runs.root),
+            runs.root))));
+  }
+  std::vector<stats::RunToJoin> joined;
+  joined.reserve(found->size());
+  for (const coordinator::directory::FoundRun& run : *found) {
+    joined.push_back({
+        .directory = run.directory,
+        .name = run.directory.filename().string(),
+        .frames = FrameCountOf(run),
+        .progress = run.progress,
+    });
+  }
+  return stats::JoinRuns(joined);
 }
 
 // Prints the JSON of `frames`. Fails as the serializer does.
@@ -134,9 +309,11 @@ std::expected<void, Error> PrintJson(std::span<const FrameFile> frames) {
   return {};
 }
 
-// Prints `frames`, as `request` asks. Fails with kInvalidArgument for a
-// --node with several frames, or a render node the frame lacks.
+// Prints `frames` of `joined`, as `request` asks. Fails with
+// kInvalidArgument for a --node with several frames, or a render node the
+// frame lacks.
 std::expected<void, Error> PrintStats(const StatsRequest& request,
+                                      const JoinedRuns& joined,
                                       std::span<const FrameFile> frames) {
   if (request.output == StatsOutput::kJson) {
     return PrintJson(frames);
@@ -151,9 +328,9 @@ std::expected<void, Error> PrintStats(const StatsRequest& request,
   }
   if (request.node.has_value()) {
     return std::unexpected(StatsUsage(
-        "--node shows one frame; choose it with --frame in a run of several"));
+        "--node shows one frame; choose it with --frame among several"));
   }
-  std::print("{}", stats::RunText(frames));
+  std::print("{}", stats::RunText(frames, joined.not_completed));
   return {};
 }
 
@@ -197,35 +374,49 @@ std::expected<std::span<const FrameFile>, Error> Choose(
   return frames.subspan(*found, 1);
 }
 
-// Reads the run at `path`, then keeps the frames that `frame` chooses.
-// Fails as ReadStats and Choose do.
-std::expected<std::vector<FrameFile>, Error> ReadChosen(
-    std::string_view path, std::string_view frame) {
-  auto frames = stats::ReadStats(std::filesystem::path(path));
-  if (!frames.has_value()) {
-    return std::unexpected(frames.error());
+// Prints the comparison of `current`, the frames of `runs` that --frame
+// chooses, with the base `options` of `request`. Fails with
+// kInvalidArgument when the base is the runs themselves, and as Join,
+// Choose and PrintComparison do.
+std::expected<void, Error> Compare(const StatsRequest& request,
+                                   const BaseOptions& options,
+                                   const SettingsRuns& runs,
+                                   std::span<const FrameFile> current) {
+  const SettingsRuns base = BaseOf(options, runs);
+  if (DirectoryOf(base).lexically_normal() ==
+      DirectoryOf(runs).lexically_normal()) {
+    return std::unexpected(StatsUsage(std::format(
+        "the base is the runs in '{}' themselves; give another scene, "
+        "render settings or root to compare with",
+        DirectoryOf(runs).string())));
   }
-  const auto chosen = Choose(*frames, frame);
+  const auto joined = Join(base);
+  if (!joined.has_value()) {
+    return std::unexpected(joined.error());
+  }
+  const auto chosen = Choose(joined->frames, request.frame);
   if (!chosen.has_value()) {
     return std::unexpected(chosen.error());
   }
-  return std::vector<FrameFile>(chosen->begin(), chosen->end());
+  return PrintComparison(request, *chosen, current);
 }
 
-// Prints what `request` asks, of its run, or of its run compared with its base.
-std::expected<void, Error> Show(const StatsRequest& request) {
-  const auto current = ReadChosen(request.run, request.frame);
-  if (!current.has_value()) {
-    return std::unexpected(current.error());
+// Prints what `request` asks of `runs`, or of `runs` compared with its
+// base.
+std::expected<void, Error> Show(const StatsRequest& request,
+                                const SettingsRuns& runs) {
+  const auto joined = Join(runs);
+  if (!joined.has_value()) {
+    return std::unexpected(joined.error());
   }
-  if (request.base_run.empty()) {
-    return PrintStats(request, *current);
+  const auto chosen = Choose(joined->frames, request.frame);
+  if (!chosen.has_value()) {
+    return std::unexpected(chosen.error());
   }
-  const auto base = ReadChosen(request.base_run, request.frame);
-  if (!base.has_value()) {
-    return std::unexpected(base.error());
+  if (!request.base.has_value()) {
+    return PrintStats(request, *joined, *chosen);
   }
-  return PrintComparison(request, *base, *current);
+  return Compare(request, *request.base, runs, *chosen);
 }
 
 }  // namespace
@@ -235,7 +426,11 @@ int Stats(const cli::ParsedCommand& stats) {
   if (!request.has_value()) {
     return UsageError(request.error());
   }
-  if (auto shown = Show(*request); !shown.has_value()) {
+  const auto runs = Resolve(*request);
+  if (!runs.has_value()) {
+    return runs.error();
+  }
+  if (auto shown = Show(*request, *runs); !shown.has_value()) {
     return Refused(shown.error());
   }
   return kExitSuccess;

@@ -64,6 +64,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -582,6 +583,17 @@ class EndToEndTest : public testing::Test {
     return {std::move(ended), Contents(output)};
   }
 
+  // Runs `umbra stats --root=<root> <options> <scene>`. Returns how it
+  // ended, and its stdout.
+  std::pair<Ended, std::string> StatsOf(std::string_view root,
+                                        const std::filesystem::path& scene,
+                                        std::vector<std::string> options = {}) {
+    options.insert(options.begin(),
+                   std::format("--root={}", (directory_ / root).string()));
+    options.push_back(scene.string());
+    return Stats(std::move(options));
+  }
+
   // Starts `umbra join <options>`. Its stderr goes to a file named after
   // `name`.
   std::unique_ptr<Umbra> Join(std::string_view name,
@@ -1081,73 +1093,208 @@ TEST_F(EndToEndTest, TheRunDirectoryIsNamedAfterTheFramesAndTheStep) {
   EXPECT_FALSE(std::filesystem::exists(FrameOf("run", "1-3x2", 2)));
 }
 
-// A render ends with the command that shows its stats report. `umbra stats`
-// shows the run's totals with the spread of its frames' times, and one
-// frame's render node in detail.
+// A render ends with the command that shows its stats report: `umbra
+// stats` on its scene, with its root. `umbra stats` shows the runs' totals
+// with the spread of their frames' times, and one frame's render node in
+// detail.
 TEST_F(EndToEndTest, StatsShowsTheReportOfTheRunARenderNames) {
   const auto scene = WriteScene(StageOf(3, 24, 16, 8));
   const Ended render = Render("run", scene, {"--devices=cpu0"})->Wait();
   ASSERT_EQ(render.status, 0) << render.errors;
-  const std::string run = RunOf("run", "1-3").string();
-  EXPECT_TRUE(render.errors.contains(std::format("Stats: umbra stats {}", run)))
+  EXPECT_TRUE(render.errors.contains(
+      std::format("Stats: umbra stats {} --root={}\n", scene.string(),
+                  (directory_ / "run").string())))
       << render.errors;
 
-  const auto [ended, totals] = Stats({run});
+  const auto [ended, totals] = StatsOf("run", scene);
   ASSERT_EQ(ended.status, 0) << ended.errors;
   EXPECT_TRUE(totals.contains("Frames 1 to 3: 3 frames in ")) << totals;
   EXPECT_TRUE(totals.contains("\n  frame time: median ")) << totals;
   EXPECT_FALSE(totals.contains("\nFrame 2: ")) << totals;
+  EXPECT_FALSE(totals.contains("runs not completed")) << totals;
 
-  const auto [shown, frame] = Stats({"--frame=2", "--node=1", run});
+  const auto [shown, frame] = StatsOf("run", scene, {"--frame=2", "--node=1"});
   ASSERT_EQ(shown.status, 0) << shown.errors;
   EXPECT_TRUE(frame.contains("\nFrame 2: ")) << frame;
   EXPECT_TRUE(frame.contains("\n  Device cpu0 (cpu): fits\n")) << frame;
 
-  const auto [refused, nothing] = Stats({"--node=1", run});
+  const auto [refused, nothing] = StatsOf("run", scene, {"--node=1"});
   EXPECT_EQ(refused.status, 2) << refused.errors;
   EXPECT_TRUE(nothing.empty()) << nothing;
 }
 
-// A render of one frame names its stats file, which `umbra stats` shows
-// alone.
-TEST_F(EndToEndTest, StatsNamesTheFileOfARunOfOneFrame) {
+// A render of one frame names its scene too, with the --render-settings it
+// was given. `umbra stats` shows the one frame in detail.
+TEST_F(EndToEndTest, StatsShowsTheOneFrameOfARun) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
-  const Ended render = Render("run", scene, {"--devices=cpu0"})->Wait();
+  const Ended render =
+      Render("run", scene, {"--devices=cpu0", "--render-settings=final"})
+          ->Wait();
   ASSERT_EQ(render.status, 0) << render.errors;
-  const std::string file = (RunOf("run", "1-1") / "stats.0001.json").string();
-  EXPECT_TRUE(
-      render.errors.contains(std::format("Stats: umbra stats {}\n", file)))
+  EXPECT_TRUE(render.errors.contains(
+      std::format("Stats: umbra stats {} --render-settings=final --root={}\n",
+                  scene.string(), (directory_ / "run").string())))
       << render.errors;
 
-  const auto [ended, frame] = Stats({file});
+  const auto [ended, frame] =
+      StatsOf("run", scene, {"--render-settings=final"});
   ASSERT_EQ(ended.status, 0) << ended.errors;
   EXPECT_TRUE(frame.contains("\nFrame 1: ")) << frame;
 }
 
-// `umbra stats --compare` compares a run with a base run of the same frames,
-// as text and as JSON. It shows one run's figures only, so it takes no
-// --node.
-TEST_F(EndToEndTest, StatsCompareComparesARunWithABaseRun) {
-  const auto scene = WriteScene(StageOf(3, 24, 16, 8));
-  const Ended base = Render("base", scene, {"--devices=cpu0"})->Wait();
-  ASSERT_EQ(base.status, 0) << base.errors;
-  const Ended current = Render("run", scene, {"--devices=cpu0"})->Wait();
-  ASSERT_EQ(current.status, 0) << current.errors;
-  const std::string against =
-      std::format("--compare={}", RunOf("base", "1-3").string());
-  const std::string run = RunOf("run", "1-3").string();
+// `umbra stats` joins every run of the scene's settings, as `umbra encode`
+// does: two tasks of a render farm show as one run.
+TEST_F(EndToEndTest, StatsJoinsTheRunsOfTheSettings) {
+  const auto scene = WriteScene(StageOf(4, 24, 16, 8));
+  for (const std::string_view frames : {"--frames=1..2", "--frames=3..4"}) {
+    const Ended render =
+        Render("run", scene, {"--devices=cpu0", std::string(frames)})->Wait();
+    ASSERT_EQ(render.status, 0) << render.errors;
+  }
 
-  const auto [ended, text] = Stats({run, against});
+  const auto [ended, totals] = StatsOf("run", scene);
   ASSERT_EQ(ended.status, 0) << ended.errors;
-  EXPECT_TRUE(text.contains("\nFrames 1 to 3: 3 frames in both\n")) << text;
-  EXPECT_TRUE(text.contains("\nFrame 2: ")) << text;
-  EXPECT_TRUE(text.contains(" (was ")) << text;
+  EXPECT_TRUE(totals.contains("Frames 1 to 4: 4 frames in ")) << totals;
+}
 
-  const auto [written, json] = Stats({"--json", run, against});
+// The run of the default time shows its frame, `default`. It joins as one
+// more frame beside the runs of frames.
+TEST_F(EndToEndTest, StatsJoinsTheDefaultTimeAsAFrame) {
+  std::string still = StageOf(2, 24, 16, 8);
+  for (const std::string_view line :
+       {"    startTimeCode = 1\n", "    endTimeCode = 2\n"}) {
+    still.erase(still.find(line), line.size());
+  }
+  const auto scene = WriteScene(still);
+  const Ended rendered = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(rendered.status, 0) << rendered.errors;
+  const auto [one, frame] = StatsOf("run", scene);
+  ASSERT_EQ(one.status, 0) << one.errors;
+  EXPECT_TRUE(frame.contains("\nFrame default: ")) << frame;
+
+  WriteScene(StageOf(2, 24, 16, 8));
+  const Ended frames = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(frames.status, 0) << frames.errors;
+  const auto [both, totals] = StatsOf("run", scene);
+  ASSERT_EQ(both.status, 0) << both.errors;
+  EXPECT_TRUE(totals.contains("Frames default to 2: 3 frames in ")) << totals;
+}
+
+// `umbra stats` refuses a frame that two runs both hold, as `umbra encode`
+// does. The error names the frame and both run directories.
+TEST_F(EndToEndTest, StatsRefusesAFrameThatTwoRunsHold) {
+  const auto scene = WriteScene(StageOf(3, 24, 16, 8));
+  for (const std::string_view frames : {"--frames=1..2", "--frames=2..3"}) {
+    const Ended render =
+        Render("run", scene, {"--devices=cpu0", std::string(frames)})->Wait();
+    ASSERT_EQ(render.status, 0) << render.errors;
+  }
+
+  const auto [ended, nothing] = StatsOf("run", scene);
+  EXPECT_EQ(ended.status, 2) << ended.errors;
+  EXPECT_TRUE(ended.errors.contains(
+      std::format("'stats.0002.json' in '{}' and '{}'",
+                  RunOf("run", "1-2").string(), RunOf("run", "2-3").string())))
+      << ended.errors;
+  EXPECT_TRUE(nothing.empty()) << nothing;
+}
+
+// A run that holds a checkpoint joins with the frames it has written. The
+// totals name it, with how many of its frames have a stats file.
+TEST_F(EndToEndTest, StatsCountsARunNotCompleted) {
+  const auto scene = WriteScene(StageOf(4, 24, 16, 8));
+  for (const std::string_view frames : {"--frames=1..2", "--frames=3..4"}) {
+    const Ended render =
+        Render("run", scene, {"--devices=cpu0", std::string(frames)})->Wait();
+    ASSERT_EQ(render.status, 0) << render.errors;
+  }
+  // The run of 3 to 4 stands for one that was suspended after frame 3.
+  std::ofstream(RunOf("run", "3-4") / "checkpoint") << "bytes";
+  std::filesystem::remove(RunOf("run", "3-4") / "stats.0004.json");
+
+  const auto [ended, totals] = StatsOf("run", scene);
+  ASSERT_EQ(ended.status, 0) << ended.errors;
+  EXPECT_TRUE(totals.contains("Frames 1 to 3: 3 frames in ")) << totals;
+  EXPECT_TRUE(totals.contains("\n  runs not completed: 3-4 (1 of 2 frames)\n"))
+      << totals;
+}
+
+// A scene with no run is a usage error, which names the command that
+// renders it. A run directory or a stats file is no scene: umbra fails to
+// read it.
+TEST_F(EndToEndTest, StatsRefusesAMissingRunAndAPathThatIsNoScene) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  const auto [missing, none] = StatsOf("run", scene);
+  EXPECT_EQ(missing.status, 2) << missing.errors;
+  EXPECT_TRUE(missing.errors.contains(
+      std::format("'umbra render {} --root={}'", scene.string(),
+                  (directory_ / "run").string())))
+      << missing.errors;
+
+  const Ended render = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(render.status, 0) << render.errors;
+  for (const std::filesystem::path& path :
+       {RunOf("run", "1-1"), RunOf("run", "1-1") / "stats.0001.json"}) {
+    const auto [ended, nothing] = Stats({path.string()});
+    EXPECT_EQ(ended.status, 1) << path << ": " << ended.errors;
+    EXPECT_TRUE(nothing.empty()) << nothing;
+  }
+}
+
+// `umbra stats` compares the runs with a base, as text and as JSON. The
+// base is the same scene and settings under another root, other settings
+// of the same scene, or another scene. Each value the base leaves out is
+// the runs' own. A base that is the runs themselves is refused, and so is
+// --node, since a comparison shows one run's figures only.
+TEST_F(EndToEndTest, StatsComparesTheRunsWithTheBaseEachOptionGives) {
+  std::string stage = StageOf(3, 24, 16, 8);
+  const std::string_view settings = "    def RenderSettings \"final\"\n";
+  const std::size_t at = stage.find(settings);
+  const std::size_t end = stage.find("    }\n", at) + 6;
+  std::string preview = stage.substr(at, end - at);
+  preview.replace(preview.find("final"), 5, "preview");
+  stage.insert(end, "\n" + preview);
+  const auto scene = WriteScene(stage);
+  const std::filesystem::path other = directory_ / "other.usda";
+  std::ofstream(other) << stage;
+  for (const auto& [root, path, options] :
+       std::vector<std::tuple<std::string_view, std::filesystem::path,
+                              std::vector<std::string>>>{
+           {"base", scene, {}},
+           {"run", scene, {}},
+           {"run", scene, {"--render-settings=preview"}},
+           {"run", other, {}},
+       }) {
+    std::vector<std::string> rendered{"--devices=cpu0"};
+    rendered.insert(rendered.end(), options.begin(), options.end());
+    const Ended render = Render(root, path, rendered)->Wait();
+    ASSERT_EQ(render.status, 0) << render.errors;
+  }
+
+  for (const std::string& base :
+       {std::format("--compare-root={}", (directory_ / "base").string()),
+        std::string("--compare-render-settings=preview"),
+        std::format("--compare={}", other.string())}) {
+    const auto [ended, text] = StatsOf("run", scene, {base});
+    ASSERT_EQ(ended.status, 0) << base << ": " << ended.errors;
+    EXPECT_TRUE(text.contains("\nFrames 1 to 3: 3 frames in both\n"))
+        << base << ": " << text;
+    EXPECT_TRUE(text.contains(" (was ")) << base << ": " << text;
+  }
+
+  const std::string against =
+      std::format("--compare-root={}", (directory_ / "base").string());
+  const auto [written, json] = StatsOf("run", scene, {"--json", against});
   ASSERT_EQ(written.status, 0) << written.errors;
   EXPECT_TRUE(json.contains(R"("only_in_base":[],"only_in_new":[]})")) << json;
 
-  const auto [refused, nothing] = Stats({"--node=1", run, against});
+  const auto [itself, none] =
+      StatsOf("run", scene, {std::format("--compare={}", scene.string())});
+  EXPECT_EQ(itself.status, 2) << itself.errors;
+  EXPECT_TRUE(itself.errors.contains("themselves")) << itself.errors;
+  EXPECT_TRUE(none.empty()) << none;
+
+  const auto [refused, nothing] = StatsOf("run", scene, {"--node=1", against});
   EXPECT_EQ(refused.status, 2) << refused.errors;
   EXPECT_TRUE(nothing.empty()) << nothing;
 }

@@ -53,6 +53,7 @@
 #include "umbra/base/bridge/usd/usd.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/network/discovery/cluster.h"
 #include "umbra/network/transport/token.h"
 #include "umbra/render/frontend/session/session.h"
@@ -107,6 +108,18 @@ std::expected<std::string_view, Error> SceneOf(
                           command.name(), scenes.size(), command.name())));
   }
   return scenes.front();
+}
+
+std::string SceneCommand(std::string_view command, std::string_view scene,
+                         std::string_view settings, std::string_view root) {
+  std::string line = std::format("umbra {} {}", command, scene);
+  if (!settings.empty()) {
+    line += std::format(" --render-settings={}", settings);
+  }
+  if (root != coordinator::directory::kDefaultRoot) {
+    line += std::format(" --root={}", root);
+  }
+  return line;
 }
 
 std::expected<render::frontend::session::RenderPlan, int> ReadScenePlan(

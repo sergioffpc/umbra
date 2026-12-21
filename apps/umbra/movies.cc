@@ -331,37 +331,16 @@ std::vector<Product> ProductsWithFrames(
   return products;
 }
 
-// The most frames found twice that an error lists. The error counts the
-// others.
-constexpr std::size_t kTwiceListed = 10;
-
-// A frame of a product that two run directories hold.
-struct FrameTwice {
-  // The frame's name below each run directory: "beauty.0024.exr".
-  std::string name;
-  // The run directory where the frame was found first.
-  std::string first;
-  // The other run directory that holds the frame.
-  std::string second;
-};
-
 // The usage error for the frames `twice` of `product`, found in two run
 // directories.
-Error FoundTwice(std::string_view product, std::span<const FrameTwice> twice) {
-  std::string list;
-  for (const auto& [name, first, second] :
-       twice.first(std::min(twice.size(), kTwiceListed))) {
-    list += std::format("{}'{}' in '{}' and '{}'", list.empty() ? "" : "; ",
-                        name, first, second);
-  }
-  if (twice.size() > kTwiceListed) {
-    list += std::format("; and {} more", twice.size() - kTwiceListed);
-  }
+Error FoundTwice(
+    std::string_view product,
+    std::span<const coordinator::directory::FrameHeldTwice> twice) {
   return {ErrorCode::kInvalidArgument,
           std::format("encode: {} has frames in two run directories, so the "
                       "movie would take one of them at random: {}. Delete the "
                       "run directory whose frames do not belong in the movie",
-                      product, list)};
+                      product, coordinator::directory::HeldTwiceList(twice))};
 }
 
 // The frames of a product gathered from the run directories.
@@ -371,7 +350,7 @@ struct Gathered {
   // The directories that hold any of its frames, in the runs' order.
   std::vector<std::filesystem::path> directories;
   // The frames two run directories hold.
-  std::vector<FrameTwice> twice;
+  std::vector<coordinator::directory::FrameHeldTwice> twice;
 
   // Adds the frame `name`, found in `directory`. Notes the frame in `twice`
   // instead when another directory holds it already.
@@ -380,8 +359,8 @@ struct Gathered {
     if (!added) {
       twice.push_back({
           .name = std::move(name),
-          .first = kept->second.string(),
-          .second = directory.string(),
+          .first = kept->second,
+          .second = directory,
       });
     }
   }

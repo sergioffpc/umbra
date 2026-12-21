@@ -16,7 +16,7 @@ The module names the checkpoint's file, and `checkpoint` owns its layout
 (`include/umbra/coordinator/checkpoint/checkpoint_file.h`). The module
 depends on `core` and `quantity`, and on `product` for the render products
 it checks. It does not depend on `checkpoint`. `apps/umbra` calls it from
-`umbra render` and `umbra encode`.
+`umbra render`, `umbra encode` and `umbra stats`.
 
 Public headers (`include/umbra/coordinator/directory/`):
 
@@ -29,8 +29,14 @@ Public headers (`include/umbra/coordinator/directory/`):
     is missing or empty renders from the start. One that holds a checkpoint
     resumes. Any other is refused, and the error says to remove it in the
     words of `RemoveToRenderAgain`.
+  - `RunsIn`: every run directory of a settings' directory, the default
+    time's included, each with whether its run has completed. `umbra stats`
+    joins them all.
   - `CompletedRuns`: the completed run directories of frames, whose frames
     `umbra encode` joins.
+  - `RenderFirst` and `HeldTwiceList`: the words that `umbra encode` and
+    `umbra stats` share, for a settings' directory with no run and for
+    frames that two run directories hold.
   - `RemoveToEncodeAgain`: the same words, for a movie `umbra encode` does
     not replace.
   - `CreateRunDirectory` creates the run directory.

@@ -482,13 +482,16 @@ coordinator::run::RunRequest RunRequestOf(
   };
 }
 
-// Names the command that shows the stats report of the run in `directory`,
-// once the run is over: of its one file for a run of one frame, of
-// `directory` for a run of several. A run that wrote no frame's file names
-// nothing.
-void LogStatsCommand(const std::filesystem::path& directory) {
-  if (const auto path = stats::StatsPathOf(directory); path.has_value()) {
-    UMBRA_LOG_INFO(kCore, "Stats: umbra stats {}", path->string());
+// Names the command that shows the stats report of the runs of
+// `request`'s scene, once the run in `directory` is over. The command
+// joins every run of the scene and its settings, whatever the number of
+// frames. A run that wrote no frame's file names nothing.
+void LogStatsCommand(const RenderRequest& request,
+                     const std::filesystem::path& directory) {
+  if (stats::HasStatsFile(directory)) {
+    UMBRA_LOG_INFO(
+        kCore, "Stats: {}",
+        SceneCommand("stats", request.scene, request.settings, request.root));
   }
 }
 
@@ -573,7 +576,7 @@ int CoordinateRender(const RenderRequest& request, Listening& listening,
     run.awaited = [&child] { return child.JoinOutlook(); };
   }
   const auto figures = coordinator::run::Coordinate(*listening.listener, run);
-  LogStatsCommand(plan->directory);
+  LogStatsCommand(request, plan->directory);
   return ExitOf(*plan, figures);
 }
 
