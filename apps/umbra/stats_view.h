@@ -75,7 +75,9 @@ namespace umbra::stats {
 // The reports of `frames` joined into one object, for a script. It holds
 // `frames`, the reports as they were read, in order, and `totals`. The
 // totals are the `frames` counted, and their `seconds`, `render_seconds`,
-// `denoise_seconds` and `write_seconds` summed. They also give the largest
+// `denoise_seconds` and `write_seconds` summed, and the rays summed by
+// kind, `rays_camera`, `rays_bounce` and `rays_shadow`, when a frame holds
+// rays. They also give the largest
 // `peak_rss_bytes` of the coordinator node, and the IO summed, named as
 // IoFiguresOf names it (apps/umbra/stats_io.h). An IO figure no frame
 // holds is left out.

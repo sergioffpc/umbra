@@ -32,6 +32,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "wire.h"
 
@@ -43,8 +44,8 @@ namespace {
 constexpr std::uint64_t kDeviceFiguresBytes =
     std::uint64_t{8} + 1 + (std::uint64_t{9} * 8) + 8 + 8;
 // The bytes of a device's render of a product: its passes, its batches,
-// three times and its samples dropped.
-constexpr std::uint64_t kProductFiguresBytes = std::uint64_t{6} * 8;
+// three times, its samples dropped and its rays of three kinds.
+constexpr std::uint64_t kProductFiguresBytes = std::uint64_t{9} * 8;
 
 void PutIo(WireWriter& out, const base::machine::IoFigures& figures) {
   PutOptionalDuration(out, figures.blocked);
@@ -217,6 +218,9 @@ void PutDevice(WireWriter& out, const DeviceFigures& device) {
     PutDuration(out, product.time);
     PutDuration(out, product.waiting);
     out.Put(product.dropped_samples);
+    out.Put(product.rays.camera);
+    out.Put(product.rays.bounce);
+    out.Put(product.rays.shadow);
   }
   PutDuration(out, device.waiting);
 }
@@ -236,6 +240,9 @@ DeviceFigures GetDevice(WireReader& wire) {
     rendered.time = GetSeconds(wire);
     rendered.waiting = GetSeconds(wire);
     rendered.dropped_samples = wire.Get<base::quantity::SampleTotal>();
+    rendered.rays.camera = wire.Get<contract::pass::RayCount>();
+    rendered.rays.bounce = wire.Get<contract::pass::RayCount>();
+    rendered.rays.shadow = wire.Get<contract::pass::RayCount>();
   }
   device.waiting = GetSeconds(wire);
   return device;

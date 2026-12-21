@@ -82,6 +82,7 @@ protocol::DeviceProductFigures ProductFiguresOf(
       .time = rendered.time,
       .waiting = rendered.waiting,
       .dropped_samples = rendered.dropped_samples,
+      .rays = rendered.rays,
   };
 }
 

@@ -86,8 +86,11 @@ std::string Report(std::string_view frame, double seconds,
       R"("structures_refit":0,"structures_rebuilt":8,)"
       R"("structures_seconds":0.0015,"tlas_instances":8,)"
       R"("tlas_seconds":0.0001}},"passes":256,"dropped_samples":0,)"
+      R"("rays":{{"camera":67108864,"bounce":134217728,"shadow":67108864}},)"
       R"("products":[{{"passes":256,"batches":126,"batch_seconds":0.067,)"
-      R"("seconds":8.47,"waiting_seconds":0.0084}}],)"
+      R"("seconds":8.47,"waiting_seconds":0.0084,)"
+      R"("rays":{{"camera":67108864,"bounce":134217728,)"
+      R"("shadow":67108864}}}}],)"
       R"("waiting_seconds":0.933}}],)"
       R"("film_wait_seconds":0.0045,"aside_wait_seconds":0.012,)"
       R"("system":{{"major_faults":1,"memory_stalled_seconds":0.0,)"
@@ -169,6 +172,8 @@ TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
            "    structures: 8 rebuilt, 0 refit, 0 kept, 2 ms",
            "    TLAS: 8 instances, 0 ms",
            "    passes: 256 passes in 126 batches, each 67 ms",
+           "    rays: 268.4M, 4.0 a sample, 31.7 Mrays/s (camera 25%, "
+           "bounce 50%, shadow 25%)",
            "    waiting: 933 ms (10%)",
        }) {
     EXPECT_TRUE(HasLine(*text, line)) << "no line '" << line << "' in\n"
@@ -185,6 +190,22 @@ std::string Replaced(std::string report, std::string_view from,
   const std::size_t at = report.find(from);
   EXPECT_NE(at, std::string::npos) << "no '" << from << "' in " << report;
   return at == std::string::npos ? report : report.replace(at, from.size(), to);
+}
+
+// A report without a `rays` member, or of a device that sat the frame
+// out, holds no rays. Its device shows no rays line.
+TEST(StatsViewTest, ADeviceWithoutRaysShowsNoRaysLine) {
+  const std::string report = Replaced(
+      Replaced(
+          Report("null", 9.34),
+          R"("rays":{"camera":67108864,"bounce":134217728,"shadow":67108864},)",
+          ""),
+      R"(,"rays":{"camera":67108864,"bounce":134217728,"shadow":67108864}})",
+      "}");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_FALSE(text->contains("rays")) << *text;
+  EXPECT_TRUE(HasLine(*text, "    waiting: 933 ms (10%)")) << *text;
 }
 
 // The load's IO of Report(), and the write's.
@@ -345,6 +366,7 @@ TEST(StatsViewTest, ARunShowsItsTotalsAndTheSpreadOfItsFrames) {
             "  render: 17.00 s (77%), 8.50 s a frame\n"
             "  denoise: 1.50 s (7%), 750 ms a frame\n"
             "  write: 176 ms (1%), 88 ms a frame\n"
+            "  rays: 536.9M, 4.0 a sample, 31.6 Mrays/s\n"
             "  frame time: median 11.00 s, 95th percentile 12.00 s,"
             " 10.00 s to 12.00 s\n"
             "    ▁█\n"
@@ -461,6 +483,8 @@ TEST(StatsViewTest, TheJoinedReportHoldsTheReportsAndTheirTotals) {
   EXPECT_EQ(*written,
             R"({"frames":2,"seconds":22.0,"render_seconds":17.0,)"
             R"("denoise_seconds":1.5,"write_seconds":0.176,)"
+            R"("rays_camera":134217728,"rays_bounce":268435456,)"
+            R"("rays_shadow":134217728,)"
             R"("peak_rss_bytes":568365056,"load_blocked_seconds":0.0,)"
             R"("load_read_bytes":0,"load_written_bytes":0,)"
             R"("write_read_bytes":0,"write_written_bytes":3751936,)"

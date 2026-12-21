@@ -152,6 +152,49 @@ struct ProductTimes {
 [[nodiscard]] ProductTimes ProductTimesOf(
     const base::bridge::json::Value& report);
 
+// The rays some devices traced, with the samples and the time they took
+// (include/umbra/contract/pass/ray_counts.h). Rays a sample tell how deep
+// the paths went. Rays a second tell how fast the devices traced.
+struct Rays {
+  // The rays from the camera.
+  std::uint64_t camera = 0;
+  // The rays that paths go on along after they meet a surface.
+  std::uint64_t bounce = 0;
+  // The rays toward the lights.
+  std::uint64_t shadow = 0;
+  // The samples the rays were traced for: passes times pixels.
+  std::uint64_t samples = 0;
+  // The time the rays took.
+  Seconds time{};
+
+  // The rays of every kind.
+  [[nodiscard]] std::uint64_t Total() const { return camera + bounce + shadow; }
+
+  // Adds the rays, samples and time of `other`.
+  Rays& operator+=(const Rays& other);
+};
+
+// The rays `device` traced over a frame whose products are `products`.
+// Each of its products' samples are their passes times the product's
+// pixels. Its time is its busy time: its products' time less their
+// waiting. Empty when the device holds no rays, as one that sat the frame
+// out, or a report without a `rays` member.
+[[nodiscard]] std::optional<Rays> DeviceRaysOf(
+    const base::bridge::json::Value& device,
+    std::span<const base::bridge::json::Value> products);
+
+// The rays of every device of every render node of `report`, over the
+// frame's render time. Empty when no device holds rays.
+[[nodiscard]] std::optional<Rays> FrameRaysOf(
+    const base::bridge::json::Value& report);
+
+// The total of `rays`, rays a sample and rays a second:
+// "268.4M, 4.0 a sample, 31.7 Mrays/s". A figure over nothing is left out.
+[[nodiscard]] std::string RaysText(const Rays& rays);
+
+// Each kind's share of the rays: "camera 25%, bounce 50%, shadow 25%".
+[[nodiscard]] std::string RaySharesText(const Rays& rays);
+
 }  // namespace umbra::stats
 
 UMBRA_ASSUME_NONNULL_END

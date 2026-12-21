@@ -71,6 +71,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_counts.h"
+#include "umbra/contract/pass/ray_counts.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -343,6 +344,9 @@ struct DeviceRenderStatistics {
   // each (include/umbra/render/backend/integrator/pixel_sums.h). A sample
   // dropped is a fault in a shader or the scene, so any is worth a warning.
   base::quantity::SampleTotal dropped_samples;
+  // The rays the device traced, by kind
+  // (include/umbra/contract/pass/ray_counts.h).
+  contract::pass::RayCounts rays;
 };
 
 // The render of a product: its sample passes, taken by every device from

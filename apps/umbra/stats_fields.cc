@@ -7,10 +7,12 @@
 #include "stats_fields.h"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <initializer_list>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -196,6 +198,87 @@ std::string BuildOf(const Value& report) {
   return commit.empty()
              ? std::format("umbra {}", Text(*run, "umbra"))
              : std::format("umbra {} ({})", Text(*run, "umbra"), commit);
+}
+
+Rays& Rays::operator+=(const Rays& other) {
+  camera += other.camera;
+  bounce += other.bounce;
+  shadow += other.shadow;
+  samples += other.samples;
+  time += other.time;
+  return *this;
+}
+
+std::optional<Rays> DeviceRaysOf(const Value& device,
+                                 std::span<const Value> products) {
+  const Value* const traced = Child(device, "rays");
+  if (traced == nullptr) {
+    return std::nullopt;
+  }
+  Rays rays{
+      .camera = Count(*traced, "camera").value_or(0),
+      .bounce = Count(*traced, "bounce").value_or(0),
+      .shadow = Count(*traced, "shadow").value_or(0),
+  };
+  // A device's products are in the frame's order, so each takes the pixels
+  // of the frame's product beside it.
+  for (const auto& [product, frame_product] :
+       std::views::zip(Elements(device, "products"), products)) {
+    rays.samples += Count(product, "passes").value_or(0) *
+                    Count(frame_product, "pixels").value_or(0);
+    rays.time += TimeOf(product, "seconds").value_or(Seconds()) -
+                 TimeOf(product, "waiting_seconds").value_or(Seconds());
+  }
+  return rays;
+}
+
+namespace {
+
+// Adds to `frame` the rays of each device of `node` that holds rays, in a
+// frame whose products are `products`.
+void AddNodeRays(std::optional<Rays>& frame, const Value& node,
+                 std::span<const Value> products) {
+  for (const Value& device : Elements(node, "devices")) {
+    if (const auto rays = DeviceRaysOf(device, products)) {
+      frame = frame.value_or(Rays()) += *rays;
+    }
+  }
+}
+
+}  // namespace
+
+std::optional<Rays> FrameRaysOf(const Value& report) {
+  std::optional<Rays> frame;
+  for (const Value& node : Elements(report, "render_nodes")) {
+    AddNodeRays(frame, node, Elements(report, "products"));
+  }
+  if (frame.has_value()) {
+    frame->time = TimeOf(report, "render_seconds").value_or(Seconds());
+  }
+  return frame;
+}
+
+std::string RaysText(const Rays& rays) {
+  const std::uint64_t total = rays.Total();
+  return Joined({
+      base::diagnostic::FormatCount(total),
+      rays.samples > 0 ? std::format("{:.1f} a sample",
+                                     static_cast<double>(total) /
+                                         static_cast<double>(rays.samples))
+                       : std::string(),
+      rays.time > Seconds::zero()
+          ? base::diagnostic::FormatRate(
+                static_cast<double>(total) / rays.time.count(), "rays")
+          : std::string(),
+  });
+}
+
+std::string RaySharesText(const Rays& rays) {
+  const auto share = [total = rays.Total()](std::uint64_t kind) {
+    return total == 0 ? std::uint64_t{0} : ((kind * 100) + (total / 2)) / total;
+  };
+  return std::format("camera {}%, bounce {}%, shadow {}%", share(rays.camera),
+                     share(rays.bounce), share(rays.shadow));
 }
 
 }  // namespace umbra::stats

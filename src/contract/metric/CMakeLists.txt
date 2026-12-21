@@ -14,4 +14,5 @@ umbra_add_module(
   base::diagnostic
   base::identity
   base::machine
-  base::quantity)
+  base::quantity
+  contract::pass)

@@ -13,7 +13,9 @@
 // A device counts the rays of a batch as its own execution strategy allows.
 // It adds them to its BatchLog once the batch ends
 // (include/umbra/contract/pass/batch_log.h). BM_Render reports them as rays
-// per second (benchmarks/device/pipeline/render_throughput.h).
+// per second (benchmarks/device/pipeline/render_throughput.h). The stats
+// report holds them for each device and product, and `umbra stats` shows
+// them (apps/umbra/diagnostics.md).
 
 #pragma once
 

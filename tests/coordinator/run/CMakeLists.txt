@@ -16,6 +16,7 @@ umbra_add_test(
   checkpoints_test.cc
   cluster_map_test.cc
   coordinator_node_test.cc
+  device_report_test.cc
   display_test.cc
   film_interval_test.cc
   frame_measures_test.cc
@@ -60,7 +61,8 @@ target_link_libraries(umbra_coordinator_run_tests PRIVATE
                       umbra_network_transport_test_support)
 target_include_directories(
   umbra_coordinator_run_tests PRIVATE
-  "${PROJECT_SOURCE_DIR}/tests/render/frontend/session")
+  "${PROJECT_SOURCE_DIR}/tests/render/frontend/session"
+  "${PROJECT_SOURCE_DIR}/src/coordinator/run")
 # OpenUSD's Work, whose concurrency the harness limits under ThreadSanitizer,
 # and Sdf, whose layer registry shows that the coordinator node closed its
 # stage. The one source that reads it includes OpenUSD's headers, and so is

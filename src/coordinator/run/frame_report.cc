@@ -38,6 +38,7 @@
 #include <utility>
 #include <vector>
 
+#include "device_report.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/number_format.h"
@@ -306,34 +307,6 @@ std::string_view FitName(contract::metric::CommitFit fit) {
   return fit == contract::metric::CommitFit::kFits ? "fits" : "sat_out";
 }
 
-// A device's render of a product: its passes, its batches and their mean
-// time, its time, and the part of that time spent waiting for work.
-Value DeviceProductOf(const network::protocol::DeviceProductFigures& product) {
-  return Object{
-      {.name = "passes", .value = product.passes.Value()},
-      {.name = "batches", .value = product.batches},
-      {
-          .name = "batch_seconds",
-          .value = product.batches > base::quantity::BatchCount()
-                       ? Value(SecondsOf(product.batch_time))
-                       : Value(),
-      },
-      {.name = "seconds", .value = SecondsOf(product.time)},
-      {.name = "waiting_seconds", .value = SecondsOf(product.waiting)},
-  };
-}
-
-// The samples `device` dropped over the frame, summed over its products.
-base::quantity::SampleTotal DroppedBy(
-    const network::protocol::DeviceFigures& device) {
-  base::quantity::SampleTotal dropped;
-  for (const network::protocol::DeviceProductFigures& product :
-       device.products) {
-    dropped += product.dropped_samples;
-  }
-  return dropped;
-}
-
 // The time `slowdowns`' device was slowed down, in seconds. Null when its
 // heartbeats could not say, without `slowdowns`.
 Value ThrottledSecondsOf(const DeviceSlowdowns* UMBRA_NULLABLE slowdowns) {
@@ -355,9 +328,9 @@ Value ThrottleReasonOf(const DeviceSlowdowns* UMBRA_NULLABLE slowdowns) {
 }
 
 // A device's part of the frame on a render node. It holds the device's name
-// and kind, its fit and its commit. It also holds its passes and render of
-// each product, its time waiting for work, and its time slowed down with
-// the reason, from `node`'s heartbeats.
+// and kind, its fit and its commit. It also holds its passes, its rays and
+// its render of each product, its time waiting for work, and its time slowed
+// down with the reason, from `node`'s heartbeats.
 Value DeviceOf(const network::protocol::DeviceFigures& device,
                const RenderNodeFrame& node) {
   const std::vector<network::protocol::NodeDevice>& joined = node.devices;
@@ -391,6 +364,7 @@ Value DeviceOf(const network::protocol::DeviceFigures& device,
       },
       {.name = "passes", .value = passes},
       {.name = "dropped_samples", .value = DroppedBy(device)},
+      {.name = "rays", .value = DeviceRaysOf(device)},
       {.name = "products", .value = std::move(products)},
       {.name = "waiting_seconds", .value = SecondsOf(device.waiting)},
       {.name = "throttled_seconds", .value = ThrottledSecondsOf(slowdowns)},

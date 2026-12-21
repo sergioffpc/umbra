@@ -188,6 +188,7 @@ std::vector<contract::metric::DeviceRenderStatistics> DevicesOf(
         .time = run.time,
         .waiting = run.batches.waited(),
         .dropped_samples = run.batches.dropped(),
+        .rays = run.batches.rays(),
     });
     passes.push_back(counted.back().passes.Value());
   }

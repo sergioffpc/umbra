@@ -47,6 +47,7 @@
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
@@ -476,13 +477,18 @@ RenderNodeFigures SomeFigures() {
                     .batch_time = std::chrono::duration<double>(0.5),
                     .time = std::chrono::duration<double>(3.0),
                     .waiting = std::chrono::duration<double>(0.125),
-                    .dropped_samples = base::quantity::SampleTotal(37)},
+                    .dropped_samples = base::quantity::SampleTotal(37),
+                    .rays = {.camera = contract::pass::RayCount(1'000),
+                             .bounce = contract::pass::RayCount(2'500),
+                             .shadow =
+                                 contract::pass::RayCount(4'000'000'000'000)}},
                    {.passes = PassCount(4),
                     .batches = base::quantity::BatchCount(1),
                     .batch_time = std::chrono::duration<double>(1.0),
                     .time = std::chrono::duration<double>(1.0),
                     .waiting = {},
-                    .dropped_samples = base::quantity::SampleTotal(0)}},
+                    .dropped_samples = base::quantity::SampleTotal(0),
+                    .rays = {}}},
       .waiting = std::chrono::duration<double>(0.375)};
   cpu.commit.held_bytes = base::quantity::Bytes(1'288'490'188);
   cpu.commit.tlas_time = std::chrono::duration<double>(0.004);
@@ -543,6 +549,8 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(cpu.products.at(0).waiting,
             sent.devices.at(0).products.at(0).waiting);
   EXPECT_EQ(cpu.products.at(0).dropped_samples.Value(), 37U);
+  EXPECT_EQ(cpu.products.at(0).rays, sent.devices.at(0).products.at(0).rays);
+  EXPECT_EQ(cpu.products.at(1).rays, contract::pass::RayCounts{});
   EXPECT_EQ(cpu.products.at(1).time, sent.devices.at(0).products.at(1).time);
   EXPECT_EQ(cpu.waiting, sent.devices.at(0).waiting);
   EXPECT_EQ(read.devices.at(1).name, "gpu0");
@@ -629,7 +637,8 @@ RenderNodeFigures FiguresOfDurations(std::int64_t first, std::int64_t step) {
                     .batch_time = next(),
                     .time = next(),
                     .waiting = next(),
-                    .dropped_samples = base::quantity::SampleTotal(0)}},
+                    .dropped_samples = base::quantity::SampleTotal(0),
+                    .rays = {}}},
       .waiting = next()};
   device.commit.copy_time = next();
   device.commit.structures_time = next();

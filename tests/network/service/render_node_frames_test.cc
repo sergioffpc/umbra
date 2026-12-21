@@ -183,7 +183,8 @@ class LoggedStage final : public NodeStage {
          .batch_time = contract::metric::PhaseTime(0.25),
          .time = contract::metric::PhaseTime(2.0),
          .waiting = contract::metric::PhaseTime(0.25),
-         .dropped_samples = base::quantity::SampleTotal(0)}};
+         .dropped_samples = base::quantity::SampleTotal(0),
+         .rays = {}}};
     finished_ = rendering_;
     return {};
   }
