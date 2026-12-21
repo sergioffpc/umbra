@@ -8,6 +8,77 @@ Before 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
+### ⚠ Breaking Changes
+
+- Write a run's directory under output/ by default
+- Split the aside wait from the film wait
+- Keep every schema at 1, and check the dry-run line's build
+- Choose the render settings by their prim's name
+
+### Added
+
+- Show the sampled waits on the progress's IO line
+- Type sizes as Bytes and shares as Fraction
+- **protocol:** Carry the sampled waits as nanoseconds
+- **quantity:** Name the identities, indices and counts of a run
+- Relay a pipe's lines above the progress line
+- **transport:** Name the render node's host in its hello
+- **service:** Beat from the run on, while the stage opens
+- **protocol:** Carry the render node's sampled waits in its heartbeat
+- Count the render nodes of the machine on the IO line
+- **core:** Mark constant tables that single-source code indexes
+- **gpu:** Run the path tracer as a wavefront on the GPU
+- **device:** Render on the GPUs by default
+- **ci:** Choose a change's checks by the components it touches
+- **lint:** Lint each kind of file in a job of its own
+- **ci:** Classify the files of a dispatched run
+- **deps:** Build only the missing layers, and dispatch only for news
+- **ci:** Follow a push's files, in ci and codeql
+- **ci:** Start a night only for more than documents
+- **ci:** Name each job after what it runs
+- **gpu:** Sleep a GPU's host thread while it waits for a batch
+- **metric:** Say when a device renders too little to pay for itself
+- **device:** Measure the CPU and the GPU rendering together
+- **device:** A GPU that fails as it renders sits out
+- **device:** Count the rays devices trace, and report rays per second
+- Leave a product's tail to the faster devices
+- Size a device's first batch when it starts ahead of the others
+- Share passes by rate and count the tail in whole passes
+- Start every frame's render phase at its first commit
+- Carry a render node's host films from frame to frame
+
+### Fixed
+
+- Build the fuzz targets against typed sizes and shares
+- **camera:** Give 0 as the frame time of a span that is no number
+- **transport:** Drop an include the typed render node id leaves unused
+- Write the forked render node's lines through its coordinator node
+- Relay a forked render node's SIGQUIT report while its reader lives
+- **ci:** Find the bench base past idle nights; name lint's profiles
+- **service:** Send kReady after every heartbeat built before it
+- **protocol:** Refuse a film interval that rounds past the largest count
+- **ci:** Keep a fuzz job's crash from exhausting the API rate limit
+- **protocol:** Refuse a duration in seconds that would not cross back
+- **ci:** Check the versions manifest and the prose of every change
+- **ci:** Fuzz a change to the fuzz runner, and name its jobs
+- **ci:** Run ci-night on every event, so that no job skips with it
+- **protocol:** Send figures read from the wire as the same bytes
+- **protocol:** Hold a block's film interval in whole nanoseconds
+- Wait for every device a product expects before a large batch
+- Record the same header paths in every build tree
+- **penumbra:** Drive podman's REST API and chisel the penumbra image
+- Refuse unknown render settings as a usage error
+- Lose a joining render node that is silent for 5 s
+- Count a render node's handed-over passes without the films' locks
+- Refuse a partial film of passes its sender does not hold
+- Give each render node its own send path on the coordinator node
+
+### Performance
+
+- **pixel:** Start the filter's inversion from a table of its inverse
+
 ## [0.5.0] - 2026-12-17
 
 ### ⚠ Breaking Changes

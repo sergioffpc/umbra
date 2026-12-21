@@ -25,5 +25,5 @@ outside a git checkout. A job's image must hold umbra of the same version
 and commit.
 """
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 __commit__ = "unknown"
