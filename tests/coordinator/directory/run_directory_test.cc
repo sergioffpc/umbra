@@ -296,7 +296,7 @@ TEST(CompletedRunsTest, AreTheRunDirectoriesOfFramesInTheirOrder) {
   MakeRun(scratch.path(), "01-24");
   WriteFile(scratch.path() / "beauty.mp4");
 
-  const auto runs = CompletedRuns(scratch.path(), "output");
+  const auto runs = CompletedRuns(scratch.path(), "output", "umbra render");
 
   ASSERT_TRUE(runs.has_value()) << runs.error().message();
   EXPECT_EQ(*runs, (std::vector{early, middle, late}));
@@ -310,7 +310,7 @@ TEST(CompletedRunsTest, RefusesARunThatHasNotCompleted) {
   const std::filesystem::path suspended = MakeRun(scratch.path(), "25-48");
   WriteFile(suspended / kCheckpointFile);
 
-  const auto runs = CompletedRuns(scratch.path(), "output");
+  const auto runs = CompletedRuns(scratch.path(), "output", "umbra render");
 
   ASSERT_FALSE(runs.has_value());
   EXPECT_EQ(runs.error().code(), ErrorCode::kInvalidArgument);
@@ -319,18 +319,22 @@ TEST(CompletedRunsTest, RefusesARunThatHasNotCompleted) {
   EXPECT_FALSE(runs.error().message().contains("--resume"));
 }
 
-// CompletedRuns refuses a settings' directory with no run of frames. The
-// cases are a missing directory, and one that holds only a still's run.
+// CompletedRuns refuses a settings' directory with no run of frames, and
+// names the command that renders it. The cases are a missing directory, and
+// one that holds only a still's run.
 TEST(CompletedRunsTest, RefusesASettingsDirectoryWithoutARunOfFrames) {
   const checkpoint::ScratchDirectory scratch;
 
-  const auto missing = CompletedRuns(scratch.path() / "none", "output");
+  const auto missing = CompletedRuns(scratch.path() / "none", "output",
+                                     "umbra render shot010.usda");
   ASSERT_FALSE(missing.has_value());
   EXPECT_EQ(missing.error().code(), ErrorCode::kInvalidArgument);
   EXPECT_TRUE(missing.error().message().contains("output"));
+  EXPECT_TRUE(
+      missing.error().message().contains("with 'umbra render shot010.usda'"));
 
   MakeRun(scratch.path(), "default");
-  const auto still = CompletedRuns(scratch.path(), "output");
+  const auto still = CompletedRuns(scratch.path(), "output", "umbra render");
   ASSERT_FALSE(still.has_value());
   EXPECT_EQ(still.error().code(), ErrorCode::kInvalidArgument);
 }
