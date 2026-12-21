@@ -136,6 +136,19 @@ std::expected<std::vector<umbra::movie::Sequence>, Error> ReadSequences(
   return sequences;
 }
 
+// The `umbra render` command that renders what `request` encodes: its
+// scene, under its render settings and root when they are not the default.
+std::string RenderCommand(const EncodeRequest& request) {
+  std::string command = std::format("umbra render {}", request.scene);
+  if (!request.settings.empty()) {
+    command += std::format(" --render-settings={}", request.settings);
+  }
+  if (request.root != coordinator::directory::kDefaultRoot) {
+    command += std::format(" --root={}", request.root);
+  }
+  return command;
+}
+
 // The movies that `umbra encode` makes, all checked: each product's movie,
 // and the sequence of its frames, in the same order.
 struct EncodePlan {
@@ -159,8 +172,8 @@ std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
   const std::filesystem::path settings =
       coordinator::directory::SettingsDirectory(request.root, request.scene,
                                                 plan->settings);
-  const auto runs =
-      coordinator::directory::CompletedRuns(settings, request.root);
+  const auto runs = coordinator::directory::CompletedRuns(
+      settings, request.root, RenderCommand(request));
   if (!runs.has_value()) {
     return std::unexpected(Refused(runs.error()));
   }

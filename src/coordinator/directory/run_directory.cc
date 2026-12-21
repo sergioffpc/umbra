@@ -282,7 +282,8 @@ std::expected<void, Error> CreateRunDirectory(
 }
 
 std::expected<std::vector<std::filesystem::path>, Error> CompletedRuns(
-    const std::filesystem::path& settings, std::string_view root) {
+    const std::filesystem::path& settings, std::string_view root,
+    std::string_view render) {
   auto runs = RunsOfFrames(settings);
   if (!runs.has_value()) {
     return std::unexpected(runs.error());
@@ -291,9 +292,9 @@ std::expected<std::vector<std::filesystem::path>, Error> CompletedRuns(
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
               std::format("encode: there is no run of frames in '{}'; render "
-                          "the scene first, or give the --root it was "
-                          "rendered under (now '{}')",
-                          settings.string(), root)));
+                          "the scene first, with '{}', or give the --root it "
+                          "was rendered under (now '{}')",
+                          settings.string(), render, root)));
   }
   std::vector<std::filesystem::path> directories;
   for (auto& [frames, directory] : *runs) {

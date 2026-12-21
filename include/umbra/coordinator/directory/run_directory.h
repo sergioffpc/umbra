@@ -211,14 +211,16 @@ ClassifyRunDirectory(const std::filesystem::path& directory);
 //
 // Fails with kInvalidArgument when:
 // - `settings` does not exist, or holds no run directory of frames. The
-//   error names `settings` and the root;
+//   error names `settings`, `render`, the command that renders the scene
+//   into it, and the root;
 // - a run directory holds a checkpoint, so its run has not completed. The
 //   error names the run directory, and suggests `umbra render`, which
 //   resumes it.
 // Fails with kUnavailable when `settings` cannot be read.
 [[nodiscard]] std::expected<std::vector<std::filesystem::path>,
                             base::core::Error>
-CompletedRuns(const std::filesystem::path& settings, std::string_view root);
+CompletedRuns(const std::filesystem::path& settings, std::string_view root,
+              std::string_view render);
 
 }  // namespace umbra::coordinator::directory
 
