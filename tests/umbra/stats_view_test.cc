@@ -15,7 +15,8 @@
 // - the films line shows the bytes received a second of the render, but
 //   not for a lost render node or a render of no time;
 // - a run's totals sum the IO of its frames, network bytes included;
-// - a hint fired by several frames shows once;
+// - the hints of a rule show once, the slowest frame's, with how many
+//   frames fired it;
 // - the joined JSON holds the reports and their totals.
 //
 // The reports are written here as the coordinator node writes them, from the
@@ -357,7 +358,32 @@ TEST(StatsViewTest, ARunShowsItsTotalsAndTheSpreadOfItsFrames) {
             "  write IO: 0 B read, 3.58 MiB written\n"
             "  films: 216 MiB received, 13.3 MB/s\n"
             "hint: the CPU limit held umbra back\n"
-            "      podman run --cpus=12 ...\n");
+            "      podman run --cpus=12 ...\n"
+            "      in 2 of 2 frames, as in frame 2, the slowest\n");
+}
+
+// A cpu-pressure hint whose finding gives `waited`, the frame's own figure.
+std::string PressureHint(std::string_view waited) {
+  return std::format(
+      R"(,"hints":[{{"rule":"cpu-pressure","figures":{{}},)"
+      R"("finding":"umbra's threads waited for a CPU {}","remedy":"top"}}])",
+      waited);
+}
+
+TEST(StatsViewTest, ARunShowsTheHintsOfARuleOnceFromItsSlowestFrame) {
+  const std::string text = RunText(Frames({
+      Report("1", 10.0, {}, PressureHint("100 ms")),
+      Report("2", 12.0, {}, PressureHint("700 ms")),
+      Report("3", 11.0),
+      Report("4", 9.0, {}, PressureHint("50 ms")),
+  }));
+  EXPECT_TRUE(HasLine(text, "hint: umbra's threads waited for a CPU 700 ms"))
+      << text;
+  EXPECT_FALSE(text.contains("100 ms")) << text;
+  EXPECT_FALSE(text.contains("waited for a CPU 50 ms")) << text;
+  EXPECT_TRUE(
+      HasLine(text, "      in 3 of 4 frames, as in frame 2, the slowest"))
+      << text;
 }
 
 TEST(StatsViewTest, ARunNamesTheFramesOverOneAndAHalfTimesTheMedian) {

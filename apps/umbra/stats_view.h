@@ -31,8 +31,10 @@
 // times and render times spread follows, each with its sparkline
 // (apps/umbra/stats_spread.h), and the frames whose time stands out. Its
 // slowest frame, its largest peak memory and its IO summed
-// (apps/umbra/stats_io.h) come next, then the hints of every frame, each
-// once.
+// (apps/umbra/stats_io.h) come next. The hints end it, one for each rule:
+// the hint of the slowest frame that fired the rule, and how many frames
+// fired it. A hint's figures are its frame's, so each frame's hint of a
+// rule differs.
 //
 // The text reads only the fields it shows. A field that is absent or null
 // leaves out its line, or its part of a line. So a lost render node shows
@@ -66,9 +68,8 @@ namespace umbra::stats {
     const base::bridge::json::Value& report, std::optional<std::uint64_t> node);
 
 // The text of a run of several frames, ending with a newline: the run's
-// totals, the spread of its frames' times, and the hints of every frame,
-// each once.
-// `frames` holds one frame at least.
+// totals, the spread of its frames' times, and one hint for each rule the
+// frames fired. `frames` holds one frame at least.
 [[nodiscard]] std::string RunText(std::span<const FrameFile> frames);
 
 // The reports of `frames` joined into one object, for a script. It holds

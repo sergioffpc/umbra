@@ -367,24 +367,65 @@ std::string HintText(const Value& hint) {
   });
 }
 
-// The hints of `reports`, as the log writes them, in the order they fired.
-std::vector<std::string> HintTexts(std::span<const Value* const> reports) {
-  std::vector<std::string> texts;
-  for (const Value* const report : reports) {
-    for (const Value& hint : Elements(*report, "hints")) {
-      texts.push_back(HintText(hint));
-    }
+// A rule's hints over a run: the hint shown, and how many frames fired it.
+struct RuleHints {
+  // The rule's name, as the hints give it.
+  std::string_view rule;
+  // The hint shown: the one of the slowest frame that fired the rule.
+  const Value* hint;
+  // The report of that frame.
+  const Value* frame;
+  // The frames that fired the rule.
+  std::uint64_t frames = 0;
+  // The last frame that fired the rule, so that a frame counts once.
+  const Value* last;
+};
+
+// Counts `hint` of the frame `report` in `fired`, where its rule may be
+// already. The hint of the slower frame is the one shown.
+void Fire(std::vector<RuleHints>& fired, const Value& report,
+          const Value& hint) {
+  const std::string_view rule = Text(hint, "rule");
+  const auto found = std::ranges::find(fired, rule, &RuleHints::rule);
+  if (found == fired.end()) {
+    fired.push_back({
+        .rule = rule,
+        .hint = &hint,
+        .frame = &report,
+        .frames = 1,
+        .last = &report,
+    });
+    return;
   }
-  return texts;
+  if (found->last != &report) {
+    ++found->frames;
+    found->last = &report;
+  }
+  if (TimeOf(report, "seconds").value_or(Seconds()) >
+      TimeOf(*found->frame, "seconds").value_or(Seconds())) {
+    found->hint = &hint;
+    found->frame = &report;
+  }
 }
 
-// Adds the hints of `reports`, each once, in the order they first fired.
+// Adds one hint per rule the frames of `reports` fired, in the order the
+// rules first fired. A hint's figures are its frame's, so the hints of a
+// rule differ from frame to frame. The hint shown is the slowest frame's.
+// Over several frames, a line says how many fired the rule.
 void AddHints(Lines& lines, std::span<const Value* const> reports) {
-  std::vector<std::string> shown;
-  for (std::string& text : HintTexts(reports)) {
-    if (!std::ranges::contains(shown, text)) {
-      lines.Add(0, text);
-      shown.push_back(std::move(text));
+  std::vector<RuleHints> fired;
+  for (const Value* const report : reports) {
+    for (const Value& hint : Elements(*report, "hints")) {
+      Fire(fired, *report, hint);
+    }
+  }
+  for (const RuleHints& rule : fired) {
+    lines.Add(0, HintText(*rule.hint));
+    if (reports.size() > 1) {
+      lines.Add(3, std::format("in {} of {}, as in frame {}, the slowest",
+                               rule.frames,
+                               Counted(reports.size(), "frame", "frames"),
+                               FrameName(*rule.frame)));
     }
   }
 }
