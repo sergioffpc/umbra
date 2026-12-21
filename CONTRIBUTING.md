@@ -199,7 +199,8 @@ it up.
 
 The devcontainer pulls a prebuilt image, pinned by content hash in
 `.devcontainer/`. Every machine and every CI run thus uses the same LLVM
-23.1.7 toolchain (clang, libc++, compiler-rt, libunwind, lld, lldb). They
+toolchain (clang, libc++, compiler-rt, libunwind, lld, lldb). Its version
+is the tag of the `llvm-project` row of `third_party/versions.md`. They
 also use the same third-party libraries. You never compile the toolchain
 locally. The pinned tag is a manifest list of two images, `linux/amd64`
 and `linux/arm64`. The deps workflow builds each natively, and Podman
