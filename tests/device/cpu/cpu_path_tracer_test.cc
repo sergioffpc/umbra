@@ -166,7 +166,7 @@ class Stage {
   }
 
   // The X, Y and Z of every pixel of a square image of `side` pixels. The
-  // image is seen from `view`, with `samples` samples a pixel. The device's
+  // image is seen from `view`, with `samples` samples per pixel. The device's
   // tiles are `tile_size` pixels a side.
   [[nodiscard]] std::vector<float> Render(
       const View& view, std::int32_t side, std::uint32_t samples,
@@ -177,7 +177,7 @@ class Stage {
   }
 
   // The rays a device traces to render the image of `side` pixels a side
-  // that Render renders, with `samples` samples a pixel.
+  // that Render renders, with `samples` samples per pixel.
   [[nodiscard]] contract::pass::RayCounts RaysOf(const View& view,
                                                  std::int32_t side,
                                                  std::uint32_t samples) const {
@@ -189,7 +189,7 @@ class Stage {
   }
 
  private:
-  // A square image: its pixels a side, and its samples a pixel.
+  // A square image: its pixels a side, and its samples per pixel.
   struct Image {
     std::int32_t side = 0;
     std::uint32_t samples = 0;

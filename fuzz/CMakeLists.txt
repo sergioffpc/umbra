@@ -73,7 +73,7 @@ if(UMBRA_SANITIZER STREQUAL "address")
     ${UMBRA_SANITIZE_FLAGS} ${UMBRA_SANITIZE_COMPILE_FLAGS}
     -fsanitize=fuzzer-no-link
     # The optimization of ClusterFuzzLite's builds: fast enough to run many
-    # inputs a second, with every frame kept for the reports.
+    # inputs per second, with every frame kept for the reports.
     -O1)
   set(umbra_fuzz_link_flags ${UMBRA_SANITIZE_FLAGS})
 elseif(NOT UMBRA_SANITIZER STREQUAL "")

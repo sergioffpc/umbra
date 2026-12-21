@@ -29,7 +29,7 @@
 // batch of each other.
 //
 // A batch spreads the one atomic operation over every pixel of several
-// passes. So a device touches the counter once a batch, outside the hot
+// passes. So a device touches the counter once per batch, outside the hot
 // path. So does everything else the devices share while a product renders:
 // the counter's stop flag, the product's progress, a checkpoint's copy
 // request, and the host film that a copy writes. Within a
@@ -109,7 +109,7 @@ namespace umbra::contract::pass {
 //
 // - After a suspend, the devices finished each batch they took. So the
 //   missing passes are every pass from some pass on. The counter starts
-//   there, and takes them with one add a batch, as any counter does.
+//   there, and takes them with one add per batch, as any counter does.
 // - After a crash, the periodic checkpoint missed the batches in progress.
 //   So the missing passes have gaps. Each Take cuts its batch from the
 //   missing range at the counter's next pass. It uses a compare-and-swap
@@ -444,8 +444,8 @@ class PassCounter {
   // device's cache until then.
   std::atomic<bool> stopped_{false};
   // The devices in ForEachBatch, and their times per pass. Each device
-  // writes its seat once a batch, and reads the others' once a batch. So
-  // the seats that share a line with the fields above cost a miss a batch
+  // writes its seat once per batch, and reads the others' once per batch. So
+  // the seats that share a line with the fields above cost a miss per batch
   // at most.
   Takers takers_;
 };

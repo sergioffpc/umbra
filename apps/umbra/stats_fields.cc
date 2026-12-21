@@ -162,7 +162,7 @@ std::string BytesRatePart(std::optional<base::quantity::Bytes> bytes,
   if (!bytes.has_value() || !time.has_value() || *time <= Seconds::zero()) {
     return {};
   }
-  // A rate is bytes a second.
+  // A rate is bytes per second.
   const std::string rate = base::diagnostic::FormatRate(
       static_cast<double>(bytes->Value()) / time->count(), "B");
   return label.empty() ? rate : std::format("{} {}", rate, label);
@@ -262,7 +262,7 @@ std::string RaysText(const Rays& rays) {
   const std::uint64_t total = rays.Total();
   return Joined({
       base::diagnostic::FormatCount(total),
-      rays.samples > 0 ? std::format("{:.1f} a sample",
+      rays.samples > 0 ? std::format("{:.1f} per sample",
                                      static_cast<double>(total) /
                                          static_cast<double>(rays.samples))
                        : std::string(),

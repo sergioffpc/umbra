@@ -1274,7 +1274,7 @@ modern C++ and nothing of graphics or of umbra's design.
    `CHANGELOG.md` and the ADRs. Plans live in issues and `ROADMAP.md`.
    State a limit as a fact: "Volumes are not rendered.", not "not yet".
    Code names no issue numbers.
-2. **One idea a sentence.** Aim for 20 words or fewer. Split any sentence
+2. **One idea per sentence.** Aim for 20 words or fewer. Split any sentence
    over 30. Do not chain clauses with semicolons.
 3. **Answer first.** The first sentence says what the thing is or does.
 4. **Intuition before formula.** Give one plain sentence, then the math,
@@ -1303,7 +1303,7 @@ say what the code used to do.
   each product frame." The function is the subject.
 - **Lists.** A list item is a sentence or a fragment. Fragments may end
   with a semicolon, and the last with a period. That is a list, not a chain
-  of clauses. A long list of parameters is a list too, one fragment a
+  of clauses. A long list of parameters is a list too, one fragment per
   parameter.
 - **Lists in comments.** Start a list item or a numbered step at the `//`:
   `// 1.` or `// -`. An indented block after a blank `//` line is a
@@ -1334,6 +1334,10 @@ say what the code used to do.
   of a program's output takes the same shape. The readability report skips
   them. A sentence built around a long formula
   names it, and the formula follows on its own lines.
+- **Rates.** A rate says "per": "539 ms per frame", "3.6 rays per
+  sample", "once per second". It never says "539 ms a frame". "A" stays an
+  article, as in "the passes a device loses", and in a duration, as in "a
+  second or more".
 - **Line breaks.** Keep a short expression, an interval, or a number and
   its unit on one line: "[0, 1)", "256 × 256", "2 m". A `//` line never
   ends with `\`, which splices the next line into the comment.
@@ -1381,7 +1385,7 @@ say what the code used to do.
 | Command | What it does | Fails |
 |---|---|---|
 | `python3 -m forge lint --only tense` | Finds issue numbers in code, phrases about the past or the future, and `TODO` markers ([Style and lint](#style-and-lint)). The pre-commit hook and CI run it too. | Yes |
-| `python3 -m forge lint --only readability` | Reports the length of the sentences, by group and by file. With `--long`, it also lists every sentence over 30 words, one a line, as `path:line: N words: <its first 12 words>…`. `python3 -m checks.readability --files all --long <path>...` reports given files, each one listed. | Never: review applies the 30-word limit |
+| `python3 -m forge lint --only readability` | Reports the length of the sentences, by group and by file. With `--long`, it also lists every sentence over 30 words, one per line, as `path:line: N words: <its first 12 words>…`. `python3 -m checks.readability --files all --long <path>...` reports given files, each one listed. | Never: review applies the 30-word limit |
 | `python3 -m forge lint --only comment-only --since origin/develop` | Compares the branch with its merge base. Any change to code fails it: a C++ file's tokens, or a Python file's syntax tree without its docstrings. So does a change to any file but Markdown. | Yes |
 
 A pull request that only rewrites prose runs the comment-only guard. Its
@@ -1560,7 +1564,7 @@ and the same step, plain:
     change at every rewrite.
   - A feature that moves pixels adds a scene of its own, with its reference
     image.
-  - The reference images' budget is 64 KiB a file and 1 MiB in all.
+  - The reference images' budget is 64 KiB per file and 1 MiB in all.
     `checks/reference_budget.py` validates it, among the shared validators.
 - penumbra (`apps/penumbra/`) is an application of its own, in Python, and
   has tests of its own. They are unittest modules `*_test.py` in

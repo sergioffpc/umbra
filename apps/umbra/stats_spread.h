@@ -44,10 +44,10 @@ struct Spread {
   Seconds most{};
 };
 
-// The spread of `times`, one a frame. `times` holds one time at least.
+// The spread of `times`, one per frame. `times` holds one time at least.
 [[nodiscard]] Spread SpreadOf(std::span<const Seconds> times);
 
-// The sparkline of `times`, one a frame, in their order. Each column is a
+// The sparkline of `times`, one per frame, in their order. Each column is a
 // block from ▁ for the least column to █ for the most. A column shared by
 // several frames draws the most time among them, so that a spike shows.
 // Times all equal draw ▁. `times` holds one time at least.

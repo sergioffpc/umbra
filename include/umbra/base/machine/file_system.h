@@ -18,7 +18,7 @@
 //   layer, and what is behind it is unknown.
 //
 // The kernel lists the mounts of umbra's mount namespace in
-// /proc/self/mountinfo, one a line:
+// /proc/self/mountinfo, one per line:
 //
 //   457 456 0:40 /src /workspaces/umbra rw,relatime - virtiofs a2a0 rw
 //

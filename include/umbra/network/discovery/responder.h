@@ -60,7 +60,7 @@
 // - A question for the PTR records of the service type gets an answer after a
 //   random 20 to 120 ms. Many machines answer it, and the delay keeps their
 //   answers apart.
-// - The coordinator node answers at most once a second (section 6.2). It
+// - The coordinator node answers at most once per second (section 6.2). It
 //   answers a probe as often as every 250 ms, to defend its name quickly.
 // - The coordinator node does not answer a query that lists its PTR record with
 //   at least half its TTL left. The asker knows that record already. This is

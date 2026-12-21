@@ -111,7 +111,7 @@ TEST(PassCounterTest, ABatchTakenAfterAFailedHandOverGoesBack) {
 // What a batch renders into: success, or a failure.
 using Rendered = std::expected<void, base::core::Error>;
 
-// A device of 1 ms a pass, which takes one pass at a time. Its first batch
+// A device of 1 ms per pass, which takes one pass at a time. Its first batch
 // holds until the test releases it. It renders on a thread of its own.
 class FastDevice {
  public:
@@ -159,7 +159,7 @@ class FastDevice {
   std::jthread thread_;
 };
 
-// The size of a device of 10 s a pass: far slower than FastDevice.
+// The size of a device of 10 s per pass: far slower than FastDevice.
 BatchSize SlowSize() {
   BatchSize size;
   size.Rendered(PassCount(1), std::chrono::seconds(10));

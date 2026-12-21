@@ -44,9 +44,9 @@ per run. The phases:
 - ``load``: the slowest render node's, with the layers' bytes, the prims,
   the time blocked on IO, the major faults and the bytes read;
 - ``sync``: each frame's slowest render node's, with its triangles and
-  their rate, in millions a second;
+  their rate, in millions per second;
 - ``commit``: each frame's slowest render node's, with the sync's
-  triangles committed a second, in millions. It also gives the bytes that
+  triangles committed per second, in millions. It also gives the bytes that
   the devices of every render node hold after the last commit.
 - ``render``: from a frame's first pass handed out to its last pass
   folded;
@@ -70,7 +70,7 @@ The two cases:
 - ``.../denoise/warm``: the mean of the later frames' denoises, the cost
   that each further frame of a shot pays.
 
-Both hold the frames, and the pixels denoised a second, in millions.
+Both hold the frames, and the pixels denoised per second, in millions.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
@@ -177,7 +177,7 @@ def total(values: Iterator[float | None]) -> float | None:
 
 
 def rate(count: float, seconds: float) -> float | None:
-    """Returns millions of triangles or pixels a second; None for no time."""
+    """Returns millions of triangles or pixels per second; None for no time."""
     return count / seconds / MILLION if seconds > 0 else None
 
 
@@ -221,7 +221,7 @@ def sync_figures(run: Run) -> Figures:
 def commit_figures(run: Run) -> Figures:
     """Returns the commit's figures.
 
-    The seconds, and the sync's triangles committed a second, are each
+    The seconds, and the sync's triangles committed per second, are each
     frame's slowest render node's. The figures also hold the bytes that
     every device holds after the last commit.
     """
@@ -349,7 +349,7 @@ def denoise_figures(frames: Run) -> tuple[float, float | None]:
 
     Returns:
         The mean seconds a frame took to denoise its products, and the
-        pixels denoised a second, in millions.
+        pixels denoised per second, in millions.
 
     Raises:
         MacroError: A product of these frames did not denoise.

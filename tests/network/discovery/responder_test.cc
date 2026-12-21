@@ -380,7 +380,7 @@ TEST(ResponderTest, AnswersAnInstanceQueryAtOnce) {
   EXPECT_EQ(announced.responder.Poll(asked), Outgoing::kAnnouncement);
 }
 
-// The responder multicasts a record no more than once a second
+// The responder multicasts a record no more than once per second
 // (section 6.2). A query comes 300 ms after an announcement. The responder
 // answers it a second after the announcement, not before.
 TEST(ResponderTest, AnswersNoMoreThanOnceASecond) {

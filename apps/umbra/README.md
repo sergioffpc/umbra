@@ -616,7 +616,7 @@ Render node 1 (render-01)
     structures: 8 rebuilt, 0 refit, 0 kept, 1 ms
     TLAS: 8 instances, 0 ms
     passes: 256 passes in 126 batches, each 67 ms
-    rays: 268.4M, 4.0 a sample, 31.7 Mrays/s (camera 25%, bounce 50%, shadow 25%)
+    rays: 268.4M, 4.0 per sample, 31.7 Mrays/s (camera 25%, bounce 50%, shadow 25%)
     waiting: 853 ms (9%)
 ```
 
@@ -624,8 +624,8 @@ The frame's time comes first, split by phase. Then come each product, each
 render node and each of its devices, and last the frame's hints. A lost
 render node shows only what the coordinator node measured of it. A line
 whose figures the file lacks is left out. A device's `rays` line gives the
-rays it traced, their rays a sample and their rate over its busy time,
-then each kind's share. Rays a sample tell how deep the paths went. NFS and
+rays it traced, their rays per sample and their rate over its busy time,
+then each kind's share. Rays per sample tell how deep the paths went. NFS and
 SMB mounts that moved
 bytes end the `load IO` and `write IO` lines: `1.2 GiB read from network
 mounts, 4 MiB written to network mounts`. An IO line ends with its rate:
@@ -639,7 +639,7 @@ means.
 Several frames show their totals by phase, and the runs not completed.
 Then they show how the frames' times spread: their median, their 95th
 percentile and their range, with a sparkline of the times below, one column
-a frame. The render times follow the same way. The frames over 1.5 times
+per frame. The render times follow the same way. The frames over 1.5 times
 the median are named, the first eight of them. The slowest frame and the
 coordinator node's largest peak memory come next. The IO follows, summed
 over the frames: the loads, the writes and the bytes received in films. The
@@ -648,10 +648,10 @@ hints end the text, one for each rule that fired:
 ```text
 Run: shot010.usda, /Render/final, umbra 0.5.0
 Frames 1 to 48: 48 frames in 51.98 s
-  render: 25.90 s (50%), 539 ms a frame
-  denoise: 25.12 s (48%), 523 ms a frame
-  write: 582 ms (1%), 12 ms a frame
-  rays: 9.7G, 3.6 a sample, 374.3 Mrays/s
+  render: 25.90 s (50%), 539 ms per frame
+  denoise: 25.12 s (48%), 523 ms per frame
+  write: 582 ms (1%), 12 ms per frame
+  rays: 9.7G, 3.6 per sample, 374.3 Mrays/s
   frame time: median 1.08 s, 95th percentile 1.15 s, 836 ms to 1.18 s
     ▃▆▆▆▇▆▆▆▆▆▇██▇▆▇▇▆▆▆▇▇▆▆▆▆▆▆▆▆▆▆▆▇▇▇▇█▇▇▇▆▆▆▅▆█▁
   render time: median 537 ms, 95th percentile 585 ms, 402 ms to 614 ms
@@ -739,7 +739,7 @@ Frame 1001: 27.80 s (was 31.20 s, −11%)
   films received: 982 MiB (was 1.1 GiB, −13%)
 Device cpu0
   rate: 14.4 passes/s (was 12.5 passes/s, +15%)
-  rays: 2.1G (was 2.1G), 3.6 a sample (was 3.6, 0%), 80.6 Mrays/s (was 70.1 Mrays/s, +15%)
+  rays: 2.1G (was 2.1G), 3.6 per sample (was 3.6, 0%), 80.6 Mrays/s (was 70.1 Mrays/s, +15%)
   waiting: 300 ms (was 700 ms, −57%)
 ```
 
@@ -747,14 +747,14 @@ Frames are matched by their time code. A run of one frame shared, or the
 frame of `--frame`, shows that frame in detail. Its sync and commit are
 those of the slowest render node. Devices are matched by their name, and
 summed over the render nodes, since the hosts may differ between the runs.
-A device's rate is then the passes a second of all its namesakes. Its rays
-line compares the rays it traced, their rays a sample and their rate over
-its busy time. The same rays a sample at a higher rate is a faster device.
-More rays a sample is a deeper scene. A device that one run alone holds is
+A device's rate is then the passes per second of all its namesakes. Its rays
+line compares the rays it traced, their rays per sample and their rate over
+its busy time. The same rays per sample at a higher rate is a faster device.
+More rays per sample is a deeper scene. A device that one run alone holds is
 named, with that run.
 
 Several frames show the totals of the frames both runs hold, with their
-mean a frame: render, denoise, write, sync and commit. The rays follow,
+mean per frame: render, denoise, write, sync and commit. The rays follow,
 over the render's time. Then come the
 slowest frame, the coordinator node's largest peak memory, the IO, and a line
 per frame.
@@ -767,7 +767,7 @@ The IO lines compare the loads' and the writes' time blocked and bytes, and
 the bytes received in films, each summed over the render nodes and the
 products. A figure that either run lacks, or that is zero in both, is left
 out. A `*` marks a phase that took a second or more in either run, and whose
-time changed by more than 5%. Over several frames, the mean time a frame
+time changed by more than 5%. Over several frames, the mean time per frame
 decides. A smaller change is within the noise of one render. `--json` writes
 one JSON object. `base` and `new` hold each run's `run`, as its reports name
 it, and its totals, with the IO named as in the totals of `--json` alone.
@@ -801,7 +801,7 @@ tev shows the whole image each time the coordinator node folds a partial
 film. A partial film holds what one render node rendered since it last sent
 one (see [Clusters](#clusters)). The image is the mean of the samples folded
 so far, until every sample is in. On one machine, the image changes about
-once a second. On a cluster, it changes as often as the render nodes send
+once per second. On a cluster, it changes as often as the render nodes send
 their partial films. A denoised var shows black until the frame is written.
 The OpenEXR files are written as usual.
 

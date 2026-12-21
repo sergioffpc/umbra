@@ -5,7 +5,7 @@
 The bench job keeps the results of each run as the ``bench-results``
 artifact. GitHub keeps an artifact for 90 days, so the artifacts are the
 history of the numbers. On develop, only the nightly run runs the bench
-job, so that history holds at most one point a day. This command finds the
+job, so that history holds at most one point per day. This command finds the
 base of a run's comparison among them:
 
 1. It reads the new run: the newest results file in build/bench/results

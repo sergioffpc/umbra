@@ -16,7 +16,7 @@
 //
 //   passes = rate × T, at least 1, at most the passes left
 //
-// For example, 8 passes a second and T = 1 s give a block of 8 passes.
+// For example, 8 passes per second and T = 1 s give a block of 8 passes.
 //
 // Two more rules size a block:
 //
@@ -77,9 +77,9 @@ class BlocksTest : public testing::Test {
 // coordinator node nothing, so its T stays at 1 s. The blocks go this way:
 //
 // 1. The first block holds 2 passes, one per device.
-// 2. The first partial film measures 2 passes a second, so the next block
+// 2. The first partial film measures 2 passes per second, so the next block
 //    holds 2.
-// 3. 2 passes in a quarter of a second make 8 a second, so the blocks
+// 3. 2 passes in a quarter of a second make 8 per second, so the blocks
 //    hold 8.
 // 4. A partial film that takes no time leaves the rate as it is.
 // 5. The last block holds the 8 passes left.
@@ -149,7 +149,7 @@ TEST_F(BlocksTest, HandsOutOnePassAtLeast) {
 }
 
 // A product frame starts from the rate of the same product at the frame
-// before. A render node of 1 device renders 2 passes a second at frame 0,
+// before. A render node of 1 device renders 2 passes per second at frame 0,
 // with T = 1 s. At frame 1, its first block holds 2 passes, not 1 for its
 // one device.
 TEST_F(BlocksTest, StartsAProductFrameFromTheRateOfTheFrameBefore) {

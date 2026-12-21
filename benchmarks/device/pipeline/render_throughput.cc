@@ -107,14 +107,14 @@ struct RenderBuffers {
         normal(3 * pixels),
         depth(pixels) {}
 
-  // Radiance and coverage, RGBA, 4 floats a pixel. VarSource, in
+  // Radiance and coverage, RGBA, 4 floats per pixel. VarSource, in
   // include/umbra/contract/product/image.h, says what each var holds.
   std::vector<float> color;
-  // The diffuse reflectance of the first hit, RGB, 3 floats a pixel.
+  // The diffuse reflectance of the first hit, RGB, 3 floats per pixel.
   std::vector<float> albedo;
-  // The geometric normal of the first hit, 3 floats a pixel.
+  // The geometric normal of the first hit, 3 floats per pixel.
   std::vector<float> normal;
-  // The distance of the first hit along the camera ray, 1 float a pixel.
+  // The distance of the first hit along the camera ray, 1 float per pixel.
   std::vector<float> depth;
 
   // The four vars, which view the buffers, in the order above.

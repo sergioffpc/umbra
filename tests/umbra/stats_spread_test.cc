@@ -5,7 +5,7 @@
 // (apps/umbra/stats_spread.h). The tests check that:
 // - the median is the middle time, or the mean of the two middle times;
 // - the 95th percentile is taken by the nearest rank;
-// - the sparkline draws a column a frame, from ▁ for the least to █ for
+// - the sparkline draws a column per frame, from ▁ for the least to █ for
 //   the most, and ▁ for times all equal;
 // - a run of more frames than columns folds them, and a column draws the
 //   most time of its frames.
@@ -30,7 +30,7 @@ using ::umbra::stats::Sparkline;
 using ::umbra::stats::Spread;
 using ::umbra::stats::SpreadOf;
 
-// The times of `seconds`, one a frame.
+// The times of `seconds`, one per frame.
 std::vector<Seconds> Times(std::initializer_list<double> seconds) {
   std::vector<Seconds> times;
   for (const double second : seconds) {

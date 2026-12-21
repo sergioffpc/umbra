@@ -51,7 +51,7 @@ using ::umbra::stats::JoinedRuns;
 
 // How `umbra stats` writes the figures.
 enum class StatsOutput : std::uint8_t {
-  // As text for a person, one figure a line.
+  // As text for a person, one figure per line.
   kText,
   // As one JSON object for a script, from --json.
   kJson,

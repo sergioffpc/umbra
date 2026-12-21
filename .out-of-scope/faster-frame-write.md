@@ -39,7 +39,7 @@ The ways to a faster write each cost something umbra does not trade:
   and each denoise already uses every thread of the host. With two films,
   frame N+1 finishes at once, and frame N+2 waits for N+1's write. The
   pace stays one frame per write. Each 4K product costs about 800 MB more
-  on the coordinator node, for about 0.3 s a frame.
+  on the coordinator node, for about 0.3 s per frame.
 - **The denoise on a GPU of the coordinator node's host.** The coordinator
   node has no devices
   (docs/adr/0035-only-the-render-node-renders.md). On a single machine,

@@ -810,7 +810,7 @@ TEST(GpuRenderTest, CastsTheCameraRaysOfTheCpuDevice) {
 }
 
 // The GPU counts the rays of its paths as the CPU counts them. Both cast a
-// camera ray a sample. Their paths bounce and sample lights alike, but for
+// camera ray per sample. Their paths bounce and sample lights alike, but for
 // a ray that grazes an edge. So the bounce rays and the shadow rays agree
 // within kRayAgreement. The scene holds every kind of light, so its paths
 // cast shadow rays to each.

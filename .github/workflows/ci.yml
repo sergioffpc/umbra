@@ -211,7 +211,7 @@ jobs:
       # - release: every check runs, the nightly profile's and
       #   release-branch.
       # - idle: no job runs.
-      # The expression is a list of cases, one a line. The first case that
+      # The expression is a list of cases, one per line. The first case that
       # holds gives the profile:
       # 1. a scheduled run that does not start, since develop holds no
       #    commit newer than the head of the last nightly run that passed,

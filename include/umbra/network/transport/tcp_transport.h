@@ -90,7 +90,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::network::transport {
 
 // The bandwidth that a connection is sized for: a link of 100 Gbit/s, at 8
-// bits a byte.
+// bits per byte.
 inline constexpr base::quantity::BytesPerSecond kLinkRate(100'000'000'000 / 8);
 
 // The round trip that a connection is sized for: a few switches of a

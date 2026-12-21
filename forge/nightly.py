@@ -2,7 +2,7 @@
 # Copyright The Umbra Authors
 """Whether the nightly run starts, and the issue of a failed night.
 
-The ci workflow runs every check on develop once a day: the nightly run
+The ci workflow runs every check on develop once per day: the nightly run
 (docs/maintaining.md, Continuous integration). A schedule starts it. So
 does a dispatch of the workflow with its ``nightly`` input. The workflow
 names both runs ``nightly``, with its ``run-name``. That name is how this
@@ -93,7 +93,7 @@ MAX_COMMITS = 100
 
 
 def json_lines(text: str) -> list[Any]:
-    """Returns the JSON values of a text that holds one a line."""
+    """Returns the JSON values of a text that holds one per line."""
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 

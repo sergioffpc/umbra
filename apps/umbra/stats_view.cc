@@ -524,10 +524,10 @@ void AddTotalIo(Lines& lines, const Totals& totals) {
             }));
 }
 
-// A phase's total time, its share of the run, and its mean a frame.
+// A phase's total time, its share of the run, and its mean per frame.
 std::string PhaseTotal(Seconds phase, const Totals& totals) {
   return std::format(
-      "{} ({}), {} a frame", Duration(phase), Percentage(phase, totals.whole),
+      "{} ({}), {} per frame", Duration(phase), Percentage(phase, totals.whole),
       Duration(phase /
                static_cast<double>(std::max<std::uint64_t>(totals.frames, 1))));
 }

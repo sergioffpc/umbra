@@ -101,8 +101,8 @@ TEST(BatchSizeTest, APassTooShortToMeasureAsksForTheMostAFilmCounts) {
   EXPECT_EQ(SizeAt(std::chrono::duration<double>(1e-12)), kMostPasses);
 }
 
-// The time per pass is a moving average. From 10 ms a pass, a batch at
-// 30 ms a pass, slowed by another process, takes the average to 20 ms. A
+// The time per pass is a moving average. From 10 ms per pass, a batch at
+// 30 ms per pass, slowed by another process, takes the average to 20 ms. A
 // batch at 10 ms then takes it to 15 ms.
 TEST(BatchSizeTest, TheTimePerPassIsSmoothedOverTheBatches) {
   BatchSize size;
@@ -192,7 +192,7 @@ SharedPasses SharedWith(
           .others = OthersOf(pass_times)};
 }
 
-// The passes `left` shared with one GPU of 1 ms a pass.
+// The passes `left` shared with one GPU of 1 ms per pass.
 SharedPasses WithOneGpu(PassCount left) {
   return SharedWith(left, {milliseconds(1)});
 }
@@ -216,7 +216,7 @@ TEST(BatchSizeTest, TheShareFollowsTheRates) {
             PassCount(3));
 }
 
-// A device of 10 ms a pass, beside a GPU of 1 ms, finishes b passes in time
+// A device of 10 ms per pass, beside a GPU of 1 ms, finishes b passes in time
 // when 10·b ≤ L − b, so b ≤ L/11. Of 10 passes left it takes none: the GPU
 // renders them before the device renders one. Of 22 it takes 2, which last
 // 20 ms, as the 20 others do on the GPU. Of 1000, the target of 10 passes
@@ -231,7 +231,7 @@ TEST(BatchSizeTest, ASlowerDeviceTakesOnlyWhatItFinishesInTime) {
 }
 
 // Every other device renders some of the rest. Of 22 passes, a device of
-// 10 ms takes 2 beside two GPUs of 2 ms a pass. The GPUs end 18 passes
+// 10 ms takes 2 beside two GPUs of 2 ms per pass. The GPUs end 18 passes
 // before 20 ms, fewer than the 20 left to them. A third pass would end at
 // 30 ms, after the GPUs end the 19 others.
 TEST(BatchSizeTest, EveryOtherDeviceRendersSomeOfTheRest) {
@@ -321,9 +321,9 @@ TEST(BatchSizeTest, ADeviceAheadOfTheOthersTakesOnePassFirst) {
 }
 
 // The time lasts the run, as a time per sample. The first product, of 1000
-// pixels, starts with one pass, which takes 10 ms: 10 µs a sample. A product
-// of 4000 pixels then takes 40 ms a pass, and its first batch is 2 passes.
-// One of 250 pixels takes 2.5 ms a pass, and its first batch is 40 passes.
+// pixels, starts with one pass, which takes 10 ms: 10 µs per sample. A product
+// of 4000 pixels then takes 40 ms per pass, and its first batch is 2 passes.
+// One of 250 pixels takes 2.5 ms per pass, and its first batch is 40 passes.
 TEST(BatchSizeTest, LaterProductsStartFromTheKeptTimePerSample) {
   BatchSize size;
   size.ForProduct(base::quantity::PixelCount(1000));

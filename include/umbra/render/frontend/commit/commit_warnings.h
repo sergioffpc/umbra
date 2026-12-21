@@ -6,7 +6,7 @@
 //
 // A stage of a million prims can have thousands at fault for the same
 // reason. One line per reason, with how many and which first, keeps the log
-// readable. A render of many frames commits once a frame. So the ledger
+// readable. A render of many frames commits once per frame. So the ledger
 // keeps every warning logged, and a later commit logs only what is new.
 
 #pragma once

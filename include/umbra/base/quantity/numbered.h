@@ -14,7 +14,7 @@
 // settings. A product renders in sample passes: pass s draws sample s of
 // every pixel (include/umbra/contract/pass/pass_counter.h). So the four nest:
 //
-//   run ─► frames ─► render products ─► sample passes ─► one sample a pixel
+//   run ─► frames ─► render products ─► sample passes ─► one sample per pixel
 //
 // Each is numbered from 0, and each number is 32 bits wide. The wire and
 // the files hold them in 32 bits too
@@ -178,7 +178,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr PassCount PassesOf(
   return PassCount(samples_per_pixel.Value());
 }
 
-// Gives the samples that `passes` add to each pixel: one a pass.
+// Gives the samples that `passes` add to each pixel: one per pass.
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr SampleCount SamplesIn(
     PassCount passes) UMBRA_NONBLOCKING {
   return SampleCount(passes.Value());
