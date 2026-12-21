@@ -373,8 +373,8 @@ def is_running_text(line: str) -> bool:
 
 
 # The files out of the writing rules' scope: dependencies, the Contributor
-# Covenant's text, and dated documents written by their own skills.
-OUT_OF_SCOPE_DIRS = ("third_party/", "docs/research/", "docs/reviews/")
+# Covenant's text, and the dated reviews written by their own skill.
+OUT_OF_SCOPE_DIRS = ("third_party/", "docs/reviews/")
 OUT_OF_SCOPE_FILES = ("CODE_OF_CONDUCT.md",)
 
 

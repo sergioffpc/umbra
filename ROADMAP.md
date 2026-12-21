@@ -235,5 +235,3 @@ given in place of RGB ([#614](https://github.com/sergioffpc/umbra/issues/614), [
   light's per-lobe weights or colored shadows
   ([ADR 0010](docs/adr/0010-lights-are-physical.md)), or per-object
   caustics.
-- The features judged not sensible for umbra in
-  [docs/research/production-renderers.md](docs/research/production-renderers.md).

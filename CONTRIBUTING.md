@@ -162,7 +162,7 @@ repository:
 | `sanitizers/` | Sanitizer suppressions and default options |
 | `third_party/` | Submodules, dependency build, patches and the versions manifest |
 | `docker/` | Container image definitions |
-| `docs/` | The architecture and the ADRs (`docs/adr/`). How the repository is maintained (`docs/maintaining.md`: CI, dependencies, releases). The security requirements and assurance case (`docs/security.md`). The rendering references and the research notes (`docs/research/`). The architecture review (`docs/reviews/`) and the agents' instructions (`docs/agents/`) |
+| `docs/` | The architecture and the ADRs (`docs/adr/`). How the repository is maintained (`docs/maintaining.md`: CI, dependencies, releases). The security requirements and assurance case (`docs/security.md`). The rendering references (`docs/references.md`). The architecture review (`docs/reviews/`) and the agents' instructions (`docs/agents/`) |
 | `.devcontainer/` | Devcontainer configuration |
 | `.githooks/` | Python git hooks |
 | `.clusterfuzzlite/` | The ClusterFuzzLite build of the fuzz targets |
@@ -1369,8 +1369,8 @@ say what the code used to do.
 - `third_party/` is out of scope.
 - `CODE_OF_CONDUCT.md` is out of scope. It is the Contributor Covenant's
   text.
-- `docs/research/` and `docs/reviews/` are out of scope. They are dated
-  records that their own skills write.
+- `docs/reviews/` is out of scope. It holds dated records that their own
+  skill writes.
 - String literals are code, such as the messages of logs, errors and
   asserts. A pull request that only rewrites prose leaves them as they are.
 - Comments in CMake, shell, Docker and YAML follow their own rules above.
