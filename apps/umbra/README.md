@@ -587,8 +587,8 @@ with a sparkline of the times below, one column a frame. The render times
 follow the same way. The run's frames over 1.5 times the median are named,
 the first eight of them. Its slowest frame and its coordinator node's
 largest peak memory come next. Its IO follows, summed over the frames: the
-loads, the writes and the bytes received in films. The hints of every frame
-end it, each once:
+loads, the writes and the bytes received in films. The hints end it, one
+for each rule that fired:
 
 ```text
 Run: shot010.usda, /Render/final, umbra 0.5.0
@@ -606,7 +606,17 @@ Frames 1 to 48: 48 frames in 51.98 s
   load IO: blocked 0 ms, 0 B read, 0 B written
   write IO: blocked 0 ms, 0 B read, 25.6 MiB written
   films: 144 MiB received, 5.8 MB/s
+hint: umbra's threads waited for a CPU 499 ms of the frame's 1.70 s (29%), while umbra used 9.6 of the 12 CPUs it may run on: other processes took the rest.
+      Find the processes that take the CPUs, or render with umbra alone on the machine:
+      top -o %CPU
+      in 47 of 48 frames, as in frame 2, the slowest
 ```
+
+A hint's figures are those of its frame, so a rule fires a different hint
+in each frame. The run shows one hint for each rule: the one of the slowest
+frame that fired it. The last line counts the frames that fired the rule.
+A frame's detail shows one hint for each rule too. Every hint is in
+`--json`.
 
 A sparkline's lowest block, ▁, is its least column, and its highest, █,
 its most. So it magnifies the differences between frames: read their size

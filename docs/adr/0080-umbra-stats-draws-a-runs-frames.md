@@ -53,6 +53,28 @@ The comparison with a base run is unchanged, and still goes frame by frame.
 Its option is renamed: `--compare=<base run directory>`, which says what it
 does, in place of `--against`.
 
+### Amended: one hint for each rule
+
+ADR 0073 shows the hints the frames fired, each once. But a hint's finding
+gives its frame's figures, so a rule fires a different hint in every
+frame. A run of 48 frames under CPU pressure showed 88 hints of one rule,
+from the coordinator node and the render node of each frame.
+
+`umbra stats` now shows one hint for each rule, in the order the rules
+first fired. It shows the hint of the slowest frame that fired the rule.
+Over several frames, a line under it counts the frames:
+
+```text
+hint: umbra's threads waited for a CPU 499 ms of the frame's 1.70 s (29%), while umbra used 9.6 of the 12 CPUs it may run on: other processes took the rest.
+      Find the processes that take the CPUs, or render with umbra alone on the machine:
+      top -o %CPU
+      in 47 of 48 frames, as in frame 2, the slowest
+```
+
+The slowest frame stands for the rule since a rule's figures differ from
+rule to rule, and no one measure says which hint is the worst. `--json`
+keeps every hint.
+
 ## Considered options
 
 - **Keep the line per frame, under the spread.** The spread would answer
