@@ -190,9 +190,13 @@ std::expected<std::vector<FrameFile>, Error> ReadStats(
   return frames;
 }
 
-bool HasStatsFiles(const std::filesystem::path& directory) {
+std::optional<std::filesystem::path> StatsPathOf(
+    const std::filesystem::path& directory) {
   const auto files = StatsFilesIn(directory);
-  return files.has_value() && !files->empty();
+  if (!files.has_value() || files->empty()) {
+    return std::nullopt;
+  }
+  return files->size() == 1 ? files->front() : directory;
 }
 
 std::string FrameName(const Value& report) {

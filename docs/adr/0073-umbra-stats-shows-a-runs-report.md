@@ -61,10 +61,12 @@ warning, and the comparison goes on. `--json` writes both runs' identities
 and totals, and each frame's pair of figures.
 
 A render that wrote any stats file ends with one line that names the
-command for its run directory:
+command. A run of one frame names its stats file, and a run of several
+names its run directory, whose totals only it shows:
 
 ```text
-Stats: umbra stats renders/cornell_box/final/default
+Stats: umbra stats renders/cornell_box/final/default/stats.json
+Stats: umbra stats renders/shot010/final/1-24
 ```
 
 The nlohmann/json bridge parses JSON into umbra's JSON value. It still

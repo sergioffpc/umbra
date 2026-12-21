@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -48,9 +49,12 @@ struct FrameFile {
 [[nodiscard]] std::expected<std::vector<FrameFile>, base::core::Error>
 ReadStats(const std::filesystem::path& path);
 
-// Whether the run directory `directory` holds a stats file. It is false
-// for a directory that cannot be read.
-[[nodiscard]] bool HasStatsFiles(const std::filesystem::path& directory);
+// The path that `umbra stats` takes to show the run in `directory`. A run of
+// one frame gives its stats file, and a run of several gives `directory`,
+// whose totals only it shows. None when `directory` holds no stats file,
+// or cannot be read.
+[[nodiscard]] std::optional<std::filesystem::path> StatsPathOf(
+    const std::filesystem::path& directory);
 
 // The name of the frame that `report` reports: its time code, such as
 // "1001" or "12.5", or "default" for the default time.

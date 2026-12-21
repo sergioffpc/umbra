@@ -1069,6 +1069,22 @@ TEST_F(EndToEndTest, StatsShowsTheReportOfTheRunARenderNames) {
   EXPECT_TRUE(nothing.empty()) << nothing;
 }
 
+// A render of one frame names its stats file, which `umbra stats` shows
+// alone.
+TEST_F(EndToEndTest, StatsNamesTheFileOfARunOfOneFrame) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  const Ended render = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(render.status, 0) << render.errors;
+  const std::string file = (RunOf("run", "1-1") / "stats.0001.json").string();
+  EXPECT_TRUE(
+      render.errors.contains(std::format("Stats: umbra stats {}\n", file)))
+      << render.errors;
+
+  const auto [ended, frame] = Stats({file});
+  ASSERT_EQ(ended.status, 0) << ended.errors;
+  EXPECT_TRUE(frame.contains("\nFrame 1: ")) << frame;
+}
+
 // `umbra stats --against` compares a run with a base run of the same frames,
 // as text and as JSON. It shows one run's figures only, so it takes no
 // --node.

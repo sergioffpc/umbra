@@ -33,8 +33,8 @@ namespace {
 using ::umbra::base::core::ErrorCode;
 using ::umbra::stats::FindFrame;
 using ::umbra::stats::FrameName;
-using ::umbra::stats::HasStatsFiles;
 using ::umbra::stats::ReadStats;
+using ::umbra::stats::StatsPathOf;
 
 // A run directory of the test's own, removed at the test's end.
 class StatsFilesTest : public testing::Test {
@@ -82,7 +82,7 @@ TEST_F(StatsFilesTest, ReadsTheFilesInTheOrderOfTheirFrames) {
   EXPECT_EQ(FrameName(frames->at(0).report), "2.5");
   EXPECT_EQ(FrameName(frames->at(1).report), "10");
   EXPECT_EQ(FrameName(frames->at(2).report), "12");
-  EXPECT_TRUE(HasStatsFiles(directory_));
+  EXPECT_EQ(StatsPathOf(directory_), directory_);
 }
 
 TEST_F(StatsFilesTest, ReadsOneFileOnItsOwn) {
@@ -91,6 +91,7 @@ TEST_F(StatsFilesTest, ReadsOneFileOnItsOwn) {
   ASSERT_TRUE(frames.has_value()) << frames.error().message();
   ASSERT_EQ(frames->size(), 1U);
   EXPECT_EQ(FrameName(frames->front().report), "default");
+  EXPECT_EQ(StatsPathOf(directory_), directory_ / "stats.json");
 }
 
 TEST_F(StatsFilesTest, RefusesADirectoryWithNoStatsFile) {
@@ -101,8 +102,8 @@ TEST_F(StatsFilesTest, RefusesADirectoryWithNoStatsFile) {
   EXPECT_NE(frames.error().message().find("holds no stats file"),
             std::string::npos)
       << frames.error().message();
-  EXPECT_FALSE(HasStatsFiles(directory_));
-  EXPECT_FALSE(HasStatsFiles(directory_ / "missing"));
+  EXPECT_FALSE(StatsPathOf(directory_).has_value());
+  EXPECT_FALSE(StatsPathOf(directory_ / "missing").has_value());
 }
 
 TEST_F(StatsFilesTest, RefusesAPathThatDoesNotExist) {

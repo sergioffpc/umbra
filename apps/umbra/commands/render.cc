@@ -483,10 +483,12 @@ coordinator::run::RunRequest RunRequestOf(
 }
 
 // Names the command that shows the stats report of the run in `directory`,
-// once the run is over. A run that wrote no frame's file names nothing.
+// once the run is over: of its one file for a run of one frame, of
+// `directory` for a run of several. A run that wrote no frame's file names
+// nothing.
 void LogStatsCommand(const std::filesystem::path& directory) {
-  if (stats::HasStatsFiles(directory)) {
-    UMBRA_LOG_INFO(kCore, "Stats: umbra stats {}", directory.string());
+  if (const auto path = stats::StatsPathOf(directory); path.has_value()) {
+    UMBRA_LOG_INFO(kCore, "Stats: umbra stats {}", path->string());
   }
 }
 
