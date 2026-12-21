@@ -120,3 +120,8 @@ history.
   and then review sees both in one diff.
 - The whole repository is rewritten to these rules, module by module, as
   the sub-issues of map #893 describe.
+
+### Amended: docs/research/ is gone
+
+The research notes of `docs/research/` were removed. `docs/reviews/` is the
+one dated record left out of the writing rules' scope.
