@@ -7,6 +7,11 @@ the frames whose time stands out. The frame lines are gone from the text.
 `--json` still holds every frame's report. `--against` is renamed
 `--compare`.
 
+Revised by docs/adr/0081-umbra-stats-takes-the-scene.md. `umbra stats`
+takes the scene, and joins every run of its settings. `--compare` takes the
+base's scene, beside `--compare-render-settings` and `--compare-root`. The
+totals name the runs not completed.
+
 ## Why
 
 A line per frame tells little about a run of many frames. A run of 48

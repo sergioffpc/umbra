@@ -339,6 +339,57 @@ TEST(CompletedRunsTest, RefusesASettingsDirectoryWithoutARunOfFrames) {
   EXPECT_EQ(still.error().code(), ErrorCode::kInvalidArgument);
 }
 
+// RunsIn lists every run directory, the default time's first, then the
+// runs of frames by their frames. Each says whether its run has completed.
+// A movie and a name FramesName would not write are left out.
+TEST(RunsInTest, AreEveryRunDirectoryWithItsProgress) {
+  const checkpoint::ScratchDirectory scratch;
+  const std::filesystem::path late = MakeRun(scratch.path(), "100-148");
+  const std::filesystem::path early = MakeRun(scratch.path(), "1-24");
+  const std::filesystem::path still = MakeRun(scratch.path(), "default");
+  WriteFile(late / kCheckpointFile);
+  MakeRun(scratch.path(), "01-24");
+  WriteFile(scratch.path() / "beauty.mp4");
+
+  const auto runs = RunsIn(scratch.path());
+
+  ASSERT_TRUE(runs.has_value()) << runs.error().message();
+  ASSERT_EQ(runs->size(), 3U);
+  EXPECT_EQ(runs->at(0).directory, still);
+  EXPECT_EQ(runs->at(0).frames, std::nullopt);
+  EXPECT_EQ(runs->at(0).progress, RunProgress::kCompleted);
+  EXPECT_EQ(runs->at(1).directory, early);
+  EXPECT_EQ(runs->at(1).frames,
+            (RunFrames{.first = base::quantity::TimeCode(1.0),
+                       .last = base::quantity::TimeCode(24.0)}));
+  EXPECT_EQ(runs->at(1).progress, RunProgress::kCompleted);
+  EXPECT_EQ(runs->at(2).directory, late);
+  EXPECT_EQ(runs->at(2).progress, RunProgress::kNotCompleted);
+}
+
+// RunsIn finds no run in a settings' directory that does not exist.
+TEST(RunsInTest, AreNoneInAMissingDirectory) {
+  const checkpoint::ScratchDirectory scratch;
+
+  const auto runs = RunsIn(scratch.path() / "none");
+
+  ASSERT_TRUE(runs.has_value()) << runs.error().message();
+  EXPECT_TRUE(runs->empty());
+}
+
+// The frames two run directories hold are listed with both directories,
+// the first ten named and the rest counted.
+TEST(HeldTwiceListTest, NamesEachFrameAndItsTwoDirectories) {
+  const std::vector<FrameHeldTwice> one = {
+      {.name = "beauty.0002.exr", .first = "out/1-2", .second = "out/2-3"}};
+  EXPECT_EQ(HeldTwiceList(one), "'beauty.0002.exr' in 'out/1-2' and 'out/2-3'");
+
+  const std::vector<FrameHeldTwice> many(
+      12, {.name = "stats.0002.json", .first = "a", .second = "b"});
+  EXPECT_TRUE(HeldTwiceList(many).ends_with("'a' and 'b'; and 2 more"))
+      << HeldTwiceList(many);
+}
+
 // A run of several frames needs a frame token in every product's name. The
 // case names the product without one, and accepts one frame without tokens.
 TEST(CheckFrameTokensTest, NeedsATokenInEveryProductOfSeveralFrames) {

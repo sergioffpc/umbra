@@ -1,22 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The stats files of a run, as `umbra stats` reads them
-// (docs/adr/0073-umbra-stats-shows-a-runs-report.md). A render writes one
-// file per frame into its run directory: `stats.json` for the default time,
-// or `stats.<frame>.json` (apps/umbra/stats_report.h). Each holds one JSON
+// The stats files of a scene's runs, as `umbra stats` joins them
+// (docs/adr/0081-umbra-stats-takes-the-scene.md). A render writes one file
+// per frame into its run directory: `stats.json` for the default time, or
+// `stats.<frame>.json` (apps/umbra/stats_report.h). Each holds one JSON
 // object of the schema that apps/umbra/stats_report.h owns.
+//
+// `umbra stats` joins the files of every run directory of one settings'
+// directory, as `umbra encode` joins their frames. So the tasks of a render
+// farm (`1-24/`, `25-48/`) show as one run. `umbra stats` refuses a frame
+// that two run directories hold: neither file is more the frame's than the
+// other.
 //
 // The files are read whole, before anything is shown. A file that is being
 // written is a `.tmp` file, which is left out. So a run that is still
-// rendering shows the frames it has finished.
+// rendering shows the frames it has finished. Such a run holds a
+// checkpoint, and the totals count the frames it has written.
 
 #pragma once
 
 #include <cstddef>
 #include <expected>
 #include <filesystem>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -25,6 +31,8 @@
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/coordinator/directory/run_directory.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -38,23 +46,53 @@ struct FrameFile {
   base::bridge::json::Value report;
 };
 
-// Reads the stats files at `path`, a run directory or one stats file. In a
-// run directory, it reads `stats.json` and every `stats.<frame>.json`, in
-// the order of their frames. It leaves out the temporary files of a write
-// in progress. Fails with kInvalidArgument, naming the file, when:
-// - `path` holds no stats file;
+// A run directory whose stats files `umbra stats` joins.
+struct RunToJoin {
+  // The run directory.
+  std::filesystem::path directory;
+  // The run directory's name: "25-48", or "default".
+  std::string name;
+  // How many frames the run renders.
+  base::quantity::FrameCount frames;
+  // Whether the run has completed.
+  coordinator::directory::RunProgress progress =
+      coordinator::directory::RunProgress::kCompleted;
+};
+
+// A run that has not completed, and how far it got.
+struct RunNotCompleted {
+  // The run directory's name: "25-48".
+  std::string name;
+  // How many of its frames have a stats file.
+  base::quantity::FrameCount written;
+  // How many frames the run renders.
+  base::quantity::FrameCount frames;
+};
+
+// The stats files of several runs, joined.
+struct JoinedRuns {
+  // The files of every run, in the order of their frames. The default time
+  // comes first.
+  std::vector<FrameFile> frames;
+  // The runs that have not completed, in the order JoinRuns takes them.
+  std::vector<RunNotCompleted> not_completed;
+};
+
+// Reads the stats files of `runs`, and joins them: `stats.json` and every
+// `stats.<frame>.json` of each. It leaves out the temporary files of a
+// write in progress. `runs` holds one run at least. Fails with
+// kInvalidArgument, naming the file, when:
+// - two runs hold a frame of the same time code, naming each such frame
+//   and its two run directories;
+// - no run holds a stats file;
 // - a file is not JSON, or not an object;
 // - a file's schema is not the one umbra writes.
-// Fails with kUnavailable when a file or the directory cannot be read.
-[[nodiscard]] std::expected<std::vector<FrameFile>, base::core::Error>
-ReadStats(const std::filesystem::path& path);
+// Fails with kUnavailable when a file or a directory cannot be read.
+[[nodiscard]] std::expected<JoinedRuns, base::core::Error> JoinRuns(
+    std::span<const RunToJoin> runs);
 
-// The path that `umbra stats` takes to show the run in `directory`. A run of
-// one frame gives its stats file, and a run of several gives `directory`,
-// whose totals only it shows. None when `directory` holds no stats file,
-// or cannot be read.
-[[nodiscard]] std::optional<std::filesystem::path> StatsPathOf(
-    const std::filesystem::path& directory);
+// Whether `directory` holds a stats file. False when it cannot be read.
+[[nodiscard]] bool HasStatsFile(const std::filesystem::path& directory);
 
 // The name of the frame that `report` reports: its time code, such as
 // "1001" or "12.5", or "default" for the default time.

@@ -43,9 +43,11 @@ namespace {
 
 using ::umbra::base::bridge::json::Value;
 using ::umbra::base::core::ErrorCode;
+using ::umbra::base::quantity::FrameCount;
 using ::umbra::stats::FrameFile;
 using ::umbra::stats::FrameText;
 using ::umbra::stats::JoinedReport;
+using ::umbra::stats::RunNotCompleted;
 using ::umbra::stats::RunText;
 
 // The report of one frame of examples/cornell_box.usda, at `frame` (a JSON
@@ -120,7 +122,7 @@ Value Parsed(std::string_view text) {
   return value.has_value() ? std::move(*value) : Value();
 }
 
-// The frames of `reports`, as ReadStats would give them.
+// The frames of `reports`, as JoinRuns would give them.
 std::vector<FrameFile> Frames(const std::vector<std::string>& reports) {
   std::vector<FrameFile> frames;
   for (const std::string& report : reports) {
@@ -360,7 +362,7 @@ TEST(StatsViewTest, ARunShowsItsTotalsAndTheSpreadOfItsFrames) {
       Report("1", 10.0, {}, kHint),
       Report("2", 12.0, {}, kHint),
   });
-  EXPECT_EQ(RunText(frames),
+  EXPECT_EQ(RunText(frames, {}),
             "Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0\n"
             "Frames 1 to 2: 2 frames in 22.00 s\n"
             "  render: 17.00 s (77%), 8.50 s a frame\n"
@@ -384,6 +386,26 @@ TEST(StatsViewTest, ARunShowsItsTotalsAndTheSpreadOfItsFrames) {
             "      in 2 of 2 frames, as in frame 2, the slowest\n");
 }
 
+// The runs that have not completed show in one line under the frames'
+// heading, each with the frames it has written.
+TEST(StatsViewTest, ARunNamesItsRunsNotCompleted) {
+  const std::vector<FrameFile> frames = Frames({
+      Report("1", 10.0, {}, kHint),
+      Report("25", 12.0, {}, kHint),
+  });
+  const std::vector<RunNotCompleted> not_completed = {
+      {.name = "25-48", .written = FrameCount(12), .frames = FrameCount(24)},
+      {.name = "49-49", .written = FrameCount(0), .frames = FrameCount(1)},
+  };
+  const std::string text = RunText(frames, not_completed);
+  EXPECT_TRUE(
+      text.contains("Frames 1 to 25: 2 frames in 22.00 s\n"
+                    "  runs not completed: 25-48 (12 of 24 frames), "
+                    "49-49 (0 of 1 frame)\n"
+                    "  render: "))
+      << text;
+}
+
 // A cpu-pressure hint whose finding gives `waited`, the frame's own figure.
 std::string PressureHint(std::string_view waited) {
   return std::format(
@@ -393,12 +415,14 @@ std::string PressureHint(std::string_view waited) {
 }
 
 TEST(StatsViewTest, ARunShowsTheHintsOfARuleOnceFromItsSlowestFrame) {
-  const std::string text = RunText(Frames({
-      Report("1", 10.0, {}, PressureHint("100 ms")),
-      Report("2", 12.0, {}, PressureHint("700 ms")),
-      Report("3", 11.0),
-      Report("4", 9.0, {}, PressureHint("50 ms")),
-  }));
+  const std::string text =
+      RunText(Frames({
+                  Report("1", 10.0, {}, PressureHint("100 ms")),
+                  Report("2", 12.0, {}, PressureHint("700 ms")),
+                  Report("3", 11.0),
+                  Report("4", 9.0, {}, PressureHint("50 ms")),
+              }),
+              {});
   EXPECT_TRUE(HasLine(text, "hint: umbra's threads waited for a CPU 700 ms"))
       << text;
   EXPECT_FALSE(text.contains("100 ms")) << text;
@@ -410,12 +434,13 @@ TEST(StatsViewTest, ARunShowsTheHintsOfARuleOnceFromItsSlowestFrame) {
 
 TEST(StatsViewTest, ARunNamesTheFramesOverOneAndAHalfTimesTheMedian) {
   const std::string text = RunText(Frames({
-      Report("1", 10.0),
-      Report("2", 16.0),
-      Report("3", 10.0),
-      Report("4", 15.0),
-      Report("5", 10.0),
-  }));
+                                       Report("1", 10.0),
+                                       Report("2", 16.0),
+                                       Report("3", 10.0),
+                                       Report("4", 15.0),
+                                       Report("5", 10.0),
+                                   }),
+                                   {});
   EXPECT_TRUE(HasLine(text, "  frames over 1.5× the median: 2")) << text;
 }
 
@@ -424,7 +449,7 @@ TEST(StatsViewTest, ARunNamesEightOutliersAndCountsTheRest) {
   for (int frame = 1; frame <= 21; ++frame) {
     reports.push_back(Report(std::to_string(frame), frame <= 11 ? 1.0 : 9.0));
   }
-  const std::string text = RunText(Frames(reports));
+  const std::string text = RunText(Frames(reports), {});
   EXPECT_TRUE(
       HasLine(text,
               "  frames over 1.5× the median: 12, 13, 14, 15, 16, 17, 18, 19"
@@ -448,7 +473,7 @@ std::vector<FrameFile> FramesWithANetworkLoad() {
 }
 
 TEST(StatsViewTest, ARunSumsTheBytesOfNetworkMounts) {
-  const std::string text = RunText(FramesWithANetworkLoad());
+  const std::string text = RunText(FramesWithANetworkLoad(), {});
   EXPECT_TRUE(HasLine(text,
                       "  load IO: blocked 500 ms, 0 B read, 0 B written, "
                       "1.2 GiB read from network mounts, "

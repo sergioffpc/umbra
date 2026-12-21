@@ -10,7 +10,7 @@
 // - `umbra devices` lists the devices umbra can render on (list_devices.h);
 // - `umbra render` renders a scene on them (render.h). It is the coordinator
 //   node of its own render node and of a cluster's render nodes;
-// - `umbra stats` shows the stats report of a run (stats.h);
+// - `umbra stats` shows the stats report of a scene's runs (stats.h);
 // - `umbra join` joins a cluster and renders for its coordinator node (join.h);
 // - `umbra encode` encodes the frames of a run into movies (encode.h);
 // - `umbra version`, or `umbra --version`, shows the version (version.h);
@@ -51,7 +51,8 @@
 //       thread is, and umbra carries on. SIGQUIT (Ctrl-\) writes the same
 //       and ends umbra.
 // 5. Answer --help, --version, `help`, `version`, `completion`, `stats` and
-//    a command's -h. These touch neither the hardware nor the libraries.
+//    a command's -h. These touch no hardware. Only `stats` initializes the
+//    libraries, to read a stage's render settings.
 // 6. For a command that does work, check that the environment holds
 //    USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1. With it, every process of a
 //    cluster names a stage's native instance prototypes alike. Without it,
@@ -239,9 +240,9 @@ std::expected<void, Error> CheckDeterministicPrototypes() {
                   kDeterministicPrototypes, found)));
 }
 
-// Runs `command` when it touches neither the hardware nor the libraries: a
-// command's -h, `help`, `completion`, `version` and `stats`. Returns none
-// for a command that does work.
+// Runs `command` when it touches no hardware, and needs no check of the
+// environment: a command's -h, `help`, `completion`, `version` and `stats`.
+// Returns none for a command that does work.
 std::optional<int> RunWithoutWork(const ParsedCommand& command) {
   if (command.Count("help") > 0) {
     const auto* const spec =

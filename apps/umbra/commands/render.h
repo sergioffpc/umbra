@@ -157,6 +157,9 @@
 //    success or not, the coordinator node withdraws the cluster's announcement
 //    and reaps the render node of the fork. Then it writes what that render
 //    node wrote last on the pipe.
+// 7. Name the command that shows the stats report, once a frame's stats
+//    file is written: `umbra stats <scene>`, with the --render-settings and
+//    --root of the render (apps/umbra/commands/stats.h).
 
 #pragma once
 

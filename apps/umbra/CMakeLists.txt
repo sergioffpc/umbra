@@ -27,8 +27,8 @@ target_link_libraries(umbra_app_diagnostics PUBLIC
                       umbra::base::thread)
 umbra_apply_settings(umbra_app_diagnostics)
 
-# How `umbra stats` reads a run's stats files and lays out their figures
-# (docs/adr/0073-umbra-stats-shows-a-runs-report.md). A library of its own,
+# How `umbra stats` joins the stats files of a scene's runs and lays out their
+# figures (docs/adr/0081-umbra-stats-takes-the-scene.md). A library of its own,
 # so that tests/umbra/ checks the text.
 add_library(umbra_app_stats STATIC stats_compare.cc stats_fields.cc stats_files.cc
                                    stats_io.cc stats_spread.cc
@@ -41,6 +41,7 @@ target_link_libraries(umbra_app_stats PUBLIC
                       umbra::base::diagnostic
                       umbra::base::identity
                       umbra::contract::metric
+                      umbra::coordinator::directory
                       umbra::coordinator::run)
 umbra_apply_settings(umbra_app_stats)
 

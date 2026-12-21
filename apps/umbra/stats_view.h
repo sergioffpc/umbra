@@ -27,8 +27,9 @@
 //       commit: 2 ms, 35.9 KiB held, 16.2 KiB copied
 //       ...
 //
-// A run of several frames shows the run's totals by phase. How the frames'
-// times and render times spread follows, each with its sparkline
+// A run of several frames shows the run's totals by phase. A line under
+// the frames' heading names the runs joined that have not completed. How the
+// frames' times and render times spread follows, each with its sparkline
 // (apps/umbra/stats_spread.h), and the frames whose time stands out. Its
 // slowest frame, its largest peak memory and its IO summed
 // (apps/umbra/stats_io.h) come next. The hints end it, one for each rule:
@@ -69,8 +70,13 @@ namespace umbra::stats {
 
 // The text of a run of several frames, ending with a newline: the run's
 // totals, the spread of its frames' times, and one hint for each rule the
-// frames fired. `frames` holds one frame at least.
-[[nodiscard]] std::string RunText(std::span<const FrameFile> frames);
+// frames fired. `frames` holds one frame at least. Under the frames'
+// heading, one line names each of `not_completed`, with the frames it has
+// written: "runs not completed: 25-48 (12 of 24 frames)". There is no
+// such line when `not_completed` is empty.
+[[nodiscard]] std::string RunText(
+    std::span<const FrameFile> frames,
+    std::span<const RunNotCompleted> not_completed);
 
 // The reports of `frames` joined into one object, for a script. It holds
 // `frames`, the reports as they were read, in order, and `totals`. The

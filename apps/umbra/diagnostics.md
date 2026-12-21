@@ -443,7 +443,8 @@ is numbered as the files of a product named `$F4` are, with its fraction
 kept: `stats.0001.json`, `stats.0012.5.json`. A render of the default time
 writes `stats.json`.
 
-`umbra stats` shows a run's files for people to read (see
+`umbra stats <scene>` shows the files of a scene's runs for people to
+read, every run of its render settings joined (see
 [Reading a run's figures](README.md#reading-a-runs-figures)). A script reads
 the files themselves:
 

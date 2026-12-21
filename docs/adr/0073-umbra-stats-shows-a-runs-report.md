@@ -5,6 +5,12 @@ several frames shows how its frames' times spread, with a sparkline of
 each, and the frames whose time stands out, in place of a line per frame.
 `--against` below is named `--compare`.
 
+Revised by docs/adr/0081-umbra-stats-takes-the-scene.md. `umbra stats`
+takes the scene, with `--render-settings` and `--root`, in place of a run
+directory or a stats file. It joins every run of the settings, and the
+render ends with the command for its scene. The base of a comparison is
+given by `--compare`, `--compare-render-settings` and `--compare-root`.
+
 This decision builds on docs/adr/0023-phases-are-timed-and-reported.md and
 docs/adr/0030-a-run-writes-into-its-own-directory.md. Under them, every
 render writes one `stats.<frame>.json` per frame into its run directory. It

@@ -20,12 +20,12 @@
 //    checkpoint, or other files, whether a run's or a user's. A missing
 //    directory reads as empty. A checkpoint wins over anything beside it,
 //    including the frames written before it.
-// 5. ClassifyRunDirectory and CompletedRuns look for the checkpoint. The
+// 5. ClassifyRunDirectory and RunsIn look for the checkpoint. The
 //    checkpoint is the one file that marks a run that has not completed.
-// 6. CompletedRuns lists the settings' directory. It keeps the
-//    subdirectories whose names are frames' names. It sorts them by their
-//    frames rather than their names, since "100-148" sorts before "25-99"
-//    as text.
+// 6. RunsIn lists the settings' directory. It keeps the subdirectories
+//    whose names are frames' names, and the default time's. It sorts them by
+//    their frames rather than their names, since "100-148" sorts before
+//    "25-99" as text. CompletedRuns keeps the runs of frames among them.
 
 #include "umbra/coordinator/directory/run_directory.h"
 
@@ -104,37 +104,43 @@ std::optional<double> TakeDecimal(std::string_view& name) {
   return value;
 }
 
-// A run directory of frames, and the frames its name gives.
-using RunOfFrames = std::pair<RunFrames, std::filesystem::path>;
+// The most frames held twice that HeldTwiceList names. It counts the
+// others.
+constexpr std::size_t kTwiceListed = 10;
 
-// The run directories of frames in `settings`, in the order of their first
-// frames, then of their last. The list is empty when `settings` does not
-// exist. Fails with kUnavailable when `settings` cannot be read.
-std::expected<std::vector<RunOfFrames>, Error> RunsOfFrames(
-    const std::filesystem::path& settings) {
-  std::vector<RunOfFrames> runs;
+// Whether the run directory `directory` holds a checkpoint.
+RunProgress ProgressOf(const std::filesystem::path& directory) {
   std::error_code error;
-  if (!std::filesystem::exists(settings, error) && error == std::error_code()) {
-    return runs;
+  return std::filesystem::exists(directory / kCheckpointFile, error)
+             ? RunProgress::kNotCompleted
+             : RunProgress::kCompleted;
+}
+
+// Whether `one` comes before `other` in RunsIn: the default time first, then
+// by the first frame and the last.
+bool IsBefore(const FoundRun& one, const FoundRun& other) {
+  if (!one.frames.has_value() || !other.frames.has_value()) {
+    return !one.frames.has_value() && other.frames.has_value();
   }
-  for (std::filesystem::directory_iterator entry(settings, error), end;
-       error == std::error_code() && entry != end; entry.increment(error)) {
-    const auto frames = ParseFramesName(entry->path().filename().string());
-    if (frames.has_value() && entry->is_directory(error)) {
-      runs.emplace_back(*frames, entry->path());
-    }
+  return std::pair(one.frames->first, one.frames->last) <
+         std::pair(other.frames->first, other.frames->last);
+}
+
+// The run in the entry `entry` of a settings' directory, or none when the
+// entry is not a run directory.
+std::optional<FoundRun> RunOf(const std::filesystem::directory_entry& entry,
+                              std::error_code& error) {
+  const std::string name = entry.path().filename().string();
+  const auto frames = ParseFramesName(name);
+  if ((!frames.has_value() && name != kDefaultTimeName) ||
+      !entry.is_directory(error)) {
+    return std::nullopt;
   }
-  if (error != std::error_code()) {
-    return std::unexpected(
-        Error(ErrorCode::kUnavailable,
-              std::format("encode: cannot read '{}': {}", settings.string(),
-                          error.message())));
-  }
-  std::ranges::sort(runs, [](const RunOfFrames& one, const RunOfFrames& other) {
-    return std::pair(one.first.first, one.first.last) <
-           std::pair(other.first.first, other.first.last);
-  });
-  return runs;
+  return FoundRun{
+      .frames = frames,
+      .directory = entry.path(),
+      .progress = ProgressOf(entry.path()),
+  };
 }
 
 }  // namespace
@@ -281,33 +287,78 @@ std::expected<void, Error> CreateRunDirectory(
   return {};
 }
 
+std::expected<std::vector<FoundRun>, Error> RunsIn(
+    const std::filesystem::path& settings) {
+  std::vector<FoundRun> runs;
+  std::error_code error;
+  if (!std::filesystem::exists(settings, error) && error == std::error_code()) {
+    return runs;
+  }
+  for (std::filesystem::directory_iterator entry(settings, error), end;
+       error == std::error_code() && entry != end; entry.increment(error)) {
+    if (auto run = RunOf(*entry, error); run.has_value()) {
+      runs.push_back(std::move(*run));
+    }
+  }
+  if (error != std::error_code()) {
+    return std::unexpected(
+        Error(ErrorCode::kUnavailable,
+              std::format("cannot read '{}': {}", settings.string(),
+                          error.message())));
+  }
+  std::ranges::sort(runs, IsBefore);
+  return runs;
+}
+
+std::string RenderFirst(std::string_view render, std::string_view root) {
+  return std::format(
+      "render the scene first, with '{}', or give the --root it was rendered "
+      "under (now '{}')",
+      render, root);
+}
+
+std::string HeldTwiceList(std::span<const FrameHeldTwice> twice) {
+  std::string list;
+  for (const auto& [name, first, second] :
+       twice.first(std::min(twice.size(), kTwiceListed))) {
+    list += std::format("{}'{}' in '{}' and '{}'", list.empty() ? "" : "; ",
+                        name, first.string(), second.string());
+  }
+  if (twice.size() > kTwiceListed) {
+    list += std::format("; and {} more", twice.size() - kTwiceListed);
+  }
+  return list;
+}
+
 std::expected<std::vector<std::filesystem::path>, Error> CompletedRuns(
     const std::filesystem::path& settings, std::string_view root,
     std::string_view render) {
-  auto runs = RunsOfFrames(settings);
+  const auto runs = RunsIn(settings);
   if (!runs.has_value()) {
-    return std::unexpected(runs.error());
-  }
-  if (runs->empty()) {
     return std::unexpected(
-        Error(ErrorCode::kInvalidArgument,
-              std::format("encode: there is no run of frames in '{}'; render "
-                          "the scene first, with '{}', or give the --root it "
-                          "was rendered under (now '{}')",
-                          settings.string(), render, root)));
+        Error(runs.error().code(),
+              std::format("encode: {}", runs.error().message())));
   }
   std::vector<std::filesystem::path> directories;
-  for (auto& [frames, directory] : *runs) {
-    std::error_code error;
-    if (std::filesystem::exists(directory / kCheckpointFile, error)) {
+  for (const FoundRun& run : *runs) {
+    if (!run.frames.has_value()) {
+      continue;
+    }
+    if (run.progress == RunProgress::kNotCompleted) {
       return std::unexpected(Error(
           ErrorCode::kInvalidArgument,
           std::format("encode: the run in '{}' has not completed: it holds a "
                       "checkpoint, so it is suspended, failed or still "
                       "rendering; continue it with 'umbra render'",
-                      directory.string())));
+                      run.directory.string())));
     }
-    directories.push_back(std::move(directory));
+    directories.push_back(run.directory);
+  }
+  if (directories.empty()) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("encode: there is no run of frames in '{}'; {}",
+                          settings.string(), RenderFirst(render, root))));
   }
   return directories;
 }
