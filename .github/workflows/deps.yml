@@ -501,9 +501,15 @@ jobs:
         run: docker push "${REF}"
 
   # Joins the platform images into the manifest list that the devcontainer
-  # pins.
+  # pins. It runs whenever build-deps-image succeeded, toolchain built or
+  # not: without the condition, the toolchain build skipped as published
+  # would skip it too, since a job runs by default only when every job
+  # before it, however far back, succeeded.
   image-deps-manifest:
     needs: build-deps-image
+    if: >-
+      !cancelled() && !failure()
+      && needs.build-deps-image.result == 'success'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
