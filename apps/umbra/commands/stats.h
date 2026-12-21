@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// `umbra stats [--frame=<time>] [--node=<n>] [--json] [--against=<dir>]
+// `umbra stats [--frame=<time>] [--node=<n>] [--json] [--compare=<dir>]
 // <dir>` shows the stats report of a run on stdout
 // (docs/adr/0073-umbra-stats-shows-a-runs-report.md). `<dir>` is the run's
 // directory, or one of its stats files. The command reads the files
@@ -11,7 +11,7 @@
 // - a run of several frames shows its totals, and a line per frame;
 // - --node keeps one render node of the frame;
 // - --json writes the reports joined into one JSON object, with the totals;
-// - --against compares the run with a base run, frame by frame
+// - --compare compares the run with a base run, frame by frame
 //   (apps/umbra/stats_compare.h). --frame then chooses the frame of both.
 //
 // The command touches neither the hardware nor the libraries, and opens no
@@ -38,7 +38,7 @@ inline constexpr std::array<cli::OptionSpec, 5> kStatsOptions = {
     cli::ValueOption('\0', "node", "n", {},
                      "show the render node of this number alone"),
     cli::FlagOption('\0', "json", "write the reports and totals as JSON"),
-    cli::ValueOption('\0', "against", "dir", {},
+    cli::ValueOption('\0', "compare", "dir", {},
                      "compare the run with this base run"),
     kHelpOption,
 };

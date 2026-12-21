@@ -8,7 +8,8 @@
 // - a lost render node shows the coordinator node's measures of it alone;
 // - --node keeps one render node, and names those there are when it is
 //   missing;
-// - a run of several frames shows its totals and a line per frame;
+// - a run of several frames shows its totals, how its frames' times
+//   spread, with a sparkline each, and the frames whose time stands out;
 // - the IO lines show the bytes of network mounts, when not zero, and a
 //   rate over the time blocked, when that time is not zero;
 // - the films line shows the bytes received a second of the render, but
@@ -116,7 +117,7 @@ Value Parsed(std::string_view text) {
 }
 
 // The frames of `reports`, as ReadStats would give them.
-std::vector<FrameFile> Frames(std::initializer_list<std::string> reports) {
+std::vector<FrameFile> Frames(const std::vector<std::string>& reports) {
   std::vector<FrameFile> frames;
   for (const std::string& report : reports) {
     frames.push_back({.path = {}, .report = Parsed(report)});
@@ -332,7 +333,7 @@ TEST(StatsViewTest, NodeNamesTheRenderNodesThereAre) {
             "stats: frame 1001 has no render node 3; it has 1, 2");
 }
 
-TEST(StatsViewTest, ARunShowsItsTotalsAndALinePerFrame) {
+TEST(StatsViewTest, ARunShowsItsTotalsAndTheSpreadOfItsFrames) {
   const std::vector<FrameFile> frames = Frames({
       Report("1", 10.0, {}, kHint),
       Report("2", 12.0, {}, kHint),
@@ -343,15 +344,44 @@ TEST(StatsViewTest, ARunShowsItsTotalsAndALinePerFrame) {
             "  render: 17.00 s (77%), 8.50 s a frame\n"
             "  denoise: 1.50 s (7%), 750 ms a frame\n"
             "  write: 176 ms (1%), 88 ms a frame\n"
+            "  frame time: median 11.00 s, 95th percentile 12.00 s,"
+            " 10.00 s to 12.00 s\n"
+            "    ▁█\n"
+            "  render time: median 8.50 s, 95th percentile 8.50 s,"
+            " 8.50 s to 8.50 s\n"
+            "    ▁▁\n"
+            "  frames over 1.5× the median: none\n"
             "  slowest frame: 2, 12.00 s\n"
             "  peak RSS: 542 MiB, coordinator node, frame 1\n"
             "  load IO: blocked 0 ms, 0 B read, 0 B written\n"
             "  write IO: 0 B read, 3.58 MiB written\n"
             "  films: 216 MiB received, 13.3 MB/s\n"
-            "Frame 1: 10.00 s, render 8.50 s\n"
-            "Frame 2: 12.00 s, render 8.50 s\n"
             "hint: the CPU limit held umbra back\n"
             "      podman run --cpus=12 ...\n");
+}
+
+TEST(StatsViewTest, ARunNamesTheFramesOverOneAndAHalfTimesTheMedian) {
+  const std::string text = RunText(Frames({
+      Report("1", 10.0),
+      Report("2", 16.0),
+      Report("3", 10.0),
+      Report("4", 15.0),
+      Report("5", 10.0),
+  }));
+  EXPECT_TRUE(HasLine(text, "  frames over 1.5× the median: 2")) << text;
+}
+
+TEST(StatsViewTest, ARunNamesEightOutliersAndCountsTheRest) {
+  std::vector<std::string> reports;
+  for (int frame = 1; frame <= 21; ++frame) {
+    reports.push_back(Report(std::to_string(frame), frame <= 11 ? 1.0 : 9.0));
+  }
+  const std::string text = RunText(Frames(reports));
+  EXPECT_TRUE(
+      HasLine(text,
+              "  frames over 1.5× the median: 12, 13, 14, 15, 16, 17, 18, 19"
+              " and 2 more"))
+      << text;
 }
 
 // Frame 2 loaded its stage from NFS: 1.2 GiB read and 4 MiB written,

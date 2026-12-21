@@ -27,10 +27,12 @@
 //       commit: 2 ms, 35.9 KiB held, 16.2 KiB copied
 //       ...
 //
-// A run of several frames shows the run's totals by phase, its slowest
-// frame, its largest peak memory, and its IO summed
-// (apps/umbra/stats_io.h). One line per frame follows, then the hints of
-// every frame, each once.
+// A run of several frames shows the run's totals by phase. How the frames'
+// times and render times spread follows, each with its sparkline
+// (apps/umbra/stats_spread.h), and the frames whose time stands out. Its
+// slowest frame, its largest peak memory and its IO summed
+// (apps/umbra/stats_io.h) come next, then the hints of every frame, each
+// once.
 //
 // The text reads only the fields it shows. A field that is absent or null
 // leaves out its line, or its part of a line. So a lost render node shows
@@ -64,7 +66,8 @@ namespace umbra::stats {
     const base::bridge::json::Value& report, std::optional<std::uint64_t> node);
 
 // The text of a run of several frames, ending with a newline: the run's
-// totals, a line per frame, and the hints of every frame, each once.
+// totals, the spread of its frames' times, and the hints of every frame,
+// each once.
 // `frames` holds one frame at least.
 [[nodiscard]] std::string RunText(std::span<const FrameFile> frames);
 

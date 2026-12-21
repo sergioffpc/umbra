@@ -522,7 +522,7 @@ Stats: umbra stats output/shot010/final/1-24
 ```
 
 ```sh
-umbra stats output/shot010/final/1-24                 # the run's totals, and a line per frame
+umbra stats output/shot010/final/1-24                 # the run's totals, and its frames' spread
 umbra stats output/shot010/final/1-24 --frame=12      # frame 12 in detail
 umbra stats output/shot010/final/1-24 --frame=12 --node=2   # render node 2 of frame 12
 umbra stats output/shot010/final/1-24/stats.0012.json # one file
@@ -581,26 +581,38 @@ lost render node. A rate over no time is left out. [Reporting a render's
 figures](diagnostics.md#reporting-a-renders-figures) says what each figure
 means.
 
-A run of several frames shows its totals by phase, its slowest frame and
-its coordinator node's largest peak memory. Its IO follows, summed over the
-frames: the loads, the writes and the bytes received in films. Then it shows
-one line per frame, and the hints of every frame, each once:
+A run of several frames shows its totals by phase. Then it shows how its
+frames' times spread: their median, their 95th percentile and their range,
+with a sparkline of the times below, one column a frame. The render times
+follow the same way. The run's frames over 1.5 times the median are named,
+the first eight of them. Its slowest frame and its coordinator node's
+largest peak memory come next. Its IO follows, summed over the frames: the
+loads, the writes and the bytes received in films. The hints of every frame
+end it, each once:
 
 ```text
 Run: shot010.usda, /Render/final, umbra 0.5.0
-Frames 1 to 3: 3 frames in 2.72 s
-  render: 1.95 s (72%), 651 ms a frame
-  denoise: 651 ms (24%), 217 ms a frame
-  write: 101 ms (4%), 34 ms a frame
-  slowest frame: 1, 1.10 s
-  peak RSS: 307 MiB, coordinator node, frame 3
-  load IO: blocked 2 ms, 0 B read, 0 B written
-  write IO: blocked 3 ms, 0 B read, 5.41 MiB written, 1.9 GB/s while blocked
-  films: 324 MiB received, 174.2 MB/s
-Frame 1: 1.10 s, render 671 ms
-Frame 2: 922 ms, render 667 ms
-Frame 3: 700 ms, render 614 ms
+Frames 1 to 48: 48 frames in 51.98 s
+  render: 25.90 s (50%), 539 ms a frame
+  denoise: 25.12 s (48%), 523 ms a frame
+  write: 582 ms (1%), 12 ms a frame
+  frame time: median 1.08 s, 95th percentile 1.15 s, 836 ms to 1.18 s
+    ▃▆▆▆▇▆▆▆▆▆▇██▇▆▇▇▆▆▆▇▇▆▆▆▆▆▆▆▆▆▆▆▇▇▇▇█▇▇▇▆▆▆▅▆█▁
+  render time: median 537 ms, 95th percentile 585 ms, 402 ms to 614 ms
+    ▁▆▅▅▆▅▅▅▅▆▅▇█▆▆▅▇▆▆▅▅▇▆▅▆▅▅▆▆▆▅▅▅▆▆▆▆▇▆▆▆▆▆▆▆▆▆█
+  frames over 1.5× the median: none
+  slowest frame: 12, 1.18 s
+  peak RSS: 399 MiB, coordinator node, frame 45
+  load IO: blocked 0 ms, 0 B read, 0 B written
+  write IO: blocked 0 ms, 0 B read, 25.6 MiB written
+  films: 144 MiB received, 5.8 MB/s
 ```
+
+A sparkline's lowest block, ▁, is its least column, and its highest, █,
+its most. So it magnifies the differences between frames: read their size
+on the line above it. A run of more than 64 frames shares each column among
+consecutive frames, and the column draws the most time among them. Each
+frame's time is in `--json`.
 
 `--frame` takes a frame's time code, or `default` for a run of the default
 time. `--node` takes a render node's number, and needs one frame. `--json`
@@ -621,13 +633,13 @@ render node the run lacks.
 
 ### Comparing two runs
 
-`--against` compares the run with a base run: the same scene rendered
+`--compare` compares the run with a base run: the same scene rendered
 before a change, or by another build. It answers whether the change made
 the render faster or slower, and in which phase:
 
 ```sh
-umbra stats output/after/shot010/final/1-24 --against=output/before/shot010/final/1-24
-umbra stats output/after/shot010/final/1-24 --against=output/before/shot010/final/1-24 --frame=12
+umbra stats output/after/shot010/final/1-24 --compare=output/before/shot010/final/1-24
+umbra stats output/after/shot010/final/1-24 --compare=output/before/shot010/final/1-24 --frame=12
 ```
 
 Each figure shows the run's value first, then the base's and the change:
@@ -678,7 +690,7 @@ one JSON object. `base` and `new` hold each run's `run`, as its reports name
 it, and its totals, with the IO named as in the totals of `--json` alone.
 `frames` holds each frame's figures in both runs. `only_in_base` and
 `only_in_new` give the time codes of the frames one run alone holds.
-`--against` takes no `--node`. Two runs that share no frame are a usage
+`--compare` takes no `--node`. Two runs that share no frame are a usage
 error (exit status 2).
 
 ## Watching a render

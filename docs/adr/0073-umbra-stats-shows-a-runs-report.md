@@ -1,5 +1,10 @@
 # umbra stats shows a run's report
 
+Revised by docs/adr/0080-umbra-stats-draws-a-runs-frames.md. A run of
+several frames shows how its frames' times spread, with a sparkline of
+each, and the frames whose time stands out, in place of a line per frame.
+`--against` below is named `--compare`.
+
 This decision builds on docs/adr/0023-phases-are-timed-and-reported.md and
 docs/adr/0030-a-run-writes-into-its-own-directory.md. Under them, every
 render writes one `stats.<frame>.json` per frame into its run directory. It
