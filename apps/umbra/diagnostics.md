@@ -48,6 +48,16 @@ Frame default: 256 passes on 1 render node, 2 devices in 1.70 s
 A frame is named by its time code. A stage without time codes renders one
 frame, at USD's default time. That frame is named `Frame default`.
 
+A phase that does not finish ends its line with what it had done, and why
+it ended: `failed.` on an error, `cancelled.` when the run is cancelled,
+and `suspended.` when it is suspended
+(see [Suspending and cancelling a render](README.md#suspending-and-cancelling-a-render)):
+
+```text
+Rendering output/cornell_box/final/default/cornell_box.exr:  12% (31/256 spp), cancelled.
+Cancelled: the frame in progress is not written, and the frames written before it stay
+```
+
 A render node started with `umbra join` shows its own phases on its
 machine. They are loading the stage, and each frame's sync, commit and
 render:

@@ -7,7 +7,8 @@
 //
 // - A phase tells the installed sink when it begins and how it ends. A
 //   finished phase reports its time and sizes, and returns the same time
-//   to its caller.
+//   to its caller. A stopped phase reports why it stopped, and does not
+//   fail.
 // - A phase that runs beside the one shown begins only once ShowLine is
 //   called.
 // - A phase that writes no line, and any phase while no sink is installed,
@@ -91,6 +92,30 @@ TEST(ProgressPhaseTest, FailsWhenDestroyedUnfinished) {
   EXPECT_EQ(events[1].done, 1U);
   EXPECT_EQ(events[3].kind, Kind::kFailed);
   EXPECT_EQ(events[3].text, "Writing a.exr");
+}
+
+// A phase stopped by hand reports why, at the work done so far, and does
+// not fail. The phase stops after 31 of 256 spp, as a cancelled render
+// does. Its destructor reports nothing more, nor does a later Fail.
+TEST(ProgressPhaseTest, StopsWithoutFailing) {
+  const ProgressCapture capture;
+  {
+    ProgressPhase phase("Rendering a.exr", "spp", 256);
+    phase.Add(31);
+    phase.Stop(PhaseStop::kCancelled);
+    phase.Fail();
+  }
+  ProgressPhase suspended("Rendering b.exr", "spp", 256);
+  suspended.Stop(PhaseStop::kSuspended);
+
+  const std::vector<ProgressEvent> events = capture.Events();
+  ASSERT_EQ(events.size(), 4U);
+  EXPECT_EQ(events[1].kind, Kind::kStopped);
+  EXPECT_EQ(events[1].text, "Rendering a.exr");
+  EXPECT_EQ(events[1].done, 31U);
+  EXPECT_EQ(events[1].stop, PhaseStop::kCancelled);
+  EXPECT_EQ(events[3].kind, Kind::kStopped);
+  EXPECT_EQ(events[3].stop, PhaseStop::kSuspended);
 }
 
 // A phase of ProgressLine::kLater begins only at ShowLine, yet its time
