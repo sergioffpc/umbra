@@ -36,6 +36,7 @@ Each release so far laid one part:
 - 0.4.0 laid the ground the integrator is written on. The build, rather
   than review, catches the integrator's mistakes.
 - 0.5.0 rendered light end to end on the CPU.
+- 0.6.0 rendered on every device at once: the CPU and, through OptiX, the GPU.
 
 [#100](https://github.com/sergioffpc/umbra/issues/100) maps the integrator. It is a wavefront path tracer. Its math is
 written once and compiled for the CPU and for CUDA. Each kind of device
