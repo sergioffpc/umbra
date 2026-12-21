@@ -354,7 +354,7 @@ file:
 | Submodules | `third_party/`, `.gitmodules` | `deps`, `deps-third-party`, `lint-cpp` on every file, `check-umbra-debug` |
 | Python that the builds run | forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import | `lint-python`, `check-umbra-debug` |
 | Third-party check | `forge/third_party.py`, with every module it imports | `lint-python`, `deps-third-party` |
-| Lint scripts | `checks/lint.py`, `checks/affected.py`, with every module they import | `lint-python`, `lint-cpp` on every file |
+| Lint scripts | `checks/lint.py`, `checks/affected.py`, the module check `forge/modules.py`, with every module they import | `lint-python`, `lint-cpp` on every file |
 | The rest of forge and checks | `forge/`, `checks/`, `.githooks/` | `lint-python` |
 | penumbra | `apps/penumbra/`, `forge/penumbra.py` | `lint-python`, `check-penumbra` |
 | `ci.yml` | `.github/workflows/ci.yml` | `lint-workflows`, `lint-cpp` on what changes, `check-umbra-debug` |

@@ -7,6 +7,7 @@
 //   the phase measured (docs/adr/0023-phases-are-timed-and-reported.md);
 // - one phase shows its line at a time;
 // - a phase finished after its work ended shows when the work ended;
+// - a phase stopped by the user says it was cancelled or suspended;
 // - a notice ends the line drawn on a terminal, and is one line elsewhere;
 // - the machine's lines follow the phase's line on a terminal only, and
 //   the phase's last line erases them;
@@ -57,6 +58,7 @@ namespace umbra::umbra {
 namespace {
 
 using ::umbra::base::diagnostic::LogLevel;
+using ::umbra::base::diagnostic::PhaseStop;
 using ::umbra::base::diagnostic::ProgressLine;
 using ::umbra::base::diagnostic::ProgressPhase;
 using ::umbra::base::diagnostic::ProgressRate;
@@ -241,6 +243,29 @@ TEST_F(ProgressOutputTest, AnUnfinishedPhaseEndsFailed) {
   // The timer thread may write the 25% line first.
   const std::regex lines(R"(^(Loading stage:  25% \(1/4 layers\)\n)?)"
                          R"(Loading stage:  25% \(1/4 layers\), failed\.\n$)");
+  EXPECT_TRUE(std::regex_match(Capture().Text(), lines)) << Capture().Text();
+}
+
+// A phase stopped by the user ends with its "cancelled." or "suspended."
+// line, which shows the work it had done, and not with "failed.". Here
+// two renders stop at 31 of 256 spp.
+TEST_F(ProgressOutputTest, AStoppedPhaseEndsCancelledOrSuspended) {
+  {
+    ProgressPhase phase("Rendering a.exr", "spp", 256);
+    phase.Add(31);
+    phase.Stop(PhaseStop::kCancelled);
+  }
+  {
+    ProgressPhase phase("Rendering b.exr", "spp", 256);
+    phase.Add(31);
+    phase.Stop(PhaseStop::kSuspended);
+  }
+  // The timer thread may write the 12% line first.
+  const std::regex lines(
+      R"(^(Rendering a\.exr:  12% \(31/256 spp\)\n)?)"
+      R"(Rendering a\.exr:  12% \(31/256 spp\), cancelled\.\n)"
+      R"((Rendering b\.exr:  12% \(31/256 spp\)\n)?)"
+      R"(Rendering b\.exr:  12% \(31/256 spp\), suspended\.\n$)");
   EXPECT_TRUE(std::regex_match(Capture().Text(), lines)) << Capture().Text();
 }
 

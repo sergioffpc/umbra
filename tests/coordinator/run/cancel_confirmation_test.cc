@@ -37,11 +37,13 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "diagnostics_capture.h"
 #include "fake_render_node.h"
 #include "stage_render.h"
+#include "umbra/base/diagnostic/progress.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/network/transport/message.h"
@@ -198,6 +200,33 @@ TEST(CancelConfirmationTest, ACancelIsNeverSuspended) {
   EXPECT_EQ(control.requested(), RunStop::kCancel);
 }
 
+// The events of the phases whose name begins with "Rendering", in order.
+std::vector<base::diagnostic::testing::ProgressEvent> RenderingEvents(
+    const base::diagnostic::testing::ProgressCapture& shown) {
+  std::vector<base::diagnostic::testing::ProgressEvent> rendering;
+  for (base::diagnostic::testing::ProgressEvent& event : shown.Events()) {
+    if (event.text.starts_with("Rendering")) {
+      rendering.push_back(std::move(event));
+    }
+  }
+  return rendering;
+}
+
+// Expects the "Rendering" line of `shown` to end as stopped for `why`, and
+// never as failed.
+void ExpectRenderingStopped(
+    const base::diagnostic::testing::ProgressCapture& shown,
+    base::diagnostic::PhaseStop why) {
+  using Kind = base::diagnostic::testing::ProgressEvent::Kind;
+  const auto rendering = RenderingEvents(shown);
+  ASSERT_FALSE(rendering.empty());
+  EXPECT_EQ(rendering.back().kind, Kind::kStopped);
+  EXPECT_EQ(rendering.back().stop, why);
+  EXPECT_FALSE(std::ranges::any_of(rendering, [](const auto& event) {
+    return event.kind == Kind::kFailed;
+  }));
+}
+
 class CancelConfirmationRunTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
@@ -224,7 +253,8 @@ scripted::Configure CheckpointedBy(RunControl& control,
 
 // A first interrupt leaves the render going, and the prompt is noticed. A
 // second interrupt cancels the render. The coordinator node tells the render
-// node that the run ended, and deletes the checkpoint.
+// node that the run ended, and deletes the checkpoint. The frame's line ends
+// as cancelled, not failed.
 TEST_F(CancelConfirmationRunTest,
        TheCoordinatorNodeCancelsOnTheSecondInterrupt) {
   auto stage = StageRender::Open(scripted::StageOf(64));
@@ -251,11 +281,12 @@ TEST_F(CancelConfirmationRunTest,
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->stopped, RunStop::kCancel);
   EXPECT_FALSE(std::filesystem::exists(directory / "checkpoint"));
+  ExpectRenderingStopped(shown, base::diagnostic::PhaseStop::kCancelled);
 }
 
 // An interrupt during a suspend changes nothing. The run suspends and
-// writes its checkpoint. The last line says that the same command resumes
-// the run.
+// writes its checkpoint. The frame's line ends as suspended, not failed. The
+// last line says that the same command resumes the run.
 TEST_F(CancelConfirmationRunTest, AnInterruptDuringASuspendLeavesASuspend) {
   auto stage = StageRender::Open(scripted::StageOf(64));
   ASSERT_TRUE(stage.has_value());
@@ -286,6 +317,7 @@ TEST_F(CancelConfirmationRunTest, AnInterruptDuringASuspendLeavesASuspend) {
       "; running the same command again resumes the run"))
       << logged.Text();
   EXPECT_EQ(Occurrences(shown.Notices(), kPrompt), 0U);
+  ExpectRenderingStopped(shown, base::diagnostic::PhaseStop::kSuspended);
 }
 
 }  // namespace

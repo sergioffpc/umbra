@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The member outbox sends what the coordinator node sends one render node in
-// the run, on a thread of that render node's own. Two threads post to it:
-// the coordinator node's thread, and the heartbeat thread. Neither sends
-// itself, so neither waits on a send.
+// The member outbox sends what the coordinator node sends one render node,
+// from its admission on, on a thread of that render node's own. Two threads
+// post to it: the coordinator node's thread, and the heartbeat thread. Neither
+// sends itself, so neither waits on a send.
 //
 // A render node may read nothing while its heartbeats still come
 // (include/umbra/network/protocol/liveness.h). A send to it then stalls once
@@ -42,7 +42,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::run {
 
-// The sends to one render node in the run, as the file's description says.
+// The sends to one render node, as the file's description says.
 // Every method is thread-safe. The outbox's own thread sends what is
 // posted, in order, one whole message at a time.
 class MemberOutbox {
@@ -76,6 +76,10 @@ class MemberOutbox {
   // Waits until every message posted so far has gone, or failed. A send
   // that stalls holds the wait until Watch ends it.
   void AwaitSent() UMBRA_EXCLUDES(mutex_);
+
+  // Whether every message posted so far has gone, or failed. Unlike
+  // AwaitSent, it never waits.
+  [[nodiscard]] bool HasSent() const UMBRA_EXCLUDES(mutex_);
 
   // Looks at the sends, as the watchdog does every so often. Closes the
   // connection once something has been due to go out for kSilence with no

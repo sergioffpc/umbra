@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -115,6 +116,8 @@ struct ProgressEvent {
     kFinished,
     // ProgressSink::Failed.
     kFailed,
+    // ProgressSink::Stopped.
+    kStopped,
     // ProgressSink::Noticed.
     kNotice,
   };
@@ -131,6 +134,8 @@ struct ProgressEvent {
   // For kFinished, the phase's sizes, each "<value> <noun>". A count is
   // its number, and bytes are written with their unit. Empty otherwise.
   std::vector<std::string> sizes;
+  // For kStopped, why the phase stopped. Empty otherwise.
+  std::optional<PhaseStop> stop;
 };
 
 // Records, as the progress sink, the events of every phase and every
@@ -149,6 +154,7 @@ class ProgressCapture final : public ProgressSink {
   void Finished(const ProgressPhase& phase, std::chrono::duration<double> time,
                 std::span<const PhaseSize> sizes) override;
   void Failed(const ProgressPhase& phase) override;
+  void Stopped(const ProgressPhase& phase, PhaseStop why) override;
   void Noticed(std::string_view notice) override;
 
   // Every event so far, in order.

@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <format>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -155,7 +156,8 @@ void ProgressCapture::Began(const ProgressPhase& phase) {
   Record({.kind = ProgressEvent::Kind::kBegan,
           .text = std::string(phase.name()),
           .done = phase.Done(),
-          .sizes = {}});
+          .sizes = {},
+          .stop = std::nullopt});
 }
 
 void ProgressCapture::Finished(const ProgressPhase& phase,
@@ -173,14 +175,24 @@ void ProgressCapture::Finished(const ProgressPhase& phase,
           .text = std::string(phase.name()),
           .time = time,
           .done = phase.Done(),
-          .sizes = std::move(shown)});
+          .sizes = std::move(shown),
+          .stop = std::nullopt});
 }
 
 void ProgressCapture::Failed(const ProgressPhase& phase) {
   Record({.kind = ProgressEvent::Kind::kFailed,
           .text = std::string(phase.name()),
           .done = phase.Done(),
-          .sizes = {}});
+          .sizes = {},
+          .stop = std::nullopt});
+}
+
+void ProgressCapture::Stopped(const ProgressPhase& phase, PhaseStop why) {
+  Record({.kind = ProgressEvent::Kind::kStopped,
+          .text = std::string(phase.name()),
+          .done = phase.Done(),
+          .sizes = {},
+          .stop = why});
 }
 
 void ProgressCapture::Noticed(std::string_view notice) {
@@ -188,7 +200,8 @@ void ProgressCapture::Noticed(std::string_view notice) {
           .text = std::string(notice),
           .time = {},
           .done = 0,
-          .sizes = {}});
+          .sizes = {},
+          .stop = std::nullopt});
 }
 
 std::vector<ProgressEvent> ProgressCapture::Events() const {

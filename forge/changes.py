@@ -185,7 +185,9 @@ BUILD_ENTRIES = (
     "forge/no_libcuda.py",
 )
 # The scripts that choose the files lint-cpp analyzes, and run its linters.
-LINT_ENTRIES = ("checks/lint.py", "checks/affected.py")
+# The module check is one of them too: lint-cpp runs it, and it needs every
+# file's includes. It stays in BUILD_ENTRIES, since the builds run it as well.
+LINT_ENTRIES = ("checks/lint.py", "checks/affected.py", "forge/modules.py")
 # The check of the third-party versions manifest and licenses.
 THIRD_PARTY_ENTRIES = ("forge/third_party.py",)
 # The branches whose dispatched runs need every check.

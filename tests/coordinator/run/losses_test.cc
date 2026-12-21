@@ -31,6 +31,9 @@
 // 8. A render node that stops reading is lost once a send to it makes no
 //    progress for 5 s. The sends to the other render nodes go on meanwhile,
 //    and their heartbeats keep coming every second.
+// 9. A render node that connects and reads nothing holds up no other render
+//    node. The run's send to it stalls on its own outbox, and the others
+//    join and render.
 
 #include <gtest/gtest.h>
 
@@ -708,6 +711,44 @@ TEST_F(LossesTest, AStalledSendLosesOnlyItsRenderNode) {
       << figures->render_nodes.at(0).gone;
   EXPECT_TRUE(figures->render_nodes.at(1).gone.contains("made no progress"))
       << figures->render_nodes.at(1).gone;
+}
+
+// A joining render node that reads nothing holds up no other render node.
+// The first render node arrives with room for every message. The second
+// arrives with room for less than the run, and reads nothing, so the run's
+// send to it stalls. The first one then reads its run, and is accepted. It
+// renders the frame while the second's send still stalls. The run's caller says
+// a render node may still join, so the run waits for one while none is in
+// it.
+TEST_F(LossesTest, AJoiningRenderNodeThatReadsNothingHoldsUpNoOther) {
+  std::atomic<Awaited> outlook{Awaited::kMayJoin};
+  CoordinatorNodeRun run(2, 1, Cluster::kNo, [&outlook](RunRequest& request) {
+    request.awaited = [&outlook] { return outlook.load(); };
+  });
+  FakeRenderNode node(run, 1, 0, "render-01");
+  ASSERT_TRUE(node.Arrive());
+  run.network().SetRoom(base::quantity::Bytes(
+      std::uint64_t{network::transport::kFrameHeaderBytes}));
+  FakeRenderNode deaf(run, 1, 0, "render-02");
+  ASSERT_TRUE(deaf.Arrive());
+
+  const bool joined = node.ReadRun().has_value() && node.Ready();
+  if (!joined) {
+    // Ends the stalled send, and the run with both render nodes gone, so
+    // that the test fails instead of hanging.
+    deaf.Vanish();
+    node.Vanish();
+    outlook = Awaited::kGone;
+  }
+  ASSERT_TRUE(joined) << "the render node that reads nothing holds the "
+                         "coordinator node";
+  ASSERT_EQ(node.AwaitFrame(), 0U);
+  RenderTheRest(node, 2, 0);
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectFoldedOnce(*figures, 2);
+  EXPECT_EQ(figures->render_nodes.size(), 1U);
 }
 
 }  // namespace
