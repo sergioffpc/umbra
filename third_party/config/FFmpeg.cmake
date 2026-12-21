@@ -13,9 +13,15 @@
 # only, so that a user can replace them, as the LGPL requires
 # (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md): libavutil,
 # libavcodec with libaom's AV1 encoder alone, and libavformat with the MP4
-# muxer and the file protocol alone. No programs, documentation, network,
-# hardware acceleration, device or filter library, scaler or resampler, and
-# no library configure would detect on the system by itself.
+# muxer and the file protocol alone. No documentation, network, hardware
+# acceleration, device or filter library, scaler or resampler, and no
+# library configure would detect on the system by itself.
+#
+# Its one program is ffprobe, a tool of the deps image that reads the movies
+# umbra encode writes: their streams, container and color metadata. The MOV
+# demuxer and the AV1 parser are what it reads with, and decode no frame.
+# ffprobe finds the libraries in /opt/umbra/lib, and no release image
+# carries it (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
 #
 # Like every library of the layer, it is a Release build without debug
 # symbols for umbra's target CPU, x86-64-v3 on amd64 and
@@ -60,11 +66,15 @@ set(arguments
   # $ORIGIN, escaped for configure, which unescapes the flag once, for make,
   # which expands the link rule twice, and for the shell that runs it.
   [=[--extra-ldsoflags=-Wl,--enable-new-dtags -Wl,-rpath,\\\$\$\$\$ORIGIN]=]
+  # ffprobe's RUNPATH: the libraries' directory under the prefix, where the
+  # image installs them.
+  "--extra-ldexeflags=-Wl,--enable-new-dtags -Wl,-rpath,${PREFIX}/lib"
   --enable-shared
   --disable-static
   --disable-debug
   --disable-stripping
   --disable-programs
+  --enable-ffprobe
   --disable-doc
   --disable-autodetect
   --disable-iconv
@@ -77,6 +87,8 @@ set(arguments
   --enable-libaom
   --enable-encoder=libaom_av1
   --enable-muxer=mp4
+  --enable-demuxer=mov
+  --enable-parser=av1
   --enable-protocol=file)
 
 execute_process(COMMAND "${SOURCE_DIR}/configure" ${arguments}

@@ -21,6 +21,7 @@ are written in English.
   - [GPU hosts](#gpu-hosts)
   - [Apple silicon](#apple-silicon)
   - [Viewing images](#viewing-images)
+  - [Reading movies](#reading-movies)
 - [Daily commands](#daily-commands)
 - [Writing code](#writing-code)
   - [Safety rules](#safety-rules)
@@ -435,6 +436,20 @@ devcontainer afterwards.
 tev draws with Mesa's software renderer. The devcontainer selects it with
 `__GLX_VENDOR_LIBRARY_NAME=mesa` and `LIBGL_ALWAYS_SOFTWARE=1`, because on
 a GPU host the NVIDIA driver's OpenGL hangs creating tev's window.
+
+### Reading movies
+
+The image carries ffprobe, which reads the movies `umbra encode` writes.
+It shows a movie's streams and container: the codec, the size, the rate,
+the frame count and the color metadata.
+
+```sh
+ffprobe -v error -show_streams -show_format output/shot/final/shot.mp4
+```
+
+ffprobe reads MP4 and AV1 alone, and decodes no frame. The dependency build
+makes it with FFmpeg's libraries, as it makes oiiotool with OpenImageIO's
+(docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
 
 ## Daily commands
 

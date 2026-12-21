@@ -509,6 +509,42 @@ renames the file when the movie is complete, so a failed encode leaves
 nothing behind. The progress of both passes goes to stderr. A summary line
 follows, with the rate, the size, MaxCLL and MaxFALL.
 
+### Reading a movie
+
+ffprobe, FFmpeg's tool, reads what `umbra encode` wrote: the codec, the
+picture's size and format, its colors, the rate and the frame count. The
+development image carries it. umbra's release image does not, and any
+other ffprobe reads the movie as well.
+
+```sh
+ffprobe -v error -of default=noprint_wrappers=1 \
+  -show_entries stream=codec_name,width,height,pix_fmt,color_range,color_space,color_primaries,color_transfer,r_frame_rate,nb_frames:format=duration \
+  output/shot010/final/beauty.mp4
+```
+
+For a movie of 240 frames of 1920 by 1080 at 24 frames per second, it
+prints:
+
+```text
+codec_name=av1
+width=1920
+height=1080
+pix_fmt=yuv420p10le
+color_range=tv
+color_space=bt2020nc
+color_primaries=bt2020
+color_transfer=smpte2084
+r_frame_rate=24/1
+nb_frames=240
+duration=10.000000
+```
+
+These are the movie's HDR10 flags: 10-bit 4:2:0 in limited range (`tv`),
+BT.2020's matrix and primaries, and PQ (`smpte2084`).
+`ffprobe -v error -show_streams <movie>` shows every figure of the stream.
+Its side data holds the mastering display and the content light levels,
+MaxCLL and MaxFALL.
+
 ## Reading a run's figures
 
 `umbra stats` shows the figures that a run wrote into its stats files. It

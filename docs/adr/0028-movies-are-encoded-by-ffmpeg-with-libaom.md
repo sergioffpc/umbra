@@ -168,3 +168,23 @@ An unknown layer is a usage error.
   hardware encoder.
 - The colors of a movie follow the OpenColorIO config. A config that lacks
   the OCIO display or the view is an error, which names both.
+
+### Amended: the deps image reads movies with ffprobe
+
+A developer reads a movie `umbra encode` wrote with ffprobe: its codec,
+size, rate, frame count and color metadata. The dependency build makes
+ffprobe with FFmpeg's libraries, as it makes oiiotool with OpenImageIO's. It
+installs it into `/opt/umbra/bin`, which no release image copies: the
+release takes only the libraries umbra loads.
+
+ffprobe reads with the MOV demuxer and the AV1 parser, which `libavformat`
+and `libavcodec` now carry beside the MP4 muxer. The demuxer brings the
+AC-3 parser it needs. umbra never calls them.
+They add a little code to the release's libraries, under the same LGPL.
+ffprobe decodes no frame: an AV1 decoder would add far more code, for a
+view of the pixels that tev gives of the frames already.
+
+A second build of FFmpeg, for ffprobe alone, would have kept the release's
+libraries as they were. It would have been a second configure of the same
+source, kept in step by hand, and a revision of
+docs/adr/0018-prebuilt-tools-of-the-deps-image.md.
