@@ -7,7 +7,8 @@ checks these rules:
 
 - The tools of the built toolchain resolve from /usr/local/bin.
 - The system and Python tools are on PATH.
-- clang has the pinned version.
+- clang has the version of the llvm-project row of third_party/versions.md:
+  its tag without the ``llvmorg-`` prefix.
 - opt-viewer runs.
 - The compiler-rt and BOLT runtimes exist.
 - No LLVM package comes from apt, since the stage-1 compiler is discarded.
@@ -29,6 +30,7 @@ import tempfile
 
 from forge import github
 from forge import no_gcc_runtime
+from forge import third_party
 
 TOOLCHAIN_BIN = "/usr/local/bin/"
 # The tools of the built toolchain, which must resolve from TOOLCHAIN_BIN.
@@ -77,7 +79,10 @@ OTHER_TOOLS = (
     "pyink",
     "isort",
 )
-CLANG_VERSION = "23.1.7"
+# The submodule path of the LLVM sources, whose manifest row pins clang.
+LLVM_PROJECT = "third_party/llvm-project"
+# The prefix of LLVM's release tags, before the version.
+LLVM_TAG_PREFIX = "llvmorg-"
 OPT_VIEWER = "/usr/local/share/opt-viewer/opt-viewer.py"
 COMPILER_RT = (
     "builtins",
@@ -152,13 +157,24 @@ class Verifier:
         for tool in OTHER_TOOLS:
             if shutil.which(tool) is None:
                 self.fail(f"{tool} is not on PATH")
-        version = f"version {CLANG_VERSION}"
-        if version not in self.output(["clang", "--version"]):
-            self.fail(f"clang is not {CLANG_VERSION}")
+        self.clang_version()
         if not os.path.isfile(OPT_VIEWER):
             self.fail("opt-viewer is missing")
         if not self.succeeds(["python3", OPT_VIEWER, "--help"]):
             self.fail("opt-viewer does not run")
+
+    def clang_version(self) -> None:
+        """Checks that clang has the version the manifest pins."""
+        entry = third_party.find(LLVM_PROJECT)
+        if entry is None or not entry.tag.startswith(LLVM_TAG_PREFIX):
+            self.fail(
+                f"{third_party.MANIFEST} has no {LLVM_TAG_PREFIX} tag for"
+                f" {LLVM_PROJECT}"
+            )
+            return
+        expected = entry.tag.removeprefix(LLVM_TAG_PREFIX)
+        if f"version {expected}" not in self.output(["clang", "--version"]):
+            self.fail(f"clang is not {expected}")
 
     def runtimes(self) -> None:
         """Checks the compiler-rt runtimes and the BOLT runtime."""

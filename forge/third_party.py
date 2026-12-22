@@ -20,7 +20,8 @@ command checks three more rules:
   commit, peeled when annotated.
 
 The command needs git and access to the upstream repositories. deps
---bump-submodules reads the manifest through this module too.
+--bump-submodules and image --verify-toolchain read the manifest through
+this module too.
 
 Usage: python3 -m forge deps --third-party
 """
@@ -111,6 +112,16 @@ def read_manifest() -> tuple[list[Entry], list[str]]:
             errors.append(f"{path} is listed more than once")
         entries[path] = Entry(name, path, tag, commit, license_)
     return list(entries.values()), errors
+
+
+def find(path: str) -> Entry | None:
+    """Returns the manifest's row of a submodule path.
+
+    Returns:
+        The row, or None when the manifest has no row for the path.
+    """
+    entries, _ = read_manifest()
+    return next((entry for entry in entries if entry.path == path), None)
 
 
 def gitlinks() -> dict[str, str]:
