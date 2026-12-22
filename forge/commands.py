@@ -2913,8 +2913,8 @@ DEPS = Command(
                 ),
             ),
             details="The downloads are those that docker/toolchain.Dockerfile"
-            " and docker/deps.Dockerfile pin by version and SHA-256: CUDA, its"
-            " components, OptiX, ISPC and the prebuilt tools. It only"
+            " pins by version and SHA-256: CUDA, its components, OptiX, ISPC"
+            " and the toolchain image's prebuilt tools. It only"
             " reports, and exits 0 whether or not one is behind; 1 when an"
             " upstream cannot be read. --issue-label needs"
             " GITHUB_REPOSITORY and gh.",

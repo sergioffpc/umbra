@@ -27,9 +27,8 @@
 # the same GPU backends on both
 # (docs/adr/0062-gpu-devices-on-both-architectures.md).
 #
-# The image also carries tev, the HDR image viewer, in /opt/tev, on PATH: a
-# tool umbra does not use, taken prebuilt from its release for the target's
-# architecture (docs/adr/0018-prebuilt-tools-of-the-deps-image.md).
+# The image carries no image viewer and no movie player: tev and mpv run on
+# the host (docs/adr/0082-viewers-run-on-the-host.md).
 #
 # Build from the repository root with the layer's submodules checked out, on a
 # host of the target architecture, on top of the toolchain image whose tag the
@@ -83,40 +82,10 @@ RUN --mount=type=cache,id=umbra-deps-ccache,target=/var/cache/ccache,sharing=loc
   && cmake --build /tmp/dependency-build --target layer-deps \
   && ccache --show-stats
 
-# tev's Linux release is an AppImage per architecture, tev.appimage for
-# x86-64 and tev-arm.appimage for aarch64, each verified by its SHA256 and
-# unpacked here without FUSE; the AppImage runs to unpack itself, so it must
-# be the target's. Its executable finds the libraries the AppImage bundles in
-# ../lib; the window libraries come from Ubuntu, in the final stage.
-FROM ${TOOLCHAIN_IMAGE}@sha256:${TOOLCHAIN_SHA256} AS tev
-ARG DEBIAN_FRONTEND=noninteractive
-ARG TARGETARCH
-ARG TEV_VERSION=2.14.0
-ARG TEV_SHA256_AMD64=a7d4147c2984b93c135ac2559422cb1f80310cf971b07056320e8fbbd63fdf82
-ARG TEV_SHA256_ARM64=df50480fda7019c1d2178ae32060d9ea5bb5f57129406eb0f832eb69baa2ef83
-SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl \
-  && rm -rf /var/lib/apt/lists/*
-RUN case "${TARGETARCH}" in \
-    amd64) readonly APPIMAGE=tev.appimage SHA256="${TEV_SHA256_AMD64}" ;; \
-    arm64) readonly APPIMAGE=tev-arm.appimage SHA256="${TEV_SHA256_ARM64}" ;; \
-    *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
-  esac; \
-  curl -fsSLo /tmp/tev.appimage \
-    "https://github.com/Tom94/tev/releases/download/v${TEV_VERSION}/${APPIMAGE}"; \
-  echo "${SHA256}  /tmp/tev.appimage" | sha256sum -c -; \
-  chmod +x /tmp/tev.appimage; \
-  cd /tmp; \
-  ./tev.appimage --appimage-extract >/dev/null; \
-  install -d /opt/tev; \
-  cp -a /tmp/squashfs-root/usr/. /opt/tev/; \
-  rm -rf /tmp/tev.appimage /tmp/squashfs-root
-
 FROM ${TOOLCHAIN_IMAGE}@sha256:${TOOLCHAIN_SHA256} AS deps
 ARG DEBIAN_FRONTEND=noninteractive
-# The libraries the deps load at run time, and tev's window, grouped by
-# what needs them.
+# The libraries the deps load at run time, grouped by what needs them, and
+# the terminal's clipboard.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     # hwloc: oneTBB's libtbbbind, for NUMA-aware task arenas.
@@ -134,28 +103,14 @@ RUN apt-get update \
     # rendering; libjpeg, libwebp and zstd also libtiff's codecs.
     libjpeg-turbo8 libpng16-16t64 libwebp7 libwebpdemux2 libwebpmux3 \
     libgif7 libopenjp2-7 libfreetype6 \
-    # The X11, Wayland, xkbcommon and OpenGL libraries: tev's window, most
-    # of which its GLFW loads at run time, and its clipboard.
-    libx11-6 libx11-xcb1 libxcb1 libxrandr2 libxinerama1 libxcursor1 libxi6 \
-    libxext6 libxrender1 libxkbcommon0 libwayland-client0 libwayland-cursor0 \
-    libwayland-egl1 libgl1 libegl1 \
-    # Mesa: draws tev's window where the NVIDIA driver's OpenGL is not
-    # mounted.
-    libgl1-mesa-dri libglx-mesa0 libegl-mesa0 \
-    # libdecor and its cairo plugin: the title bar of tev's window on
-    # Wayland, which a compositor such as GNOME's leaves to the window, and
-    # which GLFW draws through libdecor when it finds it. The DMZ cursor
-    # theme: the cursors tev's window asks for.
-    libdecor-0-0 libdecor-0-plugin-1-cairo dmz-cursor-theme \
-    # xauth: the Dev Containers extension forwards the host's X11 display
-    # and copies its MIT-MAGIC-COOKIE into ~/.Xauthority only when xauth is
-    # installed, and without the cookie the host's X server refuses tev.
     # xclip: the clipboard of the programs run in the terminal, such as
-    # Claude Code, on that same display.
+    # Claude Code, on the host's X11 display that the Dev Containers
+    # extension forwards. xauth: the extension copies the display's
+    # MIT-MAGIC-COOKIE into ~/.Xauthority only when xauth is installed, and
+    # without the cookie the host's X server refuses xclip.
     xauth xclip \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/umbra/ /opt/umbra/
-COPY --from=tev /opt/tev/ /opt/tev/
 # umbra requires USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1: OpenUSD names
 # native instance prototypes alike in every process only with it, and reads
 # it as its libraries load (Determinism in docs/architecture.md).
@@ -163,7 +118,6 @@ COPY --from=tev /opt/tev/ /opt/tev/
 # start for a setting the environment overrides, that one included.
 ENV CMAKE_PREFIX_PATH=/opt/umbra \
     PKG_CONFIG_PATH=/opt/umbra/lib/pkgconfig \
-    PATH=${PATH}:/opt/tev/bin \
     USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1 \
     TF_ENV_SETTING_ALERTS_ENABLED=0
 

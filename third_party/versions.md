@@ -6,9 +6,9 @@ repository and that each license is on the allow-list. Update the row in the
 same commit that moves a submodule.
 
 The downloads below that the Dockerfiles pin by version and SHA-256 (the
-build-time downloads, the NVIDIA stack and the prebuilt tools, with the
-toolchain image's own tools: git-cliff, git-flow-next, actionlint, ShellCheck
-and ctcache) are watched, not bumped: the `submodules` workflow's weekly
+build-time downloads, the NVIDIA stack and the toolchain image's own tools:
+git-cliff, git-flow-next, actionlint, ShellCheck, scc and ctcache) are
+watched, not bumped: the `submodules` workflow's weekly
 `python3 -m forge deps --check-downloads` compares each Dockerfile `ARG` with
 the newest stable release upstream and reports those behind in one issue
 labelled `dependencies`. Each is bumped by hand, its version and SHA-256 in
@@ -118,12 +118,7 @@ the Dockerfile pins, and, for a package it does not slice yet, ours in
 | GNU Bison | OSL (their parsers), build only | `bison` | `GPL-3.0-or-later WITH Bison-exception-2.2` |
 | GNU Make | FFmpeg (its build), build only | `make` | `GPL-3.0-or-later` |
 | NASM | libaom and FFmpeg (their SIMD assembly), build only | `nasm` | `BSD-2-Clause` |
-| X11 client libraries | tev (X11 window, clipboard), image only | `libx11-6`, `libx11-xcb1`, `libxcb1`, `libxrandr2`, `libxinerama1`, `libxcursor1`, `libxi6`, `libxext6`, `libxrender1` | `MIT` |
-| xkbcommon | tev (keyboard), image only | `libxkbcommon0` | `MIT` |
-| Wayland | tev (Wayland window), image only | `libwayland-client0`, `libwayland-cursor0`, `libwayland-egl1` | `MIT` |
-| libglvnd | tev (OpenGL), image only | `libgl1`, `libegl1` | `MIT` |
-| Mesa | tev (OpenGL without the NVIDIA driver's), image only | `libgl1-mesa-dri`, `libglx-mesa0`, `libegl-mesa0` | `MIT` |
-| xauth | tev and xclip (the X11 display's cookie), image only | `xauth` | `MIT` |
+| xauth | xclip (the X11 display's cookie), image only | `xauth` | `MIT` |
 | xclip | the terminal's clipboard, image only | `xclip` | `GPL-2.0-or-later` |
 
 ### Build tools of the toolchain image
@@ -168,16 +163,3 @@ inside an application under the CUDA EULA (Attachment A). The shared
 | CCCL | 13.3.5.0.6 | NVIDIA CUDA redist archives | CCCL EULA |
 | cuRAND headers (no libraries) | 10.4.5.76 (CUDA 13.5.1) | NVIDIA CUDA redist archives | CUDA Toolkit EULA |
 | OptiX headers | 9.1.0 | `NVIDIA/optix-dev` release archive | NVIDIA DesignWorks SDK license (BSD-3-Clause for some headers) |
-
-## Prebuilt tools
-
-Not submodules, and so not on the license allow-list: programs of the deps
-image that umbra neither links nor loads nor runs, taken prebuilt from their
-releases by `docker/deps.Dockerfile`, for the image's architecture, which
-pins each by version and by the SHA-256 of each architecture's download
-(`docs/adr/0018-prebuilt-tools-of-the-deps-image.md`). No release image
-carries them.
-
-| Name | Version | Source | License |
-|---|---|---|---|
-| tev | 2.14.0 | `Tom94/tev` release AppImage of the architecture, unpacked into `/opt/tev`, with the libraries it bundles | `GPL-3.0-only`, with its source at the `v2.14.0` tag of `Tom94/tev` |

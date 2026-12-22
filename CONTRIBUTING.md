@@ -21,7 +21,9 @@ are written in English.
   - [GPU hosts](#gpu-hosts)
   - [Apple silicon](#apple-silicon)
   - [Viewing images](#viewing-images)
+  - [Clipboard](#clipboard)
   - [Reading movies](#reading-movies)
+  - [Playing movies](#playing-movies)
 - [Daily commands](#daily-commands)
 - [Writing code](#writing-code)
   - [Safety rules](#safety-rules)
@@ -91,8 +93,8 @@ step links to the reference section that explains it in full.
    The render writes `cornell_box.exr` in the repository's root, which git
    ignores. Open it with any OpenEXR viewer on the host.
 
-   > Want to watch renders in tev, inside the devcontainer? Give it your
-   > display: see [Viewing images](#viewing-images).
+   > Want to watch renders in tev as they render? Install it on the host:
+   > see [Viewing images](#viewing-images).
    >
    > Have an NVIDIA GPU? Set up the host so the devcontainer sees it, and
    > `umbra devices` lists `gpu0`: see [GPU hosts](#gpu-hosts).
@@ -212,9 +214,6 @@ and Podman pulls the one of your machine's architecture.
 Nothing depends on a GCC runtime. CI fails when any binary of the
 toolchain, of the dependencies or of an umbra build tree needs libstdc++,
 libgcc_s or GCC's libatomic (`python3 -m forge audit --no-gcc-runtime`).
-The prebuilt tools of the image, such as tev in `/opt/tev`, are outside
-that rule: umbra does not use them
-(docs/adr/0018-prebuilt-tools-of-the-deps-image.md).
 
 The image also carries the NVIDIA development stack under `/opt/cuda`, on
 both architectures: CUDA 13.5 (nvcc, cudart, CCCL) and the OptiX 9.1
@@ -388,58 +387,24 @@ while the pin is not the image of the current inputs.
 
 ### Viewing images
 
-The image carries tev, an HDR image viewer built for comparing renders.
-`tev image.exr` opens every channel and layer of an EXR, and
-`tev a.exr b.exr` lets you diff the two. A program in the container can
-also stream images into a running tev over its TCP protocol (port 14158).
+The image carries no image viewer
+([ADR 0082](docs/adr/0082-viewers-run-on-the-host.md)). If you want one,
+install [tev](https://github.com/Tom94/tev) on the host, from its releases
+or your system's packages. tev is an HDR image viewer built for comparing
+renders. The devcontainer shares the repository with the host, so tev opens
+the files of `output/` where they are. `tev image.exr` opens every channel
+and layer of an EXR, and `tev a.exr b.exr` lets you diff the two.
 
-tev opens a window on the host's display. On an X11 host, VS Code's Dev
-Containers extension forwards the display on its own. It sets `DISPLAY` and
-copies the X server's cookie into `~/.Xauthority`, so tev opens with no
-further setup. The same display gives the terminal a clipboard, through
-`xclip`.
+umbra in the container streams the frames to a tev on the host while they
+render. [Watching a render](apps/umbra/README.md#watching-a-render) says
+how to reach the host's tev from a container.
 
-On a Wayland session, give tev the Wayland display. The extension forwards
-XWayland's display too, but copies the cookie of `$DISPLAY` alone. GNOME's
-XWayland writes its cookie with no display number, which that cookie does
-not match. The container then has no `~/.Xauthority`, and tev fails with
-"Authorization required" and "Could not initialize GLFW".
+### Clipboard
 
-For a Wayland session, or X11 without the extension's forwarding, the
-devcontainer does not mount the display. The mount would stop it from
-starting on a host without one. Give your rootless Podman containers your
-display in `~/.config/containers/containers.conf`, next to the GPU's
-`devices` if you have them. For a Wayland session, replace `1000` with your
-uid (`id -u`) and `wayland-0` with your `$WAYLAND_DISPLAY`:
-
-```toml
-[containers]
-volumes = ["/run/user/1000/wayland-0:/run/user/1000/wayland-0"]
-env = ["XDG_RUNTIME_DIR=/run/user/1000", "WAYLAND_DISPLAY=wayland-0"]
-```
-
-tev then warns that it cannot create its lock file, and that file dialogs
-will not work. The container's runtime directory holds the display's socket
-alone, and no portal answers there. Open images from the command line.
-
-For an X11 session, mount the X server's sockets and name the display
-(your `$DISPLAY`):
-
-```toml
-[containers]
-volumes = ["/tmp/.X11-unix:/tmp/.X11-unix"]
-env = ["DISPLAY=:0"]
-```
-
-The container's `dev` user is your host user, so the display accepts it
-when it accepts you. With this mount, an X server that checks clients by
-user needs `xhost +SI:localuser:$USER` on the host. Like the GPU's devices,
-these settings apply to every container of your user. Rebuild the
-devcontainer afterwards.
-
-tev draws with Mesa's software renderer. The devcontainer selects it with
-`__GLX_VENDOR_LIBRARY_NAME=mesa` and `LIBGL_ALWAYS_SOFTWARE=1`, because on
-a GPU host the NVIDIA driver's OpenGL hangs creating tev's window.
+The terminal has a clipboard through `xclip`, which the image carries. On
+an X11 host, VS Code's Dev Containers extension forwards the display. It
+copies the X server's cookie into `~/.Xauthority`, so `xclip` works with no
+further setup.
 
 ### Reading movies
 
@@ -454,6 +419,29 @@ ffprobe -v error -show_streams -show_format output/shot/final/shot.mp4
 ffprobe reads MP4 and AV1 alone, and decodes no frame. The dependency build
 makes it with FFmpeg's libraries, as it makes oiiotool with OpenImageIO's
 (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
+
+### Playing movies
+
+The image carries no movie player
+([ADR 0082](docs/adr/0082-viewers-run-on-the-host.md)). If you want one,
+install [mpv](https://mpv.io/installation/) on the host, from your system's
+packages. It plays the AV1 movie that `umbra encode` writes, from `output/`
+on the host:
+
+```sh
+mpv --loop-file=inf output/shot/final/shot.mp4
+```
+
+These keys and options help judge a path-traced movie:
+
+- `i` shows the stats: the codec, the pixel format, the primaries and the
+  transfer, the rate and the dropped frames.
+- `.` and `,` step one frame forward and back. `--pause --start=<time>`
+  opens on one frame. Noise that a denoiser leaves then shows as it crawls
+  from frame to frame.
+- `--loop-file=inf` replays a short shot.
+
+On an SDR display, mpv tone-maps the movie's HDR10 to the display.
 
 ## Daily commands
 
@@ -1050,12 +1038,8 @@ it is different: `#pragma once` below.
 - `LGPL-2.1-or-later` is allowed for FFmpeg (`third_party/FFmpeg`) only.
   The check refuses it for any other submodule
   (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
-- A tool of the deps image may instead be taken prebuilt from its release,
-  such as tev. Such a tool is a program that umbra neither links nor loads
-  nor runs. It goes into `/opt/<tool>`, pinned by version and SHA-256. It
-  may then have a copyleft license. It is listed under **Prebuilt tools**
-  in the versions manifest, and never enters a release image
-  (docs/adr/0018-prebuilt-tools-of-the-deps-image.md).
+- No image carries a viewer, whatever its license: tev and mpv run on the
+  host (docs/adr/0082-viewers-run-on-the-host.md).
 
 ### Math
 

@@ -17,7 +17,7 @@
   // fails when it differs from the hash of the current deps inputs. The tag
   // is a manifest list of a linux/amd64 and a linux/arm64 image, and podman
   // pulls the one of the host's architecture.
-  "image": "ghcr.io/sergioffpc/umbra-deps:f8d171e6085abcb9",
+  "image": "ghcr.io/sergioffpc/umbra-deps:f3457f9b4a496a6c",
 
   // No "hostRequirements.gpu": its probe runs `podman info -f
   // {{.Runtimes.nvidia}}`, a Docker-only field, and podman fails the start.
@@ -49,11 +49,6 @@
     // OptiX ships with the driver as a graphics library, which the NVIDIA
     // runtime hook mounts only with the graphics capability.
     "NVIDIA_DRIVER_CAPABILITIES": "compute,utility,graphics",
-    // tev's window draws with Mesa's software renderer: the NVIDIA GLX that
-    // the graphics capability mounts, and Mesa's hardware path, hang
-    // creating tev's OpenGL context on the X11 display VS Code forwards.
-    "__GLX_VENDOR_LIBRARY_NAME": "mesa",
-    "LIBGL_ALWAYS_SOFTWARE": "1",
     // Keeps .claude.json (account, trust) inside the persisted volume.
     "CLAUDE_CONFIG_DIR": "/home/dev/.claude",
     // ccache keys an object by paths relative to its build tree, so the

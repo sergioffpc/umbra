@@ -545,6 +545,10 @@ BT.2020's matrix and primaries, and PQ (`smpte2084`).
 Its side data holds the mastering display and the content light levels,
 MaxCLL and MaxFALL.
 
+[mpv](https://mpv.io) plays the movie, tone-mapped on an SDR display:
+`mpv output/shot010/final/beauty.mp4`. Neither umbra's release image nor
+its development image carries it: install it where you watch.
+
 ## Reading a run's figures
 
 `umbra stats` shows the figures that a scene's runs wrote into their stats
@@ -814,6 +818,13 @@ IPv6 host goes in brackets, as in any URL: `--display=tev://[::1]` or
 tev --hostname=127.0.0.1:9000 </dev/null &
 umbra render scene.usda --display=tev://127.0.0.1:9000
 ```
+
+umbra in a Podman container reaches a tev on the host as
+`--display=tev://host.containers.internal`. Start tev on the host first.
+If tev refuses the connection, the container's network reaches the host's
+address rather than its loopback. Start tev with
+`--hostname=0.0.0.0:14158` then. It then accepts any machine of the
+network (see [docs/security.md](../../docs/security.md)).
 
 umbra may fail to reach tev, or tev may stop answering for a second. umbra
 then warns once and keeps rendering without showing the frames.
