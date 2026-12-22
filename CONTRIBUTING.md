@@ -202,9 +202,12 @@ The devcontainer pulls a prebuilt image, pinned by content hash in
 toolchain (clang, libc++, compiler-rt, libunwind, lld, lldb). Its version
 is the tag of the `llvm-project` row of `third_party/versions.md`. They
 also use the same third-party libraries. You never compile the toolchain
-locally. The pinned tag is a manifest list of two images, `linux/amd64`
-and `linux/arm64`. The deps workflow builds each natively, and Podman
-pulls the one of your machine's architecture.
+locally. The image's build tools are CMake, Ninja, ccache and
+pkg-config. `PKG_CONFIG_PATH` points pkg-config at the `.pc` files of
+`/opt/umbra`, so `pkg-config --cflags --libs OpenImageIO` gives a
+library's flags. The pinned tag is a manifest list of two images,
+`linux/amd64` and `linux/arm64`. The deps workflow builds each natively,
+and Podman pulls the one of your machine's architecture.
 
 Nothing depends on a GCC runtime. CI fails when any binary of the
 toolchain, of the dependencies or of an umbra build tree needs libstdc++,
