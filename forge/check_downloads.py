@@ -2,13 +2,13 @@
 # Copyright The Umbra Authors
 """Reports the pinned toolchain downloads that have a newer upstream release.
 
-The downloads are the archives that docker/toolchain.Dockerfile and
-docker/deps.Dockerfile pin by version and SHA-256 (``DOWNLOADS``):
+The downloads are the archives that docker/toolchain.Dockerfile pins by
+version and SHA-256 (``DOWNLOADS``):
 
 - the NVIDIA stack: CUDA, its components, CCCL, the cuRAND headers and the
   OptiX headers;
 - ISPC;
-- the prebuilt tools.
+- the toolchain image's prebuilt tools.
 
 The Dockerfile ``ARG`` of a download is the single source of truth for its
 pinned version. The command compares that version with the newest stable
@@ -281,7 +281,6 @@ class Download:
 
 
 TOOLCHAIN = "docker/toolchain.Dockerfile"
-DEPS = "docker/deps.Dockerfile"
 DOWNLOADS = (
     Download("CUDA", TOOLCHAIN, "CUDA_VERSION", CudaRedist()),
     *(
@@ -346,7 +345,6 @@ DOWNLOADS = (
         "CTCACHE_VERSION",
         GitHubTags("matus-chochlik/ctcache", prefix=""),
     ),
-    Download("tev", DEPS, "TEV_VERSION", GitHubReleases("Tom94/tev")),
 )
 
 

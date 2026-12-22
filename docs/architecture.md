@@ -2051,6 +2051,7 @@ writes on the farm's mounts are that user's.
   No other binary needs the CUDA driver.
 - **tev** runs outside umbra. It runs on the host (`--display=tev`) or
   wherever a URL in `--display` points, `--display=tev://<host>[:<port>]`.
+  No image carries it ([0082](adr/0082-viewers-run-on-the-host.md)).
 - **Clusters**: a coordinator node, `umbra render --cluster=<name>`, and its
   render nodes, `umbra join --cluster=<name>`, each run umbra on their own
   machine. All the machines are on one local network that carries
