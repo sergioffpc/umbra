@@ -34,7 +34,7 @@ and distribution with the notice kept, without warranty.
 
 | Name | Path | Tag | Commit | License |
 |---|---|---|---|---|
-| LLVM | `third_party/llvm-project` | `llvmorg-23.1.7` | `6532c21545b74e8dbc62183785d397da73e2442e` | `Apache-2.0 WITH LLVM-exception` |
+| LLVM | `third_party/llvm-project` | `llvmorg-23.1.8` | `8bd1f7f0e77138b8a5a310dd1d74e74510aa32a3` | `Apache-2.0 WITH LLVM-exception` |
 | GoogleTest | `third_party/googletest` | `v1.18.0` | `063de7e9578f82b369302001269680b4b1553359` | `BSD-3-Clause` |
 | Google Benchmark | `third_party/benchmark` | `v1.10.0` | `a6b4a9f00b36c19af9997d68a1cf6e0b5b3d032c` | `Apache-2.0` |
 | oneTBB | `third_party/oneTBB` | `v2023.2.0` | `41158a44ab3fb7ac5df7f99ef82626c87607447f` | `Apache-2.0` |
