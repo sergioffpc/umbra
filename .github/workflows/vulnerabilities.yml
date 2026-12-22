@@ -158,7 +158,7 @@ jobs:
       # A scan that fails on a finding has written its findings too.
       - name: Upload to code scanning
         if: ${{ !cancelled() && (inputs.release || steps.sbom.outputs.found == 'true') }}
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
           category: grype-${{ matrix.arch }}
@@ -214,7 +214,7 @@ jobs:
       # A scan that fails on a finding has written its findings too.
       - name: Upload to code scanning
         if: ${{ !cancelled() && (inputs.release || steps.sbom.outputs.found == 'true') }}
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
           category: grype-penumbra
