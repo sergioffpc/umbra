@@ -355,13 +355,15 @@ SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 # git-lfs fetches the files a submodule keeps in Git LFS (Open Image Denoise's
 # weights); its filters are set up for every repository, so that git checks
 # them out and git status works in such a submodule.
+# pkgconf provides pkg-config, which finds a library through its .pc file.
+# FFmpeg's configure finds libaom with it, and umbra FFmpeg and libsodium.
 # ccache is the compiler launcher of every build made on this image: the
 # dependency build of the deps image, and umbra's own builds in CI and in the
 # devcontainer, which use it when they find it.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     ca-certificates cmake ninja-build python3 python3-yaml python3-pygments \
-    git git-lfs openssh-client ccache \
+    git git-lfs openssh-client ccache pkgconf \
     libc6-dev zlib1g libzstd1 libedit2 libncursesw6 libncurses6 liblzma5 \
     libxml2-16 linux-perf \
   && rm -rf /var/lib/apt/lists/* \

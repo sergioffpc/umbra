@@ -118,7 +118,6 @@ the Dockerfile pins, and, for a package it does not slice yet, ours in
 | GNU Bison | OSL (their parsers), build only | `bison` | `GPL-3.0-or-later WITH Bison-exception-2.2` |
 | GNU Make | FFmpeg (its build), build only | `make` | `GPL-3.0-or-later` |
 | NASM | libaom and FFmpeg (their SIMD assembly), build only | `nasm` | `BSD-2-Clause` |
-| pkgconf | FFmpeg (finding libaom), build only | `pkgconf` | `ISC` |
 | X11 client libraries | tev (X11 window, clipboard), image only | `libx11-6`, `libx11-xcb1`, `libxcb1`, `libxrandr2`, `libxinerama1`, `libxcursor1`, `libxi6`, `libxext6`, `libxrender1` | `MIT` |
 | xkbcommon | tev (keyboard), image only | `libxkbcommon0` | `MIT` |
 | Wayland | tev (Wayland window), image only | `libwayland-client0`, `libwayland-cursor0`, `libwayland-egl1` | `MIT` |
@@ -126,6 +125,16 @@ the Dockerfile pins, and, for a package it does not slice yet, ours in
 | Mesa | tev (OpenGL without the NVIDIA driver's), image only | `libgl1-mesa-dri`, `libglx-mesa0`, `libegl-mesa0` | `MIT` |
 | xauth | tev and xclip (the X11 display's cookie), image only | `xauth` | `MIT` |
 | xclip | the terminal's clipboard, image only | `xclip` | `GPL-2.0-or-later` |
+
+### Build tools of the toolchain image
+
+`docker/toolchain.Dockerfile` installs these Ubuntu packages, of the image's
+Ubuntu release, for every build made on the image. No release image carries
+them.
+
+| Name | Needed by | Packages | License |
+|---|---|---|---|
+| pkgconf | FFmpeg (finding libaom); umbra's FFmpeg and libsodium bridges, build only | `pkgconf` | `ISC` |
 
 ## Open-source build-time downloads
 

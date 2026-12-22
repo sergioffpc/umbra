@@ -147,8 +147,8 @@ endforeach()
 
 # FFmpeg, whose build is its own configure script and make, not CMake: its
 # configure step is config/FFmpeg.cmake, which holds its options, and its
-# build and install run make (an Ubuntu package of the build stage, as are
-# nasm and pkgconf). It is built as the dependencies above are, from the
+# build and install run make (an Ubuntu package of the build stage, as is
+# nasm; pkg-config comes from the toolchain image). It is built as the dependencies above are, from the
 # source in third_party/FFmpeg patched by patches/FFmpeg, in its own build
 # tree, against the layer's libaom, but without ccache: configure tells the
 # compiler's kind from the command it is given, which a launcher in front

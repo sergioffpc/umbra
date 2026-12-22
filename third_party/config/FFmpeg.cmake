@@ -28,9 +28,9 @@
 # armv8.2-a+fp16+dotprod+rcpc on arm64 (FFmpeg picks its SIMD at run time),
 # with RUNPATH $ORIGIN, so that libavformat finds libavcodec and libavcodec
 # finds libaom next to it. Its x86 assembly is nasm's, an Ubuntu package of the build stage of
-# docker/deps.Dockerfile; its arm64 assembly is the compiler's. pkgconf
-# finds libaom, through the aom.pc that libaom installs in the layer's
-# prefix and nowhere else.
+# docker/deps.Dockerfile; its arm64 assembly is the compiler's. pkg-config,
+# which the toolchain image carries, finds libaom, through the aom.pc that
+# libaom installs in the layer's prefix and nowhere else.
 #
 # Run as:
 #   cmake -DSOURCE_DIR=<FFmpeg> -DPREFIX=<prefix> [-DSTAGING_DIR=<dir>] \

@@ -6,6 +6,7 @@
 # clangd index of those sources. Everything lives under /opt/umbra:
 #
 #   include/, lib/, lib/cmake/  the libraries; CMAKE_PREFIX_PATH points here
+#   lib/pkgconfig/              their .pc files; PKG_CONFIG_PATH points here
 #   tsan/                       oneTBB and Embree instrumented with
 #                               ThreadSanitizer, for the tsan preset
 #   src/                        the dependency build and, in src/<dependency>/,
@@ -50,9 +51,10 @@ ARG TOOLCHAIN_SHA256
 # The dependencies of the dependencies are Ubuntu packages, not submodules:
 # their -dev packages are installed here, their runtime packages in the final
 # stage (see third_party/versions.md). So are the tools of the builds that are
-# not CMake's: make runs FFmpeg's and libsodium's, nasm assembles the SIMD kernels of libaom
-# and FFmpeg, and pkgconf finds libaom for FFmpeg's configure. They stay in
-# this stage only.
+# not CMake's: make runs FFmpeg's and libsodium's, and nasm assembles the
+# SIMD kernels of libaom and FFmpeg. They stay in this stage only.
+# pkg-config, which finds libaom for FFmpeg's configure, comes from the
+# toolchain image.
 #
 # Every compiler runs through ccache, whose cache is the BuildKit cache mount
 # below: the deps workflow loads it before the build and saves it after, so a
@@ -67,7 +69,7 @@ RUN apt-get update \
     libhwloc-dev libdeflate-dev libzstd-dev \
     libexpat1-dev zlib1g-dev libminizip-ng-dev \
     libjpeg-turbo8-dev libpng-dev libwebp-dev libgif-dev libopenjp2-7-dev \
-    libfreetype-dev flex bison make nasm pkgconf \
+    libfreetype-dev flex bison make nasm \
   && rm -rf /var/lib/apt/lists/*
 ENV CCACHE_DIR=/var/cache/ccache \
     CCACHE_MAXSIZE=5G \
@@ -160,6 +162,7 @@ COPY --from=tev /opt/tev/ /opt/tev/
 # TF_ENV_SETTING_ALERTS_ENABLED=0 silences the banner OpenUSD prints at every
 # start for a setting the environment overrides, that one included.
 ENV CMAKE_PREFIX_PATH=/opt/umbra \
+    PKG_CONFIG_PATH=/opt/umbra/lib/pkgconfig \
     PATH=${PATH}:/opt/tev/bin \
     USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1 \
     TF_ENV_SETTING_ALERTS_ENABLED=0
