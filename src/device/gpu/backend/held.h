@@ -44,7 +44,8 @@ struct HeldPrimvar {
   base::bridge::cuda::DeviceBuffer indices;
 };
 
-// Uploads `primvar` on `stream`. The upload is queued. The caller waits for
+// Uploads `primvar` on `stream`: its values as primvars, and its indices as
+// indices. The upload is queued. The caller waits for
 // the stream before the views of `primvar` end.
 [[nodiscard]] Result<HeldPrimvar> UploadPrimvar(
     const contract::prim::Primvar& primvar, cudaStream_t stream);
@@ -71,12 +72,12 @@ struct KeyRange {
 };
 
 // Uploads the transforms of `instances`, of a light or of a camera, on
-// `stream`, as RowsOf gives them. The upload is queued. The caller waits
-// for the stream before `instances` ends.
+// `stream`, as RowsOf gives them, into buffers of `account`. The upload is
+// queued. The caller waits for the stream before `instances` ends.
 template <typename Space>
 [[nodiscard]] Result<HeldPlacements> UploadPlacements(
     std::span<const contract::prim::Placement<Space>> instances,
-    cudaStream_t stream);
+    base::bridge::cuda::BufferAccount account, cudaStream_t stream);
 
 }  // namespace umbra::device::gpu::backend
 

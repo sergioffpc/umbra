@@ -44,6 +44,7 @@
 #include <utility>
 #include <vector>
 
+#include "accounts.h"
 #include "launch.h"
 #include "paths.h"
 #include "pipeline.h"
@@ -54,6 +55,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
@@ -73,22 +75,26 @@ namespace spectrum = render::backend::spectrum;
 
 namespace {
 
-// Makes `buffer` hold at least `size`, and reallocates it when it holds
-// less. Buffers only grow, so a smaller product allocates nothing. The
-// buffer's contents are lost when it grows.
-Result<void> Reserve(DeviceBuffer& buffer, base::quantity::Bytes size) {
+// Makes `buffer` hold at least `size`, and reallocates it in `account` when
+// it holds less. Buffers only grow, so a smaller product allocates nothing.
+// The buffer's contents are lost when it grows.
+Result<void> Reserve(DeviceBuffer& buffer, base::quantity::Bytes size,
+                     base::bridge::cuda::BufferAccount account) {
   if (buffer.size() >= size) {
     return {};
   }
-  return DeviceBuffer::Allocate(size).transform(
-      [&](DeviceBuffer allocated) { buffer = std::move(allocated); });
+  return DeviceBuffer::Allocate(size, account)
+      .transform(
+          [&](DeviceBuffer allocated) { buffer = std::move(allocated); });
 }
 
 // Uploads `bytes` and waits for the upload, so that the host's copy can be
-// freed. `what` names the bytes in the failure of the wait.
+// freed. `what` names the bytes in the failure of the wait. The bytes are
+// tables of the film's samples, and count with the films.
 Result<DeviceBuffer> UploadWhole(std::span<const std::byte> bytes,
                                  std::string_view what, cudaStream_t stream) {
-  return DeviceBuffer::Upload(bytes, stream)
+  return DeviceBuffer::Upload(
+             bytes, AccountOf(contract::metric::MemoryKind::kFilms), stream)
       .and_then([&](DeviceBuffer uploaded) -> Result<DeviceBuffer> {
         return base::bridge::cuda::Synchronize(stream, "cannot upload {}", what)
             .transform([&] { return std::move(uploaded); });
@@ -178,13 +184,16 @@ PathArrays LayOutPaths(const DeviceBuffer& paths, const DeviceBuffer& control) {
   };
 }
 
-// Allocates `buffer` of `size`, unless it holds memory already.
+// Allocates `buffer` of `size` in the paths' account, unless it holds memory
+// already.
 Result<void> AllocateOnce(DeviceBuffer& buffer, base::quantity::Bytes size) {
   if (buffer.size() != base::quantity::Bytes()) {
     return {};
   }
-  return DeviceBuffer::Allocate(size).transform(
-      [&](DeviceBuffer allocated) { buffer = std::move(allocated); });
+  return DeviceBuffer::Allocate(size,
+                                AccountOf(contract::metric::MemoryKind::kPaths))
+      .transform(
+          [&](DeviceBuffer allocated) { buffer = std::move(allocated); });
 }
 
 // Gives the typed counts of `tally`. The GPU's stages count them raw.
@@ -245,9 +254,12 @@ Result<void> Renderer::Prepare(const contract::product::FrameParameters& frame,
                                        contract::film::kMaxFilmPlanes,
                                        frame.vars.size()));
   }
-  return Reserve(film_, base::quantity::BytesOf<float>(layout->floats.Value()))
+  using enum contract::metric::MemoryKind;
+  return Reserve(film_, base::quantity::BytesOf<float>(layout->floats.Value()),
+                 AccountOf(kFilms))
       .and_then([&] {
-        return Reserve(params_, base::quantity::BytesOf<LaunchParams>(1));
+        return Reserve(params_, base::quantity::BytesOf<LaunchParams>(1),
+                       AccountOf(kPaths));
       })
       .transform([&] { launch_ = ParamsOf(frame, scene, *layout); });
 }

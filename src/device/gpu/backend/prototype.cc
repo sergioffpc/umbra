@@ -41,6 +41,7 @@
 #include <vector>
 
 #include "accel.h"
+#include "accounts.h"
 #include "held.h"
 #include "instances.h"
 #include "support.h"
@@ -51,6 +52,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/prototype.h"
 #include "umbra/contract/prim/render_data.h"
@@ -76,7 +78,8 @@ Result<void> UploadPoints(
   const base::quantity::Bytes size =
       base::quantity::BytesOf<contract::prim::Float3>(count * points.size());
   if (held.points.size() != size) {
-    auto buffer = DeviceBuffer::Allocate(size);
+    auto buffer = DeviceBuffer::Allocate(
+        size, AccountOf(contract::metric::MemoryKind::kPoints));
     if (!buffer.has_value()) {
       return std::unexpected(buffer.error());
     }
@@ -105,13 +108,16 @@ Result<void> UploadTopology(const contract::prim::Prototype& prototype,
                             GpuPrototype& held, cudaStream_t stream) {
   held.triangle_count = static_cast<std::uint32_t>(prototype.triangles.size());
   held.sidedness = prototype.sidedness;
-  return Replace(held.triangles, prototype.triangles, stream)
+  const base::bridge::cuda::BufferAccount indices =
+      AccountOf(contract::metric::MemoryKind::kIndices);
+  return Replace(held.triangles, prototype.triangles, indices, stream)
       .and_then([&] {
-        return Replace(held.source_faces, prototype.source_faces, stream);
+        return Replace(held.source_faces, prototype.source_faces, indices,
+                       stream);
       })
       .and_then([&] {
         return Replace(held.face_vertex_counts, prototype.face_vertex_counts,
-                       stream);
+                       indices, stream);
       });
 }
 
@@ -138,12 +144,16 @@ Result<void> UploadPrimvars(const contract::prim::Prototype& prototype,
 }
 
 // Uploads the materials of `prototype`, and the material of each triangle.
+// They are indices of material networks, as the host copies count them.
 Result<void> UploadMaterials(const contract::prim::Prototype& prototype,
                              GpuPrototype& held, cudaStream_t stream) {
-  return Replace(held.materials, prototype.materials, stream).and_then([&] {
-    return Replace(held.triangle_materials, prototype.triangle_materials,
-                   stream);
-  });
+  const base::bridge::cuda::BufferAccount indices =
+      AccountOf(contract::metric::MemoryKind::kIndices);
+  return Replace(held.materials, prototype.materials, indices, stream)
+      .and_then([&] {
+        return Replace(held.triangle_materials, prototype.triangle_materials,
+                       indices, stream);
+      });
 }
 
 // How a GAS is made from its prototype's arrays.

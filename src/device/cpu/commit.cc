@@ -586,6 +586,26 @@ Bytes EmitterBytes(const render::backend::light::EmitterArrays& emitters) {
          base::quantity::BytesOf<float>(emitters.cumulative.capacity());
 }
 
+// Adds the bytes of `prototypes` to `kinds`, each storage under its kind. The
+// materials of a prototype are the indices of its material networks, as the
+// host copies count them. Its record and its path count with its indices.
+void AddPrototypeBytes(
+    const memory::IdTable<PrototypeRecord, contract::prim::PrototypeId>&
+        prototypes,
+    contract::metric::HeldByKind& kinds) {
+  using enum contract::metric::MemoryKind;
+  prototypes.ForEach(
+      [&](contract::prim::PrototypeId /*prim*/, const PrototypeRecord& record) {
+        const PrototypeCopy& copy = record.copy;
+        kinds.at(kPoints) += copy.points.bytes();
+        kinds.at(kIndices) += base::quantity::BytesOf<PrototypeRecord>(1) +
+                              copy.path.bytes() + copy.topology.bytes() +
+                              copy.materials.bytes();
+        kinds.at(kPrimvars) += copy.primvars.bytes();
+        kinds.at(kInstances) += copy.placement.bytes();
+      });
+}
+
 }  // namespace
 
 Status Commit(Held& held, const contract::prim::ChangeSet& changes,
@@ -617,25 +637,28 @@ Status Commit(Held& held, const contract::prim::ChangeSet& changes,
   return {};
 }
 
-Bytes HeldBytes(const Held& held) {
-  const auto copy_bytes = [](const auto& record) {
-    return record.copy.storage.bytes();
-  };
+contract::metric::HeldByKind HeldBytes(const Held& held) {
+  using enum contract::metric::MemoryKind;
+  using base::quantity::BytesOf;
   const auto storage_bytes = [](const auto& copy) {
     return copy.storage.bytes();
   };
-  return TableBytes(held.prototypes,
-                    [](const PrototypeRecord& record) {
-                      return BytesOf(record.copy);
-                    }) +
-         TableBytes(held.lights, copy_bytes) +
-         TableBytes(held.cameras, storage_bytes) +
-         TableBytes(held.materials, storage_bytes) +
-         TableBytes(held.textures, storage_bytes) +
-         base::quantity::BytesOf<Placement>(held.placements.capacity()) +
-         EmitterBytes(held.emitters) +
-         base::quantity::BytesOf<base::colorimetry::Color>(
-             held.base_colors.capacity() + held.light_colors.capacity());
+  contract::metric::HeldByKind kinds;
+  AddPrototypeBytes(held.prototypes, kinds);
+  kinds.at(kLights) =
+      TableBytes(held.lights,
+                 [](const LightRecord& record) {
+                   return record.copy.storage.bytes();
+                 }) +
+      EmitterBytes(held.emitters) +
+      BytesOf<base::colorimetry::Color>(held.light_colors.capacity());
+  kinds.at(kCameras) = TableBytes(held.cameras, storage_bytes);
+  kinds.at(kMaterials) =
+      TableBytes(held.materials, storage_bytes) +
+      BytesOf<base::colorimetry::Color>(held.base_colors.capacity());
+  kinds.at(kTextures) = TableBytes(held.textures, storage_bytes);
+  kinds.at(kInstances) += BytesOf<Placement>(held.placements.capacity());
+  return kinds;
 }
 
 }  // namespace umbra::device::cpu::internal

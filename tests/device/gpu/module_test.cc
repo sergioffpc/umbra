@@ -42,6 +42,9 @@
 //
 // A fifth render counts the rays of each kind that each device traces.
 //
+// After a render, the GPU's held bytes split by kind, and the kinds sum to
+// them.
+//
 // The base colors cover a material per prototype, a material per triangle, a
 // prototype with none, and the lights' own colors. Each device looks them up
 // through tables of its own.
@@ -75,6 +78,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/prim/change_set.h"
@@ -769,6 +773,36 @@ TEST(GpuRenderTest, HoldsTheSameMemoryForProductsOfAnySize) {
   EXPECT_EQ(
       large_held - small_held,
       base::quantity::BytesOf<float>(kFilmFloats * (large.pixels() - kPixels)));
+}
+
+// A GPU's kinds sum to its held bytes, so no buffer it holds goes unnamed.
+// Once a product has rendered, the GPU holds a film and paths too. A commit
+// of no change then counts them with the scene's points, indices and
+// structures.
+TEST(GpuRenderTest, CountsEveryByteHeldUnderAKind) {
+  auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
+  ASSERT_TRUE(module.has_value()) << module.error().message();
+  const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
+  if (gpu == nullptr) {
+    GTEST_SKIP() << "no usable GPU";
+  }
+  Scene scene;
+  const contract::prim::ChangeSet changes = scene.Changes();
+  const auto committed = gpu->Commit(changes);
+  ASSERT_TRUE(committed.has_value()) << committed.error().message();
+  Render(*gpu);
+  const base::quantity::Bytes held = HeldBytes(*gpu, changes);
+
+  const contract::metric::HeldByKind& kinds = gpu->last_commit().held_by_kind;
+  EXPECT_GT(held, base::quantity::Bytes());
+  EXPECT_EQ(kinds.total(), held);
+  using enum contract::metric::MemoryKind;
+  for (const contract::metric::MemoryKind kind :
+       {kPoints, kIndices, kStructures, kFilms, kPaths}) {
+    EXPECT_GT(kinds.at(kind), base::quantity::Bytes())
+        << contract::metric::kMemoryKindNames.at(std::to_underlying(kind));
+  }
+  EXPECT_EQ(kinds.at(kTextures), base::quantity::Bytes());
 }
 
 // Both devices cast the same camera rays, from the same points of the lens

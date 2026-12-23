@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // Tests of a CPU device (include/umbra/device/cpu/cpu_device.h). They
-// check three properties:
+// check four properties:
 //
 // - How the device words Embree's failure to build a BVH. Out of memory has
 //   the device sit out the rest of the run. Any other failure stops it.
@@ -13,6 +13,8 @@
 //   and when the window starts outside the image. A pixel that no tile held
 //   would keep no sample. A pixel that two tiles held could be written by
 //   two threads at once.
+// - The bytes the device holds, by kind, sum to its held bytes. Each kind a
+//   rendered scene holds is counted under its own name.
 //
 // tests/render/frontend/session/session_test.cc tests, through a render, the
 // base color a render gives what a ray meets.
@@ -28,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "umbra/base/bridge/embree/embree.h"
@@ -41,6 +44,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/prim/change_set.h"
@@ -132,21 +136,16 @@ struct DepthFilm {
 // The samples per pixel of the product RenderDepth renders.
 constexpr std::uint32_t kSamples = 10;
 
-// Returns the depth of the triangle, rendered alone by a device with tiles
-// of `tile_size` pixels a side. The data window is 67 × 45 pixels, and
-// starts above and left of the image.
-DepthFilm RenderDepth(std::int32_t tile_size) {
+// Returns the depth of the triangle, which `device` holds, rendered with
+// camera 0. The data window is 67 × 45 pixels, and starts above and left of
+// the image.
+DepthFilm RenderDepthOn(CpuDevice& device) {
   const contract::product::PixelWindow window{.first = {-5, -3},
                                               .end = {62, 42}};
   const auto pixels = static_cast<std::size_t>(window.width()) *
                       static_cast<std::size_t>(window.height());
   DepthFilm film{.depth = std::vector<float>(pixels),
                  .counts = std::vector<float>(pixels)};
-  const LeaningTriangle scene;
-  CpuDevice device(base::identity::NumaNode{0}, {tile_size, tile_size});
-  const auto committed = device.Commit(scene.changes());
-  EXPECT_TRUE(committed.has_value()) << committed.error().message();
-
   const std::array vars = {
       contract::product::FilmVar{.source = contract::product::VarSource::kDepth,
                                  .pixels = film.depth,
@@ -171,6 +170,16 @@ DepthFilm RenderDepth(std::int32_t tile_size) {
   return film;
 }
 
+// Returns the depth of the triangle, rendered alone by a device with tiles
+// of `tile_size` pixels a side.
+DepthFilm RenderDepth(std::int32_t tile_size) {
+  const LeaningTriangle scene;
+  CpuDevice device(base::identity::NumaNode{0}, {tile_size, tile_size});
+  const auto committed = device.Commit(scene.changes());
+  EXPECT_TRUE(committed.has_value()) << committed.error().message();
+  return RenderDepthOn(device);
+}
+
 // Tiles of any side render every pixel of the data window, with every
 // sample. Four sides give one image, up to rounding: one tile that holds the
 // whole window, tiles of 7 and of kTileSize, which do not divide it, and
@@ -193,6 +202,33 @@ TEST(CpuDeviceRenderTest, IsTheSameImageWhateverTheTileSize) {
     EXPECT_THAT(tiled.depth,
                 testing::Pointwise(testing::FloatNear(1e-5F), whole.depth));
   }
+}
+
+// A device's kinds sum to its held bytes, so no byte it holds goes
+// unnamed. Once a product has rendered, the device holds a film and paths
+// too. A commit of no change then counts them with the triangle's points,
+// indices and BVHs.
+TEST(CpuDeviceMemoryTest, CountsEveryByteHeldUnderAKind) {
+  const auto embree = base::bridge::embree::Initialize();
+  ASSERT_TRUE(embree.has_value()) << embree.error().message();
+  const LeaningTriangle scene;
+  CpuDevice device(base::identity::NumaNode{0});
+  ASSERT_TRUE(device.Commit(scene.changes()).has_value());
+  RenderDepthOn(device);
+  contract::prim::ChangeSet unchanged;
+  unchanged.ids = scene.changes().ids;
+  ASSERT_TRUE(device.Commit(unchanged).has_value());
+
+  const contract::metric::CommitFigures figures = device.last_commit();
+  EXPECT_GT(figures.held_bytes, base::quantity::Bytes());
+  EXPECT_EQ(figures.held_by_kind.total(), figures.held_bytes);
+  using enum contract::metric::MemoryKind;
+  for (const contract::metric::MemoryKind kind :
+       {kPoints, kIndices, kStructures, kFilms, kPaths}) {
+    EXPECT_GT(figures.held_by_kind.at(kind), base::quantity::Bytes())
+        << contract::metric::kMemoryKindNames.at(std::to_underlying(kind));
+  }
+  EXPECT_EQ(figures.held_by_kind.at(kTextures), base::quantity::Bytes());
 }
 
 // A build failure is worded by its cause. Embree out of memory is

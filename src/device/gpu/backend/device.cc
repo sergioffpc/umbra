@@ -59,6 +59,7 @@
 #include <vector>
 
 #include "accel.h"
+#include "accounts.h"
 #include "launch.h"
 #include "light.h"
 #include "prototype.h"
@@ -311,7 +312,9 @@ Result<base::math::Boxf<base::math::World>> ReadBox(const DeviceBuffer& box,
 Result<base::math::Boxf<base::math::World>> BuildBoxed(
     const backend::Gpu& gpu, std::span<const OptixBuildInput> inputs,
     backend::AccelStructure& ias) {
-  auto box = DeviceBuffer::Allocate(base::quantity::BytesOf<OptixAabb>(1));
+  auto box = DeviceBuffer::Allocate(
+      base::quantity::BytesOf<OptixAabb>(1),
+      backend::AccountOf(contract::metric::MemoryKind::kStructures));
   if (!box.has_value()) {
     return std::unexpected(box.error());
   }
@@ -353,8 +356,9 @@ render::backend::light::EmitterArrays JoinEmitters(
 Result<DeviceBuffer> GatherInstances(const Prototypes& prototypes,
                                      const Lights& lights, std::uint32_t total,
                                      cudaStream_t stream) {
-  auto input =
-      DeviceBuffer::Allocate(base::quantity::BytesOf<OptixInstance>(total));
+  auto input = DeviceBuffer::Allocate(
+      base::quantity::BytesOf<OptixInstance>(total),
+      backend::AccountOf(contract::metric::MemoryKind::kInstances));
   if (!input.has_value()) {
     return input;
   }
@@ -469,6 +473,7 @@ Result<void> ModuleDevice::Commit(const contract::prim::ChangeSet& changes) {
   const base::bridge::cuda::BufferCounts after =
       base::bridge::cuda::CountsOf(ordinal_);
   last_commit_.held_bytes = after.held_bytes;
+  last_commit_.held_by_kind = backend::HeldByKindOf(after);
   last_commit_.copied_bytes = after.uploaded_bytes - before.uploaded_bytes;
   last_commit_.structures_refit =
       contract::metric::StructureCount(tally_.refits);
@@ -559,6 +564,7 @@ Result<void> ModuleDevice::UploadLightShapes(
   return base::bridge::cuda::Replace(
              light_shapes_,
              std::span<const render::backend::light::LightShape>(shapes),
+             backend::AccountOf(contract::metric::MemoryKind::kLights),
              stream_.get())
       .and_then([&] {
         return base::bridge::cuda::Synchronize(
@@ -577,27 +583,30 @@ Result<void> ModuleDevice::UploadTables(const contract::prim::IdCounts& ids) {
       BaseColorsOf(materials_, ids);
   prototype_count_ = ids.prototypes.Value();
   base_color_count_ = ids.materials.Value();
+  using enum contract::metric::MemoryKind;
+  // The materials of each prototype are indices of material networks, and
+  // the boxes of the prototypes bound their structures.
   return base::bridge::cuda::Replace(
              light_colors_,
              std::span<const base::colorimetry::Color>(light_colors),
-             stream_.get())
+             backend::AccountOf(kLights), stream_.get())
       .and_then([&] {
         return base::bridge::cuda::Replace(
             prototype_materials_,
             std::span<const backend::PrototypeMaterials>(prototypes),
-            stream_.get());
+            backend::AccountOf(kIndices), stream_.get());
       })
       .and_then([&] {
         return base::bridge::cuda::Replace(
             prototype_boxes_,
             std::span<const base::math::Boxf<base::math::Object>>(boxes),
-            stream_.get());
+            backend::AccountOf(kStructures), stream_.get());
       })
       .and_then([&] {
         return base::bridge::cuda::Replace(
             base_colors_,
             std::span<const base::colorimetry::Color>(base_colors),
-            stream_.get());
+            backend::AccountOf(kMaterials), stream_.get());
       })
       .and_then([&] {
         return base::bridge::cuda::Synchronize(stream_.get(),
@@ -680,6 +689,7 @@ Result<void> ModuleDevice::UploadEmitters() {
       .and_then([&] {
         return base::bridge::cuda::Replace(
             instance_emitters_, std::span<const std::uint32_t>(records),
+            backend::AccountOf(contract::metric::MemoryKind::kLights),
             stream_.get());
       })
       .and_then([&] {

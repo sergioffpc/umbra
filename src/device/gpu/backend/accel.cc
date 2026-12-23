@@ -24,10 +24,12 @@
 #include <span>
 #include <utility>
 
+#include "accounts.h"
 #include "support.h"
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/bridge/cuda/runtime.h"
 #include "umbra/base/bridge/optix/host.h"
+#include "umbra/contract/metric/commit_figures.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -73,8 +75,9 @@ Result<void> BuildUncounted(const Gpu& gpu,
   // An update refits the boxes of the structure in place, in the memory it
   // was built into, and needs only the update's smaller scratch memory.
   const bool updates = options.operation == OPTIX_BUILD_OPERATION_UPDATE;
-  auto temp =
-      DeviceBuffer::Allocate(updates ? sizes->temp_update : sizes->temp);
+  auto temp = DeviceBuffer::Allocate(
+      updates ? sizes->temp_update : sizes->temp,
+      AccountOf(contract::metric::MemoryKind::kStructures));
   if (!temp.has_value()) {
     return std::unexpected(temp.error());
   }
@@ -94,7 +97,8 @@ Result<void> BuildUncounted(const Gpu& gpu,
   }
   // A build anew goes into memory of its own, which replaces the old one
   // only once the build succeeds.
-  auto output = DeviceBuffer::Allocate(sizes->output);
+  auto output = DeviceBuffer::Allocate(
+      sizes->output, AccountOf(contract::metric::MemoryKind::kStructures));
   if (!output.has_value()) {
     return std::unexpected(output.error());
   }
