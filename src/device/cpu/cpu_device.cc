@@ -84,16 +84,29 @@ using ::umbra::device::cpu::internal::Status;
 
 namespace {
 
-// Returns the bytes `render` holds besides what its commits gave it: its
-// film, the tables it samples with, and its threads' paths.
-base::quantity::Bytes WorkingBytes(const internal::RenderState& render) {
+// Returns the bytes `render` holds besides what its commits gave it, by
+// kind: its film and the tables it samples with, then its threads' paths.
+contract::metric::HeldByKind CountWorking(const internal::RenderState& render) {
   using base::quantity::BytesOf;
+  using enum contract::metric::MemoryKind;
   const internal::Film& film = render.film;
-  return BytesOf<std::byte>(film.sampler_cache.capacity()) +
-         BytesOf<render::backend::spectrum::SpectralTables>(
-             film.spectral_tables == nullptr ? 0 : 1) +
-         BytesOf<float>(film.planes.capacity()) +
-         BytesOf<internal::PathBuffer>(render.paths.size());
+  contract::metric::HeldByKind kinds;
+  kinds.at(kFilms) = BytesOf<std::byte>(film.sampler_cache.capacity()) +
+                     BytesOf<render::backend::spectrum::SpectralTables>(
+                         film.spectral_tables == nullptr ? 0 : 1) +
+                     BytesOf<float>(film.planes.capacity());
+  kinds.at(kPaths) = BytesOf<internal::PathBuffer>(render.paths.size());
+  return kinds;
+}
+
+// Returns the bytes a device holds, by kind: what `render` holds, and what
+// Embree holds for it, `structures`. Embree holds the BVHs and the TLAS.
+contract::metric::HeldByKind CountDevice(const internal::RenderState& render,
+                                         base::quantity::Bytes structures) {
+  contract::metric::HeldByKind kinds = internal::CountHeld(render.held);
+  kinds += CountWorking(render);
+  kinds.at(contract::metric::MemoryKind::kStructures) += structures;
+  return kinds;
 }
 
 }  // namespace
@@ -174,9 +187,9 @@ std::expected<void, Error> CpuDevice::Commit(
       render.held = internal::Held();
     }
   });
-  state.last_commit.held_bytes = internal::HeldBytes(render.held) +
-                                 WorkingBytes(render) +
-                                 state.embree_memory.bytes();
+  state.last_commit.held_by_kind =
+      CountDevice(render, state.embree_memory.bytes());
+  state.last_commit.held_bytes = state.last_commit.held_by_kind.total();
   return status;
 }
 

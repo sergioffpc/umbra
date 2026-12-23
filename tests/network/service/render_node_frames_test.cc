@@ -137,6 +137,7 @@ class LoggedStage final : public NodeStage {
     // The figures name the frame they are of. A sync of frame N counts
     // 100 + N prims.
     figures_[synced_].sync.prims = contract::metric::PrimCount(100 + synced_);
+    figures_[synced_].sync.host_copy_bytes = base::quantity::Bytes(3000);
     return products_;
   }
 
@@ -144,17 +145,21 @@ class LoggedStage final : public NodeStage {
   CommitFrame() override {
     log_->Add(std::format("commit {}", synced_));
     rendering_ = synced_;
-    // A commit of frame N takes N + 0.5 s, and cpu0 holds 1000 bytes.
+    // A commit of frame N takes N + 0.5 s. cpu0 holds 1000 bytes, and gpu0
+    // 2000. The process's RSS is 10000 bytes at frame 0, 3500 after.
     contract::metric::FrameStatistics& frame = figures_[synced_];
     frame.commit.time = contract::metric::PhaseTime(synced_ + 0.5);
+    frame.commit.rss_bytes = base::quantity::Bytes(synced_ == 0 ? 10000 : 3500);
     contract::metric::CommitFigures held;
     held.held_bytes = base::quantity::Bytes(1000);
+    contract::metric::CommitFigures held_on_gpu;
+    held_on_gpu.held_bytes = base::quantity::Bytes(2000);
     frame.commit.by_device = {
         {.name = "cpu0",
          .figures = held,
          .fit = contract::metric::CommitFit::kFits},
-        {.name = "cpu1",
-         .figures = {},
+        {.name = "gpu0",
+         .figures = held_on_gpu,
          .fit = sits_out_ == synced_ ? contract::metric::CommitFit::kSatOut
                                      : contract::metric::CommitFit::kFits},
     };
@@ -233,8 +238,8 @@ class LoggedRenderNode {
               .devices = {{.name = "cpu0",
                            .kind = contract::metric::DeviceKind::kCpu,
                            .memory_bytes = base::quantity::Bytes()},
-                          {.name = "cpu1",
-                           .kind = contract::metric::DeviceKind::kCpu,
+                          {.name = "gpu0",
+                           .kind = contract::metric::DeviceKind::kGpu,
                            .memory_bytes = base::quantity::Bytes()}},
           };
           end_ = ServeRun(*link, node,
@@ -410,10 +415,14 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   EXPECT_EQ(cpu0.products.front().time, contract::metric::PhaseTime(2.0));
   // cpu0 waits for passes, and waits from the frame's finish to its end.
   EXPECT_GE(cpu0.waiting, contract::metric::PhaseTime(0.25));
-  // cpu1 renders nothing of frame 0.
+  // gpu0 renders nothing of frame 0.
   ASSERT_EQ(first->devices.at(1).products.size(), 1U);
   EXPECT_EQ(first->devices.at(1).products.front().passes.Value(), 0U);
   EXPECT_GT(first->peak_rss_bytes, base::quantity::Bytes());
+  // The RSS less the host copies and cpu0's bytes. gpu0's bytes are not in
+  // the RSS, so they are not taken out.
+  EXPECT_EQ(first->rss_bytes, base::quantity::Bytes(10000));
+  EXPECT_EQ(first->uncounted_bytes, base::quantity::Bytes(6000));
 
   Expect(connection, MessageKind::kCommitted);
   ASSERT_TRUE(log.AwaitLine("finish 1"));
@@ -425,7 +434,10 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   EXPECT_FALSE(last->load.has_value());
   EXPECT_EQ(last->sync.prims.Value(), 101U);
   EXPECT_EQ(last->commit, contract::metric::PhaseTime(1.5));
-  // cpu1 sits frame 1 out, so it has no render and no wait.
+  // An RSS below what the figures count leaves nothing uncounted.
+  EXPECT_EQ(last->rss_bytes, base::quantity::Bytes(3500));
+  EXPECT_EQ(last->uncounted_bytes, base::quantity::Bytes());
+  // gpu0 sits frame 1 out, so it has no render and no wait.
   EXPECT_EQ(last->devices.at(1).fit, contract::metric::CommitFit::kSatOut);
   EXPECT_TRUE(last->devices.at(1).products.empty());
   EXPECT_EQ(last->devices.at(1).waiting, contract::metric::PhaseTime(0.0));
@@ -434,7 +446,7 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
 }
 
 // A commit reports each device that fits or sits out a frame. cpu0 fits
-// frame 0 and holds 1000 bytes. cpu1 sits frame 0 out.
+// frame 0 and holds 1000 bytes. gpu0 sits frame 0 out.
 TEST(RenderNodeFramesTest, ReportsEachDeviceThatFitOrSatOutAFrame) {
   transport::InMemoryNetwork network;
   StageLog log;

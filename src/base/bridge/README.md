@@ -98,7 +98,9 @@ The CUDA bridge has four parts:
 
 - `owners.h` owns GPU memory and streams. A buffer's size and an offset
   into it are `Bytes` of `quantity`. The runtime takes them as a `size_t`
-  of bytes, and the bridge converts at its call.
+  of bytes, and the bridge converts at its call. Each GPU counts the bytes
+  its buffers hold, by the account each buffer's allocation names. The
+  caller says what each account holds.
 - `errors.h` translates the runtime's errors.
 - `runtime.h` wraps the runtime calls that the GPU module makes. The
   pitches of a 2D copy are `Bytes` too.

@@ -21,17 +21,18 @@ Public headers (`include/umbra/contract/metric/`):
 
 - `frame_statistics.h`: the figures of a render. They hold each phase's
   time and sizes, per frame and per render product, and the host's peak
-  RSS. The render frontend keeps a render node's figures as each phase
-  ends. The coordinator node keeps its own figures of the denoise, the
-  writes and the checkpoints.
+  RSS. The commit holds the host's RSS as its last device commits. The
+  render frontend keeps a render node's figures as each phase ends. The
+  coordinator node keeps its own figures of the denoise, the writes and the
+  checkpoints.
 - `frame_counts.h`: the tags of what those figures count: layers, prims,
   diced meshes, triangles, written files and vars, and checkpoints. Each
   names its count, such as `PrimCount`.
 - `commit_figures.h`: `CommitFigures`, what a device counts of its own
-  commit. It counts the bytes its allocations hold after the commit, and
-  the bytes it copied. It counts the BLASes it kept, refitted and rebuilt,
-  and its TLAS's instances, as a `StructureCount` and a
-  `TlasInstanceCount`. It times each part. The figures are plain data,
+  commit. It counts the bytes its allocations hold after the commit, by
+  `MemoryKind`, and the bytes it copied. It counts the BLASes it kept,
+  refitted and rebuilt, and its TLAS's instances, as a `StructureCount`
+  and a `TlasInstanceCount`. It times each part. The figures are plain data,
   and cross the GPU module's ABI as they are.
 - `device_kind.h`: `DeviceKind`, the two kinds of device, a NUMA node's
   cores and a GPU. `DeviceKindName` names a kind, `cpu` or `gpu`, as the
@@ -42,7 +43,8 @@ Public headers (`include/umbra/contract/metric/`):
   `include/umbra/device/pipeline/device.h`. The protocol and the
   coordinator node include the kinds without the interface. A coordinator
   node has no devices (`docs/adr/0035-only-the-render-node-renders.md`).
-- `peak_rss.h`: the host's peak RSS, which each frame's figures keep.
+- `peak_rss.h`: the host's peak RSS, which each frame's figures keep, and
+  its RSS now, read once a frame's devices have committed.
 - `hints.h`: the hints that a frame's figures fire. A hint fires when the
   figures show that the render waited on something outside umbra. The
   header gives each rule, its thresholds, the state of the system it

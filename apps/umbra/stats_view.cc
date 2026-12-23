@@ -33,7 +33,10 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/hints.h"
 
 namespace umbra::stats {
@@ -264,6 +267,24 @@ std::string BatchesLine(const Value& device) {
   });
 }
 
+// The bytes of each kind that `kinds` holds, as "<bytes> <kind>", joined by
+// commas: "4.0 MiB points, 1.2 MiB structures". `kinds` holds each as
+// "<kind>_bytes". A kind of no bytes is left out. Empty without `kinds`.
+std::string KindsText(const Value* UMBRA_NULLABLE kinds) {
+  if (kinds == nullptr) {
+    return {};
+  }
+  std::string text;
+  for (const std::string_view kind : contract::metric::kMemoryKindNames) {
+    const std::optional<base::quantity::Bytes> bytes =
+        Size(*kinds, std::format("{}_bytes", kind));
+    if (bytes.has_value() && *bytes > base::quantity::Bytes()) {
+      text += std::format("{}{} {}", text.empty() ? "" : ", ", *bytes, kind);
+    }
+  }
+  return text;
+}
+
 // Adds a device's commit: its time and memory, its acceleration
 // structures, and its TLAS.
 void AddDeviceCommit(Lines& lines, const Value& commit) {
@@ -274,6 +295,7 @@ void AddDeviceCommit(Lines& lines, const Value& commit) {
                 BytesPart(Size(commit, "copied_bytes"), "copied"),
                 DurationPart(TimeOf(commit, "copy_seconds"), "copy"),
             }));
+  lines.Add(2, "held", KindsText(Child(commit, "held_by_kind")));
   lines.Add(
       2, "structures",
       Joined({
@@ -326,6 +348,32 @@ std::string SceneFileSystemText(const Value& node) {
                                       : std::format("{}, {} mount", type, kind);
 }
 
+// Adds a render node's memory as its devices commit: its RSS, its host
+// copies, and the part of the RSS that no figure counts. Then the host
+// copies by kind. Left out of a report that has no RSS.
+void AddRenderNodeMemory(Lines& lines, const Value& node) {
+  const std::optional<base::quantity::Bytes> rss = Size(node, "rss_bytes");
+  if (!rss.has_value() || *rss == base::quantity::Bytes()) {
+    return;
+  }
+  const Value* const UMBRA_NULLABLE sync = Child(node, "sync");
+  const base::quantity::Bytes uncounted =
+      Size(node, "uncounted_bytes").value_or(base::quantity::Bytes());
+  lines.Add(
+      1, "memory",
+      Joined({
+          BytesPart(rss, "RSS"),
+          sync == nullptr
+              ? std::string()
+              : BytesPart(Size(*sync, "host_copy_bytes"), "host copies"),
+          std::format("{} uncounted ({:.0})", uncounted,
+                      base::quantity::ShareOf(uncounted.Value(), rss->Value())),
+      }));
+  if (sync != nullptr) {
+    lines.Add(2, "host copies", KindsText(Child(*sync, "host_copies")));
+  }
+}
+
 // Adds what a render node measured of its own work on a frame whose products
 // are `products`.
 void AddRenderNodeWork(Lines& lines, const Value& node,
@@ -341,6 +389,7 @@ void AddRenderNodeWork(Lines& lines, const Value& node,
   }
   lines.Add(1, "commit", DurationPart(TimeOf(node, "commit_seconds")));
   lines.Add(1, "peak RSS", BytesPart(Size(node, "peak_rss_bytes")));
+  AddRenderNodeMemory(lines, node);
   if (const Value* const system = Child(node, "system")) {
     lines.Add(1, "system", SystemLine(*system));
   }

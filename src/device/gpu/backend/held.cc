@@ -20,11 +20,13 @@
 #include <utility>
 #include <vector>
 
+#include "accounts.h"
 #include "rows.h"
 #include "support.h"
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/render_data.h"
 
 namespace umbra::device::gpu::backend {
@@ -41,17 +43,23 @@ Result<HeldPrimvar> UploadPrimvar(const contract::prim::Primvar& primvar,
       .integers = {},
       .indices = {},
   };
-  return Replace(held.floats, primvar.floats, stream)
-      .and_then(
-          [&] { return Replace(held.integers, primvar.integers, stream); })
-      .and_then([&] { return Replace(held.indices, primvar.indices, stream); })
+  using enum contract::metric::MemoryKind;
+  return Replace(held.floats, primvar.floats, AccountOf(kPrimvars), stream)
+      .and_then([&] {
+        return Replace(held.integers, primvar.integers, AccountOf(kPrimvars),
+                       stream);
+      })
+      .and_then([&] {
+        return Replace(held.indices, primvar.indices, AccountOf(kIndices),
+                       stream);
+      })
       .transform([&] { return std::move(held); });
 }
 
 template <typename Space>
 Result<HeldPlacements> UploadPlacements(
     std::span<const contract::prim::Placement<Space>> instances,
-    cudaStream_t stream) {
+    base::bridge::cuda::BufferAccount account, cudaStream_t stream) {
   std::vector<KeyRange> ranges;
   ranges.reserve(instances.size());
   std::vector<std::array<float, 12>> keys;
@@ -70,10 +78,11 @@ Result<HeldPlacements> UploadPlacements(
       .keys = {},
       .count = static_cast<std::uint32_t>(instances.size()),
   };
-  return Replace(held.ranges, std::span<const KeyRange>(ranges), stream)
+  return Replace(held.ranges, std::span<const KeyRange>(ranges), account,
+                 stream)
       .and_then([&] {
         return Replace(held.keys, std::span<const std::array<float, 12>>(keys),
-                       stream);
+                       account, stream);
       })
       .transform([&] { return std::move(held); });
 }
@@ -81,10 +90,10 @@ Result<HeldPlacements> UploadPlacements(
 // The kinds of placement uploaded: of lights and of cameras.
 template Result<HeldPlacements> UploadPlacements(
     std::span<const contract::prim::LightInstance> instances,
-    cudaStream_t stream);
+    base::bridge::cuda::BufferAccount account, cudaStream_t stream);
 // See the placements of lights.
 template Result<HeldPlacements> UploadPlacements(
     std::span<const contract::prim::Placement<base::math::Camera>> instances,
-    cudaStream_t stream);
+    base::bridge::cuda::BufferAccount account, cudaStream_t stream);
 
 }  // namespace umbra::device::gpu::backend

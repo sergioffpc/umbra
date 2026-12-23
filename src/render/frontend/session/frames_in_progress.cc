@@ -14,7 +14,8 @@
 //    b. The last device ends the phase. The phase ends at the time the
 //       change set was built, plus the slowest device's commit. That is as
 //       if every device had committed at once.
-//    c. The device that ends the phase then frees the host copies, under the
+//    c. The device that ends the phase reads the process's RSS, while the
+//       host copies are still held. It then frees the host copies, under the
 //       frame's lock. So Begin's frees, on the calling thread, never overlap
 //       it.
 //    d. A commit that fails with kResourceExhausted means the device ran out
@@ -61,6 +62,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/metric/peak_rss.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
@@ -205,6 +207,7 @@ void CommitTally::End() {
   }
   statistics.devices = base::quantity::DeviceCount(
       static_cast<std::uint32_t>(statistics.by_device.size()));
+  statistics.rss_bytes = contract::metric::RssBytes();
   if (phase_ != nullptr) {
     statistics.time =
         FinishCommit(*phase_, built_ + slowest_, statistics.by_device);

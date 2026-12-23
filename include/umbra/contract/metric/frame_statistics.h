@@ -314,6 +314,11 @@ struct CommitStatistics {
   base::quantity::DeviceCount devices;
   // Each device's commit, in the order of the devices.
   std::vector<DeviceCommitStatistics> by_device;
+  // The process's resident set size once every device has committed, while
+  // the host copies are still held. So it holds the host copies and what
+  // the CPU devices hold, read at the same moment as their figures. It is 0
+  // when it cannot be read (RssBytes).
+  base::quantity::Bytes rss_bytes{0};
 };
 
 // One device's part of a product's render: the passes it took from the

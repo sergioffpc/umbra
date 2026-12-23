@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "accel.h"
+#include "accounts.h"
 #include "rows.h"
 #include "support.h"
 #include "umbra/base/bridge/cuda/conversions.h"
@@ -42,6 +43,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/render_data.h"
 
 namespace umbra::device::gpu::backend {
@@ -157,7 +159,7 @@ Result<void> UploadStill(
   }
   records.still_count = static_cast<std::uint32_t>(uploaded.size());
   return Replace(records.still, std::span<const OptixInstance>(uploaded),
-                 stream);
+                 AccountOf(contract::metric::MemoryKind::kInstances), stream);
 }
 
 // The records that point to the motion transforms of `records`, which are
@@ -196,17 +198,17 @@ Result<void> UploadMoving(
   records.moving_count = static_cast<std::uint32_t>(moving.size());
   const std::vector<std::byte> transforms =
       TransformsOf(moving, records.transform_stride, gas);
-  if (auto uploaded =
-          Replace(records.transforms, std::span<const std::byte>(transforms),
-                  gpu.stream);
+  if (auto uploaded = Replace(
+          records.transforms, std::span<const std::byte>(transforms),
+          AccountOf(contract::metric::MemoryKind::kInstances), gpu.stream);
       !uploaded.has_value()) {
     return uploaded;
   }
   return MovingRecords(records, kind, gpu)
       .and_then([&](const std::vector<OptixInstance>& records_of_moving) {
-        return Replace(records.moving,
-                       std::span<const OptixInstance>(records_of_moving),
-                       gpu.stream);
+        return Replace(
+            records.moving, std::span<const OptixInstance>(records_of_moving),
+            AccountOf(contract::metric::MemoryKind::kInstances), gpu.stream);
       });
 }
 

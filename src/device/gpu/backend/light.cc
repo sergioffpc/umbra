@@ -27,6 +27,7 @@
 #include <utility>
 
 #include "accel.h"
+#include "accounts.h"
 #include "held.h"
 #include "instances.h"
 #include "light_record.h"
@@ -37,6 +38,7 @@
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
@@ -75,8 +77,9 @@ Result<void> BuildLightGas(const base::math::Boxf<base::math::Light>& bounds,
   };
   // The box must stay in the GPU's memory until the build has run.
   // BuildAccel waits for the build.
-  auto uploaded =
-      DeviceBuffer::UploadOf(std::span<const OptixAabb>(boxes), gpu.stream);
+  auto uploaded = DeviceBuffer::UploadOf(
+      std::span<const OptixAabb>(boxes),
+      AccountOf(contract::metric::MemoryKind::kStructures), gpu.stream);
   if (!uploaded.has_value()) {
     return std::unexpected(uploaded.error());
   }
@@ -146,13 +149,17 @@ Result<GpuLight> UploadLight(const contract::prim::Light& light,
   held.shape = render::backend::light::ShapeOf(light.shape);
   held.color = light.color;
   render::backend::light::AddEmitters(light, held.emitters);
-  return Replace(held.record, std::span<const LightRecord>(records), gpu.stream)
+  using enum contract::metric::MemoryKind;
+  return Replace(held.record, std::span<const LightRecord>(records),
+                 AccountOf(kLights), gpu.stream)
       .and_then([&] {
-        return UploadPlacements<base::math::Light>(light.instances, gpu.stream);
+        return UploadPlacements<base::math::Light>(
+            light.instances, AccountOf(kInstances), gpu.stream);
       })
       .and_then([&](HeldPlacements placements) {
         held.placements = std::move(placements);
-        return Replace(held.tilt_factors, light.tilt_factors, gpu.stream);
+        return Replace(held.tilt_factors, light.tilt_factors,
+                       AccountOf(kLights), gpu.stream);
       })
       .and_then([&] { return BuildShape(light, held, gpu); })
       .and_then([&] {
@@ -178,21 +185,25 @@ Result<void> UploadEmitters(const render::backend::light::EmitterArrays& arrays,
                             HeldEmitters& held, cudaStream_t stream) {
   using render::backend::light::Emitter;
   using render::backend::light::Placement;
+  const base::bridge::cuda::BufferAccount lights =
+      AccountOf(contract::metric::MemoryKind::kLights);
   return Replace(held.emitters, std::span<const Emitter>(arrays.emitters),
-                 stream)
+                 lights, stream)
       .and_then([&] {
         return Replace(held.placements,
-                       std::span<const Placement>(arrays.placements), stream);
+                       std::span<const Placement>(arrays.placements), lights,
+                       stream);
       })
       .and_then([&] {
         return Replace(held.cumulative,
-                       std::span<const float>(arrays.cumulative), stream);
+                       std::span<const float>(arrays.cumulative), lights,
+                       stream);
       })
       .and_then([&] {
         return Replace(held.infinite,
                        std::span<const render::backend::light::EmitterIndex>(
                            arrays.infinite),
-                       stream);
+                       lights, stream);
       })
       .transform([&] {
         held.table = {
@@ -238,9 +249,12 @@ Result<GpuCamera> UploadCamera(const contract::prim::Camera& camera,
   held.parameters.camera_to_world = {};
   held.camera_to_world.assign(camera.camera_to_world.begin(),
                               camera.camera_to_world.end());
-  return Replace(held.record, std::span<const CameraRecord>(records), stream)
+  const base::bridge::cuda::BufferAccount cameras =
+      AccountOf(contract::metric::MemoryKind::kCameras);
+  return Replace(held.record, std::span<const CameraRecord>(records), cameras,
+                 stream)
       .and_then([&] {
-        return UploadPlacements<base::math::Camera>(placement, stream);
+        return UploadPlacements<base::math::Camera>(placement, cameras, stream);
       })
       .transform([&](HeldPlacements placements) {
         held.placements = std::move(placements);

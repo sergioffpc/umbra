@@ -20,7 +20,9 @@ Sources (`src/device/cpu/`):
 
 - `cpu_device.cc`: the device. It runs its commit and its renders on its
   arena. When its commit runs out of memory, it drops all it holds
-  (Embree's `RTC_ERROR_OUT_OF_MEMORY`, `kResourceExhausted`).
+  (Embree's `RTC_ERROR_OUT_OF_MEMORY`, `kResourceExhausted`). After each
+  commit, it counts the bytes it holds by kind: its copies, its film, its
+  paths, and Embree's bytes as its structures.
 - `arena.h`: the device's oneTBB arena, bound to the node. The arena's
   threads bind their memory to the node.
 - `embree_memory.h`: the bytes Embree holds for the device. Embree's memory

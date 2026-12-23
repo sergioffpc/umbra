@@ -23,7 +23,6 @@
 #include "bvh.h"
 #include "held.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/change_set.h"
 
@@ -45,9 +44,9 @@ namespace umbra::device::cpu::internal {
                             contract::metric::CommitFigures& figures);
 
 // Returns the bytes of the copies and records `held` holds, and of its
-// TLAS's placements. That is what the device allocates itself, besides its
-// film and what Embree allocates for it.
-[[nodiscard]] base::quantity::Bytes HeldBytes(const Held& held);
+// TLAS's placements, by kind. That is what the device allocates itself,
+// besides its film, its paths and what Embree allocates for it.
+[[nodiscard]] contract::metric::HeldByKind CountHeld(const Held& held);
 
 }  // namespace umbra::device::cpu::internal
 

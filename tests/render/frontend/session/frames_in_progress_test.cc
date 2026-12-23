@@ -24,6 +24,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -31,8 +32,10 @@
 #include "stage_render.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/metric/peak_rss.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
@@ -88,6 +91,30 @@ TEST(FramesInProgressTest, ADeviceThatSitsOutCountsAsCommittedAndSatOut) {
   EXPECT_EQ(statistics.by_device.at(0).fit, contract::metric::CommitFit::kFits);
   EXPECT_EQ(statistics.by_device.at(1).fit,
             contract::metric::CommitFit::kSatOut);
+}
+
+// The commit reads the process's RSS once every device has committed, while
+// the host copies are still held. Host copies of 64 MiB are then in the
+// RSS. The RSS read once they are freed is lower by about as much.
+TEST(FramesInProgressTest, ReadsTheRssWhileTheHostCopiesAreHeld) {
+  ASSERT_TRUE(StageRender::Initialize().has_value());
+  device::cpu::CpuDevice cpu0(base::identity::NumaNode{0});
+  const std::array<device::pipeline::Device*, 1> devices{&cpu0};
+  constexpr std::size_t kHostCopyBytes = std::size_t{64} << 20U;
+  std::optional<std::vector<std::byte>> host_copies(
+      std::in_place, kHostCopyBytes, std::byte{1});
+  FramesInProgress frames(devices, [&host_copies] { host_copies.reset(); });
+  const auto frame = frames.Begin(base::quantity::TimeCode(1.0));
+  ASSERT_TRUE(frame.has_value()) << frame.error().message();
+  (*frame)->StartCommit(nullptr);
+  (*frame)->Adopt({}, {}, std::make_shared<const contract::prim::ChangeSet>());
+
+  ASSERT_TRUE((*frame)->Commit(cpu0).has_value());
+  ASSERT_FALSE(host_copies.has_value());
+  const base::quantity::Bytes committed =
+      (*frame)->ReadCommitStatistics().rss_bytes;
+  EXPECT_GE(committed, contract::metric::RssBytes() +
+                           base::quantity::Bytes(kHostCopyBytes / 2));
 }
 
 // A frame that no device commits frees its host copies as the next frame

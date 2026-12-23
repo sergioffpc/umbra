@@ -135,6 +135,15 @@ struct RenderNodeFigures {
   // The render node's peak resident set size since it started, read as the
   // frame ends.
   base::quantity::Bytes peak_rss_bytes{0};
+  // The render node's resident set size once its devices commit the frame,
+  // while the host copies are still held; 0 when unknown
+  // (include/umbra/contract/metric/frame_statistics.h, CommitStatistics).
+  base::quantity::Bytes rss_bytes{0};
+  // The part of rss_bytes that no figure counts: the RSS less the host
+  // copies and the bytes the CPU devices hold, never below 0. A GPU's bytes
+  // are not in the RSS, so they are not taken out. The rest holds the USD
+  // stage, Hydra, OSL and what the libraries keep for themselves.
+  base::quantity::Bytes uncounted_bytes{0};
   // The machine's state over the frame.
   base::machine::SystemFigures system;
   // The file system the scene's file is on, as the render node sees it

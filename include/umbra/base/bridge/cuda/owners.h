@@ -9,7 +9,9 @@
 // Every buffer counts its bytes, per GPU, as it is allocated, freed and
 // written from the host. A device on a GPU then reports the bytes it holds
 // and the bytes it uploaded without walking its buffers (see
-// include/umbra/contract/metric/commit_figures.h).
+// include/umbra/contract/metric/commit_figures.h). Each buffer holds its
+// bytes in an account that its allocation names. So the device reports what
+// its bytes hold too. What each account means is the caller's to say.
 //
 // The bridge takes and returns its sizes as quantity::Bytes. It hands the
 // CUDA runtime a size_t of bytes, which is what cudaMalloc and cudaMemcpy
@@ -20,7 +22,9 @@
 #include <cuda.h>
 #include <driver_types.h>
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <span>
 #include <utility>
@@ -30,16 +34,33 @@
 #include "umbra/base/core/lazy_format.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::bridge::cuda {
 
+// The tag of the accounts a GPU's held bytes are split into.
+struct BufferAccountTag {
+  using Rep = std::uint8_t;
+};
+
+// An account of a GPU's held bytes: one of kBufferAccounts, which the caller
+// of Allocate and Upload names.
+using BufferAccount = quantity::Index<BufferAccountTag>;
+
+// The number of accounts per GPU. A buffer of an account beyond them counts
+// in the last.
+inline constexpr std::size_t kBufferAccounts = 16;
+
 // What the DeviceBuffers of one GPU have counted since the process started.
 struct BufferCounts {
-  // The bytes the buffers hold now: those allocated, less those freed.
+  // The bytes the buffers hold now: those allocated, less those freed. It
+  // is the sum of held_by_account.
   quantity::Bytes held_bytes{0};
+  // held_bytes by account, by the account's position.
+  std::array<quantity::Bytes, kBufferAccounts> held_by_account{};
   // The bytes written into the buffers from the host, by Write and Upload.
   quantity::Bytes uploaded_bytes{0};
 };
@@ -56,25 +77,31 @@ inline constexpr int kMaxCountedGpus = 64;
 // the buffer was allocated on must be current when the buffer is freed. An
 // empty buffer holds no bytes. A free that fails is logged as a warning.
 // While the buffer holds its bytes, they count in its GPU's held bytes
-// (CountsOf). The bytes written into it from the host count too.
+// (CountsOf), under its account. The bytes written into it from the host
+// count too.
 class UMBRA_OWNER DeviceBuffer {
  public:
   DeviceBuffer() = default;
 
   // Allocates a buffer of `size` on the current GPU, uninitialized, or
-  // none for a size of 0. Fails when the GPU has not that much memory free.
-  [[nodiscard]] static Result<DeviceBuffer> Allocate(quantity::Bytes size);
+  // none for a size of 0. Its bytes count under `account`. Fails when the
+  // GPU has not that much memory free.
+  [[nodiscard]] static Result<DeviceBuffer> Allocate(quantity::Bytes size,
+                                                     BufferAccount account);
 
-  // A copy of `bytes`, uploaded on `stream`. The copy is queued, so `bytes`
-  // must live until the stream has run it.
+  // A copy of `bytes`, uploaded on `stream`, whose bytes count under
+  // `account`. The copy is queued, so `bytes` must live until the stream has
+  // run it.
   [[nodiscard]] static Result<DeviceBuffer> Upload(
-      std::span<const std::byte> bytes, cudaStream_t stream);
+      std::span<const std::byte> bytes, BufferAccount account,
+      cudaStream_t stream);
 
   // A copy of `values`, uploaded on `stream` as Upload does.
   template <typename T>
   [[nodiscard]] static Result<DeviceBuffer> UploadOf(std::span<const T> values,
+                                                     BufferAccount account,
                                                      cudaStream_t stream) {
-    return Upload(std::as_bytes(values), stream);
+    return Upload(std::as_bytes(values), account, stream);
   }
 
   // Uploads `bytes` on `stream` into the buffer, `offset` from its start.
@@ -124,6 +151,8 @@ class UMBRA_OWNER DeviceBuffer {
     // The CUDA ordinal of the GPU the memory lies on. That GPU's counts
     // include the memory.
     identity::CudaOrdinal ordinal{};
+    // The account of the GPU's counts the memory counts under.
+    BufferAccount account;
 
     bool operator==(const Memory&) const = default;
   };
@@ -139,13 +168,13 @@ class UMBRA_OWNER DeviceBuffer {
   core::HandleOwner<Memory, &DeviceBuffer::Free> memory_;
 };
 
-// Uploads `values` on `stream` into new memory, which replaces what
-// `buffer` holds. When the upload fails, `buffer` keeps what it held.
+// Uploads `values` on `stream` into new memory of `account`, which replaces
+// what `buffer` holds. When the upload fails, `buffer` keeps what it held.
 template <typename T>
 [[nodiscard]] Result<void> Replace(DeviceBuffer& buffer,
                                    std::span<const T> values,
-                                   cudaStream_t stream) {
-  return DeviceBuffer::UploadOf(values, stream)
+                                   BufferAccount account, cudaStream_t stream) {
+  return DeviceBuffer::UploadOf(values, account, stream)
       .transform([&](DeviceBuffer uploaded) { buffer = std::move(uploaded); });
 }
 

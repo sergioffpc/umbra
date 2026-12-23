@@ -618,6 +618,8 @@ Object FiguresOf(const RenderNodeFigures& figures,
   for (Member& member : Object{
            {.name = "seconds", .value = SecondsOf(figures.time)},
            {.name = "peak_rss_bytes", .value = figures.peak_rss_bytes},
+           {.name = "rss_bytes", .value = figures.rss_bytes},
+           {.name = "uncounted_bytes", .value = figures.uncounted_bytes},
            {.name = "sync", .value = contract::metric::SyncOf(figures.sync)},
            {.name = "commit_seconds", .value = SecondsOf(figures.commit)},
            {.name = "devices", .value = std::move(devices)},

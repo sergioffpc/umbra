@@ -505,10 +505,12 @@ one file, wrapped for reading:
              "read_bytes": 0, "written_bytes": 0,
              "network_read_bytes": 1288490188, "network_written_bytes": 0},
     "seconds": 33.4, "peak_rss_bytes": 10522669875,
+    "rss_bytes": 9663676416, "uncounted_bytes": 2147483648,
     "sync": {"seconds": 2.31, "prims": 1204, "triangles": 18400000, ...},
     "commit_seconds": 3.12,
     "devices": [{"name": "cpu0", "kind": "cpu", "fit": "fits",
-                 "commit": {"name": "cpu0", "seconds": 3.1, "held_bytes": 1288490188, ...},
+                 "commit": {"name": "cpu0", "seconds": 3.1, "held_bytes": 1288490188,
+                            "held_by_kind": {"points_bytes": 402653184, ...}, ...},
                  "passes": 384, "dropped_samples": 0,
                  "rays": {"camera": 796262400, "bounce": 1592524800, "shadow": 1194393600},
                  "products": [{"passes": 384, "batches": 295, "batch_seconds": 0.1,
@@ -588,6 +590,8 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].load.sampled_disk_blocked_seconds`, `sampled_network_blocked_seconds` | The sampled times of the load during which a thread of the render node waited on a virtiofs mount, and on a FUSE network mount, as for `products[].write.sampled_disk_blocked_seconds`. |
 | `render_nodes[].seconds` | The render node's time on the frame, from the start of its sync to the frame's end. The sync runs while the frame before renders. |
 | `render_nodes[].peak_rss_bytes` | The render node's own peak memory since it started. |
+| `render_nodes[].rss_bytes` | The render node's memory once its devices commit the frame, while the host copies are still held. It compares with the host copies and the devices' held bytes, read at the same moment. The peak does not. |
+| `render_nodes[].uncounted_bytes` | The part of `rss_bytes` that no figure counts: `rss_bytes` less `sync.host_copy_bytes` and the `held_bytes` of the CPU devices, never below 0. A GPU's bytes are not in the RSS, so they are not taken out. The rest holds the USD stage, Hydra, OSL and what the libraries keep for themselves. |
 | `render_nodes[].sync.seconds` | The time of syncing the stage's prims into umbra. |
 | `render_nodes[].sync.prims` | The prims synced: every prim on the first frame, and those that changed on a later one. |
 | `render_nodes[].sync.triangles` | The triangles of the meshes synced, a subdivided mesh's after dicing. |
@@ -599,6 +603,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].devices` | Each device of the render node: its `name`; its `kind`, `cpu` or `gpu`; its `fit`, `fits` when the frame's data fit it, `sat_out` when it sat the frame out; its `commit`, below; the `passes` it rendered; its `dropped_samples`, the samples it dropped as NaN or infinite; its `rays`, the rays it traced summed over its products, null when it rendered no product; its render of each product, in their order, under `products`; its `waiting_seconds` over the frame; and its `throttled_seconds`, the time its clocks were slowed down over the frame, with the `throttle_reason` that slowed them longest, `thermal` or `power`, null when they were not slowed down. Each entry of `products` gives its `passes`, the `batches` it took them in, and `batch_seconds`, the mean time of one, null without any. It also gives its `seconds` and, of those, its `waiting_seconds`, and its `rays`. `rays` counts the rays by kind (`include/umbra/contract/pass/ray_counts.h`): `camera`, one per sample; `bounce`, the rays a path goes on along after it meets a surface; and `shadow`, the rays toward the lights. Rays per sample tell how deep the paths went, and rays per second how fast the device traced. A sample is dropped whole before it reaches the film, so one NaN or infinity cannot spoil a pixel. The pixel keeps the mean of its other samples. A frame that dropped any logs a warning with their total and the device that dropped the most: `Frame 1001: 37 samples dropped as NaN or infinite (most on render node 2 (render-02) cpu1)`. A sample dropped comes from a fault in a shader or the scene. A device waits when it has no pass to render while the frame is current. It waits for a block of passes or for a product to end. Once it leaves the frame's last product, it waits until the frame ends. The sync, the commit and a frame the device sat out are no waits. |
 | `render_nodes[].devices[].commit` | The device's commit: its `name` and the `seconds` it took, then the parts of that time below. |
 | `render_nodes[].devices[].commit.held_bytes` | The bytes the device's own allocations hold after the commit: its render data and its image. They include what Embree or CUDA allocate for the device. |
+| `render_nodes[].devices[].commit.held_by_kind` | Those bytes by kind, which sum to `held_bytes`. The first seven are the kinds of `sync.host_copies`, as the device holds them: `points_bytes`, `indices_bytes`, `primvars_bytes`, `instances_bytes`, `materials_bytes`, `lights_bytes` and `cameras_bytes`. Then come `textures_bytes` and `structures_bytes`, the acceleration structures and their scratch memory. `films_bytes` holds the film's planes, the sampler's cache and the spectral tables. `paths_bytes` holds the paths in flight, their queues and what launches them. A device allocates its film and paths at its first render, so they count from the second frame's commit on. |
 | `render_nodes[].devices[].commit.copied_bytes` | The bytes the commit copied or uploaded into the device's memory. They are almost none for a scene that did not change. |
 | `render_nodes[].devices[].commit.copy_seconds` | The time of the rest of the commit: the copies or uploads, and the waits for them. |
 | `render_nodes[].devices[].commit.structures_kept` | The acceleration structures of meshes and lights the device kept as they were. |

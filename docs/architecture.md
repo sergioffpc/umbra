@@ -324,7 +324,7 @@ holds of nothing.
 | `contract/product` | What a render product and its render vars are. It holds the render vars table, and reads a RenderVar prim's source, channels and channel type. It holds the one conversion of a described RenderSettings prim into render products, with its defaults and checks. It holds the frame parameters and a product's image, the copy request and the film schedule. It holds the render buffers a product renders into. It names the products' files, and checks that they can be written. It has no OpenUSD and no Hydra, so the render delegate and a coordinator node that holds no scene share it. | [src/contract/product/README.md](../src/contract/product/README.md) |
 | `contract/film` | The film's layout and running mean. The hand-off and merge of the device films. The pass ranges a film holds. The product film that a coordinator node folds partial films into. | [src/contract/film/README.md](../src/contract/film/README.md) |
 | `contract/pass` | The sample passes of a product frame ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)): the pass counter, the batch size and the batch log. It holds the feed a device takes its passes from on a render node, the blocks of passes a render node asks for, and the ledger a coordinator node hands them out from. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
-| `contract/metric` | What a run measures of itself. It holds the frame statistics and their JSON in the report, a commit's figures, the host's peak RSS, and the hints ([0025](adr/0025-a-run-ends-with-measured-hints.md)). It holds the device kinds and their names, which the report and the protocol carry. | [src/contract/metric/README.md](../src/contract/metric/README.md) |
+| `contract/metric` | What a run measures of itself. It holds the frame statistics and their JSON in the report, a commit's figures, the host's peak RSS and its RSS now, and the hints ([0025](adr/0025-a-run-ends-with-measured-hints.md)). It holds the device kinds and their names, which the report and the protocol carry. | [src/contract/metric/README.md](../src/contract/metric/README.md) |
 | `contract/provenance` | A stage's identity: a digest of each of its layers, and of the OpenColorIO config through `bridge::ocio`. A checkpoint records the identity, and a coordinator node compares it with each render node's. | [src/contract/provenance/README.md](../src/contract/provenance/README.md) |
 | `contract/prim` | The render data and the change sets a device is handed: prototypes, instances, primvars, cameras, lights, emission, material networks and textures, as views by prim id. The render frontend, the render backend and the devices agree on them. The frame parameters of `product` name a camera by its id here. | [src/contract/prim/README.md](../src/contract/prim/README.md) |
 | `base/core` | What every other module includes first. It holds version and build information, and errors. A version and a commit travel together as its `Build`. It holds the safety macros, and the macros that mark single-source code. It holds the owner of a library's handle, and a message formatted only when asked. | [src/base/core/README.md](../src/base/core/README.md) |
@@ -861,7 +861,9 @@ share a frame.
     block or a product's end, which `pass::BatchLog` counts around the
     feed's waits. It adds the time from its frame's finish to its end;
   - the time its devices waited while a film of theirs went out;
-  - its peak RSS;
+  - its peak RSS, and its RSS as its devices commit, with the part of it
+    that no figure counts;
+  - each device's held bytes by kind;
   - its machine's state over the frame, and the scene's file system;
   - the load, with its first frame.
 
@@ -2103,6 +2105,28 @@ Each device counts what it holds, all into `held_bytes`:
 - its copies count their own bytes;
 - Embree's memory monitor counts Embree's;
 - a GPU counts its CUDA buffers.
+
+Each device also splits `held_bytes` by kind, in `held_by_kind`
+(`include/umbra/contract/metric/commit_figures.h`). The kinds are the host
+copies' seven: points, indices, primvars, instances, materials, lights and
+cameras. Then come textures, structures, films and paths. The kinds sum to
+`held_bytes`:
+
+- a CPU device counts each copy, its working memory and Embree's account
+  under their kinds;
+- a GPU names a kind as it allocates each buffer. The CUDA bridge counts
+  each buffer under an account of its GPU, one per kind
+  (`include/umbra/base/bridge/cuda/owners.h`).
+
+The films and the paths are allocated at a device's first render. So they
+count from the commit of the second frame on.
+
+The last device to commit a frame reads the process's RSS. The host copies
+are still held then. The render node sends that RSS, and the part of it
+that no figure counts: the RSS less the host copies and the CPU devices'
+held bytes. A GPU's bytes are not in the RSS, so they are not taken out.
+The rest holds the USD stage, Hydra, OSL and what the libraries keep for
+themselves.
 
 A CPU device keeps its copies in a monotonic arena
 (`src/device/cpu/copies.h`). One arena holds each group of a prim's members

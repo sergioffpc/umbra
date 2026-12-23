@@ -1243,7 +1243,8 @@ among them.
 
 **RSS**:
 Resident set size: the memory of a process held in RAM. A run reports the
-host's peak RSS.
+host's peak RSS. A render node also reports its RSS as its devices commit
+each frame, and the part of it that no figure counts.
 
 **RTSan**:
 RealtimeSanitizer: a compiler instrumentation that stops a program when a

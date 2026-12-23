@@ -122,6 +122,9 @@ A commit counts its figures as it goes:
 - the bytes the device's CUDA memory holds, and those it uploaded. The CUDA
   bridge keeps these counts for each GPU as its buffers are allocated, freed
   and written;
+- the bytes it holds by kind. Each buffer names its kind as it is
+  allocated, and the bridge counts it under an account of that kind
+  (`backend/accounts.h`). So the kinds sum to the bytes held;
 - the GASes built and refitted, which each build counts into the device's
   tally;
 - the GASes kept;
