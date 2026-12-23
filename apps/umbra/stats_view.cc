@@ -348,7 +348,7 @@ std::string SceneFileSystemText(const Value& node) {
                                       : std::format("{}, {} mount", type, kind);
 }
 
-// Adds a render node's memory as its devices committed: its RSS, its host
+// Adds a render node's memory as its devices commit: its RSS, its host
 // copies, and the part of the RSS that no figure counts. Then the host
 // copies by kind. Left out of a report that has no RSS.
 void AddRenderNodeMemory(Lines& lines, const Value& node) {

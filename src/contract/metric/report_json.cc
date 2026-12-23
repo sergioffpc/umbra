@@ -80,7 +80,7 @@ Value HostCopiesOf(const HostCopyStatistics& bytes) {
 
 // Returns the bytes a device holds, by kind, each under its name and
 // "_bytes".
-Value HeldByKindOf(const HeldByKind& held) {
+Value HeldKindsOf(const HeldByKind& held) {
   Object kinds;
   kinds.reserve(kMemoryKinds);
   for (std::size_t kind = 0; kind < kMemoryKinds; ++kind) {
@@ -205,7 +205,7 @@ Value DeviceCommitOf(const DeviceCommitStatistics& device) {
       {.name = "name", .value = device.name},
       {.name = "seconds", .value = SecondsOf(figures.time())},
       {.name = "held_bytes", .value = figures.held_bytes},
-      {.name = "held_by_kind", .value = HeldByKindOf(figures.held_by_kind)},
+      {.name = "held_by_kind", .value = HeldKindsOf(figures.held_by_kind)},
       {.name = "copied_bytes", .value = figures.copied_bytes},
       {.name = "copy_seconds", .value = SecondsOf(figures.copy_time)},
       {.name = "structures_kept", .value = figures.structures_kept},

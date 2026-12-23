@@ -70,6 +70,7 @@
 #include "umbra/base/bridge/optix/optix.h"
 #include "umbra/base/bridge/optix/owners.h"
 #include "umbra/base/colorimetry/color.h"
+#include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/math/box.h"
@@ -474,6 +475,8 @@ Result<void> ModuleDevice::Commit(const contract::prim::ChangeSet& changes) {
       base::bridge::cuda::CountsOf(ordinal_);
   last_commit_.held_bytes = after.held_bytes;
   last_commit_.held_by_kind = backend::HeldByKindOf(after);
+  UMBRA_ASSERT(last_commit_.held_by_kind.total() == last_commit_.held_bytes,
+               "every buffer counts under the account of a MemoryKind");
   last_commit_.copied_bytes = after.uploaded_bytes - before.uploaded_bytes;
   last_commit_.structures_refit =
       contract::metric::StructureCount(tally_.refits);

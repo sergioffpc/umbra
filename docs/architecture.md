@@ -861,7 +861,7 @@ share a frame.
     block or a product's end, which `pass::BatchLog` counts around the
     feed's waits. It adds the time from its frame's finish to its end;
   - the time its devices waited while a film of theirs went out;
-  - its peak RSS, and its RSS as its devices committed, with the part of it
+  - its peak RSS, and its RSS as its devices commit, with the part of it
     that no figure counts;
   - each device's held bytes by kind;
   - its machine's state over the frame, and the scene's file system;

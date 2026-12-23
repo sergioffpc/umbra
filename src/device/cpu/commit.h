@@ -45,9 +45,8 @@ namespace umbra::device::cpu::internal {
 
 // Returns the bytes of the copies and records `held` holds, and of its
 // TLAS's placements, by kind. That is what the device allocates itself,
-// besides its film, its paths and what Embree allocates for it. A light's
-// copy counts whole under lights, its instances included.
-[[nodiscard]] contract::metric::HeldByKind HeldBytes(const Held& held);
+// besides its film, its paths and what Embree allocates for it.
+[[nodiscard]] contract::metric::HeldByKind CountHeld(const Held& held);
 
 }  // namespace umbra::device::cpu::internal
 

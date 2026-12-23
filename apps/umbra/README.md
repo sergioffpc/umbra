@@ -632,20 +632,7 @@ render node and each of its devices, and last the frame's hints. A lost
 render node shows only what the coordinator node measured of it. A line
 whose figures the file lacks is left out. A device's `rays` line gives the
 rays it traced, their rays per sample and their rate over its busy time,
-then each kind's share. Rays per sample tell how deep the paths went.
-
-A render node's `memory` line gives its RSS as its devices committed the
-frame, while the host copies were still held. Then come the host copies,
-and the part of the RSS that no figure counts, with its share. The
-uncounted bytes are the RSS less the host copies and what the CPU devices
-hold. They hold the USD stage, Hydra, OSL and what the libraries keep for
-themselves. A GPU's memory is not in the RSS. The line below gives the host
-copies by kind. A device's `held` line gives the bytes it holds by kind,
-which sum to its held bytes: the host copies' kinds, then `textures`,
-`structures` (the acceleration structures), `films` and `paths`. A kind of
-no bytes is left out. A device allocates its film and paths at its first
-render, so they show from the second frame on. The peak RSS is a maximum
-over the process, so it does not compare with these. NFS and
+then each kind's share. Rays per sample tell how deep the paths went. NFS and
 SMB mounts that moved
 bytes end the `load IO` and `write IO` lines: `1.2 GiB read from network
 mounts, 4 MiB written to network mounts`. An IO line ends with its rate:
@@ -655,6 +642,19 @@ films line gives the bytes received over the render's time, except for a
 lost render node. A rate over no time is left out. [Reporting a render's
 figures](diagnostics.md#reporting-a-renders-figures) says what each figure
 means.
+
+A render node's `memory` line gives its RSS once its devices commit the
+frame, while the host copies are still held. Then come the host copies,
+and the part of the RSS that no figure counts, with its share. The
+uncounted bytes are the RSS less the host copies and what the CPU devices
+hold. They hold the USD stage, Hydra, OSL and what the libraries keep for
+themselves. A GPU's memory is not in the RSS. The line below gives the host
+copies by kind. A device's `held` line gives the bytes it holds by kind.
+They sum to its held bytes. The kinds are those of the host copies, then
+`textures`, `structures` (the acceleration structures), `films` and
+`paths`. A kind of no bytes is left out. A device allocates its film and
+paths at its first render, so they show from the second frame on. The peak
+RSS is a maximum over the process, so it does not compare with these.
 
 Several frames show their totals by phase, and the runs not completed.
 Then they show how the frames' times spread: their median, their 95th

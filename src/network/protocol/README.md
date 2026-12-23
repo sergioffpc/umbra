@@ -35,7 +35,7 @@ Public headers (`include/umbra/network/protocol/`):
   - the commit;
   - each device's fit and commit, its held bytes by kind, its passes and
     render per product frame, and its time waiting for work;
-  - the film wait, the peak RSS, the RSS as the devices committed and the
+  - the film wait, the peak RSS, the RSS as the devices commit and the
     part of it no figure counts, the machine's state and the scene's file
     system.
 - `protocol.h`: the messages of a render node's run, one connection per

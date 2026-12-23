@@ -86,7 +86,7 @@ namespace {
 
 // Returns the bytes `render` holds besides what its commits gave it, by
 // kind: its film and the tables it samples with, then its threads' paths.
-contract::metric::HeldByKind WorkingBytes(const internal::RenderState& render) {
+contract::metric::HeldByKind CountWorking(const internal::RenderState& render) {
   using base::quantity::BytesOf;
   using enum contract::metric::MemoryKind;
   const internal::Film& film = render.film;
@@ -101,10 +101,10 @@ contract::metric::HeldByKind WorkingBytes(const internal::RenderState& render) {
 
 // Returns the bytes a device holds, by kind: what `render` holds, and what
 // Embree holds for it, `structures`. Embree holds the BVHs and the TLAS.
-contract::metric::HeldByKind HeldByKindOf(const internal::RenderState& render,
-                                          base::quantity::Bytes structures) {
-  contract::metric::HeldByKind kinds = internal::HeldBytes(render.held);
-  kinds += WorkingBytes(render);
+contract::metric::HeldByKind CountDevice(const internal::RenderState& render,
+                                         base::quantity::Bytes structures) {
+  contract::metric::HeldByKind kinds = internal::CountHeld(render.held);
+  kinds += CountWorking(render);
   kinds.at(contract::metric::MemoryKind::kStructures) += structures;
   return kinds;
 }
@@ -188,7 +188,7 @@ std::expected<void, Error> CpuDevice::Commit(
     }
   });
   state.last_commit.held_by_kind =
-      HeldByKindOf(render, state.embree_memory.bytes());
+      CountDevice(render, state.embree_memory.bytes());
   state.last_commit.held_bytes = state.last_commit.held_by_kind.total();
   return status;
 }

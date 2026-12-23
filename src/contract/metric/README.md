@@ -21,7 +21,7 @@ Public headers (`include/umbra/contract/metric/`):
 
 - `frame_statistics.h`: the figures of a render. They hold each phase's
   time and sizes, per frame and per render product, and the host's peak
-  RSS. The commit holds the host's RSS as the last device committed. The
+  RSS. The commit holds the host's RSS as its last device commits. The
   render frontend keeps a render node's figures as each phase ends. The
   coordinator node keeps its own figures of the denoise, the writes and the
   checkpoints.

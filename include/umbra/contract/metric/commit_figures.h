@@ -42,6 +42,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/index.h"
@@ -68,25 +69,26 @@ using StructureCount = base::quantity::Count<Structure>;
 // How many instances a TLAS holds.
 using TlasInstanceCount = base::quantity::Count<TlasInstance>;
 
-// What the bytes a device holds hold. Each kind is an index into
-// HeldByKind::bytes and kMemoryKindNames.
+// What a device's held bytes hold. Each kind is an index into
+// HeldByKind::bytes and kMemoryKindNames. The first seven kinds are those of
+// HostCopyStatistics (include/umbra/contract/metric/frame_statistics.h),
+// which owns what each holds. A device counts its own copies of the prims
+// under them, and what it derives from them too.
 enum class MemoryKind : std::uint8_t {
-  // The meshes' points, every motion sample.
+  // HostCopyStatistics::points.
   kPoints,
-  // The meshes' triangles, source faces, polygon sizes, material indices,
-  // and the corner indices of their primvars.
+  // HostCopyStatistics::indices.
   kIndices,
-  // The values of the meshes' primvars, their normals included.
+  // HostCopyStatistics::primvars.
   kPrimvars,
-  // The prototypes' instances: their transforms, every motion sample, and
-  // the records a TLAS takes them from.
+  // HostCopyStatistics::instances, and the records a TLAS takes them from.
   kInstances,
-  // The material networks, and what a render reads of them, such as their
-  // base colors.
+  // HostCopyStatistics::materials, and what a render reads of them, such as
+  // their base colors.
   kMaterials,
-  // The lights: their records, shapes, profiles and emitters.
+  // HostCopyStatistics::lights, and the emitters a render samples.
   kLights,
-  // The cameras, with their transforms.
+  // HostCopyStatistics::cameras.
   kCameras,
   // The textures.
   kTextures,
@@ -101,8 +103,9 @@ enum class MemoryKind : std::uint8_t {
   kPaths,
 };
 
-// The number of MemoryKinds.
+// How many kinds there are: kPaths is the last.
 inline constexpr std::size_t kMemoryKinds = 11;
+static_assert(std::to_underlying(MemoryKind::kPaths) + 1 == kMemoryKinds);
 
 // The name of each MemoryKind, by its value, as the report's keys give it
 // with "_bytes" after it ("points_bytes").
@@ -116,7 +119,7 @@ struct HeldByKind {
   // The bytes of each kind, by its MemoryKind's value.
   std::array<base::quantity::Bytes, kMemoryKinds> bytes{};
 
-  // The bytes of `kind`.
+  // The bytes held of `kind`, to read or to write.
   [[nodiscard]] base::quantity::Bytes& at(MemoryKind kind) UMBRA_LIFETIMEBOUND {
     return bytes.at(static_cast<std::size_t>(kind));
   }
