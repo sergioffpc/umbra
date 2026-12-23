@@ -44,8 +44,10 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/wait_sampler.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/thread/thread_setup.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/peak_rss.h"
 #include "umbra/network/protocol/liveness.h"
@@ -129,6 +131,25 @@ void PostHeartbeat(Outbox& outbox, const BeatSources& sources)
       [heartbeat = HeartbeatOf(sources)](transport::Connection& connection) {
         return protocol::Send(connection, heartbeat);
       });
+}
+
+// Returns the bytes of `rss` that no figure counts: `rss` less the host
+// copies, `host_copy`, and the bytes the CPU devices of `devices` hold. A
+// GPU's bytes are not in the RSS, so they are not taken out. `node` gives
+// each device's kind, in the order of `devices`. It is 0 when the figures
+// count more than `rss`, or when `rss` is unknown.
+base::quantity::Bytes UncountedBytes(
+    base::quantity::Bytes rss, base::quantity::Bytes host_copy,
+    const RenderNode& node, std::span<const protocol::DeviceFigures> devices) {
+  base::quantity::Bytes counted = host_copy;
+  for (std::size_t index = 0; const protocol::DeviceFigures& device : devices) {
+    if (index < node.devices.size() &&
+        node.devices.at(index).kind == contract::metric::DeviceKind::kCpu) {
+      counted += device.commit.held_bytes;
+    }
+    ++index;
+  }
+  return rss > counted ? rss - counted : base::quantity::Bytes();
 }
 
 }  // namespace
@@ -419,6 +440,9 @@ protocol::RenderNodeFigures FrameService::FiguresOf(
     figures.system = span_->meter.Read();
   }
   figures.peak_rss_bytes = contract::metric::PeakRssBytes();
+  figures.rss_bytes = stage.commit.rss_bytes;
+  figures.uncounted_bytes = UncountedBytes(
+      figures.rss_bytes, stage.sync.host_copy_bytes, *node_, figures.devices);
   figures.scene_file_system = base::machine::FileSystemOf(run_->scene);
   return figures;
 }

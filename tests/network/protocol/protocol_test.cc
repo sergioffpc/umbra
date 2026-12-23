@@ -491,6 +491,10 @@ RenderNodeFigures SomeFigures() {
                     .rays = {}}},
       .waiting = std::chrono::duration<double>(0.375)};
   cpu.commit.held_bytes = base::quantity::Bytes(1'288'490'188);
+  cpu.commit.held_by_kind.at(contract::metric::MemoryKind::kPoints) =
+      base::quantity::Bytes(1'000'000'000);
+  cpu.commit.held_by_kind.at(contract::metric::MemoryKind::kPaths) =
+      base::quantity::Bytes(288'490'188);
   cpu.commit.tlas_time = std::chrono::duration<double>(0.004);
   figures.devices = {cpu,
                      DeviceFigures{.name = "gpu0",
@@ -503,6 +507,8 @@ RenderNodeFigures SomeFigures() {
   figures.send_buffer_ceiling = base::quantity::Bytes(212'992);
   figures.time = std::chrono::duration<double>(9.5);
   figures.peak_rss_bytes = base::quantity::Bytes(10'522'669'875);
+  figures.rss_bytes = base::quantity::Bytes(9'663'676'416);
+  figures.uncounted_bytes = base::quantity::Bytes(2'147'483'648);
   figures.system.major_faults = base::machine::MajorFaultCount(1200);
   figures.system.memory_limit = 8U * base::quantity::kGiB;
   figures.system.cpu_limit = 2.5;
@@ -540,6 +546,8 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(cpu.name, "cpu0");
   EXPECT_EQ(cpu.fit, contract::metric::CommitFit::kFits);
   EXPECT_EQ(cpu.commit.held_bytes, base::quantity::Bytes(1'288'490'188));
+  EXPECT_EQ(cpu.commit.held_by_kind.bytes,
+            sent.devices.at(0).commit.held_by_kind.bytes);
   EXPECT_EQ(cpu.commit.tlas_time, sent.devices.at(0).commit.tlas_time);
   ASSERT_EQ(cpu.products.size(), 2U);
   EXPECT_EQ(cpu.products.at(0).passes, PassCount(12));
@@ -560,6 +568,8 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(read.send_buffer_ceiling, base::quantity::Bytes(212'992));
   EXPECT_EQ(read.time, sent.time);
   EXPECT_EQ(read.peak_rss_bytes, base::quantity::Bytes(10'522'669'875));
+  EXPECT_EQ(read.rss_bytes, base::quantity::Bytes(9'663'676'416));
+  EXPECT_EQ(read.uncounted_bytes, base::quantity::Bytes(2'147'483'648));
   EXPECT_EQ(read.system.major_faults.Value(), 1200U);
   EXPECT_FALSE(read.system.memory_stalled.has_value());
   EXPECT_EQ(read.system.memory_limit, 8U * base::quantity::kGiB);

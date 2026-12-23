@@ -40,9 +40,11 @@ namespace umbra::network::protocol::internal {
 namespace {
 
 // The fewest bytes of a device's figures: its name's length, its fit, its
-// commit's nine numbers, its products' count and its waiting.
+// commit's nine numbers and its held bytes by kind, its products' count and
+// its waiting.
 constexpr std::uint64_t kDeviceFiguresBytes =
-    std::uint64_t{8} + 1 + (std::uint64_t{9} * 8) + 8 + 8;
+    std::uint64_t{8} + 1 +
+    ((std::uint64_t{9} + contract::metric::kMemoryKinds) * 8) + 8 + 8;
 // The bytes of a device's render of a product: its passes, its batches,
 // three times, its samples dropped and its rays of three kinds.
 constexpr std::uint64_t kProductFiguresBytes = std::uint64_t{9} * 8;
@@ -155,6 +157,9 @@ contract::metric::SyncStatistics GetSync(WireReader& wire) {
 
 void PutCommit(WireWriter& out, const contract::metric::CommitFigures& commit) {
   PutBytes(out, commit.held_bytes);
+  for (const base::quantity::Bytes kind : commit.held_by_kind.bytes) {
+    PutBytes(out, kind);
+  }
   PutBytes(out, commit.copied_bytes);
   PutDuration(out, commit.copy_time);
   out.Put(commit.structures_kept);
@@ -168,6 +173,9 @@ void PutCommit(WireWriter& out, const contract::metric::CommitFigures& commit) {
 contract::metric::CommitFigures GetCommit(WireReader& wire) {
   contract::metric::CommitFigures commit;
   commit.held_bytes = GetBytes(wire);
+  for (base::quantity::Bytes& kind : commit.held_by_kind.bytes) {
+    kind = GetBytes(wire);
+  }
   commit.copied_bytes = GetBytes(wire);
   commit.copy_time = GetSeconds(wire);
   commit.structures_kept = wire.Get<contract::metric::StructureCount>();
@@ -267,6 +275,8 @@ void PutFigures(WireWriter& out, const RenderNodeFigures& figures) {
   PutOptionalBytes(out, figures.send_buffer_ceiling);
   PutDuration(out, figures.time);
   PutBytes(out, figures.peak_rss_bytes);
+  PutBytes(out, figures.rss_bytes);
+  PutBytes(out, figures.uncounted_bytes);
   PutSystem(out, figures.system);
   out.Put(figures.scene_file_system.kind);
   out.PutString(figures.scene_file_system.type);
@@ -292,6 +302,8 @@ RenderNodeFigures GetFigures(WireReader& wire) {
   figures.send_buffer_ceiling = GetOptionalBytes(wire);
   figures.time = GetSeconds(wire);
   figures.peak_rss_bytes = GetBytes(wire);
+  figures.rss_bytes = GetBytes(wire);
+  figures.uncounted_bytes = GetBytes(wire);
   figures.system = GetSystem(wire);
   figures.scene_file_system.kind =
       wire.GetEnum(base::machine::FileSystemKind::kOtherMount);

@@ -6,6 +6,7 @@ umbra_add_test(
   SOURCES
   device_kind_test.cc
   hints_test.cc
+  peak_rss_test.cc
   report_json_test.cc
   DEPENDS
   base::bridge::json
