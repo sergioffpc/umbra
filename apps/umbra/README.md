@@ -614,9 +614,12 @@ Render node 1 (render-01)
     materials: 7 prims, 1 ms
   commit: 2 ms
   peak RSS: 173 MiB
+  memory: 166 MiB RSS, 6.52 KiB host copies, 166 MiB uncounted (100%)
+    host copies: 576 B points, 540 B indices, 432 B primvars, 1 KiB instances, 3.36 KiB materials, 512 B lights, 136 B cameras
   system: 12 CPUs, 1 major fault, memory stalled 0 ms, throttled 0 ms
   Device cpu0 (cpu): fits
     commit: 2 ms, 35.9 KiB held, 16.2 KiB copied, copy 0 ms
+    held: 1.75 KiB points, 9.57 KiB indices, 1.75 KiB primvars, 2.25 KiB instances, 6.15 KiB materials, 844 B lights, 440 B cameras, 13.1 KiB structures
     structures: 8 rebuilt, 0 refit, 0 kept, 1 ms
     TLAS: 8 instances, 0 ms
     passes: 256 passes in 126 batches, each 67 ms
@@ -629,7 +632,20 @@ render node and each of its devices, and last the frame's hints. A lost
 render node shows only what the coordinator node measured of it. A line
 whose figures the file lacks is left out. A device's `rays` line gives the
 rays it traced, their rays per sample and their rate over its busy time,
-then each kind's share. Rays per sample tell how deep the paths went. NFS and
+then each kind's share. Rays per sample tell how deep the paths went.
+
+A render node's `memory` line gives its RSS as its devices committed the
+frame, while the host copies were still held. Then come the host copies,
+and the part of the RSS that no figure counts, with its share. The
+uncounted bytes are the RSS less the host copies and what the CPU devices
+hold. They hold the USD stage, Hydra, OSL and what the libraries keep for
+themselves. A GPU's memory is not in the RSS. The line below gives the host
+copies by kind. A device's `held` line gives the bytes it holds by kind,
+which sum to its held bytes: the host copies' kinds, then `textures`,
+`structures` (the acceleration structures), `films` and `paths`. A kind of
+no bytes is left out. A device allocates its film and paths at its first
+render, so they show from the second frame on. The peak RSS is a maximum
+over the process, so it does not compare with these. NFS and
 SMB mounts that moved
 bytes end the `load IO` and `write IO` lines: `1.2 GiB read from network
 mounts, 4 MiB written to network mounts`. An IO line ends with its rate:
