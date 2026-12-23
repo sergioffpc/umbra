@@ -80,7 +80,8 @@ template <typename Item, typename ValueOf>
 [[nodiscard]] base::bridge::json::Value SyncOf(const SyncStatistics& sync);
 
 // Returns one device's commit: its name, its whole time, and its figures
-// (include/umbra/contract/metric/commit_figures.h).
+// (include/umbra/contract/metric/commit_figures.h). Its held bytes by kind
+// go in `held_by_kind`, each as "<kind>_bytes".
 [[nodiscard]] base::bridge::json::Value DeviceCommitOf(
     const DeviceCommitStatistics& device);
 

@@ -7,7 +7,8 @@
 // machine has no network mount. They check that a load, a write and a
 // checkpoint give the two sampled times blocked: null without a source, and
 // 0 when no sample caught a wait. They check that a checkpoint gives its IO
-// as a write does, and that a hint about a device names it.
+// as a write does, and that a hint about a device names it. They check that
+// a device's commit gives its held bytes by kind.
 
 #include "umbra/contract/metric/report_json.h"
 
@@ -20,6 +21,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
 
@@ -32,6 +34,29 @@ std::string Text(const base::bridge::json::Value& value) {
       base::bridge::json::Serialize(value);
   EXPECT_TRUE(text.has_value()) << text.error().message();
   return text.value_or(std::string());
+}
+
+// A device's commit gives its held bytes, then each kind of them, every
+// kind named for its unit.
+TEST(ReportJsonTest, ADeviceCommitGivesItsHeldBytesByKind) {
+  DeviceCommitStatistics commit{.name = "cpu0", .figures = {}, .fit = {}};
+  commit.figures.held_bytes = base::quantity::Bytes(1600);
+  commit.figures.held_by_kind.at(MemoryKind::kPoints) =
+      base::quantity::Bytes(1000);
+  commit.figures.held_by_kind.at(MemoryKind::kStructures) =
+      base::quantity::Bytes(500);
+  commit.figures.held_by_kind.at(MemoryKind::kPaths) =
+      base::quantity::Bytes(100);
+  const std::string text = Text(DeviceCommitOf(commit));
+  EXPECT_NE(text.find(R"("held_bytes":1600,"held_by_kind":{)"
+                      R"("points_bytes":1000,"indices_bytes":0,)"
+                      R"("primvars_bytes":0,"instances_bytes":0,)"
+                      R"("materials_bytes":0,"lights_bytes":0,)"
+                      R"("cameras_bytes":0,"textures_bytes":0,)"
+                      R"("structures_bytes":500,"films_bytes":0,)"
+                      R"("paths_bytes":100},"copied_bytes":0,)"),
+            std::string::npos)
+      << text;
 }
 
 TEST(ReportJsonTest, ALoadGivesTheBytesOfTheNetworkMounts) {

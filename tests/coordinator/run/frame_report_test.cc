@@ -62,6 +62,8 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
   figures.commit = PhaseTime(0.5);
   figures.time = PhaseTime(32.0);
   figures.peak_rss_bytes = 2U * kGiB;
+  figures.rss_bytes = kGiB;
+  figures.uncounted_bytes = 256U * base::quantity::kMiB;
   figures.system.cpus = base::machine::CpuCount(32);
   for (std::uint32_t index = 0; index < devices; ++index) {
     const std::string name = contract::metric::DeviceName(
@@ -242,6 +244,11 @@ TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
             std::string::npos)
       << *line;
   EXPECT_NE(line->find(R"({"name":"cpu1","kind":"cpu","fit":"fits",)"),
+            std::string::npos)
+      << *line;
+  // The render node's RSS as it committed, and the part no figure counts.
+  EXPECT_NE(line->find(R"("peak_rss_bytes":2147483648,"rss_bytes":1073741824,)"
+                       R"("uncounted_bytes":268435456,"sync":{)"),
             std::string::npos)
       << *line;
   EXPECT_NE(line->find(R"("passes":16,"dropped_samples":0,)"

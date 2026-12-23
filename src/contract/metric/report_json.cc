@@ -78,6 +78,20 @@ Value HostCopiesOf(const HostCopyStatistics& bytes) {
   };
 }
 
+// Returns the bytes a device holds, by kind, each under its name and
+// "_bytes".
+Value HeldByKindOf(const HeldByKind& held) {
+  Object kinds;
+  kinds.reserve(kMemoryKinds);
+  for (std::size_t kind = 0; kind < kMemoryKinds; ++kind) {
+    kinds.push_back({
+        .name = std::string(kMemoryKindNames.at(kind)) + "_bytes",
+        .value = held.bytes.at(kind),
+    });
+  }
+  return kinds;
+}
+
 // Returns `time` as a number of seconds, or null without it.
 Value SecondsOrNull(const std::optional<PhaseTime>& time) {
   return time.has_value() ? SecondsOf(*time) : Value();
@@ -191,6 +205,7 @@ Value DeviceCommitOf(const DeviceCommitStatistics& device) {
       {.name = "name", .value = device.name},
       {.name = "seconds", .value = SecondsOf(figures.time())},
       {.name = "held_bytes", .value = figures.held_bytes},
+      {.name = "held_by_kind", .value = HeldByKindOf(figures.held_by_kind)},
       {.name = "copied_bytes", .value = figures.copied_bytes},
       {.name = "copy_seconds", .value = SecondsOf(figures.copy_time)},
       {.name = "structures_kept", .value = figures.structures_kept},
