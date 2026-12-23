@@ -338,7 +338,11 @@ def clang_tidy(
         *cache.arguments,
         *patterns,
     ]
-    result = git.tee(command, env=cache.environment)
+    # run-clang-tidy is a Python script that never flushes its progress. Python
+    # holds back what it writes to a pipe, unless it runs unbuffered.
+    result = git.tee(
+        command, env={**cache.environment, "PYTHONUNBUFFERED": "1"}
+    )
     return report.exit_status(
         "clang-tidy found problems",
         "run-clang-tidy",
@@ -478,6 +482,8 @@ def lint_cpp(paths: Sequence[str] | None, build_dir: pathlib.Path) -> int:
     if not units:
         return 0
     status = clang_tidy(units, build_dir)
+    # The rules print nothing until the last translation unit is done.
+    print(f"Running clang-query for {len(units)} files ...", flush=True)
     return clang_query.run(units, build_dir) or status
 
 
