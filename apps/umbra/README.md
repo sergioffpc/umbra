@@ -1294,6 +1294,12 @@ whether the render node was lost. Under the heading, one line each gives:
   rate is in passes per second of the time it took part in the run.
 - `per frame`: its mean sync and commit per frame.
 - `peak RSS`: its peak memory, and the most memory one of its devices held.
+  On a GPU, it depends on OptiX's cache of compiled programs. With an empty
+  cache, the driver compiles umbra's GPU programs inside the render node.
+  That raises the peak by hundreds of MiB, whatever the scene. Compare peaks
+  of runs that found the cache filled. The cache is the directory that
+  `OPTIX_CACHE_PATH` names, `/var/tmp/OptixCache_<user>` by default. A
+  container that does not keep it compiles the programs on every run.
 - `waiting`: its devices' time waiting for work.
 - `a device sat out`: the frames in which one of its devices sat out. A
   device sits out a frame when it runs out of memory at a commit. It then
