@@ -27,6 +27,9 @@
 //   5 gather     light, wavelengths, first      pixel sums; samples
 //                surfaces                       dropped
 //
+// Stage 2 traces the camera rays in packets, and the rays after a bounce one
+// by one (src/device/cpu/trace.h).
+//
 // Stages 2 to 4 run once per bounce, until no path goes on. A path ends
 // when it meets nothing, or meets a light. A path ends too when Russian
 // roulette ends it (include/umbra/render/backend/integrator/path_throughput.h).

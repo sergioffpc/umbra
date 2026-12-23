@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The CPU device's trace of one ray through its two-level BVH with Embree.
+// The CPU device's trace of rays through its two-level BVH with Embree.
 // It runs on the hot path: no allocation, no lock, and every call
 // nonblocking (docs/adr/0003-no-allocations-on-the-hot-path.md).
 // src/device/cpu/trace.h gives the theory: rays, scenes, instances, motion
@@ -24,6 +24,11 @@
 //    carries the normal to world space. Then the normal turns to face the
 //    ray.
 //
+// IntersectPacket takes the same steps for up to 8 rays. Each ray's record
+// fills one lane of Embree's RTCRayHit8, and a mask leaves out the lanes past
+// the last ray. The coherent flag selects Embree's traversal by frustum.
+// rtcIntersect8 then leaves each ray's nearest hit in its lane.
+//
 // IsOccluded fills Embree's ray alone. rtcOccluded1 stops at the first
 // thing the ray meets.
 //
@@ -37,6 +42,8 @@
 #include <embree4/rtcore_ray.h>
 #include <embree4/rtcore_scene.h>
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -83,7 +90,7 @@ RTCRay RayOf(const Ray& ray) [[clang::nonblocking]] {
   return traced;
 }
 
-// Embree's ray and hit record for `ray`, ready for rtcIntersect1. Its
+// Embree's ray and hit record for `ray`, ready to be traced. Its
 // geometry and instance ids are invalid. A miss leaves them so.
 RTCRayHit RayHitOf(const Ray& ray) [[clang::nonblocking]] {
   RTCRayHit ray_hit{};
@@ -163,20 +170,11 @@ std::optional<contract::prim::MaterialId> MaterialOf(const Placement& placement,
   return placement.materials.subspan(index, 1).front();
 }
 
-}  // namespace
-
-std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
-                             std::span<const Placement> placements,
-                             const Ray& ray) [[clang::nonblocking]] {
-  if (top == nullptr) {
-    return std::nullopt;
-  }
-  RTCRayHit ray_hit = RayHitOf(ray);
-  // Default intersect arguments: the closest hit, with no filter function.
-  rtcIntersect1(top, &ray_hit, nullptr);
-  if (ray_hit.hit.geomID == RTC_INVALID_GEOMETRY_ID) {
-    return std::nullopt;
-  }
+// What `ray` met, from the record `ray_hit` that Embree filled in for it.
+// The record holds a hit, not a miss. `top` and `placements` are those the
+// ray was traced through.
+Hit HitAt(RTCScene top, std::span<const Placement> placements,
+          const RTCRayHit& ray_hit, const Ray& ray) [[clang::nonblocking]] {
   // The instance id is the index of its placement, as Tlas attached it.
   // The hardened span checks the bounds of subspan, and aborts when the id
   // is out of range.
@@ -201,6 +199,57 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
       .material =
           prototype ? MaterialOf(placement, ray_hit.hit.primID) : std::nullopt,
   };
+}
+
+}  // namespace
+
+std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
+                             std::span<const Placement> placements,
+                             const Ray& ray) [[clang::nonblocking]] {
+  if (top == nullptr) {
+    return std::nullopt;
+  }
+  RTCRayHit ray_hit = RayHitOf(ray);
+  // Default intersect arguments: the closest hit, with no filter function.
+  rtcIntersect1(top, &ray_hit, nullptr);
+  if (ray_hit.hit.geomID == RTC_INVALID_GEOMETRY_ID) {
+    return std::nullopt;
+  }
+  return HitAt(top, placements, ray_hit, ray);
+}
+
+PacketHits IntersectPacket(RTCScene UMBRA_NULLABLE top,
+                           std::span<const Placement> placements,
+                           std::span<const Ray> rays) [[clang::nonblocking]] {
+  UMBRA_DEBUG_ASSERT(rays.size() <= base::bridge::embree::kPacketRays,
+                     "a packet has a lane for each ray");
+  PacketHits hits;
+  if (top == nullptr) {
+    return hits;
+  }
+  // Embree loads the mask and the packet as 32-byte vectors. A lane of the
+  // mask is −1 where its ray is valid, and 0 past the last ray.
+  alignas(32) std::array<int, base::bridge::embree::kPacketRays> valid{};
+  std::ranges::fill(std::span(valid).first(rays.size()), -1);
+  RTCRayHit8 packet{};
+  unsigned int lane = 0;
+  for (const Ray& ray : rays) {
+    base::bridge::embree::SetRayHit(packet, lane, RayHitOf(ray));
+    ++lane;
+  }
+  RTCIntersectArguments arguments{};
+  rtcInitIntersectArguments(&arguments);
+  arguments.flags = RTC_RAY_QUERY_FLAG_COHERENT;
+  rtcIntersect8(valid.data(), top, &packet, &arguments);
+  lane = 0;
+  for (std::optional<Hit>& hit : std::span(hits).first(rays.size())) {
+    const RTCRayHit ray_hit = base::bridge::embree::RayHitIn(packet, lane);
+    if (ray_hit.hit.geomID != RTC_INVALID_GEOMETRY_ID) {
+      hit = HitAt(top, placements, ray_hit, rays.subspan(lane, 1).front());
+    }
+    ++lane;
+  }
+  return hits;
 }
 
 bool IsOccluded(RTCScene UMBRA_NULLABLE top,

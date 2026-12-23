@@ -445,7 +445,8 @@ wavefront stages. Stages 2 to 4 run once per bounce, until no path goes on:
 1. *Camera*: cast the camera rays, and draw each path's wavelengths.
 2. *Intersect*: find what each ray meets first, with its depth, normal and
    albedo. A ray that meets nothing adds the light of the domes and distant
-   lights it sees, weighed by MIS, and ends.
+   lights it sees, weighed by MIS, and ends. A CPU device traces
+   the camera rays in packets of 8 neighboring pixels.
 3. *Shade*: add the light of a light that a ray meets, weighed by MIS, and end
    the path there. Choose a point on a light for every surface, and how much
    of its light the surface sends on. Draw the direction the path goes on

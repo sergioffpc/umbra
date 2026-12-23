@@ -200,9 +200,25 @@ that fails does to the others.
   A tile's paths run through the stages over that buffer until none is
   left. The buffer is sized to stay in the core's L2. No path crosses a
   thread, and no queue is shared.
-- The intersection is `rtcIntersect1` in a loop over the buffer. Embree's
-  packets of 4, 8 or 16 rays enter only where a benchmark shows they gain.
-  That would be for the coherent camera rays, if anywhere.
+- The camera rays are intersected in packets of 8, by `rtcIntersect8` with
+  `RTC_RAY_QUERY_FLAG_COHERENT`. A packet holds the rays of a block of 4 × 2
+  pixels, so a tile's paths start in that order. The flag selects Embree's
+  traversal by frustum, which only BVHs without motion blur have. Without the
+  flag, packets gain on `forest` alone, and half as much.
+- The bounce rays are intersected by `rtcIntersect1`, and the shadow rays by
+  `rtcOccluded1`, in a loop over the buffer. They are not coherent.
+- Prototypes were measured on a Threadripper PRO 3975WX (AVX2, 64 threads),
+  in the release build (#1208). Each figure is the median time of a render,
+  in milliseconds. `BM_Render` renders 512² pixels in 16 passes, 30 times.
+  `forest` is the render phase of the macro scene, 20 times. The runs of the
+  four alternated.
+
+  | camera rays                    | plane | cloud | forest |
+  | ------------------------------ | ----- | ----- | ------ |
+  | `rtcIntersect1`                | 62.6  | 158.4 | 258.5  |
+  | `rtcIntersect8`, no flag       | 61.8  | 158.1 | 234.8  |
+  | coherent, 8 × 1 pixels         | 59.6  | 156.7 | 212.7  |
+  | coherent, 4 × 2 pixels, chosen | 59.6  | 153.7 | 210.9  |
 - The SIMD is the compiler's, over the four wavelengths of a path and the
   buffer's arrays, plus Embree's and OSL's own. Explicit SIMD is evaluated
   apart, against this baseline, once the path tracer renders.

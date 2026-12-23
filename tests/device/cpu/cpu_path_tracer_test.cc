@@ -22,6 +22,8 @@
 //   the whole of it, camera included, is scaled, turned and moved. The
 //   samples of each pixel are the same, so one lost shadow ray shows.
 // - A camera sees a light from its front, and a black shape from its back.
+// - A camera ray meets the same things alone and in a packet of its
+//   neighbors' rays.
 // - The device counts the rays it traces, by kind. A wide ground seen from
 //   above sends each path's ray back to the sky after one bounce.
 //
@@ -660,6 +662,38 @@ TEST_F(CpuPathTracerTest, IsTheSameImageWhateverTheTileSize) {
     SCOPED_TRACE(tile_size);
     EXPECT_THAT(stage.Render(view, 40, 10, tile_size),
                 testing::Pointwise(testing::FloatNear(1e-5F), whole));
+  }
+}
+
+// A camera ray meets the same thing whatever the rays traced with it
+// (src/device/cpu/trace.h, IntersectPacket). The case is two turned squares,
+// a sphere light, a cylinder light and the empty space around them, at one
+// sample per pixel. So the rays of one packet meet squares, meet lights and
+// miss. Tiles of one pixel trace each ray alone, with 7 lanes unused. Tiles
+// of 5, 7 and 13 pixels leave some lanes of their last packet unused. Tiles
+// of 16 pixels fill packets of 4 × 2 pixels, but for the tiles at the image's
+// edge. A tile of 64 holds the whole image, 45 pixels wide, row by row.
+TEST_F(CpuPathTracerTest, MeetsTheSameAloneAndInAPacket) {
+  Stage stage;
+  stage.AddSquare(InWorld::Scaling(0.3, 0.3, 0.3) * Turn(0.4, 0.3) *
+                  InWorld::Translation(-0.5, -0.4, 0.0));
+  stage.AddSquare(InWorld::Scaling(0.4, 0.2, 0.4) * Turn(-0.5, 0.7) *
+                      InWorld::Translation(0.4, 0.5, -0.3),
+                  0.0F, Look::kWhite);
+  stage.AddLight(contract::prim::Light::Sphere{.radius = Meters(0.25)},
+                 InWorld::Translation(0.5, -0.4, 0.2));
+  stage.AddLight(contract::prim::Light::Cylinder{.length = Meters(0.6),
+                                                 .radius = Meters(0.1)},
+                 Turn(0.2, 0.5) * InWorld::Translation(-0.5, 0.5, 0.1));
+  const View view{.placed = InWorld::Translation(0.0, 0.0, 2.0)};
+  constexpr std::int32_t kSide = 45;
+  const std::vector<float> alone = stage.Render(view, kSide, 1, 1);
+  EXPECT_THAT(alone, testing::Contains(0.0F));
+  EXPECT_THAT(alone, testing::Contains(testing::Gt(0.0F)));
+  for (const std::int32_t tile_size : {5, 7, 13, kTileSize.x(), 64}) {
+    SCOPED_TRACE(tile_size);
+    EXPECT_THAT(stage.Render(view, kSide, 1, tile_size),
+                testing::Pointwise(testing::FloatNear(1e-5F), alone));
   }
 }
 

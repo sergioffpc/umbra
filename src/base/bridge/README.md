@@ -66,7 +66,7 @@ The Embree bridge, `umbra::base::bridge::embree`, has five parts:
 - `errors.h` turns a failed build into a `core::Error`.
 - `conversions.h` converts between Embree's types and umbra's: matrices,
   boxes, the range of t a ray is traced over, the fraction of the shutter a
-  ray is cast at, and a packet's lanes.
+  ray is cast at, and a packet's lanes, with the ray and the hit in each.
 - `nonblocking.h` declares again, as nonblocking, the functions that the CPU
   device's hot path calls.
 
