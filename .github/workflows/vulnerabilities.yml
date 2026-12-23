@@ -90,7 +90,7 @@ jobs:
       contents: read
       # Uploads the SARIF results to code scanning.
       security-events: write
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
     with:
       runs-on: ubuntu-26.04
       scan-args: |-
@@ -158,7 +158,7 @@ jobs:
       # A scan that fails on a finding has written its findings too.
       - name: Upload to code scanning
         if: ${{ !cancelled() && (inputs.release || steps.sbom.outputs.found == 'true') }}
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
           category: grype-${{ matrix.arch }}
@@ -214,7 +214,7 @@ jobs:
       # A scan that fails on a finding has written its findings too.
       - name: Upload to code scanning
         if: ${{ !cancelled() && (inputs.release || steps.sbom.outputs.found == 'true') }}
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
           category: grype-penumbra
