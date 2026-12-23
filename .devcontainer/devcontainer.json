@@ -28,11 +28,18 @@
   // to 2048 processes and threads by default. A test run starts one test per
   // CPU, and a test may start a thread pool of the machine's size. A host of
   // many CPUs then needs more, so the container has no limit.
+  //
+  // The Dev Containers extension mounts the host's Wayland socket into the
+  // host's XDG_RUNTIME_DIR path, and sets XDG_RUNTIME_DIR to it. The VS Code
+  // server creates the socket of `code` in that directory, so dev must own
+  // it. podman alone creates it owned by root. A tmpfs owned by dev, of mode
+  // 0700, is the runtime directory XDG requires.
   "runArgs": [
     "--userns=keep-id:uid=1000,gid=1000",
     "--cap-add=SYS_PTRACE",
     "--security-opt=seccomp=unconfined",
-    "--pids-limit=-1"
+    "--pids-limit=-1",
+    "--mount=type=tmpfs,destination=${localEnv:XDG_RUNTIME_DIR:/run/user/1000},tmpfs-mode=0700,chown=true"
   ],
   "containerUser": "dev",
   "remoteUser": "dev",

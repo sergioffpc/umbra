@@ -118,22 +118,13 @@ def enable_signing() -> None:
 
     The key itself stays in the host's ssh-agent, which VS Code forwards
     together with the host's git configuration (and its user.signingkey).
+    VS Code copies that configuration after this script runs, so the script
+    cannot check the key. A commit without one fails, and git names the
+    missing user.signingkey.
     """
     git_config("gpg.format", "ssh")
     git_config("commit.gpgsign", "true")
     git_config("tag.gpgsign", "true")
-    key = subprocess.run(
-        ["git", "config", "--get", "user.signingkey"],
-        cwd=REPO_ROOT,
-        stdout=subprocess.PIPE,
-        check=False,
-    ).stdout.strip()
-    if not key:
-        print(
-            "warning: user.signingkey is not set; set it in the host's git"
-            " configuration to your SSH public key (key::ssh-ed25519 ...).",
-            file=sys.stderr,
-        )
 
 
 def configure_debug_preset() -> None:
