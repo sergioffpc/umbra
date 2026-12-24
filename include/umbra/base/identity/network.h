@@ -1,31 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What names a machine on a network: an IPv4 address, a port and a host's
-// name (docs/adr/0069-quantities-carry-their-unit.md, rule 9). This file
-// owns the three types, and how each is written for a person.
+// What names a machine on a network, and a program on that machine: an IPv4
+// address, a port and a host's name
+// (docs/adr/0069-quantities-carry-their-unit.md, rule 9). This file owns the
+// three types, and how each is written for a person.
 //
-// A port is a 16-bit number, and a host's name is a string. As raw values,
-// a port passes for any other small number, and a host's name for any
-// other text. An address as four loose bytes has no type to tell it from
-// another array.
+// The three names. The machines of a render reach each other over a network:
 //
-// - Ipv4Address is the one IPv4 address of umbra. A dependency's own
-//   address, such as a socket's sockaddr_in, is converted at its call.
-// - Port is an identity: it only compares. So it is an enum class
-//   (include/umbra/base/identity/identity.h). Port{7300} makes one from a raw
-//   number at a boundary, and std::to_underlying reads the number back.
-// - HostName is the name of a machine. The explicit constructor makes one
-//   from text at a boundary, and Text() reads the text back.
+// - An address says which machine a message goes to. An IPv4 address is four
+//   numbers from 0 to 255, such as 10.0.0.5. Routers read it to pass the
+//   message on.
+// - A port says which connection point on that machine it goes to, since many
+//   programs share one address. It is a number from 0 to 65535, such as 7300.
+// - A host's name is what people call the machine, such as "render-01". It is
+//   easier to recognize in a log than an address.
 //
-// The file is host-only: it holds a string, and std::format is not on a
-// GPU. Each type has a std::formatter, so a log line writes it as people
+// The problem. As plain values, a port passes for any other small number, and a
+// host's name for any other text. An address as four loose bytes looks like any
+// other array of four.
+//
+// The solution. Each has a type of its own:
+//
+// - Ipv4Address is the one IPv4 address of umbra. A library's own address, such
+//   as a socket's sockaddr_in, is converted where the library is called.
+// - Port is an identity, a number that only names and compares, so it is an
+//   enum class (include/umbra/base/identity/identity.h). Port{7300} makes one
+//   from a raw number at a boundary, and std::to_underlying reads the number
+//   back.
+// - HostName is the name of a machine. The explicit constructor makes one from
+//   text at a boundary, and Text() reads the text back.
+//
+// For people. Each type has a std::formatter, so a log line writes it as people
 // do:
 //
 //   std::format("{}:{}", address, port)   // "10.0.0.5:7300"
 //   std::format("{}", host)               // "render-01"
 //
-// What programs read keeps raw values: the wire, the files and JSON.
+// What programs read keeps raw values: the messages between machines, the files
+// and JSON. The file is host-only: it holds a string, and std::format is not on
+// a GPU.
 
 #pragma once
 
@@ -45,8 +59,9 @@ namespace umbra::base::identity {
 
 // An IPv4 address. A default address is 0.0.0.0, which names no machine.
 struct Ipv4Address {
-  // The four octets in the order they are written, which is network order:
-  // 192.168.1.7 is {192, 168, 1, 7}.
+  // The four octets, or bytes, in the order they are written: 192.168.1.7 is
+  // {192, 168, 1, 7}. The network sends them in this order too, called network
+  // order.
   std::array<std::uint8_t, 4> octets{};
 
   // Two addresses are equal when every octet is.
@@ -54,13 +69,16 @@ struct Ipv4Address {
                                                  const Ipv4Address&) = default;
 };
 
-// A TCP or UDP port, from 0 to 65535. It is an identity: two ports compare,
-// and nothing else. What port 0 means is its user's to say.
+// A port, from 0 to 65535, of TCP or UDP, the two ways that programs send data
+// over a network. It is an identity: two ports compare, and nothing else. What
+// port 0 means is its user's to say.
 enum class Port : std::uint16_t {};
 
-// The name of a machine, such as "render-01". It is a DNS label, a longer
-// DNS name, or an address a person typed in place of a name. A default
-// name is empty: the name of a machine not yet known.
+// The name of a machine. DNS, the network's directory of names, builds a name
+// of labels with dots between them. A HostName is one label, such as
+// "render-01", or a longer name, such as "render-01.example.com". It may also
+// be an address that a person typed in place of a name. A default name is
+// empty: the name of a machine not yet known.
 class HostName {
  public:
   HostName() = default;
