@@ -610,8 +610,7 @@ Render node 1 (render-01)
   load: 4 ms, 1 layer, 35 prims, 8.79 KiB
   load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written
   sync: 12 ms, 17 prims, 30 triangles, 6.52 KiB copied
-    meshes: 7 prims, 4 ms
-    materials: 7 prims, 1 ms
+    prims: meshes 7 in 4 ms, materials 7 in 1 ms
   commit: 2 ms
   peak RSS: 173 MiB
   memory: 166 MiB RSS, 6.52 KiB host copies, 166 MiB uncounted (100%)
@@ -642,6 +641,10 @@ films line gives the bytes received over the render's time, except for a
 lost render node. A rate over no time is left out. [Reporting a render's
 figures](diagnostics.md#reporting-a-renders-figures) says what each figure
 means.
+
+A render node's `prims` line, under its `sync`, gives the prims synced by
+type, each with its work summed across the threads that sync in parallel.
+A type with no prim synced is left out.
 
 A render node's `memory` line gives its RSS once its devices commit the
 frame, while the host copies are still held. Then come the host copies,
