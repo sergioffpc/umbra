@@ -3,17 +3,25 @@
 //
 // Writes quantities for a person
 // (include/umbra/base/quantity/quantity_format.h). This file chooses the prefix
-// or division of time a value reads best in. It rounds the value to three
-// significant digits.
+// or the division of time that a value reads best in, and rounds the value to
+// three significant digits.
 //
-// The value's order of magnitude chooses the prefix. The order is the
-// whole part of the value's logarithm in the base of the prefixes' step:
+// A value takes its prefix so:
 //
-//   log₁₀₀₀(10⁴ m) = 4/3, whole part 1, so 10⁴ m is written as 10 km
+// 1. Count the whole steps in the value. A step multiplies by 1000 for SI
+//    prefixes, and by 1024 for binary ones. 10 000 m is one step above 1 m, and
+//    less than two, so its prefix is the first above none, k. A value below 1
+//    counts its steps downward. When the prefixes run out, the last one stays.
+// 2. Divide the value by those steps: 10 000 / 1000 = 10.
+// 3. Round the number to three significant digits.
+// 4. The rounding may carry the number up to a whole step. 999.7 m rounds to
+//    1000 m, which the next prefix reads better: "1 km". Then divide by one
+//    step more.
 //
-// Rounding may carry the number up to a whole step. 999.7 m rounds to
-// 1000 m at three digits, which the next prefix reads better: "1 km". So
-// the number is rounded before the prefix is settled.
+// The logarithm of a value in base 1000 is the power that turns 1000 into the
+// value. Its whole part, rounded down, counts the whole steps:
+//
+//   log₁₀₀₀(10⁴) = 4/3, whole part 1, so 10⁴ m is written as 10 km
 //
 // A percentage is a fraction counted in hundredths
 // (include/umbra/base/quantity/fraction.h). It takes no prefix.

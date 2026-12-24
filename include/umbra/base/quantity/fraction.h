@@ -1,33 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A fraction is a share of a whole: a number within [0, 1]
-// (docs/adr/0069-quantities-carry-their-unit.md, rule 7). This file owns
-// what a share is. Examples are the part of a frame's passes a device
-// took, the coverage of a pixel, and a material parameter that goes from
-// none to all, such as a roughness.
+// A fraction: a share of a whole, from 0, none of it, to 1, all of it
+// (docs/adr/0069-quantities-carry-their-unit.md, rule 7). This file owns what a
+// fraction is. Examples are the part of a frame's passes that one device
+// rendered, and how much of a pixel a thing covers. Another is a property of a
+// material that goes from none to all, such as its roughness.
 //
-// A share and a percentage are both numbers. One taken for the other is a
-// hundred times off. A share outside [0, 1] means nothing.
+// The problem. The same share can be written as 0.25 or as 25%. As plain
+// numbers, 0.25 and 25 look alike to the compiler. Code that takes one for the
+// other is a hundred times off. And a share below 0 or above 1 means nothing,
+// but a plain float holds it all the same.
 //
-// A Fraction holds a float that is a share by invariant. The constructor
-// asserts the invariant
-// (docs/adr/0059-invariants-no-type-expresses-are-asserted.md). A NaN, or
-// a number outside [0, 1], aborts a debug build. A percentage is not a
-// type. It is only how a fraction is written for a person: "12.5%"
+// The solution. A Fraction holds a float that is always within [0, 1]. That is
+// an invariant, a condition that is true whenever the code is right
+// (include/umbra/base/core/safety.h). The constructor asserts it: a debug build
+// aborts at a number outside [0, 1], or at a NaN
+// (docs/adr/0059-invariants-no-type-expresses-are-asserted.md).
+//
+// Percentages. A percentage has no type. It is only how a person reads a
+// fraction: 0.125 is written as "12.5%"
 // (include/umbra/base/quantity/quantity_format.h).
 //
-// The explicit constructor makes a fraction from a raw number. It stands
-// at a boundary, where the number is first known to be a share. Value()
-// reads the number back. Two functions make the fractions most code needs:
+// Making a fraction. The constructor makes one from a raw number, at the
+// boundary where that number is first known to be a share. Value() reads the
+// number back. Two functions make the fractions that most code needs:
 //
 //   // The share of the frame's time its threads were held back.
 //   const Fraction held = ShareOf(throttled.count(), time.count());
 //   // A percentage rounded to a whole number before it is written.
 //   const Fraction rounded = FromHundredths(29);
 //
-// A Fraction is single-source (include/umbra/base/core/single_source.h). It is
-// laid out as its float.
+// A Fraction is single-source, for CPUs and GPUs
+// (include/umbra/base/core/single_source.h). It is laid out in memory as its
+// float.
 
 #pragma once
 
@@ -81,10 +87,12 @@ class Fraction {
 // is the one number that turns a share into a percentage and back.
 inline constexpr std::uint32_t kHundredths = 100;
 
-// The share that `part` is of `whole`, both counted in one unit. A whole
-// that is not above 0 has no part: its share is 0. A part above its whole
-// is the whole share, and a part below 0 or a NaN is none. So a measured
-// ratio is a fraction whatever was measured.
+// The share that `part` is of `whole`, both counted in one unit: 1 of 4 is
+// 0.25.
+//
+// Whatever was measured, the result is a fraction. A part above its whole is
+// the whole share, 1. A part below 0, or a NaN, is none of it, 0. A whole that
+// is not above 0 has no part, so its share is 0 too.
 template <typename Number>
   requires std::is_arithmetic_v<Number>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Fraction ShareOf(Number part,
@@ -99,25 +107,24 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr Fraction ShareOf(Number part,
   return Fraction(ratio < 1.0 ? static_cast<float>(ratio) : 1.0F);
 }
 
-// The share of `hundredths` parts of a whole cut into a hundred. A
-// percentage that is rounded its own way becomes a fraction here: rounded
-// down, or rounded so that several add up to the whole
-// (include/umbra/base/quantity/apportion.h). More than a hundred parts are the
-// whole share.
+// The share of `hundredths` parts of a whole that is cut into a hundred: 29
+// give 0.29. Some percentages are rounded in their own way, such as down, or so
+// that several add up to 100% (include/umbra/base/quantity/apportion.h). They
+// become fractions here. More than a hundred parts give 1.
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Fraction FromHundredths(
     std::uint64_t hundredths) {
   return ShareOf(hundredths, std::uint64_t{kHundredths});
 }
 
-// The hundredths of a whole that `share` is, which may hold a part of one:
-// the number of its percentage. It is the one place a share becomes that
-// number, for what rounds it and what writes it
-// (include/umbra/base/quantity/quantity_format.h).
+// The number of the percentage that `share` is: 17.5 for 0.175. It may have
+// decimals. It is the one place a share becomes that number, for what rounds it
+// and what writes it (include/umbra/base/quantity/quantity_format.h).
 //
-// A fraction's float holds about seven digits. 7 of 40 is 17.5 hundredths,
-// and its float gives 17.4999997. Rounded as it is, a half would round down.
-// So the hundredths are first rounded to their fourth decimal, which is
-// within the float's digits. A tie is then a tie again.
+// The number is rounded to its fourth decimal, because a float holds only about
+// seven digits. 7 of 40 is 17.5 hundredths, but its float gives 17.4999997. To
+// the nearest whole number, 17.5 goes up to 18, and 17.4999997 would go down to
+// 17. The rounding to the fourth decimal gives 17.5 back. Four decimals are
+// within the digits that the float holds.
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr double HundredthsOf(Fraction share) {
   constexpr double kDecimals = 1e4;
   constexpr double kHalf = 0.5;
@@ -128,9 +135,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr double HundredthsOf(Fraction share) {
 }
 
 // The share nearest to `share` that is a whole number of hundredths. A half
-// rounds up. A percentage without decimals writes such a share exactly. So
-// a share rounded here compares as it reads: one that reads "25%" is not
-// below a limit of 25 hundredths.
+// rounds up. A percentage without decimals writes such a share exactly, so the
+// share compares as it reads. Unrounded, 0.249 would read "25%", and still be
+// below a limit of 25%.
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Fraction RoundToHundredths(
     Fraction share) {
   constexpr double kHalf = 0.5;

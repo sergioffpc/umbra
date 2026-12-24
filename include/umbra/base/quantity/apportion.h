@@ -1,36 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Shares of a whole, rounded to whole numbers that still add up. Two places
-// use them:
+// Shares of a whole, rounded to whole numbers that still add up. This file owns
+// the method that does it, the method of largest remainders, also called
+// Hamilton's method. Two places use it:
 //
-// - the percentages of a product's passes that each device rendered, in
-//   its debug lines;
-// - the percentages of a render's passes in the cluster map
-//   (include/umbra/coordinator/run/cluster_map.h). Its rows must add up to
-//   100%, as the passes they count do.
+// - the percentages of a product's passes that each device rendered, in its
+//   debug lines;
+// - the cluster map, which shows how much of a render each machine and each of
+//   its devices did (include/umbra/coordinator/run/cluster_map.h). Its rows
+//   must add up to 100%, as the passes they count do.
 //
-// Rounding each share on its own does not add up. Three parts of a third
-// each round to 33% apiece, 99% in all.
+// The problem. Three devices each render a third of an image. Each share is
+// 33.33%, which rounds to 33%. The three then add up to 99%. Rounding each
+// share on its own does not keep the sum.
 //
-// Hamilton's method, of largest remainders, does add up. The shares are
-// called seats. Hamilton's method works in two steps:
+// The method. There is a fixed number of units to give out, such as the 100 of
+// a percentage. The method is also used in elections, where the units are the
+// seats of a parliament. So the code calls each unit a seat.
 //
-// 1. Give each part its share of the seats, rounded down.
+// 1. Give each part its share of the seats, rounded down. A few seats may be
+//    left.
 // 2. Give the seats left, one each, to the parts that lost the most in the
-//    rounding. A tie goes to the earlier part, so the same parts always
-//    round alike.
+//    rounding. What a part lost is its remainder. When two parts lost the same,
+//    the earlier one comes first, so the same parts always round alike.
 //
-// The seats then add up to those handed out. For example:
+// The seats then add up to those there were to give. For example, three devices
+// render 1, 2 and 4 of 7 passes, and there are 100 seats:
 //
-//   parts 1, 2, 4 of 7, 100 seats:  14.29  28.57  57.14
-//   rounded down:                   14     28     57      99, 1 left
-//   to the largest remainder:       14     29     57      100
+//   exact shares:              14.29  28.57  57.14
+//   rounded down:              14     28     57      99, 1 left
+//   to the largest remainder:  14     29     57      100
+//
+// The second device lost 0.57 of a seat, more than the others, so it gets the
+// one left.
 //
 // Sources:
-// - Michel L. Balinski and H. Peyton Young, "Fair Representation: Meeting
-//   the Ideal of One Man, One Vote", Yale University Press, 1982;
-//   Hamilton's method.
+// - Michel L. Balinski and H. Peyton Young, "Fair Representation: Meeting the
+//   Ideal of One Man, One Vote", Yale University Press, 1982; Hamilton's
+//   method.
 
 #pragma once
 

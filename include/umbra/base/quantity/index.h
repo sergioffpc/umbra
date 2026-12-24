@@ -1,53 +1,61 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Indices and counts, typed by what they number. A frame is then not taken
-// for a pass, nor a position for a count
-// (docs/adr/0069-quantities-carry-their-unit.md, rule 3). This file owns
-// what an index and a count are.
+// Indices and counts, whose type says what they number
+// (docs/adr/0069-quantities-carry-their-unit.md, rule 3). This file owns what
+// an index and a count are.
 //
-// An identity only compares, such as a render node, a port or a prim. An
-// identity is an enum class with an explicit underlying type instead
-// (include/umbra/base/identity/identity.h).
+// The problem. umbra numbers many things. It renders the frames of an
+// animation, and each frame in several passes. The number of a frame and the
+// number of a pass are both plain integers. A function that takes a frame and
+// then a pass also compiles when its caller writes the pass first. It then
+// works on the wrong frame, and nothing says so.
 //
-// A frame, a pass and a render node's number are all unsigned integers. A
-// function may take a frame and a pass in one order, and another function
-// in the other order. As plain integers, both compile whichever order a
-// caller writes.
+// The solution. The type of the number names what it numbers, as a tag:
+// Index<Frame> is not Index<Pass>, and the compiler refuses one for the other.
+// There are two types, because such a number means one of two things:
 //
-// Index<Tag> and Count<Tag> name what they number in their type, as a tag.
-// They do not mix with those of another tag. An index differs from a count
-// as a point differs from a vector (include/umbra/base/math/values.h):
+// - An index is a position in a sequence: which one. The frame being rendered
+//   is an index, and so is the next pass.
+// - A count is how many there are: how many passes to render, or how many
+//   samples a pixel holds.
 //
-// - An index is a position in a sequence, which orders and steps. Examples
-//   are the frame being rendered and the next pass. Two indices do not add,
-//   since their sum depends on where the sequence starts.
-// - A count is how many of a thing there are. Examples are the passes of a
-//   batch and the samples of a pixel. Counts of one tag add, and a count
-//   takes away one no larger.
+//   frames     10   11   12   13   14   15
+//              ▲                        ▲
+//            first                     last
+//              └───── 5 frames apart ───┘
 //
-// An index plus a count is an index. The difference of two indices is the
-// count between them:
+// Arithmetic. The two follow different rules. Counts add: 3 passes and 4 passes
+// are 7 passes. A count also takes away another one that is no larger. Two
+// indices do not add: frame 10 plus frame 15 names no frame that means
+// anything. But an index moves on by a count, and between two indices lies a
+// count:
 //
 //   Index<Frame> first(10);
 //   Index<Frame> last = first + Count<Frame>(5);   // frame 15
 //   Count<Frame> frames = last - first;           // 5 frames
 //   first + last                                  // does not compile
 //
-// A tag is an empty type that declares its number's type, Rep. Rep is
-// unsigned and has one width everywhere. A frame is as wide in a render
-// node as in the coordinator node.
+// Some numbers are only names. The number of a render node or of a network port
+// is neither a position nor a count: it only says which one. That is an
+// identity (include/umbra/base/identity/identity.h).
 //
-// A raw number becomes an index or a count only through the explicit
-// constructor, at a boundary. The wire keeps its own widths. Value() reads
-// the raw number back. Position() gives an index's position in an array,
-// written at the subscript:
+// Tags. A tag is an empty type that declares Rep, the integer type its numbers
+// are held in. Rep is unsigned. Since the tag fixes it, a frame has the same
+// width everywhere in umbra, on every machine of a render. Network messages
+// keep widths of their own.
+//
+// Raw numbers. A raw number becomes an index or a count only where the code
+// names the type, at a boundary such as a network message or a file. Value()
+// reads it back. Position() gives the place of an index in an array, and is
+// written inside the brackets:
 //
 //   // The film of this pass, in the array of the pass's films.
 //   films[pass.Position()]
 //
-// Both types are single-source (include/umbra/base/core/single_source.h), and
-// laid out as their Rep. They are written as numbers
+// Both types are single-source, one source that CPUs and GPUs both run
+// (include/umbra/base/core/single_source.h), and are laid out in memory as
+// their Rep. A person reads them as numbers
 // (include/umbra/base/quantity/quantity_format.h).
 
 #pragma once

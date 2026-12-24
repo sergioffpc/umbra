@@ -1,11 +1,13 @@
 # quantity
 
-The `quantity` module holds umbra's typed numbers: a quantity with its
-unit, an index, a count, a fraction and the times of a render
-(`docs/adr/0069-quantities-carry-their-unit.md`). It also holds how each is
-written for a person. Two integer arithmetics go with them: the
-apportionment of shares and the wrapping multiply. It holds an exact ratio
-too. What only identifies a thing is `identity`'s.
+The `quantity` module holds the numbers of umbra whose type says what they
+mean: a size in bytes, the number of a frame, a share of a whole, an instant
+within a frame. The compiler then refuses to mix two that mean different
+things (`docs/adr/0069-quantities-carry-their-unit.md`). The module also holds
+how each is written for a person, and two pieces of whole-number arithmetic.
+What only names a thing, such as a network port, is `identity`'s.
+
+Each header explains its idea in full. This page says where to find what.
 
 The module depends on `core`. `math`, `prim`, `product` and the render
 backend type their numbers with it, and so do most other modules.
@@ -37,10 +39,10 @@ Public headers (`include/umbra/base/quantity/`):
     segments, and the motion samples of a moving thing. The file names each
     index and count: `FrameIndex`, `FrameCount`, `ProductIndex`,
     `ProductCount`, `PassIndex`, `PassCount`, `SampleCount`, `DeviceIndex`,
-    `DeviceCount`, `PassTotal`, `PixelCount`, `ChannelCount`, `BatchCount`,
-    `SampleTotal`, `RenderNodeCount`, `SegmentCount`, `MotionSampleCount`. A
-    module's own tags live beside the concept they count, as
-    `contract::film::FilmFloatIndex` does.
+    `DeviceCount`, `PassTotal`, `PixelIndex`, `PixelCount`, `ChannelCount`,
+    `BatchCount`, `SampleTotal`, `RenderNodeCount`, `SegmentCount`,
+    `MotionSampleCount`. A module's own tags live beside the concept they
+    count, as `contract::film::FilmFloatIndex` does.
   - `fraction.h`: `Fraction`, a share of a whole. An assertion keeps it
     within [0, 1]. `ShareOf` makes the share a part is of its whole.
     `FromHundredths` makes the share of a whole percentage, and
@@ -72,9 +74,11 @@ Public headers (`include/umbra/base/quantity/`):
     call it.
 - Arithmetic:
   - `apportion.h`: shares of a whole, rounded to whole numbers that add up
-    to the whole. It uses Hamilton's method. The devices' percentages of a
-    product's passes use it, and so do the cluster map's percentages.
-  - `wrapping.h`: the wrapping multiply. It is the only overflow umbra
-    means to happen.
+    to the whole, by the method of largest remainders. The devices'
+    percentages of a product's passes use it, and so do the cluster map's
+    percentages.
+  - `wrapping.h`: the wrapping multiply, which keeps the lowest bits of a
+    product and drops the rest. Hashes need it. It is the only overflow
+    umbra means to happen.
 
 The tests are in `tests/base/quantity/`.
