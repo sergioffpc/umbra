@@ -9,24 +9,45 @@
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-FE5196?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org/en/v1.0.0/)
 [![Written with Claude](https://img.shields.io/badge/written%20with-Claude-D97757?logo=claude&logoColor=white)](#about-this-project)
 
-Umbra is a physically based path tracer for USD scenes, run from the command
-line. You give it a USD stage. Umbra renders the render products that the
-stage's render settings describe, frame by frame. It writes each product as
-an OpenEXR file, with its color, albedo, normals, depth and denoised color.
+Umbra makes images from the description of a 3D scene. A scene holds the
+objects, the materials they are made of, the lights and a camera. Umbra
+computes the light that reaches the camera, and writes it as an image. You run
+it from the command line.
 
 ![A scene rendered by umbra's latest release](docs/images/showcase.png)
 
 This image shows what the latest release renders. Each release renders
 [examples/showcase.usda](examples/showcase.usda) again, and the scene grows
-with what the release adds. The image is the denoised color, through the
-ACES 2.0 SDR view for sRGB.
+with what the release adds. The image is the denoised color, explained below.
+A file such as this one cannot hold light as bright as umbra computes it. So
+the ACES 2.0 view for ordinary screens (SDR, sRGB) maps the light to what it
+can hold.
 
-Umbra renders on every NUMA node and NVIDIA GPU of the machine at once, or
-on the ones you choose. You can watch the frames clear up, pass by pass, in
-[tev](https://github.com/Tom94/tev). Umbra's lights behave as real lights
-do: every light lights everything. Umbra ignores the artistic controls that
-USD offers, such as light linking and diffuse and specular multipliers. It
-warns of each one.
+How umbra works, in short:
+
+- **It follows paths of light.** For each pixel, umbra follows many random
+  paths between the camera and the lights, as they bounce from surface to
+  surface. The pixel is the mean of what they bring. This method is called
+  path tracing. It is **physically based**: it computes with the laws that
+  real light follows.
+- **It reads USD.** OpenUSD, or USD for short, is a format in which programs
+  exchange 3D scenes. The scene file also says which images to make, in its
+  render settings.
+- **It writes OpenEXR files**, an image format that holds very bright values
+  and several images at once. Umbra can write five for each pixel:
+  - the color, which is the light that reaches the camera;
+  - the denoised color, without the grain that random paths leave;
+  - the albedo, which is the surface's own color, without the lighting;
+  - the normal, which is the direction the surface faces;
+  - the depth, which is the distance to the surface.
+- **It uses the whole machine**, all its processors and NVIDIA GPUs at once,
+  or those you choose. Several machines can render one image together.
+- **It shows the image as it renders**, in
+  [tev](https://github.com/Tom94/tev), an image viewer. The image starts with
+  grain and clears up.
+- **Its lights behave as real lights do**: every light lights everything. USD
+  has controls that no real lamp has, such as one that keeps a light from
+  lighting an object. Umbra ignores them, and warns of each one.
 
 [docs/architecture.md](docs/architecture.md) describes how umbra works
 inside.
@@ -47,62 +68,71 @@ inside.
 
 Artificial intelligence writes all of Umbra's code, with
 [Claude](https://claude.ai). The project explores what AI can do in building
-a ray tracer. It is also a way to teach and learn how a ray tracer works,
+a ray tracer. It is also a way to teach and to learn how a ray tracer works,
 and which algorithms are the most recent. Umbra does not compete with ray
-tracers written by hand. The aim is to understand how a production-level ray
-tracer works, applying my own ideas, without spending years developing it.
+tracers written by hand. The aim is to understand how a ray tracer good enough
+for production works, applying my own ideas, without spending years developing
+it.
 
 ## Status
 
-Umbra is pre-1.0. It reads a scene, commits it to its devices, and writes
-the render products, denoised color included. Umbra renders light as it
-bounces from surface to surface:
+Umbra renders whole scenes, and does not yet render every kind of light and
+material. This is what it does:
 
 - **Light goes from a light to the camera by way of any number of surfaces.**
-  The floor lights a ceiling above its lamp. A path ends where it meets a
-  light, or at random once it carries little light.
-- **Sphere, rect, disk, cylinder, distant and dome lights light the scene.**
+  So the floor lights a ceiling that no lamp reaches. A path ends where it
+  meets a light. It may also end at random, once it carries little light.
+- **Six kinds of light light the scene**: sphere, rect (a rectangle), disk,
+  cylinder, distant (far away, as the sun) and dome (all around, as the sky).
   A sphere light with `treatAsPoint` is a point light, and a cone makes it a
-  spot. A dome emits its color alone, without its texture. Mesh lights light
-  nothing. Umbra warns of both.
-- **Every surface is matte**, in the base color of its material. That is the
-  diffuse color of a UsdPreviewSurface, or the base color of a standard or
-  OpenPBR surface. A base color that is textured renders as 18% gray. So does
-  a base color read from a primvar such as `displayColor`.
-- **CPU and NVIDIA GPU devices render**, alone or together. A GPU computes
-  the same light as a CPU.
+  spot. A dome has one color, and leaves out its texture. A mesh that glows
+  lights nothing. Umbra warns of both.
+- **Every surface is matte**: it sends light to all sides alike, as chalk
+  does. It takes the base color of its material. That is the diffuse color of a
+  UsdPreviewSurface, or the base color of a MaterialX standard, OpenPBR or glTF
+  surface. A base color that comes from a texture, or from a value stored on
+  the mesh such as `displayColor`, renders as a gray that sends back 18% of
+  the light.
+- **CPUs and NVIDIA GPUs render**, alone or together. Both compute the same
+  light.
 
-**Until 1.0.0, any release may break compatibility.** A breaking change bumps
-the minor version.
+[Preparing a scene](apps/umbra/README.md#preparing-a-scene) in the manual has
+the whole list.
+
+**Until 1.0.0, any release may break compatibility**: a scene, a command or a
+file that works with one release may not work with the next. A release that
+does so has a new minor version, the second number, as from 0.5 to 0.6.
 
 ## Install
 
-Each release of Umbra is a container image, `ghcr.io/sergioffpc/umbra`. Its
-tags are `X.Y.Z`, `X.Y`, `X` and `latest`. Each tag names a manifest list of
-two platform images. `podman run` pulls the one of the machine's
-architecture:
+Each release of Umbra is a **container image**, a package that holds the
+program and everything it needs. A **container** is the program running from
+that package, apart from the rest of the machine. So you install a tool that
+runs containers, and not umbra itself. The commands here use
+[Podman](https://podman.io).
 
-| Platform | CPUs | Devices |
+The image is `ghcr.io/sergioffpc/umbra`. The part after the `:` is its tag, and
+says which release you get. For the release 0.6.1:
+
+- `0.6.1` is that release;
+- `0.6` is the latest release that starts with 0.6, and `0` the latest that
+  starts with 0;
+- `latest` is the latest of all.
+
+Each tag stands for two images, one per kind of processor. `podman run`
+downloads the one for your machine:
+
+| Platform | CPUs | Renders on |
 | --- | --- | --- |
 | `linux/amd64` | x86-64 with AVX2, FMA and BMI2 (`x86-64-v3`) | CPUs and NVIDIA GPUs |
 | `linux/arm64` | Armv8.2-A with FP16, DotProd and RCPC (`-march=armv8.2-a+fp16+dotprod+rcpc`): Apple M1 and later, Ampere Altra, AWS Graviton2 and later, NVIDIA Grace | CPUs and NVIDIA GPUs |
 
-The Neoverse N1 has every feature the arm64 image needs. An older arm64 CPU
-lacks some, such as the Cortex-A72 of AWS Graviton and the Raspberry Pi 4.
-On such a CPU, umbra stops with a fatal error that names what is missing.
+An older CPU lacks some of these features. The Cortex-A72 of the first AWS
+Graviton and of the Raspberry Pi 4 is one. There, umbra stops with a fatal
+error that names what is missing.
 
-Both images carry the GPU module. An arm64 machine with an NVIDIA GPU lists
-the GPU as an amd64 machine does. An Ampere Altra with an RTX 50 series card
-is one such machine. A Mac has no NVIDIA GPU, so there `umbra devices` lists
-CPU devices only. Both images run natively, never under emulation.
-
-The entrypoint is `umbra`. It runs as user and group 65532, in `/work`. You
-mount your scenes and outputs on `/work`.
-
-On rootless Podman, the image's user, UID 65532, is one of your subordinate
-UIDs on the host. That user cannot write to a directory of yours mounted on
-`/work`. `--userns=keep-id:uid=65532,gid=65532` maps your own user to it
-instead, and umbra's outputs belong to you:
+To see what umbra can render on, and to render a scene, run these from the
+directory of your scenes:
 
 ```sh
 podman run --rm ghcr.io/sergioffpc/umbra:latest devices
@@ -110,55 +140,47 @@ podman run --rm -t --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work:z" \
   ghcr.io/sergioffpc/umbra:latest render scene.usda
 ```
 
-`-t` gives the container a terminal. On a terminal, umbra redraws its
-progress line in place. Without one, umbra prints a new line at every 10%.
-On SELinux hosts, `:z` relabels the mounted directory so the container can
-read it. Run the command from the directory of your scenes, never from your
-home directory.
+Everything after the image's name goes to `umbra`. The options before it are
+for Podman:
 
-A host may have an NVIDIA GPU and the NVIDIA Container Toolkit, on amd64 or
-arm64. There, `--device nvidia.com/gpu=all` gives the container the GPUs and
-their driver. `umbra devices` then lists the GPUs. Renders still run on the
-CPU devices alone:
+- `--rm` removes the container when umbra ends.
+- `-t` gives the container a terminal. Umbra then redraws its progress line in
+  place. Without a terminal, it prints a new line at every 10%.
+- `-v "$PWD:/work:z"` shows the current directory inside the container as
+  `/work`, where umbra runs. Umbra reads the scene there, and writes the images
+  there. On a system with SELinux, `:z` changes the label of every file in the
+  directory, so that the container may read it. So never run the command from
+  your home directory.
+- `--userns=keep-id:uid=65532,gid=65532` makes the images yours. Umbra runs in
+  the container as the user 65532. When you run Podman without root, that user
+  is another one than you, and may not write into your directory. The option
+  makes the two the same user.
+
+**With an NVIDIA GPU.** Install NVIDIA's driver and the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+on the machine, amd64 or arm64. `--device nvidia.com/gpu=all` then gives the
+container the GPUs and their driver. Umbra renders on them and on the CPUs:
 
 ```sh
-podman run --rm -t --device nvidia.com/gpu=all \
+podman run --rm --device nvidia.com/gpu=all \
   ghcr.io/sergioffpc/umbra:latest devices
-```
-
-A machine may have several NUMA nodes. There, each CPU device keeps its
-memory on its own node, by binding the memory policy of its threads. The
-container's default seccomp profile allows that binding only with
-`--cap-add SYS_NICE`. Without it, umbra warns once per device. The kernel
-then places each device's memory.
-
-To list the published tags, run the command below. Podman shows at most 25
-tags unless `--limit` says otherwise:
-
-```sh
-podman search --list-tags --limit 100 ghcr.io/sergioffpc/umbra
-```
-
-### On a Mac
-
-On a Mac with Apple M1 or later, Podman runs the arm64 image natively in its
-Linux virtual machine, without Rosetta. Give the virtual machine most of the
-Mac's cores and memory. Then run umbra from the directory of your scenes:
-
-```sh
-podman machine init --cpus <cores> --memory <MiB>
-podman machine start
-podman run --rm ghcr.io/sergioffpc/umbra:latest devices
-podman run --rm -t --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work" \
+podman run --rm -t --device nvidia.com/gpu=all \
+  --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work:z" \
   ghcr.io/sergioffpc/umbra:latest render scene.usda
 ```
 
-`devices` lists the CPU device of the machine, and no GPU. Podman pulled the
-arm64 image:
+**With several NUMA nodes.** A NUMA node is a group of CPU cores with memory of
+their own, which they reach faster than the memory of the others. A machine
+with two processors often has two. Umbra makes a device of each node, and keeps
+the memory of each device on its own node. A container may do that only with
+`--cap-add SYS_NICE`. Without it, umbra warns once per device, and Linux
+chooses where the memory goes.
+
+To list the releases, run the command below. Podman shows at most 25 tags
+unless `--limit` says otherwise:
 
 ```sh
-podman image inspect --format '{{.Architecture}}' \
-  ghcr.io/sergioffpc/umbra:latest    # arm64
+podman search --list-tags --limit 100 ghcr.io/sergioffpc/umbra
 ```
 
 The image holds the license texts of Umbra and of every component in it, in
@@ -170,15 +192,46 @@ FFmpeg's libraries are `libavcodec`, `libavformat` and `libavutil`, in
 them with your own build. Their source, with the script that configured it,
 is in `/opt/umbra/share/source/FFmpeg.tar.gz`.
 
+### On a Mac
+
+Containers need Linux, so Podman runs a Linux virtual machine on the Mac. On
+Apple M1 or later, it runs the arm64 image as it is, without translating it
+with Rosetta. Give the virtual machine most of the Mac's cores and memory. Then
+run umbra from the directory of your scenes:
+
+```sh
+podman machine init --cpus <cores> --memory <MiB>
+podman machine start
+podman run --rm ghcr.io/sergioffpc/umbra:latest devices
+podman run --rm -t --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work" \
+  ghcr.io/sergioffpc/umbra:latest render scene.usda
+```
+
+A Mac has no NVIDIA GPU, so `devices` lists the CPU device alone. To check that
+Podman took the arm64 image:
+
+```sh
+podman image inspect --format '{{.Architecture}}' \
+  ghcr.io/sergioffpc/umbra:latest    # arm64
+```
+
 ### Verify the image
 
-The release workflow signs the image with cosign, keyless, under its own
-identity. It also attests the image's SLSA build provenance. Both cover the
-manifest list that the tags name, and each platform image in it. Each
-platform image also carries the attestation of its SPDX SBOM.
+How do you know that the image you downloaded is the one that umbra's release
+made, and that nobody changed it? Each release publishes three proofs:
 
-To check the signature of the manifest list, with
-[cosign](https://docs.sigstore.dev/cosign/):
+- a **signature**: the image was signed by umbra's release workflow, the
+  program on GitHub that builds each release. It is signed with
+  [cosign](https://docs.sigstore.dev/cosign/), and no person holds a key;
+- its **build provenance**: which source code, and which workflow, the image
+  was built from, in the form that SLSA defines;
+- its **SBOM**, a list of all the software in the image, in the form SPDX.
+
+A tag names a **manifest list**, a short file that names the two images, one
+per platform. The signature and the provenance cover the manifest list and each
+image in it. Each image has an SBOM of its own.
+
+To check the signature of the manifest list, with cosign:
 
 ```sh
 cosign verify ghcr.io/sergioffpc/umbra:latest \
@@ -187,23 +240,23 @@ cosign verify ghcr.io/sergioffpc/umbra:latest \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-and its build provenance, with the [GitHub CLI](https://cli.github.com/):
+To check its build provenance, with the [GitHub CLI](https://cli.github.com/):
 
 ```sh
 gh attestation verify oci://ghcr.io/sergioffpc/umbra:latest \
   --repo sergioffpc/umbra
 ```
 
-You verify a platform image by its digest. The manifest list names the
-digest of each platform:
+To check the image of one platform, you need its **digest**, a number computed
+from its content. The manifest list gives the digest of each:
 
 ```sh
 podman manifest inspect ghcr.io/sergioffpc/umbra:latest
 ```
 
-prints each entry of `manifests`. An entry holds the platform image's
-`digest` and its `platform`, `linux/amd64` or `linux/arm64`. With that
-digest, check the platform image's signature, build provenance and SBOM:
+This prints a list, `manifests`. Each entry holds the `digest` of an image and
+its `platform`, `linux/amd64` or `linux/arm64`. With that digest, check the
+signature, the build provenance and the SBOM of the image:
 
 ```sh
 cosign verify ghcr.io/sergioffpc/umbra@sha256:<digest> \
@@ -216,7 +269,7 @@ gh attestation verify oci://ghcr.io/sergioffpc/umbra@sha256:<digest> \
   --repo sergioffpc/umbra --predicate-type https://spdx.dev/Document/v2.3
 ```
 
-The SBOM of a platform image lists three things:
+The SBOM of an image lists three things:
 
 - its Ubuntu packages, with their versions and architecture;
 - Umbra;
@@ -224,11 +277,12 @@ The SBOM of a platform image lists three things:
   licenses.
 
 The [GitHub Release](https://github.com/sergioffpc/umbra/releases) of each
-version carries its release notes and these Sigstore bundles:
+version carries its release notes and the same proofs as files, which are
+Sigstore bundles:
 
 - for the manifest list, its build provenance (`umbra-X.Y.Z.intoto.jsonl`)
   and its signature (`umbra-X.Y.Z.sigstore.json`);
-- for each platform image, `amd64` and `arm64`, its build provenance
+- for the image of each platform, `amd64` and `arm64`, its build provenance
   (`umbra-X.Y.Z-<arch>.intoto.jsonl`), its signature
   (`umbra-X.Y.Z-<arch>.sigstore.json`) and its SBOM
   (`umbra-X.Y.Z-<arch>.spdx.json`).
@@ -236,29 +290,37 @@ version carries its release notes and these Sigstore bundles:
 ## Usage
 
 `umbra help` lists the commands. `umbra help <command>` lists every option
-of one command. The repository's reference scene, the Cornell box, renders
-into `output/cornell_box/final/default/cornell_box.exr`:
+of one command.
+
+The repository holds a scene to try, the Cornell box: a small room with one
+lamp. This command renders it into
+`output/cornell_box/final/default/cornell_box.exr`:
 
 ```sh
 umbra render examples/cornell_box.usda
 ```
 
+Here `umbra` stands for the whole `podman run` command of [Install](#install),
+up to the image's name.
+
 The manual, [apps/umbra/README.md](apps/umbra/README.md), shows how to use
-umbra task by task. Its [contents](apps/umbra/README.md#contents) list the
-tasks. They go from rendering a scene and choosing its devices and frames,
-to clusters, movies, reports and exit statuses. The manual's
-[Preparing a scene](apps/umbra/README.md#preparing-a-scene) says what umbra
-renders of a USD stage, and what it ignores.
+umbra, task by task. It first explains its words to a reader who is new to
+rendering. Its [contents](apps/umbra/README.md#contents) list the tasks, from
+rendering a scene to making a movie and rendering on several machines.
+[examples/README.md](examples/README.md) describes the scenes of the
+repository, and says where to find larger ones.
 
 ## penumbra, umbra's render farm
 
-penumbra renders the frames of a scene across many machines. It splits a
-job into tasks of a few consecutive frames, and queues them. It runs each
-task as a container of umbra's release image, on one of the farm's hosts.
+An animation is a long row of images, its frames, and each may take an hour or
+more. penumbra shares the frames out among many machines, a render farm. It
+splits the animation into tasks of a few consecutive frames, and queues them.
+Each machine of the farm takes a task, renders it with umbra's image, and takes
+the next.
+
 penumbra is released with umbra, under the same version.
-[apps/penumbra/README.md](apps/penumbra/README.md) shows how to set up a
-farm and render on it. Its [contents](apps/penumbra/README.md#contents) list
-the steps.
+[Its manual](apps/penumbra/README.md) shows how to set up a farm and render on
+it.
 
 ## Contributing
 
