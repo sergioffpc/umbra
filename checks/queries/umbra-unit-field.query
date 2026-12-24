@@ -8,7 +8,7 @@
 # quantity::Quantity of its unit, an Index, a Count or an enum class
 # (docs/adr/0069-quantities-carry-their-unit.md, rule 10). A name says one when
 # one of its words, between underscores in snake_case or capitalized in
-# CamelCase, is one of them. A warning until every module is migrated;
+# CamelCase, is one of them. A warning, never an error;
 # checks/clang_query.py exempts base/bridge/ and the encoders.
 set traversal IgnoreUnlessSpelledInSource
 set bind-root false
