@@ -1,26 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Kernels that call the single-source code that no GPU program calls, so
-// that nvcc compiles it. Nothing runs them. They live in the integrator, the
-// module that depends on all the others.
+// A file that is compiled, and never run. It makes nvcc read the single-source
+// code that no GPU program calls. It lives in the integrator, the module that
+// depends on all the other rendering modules.
 //
-// Single-source code is written once. Clang compiles it for the CPU devices,
-// and nvcc for the GPU devices (see include/umbra/base/core/single_source.h).
-// The GPU's path tracer (src/device/gpu/backend/wavefront.cu) calls most of
-// it, so nvcc compiles that part for it. A function that no GPU program calls
-// could drift out of what nvcc accepts, unseen. With this file, the build
-// fails as soon as one does.
+// The problem. Single-source code is written once, and compiled by clang for
+// the CPU devices and by nvcc for the GPU devices
+// (include/umbra/base/core/single_source.h). nvcc accepts less of C++ than
+// clang does. It compiles a function for the GPU only when GPU code calls it.
+// The GPU's path tracer (src/device/gpu/backend/wavefront.cu) calls most of the
+// single-source functions. For any other, a change that nvcc refuses would go
+// unseen.
 //
-// The kernels call:
+// The solution. The kernels of this file call those other functions, so the
+// build fails as soon as nvcc refuses one. A kernel is a function that a GPU
+// runs in many threads at once. The kernels call:
 //
 // - density: the densities, carried between spaces, and the MIS weight;
-// - spectrum: the uplift of a color as a reflectance and as an illuminant,
-//   the white and the observer;
+// - spectrum: the uplift of a color as a reflectance and as an illuminant, the
+//   white and the observer;
 // - quantity: the quantities, indices, counts, fractions and shutter times.
 //
-// The kernels' arithmetic means nothing. Each result feeds the output only
-// so that no call is left unused.
+// The arithmetic of the kernels means nothing. Each result feeds the output
+// only so that no call is left unused.
 
 #include <array>
 #include <cstdint>
@@ -99,11 +102,13 @@ __global__ void CallQuantities(float* out) {
           : 0.0F;
 }
 
-// Calls the operations of sampling's densities once per thread, and writes
-// a number they give at `out`. The kernel draws a point of a light per unit
-// area of the light's space. It carries the density to the world. It sees
-// the point from another point, per unit solid angle. It weighs that density
-// against a second strategy, or takes a delta.
+// Calls the operations of the densities once per thread, and writes a number
+// they give at `out`:
+// 1. It takes the density of a point of a light, per square meter of the
+//    light's own space, and carries it to the world.
+// 2. It turns that density into one per steradian, seen from the point
+//    `shaded`.
+// 3. It weighs the result against a second way of drawing, or takes a delta.
 __global__ void CallDensities(
     const base::math::Transformf<base::math::Light, base::math::World>*
         light_to_world,
@@ -143,8 +148,9 @@ __global__ void CallDensities(
 }
 
 // Calls the uplift, the white and the observer once per thread. The kernel
-// uplifts a color as a reflectance and as an illuminant. It writes the
-// luminance of their sum at `out`.
+// turns a color into a spectrum twice: as the reflectance of a surface, lit by
+// the white, and as the light of a lamp. It writes the luminance of the sum of
+// the two at `out`.
 __global__ void CallSpectrum(const spectrum::SpectralTables* tables,
                              const base::colorimetry::Color* color,
                              float* out) {

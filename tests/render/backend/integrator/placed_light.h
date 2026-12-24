@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A light of the render data, with the arrays it points to, for tests. A
-// test says where the light is. It sets the rest through the `light` member.
+// A light at a place in the world, for tests. The render data give a light as a
+// view into arrays that something else holds, such as its transforms. A
+// PlacedLight holds the light and those arrays together. A test says what shape
+// the light has and where it is, and sets the rest through the `light` member.
 
 #pragma once
 
@@ -18,11 +20,12 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::backend::integrator::testing {
 
-// A light of one instance, white and of intensity 1 until a test changes
-// it. A PlacedLight is neither copied nor moved, since its `light` points
-// into it.
+// A light that stands in one place, white and of intensity 1 until a test
+// changes it. A PlacedLight is neither copied nor moved, since its `light`
+// points into it.
 struct PlacedLight {
-  // A light of `shape`, with the transforms `placed`, one per motion sample.
+  // A light of `shape`, with the transforms `placed`. A light that stands
+  // still has one, and a light that moves has one per time of its motion.
   PlacedLight(const contract::prim::Light::Shape& shape,
               std::initializer_list<
                   base::math::Transformd<base::math::Light, base::math::World>>

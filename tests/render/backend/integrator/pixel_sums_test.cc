@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the sums of a pixel over a batch (see
-// include/umbra/render/backend/integrator/pixel_sums.h). A pixel's value is
-// right when it is the mean of the samples it kept. A sample that is not finite
-// is dropped whole: it leaves every value of the pixel, and its count, as they
-// were. The infinite distance of a ray that meets nothing is a value, and is
-// kept.
+// Tests of what a pixel adds up over a batch (see
+// include/umbra/render/backend/integrator/pixel_sums.h). The value of a pixel
+// is right when it is the mean of the samples that the pixel kept. A sample
+// with a value that is not finite is dropped whole: it leaves every value of
+// the pixel, and its count, as they were. The infinite distance of a ray that
+// meets nothing is not a fault, and is kept.
 //
-// Each test chooses its samples, so the mean is known exactly.
+// Each test chooses its samples by hand, so the mean is known exactly.
 
 #include "umbra/render/backend/integrator/pixel_sums.h"
 

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the comparison of two device films (see device_agreement.h).
-// The films are made by hand, since the devices' own comparisons need a GPU.
-// The tests check that:
+// Tests of the comparison of two device films (see device_agreement.h). The
+// films are written by hand here, so the tests need no GPU. They check that:
 //
-// - rounding within the tolerance passes;
-// - values below 1 compare absolutely, and values above 1 relatively;
+// - a difference as small as rounding passes;
+// - the tolerance is a fixed amount below 1, and grows with the value above 1;
 // - an infinite depth agrees only with the same infinity;
-// - edge pixels up to the stated number pass, and one more fails;
-// - the light compares relatively, even below 1, allows the stated number
-//   of pixels whose paths went another way, and fails a mean that moved.
+// - as many pixels as stated may differ, and one more fails;
+// - the light compares by its own size, even below 1. It allows the stated
+//   number of pixels whose paths went another way, and fails when the mean has
+//   moved.
 
 #include "device_agreement.h"
 

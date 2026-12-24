@@ -1,35 +1,53 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a pixel adds up over the samples of one batch, and the mean it hands
-// to the film. The code is single-source, on the hot path, and does not
-// allocate (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// What a pixel adds up over the samples of one batch, and the mean that it
+// hands to the film. It is the last step from a light path to a color.
 //
-// Each sample of a pixel is one path. A path gives the pixel the light it
-// carries. It also gives three facts about the first surface it meets: the
-// surface's distance, its normal and its base color. Every path weighs the
-// same, so a pixel's value is the mean of its paths. The pixel filter says
-// why (include/umbra/render/backend/pixel/pixel_filter.h).
+// One sample of a pixel is one path. The path gives its pixel:
 //
-// A path that meets nothing has no distance, so its distance is infinite.
-// One such path makes the pixel's mean distance infinite. The path's normal
-// and base color count as 0.
+// - the light that it found, as the color that an eye sees (CIE XYZ,
+//   include/umbra/base/colorimetry/colorimetry.h);
+// - the distance, the normal and the base color of the first surface that it
+//   met.
 //
-// A sample that is not finite is dropped whole, before it reaches the sums.
-// A NaN or an infinity comes from a fault, in a shader or in the scene. The
-// film cannot take one in (include/umbra/render/backend/pixel/accumulation.h).
-// So a sample with one such value in any of its quantities leaves every
-// quantity, and the count, as they were. The infinite distance of a path that
-// meets nothing is a value, and is kept.
+// The pixel's value is the mean of its samples, and every sample counts the
+// same. The pixel filter says why
+// (include/umbra/render/backend/pixel/pixel_filter.h). For example, three
+// samples of luminance 1, 3 and 2 nits give a pixel of 2 nits.
 //
-// Dropping a sample keeps the pixel unbiased. The samples of a pixel are
-// independent, and each is an unbiased estimate of the pixel. So the mean of
-// the N − k samples kept is as unbiased as the mean of all N. Only its
-// variance grows, a little, as for a pixel of fewer samples. The film counts
-// the samples each pixel kept, and weighs its folds by those counts
-// (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md). So no
-// fold needs to know of the drop. A device counts the samples it drops, and
-// the run reports them per frame.
+// A path that meets nothing has no distance, so its distance is infinite. One
+// such path makes the mean distance of the pixel infinite too. Its normal and
+// its base color count as 0.
+//
+// Faulty samples. A fault in a shader or in the scene may give a value that is
+// not a number (NaN), or one that is infinite. Such a value never goes away: a
+// sum that holds one NaN stays NaN, whatever adds to it. The pixel would show a
+// hole for the rest of the render. So a faulty sample is dropped before it
+// reaches the sums. It is dropped whole: one faulty value in any of its
+// quantities leaves every quantity, and the count of samples, as they were. The
+// infinite distance of a path that meets nothing is not a fault, and is kept.
+//
+// A dropped sample is left out of the mean, and does not count as 0. Take four
+// samples of 1, 3, NaN and 2 nits. The pixel keeps three, and their mean is
+// (1 + 3 + 2) / 3 = 2 nits. Counting the faulty one as 0 would divide by 4, and
+// darken the pixel to 1.5 nits.
+//
+// The mean of the samples kept is right on average, or unbiased, when a fault
+// strikes bright and dark paths alike. The pixel is then only a little noisier,
+// as a pixel of fewer samples is. When the fault strikes only the paths that
+// find a certain light, that light is missing from the mean. So a device also
+// counts the samples that it drops, and the run reports them per frame.
+//
+// The film counts the samples that each pixel kept, and gives each part of a
+// render its weight by those counts
+// (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+//
+// The code is single-source (include/umbra/base/core/single_source.h), on the
+// hot path, and does not allocate
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// include/umbra/render/backend/pixel/accumulation.h says how the mean goes into
+// the film.
 
 #pragma once
 
@@ -57,8 +75,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::backend::integrator {
 
-// The distance of a camera ray that meets nothing. It is infinite, as the
-// ray parameter t of such a ray is (light::kNoHit).
+// The distance of a camera ray that meets nothing. It is infinite, as the ray
+// parameter t of such a ray is (light::kNoHit).
 inline constexpr base::quantity::Meters<float> kNoHitDistance(
     __builtin_huge_valf());
 
@@ -67,23 +85,26 @@ inline constexpr base::quantity::Meters<float> kNoHitDistance(
 struct FirstSurface {
   // The surface's distance along the ray.
   base::quantity::Meters<float> distance = kNoHitDistance;
-  // The surface's geometric normal, which faces the ray. It is 0 for a miss,
-  // so that a miss adds nothing to the pixel's sum of normals.
+  // The normal of the surface's shape, on the side that the ray comes from.
+  // It is 0 when the ray meets nothing, so that such a ray adds nothing to
+  // the pixel's sum of normals.
   base::math::Vectorf<base::math::World> normal;
-  // The surface's base color. It is black for a miss.
+  // The surface's base color. It is black when the ray meets nothing.
   base::colorimetry::Color base_color;
 };
 
 // What one path gives its pixel.
 struct PathSample {
-  // The light the path carries, as the observer sees it.
+  // The light that the path found, as the color that an eye sees.
   base::colorimetry::Xyz seen;
   // What the path's camera ray meets first.
   FirstSurface first;
 };
 
-// The sample of a path that ends with `light` at `wavelengths`, and whose
-// camera ray met `first`. The observer sees the light in CIE XYZ.
+// The sample of a path that has found `light` at its four `wavelengths`, and
+// whose camera ray met `first`. The function turns the four amounts of light
+// into the color that an eye sees, in CIE XYZ
+// (include/umbra/render/backend/spectrum/observer.h).
 UMBRA_HOST_DEVICE [[nodiscard]] inline PathSample PathSampleOf(
     const spectrum::SampledSpectrum& light,
     const spectrum::PathWavelengths& wavelengths, const FirstSurface& first,
@@ -137,8 +158,9 @@ class PixelSums {
     Add(sample.seen.xyz, seen_.xyz);
   }
 
-  // The mean over the samples kept. Alpha is always 1. When none was kept,
-  // every other value is 0. The film weighs the mean by samples().
+  // The mean over the samples kept. Alpha, how much of the pixel is covered,
+  // is always 1. When no sample was kept, every other value is 0. The film
+  // weighs the mean by samples(), so it then takes nothing from it.
   UMBRA_HOST_DEVICE [[nodiscard]] pixel::PixelValue Mean() const
       UMBRA_NONBLOCKING {
     // The samples kept, as the number the sums divide by.
@@ -189,7 +211,8 @@ class PixelSums {
   base::colorimetry::Xyz seen_;
   // The sum of the base colors.
   base::colorimetry::Color albedo_;
-  // The sum of the normals. A sum of normals is a vector, and not a normal.
+  // The sum of the normals. Its length is not 1, so it is a vector and not a
+  // normal.
   base::math::Vectorf<base::math::World> normal_;
   // The sum of the distances, in meters.
   base::quantity::Meters<float> depth_{0.0F};

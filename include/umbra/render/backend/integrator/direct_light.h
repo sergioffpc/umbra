@@ -1,66 +1,158 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Direct light is the light that goes from a light to a surface, and from
-// there on along the path. This file computes it at one vertex of a path. A
-// vertex is a surface the path meets. This file also owns the theory of light
-// transport: the rendering equation, which the other files point at.
+// Direct light goes from a light to a surface without meeting another surface
+// on the way, and from there on toward the camera. This file computes it where
+// a path meets a surface. Such a point is called a vertex of the path
+// (include/umbra/render/backend/integrator/indirect_light.h). This file owns
+// the theory of light transport: the rendering equation, the cosine factor,
+// direct light and the shadow ray.
 //
-// The code is single-source, on the hot path, and does not allocate
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). Each kind of device lays
-// out its paths and walks them through these steps in its own way
-// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+// The question. A camera looks at a point x of a table. How bright does x look?
+// That is the radiance that leaves x toward the camera. It is measured in nits
+// (include/umbra/render/frontend/delegate/light.h). Two kinds of light leave x:
 //
-// The rendering equation. A camera sees two kinds of light at a point of a
-// surface. One is the light that the surface gives off itself. The other is
-// the light that the surface receives and scatters toward the camera. In
-// symbols, the radiance that leaves the point x along ωₒ is
+// - light that the surface gives off itself. A light does so, and a table gives
+//   off none;
+// - light that the surface receives, and sends on toward the camera.
+//
+// The second kind takes some work, because x receives light from many
+// directions at once: from the lamp, from the walls, from the sky in the
+// window.
+//
+// One direction. Take the light that arrives from one direction, called ωᵢ. The
+// direction toward the camera is ωₒ. The normal is the direction straight up
+// from the surface (include/umbra/base/math/values.h), and θᵢ is the angle
+// between it and ωᵢ:
+//
+//      a lamp                 normal
+//          ○                    ▲                    ◉ the camera
+//              ╲                │                ╱
+//                  ╲            │            ╱
+//             ωᵢ       ╲     θᵢ │        ╱       ωₒ
+//                          ╲    │    ╱
+//    ───────────────────────────●───────────────────────────  the table
+//                               x
+//
+// Three numbers, multiplied, say how much of that light goes on to the camera:
+//
+// 1. Lᵢ, the radiance that arrives along ωᵢ. It is how bright x sees that
+//    direction.
+// 2. |cos θᵢ|, the cosine factor. It makes slanted light count less, as the
+//    next paragraph explains.
+// 3. f, the BSDF of the surface. It says what share of the light from ωᵢ goes
+//    along ωₒ, per steradian
+//    (include/umbra/render/frontend/delegate/material.h).
+//
+// The cosine factor. A beam of light 1 m wide falls on a table. Straight from
+// above, it lights a strip 1 m wide. Slanted by 60°, the same beam lights a
+// strip 2 m wide:
+//
+//     straight from above          slanted by 60°
+//
+//         │  │  │  │          ╲     ╲     ╲     ╲
+//         │  │  │  │             ╲     ╲     ╲     ╲
+//         ▼  ▼  ▼  ▼                ╲     ╲     ╲     ╲
+//    ─────━━━━━━━━━━─────      ─────━━━━━━━━━━━━━━━━━━━━─────
+//            1 m                            2 m
+//
+// The beam carries the same light in both cases. On the right, that light
+// spreads over twice the surface, so each piece of the surface gets half as
+// much. Half is the cosine of 60° (include/umbra/base/math/direction.h). At 0°
+// the cosine is 1, and the light counts whole. At 90° the light only grazes the
+// surface. The cosine is 0, and the light counts for nothing.
+//
+// All directions. To add up the light of every direction, cut the directions
+// around x into small pieces. The size of a piece is its solid angle, in
+// steradians (include/umbra/render/backend/density/density.h). Each piece sends
+// toward the camera:
+//
+//   radiance · BSDF · cosine · size of the piece
+//
+// For example, let the table be matte, and send back half of the light. Its
+// BSDF is then 0.5/π = 0.159 per steradian
+// (include/umbra/render/backend/material/lambert.h). The room is dark, but for
+// two lamps of 100 nits. Each fills 0.1 steradian of what x sees:
+//
+// - The lamp straight above gives 100 · 0.159 · 1 · 0.1 = 1.59 nits.
+// - The lamp at 60° gives 100 · 0.159 · 0.5 · 0.1 = 0.80 nits.
+//
+// So x looks 2.39 nits bright.
+//
+// The rendering equation. The smaller the pieces, the more exact the sum. A sum
+// over ever smaller pieces is called an integral. It is written ∫, and dωᵢ is
+// the size of one piece. With the light that the surface gives off, the light
+// that leaves x is
 //
 //   L_o(x, ωₒ) = L_e(x, ωₒ) + ∫ f(ωᵢ, ωₒ) L_i(x, ωᵢ) |cos θᵢ| dωᵢ
 //
-// - L_e is the radiance that the surface emits. It is a light's radiance,
-//   and 0 for any other surface.
-// - The integral adds up every direction ωᵢ that light arrives from.
-// - f is the BSDF. It says how much of that light goes along ωₒ
-//   (include/umbra/render/backend/material/lambert.h).
-// - L_i is the radiance that arrives along ωᵢ.
-// - θᵢ is the angle between ωᵢ and the normal at x. A slanted beam spreads
-//   over more surface. So it lights each piece of the surface less, by
-//   |cos θᵢ|.
+// - L_o is the radiance that leaves x along ωₒ.
+// - L_e is the radiance that the surface gives off. It is 0 for any surface but
+//   a light.
+// - The integral adds up the pieces of every direction ωᵢ.
 //
-// The light that arrives at x left another point. So L stands on both sides
-// of the equation. Light may go from surface to surface many times before it
-// reaches the camera.
+// This is the rendering equation. It has a loop in it. The light that arrives
+// at x left another point, such as a point of a wall. The same equation gives
+// the light that leaves the wall, from the light that arrives there. So L
+// stands on both sides, and light may go from surface to surface many times
+// before it reaches the camera. A path follows that loop
+// (include/umbra/render/backend/integrator/indirect_light.h).
 //
-// Direct light is the part that comes straight from a light. The camera sees
-// L_e when its ray meets a light. At a surface, direct light is
+// Direct light. Direct light is the part of the sum whose light comes straight
+// from a light. Only the directions in which x faces a light count. Each of
+// them ends at a point y of that light. Something may stand between x and y,
+// and then x lies in its shadow:
+//
+//        ━━━●━━━  light              ━━━●━━━  light
+//           │ y                         │ y
+//           │                         ▄▄▄▄▄  a book
+//           │ shadow ray                ▲
+//           │                           │ shadow ray
+//     ──────●──────               ──────●──────
+//           x                           x
+//     V = 1: x is lit             V = 0: x is in shadow
+//
+// A shadow ray is the ray from x to y that finds out. The visibility V is 1
+// when the shadow ray meets nothing on its way, and 0 when it meets something.
+// The shape of another light blocks the way as a surface does. Direct light is
+// then
 //
 //   L_d(x, ωₒ) = ∫ f(ωᵢ, ωₒ) V(x, y) L_e(y, −ωᵢ) |cos θᵢ| dωᵢ
 //
-// Here y is the point of a light that lies along ωᵢ. The visibility V is 1
-// when nothing stands between x and y, and 0 when something does. The shape
-// of another light blocks the way as a surface does. The light that comes by
-// way of other surfaces is indirect light
-// (include/umbra/render/backend/integrator/indirect_light.h). A path estimates
-// direct light at each of its vertices.
+// where L_e(y, −ωᵢ) is the radiance that y sends toward x. The light that
+// reaches x by way of other surfaces is indirect light.
 //
-// The estimate. Each vertex draws one point y on one light. That point gives
-// one direction ωᵢ, of density p
-// (include/umbra/render/backend/light/light_sampling.h). The vertex computes
+// The estimate. A vertex does not add up all the pieces. It tries one point y,
+// drawn at random, and lets it stand for all of them. Many paths each try
+// another point, and the mean of their results approaches L_d. This is Monte
+// Carlo estimation (include/umbra/render/backend/sampler/sampler.h). Each
+// vertex does this:
 //
-//   f(ωᵢ, ωₒ) L_e(y, −ωᵢ) |cos θᵢ| V(x, y) / p(ωᵢ)
+// 1. It draws one light, and one point y on it. The point gives a direction ωᵢ,
+//    of density p: how thickly the draws fall around that direction, per
+//    steradian (include/umbra/render/backend/light/light_sampling.h).
+// 2. It computes f(ωᵢ, ωₒ) L_e(y, −ωᵢ) |cos θᵢ| / p(ωᵢ).
+// 3. When the result is not 0, the device traces the shadow ray. The result
+//    counts only when nothing blocks it.
 //
-// The mean of that number over a pixel's paths approaches L_d
-// (include/umbra/render/backend/sampler/sampler.h). V is the costly part: it
-// takes a shadow ray from x to y. So V comes last, and only when the rest is
-// not 0. The path goes on along a direction that the BSDF draws, and that ray
-// may meet a light too. So the two estimates are weighed against each other
+// Tracing a ray is the costly part. That is why V comes last.
+//
+// Dividing by p gives the one direction the size of all that it stands for. For
+// example, a light of 1 nit fills 0.5 steradian straight above the table of
+// before. The whole sum is 0.159 · 1 · 1 · 0.5 = 0.08 nits. A direction drawn
+// evenly over that half steradian has p = 1 / 0.5 = 2 per steradian. The
+// estimate is 0.159 · 1 · 1 / 2 = 0.08 nits, the same.
+//
+// A path may also find the light in another way: the ray along which it goes on
+// may meet the light by itself. So the two ways share the light between them,
+// each with a weight
 // (include/umbra/render/backend/integrator/path_throughput.h).
 //
-// An example. A light of 1 nit fills 0.5 steradian straight above a matte
-// surface of albedo 0.5. A direction drawn evenly over that patch has p = 2
-// per steradian. One estimate is then 0.5/π · 1 · 1 / 2 = 0.08 nits, before
-// its weight.
+// The code is single-source (include/umbra/base/core/single_source.h), on the
+// hot path, and does not allocate
+// (docs/adr/0003-no-allocations-on-the-hot-path.md). Each kind of device lays
+// out its paths and walks them through these steps in its own way
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 //
 // Sources:
 // - James T. Kajiya, "The Rendering Equation", Computer Graphics 20(4)
@@ -101,10 +193,12 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::backend::integrator {
 
-// The uniform numbers that draw a light at one vertex of a path. `sampler`
-// draws the path's numbers. The choice of light and the point on it each
-// have a domain of their own. So they are independent of the camera ray's
-// samples, and of the other vertices.
+// The random numbers that draw a light at one vertex of a path, each spread
+// evenly over [0, 1). One number chooses the light, and two choose the point
+// on it. `sampler` is the sampler of the vertex. The choice and the point
+// each draw from a domain of their own, a separate set of random numbers
+// (include/umbra/render/backend/sampler/sampler.h). So neither follows from
+// the numbers of the camera ray, nor from those of another vertex.
 UMBRA_HOST_DEVICE [[nodiscard]] inline light::LightUniforms DrawLightUniforms(
     const sampler::Sampler& sampler) UMBRA_NONBLOCKING {
   std::array<float, 1> choice{};
@@ -116,19 +210,25 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline light::LightUniforms DrawLightUniforms(
   return {.choice = choice.front(), .point = {point.front(), point.back()}};
 }
 
-// Whether `light` is 0 at every wavelength. Black light needs no shadow ray.
+// Whether `light` is 0 at each of the path's wavelengths. Such light adds
+// nothing, so it needs no shadow ray.
 UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsBlack(
     const spectrum::SampledSpectrum& light) UMBRA_NONBLOCKING {
   return light == spectrum::SampledSpectrum();
 }
 
-// The estimate f L_e |cos θᵢ| / p of L_d, without V. It is weighed against
-// the BSDF and carried through `path`. It is the light that `sample` sends
-// along `outgoing` by way of the surface of `bsdf`, if nothing blocks it.
+// What the light of `sample` adds to the path, if nothing blocks it. The
+// light arrives at the surface of `bsdf`, which sends it along `outgoing`.
+// The result is the estimate f L_e |cos θᵢ| / p of the file's description,
+// without V. LightSampled gives it its share against the BSDF's own ray, and
+// scales it by what `path` carries.
 //
-// The result is finite and not negative. It is 0 where the light gives
-// nothing, and where the light lies behind the surface. It is also 0 where
-// the quotient exceeds kMostLight, as for a light that touches the surface.
+// The result is finite and not negative. It is 0 in three cases:
+// - the light gives nothing toward the surface;
+// - the light lies behind the surface;
+// - the quotient exceeds kMostLight, as for a light that touches the
+//   surface.
+//
 // `Bsdf` is a material's BSDF, such as Lambert's.
 template <typename Bsdf>
 UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum
@@ -145,29 +245,33 @@ UnoccludedLight(const PathWeight& path, const Bsdf& bsdf,
                       bsdf.Density(sample.direction, outgoing));
 }
 
-// A ray that asks whether anything stands between two points. It goes from
-// `origin`, at t = 0, to `origin` + `direction`, at t = 1. Both ends lie just
-// off their surfaces.
+// A ray that asks whether anything stands between a surface and a light (see
+// the file's description). It goes from `origin` to `origin` + `direction`,
+// and no farther. Both ends lie a little off their surfaces, so that the ray
+// meets neither (include/umbra/base/math/reach.h).
 struct ShadowRay {
   base::math::Pointf<base::math::World> origin;
-  // Not of unit length.
+  // From the start to the end of the ray. Its length is the distance between
+  // the two, so the ray parameter t runs from 0 to 1
+  // (include/umbra/base/math/ray.h).
   base::math::Vectorf<base::math::World> direction;
 };
 
-// One end of a shadow ray, on a surface. It holds the point and the normal of
-// the side the ray is on. It also holds the reach: how large the numbers are
-// that placed the point.
+// One end of a shadow ray, on a surface.
 struct RayEnd {
   base::math::Pointf<base::math::World> point;
+  // The normal of the side that the ray is on.
   base::math::Normalf<base::math::World> normal;
+  // How large the numbers are that placed the point. The rounding error of
+  // the point grows with them (include/umbra/base/math/reach.h).
   base::math::Reach reach;
 };
 
 // The shadow ray from `shaded` to `on_light`. The function moves each end
-// off its surface by the bound on its rounding
-// (include/umbra/base/math/reach.h). The ray's far end is computed from its
-// origin. So the bound at the light's end also counts the size of the shaded
-// point.
+// off its surface, by the most that rounding may have misplaced it
+// (include/umbra/base/math/reach.h). The ray holds its far end as a step from
+// its origin. So the rounding at the far end also grows with the numbers of
+// the shaded point, and the reach there counts them too.
 UMBRA_HOST_DEVICE [[nodiscard]] inline ShadowRay ShadowRayBetween(
     const RayEnd& shaded, const RayEnd& on_light) UMBRA_NONBLOCKING {
   const base::math::Pointf<base::math::World> origin =
@@ -178,19 +282,23 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline ShadowRay ShadowRayBetween(
   return {.origin = origin, .direction = end - origin};
 }
 
-// A point of a surface that a path met, as direct light shades it.
+// A point of a surface that a path met, with what it takes to find how much
+// light leaves it.
 struct ShadedPoint {
   // The point, and the normal of the side the path is on.
   RayEnd surface;
-  // Toward where the path came from.
+  // Toward where the path came from: ωₒ of the file's description.
   base::math::Directionf<base::math::World> outgoing;
-  // The albedo of the surface, linear RGB in ACEScg.
+  // The albedo of the surface, the share of the light that it sends back.
+  // It is linear RGB in ACEScg.
   base::colorimetry::Color base_color;
-  // The time of the path, within the shutter.
+  // The time of the path, within the shutter. A light that moves is met
+  // where it is at that time.
   base::quantity::ShutterFraction time{0.0F};
 };
 
-// The light of one sample, and the shadow ray it waits for.
+// The light of one point drawn on a light, and the shadow ray that decides
+// whether that light counts.
 struct DirectLight {
   // What the surface sends on if nothing blocks the light. It may be black.
   spectrum::SampledSpectrum light;
@@ -199,19 +307,22 @@ struct DirectLight {
   ShadowRay shadow_ray;
 };
 
-// A vertex of a path, as it is shaded.
+// A vertex of a path: the point where it met a surface, and the path itself
+// as it arrives there.
 struct PathVertex {
   // The surface the path met.
   ShadedPoint shaded;
   // The wavelengths the path carries.
   spectrum::PathWavelengths wavelengths;
-  // What the path carries to the vertex.
+  // How much of the light found at the vertex reaches the camera
+  // (include/umbra/render/backend/integrator/path_throughput.h).
   PathWeight path;
 };
 
-// The BSDF of the fallback material at `vertex`. The BSDF is matte, with the
-// albedo of the vertex's surface. `tables` uplifts that albedo to a spectrum
-// at the vertex's wavelengths.
+// The BSDF of the fallback material at `vertex`. It is that of a matte
+// surface, with the albedo of the vertex's surface. The albedo is an RGB
+// color, and the path carries wavelengths. So `tables` gives the albedo at
+// each of them (include/umbra/render/backend/spectrum/uplift.h).
 UMBRA_HOST_DEVICE [[nodiscard]] inline material::Lambert<base::math::World>
 BsdfAt(const PathVertex& vertex,
        const spectrum::SpectralTables& tables) UMBRA_NONBLOCKING {
@@ -221,9 +332,10 @@ BsdfAt(const PathVertex& vertex,
           vertex.shaded.surface.normal};
 }
 
-// One estimate of L_d at `vertex`, for the surface `bsdf`, without V. The
-// estimate is carried through the path. The function draws a point on one of
-// `lights` at `uniforms`. The light is black when no light gives any.
+// Draws a point on one of `lights` with the random numbers `uniforms`, and
+// computes the light that it adds to the path by way of `vertex`, whose BSDF
+// is `bsdf`. These are steps 1 and 2 of the file's description. The caller
+// traces the shadow ray. The light is black when no light gives any.
 UMBRA_HOST_DEVICE [[nodiscard]] inline DirectLight SampleDirectLight(
     const PathVertex& vertex, const material::Lambert<base::math::World>& bsdf,
     const light::LightUniforms& uniforms, const light::EmitterTable& lights,

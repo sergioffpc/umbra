@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The comparisons of two device films of device_agreement.h: pixel by
-// pixel, and for the light, by the mean of each channel too.
+// How the films of two devices are compared, as device_agreement.h says:
+// FilmsAgree goes pixel by pixel. LightAgrees goes pixel by pixel too, and then
+// compares the mean of each channel.
 
 #include "device_agreement.h"
 
