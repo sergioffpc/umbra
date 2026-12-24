@@ -1,18 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The command-line parser of the umbra executable. It follows the GNU
-// conventions:
-// - short flags bundle and repeat (-qh, -qq);
-// - long options take their value after '=' or as the next argument;
-// - "--" ends the options.
-// Global options come before a command. Each command parses its own options
-// and arguments:
+// The command-line parser of umbra, and its help.
+//
+// The problem. The system hands a program its command line as a list of texts,
+// such as "umbra", "render", "--frames=1..24" and "scene.usda". umbra has to
+// know which are options, which value belongs to which option, and which
+// command to run. A text that it does not know has to be refused, with a
+// message that helps.
+//
+// The solution. Tables say which commands there are, and which options and
+// arguments each takes. Parse reads the texts against the tables, and gives the
+// options and arguments found. The help and the shell completion
+// (bash_completion.h) come from the same tables.
+//
+// The shape of a command line. Global options come before the command, and the
+// command's own options and arguments after it:
 //
 //   umbra [<global options>] [<command> [<options>] [<arguments>]]
 //
-// Tables declare the commands and options. The help text and the shell
-// completion (bash_completion.h) are generated from the same tables.
+// How options are written. The parser follows the conventions of GNU programs:
+//
+// - a long option starts with two dashes, and a short one with one: --quiet, or
+//   -q;
+// - short options without a value may share one dash, and repeat: -qh, -qq;
+// - a long option takes its value after '=' or as the next argument:
+//   --devices=gpu0, or --devices gpu0;
+// - "--" ends the options, so that an argument after it may start with a dash.
 
 #pragma once
 

@@ -1,39 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node serves one coordinator node after another. As the child of
-// the fork of `umbra render`, the render node serves one coordinator node only.
-// See apps/umbra/commands/join.h for the steps.
+// How a render node serves one coordinator node after another, or one only, as
+// the child of the fork of `umbra render`. apps/umbra/commands/join.h gives the
+// steps.
 //
-// SIGINT and SIGTERM set a flag, once each. The search reads the flag, and
-// a watcher turns it into the run's stop request. The search then ends,
-// and the render node leaves the run cleanly. A signal handler may touch
-// nothing but a lock-free atomic or a volatile flag. So the watcher's
-// thread makes the stop request, which may wake threads. The handler
-// resets as it runs. So a second signal, while the render node leaves,
-// ends it at once, as the default action does.
+// How a signal stops the render node. A signal interrupts a thread anywhere, so
+// the function that handles it may touch nothing but a lock-free atomic or a
+// volatile flag. But a run stops through a stop request, which may wake other
+// threads. So there are two parts:
 //
-// The child of the fork ignores SIGINT and SIGTSTP, which a terminal
-// sends. It also ignores SIGTERM, which a scheduler may send. These
-// signals reach its coordinator node in the same process group. The coordinator
-// node alone decides what the run does.
+// 1. The handler of SIGINT and SIGTERM sets a flag, once each.
+// 2. The search reads the flag, and ends. During a run, a thread that watches
+//    the flag makes the stop request, and the render node leaves the run
+//    cleanly.
 //
-// The child of the fork may get a pipe to write through its coordinator
-// node (apps/umbra/commands/join.h). It then does four things, before it
-// writes anything:
+// The handler resets as it runs. So a second signal, while the render node
+// leaves, has its default action, and ends the process at once.
+//
+// The signals of the child. A terminal sends SIGINT and SIGTSTP to the child as
+// well as to its coordinator node, and a scheduler may send SIGTERM to both.
+// The child ignores all three. The coordinator node alone decides what the run
+// does.
+//
+// The stderr of the child. The child may get a pipe to write through its
+// coordinator node (apps/umbra/commands/join.h). It then does four things,
+// before it writes anything:
+//
 // 1. Keep the terminal, as a copy of the stderr it inherits, for SIGQUIT's
-//    thread stacks. The copy's number is 10 or more. UMBRA_LOG names the
-//    descriptors 2 to 9 (apps/umbra/log_output.h), so no destination of the
-//    log is taken.
-// 2. Make the pipe its stderr, with dup2(2). Every writer of stderr then
-//    takes the pipe, a library's own included.
-// 3. Have the stderr writer ask again what stderr is. The parent may have
-//    asked before the fork, and found a terminal.
+//    thread stacks. The number of the copy is 10 or more. UMBRA_LOG names the
+//    descriptors 2 to 9 (apps/umbra/log_output.h), so the copy takes no
+//    destination of the log.
+// 2. Make the pipe its stderr, with dup2(2). Every writer of stderr then takes
+//    the pipe, a library's own included.
+// 3. Have the stderr writer ask again what stderr is. The parent may have asked
+//    before the fork, and found a terminal.
 // 4. Ignore SIGPIPE. A write on a pipe with no reader raises it, and its
-//    default action ends the process. Ignored, the write fails with EPIPE.
-//    The writers of stderr drop what they cannot write. So a child whose
-//    coordinator node died goes on to its connection's close, and ends
-//    there.
+//    default action ends the process. Ignored, the write fails with EPIPE, and
+//    the writers of stderr drop what they cannot write. So a child whose
+//    coordinator node died goes on until its connection closes, and ends there.
 
 #include "commands/join.h"
 

@@ -1,19 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What umbra's commands in apps/umbra/commands/ share. It holds:
+// What umbra's commands in apps/umbra/commands/ share:
+//
 // - the exit statuses, and how an error becomes one;
 // - the options that more than one command takes;
-// - the scene a command works on, and its render plan;
+// - the scene that a command works on, and its render plan;
 // - the cluster of --cluster, and its cluster token;
-// - the libraries a command initializes before it touches the hardware
-//   or a scene.
+// - the libraries that a command initializes before it touches the hardware or
+//   a scene.
 //
-// Errors go to stderr (docs/adr/0002-cli-diagnostics-on-stderr.md). A
-// command line or environment that umbra cannot accept is a usage error.
-// umbra shows it as "error:" and exits with 2. A failure that umbra gives
-// up on shows as "fatal:" and exits with 1. A render also exits with 75
-// when it is suspended, and with 130 when it is cancelled.
+// Exit statuses. A script, or the scheduler of a render farm, does not read
+// umbra's messages. It reads the exit status, the number that a program leaves
+// as it ends. It has to know what to do next, so the status tells the cases
+// apart:
+//
+//   status   meaning                                    message
+//   0        success
+//   1        a failure that umbra gives up on           "fatal: ..."
+//   2        a usage error: a command line or an        "error: ..."
+//            environment that umbra cannot accept
+//   75       a render was suspended, and the same
+//            command resumes it
+//   130      a render was cancelled
+//
+// The messages go to stderr (docs/adr/0002-cli-diagnostics-on-stderr.md).
 
 #pragma once
 

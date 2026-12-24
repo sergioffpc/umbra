@@ -1,48 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How `umbra render` starts, coordinates and ends its run. See
-// apps/umbra/commands/render.h for the steps.
+// How `umbra render` starts, coordinates and ends its run.
+// apps/umbra/commands/render.h gives the steps, and says why there are two
+// processes.
 //
-// The fork comes first, before anything starts a thread. A child of a
-// process with threads may call only async-signal-safe functions until it
-// execs (POSIX, fork(2)). A lock that another thread held at the fork stays
-// held in the child forever. oneTBB, OpenUSD and CUDA all start threads
-// and take locks as they initialize. So the order is:
-// 1. The parent reads its command line and opens its listening sockets.
-//    Neither starts a thread.
+// Why the fork comes first. fork copies the process, but only the thread that
+// calls it. Suppose that another thread holds a lock at that moment. The copy
+// of the lock is held too, and in the child no thread is left to release it.
+// The child would wait for it forever. So the child of a process with threads
+// may call only async-signal-safe functions, a short list that is safe even
+// then, until it runs another program with exec (POSIX, fork(2)). oneTBB,
+// OpenUSD and CUDA all start threads and take locks as they initialize. So the
+// order is:
+//
+// 1. The parent reads its command line and opens its listening sockets. Neither
+//    starts a thread.
 // 2. The parent forks.
 // 3. Each process starts oneTBB and initializes its own libraries.
 //
-// The child calls the entry point of `umbra join`
-// (apps/umbra/commands/join.h) without exec. The arguments are already
-// read, and the child closes its copies of the listening sockets.
+// The child calls the entry point of the render node
+// (apps/umbra/commands/join.h) without exec. The arguments are already read,
+// and the child closes its copies of the listening sockets.
 //
-// One process writes on the terminal while a progress line is drawn in
-// place (apps/umbra/stderr_output.h). So when the parent draws its progress
-// on a terminal, the child writes through it:
-// 1. The parent opens a pipe before the fork. A pipe starts no thread.
+// One writer on the terminal. The parent draws its progress line in place, over
+// and over. A second process that writes there would break the line
+// (apps/umbra/stderr_output.h). So the child then writes through the parent:
+//
+// 1. The parent opens a pipe before the fork. A pipe has two ends: what is
+//    written to one is read from the other. It starts no thread.
 // 2. The child makes the write end its stderr, and closes the read end.
-// 3. The parent closes the write end, and relays the read end from a
-//    thread of its own (apps/umbra/stderr_relay.h). The thread starts after
-//    the fork. It writes each line of the child above the progress line.
-// 4. At the run's end, the parent waits for the child to end, or kills it.
-//    Then it writes what the pipe still holds.
+// 3. The parent closes the write end, and relays the read end from a thread of
+//    its own (apps/umbra/stderr_relay.h). The thread starts after the fork. It
+//    writes each line of the child above the progress line.
+// 4. At the run's end, the parent waits for the child to end, or kills it. Then
+//    it writes what the pipe still holds.
 //
 // Off a terminal, and with -q, no line is drawn in place. The child then
 // inherits the parent's stderr, and both write there.
 //
-// The stop signals reach the run through one global, run_control. A
-// signal handler reaches nothing but a global. The handler counts SIGINT.
-// The coordinator node cancels the run once a second SIGINT follows the first
-// within 5 s (include/umbra/coordinator/run/cancel_confirmation.h). SIGTERM and
-// SIGTSTP ask the run to suspend. Once the run stops, by suspend or
-// cancel, a signal changes nothing. The handler then says so on stderr
-// itself, with write(2), which is async-signal-safe. Its line names
-// Ctrl-\ (SIGQUIT), the one key that ends umbra at once
-// (apps/umbra/thread_stacks.h). The child ignores all these signals. A
-// terminal sends them to its whole foreground process group, and the
-// coordinator node alone decides.
+// How a signal stops the run. A signal interrupts a thread anywhere, even
+// inside a function that holds a lock. So the function that handles it, the
+// handler, may also call only async-signal-safe functions. It is given no
+// pointer to the run, so it reaches it through a global, run_control. The
+// handler does little:
+//
+// - It counts SIGINT. The coordinator node looks at the count, and cancels the
+//   run once a second SIGINT follows the first within 5 s
+//   (include/umbra/coordinator/run/cancel_confirmation.h).
+// - For SIGTERM and SIGTSTP, it asks the run to suspend.
+// - Once the run stops, by suspend or cancel, a signal changes nothing. The
+//   handler then says so on stderr itself, with write(2), which is
+//   async-signal-safe. Its line names Ctrl-\ (SIGQUIT), the one key that ends
+//   umbra at once (apps/umbra/thread_stacks.h).
+//
+// The child ignores all of these but SIGQUIT. A terminal sends them to its
+// whole foreground process group, the child included, and the coordinator node
+// alone decides.
 
 #include "commands/render.h"
 

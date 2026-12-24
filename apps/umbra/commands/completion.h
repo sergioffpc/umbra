@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// `umbra completion <shell>` prints a completion script on stdout. The
-// shell sources the script (`source <(umbra completion bash)`). The script
-// then completes umbra's commands, their options, and values from a fixed
-// set. bash is the only shell, and any other is a usage error. The script
-// comes from the commands' tables (apps/umbra/bash_completion.h). The
-// command touches neither the hardware nor the libraries.
+// `umbra completion <shell>` prints on stdout the script with which a shell
+// completes umbra's commands, their options, and values from a fixed set. The
+// user has the shell load it:
+//
+//   source <(umbra completion bash)
+//
+// bash is the only shell, and any other is a usage error.
+// apps/umbra/bash_completion.h explains the script. The command touches neither
+// the hardware nor the libraries.
 
 #pragma once
 
