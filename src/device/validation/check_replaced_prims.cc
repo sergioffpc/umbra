@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the change set check checks the content of a material network, a
-// light, a camera and a texture: see
-// src/device/validation/check_replaced_prims.h.
+// How the change set check checks a material, a light, a camera and a texture.
+// src/device/validation/check_replaced_prims.h explains the rules. Each
+// function goes through its rules in turn, and stops at the first one that is
+// broken.
 
 #include "check_replaced_prims.h"
 
@@ -37,8 +38,9 @@ Checked CheckTextureHeld(contract::prim::TextureId texture,
   return {};
 }
 
-// Checks a parameter of a node. A texture it names is held, and an array of
-// numbers is aligned. Other values need no check.
+// Checks a parameter of a node: the value of an input that no other node feeds.
+// A texture must be held, and an array of numbers must be aligned. Any other
+// value is right as it is.
 Checked CheckParameter(const contract::prim::Parameter& parameter,
                        const Textures& textures, std::string_view owner) {
   const std::string what = std::format("parameter {}", parameter.name);
@@ -56,8 +58,9 @@ Checked CheckParameter(const contract::prim::Parameter& parameter,
       parameter.value);
 }
 
-// Checks a node, named `name`, of a material of `nodes` nodes. Its inputs
-// come from nodes of the material, and its textures are held.
+// Checks a node, named `name`, of a material of `nodes` nodes. A connection
+// names the node it comes from by position, which must be below `nodes`. Then
+// each parameter is checked.
 Checked CheckNode(const contract::prim::MaterialNode& node, std::size_t nodes,
                   const Textures& textures, std::string_view name) {
   for (const contract::prim::Connection& connection : node.connections) {
@@ -90,9 +93,11 @@ std::optional<contract::prim::TextureId> TextureOf(
   return std::nullopt;
 }
 
-// Checks the IES profile of a light, if any. Its candelas fill its grid of
-// angles, one per vertical angle at each horizontal angle. Its arrays are
-// aligned (src/render/frontend/delegate/ies_profile.h).
+// Checks the IES profile of a light, if any. The profile is a table, with a row
+// per horizontal angle and a column per vertical angle. Each cell is a
+// brightness in candelas. So 3 vertical angles and 2 horizontal ones need 6
+// candelas. Its arrays are aligned. src/render/frontend/delegate/ies_profile.h
+// explains the profile.
 Checked CheckIesProfile(
     const std::optional<contract::prim::IesProfile>& profile,
     std::string_view owner) {

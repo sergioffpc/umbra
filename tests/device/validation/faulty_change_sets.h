@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Change sets whose ids do not apply to a device that holds nothing. Each
-// breaks one rule of include/umbra/device/memory/id_table.h. Each comes with
-// the error message that the CPU and GPU devices fail their commit with.
+// Four change sets that are wrong for a device that holds nothing yet. Each has
+// an id that breaks one rule of include/umbra/device/memory/id_table.h. Each
+// comes with the message that the CPU and GPU devices fail with.
 //
-// The tests of the CPU device (tests/device/cpu/id_fault_test.cc) and of the
-// GPU device (tests/device/gpu/id_fault_test.cc) commit each to a fresh device.
-// The messages are written out here, apart from the code that words them. A
-// device that words a fault otherwise, or applies no ids of a kind, thus
-// fails both tests.
+// Three tests use them. The tests of the CPU device
+// (tests/device/cpu/id_fault_test.cc) and of the GPU device
+// (tests/device/gpu/id_fault_test.cc) commit each to a fresh device, and
+// compare the whole message. The test of the change set check
+// (tests/device/validation/change_set_check_test.cc) gives each to a fresh
+// check. The check has messages of its own, so that test compares only the prim
+// that the message names.
+//
+// The messages are written out here, apart from the code that builds them. So a
+// device that puts a fault in other words fails its test, and so does a device
+// that skips the ids of one kind of prim.
 
 #pragma once
 
@@ -48,7 +54,7 @@ inline const std::array<contract::prim::Light, 1> kLight = [] {
   lights.front().id = contract::prim::LightId{0};
   return lights;
 }();
-// Material 1, past the one material id.
+// Material 1. Its change set says that there is one material id, which is 0.
 inline const std::array<contract::prim::MaterialNetwork, 1> kMaterial = [] {
   std::array<contract::prim::MaterialNetwork, 1> materials;
   materials.front().id = contract::prim::MaterialId{1};

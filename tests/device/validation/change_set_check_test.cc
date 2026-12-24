@@ -1,33 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the change set check
-// (include/umbra/device/validation/change_set_check.h). The committer runs the
-// check on each change set when the device component logs at debug level. The
-// check is right in two ways:
+// Tests of the change set check, which finds a wrong change set before any
+// device commits it (include/umbra/device/validation/change_set_check.h).
 //
-// - A change set fails with kInternal, naming the prim at fault, when its ids
-//   do not apply to what the change sets before gave. It fails too when its
-//   prims refer to a prim not held. The check then holds what it held
-//   before.
-// - The digest of what the check holds depends on the prims and their values
-//   alone. It never depends on the ids that the render delegate gave them.
-//   Two commits of one stage thus compare, whatever the order of their ids.
+// The check can go wrong in two ways. It can pass a change set that is wrong,
+// or fail one that is right. So the tests give it both:
 //
-// The checks of a prim's content are right when a valid prim of each kind
-// passes. Each way of breaking one rule must fail with the message that
-// names the rule. The tests cover these prims:
+// - Valid prims of each kind pass, and so do valid updates.
+// - For each rule, a test takes a valid change set, and breaks that rule and no
+//   other. The check must fail with the message of that rule. The rule is thus
+//   what made it fail.
 //
-// - a quad prototype, with its points, triangles, source faces, normals,
-//   primvars of every rate, materials and instances, and its updates by
-//   flag;
+// The tests break the rules of these prims:
+//
+// - a square mesh, with its points, triangles, source faces, normals, primvars
+//   of every rate, materials and instances, and with its updates;
 // - materials and their nodes;
 // - textures and cameras;
-// - lights of every shape, with their IES profiles, tilt factors and
-//   portals.
+// - lights, with their IES profiles, tilt factors and portals.
 //
-// Each test breaks one member of a change set that otherwise passes. The
-// rule it breaks is thus the one that the message names.
+// Two more properties are tested:
+//
+// - A change set that fails leaves no trace. The check then holds what it held
+//   before.
+// - The digest of what the check holds depends on the prims and their values,
+//   and never on their ids. So the digests of two renders of one scene are
+//   equal, whatever ids the render delegate gave out.
 
 #include "umbra/device/validation/change_set_check.h"
 
@@ -98,9 +97,9 @@ std::string_view PrimNamed(std::string_view message) {
   return message.substr(0, message.find(' ', message.find(' ') + 1));
 }
 
-// The check applies the ids of every kind. Each faulty change set of
+// An id that does not apply fails the check. Each change set of
 // tests/device/validation/faulty_change_sets.h fails a fresh check with
-// kInternal. The error names the prim whose id does not apply.
+// kInternal, and the message names the prim at fault.
 TEST(ChangeSetCheckTest, FailsAChangeSetWhoseIdsDoNotApply) {
   for (const testing::FaultyChangeSet& faulty : testing::kFaultyChangeSets) {
     SCOPED_TRACE(faulty.name);
@@ -114,8 +113,8 @@ TEST(ChangeSetCheckTest, FailsAChangeSetWhoseIdsDoNotApply) {
   }
 }
 
-// A reference to a prim not held fails. A material's node reads a texture
-// that no change set added. A device would read past its tables.
+// A material reads only held textures. A material whose node reads texture 0,
+// which no change set added, fails.
 TEST(ChangeSetCheckTest, FailsAMaterialThatReadsATextureNotHeld) {
   const std::array<contract::prim::Parameter, 1> parameters = {
       contract::prim::Parameter{.name = "file",
@@ -173,9 +172,9 @@ TEST(ChangeSetCheckTest, HoldsWhatItHeldBeforeAChangeSetThatFails) {
   EXPECT_NE(check.HeldDigest(), held);
 }
 
-// The digest does not depend on ids. Two checks given the same cameras under
-// swapped ids digest them alike. A camera of another focal length digests
-// apart.
+// The digest depends on the prims, and not on their ids. Two checks get the
+// same two cameras, with the ids swapped, and give the same digest. A third
+// check gets a camera of another focal length, and gives another digest.
 TEST(ChangeSetCheckTest, DigestsThePrimsWhateverTheirIds) {
   const std::array<contract::prim::Camera, 2> ordered = {
       CameraAt(contract::prim::CameraId{0}, "/a", Meters(0.05)),
@@ -253,8 +252,9 @@ contract::prim::MaterialNetwork MaterialAt(
   };
 }
 
-// The arrays of a quad, and the views a prototype makes of them. The quad is
-// two triangles of one polygon of four points. Each array is aligned to
+// The arrays of a quad, a polygon of four points, and the views that a
+// prototype makes of them. The quad is a square, cut into two triangles.
+// src/device/validation/check_prototype.h draws it. Each array is aligned to
 // kBufferAlignment, as a change set's must be.
 struct Quad {
   alignas(contract::prim::kBufferAlignment)
@@ -308,10 +308,9 @@ struct Quad {
   std::array<contract::prim::Instance, 1> instances{};
 };
 
-// Tests of the prims a change set adds or updates. Each test breaks one rule
-// of a valid change set. The check starts holding material 0, of two
-// material ids. A prototype may thus read material 0, and material 1 is not
-// held.
+// Tests of the prims a change set adds or updates. The check starts with
+// material 0 held, and material 1 not held. So the quad may read material 0,
+// and a test that needs a missing material uses material 1.
 class PrimCheckTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -597,8 +596,8 @@ TEST_F(PrimCheckTest, FailsAMaterialNotHeld) {
                      "prototype 0 (/quad): material 1 is not held");
 }
 
-// Triangle materials are none, or one per triangle. 1 triangle material
-// for 2 triangles fails.
+// A prototype has no triangle materials, or one per triangle. 1 triangle
+// material for 2 triangles fails.
 TEST_F(PrimCheckTest, FailsTriangleMaterialsOfOtherTriangles) {
   contract::prim::Prototype prototype = QuadPrototype();
   prototype.triangle_materials = std::span(quad_.triangle_materials).first(1);
@@ -642,9 +641,10 @@ TEST_F(PrimCheckTest, FailsAnInstancePrimvarNotConstant) {
       "prototype 0 (/quad), instance 0: primvar tint is not constant");
 }
 
-// A valid update of each flag passes, and changes the digest. The quad is
-// updated in turn by placement, points, primvars with materials, emission,
-// and topology.
+// A valid update of each flag passes, and the digest follows the values. The
+// quad is updated in turn by placement, points, primvars with materials,
+// emission, and topology. It then emits light, which it did not when it was
+// added, so the digest is another.
 TEST_F(PrimCheckTest, PassesAnUpdateOfEachMember) {
   ASSERT_TRUE(Add(QuadPrototype()).has_value());
   const std::uint64_t added = check_.HeldDigest();
@@ -694,7 +694,8 @@ TEST_F(PrimCheckTest, FailsAnUpdateWithoutChange) {
                      "prototype 0 (/quad): updated with no change");
 }
 
-// kTopology comes with kPrimvars and kMaterials. kTopology alone fails.
+// New triangles come with new primvars and materials, which are counted by
+// them. An update with kTopology alone fails.
 TEST_F(PrimCheckTest, FailsATopologyWithoutItsPrimvarsAndMaterials) {
   ASSERT_TRUE(Add(QuadPrototype()).has_value());
   contract::prim::Prototype remeshed = QuadPrototype();
@@ -739,8 +740,8 @@ TEST_F(PrimCheckTest, FailsAPlacementWithoutInstance) {
       "prototype 0 (/quad): no instance");
 }
 
-// A kept prototype reads only held materials. Removing material 0, which
-// the quad reads, fails.
+// A prototype keeps its materials. Removing material 0, and not the quad that
+// reads it, fails.
 TEST_F(PrimCheckTest, FailsAMaterialRemovedThatAPrototypeKeptReads) {
   ASSERT_TRUE(Add(QuadPrototype()).has_value());
   const std::array removed = {contract::prim::MaterialId{0}};
@@ -823,8 +824,8 @@ TEST_F(PrimCheckTest, FailsAnArrayParameterNotAligned) {
       "are not aligned to 16 bytes");
 }
 
-// A texture added with the material that reads it is held in time. The
-// texture is held by the time the material is checked.
+// A material may read a texture that the same change set adds. Material 1 and
+// texture 0, which it reads, are added together and pass.
 TEST_F(PrimCheckTest, PassesAMaterialReadingATextureAddedWithIt) {
   const std::array<contract::prim::Texture, 1> textures = {
       contract::prim::Texture{.id = contract::prim::TextureId{0},
@@ -1071,8 +1072,8 @@ TEST_F(LightCheckTest, FailsALightWithoutInstance) {
   ExpectInconsistent(Add(lights), "light 0 (/sphere): no instance");
 }
 
-// A dome light may be guided by a held portal. A dome and its portal, added
-// together, pass.
+// A dome light may name a held portal. A dome and its portal, added together,
+// pass, though the dome comes first.
 TEST_F(LightCheckTest, PassesADomeGuidedByAPortal) {
   const std::array portals = {contract::prim::LightId{1}};
   const std::array<contract::prim::Light, 2> lights = {
@@ -1084,8 +1085,8 @@ TEST_F(LightCheckTest, PassesADomeGuidedByAPortal) {
   ExpectPassed(Add(lights, 2));
 }
 
-// A dome light's portals are portals. A dome guided by a sphere light
-// fails.
+// A light that a dome light names as a portal has the shape of a portal. A dome
+// that names a sphere light fails.
 TEST_F(LightCheckTest, FailsADomeGuidedByALightNotAPortal) {
   const std::array portals = {contract::prim::LightId{1}};
   const std::array<contract::prim::Light, 2> lights = {
@@ -1097,8 +1098,8 @@ TEST_F(LightCheckTest, FailsADomeGuidedByALightNotAPortal) {
                      "light 0 (/dome): its portal 1 is not a portal held");
 }
 
-// A kept dome light is guided only by held portals. Removing the portal of
-// a kept dome fails.
+// A dome light keeps its portals. Removing the portal, and not the dome that
+// names it, fails.
 TEST_F(LightCheckTest, FailsAPortalRemovedThatADomeKeptReads) {
   const std::array portals = {contract::prim::LightId{1}};
   const std::array<contract::prim::Light, 2> lights = {
@@ -1143,10 +1144,10 @@ TEST_F(LightCheckTest, FailsALightStillHeldPastItsCount) {
       "light 0: still held, and its id is not below their count, 0");
 }
 
-// Logging at trace level changes no result. With the device's debug and trace
-// messages on, change sets of every kind still pass. The log names each
-// change set, the prims removed by their held paths, and each consistent
-// result.
+// The log says what each change set holds, and changes no result. With the
+// debug and trace messages on, change sets that add, update and remove prims
+// still pass. The log says that they are consistent, and names the material,
+// the light, the camera and the texture by path or file.
 TEST_F(PrimCheckTest, LogsWhatItChecksAtTrace) {
   std::optional<base::diagnostic::testing::LogCapture> logging(
       std::in_place,
