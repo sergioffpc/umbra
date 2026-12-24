@@ -2,14 +2,28 @@
 # Copyright The Umbra Authors
 """NOLINT suppressions that name their checks and give a reason.
 
-Every NOLINT, NOLINTNEXTLINE and NOLINTBEGIN in C++ names each suppressed
-check in full, with no wildcard. It gives a reason after a colon. NOLINTEND
-names the checks of its NOLINTBEGIN::
+A linter is sometimes wrong, or right about code that has to stay. A NOLINT
+comment tells clang-tidy to say nothing of a line. A bare ``// NOLINT`` hides
+every check on that line, the next mistake there included, and does not say
+why. So umbra asks for the full name of each suppressed check, with no
+wildcard, and for a reason after a colon::
 
     // NOLINT(bugprone-narrowing-conversions): <reason>
     // NOLINTNEXTLINE(umbra-bool-parameter): <reason>
 
-Usage: python3 -m checks.nolint [--staged] [--json FILE] [PATH...]
+The four forms are:
+
+- NOLINT suppresses on its own line;
+- NOLINTNEXTLINE suppresses on the line after it;
+- NOLINTBEGIN suppresses from its line on;
+- NOLINTEND ends what a NOLINTBEGIN began. It names the same checks, and
+  needs no reason. This validator does not compare the two.
+
+The clang-query rules (``checks.clang_query``) read the first two through
+``suppresses``.
+
+Usage: python3 -m checks.nolint [--staged] [--kind KIND] [--json FILE]
+                                [PATH...]
 """
 
 from collections.abc import Sequence

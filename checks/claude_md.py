@@ -2,23 +2,25 @@
 # Copyright The Umbra Authors
 """The copies in CLAUDE.md match what they copy.
 
-CLAUDE.md is the agents' page for the daily work. A person writes it by hand,
-and it owns none of what it says (CONTRIBUTING.md, Pull requests). CLAUDE.md:
+CLAUDE.md is the page that coding agents read before their daily work. A
+person writes it by hand. To be of use at a glance, it copies facts that other
+files own: CLAUDE.md owns none of what it says (CONTRIBUTING.md, Pull
+requests). A copy goes wrong when its owner changes and nobody updates the
+copy. This validator compares the two, and fails when they differ.
 
-- copies the function limits from ``.clang-tidy``;
-- cites forge's command lines;
-- indexes the ADRs of ``docs/adr/`` by module.
+CLAUDE.md copies three things:
 
-This validator fails when a copy differs from its owner:
-
-- a function limit, on the line that names ``readability-function-size``,
-  differs from the number ``.clang-tidy`` sets, or is missing;
-- a ``python3 -m forge`` command line is one forge refuses: a command, a
-  flavor or an option it does not have;
-- a path ``docs/adr/<file>.md`` names no ADR;
-- an entry ``NNNN *Title*`` of the index, under the heading
-  ``## ADRs by module``, names no ADR, or not by its title;
-- an ADR is in no entry of the index.
+- The function limits of ``.clang-tidy``. The validator reads them on the line
+  that names ``readability-function-size``. It fails when a limit is missing
+  there, or is not the number that ``.clang-tidy`` sets.
+- forge's command lines. The validator fails when forge would refuse a
+  ``python3 -m forge`` command line, for a command, a flavor or an option that
+  it does not have.
+- The ADRs. An ADR is a record of one design decision, a file of
+  ``docs/adr/``. The section ``## ADRs by module`` is an index of them. The
+  validator fails when a path ``docs/adr/<file>.md`` names no ADR, when an
+  entry ``NNNN *Title*`` of the index names none by its number and title, and
+  when an ADR is in no entry of the index.
 
 The rules in prose are not checked: each names its owner in CONTRIBUTING.md.
 

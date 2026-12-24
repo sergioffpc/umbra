@@ -2,8 +2,28 @@
 # Copyright The Umbra Authors
 """The repository's files: which ones there are and what kind each one is.
 
-Paths are POSIX paths relative to the repository root, as git lists them.
-Submodules are never included.
+Every check asks the same questions: which files are there, which of them are
+mine, and what do they hold? This module answers them, and gives each file
+validator its command line.
+
+Which files. git keeps a list of the files that belong to the repository, the
+tracked files. The checks read only those, so a build tree or an editor's
+backup is never checked. A submodule, the checkout of a dependency's own
+repository, is never included.
+
+Two versions of a file. ``git add`` copies a file from the working tree, the
+files on disk, to the index, the content that the next commit will hold. The
+author may then edit the file on disk again:
+
+  working tree  ── git add ──>  index  ── git commit ──>  commit
+
+A hook that runs before a commit has to check what is committed. So the
+validators read the index with --staged (read_staged), and the disk otherwise
+(read_working_tree).
+
+What kind. The kind follows from the file's name alone (is_cpp, is_python and
+the others). A path is a POSIX path relative to the repository root, as git
+lists it.
 """
 
 import argparse
@@ -38,8 +58,9 @@ SOURCE_DIRS = (".githooks/", ".github/workflows/")
 # Every file in .githooks/ is a Python 3 script without an extension.
 HOOKS_DIR = ".githooks/"
 WORKFLOWS_DIR = ".github/workflows/"
-# The kinds of files that lint checks apart, each in a CI job of its own
-# (python3 -m forge lint --cpp, --python, --workflows; see kind_of).
+# The kinds of files (see kind_of). CI lints the first three each in a job of
+# its own (python3 -m forge lint --cpp, --python, --workflows). Its job for the
+# documents, lint --docs, runs the validators on every file.
 KINDS = ("cpp", "python", "workflows", "docs")
 
 # Reads the content of a file given its path.
@@ -191,9 +212,9 @@ def validator_main(
     """The command-line entry point of a file validator.
 
     Validates the files given on the command line, or all tracked files when
-    none is given. With --staged, it validates the staged content of the
-    staged files. --json also writes the failures as JSON records (see
-    ``report``).
+    none is given. With --staged, it reads the staged content instead, and
+    takes the staged files when none is given. --kind keeps the files of one
+    kind. --json also writes the failures as JSON records (see ``report``).
 
     Args:
         subject: What the errors are about, for example ``"missing SPDX

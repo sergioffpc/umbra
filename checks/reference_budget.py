@@ -2,19 +2,24 @@
 # Copyright The Umbra Authors
 """The size budget of the reference images.
 
-The reference images of the reference tests, ``tests/references/*.exr``,
-live in the repository. Its history keeps every version of each. So each
-image is at most MAX_FILE_BYTES, and all of them together at most
-MAX_TOTAL_BYTES (CONTRIBUTING.md, Testing policy). A reference of 64×64
-pixels, its four channels in floats, takes a few kilobytes ZIP compressed.
-Uncompressed, it takes 64 KiB.
+A reference test renders a small scene, and compares the image with one kept
+in the repository: its reference image, ``tests/references/*.exr``
+(CONTRIBUTING.md, Testing policy). git keeps every version of a file for ever,
+and every clone downloads them all. So the images have to be small: each is at
+most MAX_FILE_BYTES, and all of them together at most MAX_TOTAL_BYTES.
 
-This validator checks the size of each reference among the given files. The
-total counts every reference, the given files included. With --staged, as
-in the pre-commit hook, it counts the references of the index. Otherwise it
-counts those of the working tree.
+For example, an image of 64×64 pixels, with four channels of 4 bytes each,
+takes 64 × 64 × 4 × 4 = 65 536 bytes. That is 64 KiB, the most one image may
+take. The .exr files are compressed, and take less.
 
-Usage: python3 -m checks.reference_budget [--staged] [--json FILE] [PATH...]
+This validator checks the size of each reference among the given files. When
+there is one, it checks the total too, which counts every reference. With
+--staged, as in the pre-commit hook, it counts the references of the index.
+Otherwise it counts those of the working tree. ``checks.sources`` says what
+the two are.
+
+Usage: python3 -m checks.reference_budget [--staged] [--kind KIND]
+                                          [--json FILE] [PATH...]
 """
 
 from collections.abc import Iterable, Mapping, Sequence

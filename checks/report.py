@@ -2,14 +2,32 @@
 # Copyright The Umbra Authors
 """Uniform error reporting for the hooks and CI, as prose and as records.
 
-A failure is one problem a check found. It holds the file and the line it is
-on, when it has them, the rule that found it, and a message. ``fail`` prints
-failures as prose to stderr, for a person at a terminal, and records them.
-On request (``--json FILE``), this module also writes the recorded failures
-as JSON, for a program. Both come from the same failure, and neither is
-parsed from the other.
+A check has two kinds of readers. A person at a terminal wants sentences. A
+program, such as the one that writes CI's table of failures
+(forge/lint_summary.py), wants fields that it can pick out. This module serves
+both from one value, a Failure, so that neither has to be read back from the
+other.
+
+A failure is one problem that a check found. It holds the file and the line it
+is on, when it has them, the rule that found it, and a message.
+
+1. A check calls ``fail`` with the failures it found. ``fail`` prints them to
+   stderr as prose, and records them in a list of this process. The same
+   function gives the exit status of the check: 1 when there is a failure, 0
+   when there is none.
+2. On request (``--json FILE``), ``json_records`` writes the recorded failures
+   as JSON when the check ends.
 
 The JSON is an array of records, one per failure, empty when nothing failed.
+For example, a source file with no license header gives:
+
+  {
+    "file": "src/base/core/build.cc",
+    "line": 1,
+    "rule": "spdx",
+    "message": "no 'SPDX-License-Identifier: Apache-2.0' comment in ..."
+  }
+
 A record has four fields:
 
 - ``file``: the path from the repository root, or null when the failure is
@@ -216,9 +234,10 @@ def write_json(failures: Iterable[Failure], path: str) -> None:
 def json_records(path: str | None) -> Iterator[None]:
     """Writes the failures recorded inside the block as JSON records.
 
-    The records may go to standard output. Then everything else printed
-    there inside the block goes to stderr instead, from this process or from
-    the tools it runs. Standard output then holds the records alone.
+    The records may go to standard output, for a program to read. Any other
+    line there would spoil them. So everything else that is printed to
+    standard output inside the block goes to stderr instead, from this process
+    or from the tools it runs.
 
     Args:
         path: The file to write the records to, STDOUT for standard output,

@@ -3,24 +3,44 @@
 """A change to comments and documents changes no code.
 
 A pull request that rewrites prose should not change what the program does.
-This guard proves it. It compares HEAD with its merge base with a base
-commit, as a pull request's diff does. For each file changed:
+Such a pull request is long, and one changed line of code among thousands of
+changed comments is easy to miss. This guard looks for that line. It takes
+each file before and after the change, removes the comments from both, and
+compares what is left.
 
-- C++: the tokens of the code are the same before and after, once the
-  comments are removed (``checks.prose``). Spaces and line breaks between
-  tokens do not count, so a comment that reflows the code around it
-  passes. Operators of several characters, such as ``--``, are one token.
-  A preprocessor directive is one token, its spaces collapsed, since a
-  line break ends it and a space after a macro's name changes it.
-- Python: the syntax tree is the same before and after, once the
-  docstrings are removed. The tree holds no comments.
-- CMake, a CMakeLists.txt or a module: the code is the same before and
-  after, once the line and bracket comments are removed. Each run of spaces
-  and line breaks counts as one space, outside quoted and bracket
-  arguments, which stay as they are.
-- Markdown: anything goes, since it is prose.
-- Any other file, or a C++, Python or CMake file added, deleted or
-  renamed: the guard fails, since that is a change to code.
+Before and after. The guard compares commits, as a pull request's diff does,
+and does not see what is not committed. HEAD is the last commit of the branch.
+The base is the branch it goes into. Both may have moved on since they parted:
+
+  A ─── B ─── C        the base, origin/develop
+  └──── D ─── E        HEAD
+
+A is their merge base, the last commit that both hold. The guard compares A
+with E. So B and C, which others wrote, do not count as changes.
+
+What is compared, for each file changed:
+
+- C++: the tokens of the code, once the comments are removed
+  (``checks.prose``). A token is the smallest piece the compiler reads: a
+  name, a number, a string or an operator. An operator of several characters,
+  such as ``--``, is one token. Spaces and line breaks between tokens do not
+  count, so a comment that reflows the code around it passes. A preprocessor
+  directive is one token whole, each run of its spaces made one space. There,
+  a line break ends the directive, and a space after a macro's name changes
+  it.
+- Python: the syntax tree, once the docstrings are removed. The tree is what
+  Python makes of the code before it runs it, and holds no comments.
+- CMake, a CMakeLists.txt or a module: the code, once the line and bracket
+  comments are removed. Each run of spaces and line breaks counts as one
+  space, outside quoted and bracket arguments, which stay as they are.
+- Markdown: nothing. It is prose, so any change passes.
+- Any other file: the guard cannot tell its comments from its code, so any
+  change fails. So does a C++, Python or CMake file added, deleted or
+  renamed.
+
+What the guard does not see. Some comments are instructions to a tool, such as
+a NOLINT or a ``pylint:`` line. Some docstrings are printed by the program as
+its help. Both count as prose here, and a change to them passes.
 
 Documentation pull requests run it (CONTRIBUTING.md, Writing). It is not
 part of ``forge lint``'s default checks, since most pull requests change

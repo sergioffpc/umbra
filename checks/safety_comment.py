@@ -2,14 +2,26 @@
 # Copyright The Umbra Authors
 """SAFETY comments before unsafe regions.
 
-An unsafe region opens with UMBRA_UNSAFE_BUFFER_BEGIN (or the pragma behind
-it) or with a clang floating-point pragma that relaxes precision
-(``#pragma clang fp`` or ``#pragma float_control``). The comment block right
-above it must start with ``// SAFETY: <why the region is sound>``. Every
-UMBRA_UNSAFE_BUFFER_BEGIN is closed by an UMBRA_UNSAFE_BUFFER_END in the same
-file.
+The build rejects some kinds of code because they can go wrong unseen. In a
+few places umbra needs such code, and turns the check off for some lines: an
+unsafe region. There are two kinds:
 
-Usage: python3 -m checks.safety_comment [--staged] [--json FILE] [PATH...]
+- Between UMBRA_UNSAFE_BUFFER_BEGIN and UMBRA_UNSAFE_BUFFER_END, the code may
+  compute with raw pointers. clang elsewhere rejects that, since nothing
+  checks that the pointer stays within its buffer. The macros stand for a
+  pragma (include/umbra/base/core/safety.h), which counts the same.
+- After a floating-point pragma, ``#pragma clang fp`` or ``#pragma
+  float_control``, the compiler may compute a formula in other steps than
+  those written, for speed. The result may then be rounded in another way.
+
+With the check off, the author has to know that the code is right. The comment
+says how they know. The comment block right above the line that opens a region
+starts with ``// SAFETY: <why the region is sound>``. This validator checks
+that it is there. It also checks that every UMBRA_UNSAFE_BUFFER_BEGIN is
+closed by an UMBRA_UNSAFE_BUFFER_END in the same file, before another opens.
+
+Usage: python3 -m checks.safety_comment [--staged] [--kind KIND]
+                                        [--json FILE] [PATH...]
 """
 
 from collections.abc import Sequence

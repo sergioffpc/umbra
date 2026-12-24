@@ -2,14 +2,21 @@
 # Copyright The Umbra Authors
 """Formats the sources: clang-format for C++, pyink and isort for Python.
 
-Formats the given files in place, or every tracked C++ and Python file when
-none is given. With --check, it changes no file and fails when formatting
-would change one. ``python3 -m forge lint`` and CI run it so. With --kind
-cpp or --kind python, it formats or checks the files of that kind alone
-(see ``checks.sources.kind_of``). The ``check_*`` functions check content
-without changing any file. The pre-commit hook checks the staged changes
-with them. The linter checks the Python embedded in the workflows with
-them.
+A formatter lays code out by fixed rules: where a line breaks, how far it is
+indented, in what order the imports stand. It changes nothing that the code
+does. With every file laid out by the same program, a diff shows only what
+its author meant to change.
+
+This module formats the given files in place, or every tracked C++ and Python
+file when none is given. With --check, it changes no file, and fails when
+formatting would change one. ``python3 -m forge lint`` and CI run it so. With
+--kind cpp or --kind python, it takes the files of that kind alone (see
+``checks.sources.kind_of``).
+
+The ``check_*`` functions check content without changing any file. The
+pre-commit hook checks the staged changes with check_staged_cpp and
+check_staged_python. The linter checks the Python embedded in the workflows
+with check_python.
 
 Usage: python3 -m checks.formatting [--check] [--kind KIND] [PATH...]
 """
@@ -160,6 +167,9 @@ def check_python(
 
 def check_staged_cpp() -> int:
     """Checks the formatting of the staged C++ changes.
+
+    git-clang-format reads only the lines that the staged changes touch. A
+    line laid out wrongly elsewhere in the file does not fail the commit.
 
     Returns:
         The process exit status: 0 when git-clang-format changes nothing.

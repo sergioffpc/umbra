@@ -2,12 +2,25 @@
 # Copyright The Umbra Authors
 """Every header assumes pointers non-null.
 
-A header wraps everything after its includes in UMBRA_ASSUME_NONNULL_BEGIN and
-UMBRA_ASSUME_NONNULL_END, each once and on its own line. Its pointers are then
-non-null unless marked UMBRA_NULLABLE. The safety header, which defines the
-macros, is the only exception.
+A pointer in C++ may be null, and to read through a null pointer crashes the
+program. The type ``int*`` does not say whether null is allowed. umbra's
+headers do. Between the lines UMBRA_ASSUME_NONNULL_BEGIN and
+UMBRA_ASSUME_NONNULL_END, every pointer is promised to be non-null, unless it
+is marked UMBRA_NULLABLE. clang then warns of code that breaks the promise
+(include/umbra/base/core/safety.h).
 
-Usage: python3 -m checks.assume_nonnull [--staged] [--json FILE] [PATH...]
+The promise holds only in a header that has the two lines. This validator
+checks that every header has them:
+
+- each once, and alone on its line;
+- the first before the second;
+- with no ``#include`` between them. The promise would otherwise reach into
+  the included header, which may never have made it.
+
+The safety header, which defines the macros, is the only exception.
+
+Usage: python3 -m checks.assume_nonnull [--staged] [--kind KIND]
+                                        [--json FILE] [PATH...]
 """
 
 from collections.abc import Sequence

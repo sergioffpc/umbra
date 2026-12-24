@@ -2,14 +2,24 @@
 # Copyright The Umbra Authors
 """The prose of a file: the text people read, apart from the code.
 
-A C++ file's prose is its comments. A Python file's prose is its comments
-and its docstrings. A Markdown file's prose is its text, without code
-blocks, tables, headings or HTML comments. Each line of prose keeps its line
-number in the file, so a check can point at it.
+Two checks need prose and code apart. The tense check (``checks.tense``) reads
+the prose. The comment-only guard (``checks.comment_only``) reads a C++ file's
+code with the comments removed. This module cuts a file in two for them.
 
-The tense check (``checks.tense``) reads the lines. The comment-only guard
-(``checks.comment_only``) reads the code of a C++ file with its comments
-removed.
+What is prose depends on the kind of file:
+
+- C++: its comments;
+- Python: its comments and its docstrings, the strings that open a module, a
+  class or a function;
+- Markdown: its text, headings and tables included. Code blocks, HTML
+  comments, link definitions and the front matter are left out.
+
+A search for ``//`` does not find the comments of a C++ file, because a string
+may hold one, as "https://..." does. So the module walks the text from its
+start, and knows at each place whether it is in a comment, a string or code.
+
+Each line of prose keeps its line number in the file, so a check can point at
+it.
 
 Helper module: it has no entry point.
 """
@@ -40,7 +50,9 @@ class CppSplit(NamedTuple):
 
     Attributes:
         comments: The text of each comment line, in order.
-        code: The file with every comment replaced by a space.
+        code: The file with every comment replaced by a space. The line
+            breaks of a ``/* */`` comment stay, so the lines of the code keep
+            their numbers.
     """
 
     comments: list[Line]
