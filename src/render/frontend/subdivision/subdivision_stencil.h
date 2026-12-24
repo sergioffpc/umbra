@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The limit stencil of a point of a face's surface gives the weight of each
-// control point, for the point's position and its derivatives. OpenSubdiv's
-// Bfr layer computes it. Subdivision surfaces and their limit surface are
-// explained in include/umbra/render/frontend/subdivision/subdivision.h.
+// The limit stencil of one point of a face's limit surface, as OpenSubdiv's Bfr
+// layer computes it. The stencil says how much each control point counts in the
+// point's position, and in its two tangents. Limit surfaces and their stencils
+// are explained in include/umbra/render/frontend/subdivision/subdivision.h.
 
 #pragma once
 
@@ -26,19 +26,24 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::frontend::subdivision {
 
-// OpenSubdiv's layers. Bfr evaluates and tessellates one face's limit
-// surface. Far holds the cage's topology. Sdc names the schemes and rules.
+// OpenSubdiv's layers that umbra uses:
+// - Bfr evaluates the limit surface of one face, and cuts it into triangles;
+// - Far holds the cage's topology;
+// - Sdc names the schemes and rules.
 namespace bfr = ::OpenSubdiv::Bfr;
 namespace far = ::OpenSubdiv::Far;
 
 using far::Index;
 // The limit surface of one face of the cage, in float. It holds the face's
-// parameterization, and how to evaluate the surface from its control
-// points.
+// parameterization, which says what (u, v) means on the face, and how to
+// evaluate the surface from its control points.
 using FaceSurface = bfr::Surface<float>;
-// A point (u, v) in a face's parameter domain. The domain is the unit square
-// for a quad, the unit triangle for a triangle, and sub-squares for an
-// n-sided face.
+// The two numbers (u, v) that name a point of a face. Which values they take
+// depends on how the scheme splits the face:
+// - for a quad of Catmull-Clark or bilinear, u and v go from 0 to 1 each;
+// - for a triangle of Loop, u + v is at most 1 too;
+// - any other face is a set of quads, one per corner, and each has a square
+//   of (u, v) of its own.
 using Uv = std::array<float, 2>;
 
 // Element `index` of `values`, checked against its bounds.
@@ -49,15 +54,16 @@ const T& ElementOf(std::span<const T> values, std::size_t index) {
 // A value of a primvar: at most 16 numbers, as many as a 4 × 4 matrix has.
 using Value = std::array<float, 16>;
 
-// The limit stencil of a point of a face's surface: the weight of each
-// control point, for the point's position and its derivatives. With wᵢ(u, v)
-// the weights and Cᵢ any data given per control point,
-//
-//   S = Σ wᵢ · Cᵢ,   ∂S/∂u = Σ (∂wᵢ/∂u) · Cᵢ,   ∂S/∂v = Σ (∂wᵢ/∂v) · Cᵢ
+// The limit stencil of a point of a face's surface: three weights for each
+// control point. One is for the point's position S. The other two are for its
+// tangents ∂S/∂u and ∂S/∂v, the ways the point moves as u or v grows.
 //
 // The stencil is evaluated once per (u, v). It then serves the points at the
 // frame, at every motion sample, and every primvar given per point. Its
-// vectors are reused from face to face.
+// vectors are reused from face to face. With wᵢ(u, v) the weights, and Cᵢ
+// what each control point holds:
+//
+//   S = Σ wᵢ · Cᵢ,   ∂S/∂u = Σ (∂wᵢ/∂u) · Cᵢ,   ∂S/∂v = Σ (∂wᵢ/∂v) · Cᵢ
 class Stencil {
  public:
   // Takes the control points of `surface`: the points its limit depends on.
@@ -89,11 +95,11 @@ class Stencil {
     };
   }
 
-  // The unit normal from the derivatives over `points`: ∂S/∂u × ∂S/∂v,
-  // normalized. It is on the front side for counterclockwise (u, v). Where
-  // the surface is degenerate, the derivatives are parallel or zero. There
-  // the surface has no normal, and the result is the zero vector. So the
-  // type is a vector.
+  // The unit normal of the limit surface over `points`: ∂S/∂u × ∂S/∂v,
+  // brought to length 1. It points to the side from which u and v turn
+  // counterclockwise, the front. Where the two tangents are parallel or zero,
+  // as where the surface shrinks to a line, there is no normal, and the
+  // result is the zero vector. So the type is a vector, and not a normal.
   [[nodiscard]] base::math::Vectorf<base::math::Object> Normal(
       std::span<const contract::prim::Float3> points) const {
     const base::math::Vectorf<base::math::Object> cross =
@@ -124,8 +130,9 @@ class Stencil {
  private:
   // The weighted sum of the control points of `points` by `weights`, as
   // their offsets from the origin. The position weights add up to 1, and
-  // give the offset of the limit point. The derivatives' weights add up to
-  // 0, and give a tangent.
+  // give the offset of the limit point. The weights of ∂S/∂u add up to 0, so
+  // the origin cancels out and the sum is a move along the surface, a
+  // tangent. So do those of ∂S/∂v.
   [[nodiscard]] base::math::Vectorf<base::math::Object> Weigh(
       const std::vector<float>& weights,
       std::span<const contract::prim::Float3> points) const {

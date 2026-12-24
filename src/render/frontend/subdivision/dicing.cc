@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file computes an edge's length on screen and the closest viewpoint.
-// The theory of dicing is in
+// This file measures an edge's length on screen, and finds the closest
+// viewpoint. Dicing is explained in
 // include/umbra/render/frontend/subdivision/dicing.h.
 //
-// 1. DicingViewOf conforms the camera's aperture to each image. It takes the
-//    most pixels per meter of aperture over both axes and all images. For a
-//    perspective camera, it multiplies by the focal length to get pixels
-//    per radian. The camera's eyes are the translations of its
-//    camera-to-world motion samples.
-// 2. ClosestViewpoint bounds the cage's points in object space. It carries
-//    the box to world space by each motion sample of each instance's
-//    transform. It keeps the transform and eye with the least distance to
-//    that box.
-// 3. PixelLength divides an edge's length in world space by the distance
-//    from the eye to its nearer end, clamped below. It scales the result to
-//    pixels.
+// 1. DicingViewOf finds how the images scale a length:
+//    a. It fits the camera's aperture to each image, and divides the image's
+//       pixels by the aperture. That gives pixels per meter of film.
+//    b. It keeps the largest value over both axes and all images. The finest
+//       image then shows no facets, and neither do the others.
+//    c. For a perspective camera, it multiplies by the focal length, which
+//       gives pixels per radian.
+//    d. It takes the camera's position at each motion sample.
+// 2. ClosestViewpoint finds where a surface is seen from:
+//    a. It puts a box around the cage's points, in object space.
+//    b. It carries the box to world space by every motion sample of every
+//       instance's transform.
+//    c. It keeps the transform and the eye with the least distance from the
+//       eye to the box.
+// 3. PixelLength divides an edge's length in world space by the distance from
+//    the eye to its nearer end, and scales the result to pixels.
 // 4. EdgeRate turns pixels into a count of segments.
 
 #include "umbra/render/frontend/subdivision/dicing.h"
@@ -42,8 +46,8 @@
 namespace umbra::render::frontend::subdivision {
 namespace {
 
-// The axis-aligned bounds of `points`, in object space, in meters. Empty
-// for no points.
+// The box around `points`, with its sides along the axes of object space, in
+// meters. Empty for no points.
 base::math::Boxd<base::math::Object> BoundsOf(
     std::span<const contract::prim::Float3> points) {
   base::math::Boxd<base::math::Object> box;
@@ -54,8 +58,8 @@ base::math::Boxd<base::math::Object> BoundsOf(
 }
 
 // The squared distance from `point` to `box`, in world space, in square
-// meters. It is 0 inside the box. Squared distances compare without a square
-// root.
+// meters. It is 0 inside the box. The smaller of two distances has the smaller
+// square too, so they compare without a square root.
 // NOLINTNEXTLINE(umbra-unit-geometry): square meters, which are no length.
 double SquaredDistance(const base::math::Pointd<base::math::World>& point,
                        const base::math::Boxd<base::math::World>& box) {
@@ -66,9 +70,9 @@ double SquaredDistance(const base::math::Pointd<base::math::World>& point,
 
 // The camera position in `eyes` closest to `bounds` carried by
 // `object_to_world`, with that transform. `eyes` is not empty. Sets `least`
-// to the squared distance. The box in world space bounds the transformed
-// box's corners. So it may be larger than the bounds of the transformed
-// points. The distance then errs short, toward finer dicing.
+// to the squared distance. The box in world space goes around the corners of
+// the transformed box, not around the transformed points. So it may be larger
+// than it has to be, and the distance shorter than the real one.
 Viewpoint ClosestEye(
     const base::math::Boxd<base::math::Object>& bounds,
     const base::math::Transformd<base::math::Object, base::math::World>&
@@ -149,10 +153,10 @@ namespace umbra::render::frontend::subdivision {
 namespace {
 
 // The pixels per meter of the aperture of `camera` on `image`, R / A. The
-// aperture first conforms to the image's aspect ratio. The value is the
-// larger of the width's and the height's. So a non-square pixel aspect
-// still dices to its denser axis. The value is 0 when neither axis has an
-// aperture.
+// aperture is first fitted to the image's aspect ratio. Pixels that are not
+// square give one value along the width and another along the height. The
+// larger counts, so that no axis shows facets. The value is 0 when neither
+// axis has an aperture.
 double PixelsPerMeter(const scene::Camera& camera,
                       const contract::product::Image& image) {
   const contract::product::ConformedAperture conformed =
@@ -180,8 +184,8 @@ ImageScale ImageScaleOf(const scene::Camera& camera,
   for (const contract::product::Image& image : images) {
     pixels = std::max(pixels, PixelsPerMeter(camera, image));
   }
-  // A perspective camera's aperture spans its focal length per radian. A ray
-  // at angle θ off the axis meets the film at f · tan θ ≈ f · θ.
+  // A ray at a small angle θ off the axis meets the film at f · tan θ, which
+  // is about f · θ. So one radian covers f meters of film.
   const bool perspective = camera.projection == scene::Projection::kPerspective;
   return {
       .projection = camera.projection,

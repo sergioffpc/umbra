@@ -2,20 +2,19 @@
 // Copyright The Umbra Authors
 //
 // Tests of the dicing measure
-// (include/umbra/render/frontend/subdivision/dicing.h): an edge's length on
-// screen, the segments it is cut into, and the viewpoint it is measured
-// from. They check four properties:
-// 1. A perspective length is p = (pixels per radian) · ℓ / d. d is measured
-//    from the nearer end, and clamped at the near plane.
-// 2. An orthographic length ignores distance.
-// 3. The edge rate is ⌈p / r⌉, within [1, kMaxEdgeRate].
-// 4. The viewpoint is the closest pair of instance and eye over the
-//    shutter. The distance is measured to the instance's bounds in world
-//    space.
+// (include/umbra/render/frontend/subdivision/dicing.h). Dicing promises that a
+// segment of an edge looks no longer than the dicing rate from the closest
+// view, and is no finer than that view needs. The tests check the four parts
+// that the promise is made of:
 //
-// Together they show that no segment of any instance can look longer than
-// the dicing rate, which is what dicing promises. They also show that the
-// dicing is no finer than the closest view needs.
+// 1. For a perspective camera, a length on screen is the pixels per radian
+//    times ℓ / d. d is the distance to the nearer end, and no less than the
+//    near clipping distance.
+// 2. For an orthographic camera, the distance plays no part.
+// 3. The edge rate is p / r rounded up, from 1 to kMaxEdgeRate.
+// 4. The viewpoint is the closest pair of an instance and an eye over the
+//    shutter. The distance is measured to the box around the instance, in
+//    world space.
 
 #include "umbra/render/frontend/subdivision/dicing.h"
 
@@ -108,7 +107,8 @@ TEST(PixelLengthTest, IsTheLengthTimesThePixelsPerMeterWhenOrthographic) {
                    100.0);
 }
 
-// The edge rate is ⌈p / r⌉. It rounds up, so that no segment exceeds r.
+// The edge rate is p / r rounded up, so that no segment is longer than r. An
+// edge of 10.5 pixels at a rate of 1 takes 11 segments.
 TEST(EdgeRateTest, CutsAnEdgeIntoSegmentsNoLongerThanTheRate) {
   EXPECT_EQ(EdgeRate(Pixels<double>(10.0), Pixels<double>(1.0)),
             SegmentCount(10));
@@ -208,13 +208,13 @@ TEST(ClosestViewpointTest, IsTheIdentityWithNoEye) {
 }
 
 // The transform applies to row vectors, with the translation in the last
-// row. Reading it for column vectors would place the turned box elsewhere,
-// and pick the other instance.
+// row (include/umbra/base/math/transform.h). Reading it for column vectors
+// would place the turned segment elsewhere, and pick the other instance.
 TEST(ClosestViewpointTest, PlacesThePointsAsRowVectors) {
-  // A quarter turn about z, then a move by (1, 2, 3). The segment from
-  // (0, 0, 0) to (1, 0, 0) turns to (0, 0, 0) to (0, 1, 0). Then it moves
-  // to x = 1, with y from 2 to 3. The eye at (1, 3, 3) is on its end. That
-  // is closer than the other instance.
+  // A quarter turn about z, then a move by (1, 2, 3). The turn takes the
+  // segment's end from (1, 0, 0) to (0, 1, 0), and the move takes it to
+  // (1, 3, 3). The eye is right there, at a distance of 0. The other
+  // instance lies half a meter away.
   const std::array<double, 16> turn_rows{
       0.0,  1.0, 0.0, 0.0,  //
       -1.0, 0.0, 0.0, 0.0,  //
