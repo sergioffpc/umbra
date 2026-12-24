@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The objects of the report, built as a tree of umbra::base::bridge::json
-// values. Each struct of the frame statistics has one function here. So a
-// figure added to a struct is added to the report next to its siblings.
+// Builds the JSON objects of the report as a tree of
+// umbra::base::bridge::json values. Each struct of the frame statistics has one
+// function here, which lists the struct's figures. So a new figure of a struct
+// has one place to go, next to the struct's other figures.
 // include/umbra/contract/metric/report_json.h says what each object holds.
 // apps/umbra/diagnostics.md documents the objects for the report's readers.
 

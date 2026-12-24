@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the kinds of device and of the name each device goes by (see
-// include/umbra/contract/metric/device_kind.h).
+// Tests of the kinds of device and of the name each device goes by
+// (include/umbra/contract/metric/device_kind.h).
 //
 // The names are right when two things hold:
 // - a kind's name is "cpu" or "gpu", as the reports write it;
-// - a device's name is its kind's name, then its index: the NUMA node of a
-//   CPU device, and the CUDA ordinal of a GPU device.
+// - a device's name is its kind's name, then its number: the NUMA node of a CPU
+//   device, and the CUDA ordinal of a GPU device.
 // Then a device's name starts with its kind, and no two devices of a machine
 // share a name.
 

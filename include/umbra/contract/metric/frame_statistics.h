@@ -1,57 +1,67 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The figures of a render: the time of each of its phases, the sizes that
-// say how much work each phase was, and the host's peak RSS
-// (docs/adr/0023-phases-are-timed-and-reported.md).
+// The figures of a render: how long each of its phases took, and how much work
+// each phase did. This file owns what the figures of a phase are.
 //
-// The phases of a render (GLOSSARY.md) are loading the stage, once, then
-// the sync and the commit of each frame. Each render product of the frame
-// then has its render, its denoise and its write. Each phase is timed once,
-// by the base::diagnostic::ProgressPhase that writes its line
-// (include/umbra/base/diagnostic/progress.h). The phase's time and sizes are
-// kept here as the phase ends:
-// - the render delegate's session keeps the load, the sync and the commit;
-// - the render delegate's render pass keeps each product's render;
-// - the caller that writes the products keeps their write.
+// The problem. A frame took a minute, and its user wants it faster. The minute
+// alone does not say what to change. The time may have gone to reading the
+// scene, to copying it to the GPUs, or to rendering. A time per phase is not
+// enough either. A commit of 3 s is slow if it copied 10 MiB, and fast if it
+// copied 30 GiB. So each phase needs its time, and sizes that say how much work
+// it was (docs/adr/0023-phases-are-timed-and-reported.md).
 //
-// No device touches anything here. A device's figures of a product are
-// read once its render of the product has returned. Meanwhile the device
-// may render the next product. On a distributed render, the coordinator node
-// denoises and writes the products, and writes the checkpoints. It keeps
-// their figures in its own report of the frame
-// (include/umbra/coordinator/run/frame_report.h), with these structs. The
-// summary line, the report and the hints all read these figures, so they
-// cannot disagree.
+// The phases. A phase is one part of umbra's work that umbra times
+// (include/umbra/base/diagnostic/progress.h). Two kinds of process share a
+// frame. The render nodes render it. The coordinator node hands out the work,
+// and makes the image files from the films, the images that come back:
 //
-// The structs, what each holds, and how often:
+//   render node       load ─ sync ─ commit ─ render ──┐ films
+//   coordinator node                                  └─▶ denoise ─ write
 //
-//   LoadStatistics       layers, prims, layer bytes,  once per render
-//                        IO
-//   FrameStatistics      the frame's total, peak RSS  once per frame
-//     SyncStatistics     prims, triangles, host-copy bytes
-//       PrimSyncStatistics   syncs, work              per PrimType
-//       DicingStatistics     meshes, work, wall and CPU time, triangles
-//       HostCopyStatistics   bytes                    by kind
-//     CommitStatistics   devices
-//       DeviceCommitStatistics  bytes held and copied,    once per device
-//                               structures, TLAS
-//     ProductStatistics                               once per product
-//       RenderStatistics   samples per pixel, pixels
-//         DeviceRenderStatistics  passes              once per device
-//       WriteStatistics    files, bytes, vars, channels, compression, IO
+// - The load opens the scene's files. Each render node loads once per run.
+// - The sync converts what changed in the scene
+//   (include/umbra/render/frontend/delegate/hydra.h).
+// - The commit gives that change to each device, each CPU or GPU that renders
+//   (include/umbra/render/frontend/commit/commit.h).
+// - The render, the denoise and the write each run once per render product, an
+//   image file that the frame makes.
 //
-//   DenoiseStatistics    pixels, device               the coordinator node's,
-//                                                     per product it denoises
-//   CheckpointStatistics written, bytes               the coordinator node's,
-//                                                     per run
-//   CheckpointWriteStatistics  bytes, IO              the coordinator node's,
-//                                                     per checkpoint written
+// The phases overlap: a render node syncs a frame while its devices render the
+// frame before. So the times of the phases need not add up to the frame's.
 //
-// The load, the writes and the checkpoints read and write files, so they
-// also keep their IO:
-// the time they spent blocked on it, and the IO umbra caused meanwhile
-// (include/umbra/base/machine/io_wait.h).
+// The solution. Each phase has one struct here. Whoever runs the phase times it
+// once, and fills the struct as the phase ends. Everyone else reads it: the
+// lines that umbra logs, the hints (include/umbra/contract/metric/hints.h) and
+// the report (include/umbra/contract/metric/report_json.h). If each of them
+// measured for itself, they would show different times for one phase.
+//
+// Who fills what. A render node fills the load, the sync, the commit and the
+// render, and sends them to the coordinator node
+// (include/umbra/network/protocol/render_node_figures.h). The coordinator node
+// fills the denoise, the writes and the checkpoints
+// (include/umbra/coordinator/run/frame_report.h). So no process fills all the
+// members of a FrameStatistics. No device touches these structs. The host reads
+// a device's figures once its commit, or its render of the product, is over.
+//
+//   LoadStatistics                 once per render node
+//   FrameStatistics                once per frame
+//     SyncStatistics
+//       PrimSyncStatistics         once per PrimType
+//       DicingStatistics
+//       HostCopyStatistics
+//     CommitStatistics
+//       DeviceCommitStatistics     once per device
+//     ProductStatistics            once per render product
+//       RenderStatistics
+//         DeviceRenderStatistics   once per device
+//       WriteStatistics
+//   DenoiseStatistics              once per product that is denoised
+//   CheckpointWriteStatistics      once per checkpoint
+//   CheckpointStatistics           once per run
+//
+// The load, the writes and the checkpoints use files, so they also keep how
+// long they waited for them (include/umbra/base/machine/io_wait.h).
 
 #pragma once
 
@@ -77,31 +87,34 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::metric {
 
-// The time a phase took, in seconds, from the start to the end that its
-// base::diagnostic::ProgressPhase measured.
+// The time a phase took, in seconds.
 using PhaseTime = std::chrono::duration<double>;
 
-// Loading the stage: opening and composing its layers, once per render.
+// Loading the stage: opening the scene's files, its layers, and composing them
+// into one scene (include/umbra/base/bridge/usd/stage.h). A render node loads
+// once per run.
 struct LoadStatistics {
   // The load's time: opening the stage, counting its prims included.
   PhaseTime time{};
   // The layers composed into the stage.
   LayerCount layers;
-  // The prims a render traverses: active, loaded, defined, not abstract.
+  // The prims, the objects of the scene, that a render traverses: active,
+  // loaded, defined, not abstract.
   PrimCount prims;
   // The on-disk sizes of the layers backed by a file, summed.
   base::quantity::Bytes layer_bytes{0};
-  // The layers backed by no file (anonymous, in memory). They count 0 in
-  // layer_bytes.
+  // The layers with no file of their own: in memory, or inside a package. They
+  // count 0 in layer_bytes.
   LayerCount fileless_layers;
-  // The IO over the load's time: blocked on the disk, or parsing. OpenUSD
-  // memory-maps a .usdc layer, so the layer's reads are the major faults
-  // here.
+  // The IO over the load's time. It tells a load that waited for the disk from
+  // one that was busy parsing. OpenUSD maps a .usdc layer into memory, so the
+  // layer's reads are the major faults here.
   base::machine::IoFigures io;
 };
 
-// The types of prim whose syncs are timed apart. Each type is an index
-// into SyncStatistics::prim_types and kPrimTypeNames.
+// The types of prim whose syncs are timed apart
+// (include/umbra/render/frontend/delegate/hydra.h). Each type is an index into
+// SyncStatistics::prim_types and kPrimTypeNames.
 enum class PrimType : std::uint8_t {
   // A Mesh rprim, its dicing included.
   kMesh,
@@ -196,9 +209,9 @@ struct PrimSyncStatistics {
   // The syncs, one per prim that synced. On the first frame every prim of
   // the type syncs. On a later frame, those that changed sync.
   PrimCount prims;
-  // The syncs' times, summed. Hydra syncs prims in parallel, so this is
-  // time of work summed across threads, not a span of the wall clock. It
-  // may exceed the sync's own time.
+  // The syncs' times, summed. Many prims sync at once, so the sum may exceed
+  // the sync's own time (include/umbra/render/frontend/delegate/sync_counter.h
+  // explains work and wall time).
   PhaseTime work{};
 };
 
@@ -211,25 +224,24 @@ struct DicingStatistics {
   // The dicings' times, summed across threads, as PrimSyncStatistics::work
   // is.
   PhaseTime work{};
-  // The time from the first dicing's start to the last one's end. On a
-  // machine of many cores, `work` about equal to `wall` means the dicings
-  // ran one at a time.
+  // The time from the first dicing's start to the last one's end. When `work`
+  // is about equal to `wall`, the dicings ran one at a time.
   PhaseTime wall{};
   // The CPU time the process used over `wall`, on every thread. A dicing's
   // own time does not show how many threads refined it, but `cpu` does. It
   // is about `wall` when one core was busy, and n times `wall` when n were.
   // The syncs of other prims in that span count in it too.
   PhaseTime cpu{};
-  // The triangles of the meshes' cages, before dicing. Each face of n
-  // corners is fanned into n − 2 triangles.
+  // The triangles of the meshes' cages, the points and faces that the scene
+  // gives, before dicing. Each face of n corners counts as n − 2 triangles.
   TriangleCount cage_triangles;
   // The triangles diced from the meshes' limit surfaces.
   TriangleCount triangles;
 };
 
-// The bytes the host copies hold as the commit starts
-// (include/umbra/render/frontend/scene/host_copy.h), by kind: each array's
-// elements, and the strings of the materials. A host copy holds only what
+// The bytes the host copies hold as the commit starts, by kind. A host copy is
+// a prim in umbra's own form, on its way to the devices
+// (include/umbra/render/frontend/scene/host_copy.h). It holds only what
 // changed, and is freed once committed. So these are the bytes of the frame's
 // changes.
 struct HostCopyStatistics {
@@ -286,8 +298,7 @@ enum class CommitFit : std::uint8_t {
   // The render data fit: the device renders the frame.
   kFits,
   // The render data did not fit, at this frame's commit or an earlier one.
-  // The device sits the frame out and renders none of it. A device that
-  // ran out of memory sits out every frame after.
+  // The device renders none of this frame, nor of any after it.
   kSatOut,
 };
 
@@ -306,30 +317,27 @@ struct DeviceCommitStatistics {
 // and their acceleration structures updated
 // (include/umbra/render/frontend/commit/commit.h).
 struct CommitStatistics {
-  // The commit's time: the change set's build, then the slowest device's
-  // commit. Each device commits as it leaves the frame before. So the time
-  // is not the span to the last device's end.
+  // The commit's time: building the change set, then the slowest device's
+  // commit. Each device commits as it leaves the frame before, so a device
+  // may start late. The wait before its start does not count.
   PhaseTime time{};
   // The devices committed to.
   base::quantity::DeviceCount devices;
   // Each device's commit, in the order of the devices.
   std::vector<DeviceCommitStatistics> by_device;
-  // The process's resident set size once every device has committed, while
-  // the host copies are still held. So it holds the host copies and what
-  // the CPU devices hold, read at the same moment as their figures. It is 0
-  // when it cannot be read (RssBytes).
+  // The process's RSS once every device has committed, while the host copies
+  // are still held (include/umbra/contract/metric/peak_rss.h). So it includes
+  // the host copies and what the CPU devices hold. 0 when it cannot be read.
   base::quantity::Bytes rss_bytes{0};
 };
 
-// One device's part of a product's render: the passes it took from the
-// counter that every device shares. The counter balances the load, since a
-// faster device comes back for more
+// One device's part of a product's render: the sample passes it took from the
+// counter that the devices share. A pass is one sample of every pixel
 // (include/umbra/contract/pass/pass_counter.h).
 struct DeviceRenderStatistics {
   // The device's name ("cpu0", "gpu0").
   std::string name;
-  // The sample passes the device rendered. The devices' passes add up to
-  // the product's samples per pixel. Each device's share of them is its
+  // The passes the device rendered. Its share of the product's passes is its
   // share of the work.
   base::quantity::PassCount passes;
   // The batches the device took the passes in, each about 100 ms long
@@ -337,9 +345,9 @@ struct DeviceRenderStatistics {
   base::quantity::BatchCount batches;
   // The mean time of a batch. Zero without any batch.
   PhaseTime batch_time{};
-  // The device's time rendering, on the host thread that drives it: from
-  // its first batch taken to its device film handed to the host. The
-  // slowest device's time is about the render's.
+  // The time that the host thread of the device spent in the render of the
+  // product, its waits included. A device that goes back to the product adds
+  // to it.
   PhaseTime time{};
   // The part of `time` the device waited for passes it did not have yet. On
   // a render node, it waits for a block from the coordinator node, or for the
@@ -354,16 +362,16 @@ struct DeviceRenderStatistics {
   contract::pass::RayCounts rays;
 };
 
-// The render of a product: its sample passes, taken by every device from
-// one counter (include/umbra/contract/pass/pass_counter.h).
+// The render of a product on the devices of one render node.
 struct RenderStatistics {
-  // The render's time: from the first device's start to the slowest
-  // device's end. The renders of a frame's products overlap. A device moves
-  // on to the next product as it finds no pass left in its own
+  // The render's time: from the first device's start to the last device's
+  // end. A device that finds no pass left moves on to the next product, while
+  // others still render this one
   // (include/umbra/device/pipeline/frame_render.h). So the products' times may
   // add up to more than the frame's render.
   PhaseTime time{};
-  // The sample passes rendered, one sample of every pixel each.
+  // The samples per pixel that the whole product takes. Several render nodes
+  // may share them, so the devices here may have rendered only a part.
   base::quantity::SampleCount samples_per_pixel;
   // The pixels of the product's data window.
   base::quantity::PixelCount pixels;
@@ -374,13 +382,13 @@ struct RenderStatistics {
 // The denoise of a product's color from its albedo and normal
 // (include/umbra/coordinator/image/denoiser.h).
 struct DenoiseStatistics {
-  // The denoise's time: Open Image Denoise's filter, and the copies into
-  // the other denoised vars.
+  // The time of Open Image Denoise's filter, and of the copies into the other
+  // denoised vars.
   PhaseTime time{};
   // The pixels denoised: the whole data window.
   base::quantity::PixelCount pixels;
-  // Where Open Image Denoise ran: the GPU's name ("gpu0"), or "cpu" for
-  // every core of the host.
+  // Where Open Image Denoise ran. It is "cpu": the coordinator node denoises,
+  // and has no devices.
   std::string device;
 };
 
@@ -398,15 +406,17 @@ struct WriteStatistics {
   base::quantity::ChannelCount channels;
   // How the file's pixels are compressed, as OpenImageIO names it ("zip").
   std::string compression;
-  // The IO over the write's time: blocked on the disk, or encoding.
-  // written_bytes counts the file as OpenImageIO hands it to the page cache.
+  // The IO over the write's time. It tells a write that waited for the disk
+  // from one that was busy compressing. written_bytes counts the file as
+  // OpenImageIO hands it to the page cache.
   base::machine::IoFigures io;
 };
 
-// The checkpoints written over a run, summed.
+// The checkpoints written over a run, summed. A checkpoint is the file from
+// which a stopped run goes on
+// (include/umbra/coordinator/checkpoint/checkpoint_file.h).
 struct CheckpointStatistics {
-  // The checkpoints' time, summed. Each checkpoint is copied from the
-  // product films, written, flushed and renamed into place.
+  // The checkpoints' write times, summed.
   PhaseTime time{};
   // How many were written.
   CheckpointCount written;
@@ -414,8 +424,7 @@ struct CheckpointStatistics {
   base::quantity::Bytes bytes{0};
 };
 
-// The write of one checkpoint: copied from the product films, written,
-// flushed and renamed into place.
+// The write of one checkpoint: written, flushed and renamed into place.
 struct CheckpointWriteStatistics {
   // The write's time.
   PhaseTime time{};
@@ -431,18 +440,20 @@ struct ProductStatistics {
   std::string file;
   // The product's sample passes on every device.
   RenderStatistics render;
-  // The product's file, written by the caller of the session once the
-  // frame has rendered.
+  // The product's file, which the coordinator node writes once the product is
+  // rendered.
   WriteStatistics write;
 };
 
-// The figures of one frame, from the start of its sync to the end of its
-// last write.
+// The figures of one frame, as one process sees it: a render node, or the
+// coordinator node. The file's description says who fills what.
 struct FrameStatistics {
   // The frame's time code; none for the default time.
   std::optional<base::quantity::TimeCode> time_code;
-  // The frame's whole time, from the start of its sync to the end of its
-  // last write: its phases and what runs between them.
+  // The frame's whole time: its phases, and what runs between them. On a render
+  // node, it runs from the start of the sync to the frame's end. On the
+  // coordinator node, it runs from the frame's announcement to the render nodes
+  // to the end of the last write.
   PhaseTime time{};
   // The prims that changed, into host copies.
   SyncStatistics sync;
@@ -450,8 +461,8 @@ struct FrameStatistics {
   CommitStatistics commit;
   // One per render product, in the render settings' order.
   std::vector<ProductStatistics> products;
-  // The host's peak resident set size since umbra started. It is read once
-  // as the frame ends, so it is never below an earlier frame's.
+  // The process's peak RSS since it started, read once the frame is over. It is
+  // never below an earlier frame's (include/umbra/contract/metric/peak_rss.h).
   base::quantity::Bytes peak_rss_bytes{0};
 };
 
