@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the white furnace test itself (see white_furnace.h). The tests
-// run it on renders made here, whose answer is known:
+// Tests of the white furnace test itself (see white_furnace.h). They run it on
+// images made here, whose answer is known:
 //
-// - The exact render passes.
-// - A simulated render passes when each sample is a fair random value of
-//   mean L_e, within the bound B.
-// - Renders that lose or make energy fail, even by a few percent.
+// - An exact image passes.
+// - A noisy image passes, when its samples are random values between 0 and B
+//   whose mean is the radiance of the sky.
+// - Images that lose or make light fail, even by 2 percent.
 //
-// The tests also check Hoeffding's tolerance against its formula, worked by
-// hand.
+// The tests also check the tolerance against its formula, worked by hand.
 
 #include "white_furnace.h"
 
@@ -27,15 +26,15 @@
 namespace umbra::render::backend::integrator::testing {
 namespace {
 
-// The environment's radiance, in three channels.
+// The radiance L_e of the sky, in three channels.
 constexpr std::array kRadiance = {0.5F, 1.0F, 2.0F};
 // The pixels of a render: 32 × 32.
 constexpr std::size_t kPixels = 32 * 32;
 
-// The pixels of a furnace rendered with `samples` samples per pixel. The
-// estimator returns, in each channel, 0 or L_e / q, with q the probability
-// `survival`. It is Russian roulette on every path: unbiased, of mean L_e,
-// and of bound L_e / q.
+// An image of a furnace whose every path plays Russian roulette, with
+// `samples` samples per pixel. A path goes on with the chance q, `survival`.
+// It then returns L_e / q, and otherwise 0. So the samples have the right
+// mean, q · L_e / q = L_e, and the largest value is B = L_e / q.
 std::vector<float> RouletteRender(std::uint32_t samples, float survival) {
   SeededUniforms uniforms;
   std::vector<float> pixels;
@@ -54,7 +53,7 @@ std::vector<float> RouletteRender(std::uint32_t samples, float survival) {
   return pixels;
 }
 
-// The render that returns `scale` times L_e exactly, at every pixel.
+// The image whose every pixel is `scale` times L_e, without noise.
 std::vector<float> ExactRender(float scale) {
   std::vector<float> pixels;
   pixels.reserve(kPixels * kRadiance.size());
@@ -93,9 +92,9 @@ TEST(IsWhiteFurnaceTest, PassesTheExactRender) {
   }));
 }
 
-// The test passes an unbiased, noisy render. The case is Russian roulette
-// with a survival probability of 0.5, at 1024 samples per pixel. Its bound
-// is 2 L_e, which is 4 for the brightest channel.
+// The test passes a noisy image whose samples have the right mean. The case is
+// Russian roulette with a chance of 0.5 to go on, at 1024 samples per pixel.
+// Its largest sample is 2 L_e, which is 4 for the brightest channel.
 TEST(IsWhiteFurnaceTest, PassesAnUnbiasedNoisyRender) {
   const std::vector<float> pixels = RouletteRender(1024, 0.5F);
   EXPECT_TRUE(IsWhiteFurnace({
@@ -106,8 +105,8 @@ TEST(IsWhiteFurnaceTest, PassesAnUnbiasedNoisyRender) {
   }));
 }
 
-// The test fails a render that loses energy, even with no noise. The
-// render loses 2 % of the energy, as a lobe of albedo 0.98 would.
+// The test fails an image that loses light. The case loses 2 % of it, as a
+// surface that sends back 98 % would.
 TEST(IsWhiteFurnaceTest, FailsARenderThatLosesEnergy) {
   const std::vector<float> pixels = ExactRender(0.98F);
   EXPECT_FALSE(IsWhiteFurnace({
@@ -118,8 +117,7 @@ TEST(IsWhiteFurnaceTest, FailsARenderThatLosesEnergy) {
   }));
 }
 
-// The test fails a render that makes energy, as it fails one that loses
-// energy. The render makes 2 % more.
+// The test also fails an image that makes light. The case has 2 % too much.
 TEST(IsWhiteFurnaceTest, FailsARenderThatMakesEnergy) {
   const std::vector<float> pixels = ExactRender(1.02F);
   EXPECT_FALSE(IsWhiteFurnace({
@@ -130,9 +128,9 @@ TEST(IsWhiteFurnaceTest, FailsARenderThatMakesEnergy) {
   }));
 }
 
-// The test fails a biased render, the error a furnace test exists for.
-// Russian roulette that does not divide by its survival probability renders
-// half the furnace.
+// The test fails the mistake that a furnace test exists for: Russian roulette
+// that ends paths, and does not make up for them. With a chance of 0.5 to go
+// on, the image is half as bright as the sky.
 TEST(IsWhiteFurnaceTest, FailsABiasedRoulette) {
   std::vector<float> pixels = RouletteRender(1024, 0.5F);
   for (float& value : pixels) {

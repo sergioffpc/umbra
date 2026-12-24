@@ -1,63 +1,126 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a path carries from one vertex to the next, and how each light it
-// meets is weighed. This file owns the estimator of a whole path: its
-// throughput, multiple importance sampling at each vertex, and Russian
-// roulette. The code is single-source, on the hot path, and does not
-// allocate (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// What a path carries from one surface to the next, and how much each light
+// that it finds counts. A path is the chain of rays that goes from the camera
+// from surface to surface, and a vertex is a surface that it meets
+// (include/umbra/render/backend/integrator/indirect_light.h). This file owns
+// the path throughput, how a path weighs its two ways of finding a light, and
+// Russian roulette.
 //
-// A path. The camera's ray meets a surface at x₁. The BSDF there draws a
-// direction, and the ray along it meets x₂. The path goes on in the same way
-// (include/umbra/render/backend/integrator/indirect_light.h). The light that
-// reaches the camera along the path is the light that a vertex receives, times
-// what every vertex before it passes on. The throughput β holds that product,
-// per wavelength:
+// The path throughput. A path that finds light at its third vertex cannot add
+// that light whole. The light still has to go back by the second vertex and the
+// first, and each surface keeps a part of it. The path throughput β is the
+// share that is left when the light reaches the camera. It starts at 1. At each
+// vertex, the path multiplies β by what that surface passes on:
+//
+//   at the camera                                β = 1
+//   after a surface that sends back half         β = 1 · 0.5 = 0.5
+//   after another one that sends back half       β = 0.5 · 0.5 = 0.25
+//
+// A light of 8 nits found next adds 8 · 0.25 = 2 nits to the pixel. A path
+// carries four wavelengths, and a red wall passes on more of the red than of
+// the blue. So β holds four numbers, one per wavelength.
+//
+// What a surface passes on. The BSDF f says how much of the light from a
+// direction the surface sends toward the vertex before, and |cos θ| makes
+// slanted light count less
+// (include/umbra/render/backend/integrator/direct_light.h). The path goes on in
+// one direction, drawn at random, which stands for all the others. So the
+// result is divided by the density p of the direction: how thickly the draws
+// fall around it (include/umbra/render/backend/density/density.h). For a matte
+// surface that sends back half, and a direction 60° from the normal, f = 0.5/π,
+// |cos θ| = 0.5 and p = 0.5/π. The surface passes on 0.5/π · 0.5 /
+// (0.5/π) = 0.5. In symbols, over the vertices v so far, and per wavelength:
 //
 //   β = Πᵥ f(xᵥ) |cos θᵥ| / p(xᵥ | λ₀)
 //
-// Each factor divides by the density with which the hero wavelength λ₀ drew
-// the vertex (include/umbra/render/backend/density/hero_ratios.h). A matte
-// surface of albedo 0.5 passes on half of its light. After two bounces, β =
-// 0.25.
+// Π multiplies one factor per vertex. λ₀ is the hero, the one of the four
+// wavelengths that draws the directions. The other three would have drawn with
+// other densities. So a path also carries four hero ratios r, which correct for
+// that when it adds a light
+// (include/umbra/render/backend/density/hero_ratios.h). Where all four
+// wavelengths draw alike, as on a matte surface, each ratio is 1.
 //
-// Two ways to find a light. At each vertex x the path tries both:
+// Two ways to find a light. A path tries both at each vertex x:
 //
-// 1. Next event estimation draws a point on a light, and joins it to x by a
-//    shadow ray (include/umbra/render/backend/light/light_sampling.h).
-// 2. The BSDF draws a direction for the path to go on. The ray along it may
-//    meet a light.
+//     next event estimation             the BSDF's ray
 //
-// Both ways can find the same light. So multiple importance sampling (MIS)
-// weighs the two estimates (include/umbra/render/backend/density/mis_weight.h).
-// Let r be the ratios of the path's densities up to x, and D̃ the densities
-// that the ratios mix. A light L found by either way adds
+//         ━━●━━  light                      ━━●━━  light
+//           │                                 ▲
+//           │ a point drawn                   │ a direction drawn
+//           │ on the light                    │ by the BSDF
+//     ──────●──────                     ──────●──────
+//           x                                 x
+//
+// 1. Next event estimation draws a point on a light, and a shadow ray asks
+//    whether x sees it (include/umbra/render/backend/light/light_sampling.h).
+//    It always lands on a light, however small the light is.
+// 2. The BSDF draws the direction in which the path goes on, and the ray along
+//    it may meet a light. It finds a small light seldom. But it does well where
+//    the surface is glossy, and sends on light from few directions.
+//
+// The danger is to count a light twice, since both ways can find the same one.
+// Multiple importance sampling (MIS) shares the light between the two
+// (include/umbra/render/backend/density/mis_weight.h). Take one direction
+// toward a light. The light draws it with density 3 per steradian, and the BSDF
+// with density 1. Together, the draws of the two ways fall around it with
+// density 4. So whichever way finds the light divides by 4, and not by its own
+// density. If β f |cos θ| L is 8, with L the radiance of the light, each find
+// adds 8 / 4 = 2. Four draws per steradian of 2 each make 8, so on average the
+// light counts once. In symbols, each find adds
 //
 //   β f |cos θ| L / (D̃_light + D̃_bsdf)
 //
-// to the path. Where one way cannot find the light, its D̃ is 0, and the
-// other way takes the whole. The camera's own ray is the only way to see a
-// light directly, so it weighs 1. A delta, such as a mirror, also weighs 1.
-// It divides by the mean of the ratios alone.
+// D̃ is the density of a way of drawing, averaged over the four wavelengths,
+// each weighed by its ratio r (HeroRatios::Mix). Where every ratio is 1 and the
+// four densities are alike, it is the density itself. Three cases need no
+// sharing:
 //
-// Russian roulette. A path has no fixed number of bounces. A fixed number
+// - One way cannot find the light. Its D̃ is 0, and the other way takes the
+//   whole.
+// - The camera's own ray meets a light. No other way draws that ray, so the
+//   light counts whole.
+// - The light or the surface allows one direction alone, such as a point light
+//   or a mirror. It has a delta instead of a density
+//   (include/umbra/render/backend/density/sampled_density.h). The light counts
+//   whole, divided by the mean of the ratios.
+//
+// Russian roulette. Light may go from surface to surface without end, and a
+// path has to end somewhere. To end every path after a fixed number of bounces
 // would leave out the light of the longer paths, and darken the image.
-// Instead, after kBouncesBeforeRoulette bounces, a path goes on with a
-// probability q. When it goes on, its throughput is divided by q. The
-// estimate keeps its mean, whatever q is:
+// Following each path until it carries almost nothing would waste time. So a
+// path that carries little ends at random, and the paths that go on make up for
+// it. For example, five paths each carry β = 0.2. Each one goes on with a
+// chance of one in five:
 //
-//   E = q · (β / q) + (1 − q) · 0 = β
+//   ── β = 0.2 ──▶ ends
+//   ── β = 0.2 ──▶ ends
+//   ── β = 0.2 ──▶ goes on with β = 0.2 / 0.2 = 1 ──▶
+//   ── β = 0.2 ──▶ ends
+//   ── β = 0.2 ──▶ ends
 //
-// q follows what the path can still carry: the largest wavelength of β over
-// the mean of the ratios, up to kMostSurvival. So a dim path ends soon, and
-// a bright one rarely. With ratios of mean 1, a path of β = 0.2 goes on one
-// time in five, with β = 1. At each bounce after the first
-// kBouncesBeforeRoulette, a path ends with a probability of at least
-// 1 − kMostSurvival.
+// On average four of them end. The fifth goes on, and its β is divided by its
+// chance. The five carried 5 · 0.2 = 1 together, and the one left carries 1. So
+// the mean stays right, with a fifth of the rays to trace. That holds for any
+// chance q above 0:
 //
-// What reaches the film. Each light that a path adds is finite, not
-// negative, and at most kMostLight. A sample beyond that bound gives no
-// light. So no overflow and no NaN reaches the film.
+//   mean of β = q · (β / q) + (1 − q) · 0 = β
+//
+// The price is a little more noise. The chance q follows what the path can
+// still carry: the largest of its four β, over the mean of its four ratios.
+// Where every ratio is 1, as on matte surfaces, q is β itself, as in the
+// example. It is never above kMostSurvival, so that no path goes on for ever,
+// even among white walls. A path plays only once it has made
+// kBouncesBeforeRoulette bounces.
+//
+// What reaches the film. A path never adds a light that is negative, is not a
+// number, or is above kMostLight. Such a light counts as 0. So one faulty value
+// cannot spoil a pixel.
+//
+// The code is single-source (include/umbra/base/core/single_source.h), on the
+// hot path, and does not allocate
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Sources:
 // - Eric Veach and Leonidas J. Guibas, "Optimally Combining Sampling
@@ -100,8 +163,8 @@ namespace umbra::render::backend::integrator {
 // adds up its samples, so the bound leaves room for their sum in a float.
 inline constexpr float kMostLight = 1e30F;
 
-// Is the tag of a path's bounces: the surfaces it scattered from, after the
-// camera.
+// Marks a number as one of bounces (BounceCount). A path's bounces are the
+// surfaces that it has gone on from since it left the camera.
 struct BounceTag {
   using Rep = std::uint32_t;
 };
@@ -112,25 +175,31 @@ using BounceCount = base::quantity::Count<BounceTag>;
 // The bounces a path makes before Russian roulette may end it. Fewer add
 // noise, and more add time. The Cornell box (examples/cornell_box.usda)
 // measures the cost as an image's noise times its time. That cost is least
-// for 0 or 1. It grows by 5% for 2, and by 11% for 3. With 1, roulette never
-// cuts the light that reaches a surface by way of one other surface.
+// for 0 or 1. It grows by 5% for 2, and by 11% for 3. With 1, every path that
+// can go on reaches a second surface. So roulette never cuts the light that
+// reaches a surface by way of one other surface.
 inline constexpr BounceCount kBouncesBeforeRoulette(1);
 
-// The highest probability with which roulette lets a path go on.
+// The highest chance that roulette gives a path to go on. So a path that
+// loses no light on its way still ends, at one bounce in 20 on average.
 inline constexpr float kMostSurvival = 0.95F;
 
-// A density of directions in the world, per steradian.
+// How thickly the draws of a way of drawing fall around a direction in the
+// world, per steradian (include/umbra/render/backend/density/density.h).
 using DirectionDensity = density::SolidAngleDensity<base::math::World>;
 
-// What a path carries from the camera to its current vertex.
+// What a path carries from the camera to its current vertex. Its default is
+// what a path carries as it leaves the camera: β and the ratios are 1.
 struct PathWeight {
-  // β, per wavelength: finite and not negative.
+  // β, the path throughput, per wavelength: finite and not negative.
   spectrum::SampledSpectrum throughput{1.0F};
-  // r, the ratios of the path's densities to the hero's.
+  // r, the hero ratios. Each says how likely its wavelength was to draw this
+  // path, compared with the hero.
   density::HeroRatios ratios;
 };
 
-// What the ray that leaves a vertex keeps, for the light it may meet.
+// How the ray that leaves a vertex was drawn. A light that the ray meets
+// needs it, to share the light with next event estimation (LightMet).
 struct Scattering {
   // The ratios of the path at the vertex the ray leaves.
   density::HeroRatios before;
@@ -139,10 +208,11 @@ struct Scattering {
   density::SampledDensity<DirectionDensity> density{density::Delta{}};
 };
 
-// The ratios of a path after the vertex that drew the ray of `scattering`.
-// They are the ratios before the vertex, times the BSDF's densities over the
-// hero's. A delta leaves the ratios as they were. A path's ratios follow from
-// its scattering, so a device may keep the scattering alone.
+// The hero ratios of a path after the vertex that drew the ray of
+// `scattering`. Each ratio is the one before the vertex, times the density of
+// its wavelength over the density of the hero. A delta draws alike for all
+// four, so it leaves the ratios as they were. A device may keep a path's
+// scattering alone, and get the ratios from it here.
 UMBRA_HOST_DEVICE [[nodiscard]] inline density::HeroRatios RatiosAfter(
     const Scattering& scattering) UMBRA_NONBLOCKING {
   return scattering.density.Visit(
@@ -152,8 +222,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline density::HeroRatios RatiosAfter(
       [&](density::Delta /*delta*/) { return scattering.before; });
 }
 
-// `lanes` as light. The light is black when any lane lies outside
-// [0, kMostLight]. A NaN compares false, so it gives no light either.
+// `lanes`, one number per wavelength, as light. The light is black when any
+// of the four lies outside [0, kMostLight]. A NaN fails both comparisons, so
+// it gives no light either.
 UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum Bounded(
     const std::array<float, density::kPathWavelengths>& lanes)
     UMBRA_NONBLOCKING {
@@ -167,7 +238,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum Bounded(
                  : spectrum::SampledSpectrum();
 }
 
-// `light` over `density`, at each wavelength. `density` is above 0.
+// `light` divided by `density`, at each wavelength. `density` is above 0.
 UMBRA_HOST_DEVICE
 [[nodiscard]] inline std::array<float, density::kPathWavelengths> Over(
     const spectrum::SampledSpectrum& light,
@@ -176,15 +247,16 @@ UMBRA_HOST_DEVICE
   return {first / density, second / density, third / density, fourth / density};
 }
 
-// What a light drawn by next event estimation adds to `path`. The
-// parameters:
+// What a light that next event estimation drew adds to `path`, as the first
+// of the two ways of the file's description. The parameters:
+// - `carried` is f |cos θ| L at the vertex, the light that the surface sends
+//   on;
+// - `light` is the density with which next event estimation draws the
+//   direction;
+// - `bsdf` is the density with which the BSDF draws the same direction.
 //
-// - `carried` is f |cos θ| L at the vertex;
-// - `light` is the density with which the light draws the direction;
-// - `bsdf` is the density with which the BSDF draws it.
-//
-// Where `bsdf` is 0, the light alone counts the whole. The result is finite
-// and not negative.
+// Where `bsdf` is 0, next event estimation alone can find the light, and
+// counts it whole. The result is finite and not negative.
 UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum LightSampled(
     const PathWeight& path, const spectrum::SampledSpectrum& carried,
     const density::SampledDensity<DirectionDensity>& light,
@@ -203,17 +275,22 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum LightSampled(
             std::get<0>(density::MisWeight(drawn, bsdf, path.ratios).Lanes());
         return Over(weight * weighed, mixed);
       },
-      // A delta's density cancels the light's own.
+      // A delta has no density to divide by. Only the ratios remain.
       [&](density::Delta /*delta*/) {
         return (1.0F / path.ratios.Mean() * weighed).Lanes();
       }));
 }
 
-// What a light of radiance `radiance` adds to `path`, when the ray of
-// `scattering` meets it. `path` is the path after the vertex that drew the
-// ray. `light` is the density with which next event estimation draws that
-// point from the vertex (light::DensityOf). The result is finite and not
-// negative.
+// What a light that the path's own ray meets adds to `path`, as the second of
+// the two ways of the file's description. The parameters:
+// - `path` is the path after the vertex that drew the ray, so its β already
+//   counts what that vertex passes on;
+// - `scattering` says how the vertex drew the ray;
+// - `radiance` is the radiance L of the light, toward the vertex;
+// - `light` is the density with which next event estimation draws the same
+//   direction from the vertex (light::DensityOf).
+//
+// The result is finite and not negative.
 UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum LightMet(
     const PathWeight& path, const Scattering& scattering,
     const spectrum::SampledSpectrum& radiance,
@@ -224,8 +301,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum LightMet(
   }
   return Bounded(scattering.density.Visit(
       [&](const density::SpectralDensity<DirectionDensity>& drawn) {
-        // β already divides by the hero's density. The rest of the MIS
-        // denominator, over the hero's density, is a number without unit.
+        // The light divides by the sum of the two densities. But β has already
+        // been divided by the hero's density at the vertex. So the factor
+        // multiplies by the hero's density again, and divides by the sum.
         const float hero = std::get<0>(drawn.Lanes()).Value();
         const float both = scattering.before.Mix(drawn).Value() +
                            scattering.before.Mix(light).Value();
@@ -237,17 +315,20 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum LightMet(
       }));
 }
 
-// The path once it goes on along a direction that a BSDF drew at its vertex,
-// and what the new ray keeps.
+// A path after a bounce: what it carries once it goes on in the direction
+// that a BSDF drew.
 struct Bounce {
+  // What the path carries along the new ray.
   PathWeight path;
+  // How the new ray was drawn.
   Scattering scattering;
 };
 
-// `path` carried through the vertex where the BSDF drew `sample`. The new β
-// is β times f |cos θ| over the hero's density. The new ratios follow the
-// vertex. The result is none where the new β is black, or leaves
-// [0, kMostLight] at any wavelength.
+// `path` after it bounces at a vertex, in the direction `sample` that the BSDF
+// drew there. The new β is the old one, times f |cos θ|, over the density with
+// which the hero drew the direction. The result is none when the path has
+// nothing more to carry: the new β is 0 at all four wavelengths, or leaves
+// [0, kMostLight] at any of them.
 UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<Bounce> Scatter(
     const PathWeight& path,
     const material::BsdfSample<base::math::World>& sample) UMBRA_NONBLOCKING {
@@ -266,7 +347,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<Bounce> Scatter(
             .scattering = scattering,
         };
       },
-      // A delta's density cancels the BSDF's own.
+      // A delta has no density to divide by, and leaves the ratios as they
+      // were.
       [&](density::Delta /*delta*/) {
         return Bounce{
             .path = {.throughput = passed, .ratios = path.ratios},
@@ -281,10 +363,12 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<Bounce> Scatter(
   return bounce;
 }
 
-// Whether `path` goes on after `bounces` bounces, by Russian roulette at
-// `uniform`, in [0, 1) (see the file's description). When the path goes on,
-// the result is the path with its throughput divided by its probability to
-// go on. Otherwise it is none.
+// Plays Russian roulette with `path`, after the `bounces` bounces before its
+// vertex (see the file's description). `uniform` is a random number spread
+// evenly over [0, 1). It lies below q in a share q of the cases, and then the
+// path goes on. The result is the path that goes on, with its β divided by q,
+// or none when the path ends. A path with fewer bounces than
+// kBouncesBeforeRoulette goes on as it is.
 UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<PathWeight> Roulette(
     const PathWeight& path, BounceCount bounces,
     float uniform) UMBRA_NONBLOCKING {

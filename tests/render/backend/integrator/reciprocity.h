@@ -1,30 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The test that a BSDF is reciprocal: f(ωᵢ, ωₒ) = f(ωₒ, ωᵢ). The light
-// scattered from ωᵢ toward ωₒ equals the light scattered from ωₒ toward ωᵢ.
-// A BSDF says how a surface scatters light
-// (include/umbra/render/backend/material/bsdf_sample.h).
+// The test that a BSDF gives the same value when its two directions swap. This
+// file owns reciprocity.
 //
-// Why it holds. Helmholtz reciprocity is a law of the physics of
-// reflection. A physically based BSDF satisfies it, and light transport
-// relies on it. A path tracer follows light backward, from the camera
-// toward the lights. So it evaluates each BSDF with its arguments in the
-// order opposite to the light's.
+// Reciprocity. A BSDF says how much of the light that arrives from the
+// direction ωᵢ a surface sends toward the direction ωₒ
+// (include/umbra/render/frontend/delegate/material.h). Let a lamp stand on the
+// left of a mirror or of a sheet of paper, and an eye on the right. Now swap
+// the lamp and the eye. The eye sees the surface exactly as bright as before:
 //
-// A BSDF that is not reciprocal renders a different image traced from the
-// camera than traced from the lights. Bidirectional methods then disagree
-// with unidirectional ones. Energy that one direction conserves, the other
-// may not.
+//     lamp ○         ◉ eye            eye ◉         ○ lamp
+//           ╲       ▲                      ▲       ╱
+//            ╲     ╱                        ╲     ╱
+//             ▼   ╱                          ╲   ▼
+//    ──────────●──────────          ──────────●──────────
 //
-// The test evaluates a BSDF on pairs of directions drawn over the whole
-// sphere. So it covers reflection and transmission alike. It compares each
-// value with the value for the swapped arguments.
+// In symbols, f(ωᵢ, ωₒ) = f(ωₒ, ωᵢ). This is a law of physics, named after
+// Helmholtz.
 //
-// Transmission between media of different refractive indices ηᵢ and ηₒ is
-// the one exception. The radiance a BTDF carries scales by the ratio of the
-// squared indices. The reciprocal quantity is then f(ωᵢ, ωₒ) / ηₒ²
-// (Veach 1997, §5.2). A test of a refractive BTDF passes that quantity.
+// Why a renderer needs it. Light goes from the lamps to the camera, and a path
+// goes the other way, from the camera to the lamps
+// (include/umbra/render/backend/integrator/indirect_light.h). So a path asks
+// each BSDF about the light in reverse. If a BSDF gave another value in
+// reverse, the image would depend on which end the path starts from. The BSDF
+// could also send back more light than it receives in one of the two, though
+// not in the other.
+//
+// The test. It draws many pairs of directions, evenly over the whole sphere,
+// and compares f(ωᵢ, ωₒ) with f(ωₒ, ωᵢ). Pairs on one side of the surface check
+// the light that it reflects, and pairs on two sides the light that goes
+// through.
+//
+// The exception. Light that goes from one material into another, such as from
+// air into glass, bends, and its radiance changes by the ratio of the squares
+// of the two refractive indices, ηᵢ and ηₒ. The quantity that stays the same is
+// then f(ωᵢ, ωₒ) / ηₒ² (Veach 1997, §5.2). A test of such a BSDF passes that
+// quantity.
 //
 // Sources:
 // - Hermann von Helmholtz, "Handbuch der physiologischen Optik", 1867;
@@ -56,20 +68,21 @@ namespace umbra::render::backend::integrator::testing {
 // The direction pairs IsReciprocal evaluates by default.
 inline constexpr std::size_t kDirectionPairs = 10000;
 
-// How far apart f(ωᵢ, ωₒ) and f(ωₒ, ωᵢ) may lie, relative to the larger.
-// The tolerance covers the rounding of a float BSDF's arithmetic. A
-// reciprocal formula may do that arithmetic in another order once its
-// arguments swap.
+// How far apart f(ωᵢ, ωₒ) and f(ωₒ, ωᵢ) may lie, as a part of the larger.
+// The tolerance covers the rounding of floats: with its directions swapped, a
+// formula may add the same numbers in another order.
 inline constexpr float kReciprocityTolerance = 1e-5F;
 
-// How far apart the two values may lie absolutely, for values close to 0.
+// How much farther apart the two values may lie, whatever their size. It
+// covers values close to 0.
 inline constexpr float kReciprocityFloor = 1e-7F;
 
 namespace reciprocity_internal {
 
-// A direction uniform over the unit sphere, from two uniforms. By
-// Archimedes' hat-box theorem, z is uniform in [−1, 1]. The angle around z
-// is uniform too.
+// A direction drawn evenly over the whole sphere, from two random numbers. Cut
+// a sphere into slices of equal height: each slice has the same surface, which
+// is Archimedes' hat-box theorem. So the height z is drawn evenly over [−1, 1],
+// and so is the angle around the z axis over a full turn.
 template <typename Space>
 base::math::Directionf<Space> UniformDirection(SeededUniforms& uniforms) {
   const float z = 1.0F - (2.0F * uniforms.Next());
@@ -90,11 +103,11 @@ inline bool Agree(float forward, float backward) {
 
 }  // namespace reciprocity_internal
 
-// Whether `bsdf` gives the same value with its arguments swapped. The test
-// calls bsdf(ωᵢ, ωₒ) with two directions of `Space`. It draws `pairs`
-// pairs of directions uniform over the sphere, from SeededUniforms. The
-// value is a float, or a range of floats compared one by one, such as one
-// per wavelength of a path. A failure gives the first pair that disagrees.
+// Whether `bsdf` gives the same value with its two directions swapped. The test
+// calls bsdf(ωᵢ, ωₒ) with two directions of `Space`. It draws `pairs` pairs of
+// directions evenly over the sphere, from SeededUniforms. The value is a float,
+// or a range of floats compared one by one, such as one per wavelength of a
+// path. A failure gives the first pair that disagrees.
 template <typename Space, typename Bsdf>
 [[nodiscard]] ::testing::AssertionResult IsReciprocal(
     const Bsdf& bsdf, std::size_t pairs = kDirectionPairs) {

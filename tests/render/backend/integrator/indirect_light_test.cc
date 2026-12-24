@@ -2,51 +2,57 @@
 // Copyright The Umbra Authors
 //
 // Tests of whole paths (see
-// include/umbra/render/backend/integrator/indirect_light.h). The paths are
-// built from the steps a device runs at each vertex: UnoccludedLight,
-// ContinuePath and LightMet. Each test follows paths through a scene simple
-// enough to write here. The scene's light has a closed form.
+// include/umbra/render/backend/integrator/indirect_light.h). They build paths
+// from the steps that a device takes at each vertex: UnoccludedLight,
+// ContinuePath and LightMet. The scenes are simple enough to write here, and
+// the right answer is known exactly.
 //
-// The integrating sphere. The inside of a sphere of radius 1 emits L_e. It
-// reflects as a matte surface of albedo ρ. From any point of the inside,
-// every other point is seen in proportion to its area. So the light is the
-// same everywhere, and
+// The integrating sphere. The scene is the inside of a hollow sphere of radius
+// 1. Its wall shines everywhere with L_e, and is also matte, sending back a
+// share ρ of the light that it receives. From any point of the wall, the rest
+// of the wall looks the same. So the light L is the same everywhere. It is what
+// the wall gives off, plus the share ρ of the L that arrives:
 //
 //   L = L_e + ρ L,   so   L = L_e / (1 − ρ)
 //
-// With ρ = 0.5, L is 2 L_e: half of it comes from the bounces. Paths bounce
-// until Russian roulette ends them. The sphere's wall is also the light. Next
-// event estimation draws a point uniformly on the wall. A ray that the BSDF
-// draws meets the wall.
+// For ρ = 0.5, L is 2 L_e, and half of it comes from the bounces. A path never
+// leaves the sphere, so it bounces until Russian roulette ends it. The wall is
+// also the light. Next event estimation draws a point evenly on the wall, and a
+// ray that the BSDF draws always meets the wall.
 //
-// Each test renders the sphere three ways:
+// Each test follows paths in three ways:
 //
-// - both strategies, weighed by MIS;
-// - the lights alone, which count the light they draw whole, and nothing
-//   that a ray meets;
-// - the BSDF alone, which counts the opposite.
+// - with both ways of finding a light, which share it
+//   (include/umbra/render/backend/integrator/path_throughput.h);
+// - with next event estimation alone, which counts the light it draws whole;
+// - with the BSDF's rays alone, which count the light they meet whole.
 //
-// All three must converge to L.
+// All three have to approach the same L.
 //
-// The BSDF of the second test draws with densities that depend on the
-// wavelength. It draws a share aₖ of its directions uniformly over the
-// hemisphere, and the rest by the cosine. Many vertices of its paths have
-// densities that differ between the wavelengths. So the paths converge to L
-// only with the ratios of include/umbra/render/backend/density/hero_ratios.h. A
-// path without the ratios divides by the mean of the four densities. The same
-// BSDF with that mean misses L by far more than the noise.
+// Densities that depend on the wavelength. The second test makes the hero
+// ratios matter (include/umbra/render/backend/density/hero_ratios.h). Its BSDF
+// draws a share aₖ of its directions evenly over the hemisphere, and the rest
+// more thickly near the normal. The share depends on the wavelength, so the
+// four densities differ at most vertices. The paths then approach L only when
+// they carry their ratios. The test also follows paths that divide by the mean
+// of the four densities at each vertex, and carry no ratios. Those miss L by
+// far more than the noise.
 //
-// The tolerance. Each path gives one sample per wavelength. The test
-// compares the mean of (sample − L) with 0, within five standard errors. The
-// samples themselves measure the standard error. Roulette may let a path go
-// on for long, so a sample has no bound. So no bound of Hoeffding's applies.
+// The tolerance. The test takes the difference between each path's light and L.
+// The mean of the differences has to be 0, within five standard errors. The
+// standard error is how far such a mean typically lies from the right one, and
+// the test measures it from the samples themselves. Hoeffding's inequality
+// (tests/render/backend/integrator/white_furnace.h) does not serve here. It
+// needs a largest value of a sample, and a path that goes on for long may have
+// any value.
 //
-// The white furnace. A white disk, of albedo 1, lies inside the sphere. The
-// wall emits 1 and now reflects nothing. Every point of the disk sees the
-// wall over its whole hemisphere. So the disk sends back exactly 1, as the
-// wall does (tests/render/backend/integrator/white_furnace.h). A sample is at
-// most 2. Next event estimation and the ray each add at most f cos θ L over
-// their own density, which is 1.
+// The white furnace. A white disk lies inside the sphere, whose wall shines
+// with 1 and sends nothing back. Every point of the disk sees the wall in all
+// directions above it. So the disk sends back exactly 1, and looks as bright as
+// the wall (tests/render/backend/integrator/white_furnace.h). One sample is at
+// most 2. Next event estimation and the BSDF's ray each add f cos θ divided by
+// the sum of the two densities. That sum is at least the BSDF's density, which
+// is f cos θ here, so each adds at most 1.
 
 #include "umbra/render/backend/integrator/indirect_light.h"
 
@@ -91,13 +97,14 @@ using Lanes = std::array<float, 4>;
 
 constexpr float kPi = std::numbers::pi_v<float>;
 
-// Lambert's BSDF, drawn by a mixture whose shares depend on the wavelength.
-// A share aₖ of the directions is uniform over the hemisphere, and 1 − aₖ
-// follows the cosine. The hero's share decides how a direction is drawn.
+// The BSDF of a matte surface, which draws its directions in two ways. A share
+// aₖ of them is spread evenly over the hemisphere, and the rest follows the
+// cosine. The share depends on the wavelength, and the hero's share decides how
+// a direction is drawn. The surface looks the same whatever the shares are.
 class MixedLambert {
  public:
-  // Lambert's BSDF of `reflectance` about `normal`, drawn with the uniform
-  // share `uniform` at each wavelength.
+  // A matte surface of albedo `reflectance` that faces along `normal`. It draws
+  // the share `uniform` of its directions evenly, at each wavelength.
   MixedLambert(const Spectrum& reflectance, const Normal& normal,
                const Lanes& uniform)
       : lambert_(reflectance, normal), uniform_(uniform) {}
@@ -132,7 +139,9 @@ class MixedLambert {
     const bool even = uniform.x() < share;
     const float first =
         even ? uniform.x() / share : (uniform.x() - share) / (1.0F - share);
-    // z uniform for the hemisphere, or z² for the cosine.
+    // The height of the direction over the surface. It is spread evenly for
+    // directions spread evenly over the hemisphere, and its square is for
+    // directions that follow the cosine.
     const float height = even ? 1.0F - first : std::sqrt(1.0F - first);
     const float radius = std::sqrt(std::fmax(0.0F, 1.0F - (height * height)));
     const float angle = 2.0F * kPi * uniform.y();
@@ -156,8 +165,9 @@ class MixedLambert {
   Lanes uniform_;
 };
 
-// `Bsdf` with each density replaced by the mean of the four. A path that
-// carries no ratios divides by that mean.
+// `Bsdf` with each of its four densities replaced by their mean. Its ratios are
+// then all 1. So a path divides by the mean at each vertex, as a path that
+// carries no ratios would.
 template <typename Bsdf>
 class MeanDensities {
  public:
@@ -190,8 +200,8 @@ class MeanDensities {
   Bsdf bsdf_;
 };
 
-// `Bsdf` as a light drawn alone sees it. Its density is 0, so that MIS
-// gives the light its whole weight.
+// `Bsdf` with a density of 0. So a light that next event estimation draws
+// counts whole.
 template <typename Bsdf>
 class WithoutDensity {
  public:
@@ -215,7 +225,7 @@ class WithoutDensity {
 
 // Which ways of finding a light a path counts.
 enum class Strategies : std::uint8_t {
-  // Next event estimation and the BSDF's rays, weighed by MIS.
+  // Next event estimation and the BSDF's rays, which share each light.
   kBoth,
   // Next event estimation alone, which counts its lights whole.
   kLightsAlone,
@@ -244,7 +254,8 @@ struct EmittingSphere {
     return Normal::Along(Point() - point);
   }
 
-  // The density, per steradian from `from`, with which LightFrom draws `on`.
+  // The density, per steradian seen from `from`, with which LightFrom draws the
+  // point `on`.
   [[nodiscard]] static Densities DensityFrom(const Point& from,
                                              const Point& on) {
     return Densities(density::ToSolidAngle(
@@ -292,10 +303,10 @@ PathVertex VertexAt(const Point& point, const Normal& normal,
   };
 }
 
-// The light one path gathers in `sphere`, from its vertex `vertex` on.
-// `bsdf_at` makes the BSDF at each vertex. Each next vertex lies on the
-// sphere's wall, which emits. The result leaves out the light of `vertex`
-// itself.
+// The light that one path finds in `sphere`, from its vertex `vertex` on.
+// `bsdf_at` makes the BSDF at each vertex. Each next vertex lies on the wall,
+// which shines, and the path goes on from there all the same. The result
+// leaves out the light that `vertex` itself gives off.
 template <typename BsdfAt>
 Spectrum FollowPath(const EmittingSphere& sphere, PathVertex vertex,
                     const BsdfAt& bsdf_at, Strategies strategies,
@@ -333,7 +344,8 @@ Spectrum FollowPath(const EmittingSphere& sphere, PathVertex vertex,
   }
 }
 
-// The mean and the standard error of a list of samples.
+// The mean of a list of samples, and its standard error: how far such a mean
+// typically lies from the right one.
 struct Estimate {
   double mean = 0.0;
   double error = 0.0;
@@ -361,16 +373,17 @@ float AlbedoAt(base::quantity::Nanometers<float> wavelength) {
                  spectrum::kVisibleRange.Value());
 }
 
-// The share of the directions drawn uniformly at `wavelength`. It is 0.95
-// below 595 nm and 0.05 above. So two of a path's wavelengths draw mostly
-// uniformly, and two mostly by the cosine.
+// The share of the directions drawn evenly at `wavelength`. It is 0.95 below
+// 595 nm, the middle of the visible range, and 0.05 above. So two of a path's
+// wavelengths draw mostly evenly, and two mostly by the cosine.
 float ShareAt(base::quantity::Nanometers<float> wavelength) {
   return wavelength.Value() < 595.0F ? 0.95F : 0.05F;
 }
 
-// The mean, over `paths` paths in the integrating sphere, of each sample
-// minus its closed form. `make` gives the BSDF at a vertex from the albedo,
-// the normal and the uniform shares of the path's wavelengths.
+// The mean, over `paths` paths in the integrating sphere, of the light of each
+// path minus the right answer, L_e / (1 − ρ). `make` gives the BSDF at a vertex
+// from the albedo, the normal and the shares drawn evenly, at the path's
+// wavelengths.
 template <typename Make>
 Estimate IntegratingSphere(Strategies strategies, const Make& make,
                            std::size_t paths) {
@@ -408,7 +421,7 @@ Estimate IntegratingSphere(Strategies strategies, const Make& make,
   return EstimateOf(residuals);
 }
 
-// How many standard errors an unbiased mean may lie from 0.
+// How many standard errors the mean of the differences may lie from 0.
 constexpr double kErrors = 5.0;
 
 // The three ways each test renders the sphere.
@@ -418,9 +431,9 @@ constexpr std::array kAllStrategies = {
     Strategies::kBsdfAlone,
 };
 
-// Paths converge to the closed form L_e / (1 − ρ) inside an integrating
-// sphere. Each of the three strategies renders 100000 paths through a
-// Lambert wall.
+// Paths approach the right answer, L_e / (1 − ρ), inside an integrating
+// sphere. The case follows 100000 paths in each of the three ways, between
+// matte walls.
 TEST(IndirectLightTest, ConvergesInsideAnIntegratingSphere) {
   for (const Strategies strategies : kAllStrategies) {
     SCOPED_TRACE(static_cast<int>(strategies));
@@ -434,9 +447,10 @@ TEST(IndirectLightTest, ConvergesInsideAnIntegratingSphere) {
   }
 }
 
-// Paths stay unbiased where the densities depend on the wavelength. Each
-// strategy converges with MixedLambert. The same BSDF with the mean density
-// misses L by more than twice the tolerance.
+// Paths approach the right answer also where the densities depend on the
+// wavelength. The case is MixedLambert, in each of the three ways. The same
+// BSDF with the mean density misses the answer by more than twice the
+// tolerance.
 TEST(IndirectLightTest, StaysUnbiasedWhereTheDensitiesDependOnTheWavelength) {
   const auto mixed = [](const Spectrum& albedo, const Normal& normal,
                         const Lanes& shares) {
@@ -456,10 +470,10 @@ TEST(IndirectLightTest, StaysUnbiasedWhereTheDensitiesDependOnTheWavelength) {
   EXPECT_GT(std::fabs(means.mean), 2.0 * kErrors * means.error);
 }
 
-// One bounce off a white disk inside the emitting sphere returns exactly 1:
-// a white furnace. The disk lies at the center, facing +Z, and the camera
-// is 0.9 above it. Each pixel's camera ray meets the disk at a point of a
-// 6 × 6 grid, 0.07 apart.
+// A white disk inside the shining sphere looks exactly as bright as the wall: a
+// white furnace. The disk lies at the center, facing +Z, and the camera is 0.9
+// above it. The camera ray of each pixel meets the disk at a point of a 6 × 6
+// grid, 0.07 apart, and the path bounces once.
 TEST(IndirectLightTest, IsAWhiteFurnace) {
   const EmittingSphere sphere{.radiance = Spectrum(1.0F)};
   const Normal up = Normal::Along({0.0F, 0.0F, 1.0F});
