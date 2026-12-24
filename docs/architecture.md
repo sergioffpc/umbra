@@ -1249,611 +1249,674 @@ rate that sized it and the passes left, and a leave's line the passes returned.
 
 ## 6. Runtime view
 
+This section follows umbra as it works: which process does what, in which
+order, and why in that order. It uses these words:
+
+- A **stage** is a scene as OpenUSD opens it, from one or more files, its
+  layers. A **frame** is the stage at one moment, its time code.
+- A **render product**, or product, is one image file of a frame.
+- A **run** is one `umbra render` over its frames, from the first to the last.
+- A **sample pass**, or pass, is one sample of every pixel of a product. A
+  product of 64 samples per pixel has 64 passes.
+- The **coordinator node** is the process that directs a run. It hands out the
+  passes, gathers the results and writes the images. It renders nothing.
+- A **render node** is a process that renders passes on the devices of its
+  machine: its CPUs and its GPUs. The **host** is the part of umbra that runs
+  outside the devices.
+- A **block** is a range of passes that the coordinator node hands to one
+  render node.
+- A **partial film** is what a render node sends back: for each pixel, the mean
+  of the samples it rendered since the film before, and their count. The
+  coordinator node **folds** it into the **product film**, which holds the mean
+  of every sample so far.
+
+`GLOSSARY.md` names the file that explains each of them in full. A name such
+as `kFrame` is a kind of message between the two processes
+(`include/umbra/network/protocol/protocol.h`).
+
 ### A render
 
-`umbra render` is a coordinator node and a render node, as two processes on
-one machine
-([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)).
-It forks a render node of its own. That render node joins the coordinator
-node over TCP on the loopback, as a render node of a cluster joins over the
-network.
+A render may use one machine or many. umbra has one way to do both: a
+coordinator node hands work to render nodes over TCP. So on one machine,
+`umbra render` is two processes
+([ADR 0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)). It
+forks: the operating system makes a second process, the child, as a copy of
+the first, the parent. The parent is the coordinator node, and the child is a
+render node. They talk over the loopback, the address by which a machine
+reaches itself.
+
+`apps/umbra/commands/render.h` owns the start of the two processes. They
+start in this order:
 
 ```text
-umbra render scene.usda                                     apps/umbra
-  read the options; a usage error costs nothing
-  listen on the loopback; with --cluster, on --interface's  cluster
-    address or every address, and open the mDNS sockets
-  fork, before any thread, unless --devices=none ─────────┐
-                                                           │
- coordinator node (the parent)                             │ render node (the child)
-  start oneTBB, initialize the libraries; read the         │  ignore SIGINT, SIGTERM,
-    hardware, refuse a --devices that names none           │    SIGTSTP; hide progress
-  read the render settings, the products' names and the    │  start oneTBB, initialize
-    time codes from the stage's layers, without payloads   │    the libraries, resolve
-  check the frames' file names and classify the run        │    --devices
-    directory <root>/<scene>/<settings>/<frames>: empty,   │  connect to 127.0.0.1 ──┐
-    resumable, or refused                       [resume]   │                         │
-  with --cluster: probe for the cluster's name and         │                         │
-    announce it (see Finding the coordinator node)         │                         │
-  create the run directory, if it is missing               │                         │
-                                                           │                         │
-  handle the stop signals                                  │                         │
-  Coordinate: open the stage, read the settings ◄──────────────── kRun ─────────────┤
-    through UsdRender, reserve the films                   │  open the stage [load],  │
-                                                           │    sync the first frame  │
-    accept it when its stage is the coordinator node's ◄──── kReady: identity ──────┤
-    for each frame, one after another:                     │                         │
-      announce it ─────────────────────── kFrame ─────────────► commit it on each     │
-                                                           │    device [commit];      │
-                                                           │    sync the next [sync]  │
-      hand out blocks of passes ◄────── kBlockRequest ──────── devices render [render] │
-                                ─────── kBlock ───────────────► into their films;      │
-      fold each partial film    ◄────── kFilmHeader, chunks ── swap and zero, every T  │
-      show the product film (tev)                          │                         │
-      denoise and write N's products [denoise, write]      │                         │
-        while N+1 renders                                  │                         │
-      the frame's summary line, hints and stats file ◄── kFigures of N ─────────────┤
-    the run ends ────────────────────────── kEnd, close ─────► destroy the devices,   │
-                                                           │    exit ◄───────────────┘
-    the cluster map; completed or cancelled: delete the
-      checkpoint; suspended: write it  [checkpoint]
-  with --cluster: withdraw the announcement                 discovery
-  reap the render node
+ umbra render scene.usda                                     apps/umbra
+   read the options; a usage error costs nothing
+   listen on the loopback; with --cluster, also on the network,
+     and open the mDNS sockets
+   open the pipe of the child's stderr, on a terminal
+   fork, before any thread, unless --devices=none
+     │
+     ├──────────────────────────────────────┐
+     ▼                                      ▼
+ parent: the coordinator node           child: a render node
+   start oneTBB, the libraries            ignore SIGINT, SIGTERM, SIGTSTP
+   read the hardware; refuse a            hide the progress
+     --devices that names no device       start oneTBB, the libraries
+   read the plan from the stage,          resolve --devices
+     without payloads: the settings,      connect to 127.0.0.1
+     the products' names, the frames        │
+   check the names of the frames' files     │ waits for its welcome
+   look at the run directory: empty,        │
+     resumable, or refused                  │
+   with --cluster: claim the name           │
+     and announce it                        │
+   create the run directory                 │
+   handle the stop signals                  │
+   Coordinate: accept render nodes ◄────────┘
 ```
 
-The fork comes before anything starts a thread. A child forked from a
-process with threads may call only async-signal-safe functions until it
-execs. A lock that another thread held stays held in the child. oneTBB,
-OpenUSD and CUDA all start threads and take locks as they initialize. So
-the parent reads its options and opens its listening sockets, which start
-no thread, and then forks. Each process then starts oneTBB and initializes
-the libraries it uses itself.
+Payloads are the parts of a stage that a program may leave out until it needs
+them. Without them, the plan is quick to read, so a mistake shows before the
+load. [Finding the coordinator node](#finding-the-coordinator-node) says how a
+cluster's name is announced.
 
-The child is the render node, and it behaves as follows:
+The run then goes on in `run::Coordinate`
+(`include/umbra/coordinator/run/coordinator_node.h`) on one side, and
+`service::ServeRun` (`include/umbra/network/service/render_node.h`) on the
+other. A word in brackets is a phase, a step that umbra times:
 
-- It runs `umbra join`'s entry point (`apps/umbra/commands/join.h`). It
-  gets the coordinator node's loopback endpoint instead of a cluster to
-  search. It gets the options already read, `-q` and `UMBRA_LOG` among them.
-- It closes its copies of the parent's sockets.
-- It waits for its welcome as long as its parent lives, not for
-  `kHandshakeTimeout`. The parent starts to accept only once it has read
-  the stage's plan and begun the run. A large stage makes that slow.
-- A parent that ends first closes its listening socket. That resets the
-  connection waiting there, or refuses a later one. The child then ends
-  with no warning of its own, since the parent says why the run ended.
-- It ignores the signals a terminal sends to its foreground process group.
-  Those signals reach the coordinator node too. The coordinator node alone
-  decides whether the run suspends or cancels. It tells this render node as
-  it tells any other.
-- It writes what a standalone render node writes, each line in one
-  `write(2)`. It writes no progress, which the coordinator node shows.
-- It writes through the coordinator node, when that one draws its progress
-  on a terminal. One process alone can keep lines drawn in place: a second
-  writer moves the cursor under them. So the parent opens a pipe before the
-  fork, which starts no thread. The child makes it its stderr, and its
-  writer finds no terminal. After the fork, a thread of the parent
-  (`stderr-relay`) reads the pipe. It writes each whole line above the
-  progress lines, as the parent's own diagnostics (`stderr_relay.h`).
-  Everything on the child's stderr takes that way: a library's messages,
-  the crash report and SIGUSR1's thread stacks too. Off a terminal, and
-  with `-q`, the child inherits the parent's stderr.
-- It keeps the terminal open for SIGQUIT's thread stacks. Ctrl-\ ends the
-  coordinator node too, which then relays nothing. The child waits for it
-  to end, five seconds at most, then writes on the terminal itself. A
-  coordinator node still alive then relays the report instead.
-- It ignores SIGPIPE when its stderr is the pipe. A write there fails once
-  the coordinator node is gone, and the text is dropped. The child still
-  ends on its lost connection.
-- It ends when its connection closes, and the coordinator node reaps it.
-  The coordinator node then writes what the pipe still holds, so the
-  child's last lines show. A child that dies is a render node lost.
+```text
+ coordinator node                        render node
+ open the stage, read the products       (welcomed, waits for the run)
+   and the stage identity, close it
+ reserve the product films                create the devices
+ read the checkpoint, to resume
+              ──── kRun ───────────────►  open the stage [load]
+ compare the  ◄─── kReady: identity ────
+ identities   ──── kAccepted ──────────►
 
-A child that ends before it joins closes no connection the coordinator node
-holds. That happens when it cannot reach the coordinator node or create its
-devices. So the coordinator node asks the parent each round whether its
-child still runs (`RunRequest::awaited`). Without a cluster, the coordinator
-node fails the run once the child has ended and no other render node is in
-the run or joining it. It does not wait for a render node that never comes.
-A child that hangs as it opens the stage still runs. Silent for 5 s, it is
-lost before it joined, and the run fails too. The parent then kills it.
+ for each frame, one after another:
+ announce it  ──── kFrame N ───────────►  sync N [sync], if it is its first
+              ◄─── kCommitted ──────────  commit N on each device [commit]
+                                          sync N+1 meanwhile [sync]
+ hand out     ◄─── kBlockRequest ───────  devices render [render]
+ the passes   ──── kBlock ─────────────►
+ fold the     ◄─── kFilmReady ──────────  a partial film, about every T
+ film         ──── kFilmSend ──────────►
+              ◄─── kFilmHeader, chunks ─
+ show the product film (tev)
+ every pass of N folded: denoise and
+   write N [denoise, write], while N+1
+   is announced and renders
+ report N     ◄─── kFigures of N ───────  once N+1 is announced
 
-`--dry-run` stops the flow after the options are read. It listens on
-nothing, forks nothing and reads no hardware. It does the following:
+ the last frame is written:
+              ──── kEnd ───────────────►  the run is over
+              ◄─── kFigures of the last
+ close the connections                    destroy the devices; the child exits
+ delete the checkpoint, or keep it
+ log the cluster map and the hints
+ withdraw the cluster's name
+ close the sockets, reap the child
+```
 
-1. It initializes the libraries.
-2. It reads the render settings, the products' names and the time codes
-   as the coordinator node does, without payloads.
-3. It checks the frames' file names.
-4. It names the run directory without classifying it. Classifying it is
-   the business of whatever runs the render, such as penumbra
-   ([0056](adr/0056-a-tasks-run-directory-decides-its-state.md)).
-5. It prints one line of JSON on stdout, serialized by `bridge::json`. The
-   line holds umbra's build, its version and commit, then what it
-   resolved. That is the scene, the settings, the settings' directory and
-   the time codes.
+The stage identity holds the digests of the stage's files. It tells whether
+two processes opened the same scene
+(`include/umbra/contract/provenance/stage_identity.h`). T is the film interval,
+which the coordinator node chooses for each render node
+(`include/umbra/coordinator/run/film_interval.h`).
 
-`--dry-run` creates nothing. Its fields are in
+**Why the fork comes first.** A fork copies the process, but only the thread
+that calls it. If another thread holds a lock at that moment, the lock stays
+held in the child, where no thread is left to release it. oneTBB, OpenUSD and
+CUDA all start threads and take locks as they initialize. So the parent only
+reads its options and opens its sockets and its pipe, which start no thread.
+Then it forks. Each process starts oneTBB and initializes its libraries for
+itself.
+
+**The child.** It runs the render node of `umbra join`
+(`apps/umbra/commands/join.h`), with these differences:
+
+- It gets the address of its coordinator node, and searches for none. It
+  inherits the options already read, such as `-q` and `UMBRA_LOG`, and closes
+  its copies of the parent's sockets.
+- It waits up to 24 hours for its welcome, not `kHandshakeTimeout`. The parent
+  welcomes it only once it has read the plan, which takes long for a large
+  stage. In effect, the child waits as long as its parent lives. If the parent
+  ends first, the connection is reset or refused, and the child ends. It
+  leaves the reason to the parent's own message.
+- It ignores SIGINT, SIGTERM and SIGTSTP. A terminal sends its signals to the
+  child as well as to the parent. The coordinator node alone decides whether
+  the run suspends or cancels, and tells this render node as it tells any
+  other.
+- It shows no progress, since the coordinator node shows the run's.
+- It ends when its connection closes.
+
+**One writer on the terminal.** The coordinator node draws its progress in
+place, over and over. A second process that wrote there would move the cursor
+under it. So on a terminal, the child writes through its parent:
+
+```text
+ child ── stderr: a pipe ──► thread stderr-relay ──► writer ──► terminal
+                             parent's own lines ───────┘
+```
+
+- The parent opens the pipe before the fork. Its thread `stderr-relay` starts
+  after it, and writes each whole line above the progress lines
+  (`apps/umbra/stderr_relay.h`).
+- Everything the child writes on stderr takes the pipe, the messages of its
+  libraries, the crash report and SIGUSR1's thread stacks included.
+- SIGQUIT's thread stacks go to the terminal itself. Ctrl-\ ends the
+  coordinator node too, which then relays nothing. The child first waits for
+  it to end, for at most five seconds. If the coordinator node still lives, the
+  child writes to the pipe after all (`apps/umbra/thread_stacks.h`).
+- The child ignores SIGPIPE. Once the coordinator node is gone, what the child
+  writes is dropped, and the child still ends on its lost connection.
+- As the run ends, the coordinator node waits for the child to end, then
+  writes what the pipe still holds.
+
+Off a terminal, and with `-q`, nothing is drawn in place. The child then keeps
+the stderr it inherits.
+
+**A child that never joins.** A child may fail before it joins, for example
+when it cannot create its devices. A run without a cluster has no other render
+node to wait for. So while it has none, in the run or joining, the coordinator
+node asks each round whether the child still runs (`RunRequest::awaited`). It
+fails the run in two cases:
+
+- The child has ended.
+- The child was joining, and was lost. It hangs, for example, as it opens the
+  stage. Then its heartbeats stop, and the coordinator node holds it lost after
+  more than 5 s of silence. The parent gives the process 10 s to end, then
+  kills it.
+
+A slow child is neither: its heartbeats go on while its stage opens.
+
+**`--devices=none`** forks no render node. The coordinator node then renders
+only with the render nodes that join its cluster, so `--devices=none` without
+`--cluster` is a usage error. With a child, the parent reads the hardware too,
+after the fork. It shows the devices, and refuses a `--devices` that names no
+device of the machine.
+
+**`--dry-run`** checks a render without rendering it. It initializes the
+libraries, then reads the plan and checks the names of the frames' files, as a
+render does. It prints one line of JSON on stdout: umbra's version and commit,
+the scene, the settings, the settings' directory and the time codes. It listens
+on nothing, forks nothing, reads no hardware and creates nothing. It does not
+look at the run directory, which is the business of whatever runs the render,
+such as penumbra ([ADR
+0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). The fields are in
 [apps/umbra/README.md](../apps/umbra/README.md#checking-a-render-without-rendering-it).
-penumbra refuses a line of another build than its own. umbra and penumbra
-ship from one release, so the line is not a format that outlives a build
-([Formats that outlive a build](#formats-that-outlive-a-build)).
+penumbra refuses the line of another build than its own. The two ship in one
+release, so the line is not a format that outlives a build ([Formats that
+outlive a build](#formats-that-outlive-a-build)).
 
-`--devices=none` forks no render node. The coordinator node then renders
-only with the render nodes that join its cluster. So without `--cluster`,
-`--devices=none` is a usage error at start. The coordinator node reads the
-hardware too, after the fork, for two reasons. It refuses a `--devices` that
-names no device of the machine, which the child would refuse and never join.
-It also shows the devices.
+#### The frames on a render node
 
-The render node renders as a cluster's render node does (see
-[A distributed render](#a-distributed-render) and
-[Level 2: a coordinator node and its render
-nodes](#level-2-a-coordinator-node-and-its-render-nodes)). Its session does
-the following for each frame:
+The render node of the fork renders as any render node of a cluster does (see
+[A distributed render](#a-distributed-render)). Its session
+(`include/umbra/render/frontend/session/session.h`) opens the stage once and
+keeps it for the run. Each frame takes four steps:
 
-- It syncs the frame through Hydra while the frame before renders.
-- It commits the frame on its devices once the coordinator node announces
-  it.
-- It takes each product's passes from the blocks it is handed.
-- It sends back partial films.
+1. **Sync.** The host reads what the frame needs from the stage. Hydra,
+   OpenUSD's interface to renderers, finds the prims that changed. A prim is
+   one thing of the scene, such as a mesh or a light. The first frame syncs
+   once it is announced. Each later frame syncs while the devices render the
+   one before.
+2. **Commit.** Once the coordinator node announces the frame, each device
+   copies what changed into its own memory (see [A commit](#a-commit)).
+3. **Render.** The devices take passes from the blocks of each product, and
+   the render node sends back partial films.
+4. **Finish.** Once every device is done, the session keeps the frame's
+   figures and drops the rest of the frame.
 
-The first frame builds the chain of Hydra scene indices from the stage to
-the render index. Each later frame applies only the edits made to the
-stage since the last frame, which usdImaging queued. It also moves that
-chain to the frame's time. So only what was edited or varies over time
-syncs again. A prim that depends on others is dirtied with them, through
-Hydra's dependency forwarding. For example, the render settings are
-flattened with their products and vars. They sync again when a product's
-or var's attribute changes or varies. The session prepares no product's
-file. The coordinator node writes the files, on its own machine.
+The first sync builds Hydra's chain from the stage to the render index, its
+table of the prims to render. Each later sync applies the edits made to the
+stage since the last frame, and moves the chain to the frame's time. So only
+what was edited or varies over time syncs again. A prim that depends on others
+is marked as changed with them. For example, the render settings sync again
+when an attribute of one of their products or vars changes. The session writes
+no file.
 
-The render settings are also read without Hydra, through the UsdRender
-schema, by `bridge::usd` (`include/umbra/base/bridge/usd/render_settings.h`). It
-reads the following at a given time code, as umbra's plain types:
+#### Two readers of the render settings
 
-- the RenderSettings prim a render uses, by the name the command line gives
-  or at the stage's `renderSettingsPrimPath`;
-- its products, with the framing they inherit;
-- their vars;
-- the stage's time codes.
+The coordinator node writes the images, so it has to know the products exactly
+as the render nodes do. A render node reads them through Hydra. The
+coordinator node has no Hydra, and reads them through OpenUSD's UsdRender
+schema, with `bridge::usd`
+(`include/umbra/base/bridge/usd/render_settings.h`). If one side left out a
+var that the other kept, the films would be read wrongly.
 
-The coordinator node has no render index, so it reads its products through
-`bridge::usd`. One function of `product`
-(`include/umbra/contract/product/settings_products.h`) holds the rules that
-turn the settings into render products. The rules cover the implicit
-product, the vars umbra renders, and the samples per pixel and their
-default. They also cover the data window and every check of a product. The
-function takes a plain description of the settings prim. The delegate
-describes its synced Hydra prim. The coordinator node describes what
-`bridge::usd` read. A test feeds one stage to both at several time codes.
-The test holds the coordinator node's products equal to the delegate's. So
-the coordinator node converts the settings its render nodes render.
+So the rules are in one function, `ProductsOf`
+(`include/umbra/contract/product/settings_products.h`), and each side only
+describes to it what it read:
 
-Some values only a camera gives: each product's worldToCamera and
-worldToNDC, and its file's pixel aspect ratio. They come from the commit
-of the frame (`kCommitted`) by the first render node to commit it.
+```text
+ prims ──► Hydra ─────► SettingsDescription ──┐
+                                              ├──► ProductsOf ──► products
+ prims ──► UsdRender ─► SettingsDescription ──┘
+```
 
-Each bracketed step in the diagram is a phase. The `ProgressPhase` of core
-times a phase once where it runs, from its start to its end. It reports the
-phase to the app's sink, which writes its line on stderr
-([0023](adr/0023-phases-are-timed-and-reported.md)). A render node's phases
-go into its session's frame statistics
-(`include/umbra/contract/metric/frame_statistics.h`). The render node sends
-them to the coordinator node once the frame is over (`kFigures`). What they
-hold is in **Figures**, in [Level 2: a coordinator node and its render
-nodes](#level-2-a-coordinator-node-and-its-render-nodes).
+`ProductsOf` decides the implicit product, the vars that umbra renders, the
+samples per pixel, the data window and every check of a product. A test reads
+one stage both ways, at several time codes, and holds the products equal
+(`tests/render/frontend/session/render_settings_reader_test.cc`).
 
-The sync's figures come from its prims. Two reads of the clock time each
-prim's sync. The counter the prims share
-(`include/umbra/render/frontend/delegate/sync_counter.h`) sums these times
-per type of prim across Hydra's threads, as work. The counter also sums the
-dicings.
+Three values need the camera, which only a render node holds: a product's
+matrices worldToCamera and worldToNDC, and the pixel aspect ratio of its file.
+The coordinator node takes them from the first render node that commits the
+frame (`kCommitted`).
 
-The coordinator node times what it does itself:
+#### What a render reports
 
-- each product frame's render, from its first pass handed out to its last
-  folded;
-- the product frame's denoise;
-- the product frame's write, whose IO comes from an `IoMeter` of core
-  (`include/umbra/base/machine/io_wait.h`).
+A user wants to know why a frame took as long as it did. No process knows that
+alone. So each render node measures its own work, and the coordinator node
+adds what it sees and makes one report.
 
-The coordinator node reports a frame once the frame is written and every
-render node that rendered it has sent its figures, or is gone
-(`include/umbra/coordinator/run/frame_report.h`). The report has three parts:
+A phase times itself where it runs, from its start to its end
+(`ProgressPhase`, `include/umbra/base/diagnostic/progress.h`), and the app
+writes its line on stderr
+([ADR 0023](adr/0023-phases-are-timed-and-reported.md)). The figures come from
+three places:
 
-- the frame's summary line, at info;
-- the frame's hints;
-- the frame's file of the stats report (`apps/umbra/stats_report.h`).
+- **The render node's session** gives the load, the sync, the commit and the
+  renders of the devices
+  (`include/umbra/contract/metric/frame_statistics.h`). The sync also has the
+  work per type of prim, summed over Hydra's threads
+  (`include/umbra/render/frontend/delegate/sync_counter.h`). The render node
+  sends the figures of a frame once the frame is over, in `kFigures`, or in
+  `kBye` when it was asked to leave.
+- **The coordinator node** times each frame's render, from the first
+  `kCommitted` of the frame to its last pass folded. It times the denoise and
+  the write of each product. An `IoMeter`
+  (`include/umbra/base/machine/io_wait.h`) gives the IO of the write.
+- **A `SystemMeter`** (`include/umbra/base/machine/system_figures.h`) gives the
+  state of the system over the frame, on the coordinator node and on each
+  render node. It holds the major page faults, the memory and CPU limits of
+  umbra's cgroup and what they cost, the CPUs umbra may run on, and the
+  pressure on memory and CPU. Each comes from a file of the cgroup or from a
+  system call, never on a device's thread.
 
-`bridge::json` serializes the stats file, and parses it back for `umbra
-stats`. The coordinator node writes it to `stats.<frame>.json` in the run
-directory, beside the frame's images. It writes the file whole to a
-temporary file, then renames it over its name. So no reader sees half a
-frame. A resumed run replaces only the files of the frames it renders again.
+The coordinator node reports a frame once it is written, and every render node
+that rendered it has sent its figures or is gone. It waits no longer than the
+end of the next frame's render. After the last frame, it waits 5 s at most. The
+report (`include/umbra/coordinator/run/frame_report.h`) goes three ways:
 
-The same figures feed the hints
-([0025](adr/0025-a-run-ends-with-measured-hints.md)). When the figures show
-that the render waited on something outside umbra, a hint says which
-setting of the system would lift the wait. When they show that a setting of
-umbra's held the render back, a hint says which value would lift it. The rules live in `metric`
-(`include/umbra/contract/metric/hints.h`). They are one pure function from a
-frame's statistics and the state of the system to the hints they fire.
+- a summary, in the log at info;
+- the frame's file, `stats.<frame>.json`, beside its images in the run
+  directory (`apps/umbra/stats_report.h`). It is written to a temporary file
+  and renamed, so no reader sees half of it. `umbra stats` reads it. A resumed
+  run replaces only the files of the frames that it renders again;
+- the hints that fired, in the same file under `hints`. The log shows each
+  finding once, at the end of the run.
 
-A `SystemMeter` of core (`include/umbra/base/machine/system_figures.h`)
-gives the state of the system. It starts as the frame starts, and the
-coordinator node reads it as the frame ends. It holds these figures:
+A hint says what held the render back and what to change
+([ADR 0025](adr/0025-a-run-ends-with-measured-hints.md)). The rules are one pure
+function, from the figures of a frame to its hints
+(`include/umbra/contract/metric/hints.h`, which lists them). The coordinator
+node applies them to its own machine and to each render node, and a hint on a
+render node names it. The rules on memory and CPU limits read the figures of a
+`SystemMeter`. The others read these:
 
-- the major faults;
-- the cgroup's memory and CPU limits;
-- the times umbra reached those limits, and the time they throttled umbra;
-- the CPUs umbra may run on;
-- the cgroup's CPU and memory pressure, and the CPU time it used. These
-  are the figures the live progress shows while a phase runs
-  ([0074](adr/0074-the-progress-shows-the-machines-io.md)).
+| Rule | What it compares |
+|---|---|
+| `load-io`, `write-io`, `checkpoint-io` | The time a phase was blocked on IO, against its whole time. The kind of the file system says what else must agree: a local disk, a network mount or an other mount (`include/umbra/base/machine/file_system.h`). |
+| `network-buffer` | The time the devices waited while a film went out, and the largest buffer each end's kernel allows the connection. |
+| `retransmissions` | The TCP segments sent to a render node, and those sent again, from `TCP_INFO` (`Connection::link`). |
+| `film-interval` | What the films cost the coordinator node, against its budget. |
+| `too-few-passes` | The passes of the frame, against the devices that its render data fit. |
+| `device-throttled` | The time that heartbeats said a device was slowed down, against its render time. |
+| `device-share` | The passes of a device, against those of the fastest device of its render node, among the devices the frame fit. Its threshold comes from the combined case of the benchmark `BM_Render`, which renders on a CPU and a GPU at once ([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)). |
 
-Each figure comes from a file of umbra's cgroup v2 or from a system call,
-never on a device's thread.
+The time blocked on IO is the larger of two: the kernel's IO pressure of the
+cgroup, and a sampled time. The kernel's misses most waits on a FUSE or
+virtiofs mount. So each process also samples its own threads, and counts those
+asleep in a read, a write or a sync of a file there
+(`include/umbra/base/machine/wait_sampler.h`,
+[ADR 0076](adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md)).
 
-The coordinator node evaluates the rules on its own machine's figures and on
-each render node's. A hint on a render node's figures names that render
-node. Two kinds of rule read more than these figures:
-
-- The network rules read figures per render node's connection. They read
-  the TCP segments sent to the render node and sent again, from the
-  connection's `TCP_INFO` (`Connection::link`). They read the largest size
-  each end's kernel lets the connection's buffers grow to. They set these
-  against the time the render node's devices waited while its films went
-  out (see **Figures** in
-  [Level 2: a coordinator node and its render
-  nodes](#level-2-a-coordinator-node-and-its-render-nodes)).
-- `too-few-passes` sets the frame's passes against the devices the frame's
-  render data fit.
-- The IO rules read the file system of the phase's file
-  (`include/umbra/base/machine/file_system.h`): a local disk, a network mount or
-  an other mount, from the type of its mount in `/proc/self/mountinfo`.
-  The render node reads the scene's, and sends its kind and type with its
-  figures. The coordinator node reads each product's, and the checkpoint's.
-  They read the larger of two times blocked: the cgroup's IO pressure, and
-  the sampled time of the resource the file is on. The pressure misses a
-  wait on a FUSE or virtiofs mount. So each process samples its own threads
-  for a sleep in a read, a write or a sync on such a mount
-  (`include/umbra/base/machine/wait_sampler.h`,
-  [0076](adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md)).
-- `device-throttled` sets each device's render time against the time its
-  render node's heartbeats said it was slowed down.
-- `device-share` sets each device's passes against those of its render
-  node's fastest device, among the devices the frame fit. Its threshold comes from the
-  combined case of `BM_Render`, which renders on a CPU and a GPU at once
-  ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
-- `checkpoint-io` reads the IO of each checkpoint the coordinator node wrote
-  since the frame before was reported, as `write-io` reads a product's.
-
-The frame's line of the report carries what fired, under `hints`. Each
-finding is logged once. umbra never changes the system, and runs none of
-the commands a hint suggests. Each hint, with what fires it, is in
+umbra never changes the system, and runs none of the commands that a hint
+suggests. Each hint, with what fires it, is in
 [apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#hints-at-the-end-of-a-run).
 
 ### Suspending, cancelling and checkpoints
 
-`umbra render` suspends, cancels and checkpoints its run on the coordinator
-node's side ([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md),
-[0035](adr/0035-only-the-render-node-renders.md)). Its signal handlers set
-the run's `RunControl`
-(`include/umbra/coordinator/checkpoint/checkpoint.h`). The coordinator node
-reads the `RunControl` each round. The render node of its fork ignores the
-signals. The coordinator node holds the checkpoint's films itself, and asks
-no render node for one. What the user sends and sees is in
+A render may take hours, and a frame is in no file until it is whole. So a run
+can stop early in two ways:
+
+- To **suspend** a run is to stop it so that it can go on later. SIGTERM and
+  SIGTSTP (Ctrl-Z) ask for it. The same command resumes the run.
+- To **cancel** a run is to give it up. Two SIGINT (Ctrl-C) within 5 s ask for
+  it. Nothing of the frame in progress is kept. The frames already written
+  stay.
+
+A **checkpoint** is the file that a run goes on from ([ADR
+0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)). The coordinator node
+writes it, since it holds all that a checkpoint needs, and asks no render node
+for anything ([ADR 0035](adr/0035-only-the-render-node-renders.md)).
+`include/umbra/coordinator/checkpoint/checkpoint.h` owns the states of a run
+and what a checkpoint holds. What the user sends and sees is in
 [apps/umbra/README.md](../apps/umbra/README.md#suspending-and-cancelling-a-render).
 
+**From a signal to a decision.** A signal interrupts a thread anywhere, even
+while it holds a lock. So its handler may do very little. It only changes an
+atomic of the `RunControl`, and the coordinator node's thread reads that once
+per round. A round takes one message from the render nodes, or rests 1 ms:
+
 ```text
- signal handler ── SIGTERM, SIGTSTP: suspend ─┐   RunControl, atomics: the
-                ├─ SIGINT: count ─────────────┤   first request wins; once
-                └─ once the run stops: write  │   it stops, signals change
-                   "already suspending; Ctrl-\ │   nothing
-                   ends at once", or          │
-                   "already cancelling; …"    │
-                                              ▼
- coordinator node's thread, each round (between two folds):
-   CancelConfirmation, on the coordinator node's clock: a new interrupt starts
-     a pending cancel for 5 s, its countdown on the progress line ─► a
-     second within them requests the cancel; none, and it lapses
-   RunControl: cancel ─► kEnd, close ─► delete `checkpoint`
-               suspend ─► no block from now on; kStop to every render
-                 node, and to each that joins ─► each sends its films,
-                 which fold, and leaves (kBye), or is lost ─► none left:
-                 the frame before written ─► write `checkpoint`
-   last render node gone, no cluster ─► the frame before written
-     ─► write `checkpoint` ─► the run fails, resumable
-   the frame before could not be written ─► write `checkpoint`, of that
-     frame ─► the run fails, resumable
-   interval past, the frame before written whole ─► copy each product's
-     current buffer and its folded ranges ─► checkpoints' thread
-     (src/coordinator/run/checkpoints.h) writes `checkpoint` while the
-     coordinator node answers its render nodes
+ signal handler                       coordinator node, each round
+ SIGTERM, SIGTSTP: ask to suspend ─┬─► RunControl ─► suspend, cancel
+ SIGINT: count it ─────────────────┘                 or go on
 ```
 
-A run is running until it completes, is suspended, is cancelled or fails.
-The signal handlers are installed once the run directory exists. They only
-store the request in the `RunControl`, an atomic:
+- The first request wins. Once the run suspends or cancels, SIGINT, SIGTERM and
+  SIGTSTP change nothing. The handler says so on stderr, with `write(2)`.
+- SIGQUIT (Ctrl-\) ends umbra at once, at any time.
+- The handlers are in place once the run directory exists. A request made while
+  the coordinator node still opens the stage waits for the first round.
 
-- SIGTERM and SIGTSTP request a suspend.
-- SIGINT is only counted.
-- Once the run suspends or cancels, a signal changes nothing. The handler
-  says so with `write(2)`.
-- Only SIGQUIT ends umbra at once.
+**The second Ctrl-C.** One slip must not throw hours of render away. So
+`CancelConfirmation` (`include/umbra/coordinator/run/cancel_confirmation.h`)
+looks at the count of SIGINT with the coordinator node's clock:
 
-Each round, the coordinator node's `CancelConfirmation`
-(`include/umbra/coordinator/run/cancel_confirmation.h`) reads the count on the
-coordinator node's clock:
+1. A first SIGINT starts a pending cancel of 5 s. A notice counts down, at the
+   end of the progress line, or as one log line off a terminal
+   (`diagnostic::SetProgressNotice`).
+2. A second one in that time requests the cancel.
+3. Without a second one, the cancel lapses, and the next SIGINT asks anew.
 
-1. A first SIGINT starts a pending cancel for 5 seconds. A countdown shows
-   it as the progress notice (`diagnostic::SetProgressNotice`). The app shows
-   the notice at the end of the progress line, or as one log line off a
-   terminal.
-2. A second SIGINT within the 5 seconds requests the cancel.
-3. Without a second SIGINT, the cancel lapses. The next SIGINT asks again.
+**How a run stops early.** In every case, a write of the frame before that
+still goes on ends first, before the checkpoint is written or deleted:
 
-A suspended run and a cancelled run end differently:
+| What happens | What the coordinator node does | The run ends |
+|---|---|---|
+| Suspend | Hands out no more blocks, and sends `kStop` to every render node, and to each that joins. Each device finishes its batch. Each render node sends its films and leaves (`kBye`), or is lost. Once none is left, it writes the checkpoint. | exit status 75 |
+| Cancel | Gives up the frame in progress, sends `kEnd` and deletes the checkpoint. | exit status 130 |
+| The last render node is gone, without a cluster | Writes the checkpoint. | failed, resumable |
+| A frame cannot be denoised or written | Gives up the frame that renders, and writes the checkpoint of the frame that failed. | failed, resumable |
 
-- Suspended, the coordinator node writes the checkpoint once more. It says
-  that the same command resumes the run, and the app exits with 75.
-- Cancelled, the coordinator node deletes the checkpoint, and the app exits
-  with 130.
+If the last frame of the run is already whole when a stop is asked, the run
+completes instead. A run that completes deletes its checkpoint.
 
-From the moment a suspend is requested, no block goes out. That holds
-even for a block that the fold ending a product would answer. Render nodes
-stop on what they hold, and each device finishes the batch it renders.
-They leave once their films have gone (`kStop`, then `kBye`).
+**The periodic checkpoint.** A crash leaves no time to write anything. So the
+coordinator node also writes a checkpoint every 15 minutes
+(`run::kCheckpointInterval`), while the frame renders:
 
-A checkpoint holds each product film's current buffer (`ProductFilm`): the
-passes folded into it, with their ranges. The film's count plane is a part
-of its own, beside its vars' parts (`umbra:samples`). The coordinator node
-copies the films between two folds, on its own thread, which alone folds.
-The render nodes hear nothing of it. Every film carries the ranges of passes
-its means average (`PassRanges`,
-`include/umbra/contract/film/pass_ranges.h`). So a checkpoint knows exactly
-which passes it holds.
+```text
+ coordinator node    … folds │ copy the films │ folds, answers …
+ thread "checkpoint"                          │ compress, write │
+```
 
-Frames render one after another
-([0036](adr/0036-frames-render-one-after-another.md)). A checkpoint holds
-one frame, the current one. While the frame before is written, two rules
-hold:
+It makes the copy between two folds, so the copy is whole. The render nodes
+hear nothing of it (`src/coordinator/run/checkpoints.h`). A crash loses what
+rendered since the last checkpoint: about 15 minutes, or a little more when
+the checkpoint had to wait. Frames that finished after it render again.
 
-- A periodic checkpoint that falls due waits for the write to end.
-- The checkpoint of a suspend, or of a run without render nodes, is
-  written once the write has ended.
+**What a checkpoint holds.** Frames render one after another ([ADR
+0036](adr/0036-frames-render-one-after-another.md)), so it holds one frame. For
+each product, it holds the product film: the mean and the count of each pixel,
+and which passes they are of (`PassRanges`,
+`include/umbra/contract/film/pass_ranges.h`). So a checkpoint says exactly
+which passes are left to render.
 
-A product whose product film the write still held then holds no pass. If
-the run was resumed, it holds its resumed checkpoint's passes instead.
+**Every frame is in its files or in the checkpoint.** The next frame already
+renders while a frame is written. A checkpoint of the next frame would replace
+the last one, and a frame not yet in its files would then be nowhere. Two
+rules prevent that:
 
-So a frame is in its files or in the checkpoint, and a failed write keeps
-it so:
+- A periodic checkpoint waits until every product of the frame before is in
+  its file.
+- The other checkpoints wait until that write has ended. A product of the next
+  frame whose product film the write still held has no pass then. If the run
+  was resumed at that frame, the product has the passes of the checkpoint it
+  came from.
+
+A write may also fail, as on a full disk:
 
 1. The write's thread frees a product film only once the product is in its
-   file. So no periodic checkpoint of the next frame replaces the last one.
-2. The coordinator node finds the failure at its next round.
-3. The coordinator node writes the checkpoint of the frame that failed
-   (`FrameWrite::CheckpointOfFailed`, `src/coordinator/run/frame_write.h`).
-4. The coordinator node reports no such frame, and ends the run with the
-   write's error.
+   file. So the films of the product that failed, and of those after it, are
+   still there.
+2. The coordinator node finds the failure at its next round, and stops the
+   frame that renders. What that frame had rendered is given up.
+3. It writes the checkpoint of the frame that failed
+   (`FrameWrite::CheckpointOfFailed`, `src/coordinator/run/frame_write.h`). The
+   products already written hold no pass there, since their films serve the
+   next frame. A resumed run renders them again. It only writes the others.
+4. It ends the run with the error of the write, and makes no report of that
+   frame.
 
-In that checkpoint, the products written before the failure hold no pass.
-Their films are the next frame's by then, and the products are rendered
-again. The product that failed, and those after it, hold their films,
-folded whole. They are only written. What the next frame had rendered is
-given up.
-
-`checkpoint` (`include/umbra/coordinator/checkpoint/checkpoint_file.h`)
-writes the parts through `bridge::oiio`. It writes them beside the last
-checkpoint, and renames them over it. Every header holds the run's identity:
+**The file.** It is an OpenEXR file named `checkpoint`, in the run directory,
+written through `bridge::oiio`
+(`include/umbra/coordinator/checkpoint/checkpoint_file.h`). The new one is
+written beside the last one and renamed over it, so there is always a whole
+one. Every part names the run it is of:
 
 - umbra's version and commit;
-- the scene and the settings;
-- the SHA-1 of every layer the coordinator node digested as it opened the
-  stage.
+- the scene and the render settings;
+- the SHA-1 of every layer of the stage.
 
-The identity holds no texture, since the coordinator node reads none.
+It records neither the color configuration nor, since the coordinator node
+reads none, any texture. So a resumed run does not notice when one of them has
+changed.
 
-The coordinator node's request and figures carry the checkpoints:
-
-- `RunRequest::checkpoints` says where and how often. The interval is 15
-  minutes of the coordinator node's clock
-  (`run::kCheckpointInterval`).
-- `RunRequest::control` is the `RunControl`.
-- `RunFigures::stopped` says how the run ended. The app maps it to 75 or
-  130.
-- `RunFigures::checkpoints` holds the writes' figures.
+`RunRequest` and `RunFigures` carry all this between the app and the
+coordinator node: `RunRequest::checkpoints` says where and how often,
+`RunRequest::control` is the `RunControl`, `RunFigures::stopped` says how the
+run ended, and `RunFigures::checkpoints` has the figures of the writes.
 
 ### Resuming a run
 
-`umbra render` continues the run whose checkpoint is in the run directory
-([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md),
-[0030](adr/0030-a-run-writes-into-its-own-directory.md),
-[0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)). It
-finds the checkpoint there before anything slow. The resume runs on the
-coordinator node's side (`RunCheckpoints::start`). Before it renders, the
-coordinator node logs three things at info:
-
-- the run directory;
-- the frame it resumes at;
-- how many passes of each of that frame's products the checkpoint holds.
-
-What the user sees of it is in
+`umbra render` has no option to resume. It looks at what the run directory
+holds, and its path follows from what the run renders,
+`<root>/<scene>/<settings>/<frames>`. So the same command finds its own
+checkpoint and goes on from it
+([ADR 0030](adr/0030-a-run-writes-into-its-own-directory.md),
+[ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)). Each
+task of a render farm resumes its own run in this way. What the user sees is in
 [apps/umbra/README.md](../apps/umbra/README.md#resuming-a-render).
 
 ```text
- coordinator node: read `checkpoint` ─► CheckSameRun, FirstFrameToRender
-   ─► refusal: kFailedPrecondition, "the checkpoint cannot be resumed: ..."
- each product frame of the checkpoint's frame:
-   check its file, samples, data window and vars ─► PassLedger(spp, held)
-   its films start ─► ProductFilm::Resume: the checkpoint's counts, means
-   and ranges are the current buffer ─► the render nodes' films fold into it
+ app: a `checkpoint` in the run directory ─► RunCheckpoints::start = kResume
+ coordinator node:
+   read the stage's products and its identity
+   ReadCheckpoint ─► CheckSameRun ─► FirstFrameToRender
+     │ a check fails: "the checkpoint cannot be resumed: ..."
+     ▼
+   each product of the checkpoint's frame:
+     check its file, samples, data window and vars
+     PassLedger(samples per pixel, passes held): hands out the others
+     ProductFilm::Resume: the checkpoint's film is the current buffer
+     the render nodes' films fold into it
 ```
 
-`checkpoint` (`include/umbra/coordinator/checkpoint/resume.h`) reads the
-checkpoint back through `bridge::oiio`'s multipart reader. The coordinator
-node refuses the checkpoint at the first part of the run's identity that
-differs from the current run's. No option overrides the refusal. The films'
-samples are of the scene the checkpoint was rendered from, so they cannot
-serve a different one. The coordinator node also refuses a checkpoint it
-cannot read the same way. A refusal is a usage error that says to remove the
-run directory. The run directory, the checkpoint included, stays as it was.
+**The checks.** The samples of a checkpoint are of the scene as it was. Mixed
+with samples of another scene, they would give an image of neither. So the
+coordinator node compares the identity in the checkpoint with the current
+run's, and refuses at the first difference. It also refuses a checkpoint that
+it cannot read. No option overrides that. A refusal is a usage error, which
+says to remove the run directory. umbra leaves the directory as it is.
+`include/umbra/coordinator/checkpoint/resume.h` owns these checks, and what
+they do not see.
 
-The plan's frames before the checkpoint's frame are skipped. The
-checkpoint's frame is the current frame that every render node's `kRun`
-names. The stats report writes the files of the frames the run renders.
-It replaces the checkpoint's frame's file. The command line's frames name
-the run directory, and the run finds it again by that name. So each task
-of a render farm resumes its own run.
+**Where the run goes on.** The run skips the frames before the checkpoint's.
+That frame is the frame in progress that `kRun` names to each render node, and
+the run replaces its stats file. The frames after it render whole. The
+coordinator node logs the run directory, the frame, and how many passes of
+each product the checkpoint holds.
 
-Each product frame's ledger (`include/umbra/contract/pass/pass_ledger.h`)
-starts with the checkpoint's passes folded. So its counter hands out only
-the other passes:
+**Only the missing passes.** The ledger is the coordinator node's record of
+where each pass is (`include/umbra/contract/pass/pass_ledger.h`). It starts
+with the checkpoint's passes as folded. Its counter, a `pass::PassCounter`,
+hands out the others. For a product of 16 passes:
 
-- The missing passes may be one range up to the samples per pixel, as
-  after a suspend. Then the counter starts at that range.
-- The missing passes may have gaps, as a crash's periodic checkpoint
-  leaves them. Then the `pass::PassCounter` that the ledger holds
-  (`include/umbra/contract/pass/pass_counter.h`) cuts each block at the end of
-  the gap it falls in. So no block spans a held pass.
+```text
+ pass     0       4       8       12      16
+ held     ████████        ████████            the checkpoint
+ missing          ░░░░░░░░        ░░░░░░░░    two gaps, so two blocks at least
+```
 
-The fold (`include/umbra/contract/film/product_film.h`) starts from the
-checkpoint's film, as if one film of those passes had folded. A product
-the checkpoint holds whole ends at once. A product's progress starts from
-the passes held. Every pass thus reaches the fold exactly once. The
-count-weighted mean is the image of a run that never stopped, up to the
-rounding of the fold. The render nodes that render the rest, their number
-and the cluster need not be the first run's.
+- After a suspend, the missing passes are often one range up to the last pass.
+  The counter then starts at that range.
+- A periodic checkpoint may leave gaps, since the render nodes return their
+  passes in any order. The counter then ends each block where its gap ends. So
+  no block spans a pass that the checkpoint holds.
+
+**The same image.** The checkpoint's film counts as one film already folded
+(`include/umbra/contract/film/product_film.h`). Each pass reaches the fold
+once, so the mean is that of a run that never stopped, up to rounding. A
+product that the checkpoint holds whole ends at once, and a product's progress
+starts from the passes held. The devices and the render nodes need not be
+those of the first run.
 
 ### A commit
 
+A device renders from its own memory alone ([ADR
+0013](adr/0013-devices-render-from-their-own-memory.md)). A **commit** brings
+that memory up to date for a frame. The sync has left what changed in the
+**host copies**, the data of each prim in umbra's own types. The render
+delegate, umbra's side of Hydra, compares them with its ledger, the record of
+what the devices hold. The difference is the **change set**: the prims added,
+updated and removed. (This ledger is not the ledger of passes above.)
+
 ```text
- delegate                          device (each, on its own host thread,
- ────────                          once the render node commits the
-                                   frame)
-                                   ─────────────────────────────────────
- build the change set
-   from host copies and ledger
+ render delegate, on the host       each device, on its own host thread
+ ────────────────────────────       ───────────────────────────────────
+ build the change set, as views
+   of the host copies
  update the ledger
- the frame in progress takes the
-   change set, and holds it until
-   the render node commits it ───► apply the ids: drop removed, check
-                                     updated, add new
-                                   copy what changed into its own memory
-                                   keep, refit or rebuild each
-                                     acceleration structure
-                                   rebuild the TLAS
-                                   count its figures; the last device
-                                     ends the commit's phase and has the
-                                     frame release the host copies
- before the next sync, a frame ◄── done (or the render halted)
-   no device will commit
-   releases them
+ the frame in progress holds the
+   change set
+      │ the render node commits
+      │ the frame
+      └──────────────────────────►  apply the ids: drop the removed, check
+                                      the updated, add the new
+                                    copy what changed into its own memory
+                                    keep, refit or rebuild each BLAS
+                                    rebuild the TLAS
+                                    count its figures
+ free the host copies  ◄──────────  the last device ends the phase
 ```
 
-Every device commits on a host thread of its own, once the render node
-commits the frame. The render node commits a frame once the frame before
-is finished and its coordinator node announces this one
-([0036](adr/0036-frames-render-one-after-another.md)). The change set is
-read only during the commit. After the commit, a device holds everything
-it renders from, and reads nothing else while it renders.
+A BLAS is the structure that finds what a ray hits in one mesh. The TLAS is the
+one over the whole scene (`include/umbra/device/memory/accel_update.h`).
 
-The change set views the host copies. So the host copies live until every
-device has committed the frame. The frame in progress that owns the change
-set (`src/render/frontend/session/frames_in_progress.h`) releases them:
+**When.** The render node commits a frame once the frame before is finished and
+its coordinator node has announced this one ([ADR
+0036](adr/0036-frames-render-one-after-another.md)). Until then, the frame in
+progress keeps the change set from the devices.
 
-- The last device to commit has the frame in progress release them, on
-  that device's thread.
-- Some device may never commit, as when the frame was not handed to the
-  devices or the render halted. Then the next frame releases them as it
-  begins. It does so once no device can still read them, and before its
-  sync writes them.
+**Who frees the host copies.** The change set does not copy the prims' data. It
+points into the host copies. So they have to live until every device has
+committed, and to be free before the next sync writes over them. The object of
+the frame in progress takes care of both
+(`src/render/frontend/session/frames_in_progress.h`):
 
-As it commits, each device counts its own figures
-(`include/umbra/contract/metric/commit_figures.h`):
+- Most often, the last device to commit frees them, on its own thread.
+- A device may never commit, when the frame is not handed to the devices, its
+  commit fails, or the render halts. The frame then frees them as the next
+  frame begins, once no device can still read them.
 
-- the bytes its allocations hold after the commit;
-- the bytes it copied;
-- its structures kept, refitted and rebuilt;
-- its TLAS's instances;
-- the time of each part.
+**A device without enough memory.** It sits out this frame and the rest of the
+run, and the other devices render on
+(`include/umbra/device/pipeline/frame_render.h`).
 
-A CPU device counts what Embree allocates for it, through Embree's memory
-monitor. The monitor charges each allocation to the device whose arena
-makes it. Once that device has gone, the monitor charges an allocation to
-no device, even when a oneTBB pool thread of its arena lingers. A GPU
-device counts the CUDA memory umbra allocates on its GPU. It hands its
-figures back across the module's ABI as plain data.
+**The figures.** Each device counts its own commit
+(`include/umbra/contract/metric/commit_figures.h`): the bytes that it holds and
+copied, the structures kept, refitted and rebuilt, the instances of the TLAS,
+and the time of each part. The last device to commit gathers them into the
+frame's statistics. The info line of the commit ends with the bytes held,
+summed over the devices. The debug log has one line per device.
 
-As each device commits, the frame in progress keeps its figures. The last
-device to commit reads them into the frame statistics, on its own thread.
-The commit's info line ends with the bytes held, summed over the devices.
-Each device's figures go to the debug log, one line per device.
+How a device counts its memory depends on its kind:
+
+- A CPU device has its acceleration structures from Embree. Embree reports each
+  allocation to umbra's memory monitor, but not for which device. The monitor
+  runs on the thread that allocates, so it charges the device whose arena, its
+  group of oneTBB threads, that thread is in. Once a device is gone, nothing is
+  charged to it, even when a thread is still in its arena
+  (`src/device/cpu/embree_memory.h`).
+- A GPU device counts every buffer that umbra allocates on it. Its code is a
+  module built apart, and the figures cross to umbra as plain data
+  (`include/umbra/device/gpu/module_abi.h`).
 
 ### Sample passes from one counter
 
-```text
- coordinator node: each product frame's ledger hands out blocks of passes,
-   0 up to the product's samples per pixel
+Several devices render one product together, and some are much faster than
+others. If each got the same share, the fast ones would stand still at the
+end. A fair split would need their speeds beforehand, and those change with the
+scene. So nobody splits the work beforehand. The devices take small batches of
+passes from one counter, and a faster device comes back more often
+([ADR 0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md),
+`include/umbra/contract/pass/pass_counter.h`):
 
- render node: the product's counter, fed by its blocks (BlockFeed)
- cpu0 ── take batch (~100 ms) ─► render into its device film ─► take batch ─► …
- cpu1 ── take batch (~100 ms) ─► render into its device film ─► …
- gpu0 ── take batch (~100 ms, in waves) ─► render into its device film ─► …
-              │ a partial film due, or a device waiting for passes:
-              │ after the batch rendering, each hands its device film over
-              ▼   and restarts it at zero passes
- partial film: the hand-overs merged, weighted by count ─► coordinator node,
-   which folds it into the product film
+```text
+ coordinator node: each product's ledger hands out blocks of its passes
+
+ render node: the product's counter, fed by the blocks (BlockFeed)
+ cpu0 ── take a batch ─► render it into its device film ─► take a batch ─► …
+ cpu1 ── take a batch ─► render it into its device film ─► …
+ gpu0 ── take a batch ─► render it into its device film ─► …
+              │ a partial film is due, or a device waits for passes:
+              │ each device hands its device film over after its batch,
+              ▼ and starts again from zero passes
+ partial film: the device films merged, each pixel weighted by its count
+              │
+              ▼
+ coordinator node: folds it into the product film
 ```
 
-A sample pass is one sample of every pixel. Pass s draws sample s of each
-pixel's sequence at the frame. So a pass computes the same on any device
-and on any render node
-([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)).
+- Pass s draws sample s of each pixel. So a pass computes the same on any
+  device and on any render node.
+- A device film holds the mean of the samples that its device rendered, and
+  each pixel's count of them. The merge and the fold weigh each pixel by its
+  counts. So the result is the mean of every sample of the pixel.
+- Who renders which passes changes from run to run, and so does the rounding
+  of the means. The image is the same up to that rounding.
 
-Each device takes batches of passes from its product's counter. The blocks
-the coordinator node hands its render node feed that counter. A faster
-device simply takes more. A device film holds the running mean of its
-device's samples, and each pixel's count of them. The merge into a partial
-film weighs each pixel by its counts. The coordinator node's fold of the
-partial films does too. The result is the mean of every sample of the pixel.
+**The size of a batch.** In a short batch, the costs that do not depend on the
+passes take most of the time. A long batch keeps others waiting. So a batch
+lasts about 100 ms on every device (`kBatchTarget`). Each device keeps its time
+per pass, as a moving average over the whole run, and sizes a batch as the
+least of three numbers
+([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md),
+`include/umbra/contract/pass/batch_size.h`):
 
-A batch lasts about 100 ms on every device (`kBatchTarget`,
-`include/umbra/contract/pass/batch_size.h`). Its size follows these rules
-([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)):
+1. **What it renders in 100 ms.**
+2. **Its share of the passes at hand.** At the end of a product, one device
+   must not take all that is left. So while others take passes too, a device
+   takes at most a share that follows its speed. With L the passes at hand, r
+   the device's rate and R that of the others together, the share is
+   ⌈L·r / (r + R)⌉. Until every device shows its time, it is one part in 2D,
+   for D devices.
+3. **What it ends in time.** One pass of a slow device may last longer than the
+   rest of the product on the faster ones. So a device takes b passes only if
+   it ends them by the time the others have rendered what it leaves ([ADR
+   0078](adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md)).
+   With t its time per pass, and E(k) the time in which the others end their
+   batches and then k more whole passes
+   (`include/umbra/contract/pass/other_devices.h`), that is b·t ≤ E(L − b). The
+   fastest device, and a device alone, have no such limit.
 
-- A device's first batch of the run is one pass.
-- Each later batch is the target over the device's time per pass. That
-  time is the device's time per sample, one pass of one pixel, times the
-  product's pixels. An exponential moving average smooths it. The device
-  keeps it from one product and one frame to the next.
-- A batch holds at most what the feed holds at hand.
-- While other devices take from the product, a batch holds at most the
-  device's share of what the feed holds. The share is ⌈L·r/(r + R)⌉, for L
-  the passes at hand, r the device's rate and R the others' summed rate.
-  Until every device that takes shows a time, it is one part in 2D, for D
-  devices. So no device takes the last passes while the others wait.
-- A device of time per pass t takes b passes only if b·t ≤ E(L − b)
-  ([0078](adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md)).
-  E(k) is the time the other devices need to end the batches they render,
-  then k whole passes (`other_devices.h`). Each device shows its time, and
-  when its batch ends, to the others in the counter's `Takers`, lock-free.
-  The fastest device, and a device alone, have no such limit.
-- A device the limit gives no pass steps aside. It leaves a counter of its
-  own. On a feed, it hands its film over, as before any wait, and waits
-  until a block arrives, the passes at hand run out, or the devices that
-  take change. The last device that takes never steps aside. So the
-  product's tail is the faster devices' last batch.
-- The render pass tells each counter how many devices take from it. A
-  device that starts a product before all of them have joined cannot tell
-  how fast the rest will go. Its first batch of the product is then one
-  pass.
+For example, a CPU at 10 ms per pass and a GPU at 1 ms have 16 passes left. The
+CPU could render 10 in 100 ms, its share is 2, and it ends only 1 in time. So
+it takes 1. With 5 passes left, it takes none.
 
-The cut of the passes changes from run to run. How the running means round
-changes with it. An image is the same up to rounding, on one device too.
+A first batch is one pass in two cases. The device has no time yet, in its
+first batch of the run. Or other devices are still to reach the product, and
+nobody knows how fast they are.
 
-The products of a frame overlap on the devices:
+The devices show each other their times through atomics, without a lock
+(`include/umbra/contract/pass/takers.h`).
+
+**Stepping aside.** A device that may take none steps aside. On a render node,
+it hands its film over and waits. It looks again when a block arrives, when the
+passes at hand run out, or when the devices that take change. On a counter
+without a feed, it leaves the product. The last device that takes never steps
+aside, so someone always renders the last passes.
+
+**From product to product.** The time at the end of a product in which devices
+wait for the last batches is its tail. To use it, each device goes on by
+itself. Each product has its own counter, and each device its own film of it:
 
 ```text
  cpu0 ── product 0 ─────────┐── product 1 ──────────────────┐── product 2 ── …
@@ -1863,45 +1926,36 @@ The products of a frame overlap on the devices:
                                       product 1
 ```
 
-Each product has its own counter, and each device its own film of it. A
-device that finds no pass left in a product moves to the next at once. The
-devices that hold the product's last batches finish them meanwhile. No
-device waits out the product's tail
-(`include/umbra/device/pipeline/frame_render.h`).
+- A device goes through the products in order. It leaves a product whose feed
+  is empty for one whose feed holds passes.
+- An empty feed is not the end of its product. Another render node may be lost,
+  and its passes may come here. The device then goes back to render them. An
+  empty block says that the product has every pass, and ends the feed for good.
+- The render node finishes the products in order, each once every device has
+  left it for good. The product's last partial film then goes.
+- A product's render phase runs from the first device that reaches it to the
+  last that leaves it. Its progress line shows once the products before it are
+  finished, so one line is drawn at a time.
 
-Each device's host thread renders the products in order. It leaves a
-product whose feed holds nothing for one whose feed holds passes. It comes
-back when the product is given passes again, as when a lost render node's
-passes return. The render node finishes the products in order. Once every
-device has left a product for good, the product's feed has ended. Its last
-partial film then goes, while the devices render the later products.
+**When a device fails**, its render node halts, unless the device can sit out.
+To halt, the counter of every product not finished stops, each device finishes
+its batch, and none starts another product or commits another frame. The error
+names the device.
 
-A product's render phase starts on the first device that reaches it. Its
-progress line shows once the products before it are finished, so one line
-is drawn at a time. Its time runs from that start to the last device's
-return.
-
-A device that fails halts every device of its render node. The counter of
-every product not finished stops, and each device finishes the batch it
-renders. No device then commits a frame or starts a product it has not
-started. The error names the device.
-
-A GPU that fails as it renders, with an error other than "out of memory",
-sits out the rest of the run instead
-([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
-It tells its counter the passes it lost: those in its film since its last
-hand-over, and the batch it was rendering. The counter's feed sends them
-back to the coordinator node, which hands them out again. The GPU commits
-no later frame. Its render node counts it as sat out, as a device out of
-memory. The GPU halts the render as any device does in four cases:
+A GPU that fails as it renders sits out the rest of the run instead ([ADR
+0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)). It
+tells its counter which passes it lost: those of its film since its last
+hand-over, and those of its batch. They go back to the coordinator node, which
+hands them out again (`kPassesLost`). The GPU commits no later frame. It halts
+the render as any other device does in these cases:
 
 - it ran out of memory as it rendered;
-- its counter has no feed that takes passes back, as a counter of its own;
+- its counter has no feed that takes passes back;
 - no other device of its render node is left in the run;
-- the render is already halting.
+- the render is halted already.
 
-Frames do not overlap on the devices
-([0036](adr/0036-frames-render-one-after-another.md)):
+**From frame to frame.** Products overlap on the devices, and frames do not
+([ADR 0036](adr/0036-frames-render-one-after-another.md)):
 
 ```text
  host ── sync N+1 ───────────────┐            ┌─ sync N+2 ─ …
@@ -1909,13 +1963,16 @@ Frames do not overlap on the devices
  gpu0 ── N: product 0 ── product 1 ─┘ commit N+1 ── N+1: …
 ```
 
-The host syncs frame N+1 while the devices render N, and holds it from them.
-Once N is finished and the coordinator node announces N+1, the render node
-commits N+1 on every device. It does so through the frame pipeline
-(`FramePipeline`, `include/umbra/device/pipeline/frame_render.h`). The
-pipeline's device threads persist across the frames. No device ever holds
-two frames. Each frame in progress owns its passes, films and render
-buffers. They are created for it and destroyed once it is finished
+Passes of frame N may come back to be rendered again. A device that had gone on
+to N+1 would no longer hold the data for them. So the render node commits N+1
+only once N is finished and N+1 is announced, and no device ever holds two
+frames. The host syncs N+1 meanwhile, so the devices do not wait for the sync.
+
+The frame pipeline (`FramePipeline`,
+`include/umbra/device/pipeline/frame_render.h`) takes the devices through the
+products and the frames. It has one host thread per device, which lasts for the
+run. Each frame in progress owns its passes, films and render buffers, and
+destroys them once it is finished
 (`src/render/frontend/session/frames_in_progress.h`).
 
 ### A distributed render
