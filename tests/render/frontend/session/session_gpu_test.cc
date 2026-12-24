@@ -3,18 +3,25 @@
 //
 // Tests that a render end to end
 // (include/umbra/render/frontend/session/session.h) gives the same image on
-// the GPU as on the CPU. The test syncs the example Cornell box,
-// examples/cornell_box.usda, through Hydra into each device. It compares the
-// albedo, the normal and the depth of what the camera rays meet first, and
-// the color, the light that the paths carry.
+// the GPU as on the CPU. The devices of a render share the samples of one
+// image. If a GPU saw another scene than the CPU does, that image would be a
+// mix of the two.
 //
-// The two renders share all but each device's own part: the same stage, the
-// same sync, the same single-source camera rays and sampler. So their device
-// films agree within the integrator's tests of two device films
-// (tests/render/backend/integrator/device_agreement.h). Its reasons hold here
-// as for the device's own comparison (tests/device/gpu/module_test.cc). This
-// test adds what a stage brings: the materials, lights and camera as the render
-// delegate syncs them. A change set made by hand leaves those out.
+// The test syncs the example Cornell box, examples/cornell_box.usda, through
+// Hydra into each device. It compares what the camera's rays meet first: the
+// albedo, the share of light that the surface sends back, the normal, the
+// direction that the surface faces, and the depth. It also compares the color,
+// the light that the paths carry
+// (include/umbra/render/backend/integrator/indirect_light.h).
+//
+// Why they agree. The two renders share all but each device's own part: the
+// same stage, the same sync, the same single-source camera rays and sampler.
+// tests/render/backend/integrator/device_agreement.h says why the films then
+// agree but for rounding and a few pixels at edges, and how it compares them.
+//
+// What this test adds. tests/device/gpu/module_test.cc compares the devices
+// too, on a change set made by hand. Here the materials, lights and camera come
+// from a stage, as the render delegate syncs them.
 //
 // A layer of the test's own renders the example smaller and with fewer
 // samples than the example's settings: 128 × 128 pixels at 4 samples each.

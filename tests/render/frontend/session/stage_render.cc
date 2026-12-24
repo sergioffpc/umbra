@@ -1,19 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Renders a test's stage. tests/render/frontend/session/stage_render.h says
-// what a StageRender is. It works in three steps:
+// How a test's stage is rendered. tests/render/frontend/session/stage_render.h
+// says what a StageRender is. It works in three steps:
 //
 // 1. Initialize the libraries once per process, as umbra's commands do.
 //    Initialize only the libraries that a render on the CPU reads.
-//    a. Under ThreadSanitizer, OpenUSD runs its own work on one thread.
-//    b. OpenUSD's parallel loops run on oneTBB, through oneTBB headers
-//       inlined into OpenUSD's libraries. Those libraries are not
-//       instrumented.
-//    c. So TSan does not see the waits that order OpenUSD's tasks. It
-//       reports races between the tasks, and with umbra's code that later
-//       reuses their stack. sanitizers/tsan.supp says the same of Embree.
-//    d. The devices and the render keep their own threads.
 // 2. Make a scratch directory of its own, under GoogleTest's temporary
 //    directory. Write the stage's text into it as scene.usda.
 // 3. Open the session on cpu0, or on the devices given. A WholePasses
@@ -23,6 +15,15 @@
 //    b. The devices hand their films over only once done.
 //    c. WholePasses keeps the last partial film, which holds every pass.
 //       It keeps the film plane by plane, by the source of each var.
+//
+// Under ThreadSanitizer. ThreadSanitizer (TSan) finds data that two threads
+// touch at once with nothing to order them. It only sees the code that is
+// compiled for it. OpenUSD's libraries are not. Their parallel loops run on
+// oneTBB, whose code is inlined into them. So TSan does not see the waits that
+// order OpenUSD's tasks. It reports races between the tasks, and with umbra's
+// code that later reuses their stack. sanitizers/tsan.supp says the same of
+// Embree. So under TSan OpenUSD runs its own work on one thread. The devices
+// and the render keep their own threads.
 
 #include "stage_render.h"
 
@@ -159,8 +160,9 @@ class NoPartialFilms final : public contract::product::FilmSchedule {
 // The planes of one product's device films, merged and keyed by the source
 // of their var, with the passes they hold.
 struct ProductPlanes {
-  // See ProductPlanes.
+  // The pixels of each var, row by row, by the var's source.
   std::map<contract::product::VarSource, std::vector<float>> planes;
+  // The passes that the planes hold.
   contract::film::PassRanges ranges;
 };
 
@@ -244,6 +246,7 @@ class WholePasses final : public contract::pass::ProductPasses {
   std::map<std::size_t, contract::pass::PartialFilms*> films_;
   // The planes of each product of the frame rendered last.
   std::map<std::size_t, ProductPlanes> rendered_;
+  // The schedule that every product gets.
   NoPartialFilms schedule_;
 };
 

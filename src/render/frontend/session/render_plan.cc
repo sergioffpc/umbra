@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the render plan of a stage is read from its layers, before the stage
-// is loaded and without Hydra. The contract is ReadRenderPlan's, in
-// include/umbra/render/frontend/session/session.h.
+// How the render plan of a stage is read, before the stage is loaded.
+// include/umbra/render/frontend/session/session.h says what a render plan is
+// for.
+//
+// The reading is quick for two reasons. It opens the stage without its
+// payloads, the parts that a program may leave out. They may hold most of a
+// large scene (include/umbra/base/bridge/usd/stage.h). And it builds nothing of
+// Hydra, so it converts no prim.
 //
 // 1. FindRenderSettings opens the stage without its payloads, and finds
 //    the RenderSettings prim by its name.
 // 2. ReadRenderPlan opens the stage without its payloads again.
-// 3. It loads the settings' prim and its products' prims alone, in case
-//    payloads hold them.
-// 4. It reads the products' names through UsdRender, and the stage's time
-//    codes. Nothing of Hydra is involved.
+// 3. The settings, their products and their vars may lie in a payload. So
+//    ReadRenderPlan loads each of these prims alone, without the prims below
+//    it, before it reads it.
+// 4. It reads the products' names and vars through UsdRender, OpenUSD's schema
+//    of render settings, and the stage's time codes.
 
 #include <pxr/base/tf/token.h>
 #include <pxr/pxr.h>

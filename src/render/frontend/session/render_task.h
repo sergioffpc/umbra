@@ -1,33 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// umbra's render task, which runs in HdEngine::Execute, and the render
-// buffers it renders each product into.
+// umbra's render task: the code of umbra that Hydra runs in the middle of a
+// frame. It joins the sync, the commit and the render of the frame.
 //
-// Hydra runs a frame as tasks. HdEngine::Execute does three things in order:
+// The problem. Hydra, OpenUSD's framework for renderers, runs a frame in one
+// call, HdEngine::Execute. It syncs the prims, the objects of the stage, in an
+// order of its own (include/umbra/render/frontend/delegate/hydra.h). But the
+// meshes depend on choices that are umbra's. A mesh that moves is sampled while
+// the camera's shutter is open. A smooth surface is cut into triangles that
+// look small from the camera. So umbra has to look at the camera after it has
+// synced, and before any mesh syncs.
 //
-// 1. It syncs the prims, and the tasks' Sync among them.
-// 2. It has the render delegate commit.
-// 3. It runs each task's Execute.
+// The solution. HdEngine::Execute takes a list of tasks, and calls each task at
+// fixed points of the frame. umbra gives it one task. The frame then runs like
+// this:
 //
-// umbra has one task, which steers both halves of the render delegate's
-// sync-then-commit model (include/umbra/render/frontend/delegate/hydra.h):
+//   what syncs or runs                what the render task does
+//   1. render settings
+//   2. cameras, lights, materials
+//   3. the task's Sync                chooses the shutter and the dicing view,
+//                                     and places the lights
+//   4. meshes, in parallel
+//   5. the task's Prepare             keeps the render index
+//   6. the render delegate's          -
+//      CommitResources
+//   7. the task's Execute             prepares the products, and holds the
+//                                     frame for the devices
 //
-// - Its Sync runs between the sprims and the rprims. It has the delegate
-//   choose the shutter, the dicing view and the lights' placement.
-// - Its Execute prepares the frame's render products, with the change set
-//   that the commit built. The devices get them once the session commits the
-//   frame (FrameInProgress::Hand).
+// Hydra calls the prims of step 1 bprims, those of step 2 sprims, and those of
+// step 4 rprims. Step 6 builds the change set, the list of what the devices
+// have to change.
 //
-// The devices render the frames one after another
-// (include/umbra/device/pipeline/frame_render.h). Each device moves to the next
-// product as it finds no pass left in its own. So the host syncs the next frame
-// while the devices render one. Then the task finishes the frame (Finish).
+// The task renders nothing itself. In step 7 it prepares the frame's render
+// products, the image files (include/umbra/contract/product/render_vars.h). For
+// each it makes the render buffers, the memory that the image goes into. The
+// session gives the frame to the devices later, when it commits the frame
+// (FrameInProgress::Hand). The devices then render it on threads of their own
+// (include/umbra/device/pipeline/frame_render.h). So HdEngine::Execute returns
+// before the frame renders, and the host can sync the next frame. At the end,
+// the session has the task finish the frame (Finish).
 //
 // Each frame's render passes and render buffers belong to the frame in
 // progress (src/render/frontend/session/frames_in_progress.h), which the task
-// fills. include/umbra/contract/product/render_vars.h explains render products
-// and the render vars that a buffer holds.
+// fills.
 
 #pragma once
 
@@ -63,18 +79,19 @@ namespace umbra::render::frontend::session {
 
 namespace pxr = PXR_NS;
 
-// umbra's task that runs in HdEngine::Execute. It syncs the rprims of the
-// purposes that the settings include, over the shutter it chooses. Once the
-// delegate has built the frame's change set, the task gives the frame in
-// progress what the commit gave. Then it prepares each product of the
-// committed settings:
+// umbra's task that runs in HdEngine::Execute, as the file description says.
+// The meshes it has Hydra sync are those of the purposes that the settings
+// include. A purpose is a mark of the stage, such as "render" or "proxy", that
+// says what a prim is for. Once the delegate has built the frame's change set,
+// the task gives the frame in progress what the commit gave. Then it prepares
+// each product of the committed settings:
 //
 // - Each product gets a render pass of its own. The pass keeps the
 //   product's figures in the frame's statistics.
 // - Each product renders into render buffers that the task creates for the
 //   frame. They are set to 0 and sized to the product's data window.
-// - A product has one buffer per render var. Hydra binds it by the AOV name
-//   AovName of the var's source.
+// - A product has one buffer per render var. Hydra calls a render var an AOV,
+//   and binds the buffer by an AOV name, which AovName gives.
 // - A product with a denoised var also has one buffer per denoise input
 //   that it has no var of. The coordinator node denoises from those inputs.
 // - Each product takes its passes from the feed of its index among the
@@ -82,8 +99,8 @@ namespace pxr = PXR_NS;
 //   films.
 //
 // The frame owns the passes, the buffers and the pass states that bind them.
-// So a frame prepares while the frame before renders. The frame holds them
-// from the devices until the session commits it.
+// So the task can prepare a frame while the frame before renders with its own.
+// The frame holds them from the devices until the session commits it.
 class RenderTask final : public pxr::HdTask {
  public:
   // Syncs the prims of the render index whose render delegate is `delegate`.
@@ -94,10 +111,19 @@ class RenderTask final : public pxr::HdTask {
              pxr::SdfPath settings,
              contract::pass::ProductPasses& passes UMBRA_LIFETIMEBOUND);
 
-  // Runs after the sprims sync and before the rprims. It reads the render
-  // tags of the settings. Then it has the delegate choose the shutter, choose
-  // the dicing view, and place the lights, in that order. Each step depends
-  // on the one before. It always leaves the task clean.
+  // Runs after the cameras and lights sync, and before the meshes. It takes
+  // these steps, in this order, since a later one needs an earlier one:
+  //
+  // 1. It reads the render tags, Hydra's name for the purposes that the
+  //    settings include.
+  // 2. It has the delegate choose the shutter.
+  // 3. It has the delegate choose the dicing view, the camera's view over the
+  //    shutter, by which smooth surfaces are cut into triangles
+  //    (include/umbra/render/frontend/subdivision/dicing.h).
+  // 4. It has the delegate place the lights with those render tags, over the
+  //    shutter.
+  //
+  // It always leaves the task clean, so Hydra takes it as synced.
   void Sync(pxr::HdSceneDelegate* UMBRA_NULLABLE delegate,
             pxr::HdTaskContext* context, pxr::HdDirtyBits* dirty_bits) override;
   // Keeps `index`, the render index that Execute creates the render passes

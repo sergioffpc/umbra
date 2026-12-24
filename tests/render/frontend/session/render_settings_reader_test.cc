@@ -2,20 +2,29 @@
 // Copyright The Umbra Authors
 //
 // Tests that the coordinator node and the render delegate agree on the render
-// products. The coordinator node converts the products from the render settings
-// read without Hydra (include/umbra/coordinator/run/products.h, through
-// include/umbra/base/bridge/usd/render_settings.h). The render delegate commits
-// its products through Hydra (Session::synced). The coordinator node sizes its
-// films and names its products from its own. Its render nodes render the render
-// delegate's. So the two must agree plane for plane. The test compares them at
-// several time codes of a stage whose products animate their framing.
+// products, the image files that a render writes.
 //
-// Both convert through one function of `render`
-// (include/umbra/contract/product/settings_products.h), each from its own
-// reader. The test compares each product field by field: its file, its framing,
-// its data window, its samples per pixel and its vars. It computes none of the
-// rules again. The coordinator node's file is the render node's, resolved
-// against the directory the coordinator node writes into.
+// Two programs read the same settings. The coordinator node directs the render,
+// and the render nodes compute the images. Both need to know each image's size
+// and what its pixels hold. Each reads that from the stage in a way of its own:
+//
+// - the coordinator node reads it without Hydra
+//   (include/umbra/coordinator/run/products.h, through
+//   include/umbra/base/bridge/usd/render_settings.h). It sizes its films and
+//   names its files from that;
+// - a render node's render delegate gets it through Hydra, OpenUSD's framework
+//   for renderers (Session::synced). The devices render by that.
+//
+// If the two disagreed, the films that a render node sends would not fit those
+// of the coordinator node.
+//
+// What the test compares. Both sides convert what they read through one
+// function (include/umbra/contract/product/settings_products.h). So the test
+// does not check the rules again. It compares each product field by field: its
+// file, its framing, its data window, its samples per pixel and its vars. The
+// coordinator node's file is the render node's, resolved against the directory
+// that the coordinator node writes into. The test compares the products at
+// several time codes of a stage, as their framing changes over time.
 
 #include <gtest/gtest.h>
 #include <pxr/usd/usd/stage.h>
@@ -44,10 +53,11 @@ constexpr base::quantity::TimeCode kFirst(1.0);
 constexpr base::quantity::TimeCode kLast(3.0);
 
 // An empty scene seen by one camera, through settings of two products:
-// - beauty animates its resolution, an integer held from sample to sample,
-//   and its data window, which is interpolated. It authors its own framing
-//   and samples. It orders a primvar var, which devices leave at 0, and a
-//   raw var umbra does not render, which is left out.
+// - beauty animates its resolution and its data window, the part of the image
+//   to render. Between two authored times, OpenUSD holds a resolution, which
+//   is of integers, and blends a data window. beauty authors its own framing
+//   and samples. It orders a primvar var, which devices leave at 0, and a raw
+//   var umbra does not render, which is left out.
 // - aux inherits all of the settings' attributes, the camera and the
 //   disabled depth of field among them.
 constexpr std::string_view kStage = R"usda(#usda 1.0

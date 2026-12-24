@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// StageRender renders a USD stage end to end inside a test. It takes the
-// same public way in as a render node
+// StageRender renders a USD stage end to end inside a test. A stage is a scene,
+// as OpenUSD puts it together from its files
+// (include/umbra/base/bridge/usd/stage.h). In umbra, two processes share a
+// render. A render node renders, and a coordinator node hands out the work and
+// collects the images. A test would need both. StageRender does it in one
+// object. It calls the session as a render node does
 // (include/umbra/render/frontend/session/session.h):
 //
 // 1. StageRender writes the stage's text to a file of its own.
@@ -10,19 +14,22 @@
 //    the test gives.
 // 3. Each RenderFrame starts, commits and finishes one frame alone. It
 //    syncs the stage through Hydra, commits it to the devices and renders
-//    its products.
+//    its products, the image files.
 //
-// StageRender stands in for the coordinator node. It hands out every pass of
-// each product at once. It keeps the last partial film of each product,
-// which holds every pass. The test reads that film by var. The result is
-// the image a coordinator node folds from the partial films of one render node.
-// StageRender writes no product file. It removes the scratch directory
-// that holds the stage when it is destroyed.
+// StageRender also stands in for the coordinator node. That one hands out
+// sample passes, one sample of every pixel each, and folds the partial films
+// that come back (include/umbra/contract/pass/product_passes.h). StageRender
+// hands out every pass of each product at once. So the last partial film of a
+// product holds every pass, and is the whole image. The test reads it by render
+// var, one quantity per pixel such as the color
+// (include/umbra/contract/product/render_vars.h). StageRender writes no product
+// file. It removes the scratch directory that holds the stage when it is
+// destroyed.
 //
 // A test that builds its stage in memory with OpenUSD hands it in as text,
 // from its root layer's ExportToString. A test that edits the stage between
-// frames edits the layer at scene(). OpenUSD's layer registry gives the
-// test the same layer that the session's stage holds.
+// frames edits the layer at scene(). OpenUSD keeps one copy of each open layer
+// in a process, so the test and the session's stage hold the same one.
 
 #pragma once
 

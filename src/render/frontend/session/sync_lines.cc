@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The debug lines of loading the stage and of the sync are written here.
-// src/render/frontend/session/sync_lines.h says what each line says.
+// How the debug lines of loading the stage and of the sync are worded.
+// src/render/frontend/session/sync_lines.h says what each line is for.
 //
 // 1. Counts go through base::diagnostic::FormatCount, and times through
 //    FormatDuration. Those formats are fixed by

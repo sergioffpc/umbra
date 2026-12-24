@@ -1,71 +1,91 @@
 # session
 
-The session: the API a render node opens. `OpenSession` loads a USD stage
-into a `Session`. The session renders the stage frame by frame on the render
-node's devices, through umbra's render delegate
-(`docs/adr/0012-umbra-is-a-hydra-renderer.md`,
-`docs/adr/0035-only-the-render-node-renders.md`). It syncs each frame on the
-host, one frame ahead of the devices
-(`docs/adr/0036-frames-render-one-after-another.md`). It renders a frame on
-the devices once the frame is committed.
+The `session` module is the way in to the render frontend. A render node calls
+`OpenSession` with the path of a USD file. It gets a `Session`, which renders the
+scene frame by frame on the render node's devices.
 
-No OpenUSD type leaves the session. The session merges, denoises and writes
-nothing: the coordinator node does. It keeps the frame's figures in
-`metric`'s types, and the render node reports them
+The scene, once OpenUSD has read its files, is a tree of objects: the stage. The
+session opens the stage once and keeps it open for the whole run. So each frame
+after the first converts only what changed since the frame before.
+
+## A frame, step by step
+
+1. The host syncs the frame (`Session::StartFrame`). Hydra, OpenUSD's framework
+   for renderers, finds the objects that changed. umbra's render delegate
+   converts them into its own form
+   (`docs/adr/0012-umbra-is-a-hydra-renderer.md`).
+2. The render node commits the frame (`Session::CommitFrame`). Each device copies
+   what changed into its own memory, and begins to render.
+3. The host syncs the next frame meanwhile, so that the devices do not wait for
+   it (`docs/adr/0036-frames-render-one-after-another.md`).
+4. The render node finishes the frame (`Session::FinishFrame`), once every device
+   is done with it.
+
+The coordinator node, the process that directs the render, hands out the work of
+each image. It also folds, denoises and writes the images. The session does none
+of that (`docs/adr/0035-only-the-render-node-renders.md`). The session keeps the
+frame's figures in `metric`'s types, and the render node reports them
 (`include/umbra/contract/metric/frame_statistics.h`).
 
-The session drives OpenUSD and Hydra. So the module is built as the bridges
-are, with RTTI and exceptions
-(`docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md`). It catches
-every exception at the render delegate's edge
-(`include/umbra/render/frontend/delegate/edge.h`). What can fail on
-OpenUSD's side goes through the OpenUSD bridge, `bridge::usd`, which opens
-the stage.
+## The module
 
-The module is the top of the render frontend. It creates the render
-delegate of `delegate`. It gives the render delegate its committer, which
-runs the commit of `commit` against the session's ledger. Its frames render
-on the devices of `pipeline`
-(`include/umbra/device/pipeline/frame_render.h`).
+The session drives OpenUSD and Hydra, which throw exceptions. So the module is
+built as the bridges are, with RTTI and exceptions
+(`docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md`). No exception and
+no OpenUSD type leaves it. It catches every exception at the render delegate's
+edge (`include/umbra/render/frontend/delegate/edge.h`). It opens the stage
+through the OpenUSD bridge, `bridge::usd`.
+
+The module is the top of the render frontend, and joins its other parts:
+
+- it creates the render delegate of `delegate`;
+- it gives the render delegate its committer, the function that builds each
+  frame's change set. That function runs the commit of `commit` against the
+  session's ledger, the record of what the devices hold;
+- it renders its frames on the devices through the frame pipeline of `pipeline`
+  (`include/umbra/device/pipeline/frame_render.h`).
 
 Public headers (`include/umbra/render/frontend/session/`):
 
-- `session.h`: the API a render node opens.
+- `session.h`: the API a render node opens. This file owns what a session is,
+  and what a render plan is.
   - `OpenSession`: opens a stage into a `Session`.
-  - `Session`: syncs the stage frame by frame on the host, one frame ahead
-    of the devices. It renders each frame on the devices once the frame is
-    committed.
+  - `Session`: syncs, commits and finishes the frames.
+  - `FindRenderSettings`: finds the render settings that a name chooses.
   - `ReadRenderPlan`: reads what a render writes, before anything slow.
 
 Sources (`src/render/frontend/session/`):
 
 - The session:
-  - `session.cc`: the session. It holds the stage, the scene indices from
-    the stage to the render index, and the render index on the render
-    delegate. It also holds the ledger that its commits start from.
-  - `render_plan.cc`: `ReadRenderPlan`. It reads the render plan from the
+  - `session.cc`: the session. It holds the stage, and the scene indices, the
+    chain of filters through which Hydra reads the stage. It holds the render
+    index, Hydra's table of the prims, on the render delegate. It also holds the
+    ledger that its commits start from.
+  - `render_plan.cc`: `FindRenderSettings` and `ReadRenderPlan`. They read the
     stage's layers, before the stage is loaded and without Hydra.
   - `settings_path.h`: the RenderSettings prim a render uses. A session and
     a render plan choose it the same way.
 - Frames:
-  - `render_task.h`: the task that runs in `HdEngine::Execute`. It syncs.
-    Then it gives the frame in progress what the commit gave. Each
-    product's render pass prepares the frame, into the render buffers the
-    task creates for it. The task then holds the frame for the devices.
+  - `render_task.h`: the render task, umbra's own code in the middle of Hydra's
+    run of a frame. In the sync, it chooses what the meshes depend on, such as
+    the shutter. After the commit's build, it gives the frame in progress what
+    the build gave. It prepares each product's render pass and render buffers.
+    Then it holds the frame until the devices may have it.
   - `frames_in_progress.h`: the frames in progress, two at most. One is the
     frame the devices render, the other the frame synced ahead. It is the
-    one owner of each frame from its sync to its finish. It owns the frame's
-    change set and the host copies the change set views. It also owns the
-    frame's render settings, render passes, render buffers and statistics.
-    It frees the host copies once every device has committed the change
-    set. The session and the render task reach a frame only through it.
-  - `frames_in_progress.h` also retires a device whose commit runs out of
-    memory (`kResourceExhausted`). The device sits out every later frame,
-    and gets no change set and no pass. A GPU that fails as it renders sits
-    out every later frame too. Its frames count it as sat out.
+    one owner of each frame from its sync to its finish:
+    - It owns the frame's change set, render settings, render passes, render
+      buffers and statistics. The session and the render task reach a frame only
+      through it.
+    - It frees the host copies once every device has committed the change set.
+    - It retires a device whose commit runs out of memory
+      (`kResourceExhausted`). The device sits out every later frame, and gets no
+      change set and no pass. A GPU that fails as it renders sits out every later
+      frame too. Its frames count it as sat out.
 - Debug lines:
   - `device_lines.h`: the debug lines that break a phase down by device,
     such as each device's commit.
   - `sync_lines.h`: the debug lines of loading the stage and of the sync.
 
-The tests are in `tests/render/frontend/session/`.
+The tests are in `tests/render/frontend/session/`, and the benchmarks in
+`benchmarks/render/frontend/session/`.

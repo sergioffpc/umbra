@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The debug lines of each device are worded here.
-// src/render/frontend/session/device_lines.h says what they say.
+// How the debug lines of each device are worded.
+// src/render/frontend/session/device_lines.h says what each line is for.
 //
 // Sizes, times and counts follow the formats of
 // include/umbra/base/diagnostic/number_format.h, as every line of the log does.
