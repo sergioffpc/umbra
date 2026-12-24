@@ -96,15 +96,17 @@ class QueueTest(fixtures.FarmTestCase):
         self.farm.stop_job(first)
         self.farm.submit(fixtures.job())
 
-    def test_two_tasks_of_one_directory_are_refused(self):
-        """The engine refuses a job with the same task twice.
-
-        A job of the frames 1 and 1 has two tasks of one name and of one run
-        directory. The farm looks at the names first, so it is the name that
-        refuses this job.
-        """
+    def test_two_tasks_of_one_name_are_refused(self):
+        """The engine refuses a job with the same task twice."""
         submission = fixtures.job(frames=(1, 1))
-        with self.assertRaises(farm_module.Invalid):
+        with self.assertRaisesRegex(farm_module.Invalid, "same name"):
+            self.farm.submit(submission)
+
+    def test_two_tasks_of_one_directory_are_refused(self):
+        """The engine refuses two tasks that share only their run directory."""
+        submission = fixtures.job(frames=(1, 2))
+        submission.tasks[1].directory = submission.tasks[0].directory
+        with self.assertRaisesRegex(farm_module.Invalid, "same run directory"):
             self.farm.submit(submission)
 
 
