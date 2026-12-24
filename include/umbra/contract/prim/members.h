@@ -1,46 +1,60 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Member lists: each plain struct of the change set names its members once.
-// Code that walks every member of a prim reads that list. This file owns the
-// concept. The lists themselves lie beside the structs:
+// Member lists: each struct of a change set names its members once, for all the
+// code that has to visit every one of them. This file owns what a member list
+// is.
 //
-// - in the header of each kind of prim that
-//   include/umbra/contract/prim/render_data.h includes;
-// - in include/umbra/contract/prim/change_set.h.
+// The problem. Some code does the same with every member of a prim, whatever
+// the member is. An example is the digest, one number computed from all the
+// values of a prim, by which two scenes are compared
+// (src/device/validation/check_digest.h). C++23 has no way to go through the
+// members of a struct, so such code would name them one by one. Someone then
+// adds a member to the struct, and forgets the digest. Everything compiles, and
+// two scenes that differ in that member alone count as equal.
 //
-// A walk does the same thing with each member of a prim, whatever the member
-// is. For example, the change set check hashes each prim, member by member,
-// into a digest (include/umbra/device/validation/change_set_check.h).
+// The solution. Each struct has a list of its members right beside it. A walk,
+// the code that visits every member, reads the list and names no member itself.
+// So a new member goes into the list, and reaches every walk.
 //
-// C++23 cannot enumerate the members of a struct. So each struct T lists
-// them by hand, in declaration order. The list is a function that
-// argument-dependent lookup finds:
+// What a list is. It is a function Members that takes a value of the struct,
+// and returns references to its members as a tuple, in the order they are
+// declared. For a texture:
 //
-//   Members(const T& value)  the members of `value`, as a std::tuple of
-//                            references to them, in declaration order.
+//   struct Texture {               auto Members(const Texture& texture) {
+//     TextureId id;                  const auto& [id, file, color_space] =
+//     std::string_view file;             texture;
+//     std::string_view color_space;  return std::tie(id, file, color_space);
+//   };                             }
 //
-// A walk applies itself to each element of that tuple. So every walk visits
-// the same members, and no walk names a member itself. A member added to a
-// struct reaches every walk through the struct's list.
+// ForEachMember calls a function with each element of that tuple: first the id,
+// then the file, then the color space. A member may be a struct with a list of
+// its own, so a walk can go down into it.
 //
-// Two checks, at compile time, make sure the list leaves no member out:
+// What if someone forgets the list? Two checks stop the build:
 //
-// - Each list binds its struct with a structured binding that names every
-//   member: `const auto& [id, path, ...] = value`. A structured binding must
-//   name exactly as many members as the struct has. So a member added to the
-//   struct but not to the binding fails to compile. The compiler names both
-//   counts.
-// - A walk static_asserts ListsEveryMember. That concept holds when the
-//   struct cannot be built from the listed members plus one more value. If
-//   the tuple left a member out, that extra value would fill it.
+// 1. The new member is not in the brackets. The line with the brackets is a
+//    structured binding, which has to name exactly as many members as the
+//    struct has. A fourth member in Texture makes the three names an error.
+// 2. The new member is in the brackets, and not in std::tie. The walk would
+//    skip it. ForEachMember requires ListsEveryMember, which tries to build the
+//    struct from the listed members and one value more:
 //
-// The names in a list are the binding's own, in declaration order. The list
-// hands on each member by position, whatever its name.
+//      tuple                          Texture{...} with one value more
+//      id, file, color_space          4 values for 3 members: does not compile
+//      id, file                       3 values for 3 members: compiles
 //
-// The walks of a device's own copies of the prims do not use the lists
-// (src/device/cpu/copies.h, src/device/gpu/backend/held.h). Each of them
-// does its own work per member, which no shared visitor could do.
+//    When it compiles, the extra value filled a member that the list leaves
+//    out.
+//
+// Neither check looks at the names. The names in the brackets stand for the
+// members by position, so they have to be in the order of the declaration.
+//
+// Where the lists are. Each lies beside its struct, in this module and in
+// include/umbra/base/colorimetry/color.h. The code that copies the prims into
+// the memory of a device does not use them (src/device/cpu/copies.h,
+// src/device/gpu/backend/held.h). It does something else with each member, so
+// it names them.
 
 #pragma once
 
@@ -55,7 +69,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::prim {
 
-// A struct with a member list: Members(value) gives its members.
+// A struct with a member list: a call Members(value) compiles.
 template <typename T>
 concept HasMembers = requires(const T& value) { Members(value); };
 
@@ -63,19 +77,20 @@ concept HasMembers = requires(const T& value) { Members(value); };
 template <HasMembers T>
 using MemberTuple = decltype(Members(std::declval<const T&>()));
 
-// The number of members a T lists: every member it has.
+// The number of members a T lists.
 template <HasMembers T>
 inline constexpr std::size_t kMemberCount = std::tuple_size_v<MemberTuple<T>>;
 
-// The type of the member of T at `index` in its list, as declared.
+// The type of the member of T at `index` in its list, without the reference.
 template <HasMembers T, std::size_t index>
 using MemberType =
     std::remove_cvref_t<std::tuple_element_t<index, MemberTuple<T>>>;
 
 namespace members_internal {
 
-// A value that converts to any type: the one value more ListsEveryMember
-// tries to build a struct with. Only declared, for unevaluated operands.
+// A value that converts to any type: the one value more that ListsEveryMember
+// tries to build a struct with. The conversion has no body. The compiler only
+// asks whether the code would compile, and never runs it.
 struct AnyValue {
   // Implicit, since a braced list copy-initializes an aggregate's members.
   // NOLINTBEGIN(cppcoreguidelines-explicit-constructor): see above.
@@ -88,8 +103,8 @@ struct AnyValue {
   // NOLINTEND(cppcoreguidelines-explicit-constructor)
 };
 
-// Whether a T can be built from its listed members, at `kIndex`, plus one
-// more value. True means the list leaves a member out.
+// Whether a T can be built from its listed members, at the positions `kIndex`,
+// plus one more value. True means that the list leaves a member out.
 template <typename T, std::size_t... kIndex>
 constexpr bool CanTakeOneMore(std::index_sequence<kIndex...> /*indices*/) {
   return requires { T{std::declval<MemberType<T, kIndex>>()..., AnyValue()}; };
@@ -97,8 +112,8 @@ constexpr bool CanTakeOneMore(std::index_sequence<kIndex...> /*indices*/) {
 
 }  // namespace members_internal
 
-// A struct whose list hands on every one of its members. Built from them, in
-// order, the struct takes no further value.
+// A struct whose list leaves no member out: built from the listed members, it
+// has no room for one value more.
 template <typename T>
 concept ListsEveryMember =
     HasMembers<T> && !members_internal::CanTakeOneMore<T>(

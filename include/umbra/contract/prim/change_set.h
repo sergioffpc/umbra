@@ -1,43 +1,66 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The change set lists what the render delegate hands every device at a
-// commit. It holds the prims added, updated and removed since the last
-// commit, by id (docs/adr/0013-devices-render-from-their-own-memory.md). A
-// change set is a view: its spans point into the host copies. The host copies
-// live until every device has committed the change set. This file and
-// include/umbra/device/memory/id_table.h own the theory of change sets, and of
-// how they apply by id.
+// The change set: what the host tells every device about the scene at a commit.
+// It lists the prims added, updated and removed since the commit before. This
+// file owns what a change set is, and what its change flags say.
 //
-// An interactive render, or an animation, changes a few prims from one frame
-// to the next. Handing every device the whole stage at each commit would copy
-// and rebuild everything. The change set hands a device only the difference.
-// A device keeps its own copy of every prim it was given
-// (include/umbra/device/pipeline/device.h says why). The device applies each
-// change set to that copy. After each commit, the device's copy equals the
-// prims that the render delegate holds.
+// Two sides. The host reads the scene. The devices render it, each from a copy
+// in its own memory (include/umbra/device/pipeline/device.h). A prim is one
+// thing of the scene, such as a mesh, a light or a camera. A commit is the step
+// that brings the copies up to date before a frame
+// (include/umbra/render/frontend/commit/commit.h).
 //
-// Prims are named by ids, not by paths. An id is a dense integer per kind.
-// The render delegate assigns it, reuses it once it is freed, and keeps it
-// the same on every device. Dense ids let a device keep each kind in a table
-// indexed by id (include/umbra/device/memory/id_table.h). They also let render
-// data refer to another prim by a plain integer, such as a prototype to its
-// materials. That integer means the same on every device and in every
-// device's memory.
+// The problem. In an animation, few prims change from one frame to the next.
+// Suppose that a car drives past a thousand trees. Handing every device the
+// whole scene for each frame would copy the trees again and again, and rebuild
+// the structures that rays are traced through, for nothing.
 //
-// A prim that changes is either replaced whole or updated in part:
+// The solution. The host hands over the difference alone. Each prim in it is
+// named by its id, a small number (include/umbra/contract/prim/prim_id.h). Say
+// that the car moves, one tree is felled and a lamppost is put up:
 //
-// - Lights, materials and cameras are replaced whole.
-// - A prototype is updated in part. Its change flags name the members that
-//   changed. The change set gives only those members, and the device keeps
-//   the rest of its copy.
+//   mesh       id    in the change set
+//   car        0     updated: its new place alone
+//   road       1     -
+//   tree       2     removed: its id alone
+//   lamppost   3     added: all of it
 //
-// The change flags also decide a device's work. New points refit an
-// acceleration structure. A new material rebuilds none
-// (include/umbra/device/memory/accel_update.h).
+// The road does not change, so the change set does not name it. A device
+// applies the change set to its own copy, and the copy then matches the scene
+// again. Every device receives the same change set.
 //
-// Each struct of the change set lists its members beside its definition, as
-// the prims do (include/umbra/contract/prim/members.h).
+// How it applies. For each kind of prim, a device drops the prims removed, then
+// applies the updates, then adds the new prims
+// (include/umbra/device/memory/id_table.h). An id removed is free, and a later
+// change set may give it to another prim.
+//
+// Whole or in part. A light, a material or a camera is small, so an update
+// gives all of it. A mesh may have millions of points. So the update of a
+// prototype, a mesh with the places it is shown in, gives only the members that
+// changed. Its change flags say which, and the device keeps the rest of its
+// copy.
+//
+// The flags also tell a device how much work an update is. Finding what a ray
+// meets takes a structure built over the triangles, which is costly to build
+// (include/umbra/device/memory/accel_update.h). For the structure of one
+// prototype:
+//
+//   what changed                              the structure
+//   its triangles (kTopology)                 is rebuilt
+//   its points alone (kPoints)                is refitted, or rebuilt
+//   its place, primvars, materials, or        is kept
+//   emission (the other flags)
+//
+// So the car that drives past keeps its structure. Only its transform is new.
+//
+// Lifetime. A change set is a view. Its spans point into the host copies, the
+// scene as the host holds it (include/umbra/render/frontend/scene/host_copy.h),
+// and copy nothing. The host copies stay until every device has committed the
+// change set (docs/adr/0013-devices-render-from-their-own-memory.md).
+//
+// A fault in a change set makes the devices render the wrong scene without an
+// error. include/umbra/device/validation/change_set_check.h finds such faults.
 
 #pragma once
 
@@ -55,25 +78,27 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::prim {
 
-// What changed in an updated prototype, as flags. A device rebuilds or
-// refits only what the flags name. Each flag also names the members of
-// UpdatedPrototype that the change set gives (see UpdatedPrototype).
+// What changed in an updated prototype: a set of flags. UpdatedPrototype lists
+// the members that each flag gives, and the top of this file the work that each
+// asks of a device.
 class ChangeFlags {
  public:
   // No change. An update never has these flags, since it changes something.
   static const ChangeFlags kNone;
   // Its instances, or their transforms, changed.
   static const ChangeFlags kPlacement;
-  // Its points changed, and its topology did not.
+  // Its points moved, and its triangles join the same points as before. The
+  // number of points is the same.
   static const ChangeFlags kPoints;
-  // Its triangles changed, and its points with them. It comes with
-  // kPrimvars and kMaterials, whose values follow the triangles.
+  // Its topology changed: which points its triangles join. The update gives new
+  // points too, so kPoints does not come with it. kPrimvars and kMaterials
+  // always do, since their values are counted by the triangles.
   static const ChangeFlags kTopology;
   // Its normals or another primvar changed.
   static const ChangeFlags kPrimvars;
   // Its material, or a material of one of its subsets, changed.
   static const ChangeFlags kMaterials;
-  // Its emission changed, or it gained or lost one.
+  // The light its surface emits changed, or it began or ceased to emit.
   static const ChangeFlags kEmission;
 
   constexpr ChangeFlags() = default;
@@ -118,9 +143,8 @@ inline constexpr ChangeFlags kEveryChange =
     ChangeFlags::kPlacement | ChangeFlags::kPoints | ChangeFlags::kTopology |
     ChangeFlags::kPrimvars | ChangeFlags::kMaterials | ChangeFlags::kEmission;
 
-// An updated prototype, and what changed in it. The update gives the
-// prototype's id and path, and the members that its flags name. The other
-// members are empty. Each flag gives these members:
+// An updated prototype, and what changed in it. The update always gives the
+// prototype's id and path. Each flag gives these members besides:
 //
 // - kPlacement: instances;
 // - kPoints: points;
@@ -130,7 +154,8 @@ inline constexpr ChangeFlags kEveryChange =
 // - kMaterials: materials and triangle_materials;
 // - kEmission: emission, none when it no longer emits.
 //
-// A device keeps the rest of its copy of the prototype.
+// The members that no flag gives are empty, and the sidedness, which cannot be
+// empty, has its default. A device does not read them, and keeps its own.
 struct UpdatedPrototype {
   // The prototype's id and path, and the members `changes` names.
   Prototype prototype;
@@ -145,12 +170,13 @@ struct UpdatedPrototype {
   return std::tie(prototype, changes);
 }
 
-// The flags that give each member of a Prototype, in the order of its member
-// list. An update gives a member when its flags hold any of the member's
-// flags, as UpdatedPrototype lists them. Every update gives the id and the
-// path. Code that keeps a whole copy of a prototype updated in part reads
-// each member's flags here. The change set check does so for its record of
-// each prototype (src/device/validation/check_state.cc).
+// The same list the other way round: for each member of a Prototype, the flags
+// that give it, in the order of its member list
+// (include/umbra/contract/prim/members.h). An update gives a member when it has
+// any one of the member's flags. So the points come with kPoints or with
+// kTopology, and the id with every flag. The change set check goes through the
+// members and this table side by side, to update its record of a prototype
+// (src/device/validation/check_state.cc).
 inline constexpr auto kPrototypeMemberChanges = std::to_array<ChangeFlags>({
     kEveryChange,                                   // id
     kEveryChange,                                   // path
@@ -169,17 +195,18 @@ inline constexpr auto kPrototypeMemberChanges = std::to_array<ChangeFlags>({
 static_assert(kPrototypeMemberChanges.size() == kMemberCount<Prototype>,
               "one entry per member of Prototype's member list");
 
-// The prims of one kind added, updated and removed. A light, a material or
-// a camera is updated whole. A texture is never updated: it is added when a
-// material or a light first reads its file, and removed when none does.
+// The prims of one kind added, updated and removed, for the kinds that are
+// updated whole: lights, materials and cameras. Textures use it too, and are
+// never updated. A texture is added when a material or a light first reads its
+// file, and removed when none does.
 template <typename View, typename Id>
 struct Changes {
-  // The prims new to the devices, whole, each under an id no device holds.
+  // The prims new to the devices, whole. No device holds their ids yet.
   std::span<const View> added;
-  // The prims replaced whole, each under an id that every device holds.
-  // Each id appears at most once.
+  // The prims that take the place of those with the same id, whole. Every
+  // device holds each id, and each comes at most once.
   std::span<const View> updated;
-  // The ids of the prims gone, which every device holds and drops.
+  // The ids of the prims gone. Every device holds them, and drops them.
   std::span<const Id> removed;
 };
 
@@ -191,8 +218,8 @@ template <typename View, typename Id>
   return std::tie(added, updated, removed);
 }
 
-// The prototypes added, updated and removed. As Changes, but an update gives
-// only what changed, with its change flags.
+// The prototypes added, updated and removed. It differs from Changes in the
+// updates, which give only what changed.
 struct PrototypeChanges {
   // The prototypes new to the devices, whole.
   std::span<const Prototype> added;
@@ -209,10 +236,10 @@ struct PrototypeChanges {
   return std::tie(added, updated, removed);
 }
 
-// The number of ids of each kind. Every id in use is below its kind's count.
-// Ids are dense and reused, so the count is about the number of prims of the
-// kind. A device sizes its table of the kind by the count. Each count is
-// named as the member of ChangeSet that holds the kind's changes.
+// The number of ids of each kind. Every id in use is below its kind's count, so
+// a device makes its table of the kind that long. Ids are reused, so the count
+// stays close to the number of prims. Each count has the name of the member of
+// ChangeSet that holds the changes of its kind.
 struct IdCounts {
   IdCount<PrototypeId> prototypes;
   IdCount<LightId> lights;
@@ -228,28 +255,27 @@ struct IdCounts {
   return std::tie(prototypes, lights, materials, cameras, textures);
 }
 
-// What changed since the last commit. A device applies the removals first,
-// then the updates and the additions. A removed id is free, and a later
-// commit may add it again. Render data refers to prims by id:
+// What changed in the scene since the last commit (see the top of this file).
+// Prims refer to one another by id:
 //
 // - a prototype to its materials;
 // - a material or a light to its textures;
 // - a dome light to its portals.
 //
-// Each reference names a prim that the change set adds, or one that a device
-// already holds and the change set does not remove.
+// Once a device has applied the change set, it holds every prim that another
+// one refers to.
 struct ChangeSet {
-  // The id count of each kind once the commit is applied.
+  // The number of ids of each kind, once the change set is applied.
   IdCounts ids;
-  // The meshes, each a prototype with its instances.
+  // The meshes, each with the instances that place it.
   PrototypeChanges prototypes;
-  // The UsdLux lights.
+  // The lights, and the portals of the domes.
   Changes<Light, LightId> lights;
   // The material networks.
   Changes<MaterialNetwork, MaterialId> materials;
   // The cameras.
   Changes<Camera, CameraId> cameras;
-  // The texture files materials and lights read; never updated.
+  // The image files that materials and lights name. None is ever updated.
   Changes<Texture, TextureId> textures;
 };
 

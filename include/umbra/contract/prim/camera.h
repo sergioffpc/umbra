@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A camera, as the stage's Camera prim describes it. Every length is in
-// meters.
+// A camera, as a device receives it. The scene describes a camera as a
+// photographer does: by its film, its focal length, and how wide its lens
+// opens. include/umbra/render/backend/camera/camera_model.h explains these, and
+// turns them into what the rays need.
+// include/umbra/render/backend/camera/camera_rays.h makes the rays, and
+// explains the projections, the lens and depth of field.
 //
-// Read in the units and conventions of render data: see
-// include/umbra/contract/prim/render_data.h.
+// The lengths are in meters, also those that photographers give in millimeters:
+// a 50 mm lens has a focal length of 0.05. See
+// include/umbra/contract/prim/render_data.h for the conventions.
 
 #pragma once
 
@@ -25,61 +30,54 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::prim {
 
-// How a camera projects the world onto its aperture. See
-// include/umbra/render/backend/camera/camera_rays.h for the camera model.
+// How a camera turns the world into a flat image
+// (include/umbra/render/backend/camera/camera_rays.h).
 enum class Projection : std::uint8_t {
-  // Through a center. Rays fan out from the lens, and farther things look
-  // smaller.
+  // The rays spread out from the lens, so farther things look smaller.
   kPerspective,
-  // Along the camera's axis. Rays are parallel, and size does not change
-  // with distance.
+  // The rays run side by side, so a thing has one size at any distance.
   kOrthographic,
 };
 
-// A camera, as the stage's Camera prim describes it. Every length is in
-// meters. See include/umbra/render/backend/camera/camera_rays.h for the camera
-// model.
+// A camera: where it stands, its film and its lens.
 struct Camera {
   // Its id among the cameras.
   CameraId id{};
   // The path of its prim ("/World/cam").
   std::string_view path;
-  // How it projects the world onto its aperture.
+  // How it turns the world into a flat image.
   Projection projection = Projection::kPerspective;
-  // Its transform, one per motion sample. The camera looks down its -Z
-  // axis, with +Y up.
+  // Its transform, one per motion sample. In its own space, the camera looks
+  // along -Z, with +Y up.
   std::span<const base::math::Transformd<base::math::Camera, base::math::World>>
       camera_to_world;
-  // The distance from the lens to the film, for an object at infinity. With
-  // the aperture, it sets the field of view of a perspective camera. An
-  // orthographic camera does not read it.
+  // The distance from the lens to the film, for a lens focused infinitely far
+  // away. The longer it is, the less of the scene a perspective camera sees. An
+  // orthographic camera does not use it.
   base::quantity::Meters<double> focal_length{0.0};
-  // The size of the film, horizontal then vertical. A perspective camera sees
-  // through this window at the focal length. An orthographic camera sees this
-  // extent of the world.
+  // The size of the film, horizontal then vertical. USD calls it the aperture.
+  // It is not the opening of the lens. An orthographic camera sees a piece of
+  // the world of exactly this size.
   std::array<base::quantity::Meters<double>, 2> aperture{};
   // How far the film's center lies from the lens's axis, horizontal then
   // vertical. It shifts the view without turning the camera.
   std::array<base::quantity::Meters<double>, 2> aperture_offset{};
-  // The near and far clipping distances, along the camera's -Z axis. The
-  // camera sees only what lies between the two planes across that axis.
+  // The nearest and the farthest distance that the camera sees, along its -Z
+  // axis. What is nearer than the first or farther than the second is cut away.
   std::array<base::quantity::Meters<double>, 2> clipping_range{};
-  // The f-number of the lens: N = focal length / diameter of the lens's
-  // opening. 0 is a pinhole, with no depth of field.
+  // The f-number of the lens: the focal length divided by the width of the
+  // opening. A 50 mm lens at 2 opens 25 mm wide. 0 stands for a pinhole, which
+  // blurs nothing.
   double f_stop = 0.0;
-  // The distance from the lens to the plane in focus, along the camera's
-  // -Z axis. Points on that plane image to a single point. Only depth of
-  // field reads it.
+  // The distance from the lens to the plane in focus, along the camera's -Z
+  // axis. What lies on that plane is sharp. Without it, at 0, everything is.
   base::quantity::Meters<double> focus_distance{0.0};
-  // The linear scale of the camera's physical exposure at the frame. It comes
-  // from the exposure attributes:
-  //
-  //   scale = responsivity · (time · ISO / 100 · 2ᴱ) / N²
-  //
-  // E is the exposure in stops, and N is exposure:fStop. The defaults give 1.
-  // That exposure f-stop is not f_stop, so a pinhole is still exposed. Hydra
-  // computes the scale from the stops. So the camera holds no stops, and the
-  // scale is a number without unit.
+  // How bright the image comes out: the factor that multiplies the light of
+  // every sample. Hydra computes it from the exposure attributes of the camera,
+  // such as the exposure time and the ISO
+  // (include/umbra/render/frontend/delegate/camera_prim.h). With their defaults
+  // it is 1. One of them is an f-number of its own, exposure:fStop. It is not
+  // f_stop, so a pinhole has an exposure too.
   // NOLINTNEXTLINE(umbra-unit-field): a linear scale has no unit.
   float exposure_scale = 1.0F;
 };
