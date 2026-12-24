@@ -4,38 +4,43 @@
 // How umbra writes the crash report. See crash_report.h for what a report
 // holds.
 //
-// A signal handler runs at any point of the interrupted code. That code may
-// hold a lock or be inside malloc. So the report uses only calls that are
-// safe there, except the few that stack_trace.h lists. Those may wait on a
-// lock that another thread holds. A watchdog bounds the report: SIGALRM,
-// ten seconds after the report starts, ends the process with the fatal
-// signal. It does so whether the report is done or not.
+// A signal handler stops a thread in the middle of anything, so it may only
+// use signal-safe calls (stack_trace.h). The report makes a few others, and
+// those may wait for a lock that another thread holds. A watchdog bounds the
+// wait. It is the signal SIGALRM, which the kernel sends the process ten
+// seconds after the report starts. Its handler raises the fatal signal again,
+// with its default action, and the process ends.
+//
+// The kernel picks the thread that the alarm stops. The watchdog ends the
+// process if that thread is not in the handler of a fatal signal. In that
+// handler the fatal signals are blocked, so the raised signal waits until the
+// handler returns. So an alarm that lands on the reporting thread does not cut
+// the report short.
 //
 // Installing the report:
 // 1. Prepare what writing a stack needs and a handler cannot do
 //    (PrepareStackTraces, stack_trace.h). That is the version text, the
 //    program's path, the symbolizer and the unwinder's tables.
-// 2. Give the calling thread its alternate stack
-//    (include/umbra/base/thread/signal_stack.h).
+// 2. Give the calling thread its alternate signal stack, so that a stack
+//    overflow is reported too (include/umbra/base/thread/signal_stack.h).
 // 3. Install the handler on each fatal signal:
-//    a. SA_ONSTACK makes the handler run on the alternate stack.
-//    b. Every fatal signal is blocked while the handler runs. A fault
-//       inside the handler then has nothing to catch it. The kernel ends
-//       the process with the default action, and does not enter the
-//       handler again.
+//    a. The flag SA_ONSTACK makes the handler run on the alternate stack.
+//    b. Every fatal signal is blocked while the handler runs. A fault inside
+//       the handler then finds nothing to catch it. The kernel ends the process
+//       with the default action, and does not enter the handler again.
 //
 // On a fatal signal, the handler does this:
 // 1. Claim the report with an atomic flag, and start the watchdog. A thread
-//    that finds the flag claimed waits up to two seconds for the first
-//    report to end the process. Then it dies of its own signal.
-// 2. Write the signal, its reason, the fault address and the program
-//    counter, then the version line. The report starts with a newline,
-//    which ends a progress line drawn in place.
+//    that finds the flag claimed waits up to two seconds for the first report
+//    to end the process. Then it dies of its own signal.
+// 2. Write the signal, its reason, the fault address and the program counter,
+//    then the version line. The report starts with a newline, which ends a
+//    progress line drawn in place (stderr_output.h).
 // 3. Walk the stack and write its frames, then the objects they lie in
 //    (stack_trace.h).
-// 4. Restore the signal's default action and raise the signal again. The
-//    kernel delivers it as the handler returns. It dumps core and ends the
-//    process as it would have without the report.
+// 4. Restore the signal's default action, and raise the signal again. It is
+//    blocked until the handler returns. Then the kernel delivers it, dumps core
+//    and ends the process, as it would have without the report.
 
 #include "crash_report.h"
 
@@ -76,7 +81,7 @@ constexpr std::array kFatalSignals = {
 // of 10 ms. The 200 steps make two seconds.
 constexpr int kWaitSteps = 200;
 
-// How long a report may take before its watchdog ends the process anyway.
+// How long a report may take before its watchdog goes off (StartWatchdog).
 // The report may wait for a dlopen in another thread (stack_trace.h).
 constexpr std::chrono::seconds kWatchdog{10};
 
@@ -102,8 +107,9 @@ std::string_view SignalName(int signal) {
   }
 }
 
-// Why a process sent a signal, from its si_code (signal(7)). Empty when the
-// kernel sent the signal for a fault.
+// Who sent a signal, from its si_code (sigaction(2)), when the si_code says no
+// more than that. Empty when it names a fault, such as an address that is not
+// mapped.
 std::string_view SenderReason(int code) {
   switch (code) {
     case SI_USER:
@@ -173,8 +179,8 @@ std::string_view FpeReason(int code) {
   }
 }
 
-// Why `signal` was sent, from its si_code. A sender's reason wins over the
-// fault's.
+// Why `signal` was sent, from its si_code: its sender (SenderReason), or else
+// the fault that the thread made.
 std::string_view Reason(int signal, int code) {
   if (const std::string_view sender = SenderReason(code); !sender.empty()) {
     return sender;
@@ -241,14 +247,16 @@ void WriteReport(int signal, const siginfo_t& info, const ucontext_t& context) {
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
 std::atomic<int> reported_signal{0};
 
-// The watchdog's handler. Ends the process with the reported signal, on
-// whichever thread SIGALRM reaches.
+// The watchdog's handler, on whichever thread SIGALRM reaches. Raises the
+// reported signal with its default action, which ends the process. On the
+// reporting thread, that signal is blocked until the report ends.
 void EndReport(int /*alarm*/) {
   RaiseDefault(reported_signal.load(std::memory_order_acquire));
 }
 
-// Arms SIGALRM to end the process with `signal` in kWatchdog. The alarm
-// fires only if the report has not ended the process by then.
+// Has the kernel send SIGALRM in kWatchdog, for EndReport to end the process
+// with `signal`. A report that ends sooner ends the process, and the alarm
+// with it.
 void StartWatchdog(int signal) {
   reported_signal.store(signal, std::memory_order_release);
   struct sigaction action{};

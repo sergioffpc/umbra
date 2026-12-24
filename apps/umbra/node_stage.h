@@ -1,22 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A render node's stage through the render delegate. It implements the
-// service module's NodeStage (include/umbra/network/service/render_node.h) over
-// a Session (include/umbra/render/frontend/session/session.h). The render
-// node's service holds no Hydra. It syncs, commits and renders each frame
-// through this stage.
+// The stage of a render node, as the network sees it. A stage is an open scene
+// (include/umbra/render/frontend/session/session.h). A render node is a process
+// that renders the scene on its machine's devices, for the coordinator node
+// that directs the render (include/umbra/network/service/render_node.h).
 //
-// The session takes its products' passes from the coordinator node, through the
-// service's ProductPasses. It holds each frame back from the devices until
-// the service commits the frame. So the host syncs a frame while the
-// devices render the one before. The session writes nothing: the
-// coordinator node folds the films and writes the files.
+// The problem. Two modules of umbra each do half of a render node's work. The
+// service talks to the coordinator node: it learns which frame to render, and
+// asks for the work. The session reads the scene through OpenUSD, and has the
+// devices render it. Neither module should need the other. The service then
+// links no OpenUSD, and its tests need no scene. The session knows nothing of
+// the network.
 //
-// This file lives in the app, which wires the two modules for `umbra join`.
-// So neither module depends on the other. The render node's service, which
-// the coordinator node's tests drive too, holds no Hydra. The render delegate
-// knows nothing of the network.
+// The solution. The service declares what it asks of a stage, as the interface
+// NodeStage. This file implements it with a Session:
+//
+//   service ──▶ NodeStage ──▶ Session ──▶ devices
+//   (network)   (this file)   (OpenUSD)
+//
+// It lives in the app, the one place that knows both modules. `umbra join` uses
+// it, and so does the render node that `umbra render` starts.
+//
+// What crosses. A pass is one sample of every pixel. The session takes the
+// passes of each image from the coordinator node, through the service's
+// ProductPasses, and gives back what the devices rendered the same way
+// (include/umbra/contract/pass/product_passes.h). It writes no file: the
+// coordinator node adds up the results and writes the images.
+//
+// One frame ahead. The host reads a frame while the devices still render the
+// one before. So the session holds a frame back from the devices until the
+// service commits it.
 
 #pragma once
 
@@ -35,12 +49,15 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra {
 
-// Opens the stage of the file `scene` as a render node's stage on
-// `devices`. `settings` is the path of the RenderSettings prim, or empty
-// for the stage's own. The stage takes its products' passes from `passes`,
-// and commits each frame when the service asks. `devices` and `passes`
-// outlive the stage. The stage's identity digests the stage's layers and
-// the color configuration. Its figures are the session's. Fails as
+// Opens the scene in the file `scene` as a render node's stage, which renders
+// on `devices`. The arguments are:
+// - `settings`, the path of the RenderSettings prim, the object in the scene
+//   that says what to render. Empty picks the one that the stage names;
+// - `passes`, where the passes of each image come from. The passes and the
+//   devices outlive the stage.
+//
+// The stage's identity is a digest of its files and of the color
+// configuration. Its figures are those that the session measured. Fails as
 // render::frontend::session::OpenSession does.
 [[nodiscard]] std::expected<std::unique_ptr<network::service::NodeStage>,
                             base::core::Error>

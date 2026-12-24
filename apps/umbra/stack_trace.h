@@ -1,72 +1,115 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The stack of a thread, walked and written from inside a signal handler.
-// The crash report (crash_report.h) and the thread stacks (thread_stacks.h)
-// share this code. So both write their frames and objects the same way, and
-// CONTRIBUTING.md's symbolizing command reads both.
+// The stack of a thread, read and written out from inside a signal handler. The
+// crash report (crash_report.h) and the thread stacks (thread_stacks.h) share
+// this code, so their stacks read the same. This file owns how a stack is
+// walked, and what signal-safe code is.
 //
-// A frame reads as follows:
+// What a stack tells. A thread's stack holds one piece of memory for each call
+// that the thread is in. include/umbra/base/thread/signal_stack.h says what a
+// stack is, and what a signal handler is. Such a piece is a frame. It also
+// keeps the return address: the place in the caller where the thread goes on
+// once the call returns. So the return addresses, from the newest call to the
+// oldest, say how the thread came to be where it is. To read them one after
+// another is to walk the stack. Here main calls Render, Render calls Trace, and
+// a signal stops the thread inside Trace:
+//
+//          the stack             what the walk finds, from the bottom up
+//   ┌───────────────────────┐
+//   │ frame of main         │    #2 main, where it calls Render
+//   │ frame of Render       │    #1 Render, where it calls Trace
+//   │ frame of Trace        │    #0 Trace, where the signal stopped it
+//   └───────────────────────┘
+//
+// How a walk steps. Nothing in the stack itself says where a frame ends, or
+// where in it the return address lies. The compiler knows, and writes it beside
+// the code, as call frame information. For each instruction, it says how to
+// find the caller's frame. A library, LLVM's libunwind, reads it. The walk
+// starts from the registers that the thread had when the signal stopped it, and
+// goes out one frame at a time.
+//
+// Some code has no call frame information, such as the kernels that ISPC
+// compiles. The unwinder cannot step out of such a frame. If the signal stopped
+// the thread there, the stack is that frame alone, with its callers unknown.
+//
+// A frame as text. A frame reads as follows:
 //
 //   #2 0xaaaab8c312e7 (/opt/umbra/bin/umbra+0x3c12e7) umbra::Render()+0x24
 //
-// The parts of a frame:
+// It has four parts:
+//
 // - its number, innermost first;
 // - its address;
-// - the object it lies in, with the offset in that object's own addresses;
-// - the function it lies in, demangled, with the frame's offset in it.
+// - the object it lies in, with the offset in that object's own addresses. An
+//   object is a file of code that the process has loaded: the program, or a
+//   shared library;
+// - the function it lies in, with the frame's offset in it.
 //
-// Abseil's symbolizer reads the function's name from the object's symbol
-// table (docs/adr/0034-stack-reports-name-their-functions.md). Both of
-// umbra's builds keep that table, though umbra's symbols are hidden. A
-// stripped dependency has no symbol table. Its name is then the exported
-// symbol around the frame, if any. The demangler leaves out the parameters
-// and the template arguments, as "<>".
+// The address of frame 0 is the instruction where the signal stopped the
+// thread. Every other frame is a call still running. Its address is one byte
+// before its return address, so it lies in the call itself. The return address
+// could already belong to the next line of the source.
 //
-// llvm-symbolizer turns the offsets into a file and line. It finds the
-// matching debug info by each object's build ID. The list of objects at the
-// end of a report gives those IDs:
+// Names. Abseil's symbolizer finds the function's name in the symbol table of
+// the object, a list of its functions and their addresses
+// (docs/adr/0034-stack-reports-name-their-functions.md). Both of umbra's builds
+// keep that table. A dependency may be stripped of it. The name is then that of
+// the exported symbol around the frame, if there is one. In C++, a compiled
+// name also spells out the types, in a code of its own. The symbolizer turns it
+// back into the name of the source, without the parameters, and with "<>" for
+// the template arguments.
+//
+// Files and lines. llvm-symbolizer turns the offsets into a file and a line, as
+// CONTRIBUTING.md shows. It needs the debug info of the very build that ran. A
+// build ID is a number that the linker gives each build of an object. The
+// objects at the end of a report give theirs:
 //
 //   objects:
 //     /opt/umbra/lib/libkernels.so
 //     /opt/umbra/bin/umbra build ID 9e04...
 //
 // umbra's binaries carry a build ID (cmake/UmbraCompiler.cmake). An object
-// built without one, as the dependencies are, is listed without one.
+// built without one is listed without one.
 //
-// Every frame but the first is a call still running. Its address is one
-// byte before its return address, so it names the line of the call. The
-// first frame is always the instruction where the signal stopped the
-// thread. Some code has no call frame information, such as the kernels
-// ISPC compiles. The unwinder cannot step out of such a frame. The stack is
-// then that frame alone, with its callers unknown.
+// Signal-safe code. A signal stops a thread in the middle of anything. Say that
+// the thread is allocating memory, and holds the allocator's lock:
 //
-// Everything here is safe in a signal handler (signal-safety(7)), except
-// three calls:
-// - dladdr takes the loader's lock.
-// - Abseil's symbolizer allocates from an arena of its own, over mmap,
-//   never with malloc. It holds the arena's lock with every signal blocked.
-//   So a handler never waits on the thread it interrupted. The ADR above
-//   holds the evidence.
-// - LLVM's libunwind caches the call frame information it has found,
-//   behind a read-write lock. It may take the loader's lock to find an
-//   object's call frame information.
+//   the thread    malloc takes its lock ─▶ stopped by the signal
+//   the handler                             calls malloc ─▶ waits for the lock
 //
-// A thread may hold one of these locks when the signal interrupts it, inside
-// dlopen or while it unwinds an exception. The report then waits for that
-// thread. Each caller bounds that wait, as its own file says.
+// The thread lets go of the lock only once it runs again. It runs again only
+// once the handler returns. The handler never returns, since it waits for the
+// lock. The thread hangs for good. So a handler may only run signal-safe code:
+// code that neither allocates memory nor takes a lock. signal-safety(7) lists
+// the functions of the system that a handler may call.
 //
-// The rest is safe:
-// - The text is formatted into fixed buffers, and written with write(2).
-// - LLVM's libunwind walks the stack from the registers the signal
-//   interrupted (stack_trace.cc says why). It reads the call frame
-//   information of every object. So it walks through code built without
-//   frame pointers.
-// - glibc's _dl_find_object finds each frame's object. It is lock-free for
-//   that very use.
+// The code here keeps to that rule in these ways:
 //
-// PrepareStackTraces does beforehand what allocates or loads lazily: the
-// version text, the symbolizer's first lookup and the unwinder's first walk.
+// - It puts the text together in buffers of a fixed size, and writes them with
+//   write(2).
+// - It finds each frame's object with glibc's _dl_find_object, which takes no
+//   lock.
+// - PrepareStackTraces does beforehand what allocates or loads something the
+//   first time: the version text, the symbolizer's first lookup and the
+//   unwinder's first walk.
+//
+// Three calls break the rule:
+//
+// - dladdr takes the lock of the loader, the part of the system that loads
+//   objects.
+// - Abseil's symbolizer allocates, from memory of its own and never with
+//   malloc. It holds the lock of that memory with every signal blocked. So a
+//   handler never waits there for the thread it stopped. The ADR above holds
+//   the evidence.
+// - LLVM's libunwind keeps the call frame information that it has found, behind
+//   a read-write lock. It may take the loader's lock to find an object's call
+//   frame information.
+//
+// A thread may hold one of these locks when a signal stops it, inside dlopen or
+// while it unwinds an exception. A report may then have to wait.
+// crash_report.cc and thread_stacks.cc say how each report bounds that wait,
+// and where it does not.
 
 #pragma once
 

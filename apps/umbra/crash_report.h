@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The crash report: what umbra writes on stderr when a fatal signal ends
-// it. The fatal signals are SIGSEGV, SIGILL, SIGBUS, SIGFPE and SIGABRT.
-// Without the report, the shell prints only "Illegal instruction (core
-// dumped)". In a container, the core dump is usually out of reach. The
-// report names the signal, where it struck, and the stack that led there:
+// The crash report: what umbra writes on stderr when a mistake in the program
+// ends it.
+//
+// The problem. When a thread does something that it may not, such as reading
+// memory that is not there, the kernel stops it and sends it a signal
+// (include/umbra/base/thread/signal_stack.h). Such a signal is fatal: it ends
+// the process. The shell then says little, such as "Illegal instruction (core
+// dumped)". The core dump is a file with the memory of the process, for a
+// debugger to read. A developer rarely gets it: when umbra runs in a
+// container, it is usually out of reach.
+//
+// The solution. umbra has a function of its own for the fatal signals, a
+// signal handler. Before the process ends, the handler writes which signal it
+// was, where it struck, and which calls led there:
 //
 //   umbra crashed: SIGILL: illegal opcode
 //     fault address 0xffff8a024444, pc 0xffff8a024444
@@ -19,23 +28,39 @@
 //     /opt/umbra/lib/libkernels.so
 //     /opt/umbra/bin/umbra build ID 9e04...
 //
+// The fatal signals. There are five:
+//
+//   SIGSEGV  an access to memory that the thread may not touch
+//   SIGBUS   an access to memory that the hardware cannot serve
+//   SIGILL   an instruction that the CPU does not know, or may not run
+//   SIGFPE   an error of arithmetic, such as an integer divided by zero
+//   SIGABRT  the program ended itself with abort(), as a broken invariant does
+//            (include/umbra/base/core/safety.h)
+//
 // The lines of the report:
-// - The first line gives the signal, and why it was sent (si_code,
-//   signal(7)).
-// - The second line gives the fault address and the program counter where
-//   the thread stopped. A signal that a process sent has no fault address,
-//   such as one from kill, raise or abort. The sender's process ID takes
-//   its place.
-// - The frames and the objects follow. stack_trace.h describes them and how
-//   to read them. The thread stacks of thread_stacks.h share that format.
 //
-// Then the signal's default action runs, as if no report were installed.
-// The core dump and the exit status stay what they would be. In a shell,
-// the exit status is 128 plus the signal's number.
+// - The first line gives the signal and the reason for it, from the signal's
+//   si_code (sigaction(2)).
+// - The second line gives the fault address, the address that the thread could
+//   not use, and the program counter, pc, the address of the instruction where
+//   the thread stopped. A signal that a process sent has no fault address, such
+//   as one from kill, raise or abort. The process ID of the sender takes its
+//   place.
+// - The third line gives umbra's version, its build type and its CPU.
+// - The frames and the objects follow. A frame is one call that was still
+//   running, and an object is a file of code. stack_trace.h says how to read
+//   both. The thread stacks of thread_stacks.h share that format.
 //
-// The report uses only calls that are safe in a signal handler, except
-// those that stack_trace.h lists. A watchdog bounds their wait. See
-// crash_report.cc for how and why.
+// The end. After the report, the signal does what it does to a program with no
+// handler. So the core dump and the exit status stay what they would be. In a
+// shell, the exit status is 128 plus the signal's number.
+//
+// A report that hangs. A handler may only use calls that never wait for the
+// thread it stopped. The report keeps to them, except for the few that
+// stack_trace.h lists. Those may wait for another thread. So a watchdog, a
+// timer of ten seconds, ends a process whose report hangs. It cannot when the
+// timer's signal lands on the reporting thread itself. crash_report.cc says
+// why.
 
 #pragma once
 
@@ -54,9 +79,11 @@ namespace umbra {
 // command runs.
 //
 // A process writes one report at most:
-// - A fault while reporting dies at once with the signal's default action.
-// - A fault in another thread at the same time gives the first report two
-//   seconds to finish. Then it dies with its own signal's default action.
+// - If the reporting thread itself crashes, the process ends at once, with the
+//   default action of the new signal.
+// - If another thread crashes meanwhile, it gives the first report two seconds
+//   to finish. Then it ends the process with the default action of its own
+//   signal.
 //
 // Fails when a handler cannot be installed. A thread without an alternate
 // stack still reports every fault except a stack overflow.

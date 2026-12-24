@@ -1,39 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How umbra walks and writes a stack from a signal handler. See
-// stack_trace.h for what a frame and the list of objects look like, and why
-// only these calls.
+// How umbra walks and writes a stack from a signal handler. See stack_trace.h
+// for what a walk is, what a frame looks like, and what a handler may call.
 //
-// 1. Walk the stack into a fixed array, with LLVM libunwind's unw_*
-//    interface:
-//    a. The walk starts from the registers the signal interrupted, which
+// 1. Walk the stack into a fixed array, with LLVM libunwind's unw_* interface:
+//    a. The walk starts from the registers that the signal interrupted, which
 //       the handler receives in its ucontext_t.
-//    b. A cursor is made where the handler runs (unw_getcontext,
-//       unw_init_local). It gets the interrupted thread's registers, the
-//       program counter last, and steps from there.
-//    c. So the walk never steps through the handler's own frames, or the
-//       kernel's sigreturn trampoline. Stepping through the trampoline is
-//       not safe on arm64. There the unwinder may take a stale
-//       pointer-authentication state for the frame it lands on.
-//    d. The unwinder then authenticates a return address that was never
-//       signed. That faults with SIGILL on a CPU with FEAT_FPAC, as the M2
-//       and later are. The fault kills the thread inside its own handler.
-//    e. The first frame is the interrupted instruction. When its code, or
-//       a caller's, has no call frame information, the unwinder cannot step
-//       out of it. Its callers are then unknown.
+//    b. A cursor, libunwind's place in a walk, is made where the handler runs
+//       (unw_getcontext, unw_init_local). It gets the interrupted thread's
+//       registers, the program counter last, and steps from there.
+//    c. So the walk never steps through the handler's own frames, or through
+//       the kernel's sigreturn trampoline, the bit of code that a handler
+//       returns to. Stepping through the trampoline is not safe on arm64.
+//       There, a function may sign its return address: it mixes in a code that
+//       shows whether the address was changed. Whoever uses the address
+//       authenticates it, which checks the code and removes it. At the
+//       trampoline, the unwinder may take a stale answer to whether the frame
+//       it lands on has signed.
+//    d. The unwinder then authenticates a return address that was never signed.
+//       That faults with SIGILL on a CPU with FEAT_FPAC, as the M2 and later
+//       are. The fault kills the thread inside its own handler.
+//    e. The first frame is the interrupted instruction. When its code, or a
+//       caller's, has no call frame information, the unwinder cannot step out
+//       of it. Its callers are then unknown.
 // 2. Write each frame:
-//    a. _dl_find_object gives its object and load bias.
-//    b. Abseil's symbolizer gives the name of the function around it, from
-//       the object's symbol table, demangled.
+//    a. _dl_find_object gives its object and load bias, which is how far the
+//       object lies in memory from the addresses in its file.
+//    b. Abseil's symbolizer gives the name of the function around it, from the
+//       object's symbol table, demangled.
 //    c. The unwinder gives the function's start, from its call frame
 //       information, for the offset in the function.
 //    d. When the symbolizer finds no name, dladdr gives the exported symbol
 //       around the frame, if any.
-// 3. Write each object that a frame lies in, once, with its build ID. The
-//    build ID comes from the NT_GNU_BUILD_ID note that the object's program
-//    headers point at, in memory (System V gABI, "Program Header" and "Note
-//    Section").
+// 3. Write each object that a frame lies in, once, with its build ID. The build
+//    ID comes from the NT_GNU_BUILD_ID note that the object's program headers
+//    point at, in memory (System V gABI, "Program Header" and "Note Section").
 
 #include "stack_trace.h"
 
@@ -67,7 +69,8 @@
 namespace umbra {
 namespace {
 
-// The digits of base 10 and 16, indexed by a digit's value.
+// The digits of base 16, indexed by their value. The first ten are those of
+// base 10.
 constexpr std::string_view kHexDigits = "0123456789abcdef";
 
 // The text the handlers cannot prepare themselves, prepared beforehand by

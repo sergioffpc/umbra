@@ -1,18 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The writer on stderr that umbra's log and progress outputs share
-// (log_output.h, progress_output.h). On a terminal, the progress line of
-// the current phase stays on the last line. A diagnostic clears the
-// progress line, writes its own lines, and draws the progress line again
-// below them. All of that is one write, so the two never interleave. A
-// suffix may end the progress line, whichever phase draws it. Lines may
-// follow the progress line, such as the machine's IO line: they are drawn,
-// cleared and ended with it.
+// The writer through which umbra's log and its progress reach stderr
+// (log_output.h, progress_output.h). It keeps the two apart on a terminal.
 //
-// While a process draws its progress on a terminal, it alone writes there.
-// The lines of a process it forks reach the terminal through this writer
-// (stderr_relay.h).
+// The problem. On a terminal, the progress line is drawn again and again in the
+// same place, at the bottom. A log line may come at any moment, from any
+// thread. If each wrote for itself, the log line would start in the middle of
+// the progress line, and the next redraw would write over it.
+//
+// The solution. Both go through this writer, and it knows which progress line
+// shows. To write a log line, it clears the progress line, writes the log line
+// in its place, and draws the progress line again below:
+//
+//   before                               after
+//   ┌──────────────────────────────┐     ┌──────────────────────────────┐
+//   │ warning: a                   │     │ warning: a                   │
+//   │ Rendering a.exr:  42% (108/2 │     │ warning: b                   │
+//   │                              │     │ Rendering a.exr:  42% (108/2 │
+//   └──────────────────────────────┘     └──────────────────────────────┘
+//
+// All of that is one write, so nothing else comes in between.
+//
+// What belongs to the progress line. A suffix may end it, such as the countdown
+// of a cancel, whichever phase draws the line. More lines may follow it, such
+// as those that show the machine's disk and network. They are drawn, cleared
+// and ended with it.
+//
+// One process. While a process draws its progress on a terminal, it alone
+// writes there. The lines of a process that it forks reach the terminal through
+// this writer too (stderr_relay.h).
 
 #pragma once
 
@@ -29,7 +46,11 @@ namespace umbra::diagnostics {
 
 // The progress line `line` cut to `columns` columns, ended with " | " and
 // `suffix` unless the suffix is empty. The line is cut before the suffix,
-// so the suffix shows whole when it takes fewer columns. Each UTF-8 code
+// so the suffix shows whole when it takes fewer columns. For example, the line
+// "Rendering a.exr: 42%" with the suffix "cancel" in 15 columns gives
+// "Render | cancel".
+//
+// A column is the width of one letter on a terminal. Each UTF-8 code
 // point takes one column, and an escape sequence, such as a figure's
 // reverse video, none. On a terminal, a wide character (CJK, most emoji)
 // takes two columns, and a combining mark none. This count has no wcwidth

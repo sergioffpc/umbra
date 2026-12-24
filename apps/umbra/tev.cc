@@ -3,24 +3,49 @@
 //
 // How the umbra app shows render products in tev. See tev.h.
 //
-// 1. At the first Begin, the display resolves tev's host. It tries each of
-//    the host's addresses with a nonblocking connect, and waits at most
-//    kTevTimeout for each.
-// 2. At each Begin, the display names the product's channels
-//    "<var>.<channel>". It sends a create-image packet sized to the data
+// 1. At the first Begin, the display resolves tev's host. It tries each of the
+//    host's addresses with a nonblocking connect, and waits at most kTevTimeout
+//    for each.
+// 2. At each Begin, the display names the product's channels "<var>.<channel>",
+//    such as "color.R". It sends a create-image packet sized to the data
 //    window.
-// 3. At each Update, the display sends an update-image packet for the
-//    region. The packet holds, in order:
-//    a. the region's offset in the data window, and its size;
-//    b. for every shown channel, the offset of its first value and its
-//       stride;
-//    c. each var's values row by row, as its render buffer holds them, with
-//       all channels of a pixel together.
-//    The display sizes the packet once for all the values. It rounds half
+// 3. At each Update, the display sends an update-image packet for the region.
+//    It sizes the packet once for all the values. It rounds the values of half
 //    vars to half first, a block at a time.
-// 4. Every send waits at most kTevTimeout for room. A timeout or an error
-//    warns once, and closes the connection for the rest of the render. So a
-//    slow or closed tev never holds the render back.
+// 4. Every send waits at most kTevTimeout for room. A timeout or an error warns
+//    once, and closes the connection for the rest of the render. So a tev that
+//    has closed or stopped holds the render back no longer than that.
+//
+// The packets. Every packet opens with its size in bytes, 4 bytes long, and its
+// type, 1 byte. The fields follow, in this order:
+//
+//   create image             update image
+//   ─────────────────────    ──────────────────────────────────────
+//   take the focus: no       take the focus: no
+//   name of the image        name of the image
+//   width, height            number of channels
+//   number of channels       name of each channel
+//   name of each channel     x, y, width, height of the region
+//                            offset of each channel
+//                            stride of each channel
+//                            the values
+//
+// The values go var after var, as the render buffers hold them, with all the
+// channels of a pixel together. The offset of a channel is the index of its
+// first value, and the stride is the step from one pixel to the next. Take a
+// region of 2 pixels, with a color of 4 channels and a depth of 1:
+//
+//   index   0  1  2  3  4  5  6  7  8  9
+//   value   R  G  B  A  R  G  B  A  Z  Z
+//           pixel 0     pixel 1     0  1
+//
+//   channel   R  G  B  A  Z
+//   offset    0  1  2  3  8
+//   stride    4  4  4  4  1
+//
+// Sources:
+// - tev, https://github.com/Tom94/tev, src/Ipc.cpp; the packets and the numbers
+//   of their types.
 
 #include "tev.h"
 

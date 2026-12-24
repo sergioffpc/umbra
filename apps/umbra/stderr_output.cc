@@ -2,56 +2,67 @@
 // Copyright The Umbra Authors
 //
 // The stderr writer that the log and progress outputs share. It keeps the
-// progress line on the terminal's last line. See apps/umbra/stderr_output.h
-// for its contract.
+// progress line below everything else on the terminal. See
+// apps/umbra/stderr_output.h for its contract.
+//
+// A terminal takes text and commands in one stream of bytes. The writer uses
+// these commands:
+//
+//   \r         moves the cursor to the start of its line
+//   ESC [ n A  moves the cursor n lines up
+//   ESC [ K    clears from the cursor to the end of the line
+//   ESC [ J    clears from the cursor to the end of the screen
+//   ESC [ 0 m  ends every style, such as reverse video
+//
+// The last four are escape sequences: the byte ESC, then a few characters that
+// do not show. The points below say how the writer uses them.
 //
 // 1. Locking. One mutex orders every write to stderr that the progress line
 //    may affect. The line shown is kept under that mutex.
-// 2. A diagnostic. The writer returns to the start of the line and clears
-//    it. Then it writes the diagnostic's lines and the progress line again.
-//    All of that is one write(2).
+// 2. A diagnostic, such as a log line. The writer returns to the start of the
+//    progress line and clears it. Then it writes the diagnostic's lines and the
+//    progress line again. All of that is one write(2).
 // 3. Drawing. The writer returns to the start of the line and writes the
-//    progress line, cut to the terminal's width. Then it clears what an
-//    older, longer line left. The cut counts one column per UTF-8 code
-//    point, and none for an escape sequence, such as a figure's reverse
-//    video. It falls between code points and escape sequences, so it never
-//    writes half of either. A line cut after a style began ends with a
-//    reset of every style, so the clear after it keeps the terminal's
+//    progress line, cut to the terminal's width. Then it clears what an older,
+//    longer line left. The cut counts one column per UTF-8 code point, and none
+//    for an escape sequence. It falls between code points and escape sequences,
+//    so it never writes half of either. A line cut after a style began ends
+//    with a reset of every style, so the clear after it keeps the terminal's
 //    colors.
 // 4. Ending. The writer writes the last line and a newline, and forgets the
 //    line. Later output starts below it.
 // 5. A suffix. While a suffix is set, it ends every line drawn, after " | ".
-//    The line is cut first, so the suffix shows whole on a terminal wide
-//    enough for it. Setting a suffix draws the line shown again at once.
+//    The line is cut first, so the suffix shows whole on a terminal wide enough
+//    for it. Setting a suffix draws the line shown again at once.
 // 6. Lines below. Lines may follow the progress line, each cut to the
 //    terminal's width. The cursor then rests at the end of the last one. A
-//    redraw, a diagnostic or an end first moves the cursor up to the
-//    progress line. A diagnostic and an end clear down to the screen's end,
-//    and a redraw with fewer lines below clears what the older ones left.
-// 7. Another process's line. On a terminal, a diagnostic still returns to
-//    the start of the line and clears it, even when this process shows no
-//    progress line:
+//    redraw, a diagnostic or an end first moves the cursor up to the progress
+//    line. A diagnostic and an end clear down to the screen's end, and a redraw
+//    with fewer lines below clears what the older ones left.
+// 7. Another process's line. On a terminal, a diagnostic still returns to the
+//    start of the line and clears it, even when this process shows no progress
+//    line:
 //    a. Another process on the same terminal may show a line there, with no
 //       newline at its end.
 //    b. The diagnostic then takes that line whole.
-//    c. When no line is shown, the cursor is at the start of an empty line.
-//       The clear then changes nothing.
-// 8. One writer for a block. Point 7 holds for a progress line alone.
-//    With lines below it, another process's diagnostic takes the last of
-//    them, and leaves the cursor one line lower. The owner's next redraw
-//    then lands one line low: it leaves a stale progress line above, and
-//    covers the diagnostic. So while a process draws its progress on a
-//    terminal, it alone writes there. An example is `umbra render` and the
-//    render node it forks:
-//    a. The render node's stderr is a pipe to the coordinator node, not
-//       the terminal.
-//    b. The coordinator node relays the pipe: it writes each line of the
-//       render node as a diagnostic of its own (stderr_relay.h).
+//    c. When no line is shown, the cursor is at the start of an empty line. The
+//       clear then changes nothing.
+// 8. One writer for a block. Point 7 holds for a progress line alone. With
+//    lines below it, another process's diagnostic takes the last of them, and
+//    leaves the cursor one line lower. The owner's next redraw then lands one
+//    line low: it leaves a stale progress line above, and covers the
+//    diagnostic. So while a process draws its progress on a terminal, it alone
+//    writes there. An example is `umbra render`, the coordinator node, and the
+//    render node that it forks:
+//    a. The render node's stderr is a pipe to the coordinator node, not the
+//       terminal.
+//    b. The coordinator node relays the pipe: it writes each line of the render
+//       node as a diagnostic of its own (stderr_relay.h).
 //    c. The render node's writer finds no terminal. So it writes its lines
 //       plain, with no carriage return and no clear.
-// 9. What stderr is. The writer asks once whether stderr is a terminal, at
-//    its first diagnostic. ForgetStderr has it ask again, for a process
-//    that points its stderr at another file.
+// 9. What stderr is. The writer asks once whether stderr is a terminal, at its
+//    first diagnostic. ForgetStderr has it ask again, for a process that points
+//    its stderr at another file.
 
 #include "stderr_output.h"
 
@@ -202,8 +213,8 @@ std::string FitTerminal(std::string_view line, std::string_view suffix) {
   return FitColumns(line, suffix, *columns);
 }
 
-// The progress line shown on the terminal, and the writes that keep it on
-// the last line. The line is empty when none is shown.
+// The progress line shown on the terminal, and the writes that keep it below
+// everything else. The line is empty when none is shown.
 class ProgressLine {
  public:
   // See WriteAboveProgressLine.
