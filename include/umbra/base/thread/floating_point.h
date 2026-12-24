@@ -1,75 +1,107 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The floating-point state that every umbra thread renders with. Subnormal
-// numbers are flushed to zero. Then no arithmetic on the CPU pays for them,
-// and every thread rounds tiny values the same way.
+// The mode in which every umbra thread computes with fractional numbers. In
+// this mode, a number too close to zero to matter becomes zero. This file owns
+// what a floating-point number is, what a subnormal number is, and why umbra
+// flushes subnormals to zero.
 //
-// A subnormal number is a float smaller than the smallest normal float. An
-// IEEE 754 binary32 float has a sign s, an 8-bit exponent field e and a
-// 23-bit fraction f. It is normal when 1 ≤ e ≤ 254, with this value:
+// Floating-point numbers. A computer has to fit any number, huge or tiny, into
+// a few bits. A float has 32. It keeps the first digits of the number, and
+// where the point goes, as scientific notation does with 6.02 · 10²³. It works
+// in base 2, and splits its bits in three:
 //
-//   (−1)ˢ · 1.f · 2⁽ᵉ⁻¹²⁷⁾
+// - 1 bit for the sign;
+// - 8 bits for the exponent: which power of 2 to multiply by;
+// - 23 bits for the fraction: the digits after the point. The digit before the
+//   point is always 1, so it takes no bit.
 //
-// The smallest normal float is 2⁻¹²⁶ ≈ 1.18 · 10⁻³⁸. With e = 0 and f ≠ 0
-// the float is subnormal, also called denormal, with this value:
+// For example, 6 is 1.5 · 2². The exponent says 2, and the fraction says 0.5.
 //
-//   (−1)ˢ · 0.f · 2⁻¹²⁶
+// The count of digits is fixed, so the gap from one float to the next is not.
+// Each time the numbers double, the gap doubles too. From 1 to 2 the floats lie
+// 2⁻²³ ≈ 0.00000012 apart. Just above a million, they lie 0.0625 apart. The
+// drawing shows a tiny format with 2 bits of fraction, whose smallest power of
+// 2 is ½. Each ┼ is a number it holds:
 //
-// Subnormals reach down to 2⁻¹⁴⁹ ≈ 1.4 · 10⁻⁴⁵. They fill the gap between
-// the smallest normal and zero evenly. That is gradual underflow. It keeps
-// x − y = 0 exactly when x = y. Below 2⁻¹²⁶ a float loses one bit of
-// precision per halving.
+//   ├───────┼─┼─┼─┼─┼───┼───┼───┼───┼───────┼───────┼───────┼───────┤
+//   0       ½       1               2                               4
 //
-// Subnormals are slow on many x86 cores. An SSE or AVX operation with a
-// subnormal input or result leaves the fast path. A microcode assist then
-// costs about a hundred cycles, against a few for normal operands.
+// Subnormal numbers. The drawing has a hole between 0 and ½. The exponent has
+// run out of smaller powers of 2, so with a 1 before the point there is
+// nothing below ½. A result that falls in the hole would have to become 0 or ½.
 //
-// A path tracer meets such values in ordinary scenes:
+// Subnormal numbers fill the hole. When the exponent has its smallest value,
+// the digit before the point is 0 instead of 1. The numbers go on down to 0,
+// with the same gap as just above ½:
 //
-// - A path's throughput is a product of one factor per bounce, often well
-//   below one. The factor is f · cos θ / p. f is the BSDF in 1/sr
-//   (include/umbra/render/frontend/delegate/material.h). θ is the angle between
-//   the sampled direction and the surface normal. p is that direction's PDF in
-//   1/sr (include/umbra/render/backend/sampler/sampler.h).
-// - The tails of exponentials sink toward zero. One is a microfacet
-//   distribution far from its peak. Another is the transmittance exp(−σt)
-//   of a path through a medium. σ is the extinction coefficient in 1/m, and
-//   t is the distance in m.
+//   ├─┼─┼─┼─┼─┼─┼─┼─┼───┼───┼───┼───┼───────┼───────┼───────┼───────┤
+//   0       ½       1               2                               4
+//     └─┬─┘
+//   subnormal
 //
-// A value below 2⁻¹²⁶ adds nothing a pixel can show. Radiance in a pixel
-// is of order one, and its float32 spacing is 2⁻²³. Radiance is the flux a
-// ray carries per unit projected area and solid angle, in W/(m²·sr)
-// (include/umbra/render/frontend/delegate/light.h). Yet a few subnormals in a
-// hot loop can slow a whole batch many times over.
+// For example, ¾ − ⅝ = ⅛ lies in the hole. As a subnormal, it is still a number
+// other than 0. So two different numbers never have a difference of 0. Closer
+// to zero, a subnormal has fewer digits left: it loses one bit of precision
+// each time it halves.
 //
-// So umbra sets two bits of the thread's MXCSR register. MXCSR controls the
-// thread's SSE and AVX arithmetic:
+// In a float, the hole lies below 2⁻¹²⁶ ≈ 1.18 · 10⁻³⁸, and subnormals reach
+// down to 2⁻¹⁴⁹ ≈ 1.4 · 10⁻⁴⁵. They are also called denormal numbers.
 //
-// - Flush-to-zero (FTZ) makes a subnormal result zero of the same sign.
+// The problem. Many x86 cores have fast circuits only for normal numbers. When
+// an operation reads or gives a subnormal, the core hands it to a slow routine
+// of its own. That takes about a hundred cycles, against a few for other
+// numbers.
+//
+// A renderer that follows light from surface to surface, a path tracer, meets
+// such numbers in ordinary scenes:
+//
+// - Long products. Each surface that the light meets lets through a share of
+//   it, often well below one. The product of the shares is the path's
+//   throughput (include/umbra/render/backend/integrator/path_throughput.h).
+//   After ten surfaces that each let through a ten-thousandth, 10⁻⁴⁰ is left.
+// - Exponentials. Some formulas fall toward zero very fast, such as the light
+//   that gets through a thickness of fog, or the edge of a blurred highlight.
+//   For example, e⁻⁹⁰ is about 8 · 10⁻⁴⁰.
+//
+// Such numbers add nothing that a pixel can show. The light in a pixel is a
+// number of about 1, where a float cannot even tell apart two values closer
+// than about 10⁻⁷. Yet a few subnormals in code that runs billions of times can
+// make it many times slower.
+//
+// The solution. umbra tells the processor to treat every subnormal as zero.
+// This is flushing to zero. No normal number changes. The cost is the property
+// above: two different numbers very close to zero may now have a difference
+// of 0.
+//
+// The mode is held in a register of the processor, and each thread has its own
+// copy of it. On x86-64 the register is MXCSR, which controls the SSE and AVX
+// arithmetic, and two of its bits set the mode:
+//
+// - Flush-to-zero (FTZ) turns a subnormal result into zero of the same sign.
 // - Denormals-are-zero (DAZ) reads a subnormal input as zero.
 //
-// Neither bit changes any normal value. A GPU's arithmetic does not read
-// this register. nvcc fixes the GPU's subnormal handling when it compiles.
+// On arm64 the register is FPCR, which controls the floating-point and NEON
+// arithmetic. One bit of it, FZ, does what FTZ and DAZ do together, in single
+// and double precision. Arm cores mostly handle subnormals at full speed, so
+// there FZ gains no time, and costs none. umbra sets it so that both kinds of
+// processor round tiny numbers the same way.
 //
-// On arm64 the thread's FPCR register controls its floating-point and NEON
-// arithmetic. One bit of it, FZ, does what FTZ and DAZ do together. FZ
-// makes subnormal inputs and results of single and double precision zero.
-// Arm cores mostly handle subnormals at full speed, so FZ costs nothing
-// there either. umbra sets FZ so that both targets round tiny values the
-// same way.
+// A GPU reads neither register. nvcc settles how a GPU treats subnormals when
+// it compiles the code.
 //
 // Sources:
 // - IEEE, "IEEE Standard for Floating-Point Arithmetic", IEEE Std 754-2019;
 //   the binary32 format and subnormal numbers.
+// - David Goldberg, "What Every Computer Scientist Should Know About
+//   Floating-Point Arithmetic", ACM Computing Surveys 23(1), 1991,
+//   doi:10.1145/103162.103163; how subnormals fill the hole above zero, which
+//   he calls gradual underflow.
 // - Intel, "Intel 64 and IA-32 Architectures Software Developer's Manual",
 //   Vol. 1; section 10.2.3, the MXCSR register and its FZ and DAZ flags.
 // - Arm, "Arm Architecture Reference Manual for A-profile architecture",
 //   DDI 0487; the FPCR register and its FZ bit, and flushing denormalized
 //   numbers to zero.
-// - David Goldberg, "What Every Computer Scientist Should Know About
-//   Floating-Point Arithmetic", ACM Computing Surveys 23(1), 1991,
-//   doi:10.1145/103162.103163; gradual underflow.
 
 #pragma once
 
@@ -79,16 +111,13 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::thread {
 
-// Configures the floating-point state of the calling thread. Subnormal
-// results flush to zero (FTZ), and subnormal inputs read as zero (DAZ). On
-// arm64 the FZ bit does both. Subnormal handling is then the same on every
-// thread, and costs nothing.
+// Makes the calling thread flush subnormal numbers to zero, both the results
+// of its arithmetic and the inputs. The other threads stay as they are.
 //
-// ConfigureThread (thread_setup.h) calls it first on every umbra thread.
-// The state lives in the thread's own register. A thread that a library
-// starts, such as a oneTBB pool thread, may start without it. The call is
-// cheap: two read-modify-writes of MXCSR, or one of FPCR. Calling it again
-// is harmless.
+// ConfigureThread (thread_setup.h) calls it first on every umbra thread. A
+// thread that a library starts, such as a oneTBB pool thread, may start
+// without the mode. The call is cheap: it reads and writes MXCSR twice, or FPCR
+// once. Calling it again is harmless.
 void ConfigureThreadFloatingPoint();
 
 }  // namespace umbra::base::thread

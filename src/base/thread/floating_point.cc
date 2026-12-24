@@ -1,26 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Sets the calling thread's flush-to-zero state.
-// include/umbra/base/thread/floating_point.h explains subnormal numbers, their
-// cost and why a renderer flushes them.
+// Makes the calling thread flush subnormal numbers to zero.
+// include/umbra/base/thread/floating_point.h explains what those numbers are,
+// what they cost and why a renderer flushes them.
 //
-// On amd64:
+// The mode is one or two bits of a register that also holds other settings,
+// such as how the thread rounds. So the code reads the register, sets its bits
+// and writes the register back. The other settings stay as they were.
 //
-// 1. Set MXCSR's flush-to-zero bit (bit 15, FZ) through the SSE intrinsic.
-// 2. Set MXCSR's denormals-are-zero bit (bit 6, DAZ) through the SSE3
-//    intrinsic.
+// On x86-64, the register is MXCSR. Each intrinsic reads and writes it:
 //
-// Each macro reads MXCSR, changes its bit and writes MXCSR back. The
-// rounding mode and the exception masks stay as they were.
+// 1. Set the flush-to-zero bit (bit 15, FZ), for results.
+// 2. Set the denormals-are-zero bit (bit 6, DAZ), for inputs.
 //
-// On arm64:
+// On arm64, the register is FPCR:
 //
-// 1. Read FPCR through the ACLE's system register intrinsic.
-// 2. Set FPCR's flush-to-zero bit (bit 24, FZ). FZ flushes the subnormal
-//    inputs and results of both single and double precision.
-// 3. Write FPCR back. The rounding mode and the other controls stay as they
-//    were.
+// 1. Read it.
+// 2. Set the flush-to-zero bit (bit 24, FZ). It covers the inputs and results
+//    of both single and double precision.
+// 3. Write it back.
 
 #include "umbra/base/thread/floating_point.h"
 
@@ -38,8 +37,8 @@ namespace umbra::base::thread {
 #ifdef __aarch64__
 namespace {
 
-// Is FPCR's bit 24, FZ. On arm64 it alone does what MXCSR's FTZ and DAZ do
-// together, for both inputs and results.
+// FPCR's bit 24, FZ. It alone does what FTZ and DAZ of MXCSR do together, for
+// both inputs and results.
 constexpr std::uint64_t kFpcrFlushToZero = std::uint64_t{1} << 24U;
 
 }  // namespace
