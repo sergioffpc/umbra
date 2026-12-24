@@ -2,10 +2,13 @@
 # Copyright The Umbra Authors
 """Imath is named only in umbra::base::math and in the bridges.
 
-umbra's code names umbra's math types. Imath is the framework underneath
+Imath is a library of points, vectors and matrices. umbra computes with it,
+but wraps its types in types of its own, which also say what space a point
+belongs to. The compiler then refuses to take a point in an object's space for
+one in the world's. Code that uses Imath's types directly loses that check
 (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md and
-docs/adr/0067-the-rest-of-imath-carries-its-space.md). Only two places name
-it:
+docs/adr/0067-the-rest-of-imath-carries-its-space.md). So only two places name
+Imath:
 
 - the module ``umbra::base::math``: ``include/umbra/base/math/`` and
   ``src/base/math/``;
@@ -19,10 +22,11 @@ A C++ file anywhere else fails when it:
 - names ``imath_internal``.
 
 ``imath_internal`` is the one way to the conversions between umbra's math
-types and Imath's, which the types keep private. This validator reads no
-comments, so a comment may tell what Imath does.
+types and Imath's, which the types keep private. This validator leaves out the
+``//`` comments, so a comment may tell what Imath does.
 
-Usage: python3 -m checks.imath [--staged] [--json FILE] [PATH...]
+Usage: python3 -m checks.imath [--staged] [--kind KIND] [--json FILE]
+                               [PATH...]
 """
 
 from collections.abc import Sequence

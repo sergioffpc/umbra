@@ -2,11 +2,24 @@
 # Copyright The Umbra Authors
 """Where the C++ linters keep their caches, a directory per binary.
 
-A linter's cache lives under ``$XDG_CACHE_HOME/umbra/<tool>`` (``~/.cache``
-by default). Every worktree of a machine shares it. Each binary of the tool
-has its own directory, named by a digest of the binary. So another binary,
-as after an image update, starts from an empty cache. Preparing a binary's
-directory removes the directories of the tool's other binaries.
+A linter's cache holds what the linter found, so that it need not read the
+same file twice. Another version of the linter may find other things. So each
+version, that is, each binary, has a cache of its own:
+
+  $XDG_CACHE_HOME/umbra/          ~/.cache/umbra/ by default
+  ├── clang-tidy/
+  │   └── 13fc4f478d947969/       the digest of the clang-tidy binary
+  └── clang-query/
+      └── 5308b78bcd57636e/       the digest of the clang-query binary
+
+A digest is a short code computed from the bytes of a file, which changes when
+any of them does (forge/layer_image.py). When an update of the image brings
+another binary, its digest names a new directory, which starts empty.
+Preparing that directory removes those of the tool's other binaries, which
+nothing reads.
+
+The caches lie outside the repository, so every worktree of a machine shares
+them.
 
 clang-tidy (``checks.lint``) and the clang-query rules
 (``checks.clang_query_cache``) keep their caches here.
@@ -27,7 +40,10 @@ def root(tool: str) -> pathlib.Path:
 
 
 def binary_digest(path: pathlib.Path) -> str:
-    """Returns a short digest of the contents of a file."""
+    """Returns a digest of the contents of a file.
+
+    It is the first 16 hexadecimal digits of their SHA-256.
+    """
     digest = hashlib.sha256()
     with path.open("rb") as binary:
         for chunk in iter(lambda: binary.read(1 << 20), b""):

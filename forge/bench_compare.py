@@ -2,25 +2,52 @@
 # Copyright The Umbra Authors
 """Compares the results of two benchmark runs, case by case.
 
-Each run is a results file of forge bench, or a commit. A ref names the
-newest results file of its commit in build/bench/results, smoke runs left
-out. For the base, a results file of the new run's machine, suite and label
-is preferred.
+The problem. A change to umbra may make it faster or slower. The same code
+never takes the same time twice, so two runs always differ. The question is
+whether they differ by more than chance.
 
-The cases of the two runs are matched by machine, executable and name. The
-executable is part of the match because the CPU's and the GPU's
-executables register the same names. Each pair of cases gets a row:
+The two runs. Each is a results file of forge bench, or a commit. A commit
+stands for the newest results file of a build of it, one with uncommitted
+changes included, and smoke runs left out. For the base, the command prefers
+a results file of the new run's machine, suite and label.
+
+Which cases compare. A case of one run compares with the case of the other
+that has the same machine, executable and name. The executable counts because
+the CPU's and the GPU's executables register the same names. Each pair gets a
+row:
 
 - the two medians of the time of an iteration;
-- their ratio, new / base, with none against a base median of 0;
+- their ratio, new / base, with none against a base median of 0. A ratio of
+  1.10 means that the new run takes 10 % longer;
 - the two interquartile ranges;
 - a verdict.
 
-The verdicts:
+The verdict. Every case ran several times. Its median is the middle time, and
+its band goes from the first quartile Q₁ to the third Q₃. The middle half of
+its times lies in the band, and the width of the band is the interquartile
+range (benchmarks/micro.h). Two rules decide:
 
-- ``within noise``: the IQR bands [Q₁, Q₃] of the two cases overlap, or
-  the medians differ by less than 2 %. The runs do not tell the two apart.
-- ``faster`` or ``slower``: otherwise, by the medians.
+- When the bands overlap, chance alone may give the difference.
+- When the medians differ by less than 2 % of the base's, the difference is
+  too small to matter, however narrow the bands are.
+
+  time ───────────────────────────────▶
+
+  base   ├────┤                 base   ├────┤
+  new       ├────┤              new              ├────┤
+  within noise                  slower
+
+- ``within noise``: one of the two rules holds. The runs do not tell the two
+  apart.
+- ``faster`` or ``slower``: neither holds, and the new median is less, or
+  more, than the base's.
+
+For example, the base has a median of 100 ms and a band of 98 to 103 ms:
+
+  | New median | New band      | Verdict      | Why                        |
+  |------------|---------------|--------------|----------------------------|
+  | 102 ms     | 101 to 105 ms | within noise | The bands overlap.         |
+  | 110 ms     | 108 to 112 ms | slower       | No overlap, and 10 % more. |
 
 A case of one run only is listed as ``only in base`` or ``only in new``.
 
@@ -44,10 +71,11 @@ from checks import git
 from forge import bench
 from forge import github
 
-# Below this relative change of the medians, two runs are within noise
-# whatever their bands.
+# The least change of the medians that counts, as a share of the base median:
+# 2 %. Below it, two runs are within noise whatever their bands.
 NOISE = 0.02
-# The name of a results file: <date>-<commit>-<machine>.json.
+# The name of a results file: <date>-<commit>-<machine>.json. The commit
+# leaves out the -dirty of a tree with uncommitted changes.
 RESULTS_NAME = re.compile(
     r"^(?P<date>\d{8}T\d{6}Z)-(?P<commit>[0-9a-z]+)(?:-dirty)?"
     r"-(?P<machine>[0-9a-f]{12})\.json$"
@@ -83,8 +111,7 @@ class Row:
 def ratio_of(base: Mapping[str, Any], new: Mapping[str, Any]) -> float | None:
     """Returns new median / base median.
 
-    Returns None when the base median is 0, since no ratio measures against
-    0.
+    Returns None when the base median is 0, since nothing divides by 0.
     """
     if base["median"] <= 0:
         return None
@@ -94,8 +121,8 @@ def ratio_of(base: Mapping[str, Any], new: Mapping[str, Any]) -> float | None:
 def verdict(base: Mapping[str, Any], new: Mapping[str, Any]) -> str:
     """Returns the verdict on a case from its base and new results.
 
-    The medians' change is compared with NOISE times the base median, not
-    as a ratio. A base median of 0 then needs no division.
+    The function compares the change of the medians with NOISE times the
+    base median. It takes no ratio, since a base median of 0 has none.
     """
     change = new["median"] - base["median"]
     overlap = new["q1"] <= base["q3"] and base["q1"] <= new["q3"]

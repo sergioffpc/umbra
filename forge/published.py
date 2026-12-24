@@ -2,10 +2,16 @@
 # Copyright The Umbra Authors
 """Whether an image is published in its registry, and its digest there.
 
-The command writes the step output ``exists``, ``true`` or ``false``. The
-steps that build the image then run only when it is missing. When the image
-is published, the command also writes ``sha256``. A Dockerfile built on the
-image pins it by that digest.
+Whether an image is there. The deps workflow builds an image only when its
+registry, the server that stores images, lacks it. The command writes the
+step output ``exists``, ``true`` or ``false``, and the steps that build the
+image run when it is ``false``.
+
+The digest. A tag is a name, and can be moved from one image to another. A
+digest is a code computed from the image's manifest, the document that lists
+what the image is made of. It names that image and no other. When the image
+is published, the command also writes ``sha256``, its digest. A Dockerfile
+built on the image pins it by that digest.
 
 With --missing, the command tells which image layers miss an image
 (forge/layer_image.py). It writes a step output per layer, ``toolchain`` and
@@ -30,19 +36,22 @@ from forge import layer_image
 
 
 def is_published(ref: str) -> bool:
-    """Returns whether the registry has the image ``ref``."""
+    """Returns whether docker finds the image ``ref`` in its registry."""
     return digest_of(ref) is not None
 
 
 def digest_of(ref: str) -> str | None:
     """Returns the hex SHA-256 digest of the image ``ref`` in its registry.
 
-    The digest is that of the manifest the tag names. For a multi-platform
-    image, that manifest is an image index. So ``image@sha256:<digest>`` names
-    exactly the image the tag names at this moment.
+    The digest is that of the manifest the tag names. For an image of several
+    architectures, that manifest is a manifest list (forge/manifest_list.py).
+    So ``image@sha256:<digest>`` names exactly the image that the tag names
+    at this moment.
 
     Returns:
-        The 64 hex digits, or None when the registry has no such image.
+        The 64 hex digits, or None when docker cannot start, or cannot read
+        the image in the registry. That is so when there is no such image,
+        and also when the registry does not answer.
 
     Raises:
         StepError: docker describes the image without a SHA-256 digest.

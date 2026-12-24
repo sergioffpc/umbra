@@ -2,23 +2,40 @@
 # Copyright The Umbra Authors
 """Moves a BuildKit cache mount in and out of a builder.
 
-A Dockerfile builds in a cache mount (``RUN --mount=type=cache``). BuildKit
-keeps the cache mount in its builder only. The two actions copy it:
+The problem. The layer images (forge/layer_image.py) take long to build.
+docker builds an image with BuildKit, inside a container of its own, the
+builder. A step of a Dockerfile can work in a cache mount
+(``RUN --mount=type=cache``), a directory that outlives the build. When a
+build stops halfway, the next one finds there what the first one compiled.
+But BuildKit keeps the cache mount in its builder only, and each job of CI
+has a new machine and a new builder.
 
-- ``load`` copies into the cache mount a directory or the files of an image.
-  The directory is a build tree restored from the Actions cache, removed
-  once loaded. The image holds the compiler cache of the previous run.
+The solution. This command copies the cache mount out of the builder after a
+build, and into the new builder before the next one:
+
+  job 1:  builder's cache mount ──save──▶ directory or image
+                                                 │
+  job 2:  builder's cache mount ◀──load──────────┘
+
 - ``save`` copies the cache mount into a directory, or into an image that it
-  pushes.
+  pushes to the registry.
+- ``load`` copies a directory, or the files of an image, into the cache
+  mount.
 
-Each action runs ``docker buildx build`` on a Dockerfile read from its
-standard input.
+The toolchain's build tree goes by a directory, which GitHub's cache for
+actions keeps between jobs. load removes the directory once it is copied.
+The deps image's compiler cache goes by an image.
+
+Nothing outside a build can reach a cache mount. So each action runs a small
+build of its own, ``docker buildx build``, whose Dockerfile does the copy.
+The command writes that Dockerfile to the build's standard input.
 
 A package names the image ``ghcr.io/<owner>/<package>:latest``. Every branch
 reads and writes it. Loading from a package that is not published loads
-nothing, and the build starts cold. A pushed image has one manifest, without
-provenance or SBOM manifests. It carries the source label of the repository.
-The module needs docker with buildx, logged in to the registry for a package.
+nothing, and the build starts cold, with an empty cache. A pushed image has
+one manifest, without provenance or SBOM manifests, and carries the source
+label of the repository. The module needs docker with buildx, logged in to
+the registry for a package.
 
 Usage: python3 -m forge image --buildkit-cache {load,save} --builder NAME
        --id ID --target DIR (--from-dir DIR | --from-package NAME |
@@ -67,12 +84,17 @@ def package_ref(package: str) -> str:
 
 
 def cache_mount(cache_id: str, target: str) -> str:
-    """Returns the mount option of the cache mount."""
+    """Returns the mount option of the cache mount.
+
+    With sharing=locked, a build that uses the mount waits for another one
+    that does.
+    """
     return f"--mount=type=cache,id={cache_id},target={target},sharing=locked"
 
 
-# Every stage runs its RUN instructions with bash, errexit, nounset and
-# pipefail.
+# Every stage runs its RUN instructions with bash, which stops at the first
+# command that fails (errexit), at a variable that is not set (nounset), and
+# at a failure anywhere in a pipeline (pipefail).
 SHELL = (
     'SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail",'
     ' "-c"]\n'

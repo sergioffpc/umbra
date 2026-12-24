@@ -2,18 +2,31 @@
 # Copyright The Umbra Authors
 """The toolchain image has the tools and runtimes the builds need.
 
-The command runs inside the toolchain image, from a read-only checkout. It
-checks these rules:
+The toolchain image is the container with umbra's compilers
+(forge/layer_image.py). Everything else is built with it. A tool that is
+missing, or one of another version, would show only much later, in a build
+that fails for no clear reason. So the image is verified as soon as it is
+built.
 
-- The tools of the built toolchain resolve from /usr/local/bin.
+The command runs inside the image, from a read-only checkout. It checks these
+rules:
+
+- The tools that the image builds or downloads run from /usr/local/bin, and
+  not from a copy elsewhere on PATH.
 - The system and Python tools are on PATH.
 - clang has the version of the llvm-project row of third_party/versions.md:
   its tag without the ``llvmorg-`` prefix.
-- opt-viewer runs.
-- The compiler-rt and BOLT runtimes exist.
-- No LLVM package comes from apt, since the stage-1 compiler is discarded.
-- The default toolchain builds a program, plain and sanitized. The program
-  runs, and uses only the LLVM runtimes (see ``no_gcc_runtime``).
+- opt-viewer runs. It is LLVM's viewer of the compiler's reports of what it
+  could optimize.
+- The runtimes exist. These are libraries that the compiler adds to a
+  program: those of compiler-rt, such as the sanitizers' checks, and that of
+  BOLT, which measures how a program runs, to lay out its code better.
+- No LLVM package comes from apt, Ubuntu's package manager. The image builds
+  LLVM in two stages: a first compiler, from an apt package, builds the
+  second, and is discarded. An LLVM package in the image would mean that a
+  part of the first is still there.
+- The default toolchain builds a program, plain and with sanitizers. The
+  program runs, and uses only the LLVM runtimes (see ``no_gcc_runtime``).
 
 Usage: python3 -m forge image --verify-toolchain
 """
@@ -84,6 +97,8 @@ LLVM_PROJECT = "third_party/llvm-project"
 # The prefix of LLVM's release tags, before the version.
 LLVM_TAG_PREFIX = "llvmorg-"
 OPT_VIEWER = "/usr/local/share/opt-viewer/opt-viewer.py"
+# The libraries of compiler-rt that must exist, by the name in
+# libclang_rt.<name>.
 COMPILER_RT = (
     "builtins",
     "atomic",
@@ -100,10 +115,12 @@ COMPILER_RT = (
     "profile",
 )
 BOLT_RUNTIME = "/usr/local/lib/libbolt_rt_instr.a"
+# The names of the apt packages that hold a part of LLVM.
 APT_LLVM = re.compile(
     r"^(clang|lld|lldb|llvm|libllvm|libclang|libc\+\+|libunwind|libomp"
     r"|python3-lldb)"
 )
+# The program that the default toolchain builds and runs.
 HELLO = (
     "#include <iostream>\n"
     'int main() { std::cout << "hello\\n"; return 0; }\n'

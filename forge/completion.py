@@ -2,6 +2,22 @@
 # Copyright The Umbra Authors
 """The bash completion script of forge, written from the table of commands.
 
+In bash, the Tab key completes the word being typed. bash knows the names of
+files. For the options of a program, it needs a function that the program's
+author wrote. This module writes that function for forge, from the table of
+commands (forge/commands.py), so that it never misses an option.
+
+For example, the user types ``forge check --preset a`` and presses Tab:
+
+1. bash calls the function, ``_forge_complete``, with the words of the command
+   line in the array COMP_WORDS.
+2. ``_forge_complete`` finds the command, check, and the word before the one
+   being typed, --preset.
+3. ``_forge_candidates`` picks the words that may stand there, the presets:
+   debug, release, asan, tsan and rtsan.
+4. bash's ``compgen`` keeps those that start with ``a``. The function leaves
+   them in the array COMPREPLY, and bash completes the word to ``asan``.
+
 The script completes ``forge`` and ``python3 -m forge``. The devcontainer
 defines ``forge`` as an alias of ``python3 -m forge``. The script completes
 these words:
@@ -11,9 +27,8 @@ these words:
 - the values of the options and arguments that have a fixed set, such as
   the presets, the CTest labels, the bench suites and the shells.
 
-Any other value completes as a file name. In the script, shell functions
-hold the table's data. ``_forge_candidates`` picks the candidates of a word,
-and ``_forge_complete`` reads the words of the command line.
+Any other value completes as a file name. The script holds the table's data
+in shell functions, one ``case`` for each command or option (case_function).
 
 Usage: python3 -m forge completion bash
 """
@@ -40,7 +55,14 @@ def command_words() -> list[str]:
 def case_function(name: str, doc: str, cases: dict[str, Sequence[str]]) -> str:
     """Returns a shell function that prints the words of a case.
 
-    The function's arguments, joined by a space, select the case.
+    The function's arguments, joined by a space, select the case. For
+    example, ``_forge_values check --preset`` prints the presets.
+
+    Args:
+        name: The function's name.
+        doc: The comment above it in the script.
+        cases: The words that each case prints, by the arguments that select
+            it.
     """
     lines = [f"# {doc}", f"{name}() {{", '  case "$*" in']
     for pattern, values in cases.items():

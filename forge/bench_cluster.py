@@ -76,8 +76,9 @@ def start_render_node(
 ) -> subprocess.Popen:
     """Starts a render node on `cpus`.
 
-    The child inherits this process's CPU affinity. This process sets the
-    affinity to `cpus` for the child, and restores it after.
+    The CPU affinity of a process is the set of CPUs it may run on. A new
+    process inherits it from the one that starts it. So this process takes
+    the affinity `cpus`, starts the render node, and takes its own back.
     """
     allowed = os.sched_getaffinity(0)
     os.sched_setaffinity(0, cpus)

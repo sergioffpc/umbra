@@ -2,22 +2,23 @@
 # Copyright The Umbra Authors
 """The SPDX 2.3 SBOM of the penumbra image.
 
-The SBOM describes the image. The image contains penumbra, the Python
+An SBOM is the list of everything in an image (forge/sbom.py). This one
+describes the penumbra image. The image contains penumbra, the Python
 packages that penumbra runs on, and the Ubuntu packages of its base.
 
 - penumbra's version is the CMake project version, and its commit is HEAD.
   Its repository is the image's org.opencontainers.image.source label, as
-  for umbra's image (forge.sbom).
+  for umbra's image.
 - Each Python package is one that apps/penumbra/requirements.txt pins, by
   version and hash. The image installs those packages and nothing else.
 - Each Ubuntu package comes from Chisel's manifest in the image,
-  /var/lib/chisel/manifest.wall, as for umbra's image (forge.sbom). It has
-  the license that the Ubuntu table of third_party/versions.md declares, if
-  any.
+  /var/lib/chisel/manifest.wall, as for umbra's image. It has the license
+  that the Ubuntu table of third_party/versions.md declares, if any.
 
-The output is deterministic, as umbra's SBOM is. The image's two platform
-images hold the same packages, each of its own architecture. The SBOM reads
-the platform image of the machine's architecture.
+The same image and commit always give the same SBOM, as for umbra's. The
+image has two platform images, one per architecture. They hold the same
+packages, each of its own architecture, so one SBOM does for both. The
+command reads the platform image of the machine's architecture.
 
 The command needs docker and git. It pulls the image when docker does not
 have it.

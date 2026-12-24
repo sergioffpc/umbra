@@ -3,15 +3,25 @@
 # Copyright The Umbra Authors
 """Runs clang-tidy through ctcache, which skips results it has cached.
 
-run-clang-tidy runs this script as its clang-tidy (``-clang-tidy-binary``),
-with clang-tidy's own arguments. ctcache hashes the translation unit
-preprocessed with ``-E -P``, which drops the preprocessor's directives. A
-change that only adds a macro or an include then matches an earlier clean
-run. Yet clang-tidy checks both, through macro names and include-cleaner.
-This script makes ctcache keep the directives, with ``-dD -dI``, then runs
-ctcache.
+clang-tidy looks for mistakes in C++, and takes long. ctcache is a program
+that remembers which translation units clang-tidy found nothing in. It
+computes a digest of each one's preprocessed source, and skips clang-tidy when
+it has seen that digest in a clean run. ``checks.lint`` lists all that the
+digest covers.
 
-The environment chooses the cache:
+The problem. ctcache asks the preprocessor for its plain output, where every
+``#define`` and ``#include`` line has been carried out and is gone. Suppose a
+change only adds an unused macro. The plain output is the same as before, so
+ctcache skips clang-tidy. But clang-tidy checks the names of macros, and
+whether each include is needed. It would miss the mistake.
+
+The solution. This script makes ctcache ask for output that keeps those lines
+(``-dD -dI``), and then runs ctcache. Any change to a macro or an include then
+changes the digest.
+
+run-clang-tidy, which runs clang-tidy on many files at once, takes this script
+as its clang-tidy (``-clang-tidy-binary``), and passes it clang-tidy's own
+arguments. The environment chooses the cache:
 
 - ``CTCACHE_CLIENT`` is ctcache's clang_tidy_cache.py;
 - ``CTCACHE_CLANG_TIDY`` is the clang-tidy it runs;
@@ -73,7 +83,7 @@ def main() -> int:
     """Runs clang-tidy, with this script's arguments, through ctcache.
 
     Returns:
-        clang-tidy's exit status, or ctcache's cached one.
+        clang-tidy's exit status, or 0 when ctcache skips clang-tidy.
     """
     ctcache = load_ctcache(os.environ["CTCACHE_CLIENT"])
     keep_directives(ctcache)

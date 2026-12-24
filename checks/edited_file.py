@@ -2,26 +2,32 @@
 # Copyright The Umbra Authors
 """Formats and validates the one file an agent just edited.
 
-Claude Code runs this module after each edit by one of its editing tools (the
-``PostToolUse`` hook of ``.claude/settings.json``), with the edit described
-as JSON on standard input. For the file just written it:
+A coding agent, such as Claude Code, changes many files before it commits. The
+pre-commit hook would tell it of a mistake only then. This module tells it
+right after the edit, while the agent still works on that file.
 
-- formats the file in place, when the formatters are on PATH. It uses the
-  formatters and configuration of ``python3 -m forge format``: clang-format
-  for C++, isort and pyink for Python. The hook names a file the formatters
-  changed back to the agent, which must read it again. Where a formatter is
-  missing, the hook tells the agent once in a session and leaves the file as
-  it is;
-- runs the shared file validators on the file: those of ``conventions`` and
-  the description block of ``file_description``. Their messages reach the
-  agent unchanged, as the reason the hook objects to the edit. The
-  validators rewrite nothing.
+How it is called. Claude Code runs a program of the project's choice after
+each edit, a hook: the ``PostToolUse`` hook of ``.claude/settings.json``. It
+describes the edit as JSON on the hook's standard input, and reads an answer
+in JSON from its standard output.
+
+For the file just written, the module:
+
+1. Formats the file in place, as ``python3 -m forge format`` does:
+   clang-format for C++, isort and pyink for Python. If that changed the file,
+   the answer says so, since the agent must read the file again. If a
+   formatter is not on PATH, the file stays as it is, and the agent hears of
+   it once in a session.
+2. Runs the shared file validators on the file: those of ``conventions`` and
+   the description block of ``file_description``. Their messages reach the
+   agent unchanged, as the reason the hook objects to the edit. The
+   validators rewrite nothing.
 
 Some files pass untouched:
 
 - a file the validators and formatters do not cover;
 - a file outside this checkout;
-- a file in a submodule;
+- a file in a submodule, the checkout of a dependency's own repository;
 - a file git ignores.
 
 A file of another checkout of umbra, such as a git worktree, goes to that
@@ -29,10 +35,10 @@ checkout's own copy of this module. That tree's code and configuration then
 check it. The hook builds nothing and runs no static analysis, so it answers
 within about a second. ``python3 -m forge lint --since`` runs clang-tidy.
 
-The answer is the JSON of Claude Code's hooks, on standard output. Its
-``decision`` is ``block``, with the validators' messages as its ``reason``.
-The formatting notes are its ``additionalContext``. The exit status is 0
-whenever the payload is the JSON of an edit.
+The answer. When a validator fails, its ``decision`` is ``block``, with the
+validators' messages as its ``reason``. The formatting notes are its
+``additionalContext``. With nothing to say, the module prints nothing. The
+exit status is 0 whenever the input is the JSON of an edit.
 
 Usage (run by Claude Code): python3 -m checks.edited_file < EVENT_JSON
 """

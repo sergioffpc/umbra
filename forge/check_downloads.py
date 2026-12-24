@@ -2,32 +2,39 @@
 # Copyright The Umbra Authors
 """Reports the pinned toolchain downloads that have a newer upstream release.
 
-The downloads are the archives that docker/toolchain.Dockerfile pins by
-version and SHA-256 (``DOWNLOADS``):
+Some of umbra's tools are not built from source. docker/toolchain.Dockerfile
+downloads them as archives, and pins each by version and SHA-256: the build
+takes that version, and refuses an archive whose bytes differ. A pinned
+version never moves by itself. So somebody must learn when a newer one is
+out, and this command says so.
+
+The downloads (``DOWNLOADS``):
 
 - the NVIDIA stack: CUDA, its components, CCCL, the cuRAND headers and the
   OptiX headers;
 - ISPC;
 - the toolchain image's prebuilt tools.
 
-The Dockerfile ``ARG`` of a download is the single source of truth for its
-pinned version. The command compares that version with the newest stable
-release upstream:
+The Dockerfile ``ARG`` of a download, a named value at the top of a build
+step, is the one place that holds its pinned version. The command compares
+that version with the newest stable release upstream, at the project that
+makes it:
 
 - GitHub releases, or tags for a repository that publishes no releases. The
   newest is the highest version. Drafts and pre-releases are left out. So is
   every tag not shaped like the pinned version, such as ``v2.0.0-rc.1``,
   ``stable`` or ``trunk-artifacts``. A tag of the same shape has the same
-  count of dot-separated numbers after the prefix.
-- NVIDIA's CUDA redist site. The newest ``redistrib_<version>.json`` of its
-  index is the newest CUDA release. That manifest gives the version of each
-  component in the release.
+  count of dot-separated numbers after the prefix. With 1.7.12 pinned and
+  the prefix v, v1.8.0 has the shape, and v1.8 has not.
+- NVIDIA's CUDA redist site, which holds the archives of CUDA. The newest
+  ``redistrib_<version>.json`` of its index is the newest CUDA release. That
+  file gives the version of each component in the release.
 
-The command only reports, and bumps nothing. A maintainer bumps a download by
-hand. The bump changes its version and every architecture's SHA-256 in its
-Dockerfile, together with its row of third_party/versions.md. Then the
-maintainer runs the deps workflow on the branch (docs/maintaining.md,
-"Third-party dependencies").
+The command only reports, and bumps nothing. To bump a download is to move
+its pin to a newer version. A maintainer does it by hand: the version and
+every architecture's SHA-256 in the Dockerfile, together with its row of
+third_party/versions.md. Then the maintainer runs the deps workflow on the
+branch (docs/maintaining.md, "Third-party dependencies").
 
 CUDA and OptiX need the most care:
 

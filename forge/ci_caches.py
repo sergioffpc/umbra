@@ -2,39 +2,55 @@
 # Copyright The Umbra Authors
 """Keeps CI's compiler caches to one per preset, architecture and ref.
 
-Each build, sanitizer and coverage job restores the newest ccache of its
-preset and architecture. The job saves a new one under a key that ends in
-the run's id and attempt::
+The problem. Compiling umbra from nothing takes long. ccache avoids most of
+it: it keeps the result of every compilation, an entry, and gives it back
+when the same source is compiled again. But each job of CI runs on a new,
+empty machine. So GitHub keeps a job's ccache between runs, as a cache: a
+set of files under a key. Each build, sanitizer and coverage job restores the
+newest ccache of its preset and architecture. The job saves a new one, under
+a key that ends in the run's id and attempt, the count of its reruns::
 
     ccache-<arch>-<image>-<preset>-<run_id>-<run_attempt>
     ccache-<image>-coverage-<run_id>-<run_attempt>     (amd64 only)
 
-GitHub scopes a cache to the ref that saved it. A pull request restores its
-own ref's caches, then its base branch's. Without pruning, every run adds a
-copy: the one before, plus this run's misses. The copies grow until the
-repository's 10 GB quota makes GitHub evict the least recently used. That is
-often develop's cache, which every new pull request starts from. Three
-flavors keep the caches to the size of one build each:
+GitHub ties a cache to the ref that saved it, a branch or a pull request. A
+pull request restores its own ref's caches, or else its base branch's.
 
-- ``--trim`` runs in a build job after a successful build. It evicts every
-  entry of the local ccache that the build did not use. ccache touches an
-  entry on each hit, and the job zeroes the statistics just before the
-  build. An entry last used before that time was only restored. What is
-  left is this build's, the size of one build. A failed build saves its
-  cache untrimmed.
-- ``--prune`` runs in a job after the build jobs. It looks at each preset
-  whose job passed, read from NEEDS, the JSON of the ``needs`` context. A
-  matrix job is a success there only when every architecture passed. A
-  family is one preset on one architecture. Once the run's own cache of a
-  family is there, ``--prune`` deletes the family's other ccaches on the
-  run's ref. The image that a key names does not matter. A
-  failed or cancelled job deletes nothing. The last good cache then
-  survives beside the untrimmed one, and the next successful run removes
-  both. A job that the run's profile skips deletes nothing either. So a
-  push to develop, which builds the debug preset alone, keeps the caches
-  of the presets that only a nightly run builds. ``--prune`` deletes only
-  caches of earlier runs, or of earlier attempts of this run, never a
-  newer run's.
+Left alone, the caches grow. Each run saves what it restored plus what it
+compiled, and the caches of the runs before stay:
+
+  run 1  ███            saved
+  run 2  ███▒▒          restored from run 1, plus its own
+  run 3  ███▒▒░░        restored from run 2, plus its own
+
+The repository has 10 GB for all its caches. Beyond that, GitHub evicts the
+least recently used. That is often develop's cache, which every new pull
+request starts from.
+
+The solution. Three flavors keep each ref to one cache per preset and
+architecture, the size of one build:
+
+- ``--trim`` makes the cache smaller. It runs in a build job after a
+  successful build, and evicts every entry of the local ccache that the
+  build did not use. ccache records when it last used an entry. The job
+  zeroes ccache's statistics just before the build, which records when the
+  build started. An entry last used before that was only restored. What is
+  left is the size of one build. A failed build saves its cache untrimmed.
+- ``--prune`` deletes the older caches. It runs in a job after the build
+  jobs. A family is one preset on one architecture. Once this run saved its
+  own cache of a family, ``--prune`` deletes the family's older ones on the
+  run's ref, whatever image their keys name.
+  - It looks only at the presets whose job passed. It reads them from NEEDS,
+    the JSON of the ``needs`` context. A job that runs on both architectures
+    is a success there only when both passed.
+  - A failed or cancelled job deletes nothing. The last good cache then
+    survives beside the untrimmed one, and the next successful run removes
+    both.
+  - A job that the run skips deletes nothing either. So a push to develop,
+    which builds the debug preset alone, keeps the caches of the presets
+    that only a nightly run builds.
+  - It deletes caches of earlier runs, or of earlier attempts of this run,
+    and never a newer run's.
 - ``--drop`` runs when a pull request closes. It deletes every cache of the
   pull request's merge ref, ``refs/pull/<n>/merge``. Only that pull request
   restores them.
@@ -196,9 +212,11 @@ def zeroed_timestamp(stats: str) -> int:
 def eviction_age(zeroed: int, now: float) -> int:
     """Returns the age of the entries that the build did not use.
 
-    An entry older than this age, at the time ``now``, was last used before
-    the statistics were zeroed. The age is in whole seconds. It is rounded
-    up, so that an entry used in the second of the zeroing is kept.
+    The age of an entry is the time since its last use. An entry older than
+    the age returned, at the time ``now``, was last used before the
+    statistics were zeroed. The age is in whole seconds, with one more second
+    so that an entry used in the second of the zeroing is kept. For example,
+    statistics zeroed at 1000 s and a ``now`` of 1600.5 s give 601 s.
 
     Raises:
         github.StepError: The statistics were never zeroed, so the build's

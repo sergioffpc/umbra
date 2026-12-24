@@ -2,34 +2,48 @@
 # Copyright The Umbra Authors
 """The cache of the clang-query rules' matches, by translation unit.
 
-clang-query parses a translation unit whole before its rules match. The
-cache keeps the matches of a unit, and gives them back while the unit's key
-is unchanged. The key is a digest of:
+clang-query parses a translation unit whole before its rules match
+(``checks.clang_query``), which is slow. Most translation units are the same
+from one lint to the next, and so are their matches. This cache keeps the
+matches of each one in a file, and gives them back as long as nothing that
+they depend on has changed.
 
-- the unit's preprocessed source, with its line markers, so that a match's
-  line stays right;
+The key. To know whether anything changed, the cache computes a key: a digest
+of everything the matches depend on. A digest is a short code computed from
+bytes, which changes when any of them does (forge/layer_image.py). The key
+covers:
+
+- the unit's preprocessed source: the source with the text of every header
+  put in place of its ``#include``. So a change to a header changes the key.
+  The line markers stay in it, which say the file and line each part comes
+  from, so that a match's line stays right;
 - the unit's compile command;
 - every rule file of ``checks/queries/``;
 - the pattern that picks the lines of clang-query's output to keep
   (``checks.clang_query.MATCH``).
 
-The clang-query binary picks the cache's directory (``checks.tool_cache``),
-under ``$XDG_CACHE_HOME/umbra/clang-query``.
+The matches are kept in a file named by the key. A lookup computes the key,
+and looks for that file. If it is there, nothing changed.
 
-Preprocessing drops the comments. A NOLINT is a comment, so it is not in
-the key. The cache keeps clang-query's matches unfiltered.
-``checks.clang_query`` filters them on every lint, by its exemptions, NOLINTs
-and replaced rules. A NOLINT thus takes effect at the next lint, without a
-miss.
+The clang-query program itself also decides the matches. It picks the
+directory of the cache, under ``$XDG_CACHE_HOME/umbra/clang-query``
+(``checks.tool_cache``).
 
-Preprocessing also collapses the whitespace within a line. An edit that only
-respaces a line keeps the key, so a kept match may give an old column. Its
-file, line and rule stay right.
+What the key leaves out:
 
-The key and the matches hold paths relative to the checked-out tree's root.
-So every worktree of a machine shares the cache. A unit whose compile command
-is unknown, or whose preprocessing fails, runs without the cache. A run that
-clang-query fails is not kept.
+- The comments, since preprocessing drops them. A NOLINT is a comment. So the
+  cache keeps every match, suppressed or not, and ``checks.clang_query``
+  filters them on every lint, by its exemptions, NOLINTs and replaced rules.
+  A new NOLINT thus takes effect at the next lint, and needs no new parse.
+- The amount of space within a line, which preprocessing also reduces. An
+  edit that changes only that keeps the key, so a kept match may give an old
+  column. Its file, line and rule stay right.
+- The place of the checked-out tree. The key and the matches hold paths
+  relative to its root, so every worktree of a machine shares the cache.
+
+When there is no cache. A unit whose compile command is unknown, or whose
+preprocessing fails, has no key. clang-query then runs on it every time. When
+clang-query itself fails, its matches are not kept.
 """
 
 from collections.abc import Sequence
@@ -90,7 +104,14 @@ def compile_commands(build_dir: pathlib.Path) -> dict[str, Command]:
 
 
 def preprocessing_command(arguments: Sequence[str]) -> list[str]:
-    """Returns a compile command that preprocesses to standard output."""
+    """Returns a compile command that preprocesses to standard output.
+
+    It is the given command without the flags that name its outputs, and with
+    ``-E``, which stops the compiler after the preprocessor.
+
+    Args:
+        arguments: The compile command.
+    """
     kept: list[str] = []
     skipped = 0
     for argument in arguments:
@@ -186,9 +207,11 @@ class QueryCache:
     def store(self, key: str, matches: str) -> None:
         """Keeps the matches of a key.
 
-        The file is written whole, then renamed into place. So a lint that
-        runs at once never reads half of it. When the file cannot be written,
-        as on a full disk, the matches are not kept and the lint goes on.
+        Two lints may run at once. So the matches are first written whole to
+        a file of another name, which is then renamed. A rename happens in
+        one step, so another lint sees the whole file or none. When the file
+        cannot be written, as on a full disk, the matches are not kept and
+        the lint goes on.
         """
         path = self.path(key)
         written_name = None

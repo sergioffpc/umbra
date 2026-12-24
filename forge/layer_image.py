@@ -2,27 +2,59 @@
 # Copyright The Umbra Authors
 """The content-addressed image reference of a container image layer.
 
-Every workflow that builds or pins a layer image computes its reference here,
-so that the workflows agree on tags. The recipe::
+This file owns the content digest: a short code computed from bytes, which
+changes when any of them does.
+
+Images. A container image is a file system in a package: a program with every
+library and tool it needs. The program then runs the same on any machine. An
+image is stored on a server called a registry. Its reference says where and
+which: ``ghcr.io/<owner>/umbra-deps:<tag>``. A Dockerfile is the recipe that
+builds an image.
+
+umbra is built in such an image. Two images, one on top of the other, hold
+what the build needs. umbra calls each of them a layer:
+
+  Ubuntu ──▶ toolchain: the compilers ──▶ deps: umbra's libraries
+
+The image that a layer is built on is its parent. The parent of deps is
+toolchain.
+
+The problem. Building a layer compiles LLVM, or dozens of libraries, which
+takes long. So a layer is built once, published, and used from then on. But
+when something it is built from changes, the published image is out of date.
+Somebody must notice, or umbra is built with old libraries.
+
+The solution. The tag names the content. The command computes the tag from
+everything that goes into the image. Same content, same tag: the image is
+there already, and nothing is built. Any change gives another tag, no image
+has it, and the image must be built. Every workflow computes the reference
+here, so they all agree on it.
+
+How the tag is computed. A digest function reads any number of bytes, and
+gives a number of fixed size. Equal bytes always give an equal digest. If one
+byte differs, the digest differs altogether, and in practice two contents
+never share one. The function here is SHA-256, whose digest has 64
+hexadecimal digits. The tag keeps the first 16. The recipe::
 
     tag = first 16 hex digits of sha256 over
             "parent <parent image ref>\\n"     (layers with a parent only)
             + `git ls-tree -r HEAD -- <layer input paths>`
     ref = ghcr.io/<owner>/umbra-<layer>:<tag>
 
-``git ls-tree`` lists the mode, object id and path of every tracked file
-under the input paths. It also lists the commit of every submodule among
-them. The tag therefore changes exactly when one of these changes:
+``git ls-tree`` lists every tracked file under the input paths: its mode,
+its path and its object id. git computes the object id from the file's
+content, so a file that changes has another id. For a submodule, a
+repository inside this one, the list holds its commit. So the command reads
+the commit of this repository alone, and checks out no submodule.
 
-- a submodule commit;
-- a patch;
-- a dependency build file;
-- a Dockerfile of the layer;
-- the parent's tag.
+The parent's reference is part of the digest too. When the toolchain
+changes, its tag changes, and so does the tag of deps, which is built on it:
 
-The tag is computed from the commit alone, without checking out submodules.
+  toolchain's inputs ──▶ toolchain's tag ──┐
+                                           ├──▶ deps' tag
+  deps' inputs ────────────────────────────┘
 
-A layer's inputs are:
+The inputs of a layer are:
 
 - its Dockerfile, .dockerignore, and any other file its Dockerfile reads,
   such as docker/python-tools.txt;
@@ -33,16 +65,17 @@ A layer's inputs are:
 - for each of its dependencies, the submodule, its config/ file and its
   patches/ directory.
 
-A file that only another layer uses is not an input. Otherwise that other
-layer's changes rebuild this one. To add a layer, add an entry to LAYERS
-with its paths and its parent layer.
+A file that only another layer uses is not an input. As an input, it would
+rebuild this layer for a change that this layer never sees. To add a layer,
+add an entry to LAYERS with its paths and its parent layer.
 
-Each layer is built natively for every architecture in ARCHES
+Architectures. A program is compiled for one kind of processor. So each layer
+is built once per architecture in ARCHES, on a machine of that architecture
 (docs/adr/0029-linux-arm64-is-a-native-target.md). Each build is pushed as a
-platform image, ``ref-<arch>``. ``ref`` itself is the manifest list that
-joins them (``python3 -m forge image --manifest-list``). From that list,
-docker and podman pull the image of the machine's architecture. The inputs
-are the same for every architecture, so the architectures share the tag.
+platform image, ``ref-<arch>``. ``ref`` itself is a manifest list, which
+names the platform images (forge/manifest_list.py). Whoever pulls ``ref``
+gets the image of their own architecture. The inputs are the same for every
+architecture, so the architectures share the tag.
 
 The step outputs are:
 
@@ -71,8 +104,10 @@ from forge import github
 DEPENDENCY_BUILD = ("third_party/CMakeLists.txt", "third_party/cmake")
 # Inputs that may be absent: a dependency without patches.
 OPTIONAL_INPUTS = "third_party/patches/"
-# The git mode of a submodule.
+# The mode that git gives a submodule in its lists, where a file has the mode
+# of its permissions.
 GITLINK_MODE = "160000"
+# The hexadecimal digits of the digest that a tag keeps.
 TAG_LENGTH = 16
 # The architectures every layer is built for, as Docker names them. Each is
 # the TARGETARCH of a build and the architecture of a platform linux/<arch>.

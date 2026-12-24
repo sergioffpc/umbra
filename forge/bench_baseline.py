@@ -2,27 +2,33 @@
 # Copyright The Umbra Authors
 """Fetches the benchmark results of the last successful nightly run of CI.
 
-The bench job keeps the results of each run as the ``bench-results``
-artifact. GitHub keeps an artifact for 90 days, so the artifacts are the
-history of the numbers. On develop, only the nightly run runs the bench
-job, so that history holds at most one point per day. This command finds the
-base of a run's comparison among them:
+A run's numbers say something only beside older ones of the same machine.
+This command finds the older ones, the base of the comparison
+(forge/bench_compare.py).
+
+The history. The bench-umbra job of the ci workflow runs the benchmarks. It
+keeps the results of each run as the ``bench-results`` artifact, a file that
+a run leaves on GitHub. GitHub keeps this one for 90 days, so the artifacts
+of the last 90 days are the history of the numbers. On develop, only a
+nightly run runs the job (forge/nightly.py). So the history has about one
+point per day.
+
+How the command finds the base:
 
 1. It reads the new run: the newest results file in build/bench/results
    that is not a smoke run.
 2. It walks the successful nightly runs of the same workflow on develop,
-   newest first. A schedule or a dispatch starts a nightly run, and the
-   workflow names it (forge/nightly.py). No other run of develop runs the
-   bench job. A night that did not start kept no results, and is passed
-   over.
+   newest first. A night that did not start kept no results, and the command
+   passes it over.
 3. It downloads the artifact of each run into build/bench/baseline/<run>/.
    It stops at the first run that holds a results file of the new run's
    machine and suite.
 
-GitHub's runners are not all one machine, and cases are only compared on
-the same machine. When none of the last MAX_RUNS runs that kept results
-ran on it, the newest results found are the base. The comparison then
-says that the machines differ.
+When no run matches. The machines that GitHub lends to a job are not all the
+same, and cases compare only on the same one. The command gives up after
+MAX_RUNS runs that kept results, or when there are no more. The base is then
+the newest results it found, and a notice says that they are of another
+machine.
 
 The step output ``results`` is the path of the base's results file. It is
 empty when no run has kept results: on the first run, or when every
@@ -70,8 +76,10 @@ TIMEOUT = 60
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     """Leaves a redirect to the caller instead of following it.
 
-    An artifact's archive redirects to a signed URL of blob storage. That
-    URL must not receive the GitHub token.
+    A redirect is an answer that names another address to ask. GitHub answers
+    the request for an artifact with the address of a file server. That
+    address carries its own permission. The token is a secret between forge
+    and GitHub, so the file server must not receive it.
     """
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):

@@ -2,17 +2,33 @@
 # Copyright The Umbra Authors
 """Whether two installed trees of umbra are the same, bit for bit.
 
-``audit --repeatable`` builds the release preset twice, each time in a new
-build tree at its own path, and installs each. This check then compares the
-two installed trees. They must hold the same paths, and every path must be
-the same in both: a file has the same bytes and mode, and a symbolic link
-names the same target. A difference means that the build put something into
-its output beyond umbra's sources and the pinned deps image: a date, a path
-or an order that changes between runs.
+The problem. A user gets umbra already compiled. How does anyone know that it
+comes from the published sources, with nothing added? They can build it
+again, and compare. That works only when the same sources always give the
+same bytes. Such a build is repeatable. Small things break it: a date that
+the compiler writes into a file, the path of the directory it builds in, or a
+list whose order changes between runs.
+
+The solution. ``audit --repeatable`` builds the release preset twice, each
+time in a new build tree at its own path, and installs each. This check then
+compares the two installed trees:
+
+  sources ──▶ build 1, in one directory ──▶ tree 1 ──┐
+     │                                               ├──▶ the same?
+     └──────▶ build 2, in another one ────▶ tree 2 ──┘
+
+They must hold the same paths, and every path must be the same in both:
+
+- a file has the same bytes and the same mode, its permissions;
+- a directory has the same mode;
+- a symbolic link names the same target.
+
+A difference means that something other than umbra's sources and the pinned
+deps image went into the build.
 
 The check prints every path that differs, with the SHA-256 of each copy of a
-file. The trees stay in place to be compared further, for one with
-``diffoscope`` or ``cmp -l``.
+file: a code of 64 digits that differs when the bytes do. The trees stay in
+place to be compared further, for one with ``diffoscope`` or ``cmp -l``.
 
 Usage: python3 -m forge audit --repeatable
 """

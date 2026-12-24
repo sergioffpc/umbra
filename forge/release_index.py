@@ -2,26 +2,32 @@
 # Copyright The Umbra Authors
 """Joins the platform images of a release into its image index.
 
-The release workflow builds the release image natively on each architecture
-(docs/adr/0029-linux-arm64-is-a-native-target.md). It pushes each build by
-digest, untagged, then checks, signs and attests it. An image index, or
-manifest list, names one image manifest per platform. This command pushes the
-index of the platform images. ``docker pull`` and ``podman pull`` take from
-it the image of the machine they run on. No image is copied, since the index
-refers to the platform images by digest.
+The release workflow builds the release image once per architecture, each on
+a machine of its own (docs/adr/0029-linux-arm64-is-a-native-target.md). It
+pushes each build, then checks, signs and attests it (forge/release_assets.py
+says what that is). Users want one name for both. That is an image index, or
+manifest list: it names the image of each architecture, and ``docker pull``
+and ``podman pull`` take the one of their machine (forge/manifest_list.py).
+This command pushes the index. It copies no image, since the index names each
+by its digest.
 
-The release's assets carry the build provenance of each platform image:
-``umbra-X.Y.Z-<arch>.intoto.jsonl`` in DIR (see release_assets). The subject
-of each provenance names the image and its digest. So the index names
-exactly the images that were attested.
+Which images it joins. The index must name exactly the images that were
+checked and attested. So the command reads their digests from the
+attestations. DIR holds the release's assets, among them the build provenance
+of each platform image, ``umbra-X.Y.Z-<arch>.intoto.jsonl``. A provenance has
+a subject: the image that it is about, with its digest.
 
-The command pushes the index by its own digest, untagged, as the platform
-images are. So the workflow signs and attests the index too, before image
---tag gives it the release's tags. ``docker buildx imagetools create
---dry-run`` prints the index without pushing it. The index's digest is the
-SHA-256 of those bytes, and the push names the index by it. The command then
-reads the index back by that digest. The index must name ``linux/<arch>``
-for every architecture.
+No tag before the end. An image can be pushed without a tag, by its digest.
+The platform images are, and so is the index. Nobody finds them by name, so
+the workflow can still sign and attest the index. Only then does image --tag
+give it the release's tags. The steps:
+
+1. ``docker buildx imagetools create --dry-run`` prints the index, and pushes
+   nothing. The command checks that it names ``linux/<arch>`` for every
+   architecture.
+2. The index's digest is the SHA-256 of the bytes printed.
+3. The command pushes the index under that digest.
+4. It reads the index back by the digest, and checks the architectures again.
 
 The step outputs are:
 

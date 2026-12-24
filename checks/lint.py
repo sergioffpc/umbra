@@ -2,15 +2,45 @@
 # Copyright The Umbra Authors
 """Lints the repository: clang-tidy, the clang-query rules, pylint, actionlint.
 
-clang-tidy and the clang-query rules analyse the translation units of the
-compilation database: all of them, or only those the given files affect.
-LLVM's run-clang-tidy runs clang-tidy in parallel. pylint lints the Python
-files. actionlint, with shellcheck, lints the workflows. Each lints all of
-its files, or those given. The Python embedded in the workflows (see
-``checks.embedded``) gets a formatting check and pylint too.
+A linter reads code without running it, and looks for mistakes that the
+compiler accepts: a value never used, a name against the style, a copy that
+could be avoided. Each language has linters of its own:
 
-When the image provides ctcache, clang-tidy runs through it, by way of
-``checks/clang_tidy_cache.py``. ctcache skips a translation unit whose
+- C++: clang-tidy, and umbra's own rules (``checks.clang_query``). They
+  analyze the translation units of apps/umbra/ and src/, and through them the
+  headers (``checks.affected``). LLVM's run-clang-tidy runs clang-tidy on
+  many at once.
+- Python: pylint.
+- The workflows: actionlint, which also runs shellcheck on their shell
+  scripts. The Python embedded in them (``checks.embedded``) gets a formatting
+  check and pylint too.
+
+--kind runs the linters of one kind of file alone (see
+``checks.sources.kind_of``): ``cpp``, ``python`` or ``workflows``. CI runs
+each kind in a job of its own.
+
+Which files. With no argument, the linters read every file. With paths, they
+read those files, and the translation units that the paths affect. With
+--since BASE, the paths are the files changed between the commit BASE and
+HEAD. A renamed file counts by both names. CI lints a pull request this way,
+against its base.
+
+Some changes can alter what a linter says of any file. With --since, a change
+to one of these lints the whole repository (WIDE_PATHS):
+
+- a file every translation unit depends on;
+- the build's configuration;
+- the image's toolchain and dependencies;
+- the rules and the scripts that run them.
+
+The compilation database. The C++ linters need the command that compiles each
+file, which CMake writes in the build tree. By default, that is the tree of
+the debug preset, and ``run`` configures it (``cmake --preset debug``) to keep
+it current. Another build tree given with -p must already have the database.
+
+The caches. clang-tidy is slow, and most files are the same from one lint to
+the next. When the image provides ctcache, clang-tidy runs through it, by way
+of ``checks/clang_tidy_cache.py``. ctcache skips a translation unit whose
 inputs match those of an earlier clean run. The inputs are:
 
 - the preprocessed translation unit, with its comments, so a NOLINT counts;
@@ -18,44 +48,19 @@ inputs match those of an earlier clean run. The inputs are:
 - clang-tidy's arguments;
 - clang-tidy's configuration (``--dump-config``).
 
-ctcache hashes paths relative to the tree's root, so every worktree of a
-machine shares the cache.
-
-The cache lives under ``$XDG_CACHE_HOME/umbra/clang-tidy`` (``~/.cache`` by
-default), a directory per clang-tidy binary (``checks.tool_cache``).
-ctcache caches only clean runs, so it analyzes a translation unit with
-findings again every time.
-
-The clang-query rules run through a cache of their own, beside it
+ctcache keeps only clean runs, so a translation unit with findings is analyzed
+again every time. It hashes paths relative to the tree's root, so every
+worktree of a machine shares the cache (``checks.tool_cache`` says where it
+is). The clang-query rules have a cache of their own
 (``checks.clang_query_cache``).
 
-With --since BASE, the files are those changed between BASE and HEAD. A
-renamed file counts by both names. A pull request's CI lints its changes
-against its base this way. Some changes lint the whole repository instead:
-
-- a file every translation unit depends on;
-- the build's configuration;
-- the image's toolchain and dependencies;
-- the rules and the scripts that run them.
-
-This module owns its compilation database. The database comes from the
-debug preset, which ``run`` configures (``cmake --preset debug``) to keep it
-current. Another build tree given with -p must already have one.
-
-Each tool prints its findings as it always does. This module reads them
-back from the output as failures (see ``checks.report``). The rule of a
-failure is:
+The findings. Each tool prints its findings as it always does. This module
+also reads them back from the output as failures (see ``checks.report``), so
+that --json FILE can write them as records. The rule of a failure is:
 
 - a clang-tidy diagnostic's check;
 - a pylint message's symbol;
 - an actionlint error's rule.
-
---kind runs the linters of one kind of file alone (see
-``checks.sources.kind_of``): ``cpp``, clang-tidy and the clang-query rules;
-``python``, pylint; ``workflows``, actionlint and the embedded Python. CI
-runs each kind in a job of its own.
-
---json FILE also writes the failures as JSON records.
 
 Usage: python3 -m checks.lint [-p BUILD_DIR] [--kind KIND] [--json FILE]
                               [--since BASE | PATH...]
@@ -90,7 +95,8 @@ CLANG_TIDY_CACHE = git.PACKAGE_ROOT / "checks" / "clang_tidy_cache.py"
 # - the toolchain and the dependencies the image pins;
 # - the linters' configurations and rules;
 # - the scripts that select the files and run the linters.
-# A directory ends with a slash.
+# A directory ends with a slash. A .clang-tidy file is not here: it changes
+# only what lies below its directory (checks.affected).
 WIDE_PATHS = (
     "CMakePresets.json",
     "cmake/",
@@ -257,10 +263,11 @@ def changed_since(base: str) -> list[str]:
 def with_dependents(changed: Sequence[str]) -> list[str]:
     """Returns changed files with those a linter must check again with them.
 
-    A Python file may break the modules that import it. A workflow may break
-    the workflows that call it. So a change to one of them lints every file
-    of its kind. A C++ file's dependents are the translation units that
-    include it, which ``run`` finds.
+    A changed file may break another that did not change. A module that
+    renames a function breaks the modules that call it. A workflow may break
+    the workflows that call it. So a change to a Python file lints every
+    Python file, and a change to a workflow lints every workflow. ``run``
+    finds the translation units that a changed C++ file affects.
 
     Args:
         changed: The changed files, relative to the repository root.

@@ -2,29 +2,32 @@
 # Copyright The Umbra Authors
 """Runs penumbra's tests against its pinned dependencies, or builds its wheel.
 
-penumbra (apps/penumbra) is a Python project of its own. Its dependencies
-are not in the toolchain's Python. Its tests run with the dependencies
-installed in build/penumbra/site-packages:
+penumbra (apps/penumbra), the render farm manager, is a Python project of its
+own. The Python packages that it needs, its dependencies, are not in the
+toolchain's Python. So the command installs them for the tests, in
+build/penumbra/site-packages:
 
-- pip installs apps/penumbra/requirements.txt there, by hash and as wheels
-  only.
+- pip, Python's package installer, installs apps/penumbra/requirements.txt
+  there. It checks each package by its hash. It takes wheels only, packages
+  that are ready to use, so it runs no code of a package to install it.
 - pip installs them again whenever the file differs from the one installed
   last. A stamp beside the dependencies records that file's SHA-256.
 
 The tests are the unittest modules ``*_test.py`` of apps/penumbra/tests.
 This Python runs them, with the package and its dependencies on the import
-path.
+path, the directories where Python looks for a module.
 
 With --wheel DIR, the command builds the command line's wheel into DIR
 instead: ``penumbra-X.Y.Z-py3-none-any.whl``. The release publishes the
 wheel among its assets, and ``pipx install <url>`` installs it. The
 penumbra image installs it too (docker/penumbra.Dockerfile). X.Y.Z must be
 the CMake project version, since penumbra is released and versioned with
-umbra. The wheel is built from a copy of apps/penumbra, so the build leaves
-nothing in the source tree. The copy's ``__commit__`` is the commit, as
-umbra's build names its own (cmake/GenerateBuildInfo.cmake): the
-environment's UMBRA_COMMIT when set, or else HEAD, ending in "-dirty" when
-tracked files have changes.
+umbra.
+
+The wheel is built from a copy of apps/penumbra, so the build leaves nothing
+in the source tree. The copy's ``__commit__`` is the commit, as umbra's build
+names its own (cmake/GenerateBuildInfo.cmake): the environment's UMBRA_COMMIT
+when set, or else HEAD, ending in "-dirty" when tracked files have changes.
 
 Usage: python3 -m forge.penumbra [-v]
        python3 -m forge.penumbra --wheel DIR

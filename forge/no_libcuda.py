@@ -2,13 +2,21 @@
 # Copyright The Umbra Authors
 """No ELF file may need the CUDA driver, except the modules loaded at run time.
 
-The check fails when an ELF file under the given files or directories has the
-CUDA driver, libcuda.so.1, among its NEEDED entries. A module loaded at run
-time (RUNTIME_MODULES) is the exception. umbra and its dependencies run on
-hosts without an NVIDIA driver. Only those modules may need the driver. They
-are loaded with dlopen when a usable GPU exists.
+The problem. The CUDA driver, libcuda.so.1, is the library by which a program
+talks to an NVIDIA GPU. It comes with the GPU's driver, so a machine without
+an NVIDIA GPU has none. A program that needs it does not start there, not
+even to render on the CPU.
 
-The check also fails when there is no ELF file at all, as for a wrong path.
+The solution. umbra keeps its GPU code in a module, a library of its own. It
+loads the module as it runs, with dlopen, and goes on without it when it does
+not load. So only such a module may need the driver. RUNTIME_MODULES names
+them: umbra's GPU module, and those of its denoiser, OIDN.
+
+The check fails when any other ELF file under the given files or directories
+has libcuda.so.1 among its NEEDED entries, the libraries that a file needs
+(forge/elf.py). It also fails when there is no ELF file at all, as for a
+wrong path.
+
 It needs llvm-readelf. ``python3 -m forge audit`` checks the build trees with
 it, and the deps workflow checks the deps image.
 

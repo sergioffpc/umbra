@@ -2,36 +2,83 @@
 # Copyright The Umbra Authors
 """The target graph (modules, executables, tests) must be acyclic.
 
-CMake accepts cycles between static libraries. So this command checks the
-graph that the debug configure writes with --graphviz, in build/graph/.
-That graph holds the links. The configure also writes the edges that link
-nothing, which --graphviz leaves out (UmbraModules.cmake). A loadable
-module, or a LOADABLE bridge, sees the headers of the modules in its
-HEADERS, and a loadable module compiles sources of other modules. Both
-kinds are edges of the graph below, under the same rules. The command
-prints every edge of the graph, and reports a cycle with the targets along
-it. It makes four more checks:
+This file owns the module graph: which modules of umbra may use which.
 
-- No module reaches a group that its own group does not stand on. GROUPS
-  and BELOW hold the groups and their order, which docs/architecture.md
-  (Level 1) draws and explains.
-- No module reaches a target that it must stay apart from. APART holds
-  those rules, which the same section states. Examples are Hydra in the
-  render frontend alone, and no bridge under the render backend.
-- Only tests and benchmarks reach test-only code. That is a test-support
-  library (umbra_add_test_support), FuzzTest, or RE2. FuzzTest is the
-  framework of the property tests, and links RE2. No code that umbra ships
-  exists only for the tests (Testing policy in CONTRIBUTING.md).
-- A module includes the headers of its own module and of the modules it
-  depends on directly, and no other. A module's files are those under
-  src/<module>/ and include/umbra/<module>/, and the include
-  "umbra/<module>/<header>.h" names the module. A module reached only
-  through another is not one of them: the build sees its headers through
-  the other, and loses them when the other drops it.
+The problem. umbra's C++ is cut into modules. A module is a directory of
+src/, such as src/render/backend/sampler. A module depends on another when
+its code uses the other's. Suppose that any module could use any other. Each
+would soon need most of the rest. No one could read, test or change one
+module without the others. Two modules that need each other are the worst
+case: neither can be understood, or built, before the other.
 
-A rule that names no target of the graph is an error: a rule about a
-renamed target would hold of nothing, and pass. So is an edge that links
-nothing to a module the graph does not hold.
+The solution. Draw each dependency as an arrow, from a module to the one it
+uses. The modules and their arrows form a graph. Two rules hold it:
+
+- The arrows form no cycle: whoever follows them never comes back to where
+  they started. Such a graph is called acyclic.
+- The modules lie in groups, and an arrow leads to a module of the same
+  group, or of a group below it:
+
+    render/frontend
+           │
+           ▼
+        device        coordinator
+           │               │
+           ▼               ▼
+    render/backend      network     movie
+           │               │          │
+           └───────┬───────┘          │
+                   ▼                  │
+               contract               │
+                   │                  │
+                   └─────▶ base ◀─────┘
+
+A group reaches every group along its arrows. So device reaches
+render/backend, contract and base. It reaches neither coordinator nor
+network. GROUPS and BELOW hold the groups and their order, and
+docs/architecture.md (Level 1) explains them.
+
+Where the graph comes from. CMake builds umbra. What it builds is a target:
+the library of a module, an executable or a test. CMake accepts a cycle
+between libraries like these, so this command looks for one itself. It
+configures the debug build, and reads two files that the configure writes:
+
+- build/graph/umbra.dot, from CMake's option --graphviz. It holds the links:
+  a target links a library when the library's code goes into it.
+- build/debug/unlinked-edges.txt, from UmbraModules.cmake. It holds the
+  dependencies without a link, which --graphviz leaves out. They come from
+  the loadable modules, libraries that umbra opens as it runs, and from the
+  bridges marked LOADABLE. Both see the headers of the modules in their
+  HEADERS. A loadable module also compiles sources of other modules.
+
+Both kinds are arrows of the one graph, and obey the same rules. The command
+prints every arrow. Then it makes these checks:
+
+1. The graph has no cycle. If it has one, the command names the targets
+   along it, and stops.
+2. No module reaches a group that its own group does not stand on. A target
+   reaches another when a path of arrows leads to it, however long.
+3. No module reaches a target that it must stay apart from. APART holds
+   these rules, which docs/architecture.md (Level 1) states. For example,
+   only the render frontend reaches Hydra, and the render backend reaches
+   no bridge.
+4. Only tests and benchmarks reach test-only code. That is a test-support
+   library (umbra_add_test_support), or FuzzTest, the framework of the
+   property tests, or RE2, which FuzzTest links. No code that umbra ships
+   exists only for the tests (Testing policy in CONTRIBUTING.md).
+5. A module includes its own headers, and those of the modules it depends on
+   directly. A module's files are those under src/<module>/ and
+   include/umbra/<module>/. The include "umbra/<module>/<header>.h" names
+   the module it is of.
+
+Why check 5 says directly. Suppose that a uses b, and b uses c. The build
+then lets a include c's headers, though a never says that it needs c. When b
+stops using c, a stops building, and nobody changed a.
+
+A rule must also be about something. A rule that names a module which has
+another name by now matches nothing, so it always passes and protects
+nothing. The command therefore reports a rule that names no target of the
+graph, and an arrow without a link that leads to none.
 
 Usage: python3 -m forge lint --only modules
 """
@@ -46,7 +93,9 @@ from checks import sources
 from forge import github
 
 GRAPH = "build/graph/umbra.dot"
-# Each dependency edge ends in a comment: // <target> -> <target>.
+# An edge is an arrow of the graph. CMake numbers the targets, and writes an
+# edge between two numbers. The names follow in a comment:
+# // <target> -> <target>.
 EDGE = re.compile(
     r'^\s*"node[0-9]+" -> "node[0-9]+".*// (?P<source>.+) -> (?P<target>.+)$'
 )
@@ -62,7 +111,8 @@ INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]umbra/(?P<header>[^">]+)[">]')
 MODULE_ROOTS = ("src/", "include/umbra/")
 
 
-# Hydra's libraries, which only the render frontend links.
+# The libraries of Hydra, the part of OpenUSD that hands a scene to a
+# renderer. Only the render frontend links them.
 HYDRA = ("hd", "hdsi", "hdx", "hf", "usdImaging")
 # OpenUSD's libraries, Hydra's among them. The list holds the pxr targets
 # that umbra links and those below them. A pxr target that umbra starts to
@@ -91,7 +141,8 @@ OPENUSD = HYDRA + (
     "vt",
     "work",
 )
-# Every bridge module, as an fnmatch pattern.
+# Every bridge module: a module that wraps one library that umbra uses. The
+# name is an fnmatch pattern, where * stands for any text.
 BRIDGES = ("umbra_base_bridge_*",)
 
 # The groups of modules, each with the fnmatch pattern of its modules'
@@ -233,8 +284,14 @@ def find_cycle(pairs: Iterable[tuple[str, str]]) -> list[str]:
     for root, targets in successors.items():
         if root in done:
             continue
-        # A depth-first search. It keeps the path from the root, and for each
-        # target on the path, the successors not visited yet.
+        # A depth-first search: from each target, it goes on to one that the
+        # target depends on, as deep as it can, and then steps back.
+        # - `path` holds the targets from the root to where the search is.
+        # - `pending` holds, for each target of the path, the dependencies
+        #   that the search has still to visit.
+        # - `done` holds the targets that the search has left. No cycle goes
+        #   through them.
+        # A dependency that is on the path already closes a cycle.
         path = [root]
         pending = [iter(targets)]
         while path:
@@ -572,14 +629,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     Returns:
         The process exit status:
-        - 0 when the graph is acyclic, every module stays apart from what
-          the order of the groups and APART say, only tests and benchmarks
-          reach test-only code, and every module includes only the modules
-          it depends on;
+        - 0 when every check of the module's description passes;
         - the configure's status when the configure fails;
-        - 1 on a cycle, on a target that reaches what it must not, on an
-          include of a module it does not depend on, or on a rule or an
-          edge that names no target.
+        - 1 when a check fails, or when a rule or an edge names no target.
     """
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(
         argv

@@ -2,44 +2,76 @@
 # Copyright The Umbra Authors
 """Which checks a change needs, by the components of the repository it touches.
 
-The repository is a set of components. COMPONENTS holds them, each with its
-paths and the checks a change to it needs. docs/maintaining.md (Continuous
-integration) shows them as a table.
+This file owns the affected checks: those that a change needs, by the files
+it touches.
 
-A path is one of four patterns:
+The problem. umbra has many checks: builds, tests and lints. Together they
+take far longer than most changes deserve. A change to a document cannot
+break the C++ build, so building it tells nothing. But a check left out by
+mistake lets a fault through.
+
+The solution. The repository is a set of components, such as the C++ code
+or the documents. COMPONENTS is a table of them. Each has its paths, and the
+checks that a change to it needs. For each run of CI, this command looks up
+every file that changes, and adds up the checks:
+
+  changed file ──▶ the components that name it ──▶ their checks ──┐
+  changed file ──▶ the components that name it ──▶ their checks ──┼─▶ run
+  changed file ──▶ no component names it ───────▶ every check ────┘
+
+For example, a change touches src/movie/encode.cc and README.md. The first
+is C++ code, which needs lint-cpp, check-umbra-debug and lint-docs. The
+second is a document, which needs lint-docs alone. So the run needs
+lint-cpp, check-umbra-debug and lint-docs, and checks no Python.
+
+A mistake in the table is safe. A file that no component names needs every
+check. A path that someone forgets then costs minutes, and never a missed
+check.
+
+docs/maintaining.md (Continuous integration) shows the components as a
+table.
+
+Paths. A path of a component is one of four patterns:
 
 - a directory, which ends with a slash, names every file below it;
 - ``*`` and a suffix names every file that ends with the suffix;
 - a path with a slash names that file;
 - a name without a slash names every file of that name, in any directory.
 
-A file takes the checks of every component that names it, and lint-docs,
-whose validators read every file. A component may claim its files alone: a
-document, a Markdown file or a file of docs/, needs lint-docs alone,
-wherever it lives. A release image's files need lint-docs alone too, though
-they lie in docker/. docs/maintaining.md says why. A file that no component
-names needs every check, so a mistake in the table costs minutes, never a
-missing check.
+The checks of a file. A file takes the checks of every component that names
+it. It also takes lint-docs, whose validators read every file. Some
+components claim their files alone (Component.alone). Such a file takes the
+checks of that component and lint-docs, and those of no other component that
+names it. The documents are one: a Markdown file of src/ is no C++ code. A
+release image's files are another, though they lie in docker/.
+docs/maintaining.md says why.
 
-A change of comments only needs lint-docs alone. Only a file that the change
-modifies can be one, and only C++, Python or CMake. The comment-only guard
-decides it (``checks.comment_only.same_code``): the C++ tokens, the Python
-syntax tree without its docstrings, or the CMake code without its comments,
-are the same before and after. A file that the
-change adds, deletes or renames, or one the guard cannot read, keeps the
-checks its path gives, so an unsure case still builds.
+Changes of comments. A comment cannot change what a program does. So a
+change of comments only needs lint-docs alone. The comment-only guard
+decides whether it is one (``checks.comment_only.same_code``). It compares
+the file before and after:
 
-lint-cpp has a scope. On what changes, it analyzes the translation units
-that the changed files affect. On every file, it analyzes them all. The
-other checks have none: each runs whole, or not at all.
+- for C++, the tokens: the words and signs that the code is made of;
+- for Python, the syntax tree without its docstrings;
+- for CMake, the code without its comments.
 
-Some checks are jobs of the ci workflow, and others decide nothing there:
+Only a C++, Python or CMake file that the change modifies can pass. A file
+that the change adds, deletes or renames keeps the checks its path gives.
+So does a file that the guard cannot read. An unsure case thus still builds.
 
-- deps and vulnerabilities start by the ``paths`` of their own workflows,
-  and ci-title-and-description runs on every pull request. The table names
-  them so that it tells every check a component needs.
+Scopes. lint-cpp is slow, and can read some files only. A translation unit
+is a C++ source with all that it includes. With the scope ``changed``,
+lint-cpp analyzes the translation units that the changed files affect. With
+the scope ``every``, it analyzes them all. The other checks have no such
+choice: each runs whole, or not at all.
 
-The step outputs:
+Checks that this output does not start. The table names every check that a
+component needs, also those that start in another way. deps and
+vulnerabilities start by the ``paths`` of their own workflows.
+ci-title-and-description runs on every pull request.
+
+What the command writes. A step output is a value that a job passes on to
+the next ones (forge/github.py). The step outputs are:
 
 - one per check, its name with underscores, ``true`` when the change needs
   it: ``lint_cpp``, ``lint_python``, ``lint_workflows``, ``lint_docs``,
@@ -47,27 +79,36 @@ The step outputs:
   ``deps_third_party``, ``vulnerabilities`` and
   ``ci_title_and_description``;
 - ``lint_cpp_scope``: ``changed`` or ``every``;
-- ``image``: ``true`` when a check that runs in the deps image runs. Of the
-  checks of a pull request, lint-docs alone runs on the runner;
+- ``image``: ``true`` when a check that runs in the deps image runs. That
+  image is the container with umbra's compilers and libraries
+  (forge/layer_image.py). lint-docs and deps-third-party need no image, and
+  run directly on the runner, the machine that GitHub lends to a job;
 - ``analyze_cpp``, ``analyze_python`` and ``analyze_actions``: ``true`` when
-  the change holds code of that language for CodeQL, the codeql workflow's
-  analyses. That is a C++ or a Python file, or a workflow, that changes
-  more than comments. A file that no component names counts as all three.
+  the change holds code of that language for CodeQL. CodeQL is the analyzer
+  of the codeql workflow, which looks for security faults. Such code is a
+  C++ or a Python file, or a workflow, that changes more than comments. A
+  file that no component names counts as all three.
 
-A skipped required check counts as passed. The event of the run gives the
-files of its change, a renamed file counted by both names:
+GitHub counts a required check that is skipped as passed. So a pull request
+can merge without the checks it does not need.
 
-- A pull request changes the files of the whole pull request. A file's
-  content before the change is that of the first parent of the merge
-  commit that the job checks out: the base branch's tip. So the checkout
-  needs a depth of 2.
-- A run dispatched on a branch changes the files of the branch's open pull
-  request, or without one, those of the branch since develop. Its checkout
-  holds no merge commit, so it tells no comments from code, and lint-cpp
-  reads every file.
+Which files a run changes. The event that started the run says so. A renamed
+file counts by both its names.
+
+- A pull request changes the files of the whole pull request. The job checks
+  out a merge commit: the pull request merged into its base branch. The
+  first parent of that commit is the tip of the base branch, which holds
+  each file as it is before the change. So the checkout needs a depth of 2,
+  the merge commit and its parents.
+- A run dispatched on a branch, that is, started by hand or by another
+  workflow, changes the files of the branch's open pull request. Without a
+  pull request, it changes those of the branch since develop. Its checkout
+  holds no merge commit, so there is nothing to compare a file with. Every
+  change then counts as code, and lint-cpp reads every file.
 - A push to a branch changes the files between the commit before the push
-  and its head. The checkout holds the commit before when the push adds one
-  commit, such as a merge into develop. Then it tells comments from code.
+  and its head. When the push adds one commit, such as a merge into develop,
+  the checkout holds the commit before too. The command can then tell
+  comments from code.
 
 Some runs need every check, on every file, whatever they change:
 
@@ -81,7 +122,7 @@ Some runs need every check, on every file, whatever they change:
 
 The command needs the GitHub Actions variables GITHUB_EVENT_NAME,
 GITHUB_EVENT_PATH, GITHUB_REF_NAME, GITHUB_REPOSITORY and GITHUB_SHA. It
-also needs gh, authenticated by GH_TOKEN.
+also needs gh, GitHub's command line, authenticated by GH_TOKEN.
 
 Usage: python3 -m forge ci --changes
 """
@@ -139,8 +180,8 @@ class Language(enum.Enum):
 class Scope(enum.IntEnum):
     """The files a check reads: those that change, or every file.
 
-    The wider scope is the greater, so that the scopes of two components
-    merge by their maximum.
+    The wider scope has the greater value. When two components ask for one
+    check, the check takes the greater of their scopes.
     """
 
     CHANGED = 1
@@ -150,13 +191,14 @@ class Scope(enum.IntEnum):
 # The checks that a change needs, each with its scope.
 Needs = Mapping[Check, Scope]
 
-# What every change of a run without a pull request needs, and a file that
-# no component names: every check, on every file.
+# Every check, on every file. A file that no component names needs it, and so
+# does a run that needs every check whatever it changes.
 EVERY_CHECK: Needs = {check: Scope.EVERY for check in Check}
 # What a document, or a change of comments only, needs.
 DOCS_ONLY: Needs = {Check.LINT_DOCS: Scope.EVERY}
-# The checks that run in the deps image. lint-docs runs on the runner, and
-# the others are not jobs of a pull request in the ci workflow.
+# The checks that run in the deps image. Of the others, lint-docs and
+# deps-third-party run directly on the runner. The rest start no job of the
+# ci workflow.
 IMAGE_CHECKS = frozenset(
     {
         Check.LINT_CPP,
@@ -225,7 +267,11 @@ class Component:
     alone: bool = False
 
     def names(self, path: str) -> bool:
-        """Returns whether a file, relative to the repository root, is its."""
+        """Returns whether the component names a file.
+
+        Args:
+            path: The file, relative to the repository root.
+        """
         return any(matches(pattern, path) for pattern in self.paths) or (
             bool(self.entries) and path in closure_of(self.entries)
         )
@@ -416,7 +462,10 @@ def imported_files(path: str) -> set[str]:
 
 
 def closure(entries: Iterable[str]) -> set[str]:
-    """Returns files with the files of PACKAGES they import, at any depth."""
+    """Returns files with the files of PACKAGES they import, at any depth.
+
+    At any depth means that an imported file's own imports count too.
+    """
     found = set(entries)
     pending = list(found)
     while pending:

@@ -2,43 +2,63 @@
 # Copyright The Umbra Authors
 """Whether the nightly run starts, and the issue of a failed night.
 
-The ci workflow runs every check on develop once per day: the nightly run
-(docs/maintaining.md, Continuous integration). A schedule starts it. So
-does a dispatch of the workflow with its ``nightly`` input. The workflow
-names both runs ``nightly``, with its ``run-name``. That name is how this
-command tells the nightly runs of develop from its other scheduled and
-dispatched runs.
+The problem. The full set of checks takes too long to run on every pull
+request. A pull request runs the checks that find most faults, and some
+faults get through to develop, the branch that every change merges into.
 
-``--start`` decides whether a scheduled run starts. The ci-night job of the
-workflow runs it, and its step output ``starts`` is ``true`` or ``false``.
-The run starts when one of these holds:
+The solution. Once per day, at night, the ci workflow runs every check on
+develop. This is the nightly run (docs/maintaining.md, Continuous
+integration). A schedule starts it. So does a dispatch, a start by hand, of
+the workflow with its ``nightly`` input. A fault that a pull request missed
+then shows the next morning, among the commits of one day.
 
-- no nightly run has completed on develop;
-- the last nightly run that completed on develop failed, or was cancelled;
-- develop holds a commit newer than the head of that run, which passed,
-  and the newer commits change more than documents.
+The workflow names both kinds of run ``nightly``, with its ``run-name``. The
+command finds the nightly runs of develop by that name, among the other runs
+of the workflow.
 
-A file changes no more than documents when it needs lint-docs alone by its
-path (forge/changes.py): a Markdown file, a file of docs/, or another text
-file. A comment is code at night. So a night after a failed or a cancelled
-night runs, with or without a new commit. A night that does not start runs
-no job but ci-night and changes, and ends in success. It then counts as a
-night that passed, on its own head.
+Whether a night starts. A night on a develop that has not changed since the
+last one would repeat the same answer. ``--start`` decides whether a
+scheduled run starts. The ci-night job of the workflow runs it, and its step
+output ``starts`` is ``true`` or ``false``. The command looks at the last
+nightly run that completed on develop:
 
-``--report`` keeps one issue for the failed nights. The ci-night-report job
-of the workflow runs it, after every other job of the run. It reads the
-run's jobs from the GitHub API. A night fails when one of its jobs fails or
-is cancelled.
+  | The last nightly run      | develop since then          | Starts |
+  |---------------------------|-----------------------------|--------|
+  | There is none             |                             | yes    |
+  | Failed, or was cancelled  | any                         | yes    |
+  | Passed                    | no new commit               | no     |
+  | Passed                    | only documents change       | no     |
+  | Passed                    | more than documents changes | yes    |
 
-- A night fails, and no issue labelled NIGHTLY_LABEL is open: the command
-  opens one, with the title TITLE and the labels LABELS.
-- A night fails, and the issue is open: the command comments on it.
-- A night passes, and the issue is open: the command comments on it and
-  closes it.
+So a night after a failed one runs, with or without a new commit, until one
+passes.
 
-The body, or the comment, of a failed night names the failed jobs and links
-the run. It lists the commits on develop since the head of the last nightly
-run that passed.
+A file is a document here when it needs lint-docs alone by its path
+(forge/changes.py): a Markdown file, a file of docs/, or another text file. A
+change of a comment in the code counts as a change of code.
+
+A night that does not start runs no job but ci-night and ci-changes, and ends
+in success. The next night then counts it as a night that passed, at the
+commit it ran on.
+
+The issue of the failed nights. A nightly run belongs to no pull request, so
+no author waits for its result. ``--report`` makes a failure visible: it
+keeps one GitHub issue for all the failed nights. The ci-night-report job of
+the workflow runs it, after every other job of the run. It reads the run's
+jobs from the GitHub API. A night fails when one of its jobs fails or is
+cancelled.
+
+  | The night | An issue labelled NIGHTLY_LABEL | The command             |
+  |-----------|---------------------------------|-------------------------|
+  | Fails     | None is open                    | opens one               |
+  | Fails     | One is open                     | comments on it          |
+  | Passes    | One is open                     | comments, and closes it |
+  | Passes    | None is open                    | does nothing            |
+
+A new issue has the title TITLE and the labels LABELS. The body, or the
+comment, of a failed night names the failed jobs and links the run. It lists
+the commits on develop since the head of the last nightly run that passed:
+one of them is likely the cause.
 
 The command needs the GitHub Actions variables GITHUB_REPOSITORY,
 GITHUB_RUN_ID and GITHUB_SHA. ``--report`` also needs GITHUB_RUN_ATTEMPT
@@ -84,11 +104,12 @@ GATE = "ci-gate"
 # The conclusions of a job that do not fail a night. A job that still runs
 # has none: the job that reports is one.
 PASSING = frozenset({"success", "skipped", "neutral", None})
-# A subject is written as a code span, which a backtick in it ends.
+# A commit's subject is written as a Markdown code span, between backticks. A
+# backtick inside the subject would end the span, so a quote replaces it.
 TICK = "`"
 QUOTE = "'"
-# How many commits the report lists, the oldest ones. The GitHub API gives
-# at most that many a page.
+# How many commits the report lists, the oldest ones. One request to the
+# GitHub API asks for that many.
 MAX_COMMITS = 100
 
 
@@ -349,11 +370,11 @@ def failure_report(run_url: str, failed: Sequence[Mapping[str, Any]]) -> str:
 
 
 def open_issue(repository: str) -> str:
-    """Returns the number of the open issue of the failed nights.
+    """Finds the open issue of the failed nights.
 
     Returns:
-        The oldest open issue labelled NIGHTLY_LABEL, or an empty string
-        when there is none.
+        The number of the oldest open issue labelled NIGHTLY_LABEL, or an
+        empty string when there is none.
 
     Raises:
         StepError: gh fails.

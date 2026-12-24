@@ -4,69 +4,81 @@
 
 umbra's own report gives the figures of each render.
 
-A macro case is a phase of a render of one scene, as a user runs it with
-``umbra render <scene>``. The render runs from the process's start to its
-end. A macro case adds no timer of its own. It reads only the stats report
-that every render writes: one stats.<frame>.json per frame in the run
-directory (docs/adr/0023-phases-are-timed-and-reported.md). So a macro
-case measures what a user's render reports. That includes the cost of
-starting the process, of OpenUSD's plugins and of the devices.
+A macro case is one phase of a render, such as the load of the scene, timed
+as a user meets it. The command runs ``umbra render <scene>``, from the
+process's start to its end. It adds no timer of its own. It reads the stats
+report that every render writes: one stats.<frame>.json per frame in the run
+directory (docs/adr/0023-phases-are-timed-and-reported.md). So a macro case
+measures what a user's render reports. That includes the cost of starting
+the process, of OpenUSD's plugins and of the devices.
 
 The scenes are of two kinds:
 
-- the scenes that forge/bench_scenes.py generates;
+- the scenes that forge/bench_scenes.py generates. Each renders its
+  ``/Render/bench`` settings;
 - the production scenes that a user names in the environment variable
-  UMBRA_BENCH_SCENES.
+  UMBRA_BENCH_SCENES. Each renders its own settings and frames.
 
 UMBRA_BENCH_SCENES holds paths separated by ``:``. Each path is a USD file,
 or a directory whose USD files are each a scene. forge never fetches nor
 commits such scenes. They are the user's, and their numbers stay on the
-user's machine. A generated scene renders its ``/Render/bench`` settings.
-A production scene renders its stage's settings and frames.
+user's machine.
 
-Each scene first renders once to warm the page cache, the GPU's driver and
-the file system. The figures of that run are dropped. The scene then
-renders 3 times (quick) or 7 times (full). The smoke suite renders it once
-and keeps that run. Each run renders into a run directory of its own under
-build/bench/tmp, deleted after the run.
+Warm and cold. The first render of a scene is slower than the next ones. It
+is cold: it reads the files from the disk, while later renders find them in
+the page cache, the memory where Linux keeps the files it read lately. Users
+render a scene many times, so the warm renders count. Each scene therefore
+renders once first, and the figures of that run are dropped:
 
-The scene renders on the CPU devices, since GPU devices compute no light.
-``animated`` also renders on a cluster of render nodes on this machine,
-each on a CPU set of its own (forge/bench_cluster.py). Its devices are
-named ``cluster``.
+  render 1        render 2   render 3   render 4
+  cold, dropped   └── warm, kept (the quick suite) ──┘
 
-The cases of a scene are named ``macro/<scene>/<devices>/<phase>``. The
-cases of a production scene are named
-``macro/external/<scene>/<devices>/<phase>``. A case holds the seconds of
-the phase in each run, summed over the run's frames. The load happens once
-per run. The phases:
+The quick suite keeps 3 runs and the full suite 7. The smoke suite renders
+once and keeps that run. Each run renders into a run directory of its own
+under build/bench/tmp, deleted after the run.
 
-- ``load``: the slowest render node's, with the layers' bytes, the prims,
-  the time blocked on IO, the major faults and the bytes read;
-- ``sync``: each frame's slowest render node's, with its triangles and
-  their rate, in millions per second;
-- ``commit``: each frame's slowest render node's, with the sync's
-  triangles committed per second, in millions. It also gives the bytes that
-  the devices of every render node hold after the last commit.
-- ``render``: from a frame's first pass handed out to its last pass
-  folded;
-- ``denoise``: on the coordinator node, only when a product denoises;
-- ``write``: with the bytes written, the time blocked on IO and the major
-  faults;
-- ``frame``: the frames' whole time, with the frames and the peak RSS;
+Where a scene renders. It renders on the CPU devices, also on a machine with
+GPUs. ``animated`` also renders on a cluster: render nodes on this machine,
+each on its own CPUs (forge/bench_cluster.py). Its devices are named
+``cluster``.
+
+The names. The cases of a scene are named
+``macro/<scene>/<devices>/<phase>``. Those of a production scene are named
+``macro/external/<scene>/<devices>/<phase>``.
+
+The phases. A case holds the seconds of the phase in each run, summed over
+the run's frames. The load happens once per run. A frame waits for its
+slowest render node, so for the load, the sync and the commit, the case takes
+the slowest:
+
+- ``load``: opening the scene, with the layers' bytes, the prims, the time
+  blocked on IO, the major faults and the bytes read. A layer is a file of
+  the scene, and a prim is one of its objects. A major fault is a wait for
+  memory that Linux must read from the disk;
+- ``sync``: reading what changed for the frame, with its triangles and their
+  rate, in millions per second;
+- ``commit``: giving it to the devices, with the sync's triangles committed
+  per second, in millions. It also gives the bytes that the devices of every
+  render node hold after the last commit;
+- ``render``: from a frame's first pass handed out to its last pass added to
+  the image. A pass is one sample of every pixel;
+- ``denoise``: removing the grain of the image, on the coordinator node, only
+  when a product denoises;
+- ``write``: writing the image, with the bytes written, the time blocked on
+  IO and the major faults;
+- ``frame``: the frames' whole time, with the frames and the peak RSS, the
+  most memory that umbra held;
 - ``steady``: for a scene of several frames, the seconds a frame takes
-  after the first, with the devices' occupancy.
-
-The occupancy is the share of the time the devices could have rendered
-that they did render.
+  after the first, with the devices' occupancy (see ``steady``).
 
 The denoise has cases of its own, on the Cornell box and the forest. Their
 ``/Render/denoise`` settings render frames 1 to 5 of a 1920 × 1080 image,
-or 1536 × 1536 for the box. The coordinator node denoises the color on its CPU.
-The two cases:
+or 1536 × 1536 for the box. The coordinator node denoises the color on its
+CPU. Here too the first time is cold: a new process has to set the denoiser
+up. The two cases:
 
-- ``macro/<scene>/<devices>/denoise/cold``: the first frame's denoise,
-  which pays for setting the denoiser up in a new process;
+- ``macro/<scene>/<devices>/denoise/cold``: the first frame's denoise, with
+  that cost;
 - ``.../denoise/warm``: the mean of the later frames' denoises, the cost
   that each further frame of a shot pays.
 
@@ -93,7 +105,8 @@ from forge import bench_scenes
 
 UMBRA = git.REPO_ROOT / "build" / "release" / "bin" / "umbra"
 TMP_DIR = git.REPO_ROOT / "build" / "bench" / "tmp"
-# The variable that umbra requires to be 1 (Determinism in
+# The variable that umbra requires to be 1. With it, OpenUSD gives the same
+# names to the same prototypes in every process (Determinism in
 # docs/architecture.md). Every umbra that a benchmark runs has it set, the
 # cluster's render nodes included.
 DETERMINISTIC_PROTOTYPES = "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY"
@@ -181,8 +194,9 @@ def rate(count: float, seconds: float) -> float | None:
     return count / seconds / MILLION if seconds > 0 else None
 
 
-# A phase's seconds in a run, and its counters. A counter not measured is
-# None. The figures are None when no frame of the run has the phase.
+# A phase's seconds in a run, and its counters by name. A counter that umbra
+# could not measure is None. The figures are None when no frame of the run
+# has the phase.
 Figures = tuple[float, dict[str, Any]] | None
 
 
@@ -373,11 +387,15 @@ def fold_denoise(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
     - ``cold``: the first frame's denoise;
     - ``warm``: the mean of the later frames' denoises.
 
-    The first denoise of a process pays for what the denoiser makes once
-    and keeps. That is its device, its filters and the weights of its
-    network. On a GPU, it is also the kernels that the driver compiles and
-    tunes. A later frame reuses them. So a later frame shows the denoise's
-    own cost, which each frame of a shot pays.
+    The denoiser is a neural network. The first denoise of a process also
+    pays for what the denoiser makes once and keeps:
+
+    - its device and its filters;
+    - the weights, the numbers that its network has learned;
+    - on a GPU, the programs that the driver compiles and tunes.
+
+    A later frame reuses them. So a later frame shows the denoise's own
+    cost, which each frame of a shot pays.
 
     Args:
         prefix: The cases' name before cold or warm:
@@ -430,8 +448,8 @@ def device_seconds(frame: Mapping[str, Any]) -> tuple[int, float] | None:
 def frame_ends(run: Run) -> list[float]:
     """Returns when each frame of a run ended, from the start of its load.
 
-    An umbra that does not report the ends renders one frame after the
-    other. Its frames' times then add up to the ends, the load left out.
+    When a report gives no ends, its umbra renders one frame after the
+    other. The frames' times then add up to the ends, the load left out.
     """
     if all("end_seconds" in frame for frame in run):
         return [frame["end_seconds"] for frame in run]
@@ -441,24 +459,40 @@ def frame_ends(run: Run) -> list[float]:
 def steady(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
     """Returns the case of the steady state of a scene's runs.
 
-    The steady state is a run's frames after the first. The case is in the
-    results' layout. A scene of one frame has no such case.
+    The steady state is a run's frames after the first. They change little
+    and start warm, as most of a shot's frames do. A scene of one frame has
+    no such case.
 
-    The frames after the first change little and start warm, as most of a
-    shot's frames do. Their wall time runs from the first frame's end to
-    the last frame's end, by the ends that the report gives. This holds
-    even where frames overlap, and their own times add up to more.
+    The seconds per frame. Two frames may overlap: umbra prepares one while
+    it renders the one before. Adding up the frames' own times would count
+    the overlap twice. So the function takes the time from the first frame's
+    end to the last one's, and divides it by the frames after the first:
 
-    The case holds the seconds a frame of each run, and the devices'
-    occupancy. The occupancy divides the seconds the devices spent
-    rendering by the seconds they could have rendered. A frame could have
-    used its devices times its wall time, from the end of the frame before.
-    An occupancy of 1 is a render whose devices never wait. A frame's tail,
-    its sync, its commit and its write lower it.
+      frame 1 ends    2 ends    3 ends    4 ends
+         12 s          20 s      29 s      36 s
+          └─────────────── 24 s ────────────┘
+
+    Here three frames take 36 − 12 = 24 s, so 8 s per frame.
+
+    The occupancy says how well the devices were used. It is a share: the
+    seconds that the devices rendered, over the seconds that they could have
+    rendered. A device could render from the end of one frame to the end of
+    the next. For example, a frame of 10 s on two devices:
+
+      device 1  █████████░  rendered 9 s of 10
+      device 2  ███████░░░  rendered 7 s of 10
+
+    The occupancy is (9 + 7) / (2 × 10) = 0.8. An occupancy of 1 is a render
+    whose devices never wait. They wait while a frame syncs, commits or is
+    written, and in its tail, when no passes are left for some of them
+    (include/umbra/contract/pass/batch_size.h).
 
     Args:
         prefix: The case's name before ``steady``: "macro/animated/cpu".
         runs: The report's frames of each run kept.
+
+    Returns:
+        The case, in the results' layout, or an empty list.
     """
     if not runs or any(len(run) < 2 for run in runs):
         return []

@@ -2,42 +2,68 @@
 # Copyright The Umbra Authors
 """The clang-query rules of checks/queries/ over translation units.
 
-Each rule file checks/queries/umbra-<rule>.query binds its matches to the
-rule's name, umbra-<rule>. A match in umbra's own code is an error, unless
-a NOLINT suppresses it (RAW_RULE takes none):
+Some of umbra's rules are about the meaning of the code, such as "no
+parameter is a bool". A search of the text cannot check them: a type may hide
+behind an alias, and a word may stand in a comment. clang-query can. It parses
+a translation unit (``checks.affected``) as the compiler does, and searches
+the result, a tree of declarations and expressions with their types, for a
+pattern.
 
-- ``// NOLINT(umbra-<rule>): <reason>`` on the line;
-- ``// NOLINTNEXTLINE(umbra-<rule>): <reason>`` on the line before it.
+Each rule is one file, checks/queries/umbra-<rule>.query. It holds the pattern
+of what the rule forbids, and gives each match the rule's name. This module
+runs the rules, and reads the matches from clang-query's output.
 
-A suppression without a reason does not count.
+The rules, and where a match fails the lint rather than only warns:
 
-The unit rules are umbra-unit-field, umbra-unit-parameter, umbra-unit-return,
-umbra-unit-geometry, umbra-unit-time and umbra-unit-identity. They warn
-instead of failing while some modules carry raw numbers for their quantities
-(docs/adr/0069-quantities-carry-their-unit.md, rule 10). umbra-unit-geometry
-covers the angles and the lengths. It fails in the migrated modules,
-GEOMETRY_MODULES, whose angles and lengths carry their units. umbra-unit-time
-covers the durations and the times. It fails in TIME_PATHS, umbra's own
-code, where every duration and time is typed.
-umbra-unit-identity covers the raw integers named for a frame, a pass, a
-product, the samples per pixel, an index, an ordinal, a session, a render
-node or a NUMA node. It fails in IDENTITY_MODULES, whose
-identities, indices and counts are typed, and it replaces the three general
-rules for those declarations there. It says nothing in the other modules,
-where the general rules warn of the same names. The unit rules exempt the
-bridges of base/bridge/ and the encoders of the wire and of the files. A raw
-number is what those boundaries take.
+  rule                    what it matches                      fails in
+  umbra-bool-parameter    a parameter that is a bool           all code
+  umbra-bool-field        a data member that is a bool         all code
+  umbra-predicate-name    a function that returns a bool and   all code
+                          is not named Is, Has, Can...
+  umbra-raw-arithmetic    a raw number in a public header      all code
+  umbra-unit-geometry     a raw number named for an angle or   GEOMETRY_PATHS
+                          a length
+  umbra-unit-time         a raw number named for a duration    TIME_PATHS
+                          or a time
+  umbra-unit-identity     a raw integer named for an           IDENTITY_PATHS
+                          identity, an index or a count
+  umbra-unit-field,       a raw number or string named for     nowhere
+  umbra-unit-parameter,   any other unit or role
+  umbra-unit-return
 
-umbra-raw-arithmetic, RAW_RULE, fails on every raw arithmetic member or
-parameter of a public header, whatever its name. It exempts the bridges,
-base/quantity, which implements the typed numbers, and the encoders. Its
-other exceptions are the reviewed list of its query file, each with its
-reason. A NOLINT does not suppress it, so that list is the only one.
+Why raw numbers. A number such as ``float cone_angle`` does not say whether it
+is in degrees or in radians, and the compiler accepts either. A type for each
+unit does say, and the compiler then rejects the wrong one
+(docs/adr/0069-quantities-carry-their-unit.md, rule 10). The unit rules find
+the raw numbers by their names. They only warn where the code still holds raw
+numbers for its quantities. umbra-raw-arithmetic does not look at the name:
+it matches every raw number that is a member or a parameter in a public
+header.
 
-The rules run through a cache (``checks.clang_query_cache``). A
-translation unit whose preprocessed source, compile command, rules and
-clang-query are unchanged is not parsed again. The cache keeps the matches
-before this module filters them, so a NOLINT counts at the next lint.
+One declaration, two rules. A raw integer named for a frame matches
+umbra-unit-identity, and one of the last three rules too. Only one of them
+speaks. In IDENTITY_PATHS it is umbra-unit-identity, which fails. Elsewhere
+it is the general rule, which warns.
+
+Exceptions. Some code has to hold a raw number:
+
+- The unit rules skip UNIT_EXEMPT: the bridges to the dependencies, and the
+  encoders that write numbers to the network and to files.
+- umbra-raw-arithmetic also skips base/quantity, which implements the typed
+  numbers. Its other exceptions are listed in its query file, each with its
+  reason.
+- For any other rule, a NOLINT with a reason suppresses one match:
+
+    // NOLINT(umbra-<rule>): <reason>          on the line
+    // NOLINTNEXTLINE(umbra-<rule>): <reason>  on the line before it
+
+  One without a reason does not count, and NOLINTBEGIN has no effect here.
+  umbra-raw-arithmetic takes no NOLINT, so the list in its query file is the
+  only one.
+
+To parse a translation unit is slow, so a cache keeps the matches of those
+that did not change (``checks.clang_query_cache``). It keeps them before this
+module filters them, so a new NOLINT counts at the next lint.
 
 Usage: python3 -m checks.clang_query [-p BUILD_DIR] TU...
 """
@@ -57,11 +83,14 @@ from checks import report
 
 RULES_DIR = git.PACKAGE_ROOT / "checks" / "queries"
 DEFAULT_BUILD_DIR = git.REPO_ROOT / "build" / "debug"
+# A match in clang-query's output: ``file:line:column: note: "rule" binds
+# here``.
 MATCH = re.compile(
     r"^(?P<file>.+?):(?P<line>\d+):(?P<column>\d+): "
     r'note: "(?P<rule>umbra-[\w-]+)" binds here$',
     re.MULTILINE,
 )
+# What a failure of each rule says.
 MESSAGES = {
     "umbra-bool-parameter": "bool (or bool flag) parameter; use an enum class "
     "with an explicit underlying type",
@@ -102,15 +131,14 @@ GENERAL_RULES = frozenset(
         "umbra-unit-return",
     }
 )
-# Where TIME_RULE fails: umbra's own code, every module and app. It warns in
-# the tests, the benchmarks and the fuzz targets.
+# Where TIME_RULE fails: umbra's own code, every module and app. Elsewhere,
+# as in the tests, it warns.
 TIME_PATHS = ("src/", "include/umbra/", "apps/")
 # The unit rules. They warn rather than fail, except GEOMETRY_RULE and
 # IDENTITY_RULE in their migrated modules, and TIME_RULE in TIME_PATHS.
 UNIT_RULES = GENERAL_RULES | {GEOMETRY_RULE, TIME_RULE, IDENTITY_RULE}
-# The migrated modules: their angles and lengths carry their units, and
-# GEOMETRY_RULE fails in them.
-# The render frontend is migrated whole, with every module of its group.
+# The modules whose angles and lengths carry their units: GEOMETRY_RULE fails
+# in them. "render/frontend" stands for every module of that group.
 GEOMETRY_MODULES = (
     "base/math",
     "render/backend/camera",
@@ -122,8 +150,8 @@ GEOMETRY_MODULES = (
     "render/backend/spectrum",
     "render/frontend",
 )
-# The directories of those modules' sources and public headers, and the one
-# migrated file of device/pipeline, the frame render.
+# The directories of those modules' sources and public headers. The frame
+# render is the one file of device/pipeline where GEOMETRY_RULE fails too.
 GEOMETRY_PATHS = tuple(
     f"{parent}/{module}/"
     for module in GEOMETRY_MODULES
@@ -133,8 +161,7 @@ GEOMETRY_PATHS = tuple(
     "include/umbra/device/pipeline/frame_render.",
 )
 # The modules whose identities, indices and counts are typed: IDENTITY_RULE
-# fails in them. The devices are migrated whole, with every module of their
-# group.
+# fails in them. "device" stands for every module of that group.
 IDENTITY_MODULES = (
     "contract/film",
     "contract/metric",
@@ -156,8 +183,9 @@ IDENTITY_PATHS = tuple(
     for module in IDENTITY_MODULES
     for parent in ("src", "include/umbra")
 )
-# What the unit rules exempt: the bridges, and the encoders of the wire and
-# of the files, where a raw number is what the boundary takes.
+# What the unit rules exempt: the bridges, and the encoders that turn values
+# into the bytes of a message or of a file. A dependency, a message and a file
+# all take raw numbers.
 UNIT_EXEMPT = (
     "src/base/bridge/",
     "include/umbra/base/bridge/",
@@ -268,8 +296,8 @@ def is_replaced(path: str, rule: str, is_identity: bool) -> bool:
     """Returns whether another rule speaks for a match.
 
     One declaration named for an identity matches IDENTITY_RULE and a
-    general rule. IDENTITY_RULE speaks for it in IDENTITY_MODULES, and the
-    general rule in the other modules.
+    general rule. Only one of the two is reported: IDENTITY_RULE in
+    IDENTITY_MODULES, and the general rule in the other modules.
 
     Args:
         path: The matched file, relative to the repository root.
