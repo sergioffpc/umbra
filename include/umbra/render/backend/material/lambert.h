@@ -1,58 +1,125 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Lambert's BSDF, the BSDF of an ideally matte surface. It is the BSDF of
-// the fallback material. Every device shades every surface with it, in the
-// base color of the surface's material. The code is single-source, runs on the
-// hot path, and does not allocate
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
-// include/umbra/render/frontend/delegate/material.h owns what a BSDF and an
-// albedo are.
+// Lambert's BSDF: how a matte surface scatters light, and how a path draws its
+// next direction there. This file owns what a matte surface is. It is the BSDF
+// of the fallback material. Every device shades every surface with it, in the
+// base color of the surface's material.
 //
-// A matte surface, such as chalk or plaster, looks equally bright from every
-// side. It scatters the light it receives evenly over all directions.
+// Matte surfaces. Chalk, plaster and paper are matte: they have no shine. Light
+// that arrives from one side leaves evenly to all sides, so the surface looks
+// equally bright wherever one stands:
 //
-// A BSDF f(ωᵢ, ωₒ) says how much of the light arriving along ωᵢ a surface
-// sends along ωₒ. For a matte surface, f is one number for all directions.
-// The albedo ρ sets that number. ρ is the fraction of the light that the
-// surface sends back. Over the hemisphere, the light sent back adds up to
-// ∫ f cos θₒ dωₒ = π f, and that sum must equal ρ. So:
+//   light arrives                   light leaves
+//
+//     ╲                             ╲    │    ╱
+//       ╲                            ╲   │   ╱
+//         ╲                           ╲  │  ╱
+//           ╲                          ╲ │ ╱
+//   ──────────●──────────         ───────●───────
+//
+// The BSDF. A BSDF f(ωᵢ, ωₒ) says how much of the light that arrives from the
+// direction ωᵢ a surface sends toward the direction ωₒ
+// (include/umbra/render/frontend/delegate/material.h). A matte surface treats
+// all directions alike, so its f is one number.
+//
+// The albedo sets that number. The albedo ρ is the share of the arriving light
+// that the surface sends back, from 0 for black to 1 for a perfect white. All
+// the light that leaves, added up over all directions, has to come to ρ. The
+// sum takes three steps:
+//
+// 1. The directions above a surface form a hemisphere: half of a sphere of
+//    radius 1. All of them together cover 2π steradians, the unit in which
+//    directions are measured (include/umbra/render/backend/density/density.h).
+// 2. A direction near the surface carries less light than one straight up.
+//    Seen from a slant, a piece of the surface looks narrower, by the cosine
+//    of the angle θ from the normal (include/umbra/base/math/direction.h). It
+//    sends less light that way by the same factor. The piece looks smaller and
+//    sends less, in equal measure, so it looks as bright as before.
+// 3. The cosine of a direction is its height on the hemisphere: 1 at the top,
+//    and 0 at the rim. Cut the hemisphere into flat rings of equal height, and
+//    all have the same area. So every height counts alike, and the average
+//    height is ½. The sum is f · 2π · ½ = π f.
+//
+// Since π f has to be ρ, f is ρ divided by π:
 //
 //   f = ρ / π   when ωᵢ and ωₒ are on the same side of the surface
 //   f = 0       when they are not, since no light goes through
 //
-// The fallback material sends back 18% of the light, so its f is 0.057 per
-// steradian.
+// For example, the fallback material sends back 18% of the light. Its f is
+// 0.18 / π = 0.057 per steradian.
 //
-// ρ is the base color of the surface's material, taken at each wavelength of
-// the path. See include/umbra/render/backend/material/base_color.h. Lambert's f
-// has the two properties that every BSDF needs:
+// ρ is the base color of the surface's material
+// (include/umbra/render/backend/material/base_color.h), taken at each of the
+// path's four wavelengths. Both sides of a surface reflect alike.
 //
-// - Reciprocity: swapping ωᵢ and ωₒ changes nothing, since light travels the
-//   same in reverse.
+// Lambert's f has the two properties that every BSDF of a reflection needs:
+//
+// - Reciprocity: swapping ωᵢ and ωₒ changes nothing. Light that goes one way
+//   could go back the same way, and would lose as much.
 // - Energy conservation: the surface never sends back more light than it
 //   receives, as long as ρ is at most 1.
 //
-// Both sides of a surface reflect alike.
-//
-// Sampling. A path that leaves the surface draws its direction ωᵢ in
-// proportion to cos θᵢ, on the side of ωₒ. See
-// include/umbra/render/backend/material/bsdf_sample.h for what sampling a BSDF
-// means. The density is
+// Drawing a direction. A path that leaves the surface draws ωᵢ, the direction
+// it goes on along. include/umbra/render/backend/material/bsdf_sample.h
+// explains why the density of the draw should follow f times the cosine of θᵢ,
+// the angle between ωᵢ and the normal. Here f is one number, so the density
+// follows the cosine alone. The path draws many directions near the normal, and
+// few near the surface, all on the side of ωₒ. The cosine adds up to π over the
+// hemisphere, as above, and a density has to add up to 1. So the density is
 //
 //   p(ωᵢ) = cos θᵢ / π   per steradian
 //
-// So f cos θᵢ / p = ρ. Each direction carries the albedo, and the BSDF adds
-// no noise to the estimate. The density is the same at every wavelength. For
-// example, a direction 60° from the normal has p = 0.5/π = 0.16.
+// It is the same at every wavelength. A path multiplies its light by
+// f cos θᵢ / p. The cosine and the π cancel, and leave ρ, whichever direction
+// was drawn. So the choice of direction adds no noise of its own. For example,
+// with ρ = 0.5:
 //
-// Malley's method draws the direction. It draws a point of the unit disk,
-// then lifts the point onto the hemisphere above the disk. The disk is the
-// hemisphere seen from above. So points spread evenly over the disk lift to
-// directions spread as cos θ. With u and v two uniform numbers in [0, 1],
-// the point has radius r = √u and angle φ = 2π v. It lifts to
-// (r cos φ, r sin φ, √(1 − u)) about the normal. base::math::AboutAxis turns it
-// there.
+//   θᵢ      f cos θᵢ    p        f cos θᵢ / p
+//   0°      0.159       0.318    0.5
+//   60°     0.080       0.159    0.5
+//
+// Malley's method. This is how the code draws directions of that density. It
+// draws a point of a flat disk of radius 1, evenly, and lifts it straight up
+// onto the hemisphere that stands on the disk. Seen from the side:
+//
+//                  normal
+//                    ▲
+//                · · │ · ·
+//             ·      │      ●          the lifted point: the end of ωᵢ
+//          ·         │     ╱┆  ·
+//        ·           │    ╱ ┆    ·
+//       ·            │   ╱  ┆     ·    its height is cos θᵢ
+//       ·            │ ╱    ┆     ·
+//      ·             │╱     ┆      ·
+//      ──────────────┴──────●───────   the point of the disk
+//                    ├──────┤
+//                       r
+//
+// The lift gives the cosine. A small patch of the hemisphere at the angle θ
+// from the top leans by θ. From straight above, it covers only cos θ of its
+// area on the disk. So it catches cos θ times as many points as a patch of the
+// same size at the top does.
+//
+// The code starts from two numbers, u and v, each drawn evenly from [0, 1]:
+//
+// 1. The distance from the disk's center is r = √u. It is not u itself, which
+//    would crowd the points at the center. The part of the disk within ½ of
+//    the center has only ¼ of the area, so it should get only ¼ of the points.
+//    The root does that: √u is below ½ when u is below ¼.
+// 2. The angle around the center is φ = 2π v, anywhere on the full turn.
+// 3. The height comes from Pythagoras. The lifted point is 1 from the center,
+//    so its height is √(1 − r²) = √(1 − u). That height is cos θᵢ.
+// 4. The direction is (r cos φ, r sin φ, √(1 − u)), about an axis +Z.
+//    base::math::AboutAxis turns +Z to the normal, on the side of ωₒ
+//    (include/umbra/base/math/direction.h).
+//
+// For example, u = 0.25 and v = 0.25 give r = 0.5 and φ = 90°. The direction is
+// (0, 0.5, 0.87), which is 30° from the normal.
+//
+// The code is single-source (include/umbra/base/core/single_source.h). It runs
+// on the hot path, and does not allocate
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Sources:
 // - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering",
@@ -103,8 +170,9 @@ class Lambert {
         "the uplift of a reflectance lies within [0, 1]");
   }
 
-  // f(ωᵢ, ωₒ) per steradian, at each wavelength. `incoming` points to where
-  // the light comes from. `outgoing` points to where the light goes.
+  // f(ωᵢ, ωₒ) per steradian, at each wavelength. `incoming` is ωᵢ, and points
+  // to where the light comes from. `outgoing` is ωₒ, and points to where the
+  // light goes. Both point away from the surface.
   UMBRA_HOST_DEVICE [[nodiscard]] spectrum::SampledSpectrum operator()(
       const base::math::Directionf<Space>& incoming,
       const base::math::Directionf<Space>& outgoing) const UMBRA_NONBLOCKING {
@@ -130,10 +198,11 @@ class Lambert {
         reflected ? std::fabs(cosine) * std::numbers::inv_pi_v<float> : 0.0F));
   }
 
-  // Draws a direction for `outgoing` in proportion to cos θᵢ, as the file's
-  // description says. `uniform` holds two numbers, each within [0, 1]. Sample
-  // returns none when `outgoing` lies in the surface. It also returns none
-  // when rounding lays the drawn direction in the surface.
+  // Draws a direction for `outgoing` by Malley's method, as the file's
+  // description says. `uniform` holds u and v, each within [0, 1]. Sample
+  // returns none when `outgoing` lies along the surface, since it is then on
+  // neither side. It also returns none when rounding lays the drawn direction
+  // along the surface.
   UMBRA_HOST_DEVICE [[nodiscard]] std::optional<BsdfSample<Space>> Sample(
       const base::math::Directionf<Space>& outgoing,
       const base::math::Point2f<base::math::UnitSquare>& uniform) const
