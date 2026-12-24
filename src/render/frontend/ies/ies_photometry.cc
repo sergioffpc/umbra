@@ -1,29 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Parses an IES profile's photometry through pxrIES, and checks it into the
-// candela table of an IesPhotometry. src/render/frontend/delegate/ies_profile.h
-// explains what a profile is, its type C angles and its power.
+// Parses an IES profile's photometry, and checks it into the table of an
+// IesPhotometry (include/umbra/render/frontend/ies/ies_photometry.h).
+// src/render/frontend/delegate/ies_profile.h explains what a profile is, its
+// type C angles and its power.
 //
-// How the photometry is parsed:
+// OpenUSD has a parser of IES files, pxrIES, and umbra reads the numbers with
+// it. pxrIES trusts the file. It makes room for as many values as the file says
+// it has, and accepts numbers that no lamp can have. So this file checks the
+// text before pxrIES reads it, and the numbers after:
 //
-// 1. Read the counts that start the photometry, as pxrIES reads them.
-//    Refuse counts the text has too few values for, and a photometric type
-//    that LM-63 does not have. pxrIES refuses them too, but only after it
-//    makes room for as many values as the counts say.
-// 2. Parse the text with pxrIES, and refuse type A photometry. pxrIES's
-//    process converts type B to type C and unfolds the symmetries into the
-//    full 0 to 360°, with angles in radians. Then pxr_extra_process
-//    integrates the power.
+// 1. Read the counts that start the photometry, as pxrIES reads them. Refuse
+//    counts that the text has too few values for. A file of a few lines may
+//    claim two billion angles, and pxrIES would make room for them before it
+//    finds that they are missing. Refuse also a photometric type that LM-63
+//    does not have.
+// 2. Parse the text with pxrIES, and refuse photometry of type A. pxrIES then
+//    converts it:
+//    a. Its process turns degrees into radians. For type C, it fills in the
+//       horizontal angles that the file leaves out by symmetry, up to the full
+//       turn. It converts type B to type C by swapping the two angles, which
+//       gives horizontal angles from 0 to 180° only.
+//    b. Its pxr_extra_process computes the power.
 // 3. Check the table:
 //    a. the angles are finite and ascend within their ranges;
 //    b. there is one candela for each pair of angles, finite and not
 //       negative;
-//    c. the power is above 0.
-// 4. Flatten pxrIES's rows, one per horizontal angle, into one array.
+//    c. the power is finite and above 0.
+// 4. Put pxrIES's rows, one per horizontal angle, one after another in one
+//    array.
 //
-// The parse catches every exception pxrIES throws. The exception becomes
-// the reason the profile is not read.
+// pxrIES may throw, and umbra reports failures as values
+// (include/umbra/base/core/error.h). So the parse catches every exception, and
+// makes it the reason the profile is not read.
 
 #include "umbra/render/frontend/ies/ies_photometry.h"
 
@@ -61,15 +71,16 @@ namespace {
 // The reason a profile is not read.
 using Failure = std::unexpected<std::string>;
 
-// How far outside its range an angle may lie, in radians. pxrIES uses the
-// same tolerance.
+// How far outside its range an angle may lie, in radians. Angles in degrees do
+// not turn into radians exactly, so 180° may come out just above π.
 constexpr base::quantity::Radians<float> kAngleTolerance(1e-4F);
 
 // The reason for refusing a text that does not read as a profile at all.
 constexpr std::string_view kNotAProfile = "it is not an IES (LM-63) profile";
 
-// Reads the numbers of a profile one after another, as pxrIES does. It
-// reads with strtod and strtol, and takes commas as spaces.
+// Reads the numbers of a profile one after another, with strtod and strtol. It
+// takes commas as spaces. pxrIES reads in the same way, so the two find the
+// same number at the same place, and what is checked here is what pxrIES reads.
 class Numbers {
  public:
   // Starts reading at `offset` of `text`. `offset` is at most the size of
@@ -108,7 +119,8 @@ class Numbers {
 
   // Whether every number read so far was there.
   [[nodiscard]] bool IsWhole() const { return state_ == State::kWhole; }
-  // The count of characters left. They hold at most as many numbers.
+  // The count of characters left. A number takes one character or more, so
+  // they hold at most as many numbers.
   [[nodiscard]] std::int64_t left() const {
     return static_cast<std::int64_t>(text_.size() - offset_);
   }
@@ -129,10 +141,11 @@ class Numbers {
 // it has.
 constexpr std::string_view kTooFewValues = "it has fewer values than it counts";
 
-// Returns the numbers of the profile `text` from its photometry on. They
-// start past the TILT line and any TILT data that line includes. Fails with
-// the reason when the text has no TILT line, or too few values for its
-// count of TILT angles.
+// Returns a reader of the numbers of the profile `text` that starts at its
+// photometry. The photometry follows the TILT line, and the TILT data when the
+// line includes it (include/umbra/render/frontend/ies/ies_tilt.h). Fails with
+// the reason when the text has no TILT line, or too few values for its count of
+// TILT angles.
 std::expected<Numbers, std::string> NumbersOfPhotometry(std::string_view text) {
   constexpr std::string_view kTilt = "\nTILT=";
   constexpr std::string_view kInclude = "INCLUDE";
@@ -148,8 +161,10 @@ std::expected<Numbers, std::string> NumbersOfPhotometry(std::string_view text) {
   }
   Numbers numbers(text, value + kInclude.size());
   numbers.Next<double>();  // The lamp-to-luminaire geometry.
-  // pxrIES doubles the count in an int, and takes a negative count as 0.
-  // Then the profile is read, and the TILT parser refuses its TILT data.
+  // Each angle has a factor, so twice the count of values follow. pxrIES
+  // doubles the count in an int, which must not overflow. It takes a negative
+  // count as 0. The photometry then still reads, and only the TILT parser
+  // refuses its data.
   const auto angles = numbers.Next<std::int64_t>();
   if (angles < std::numeric_limits<int>::min() / 2 ||
       angles > numbers.left() / 2) {
@@ -162,10 +177,13 @@ std::expected<Numbers, std::string> NumbersOfPhotometry(std::string_view text) {
   return numbers;
 }
 
-// Checks two things of the profile `text`. It has every value its counts
-// announce: TILT angles, vertical angles and horizontal angles. Its
-// photometric type is one of LM-63's. Fails with the reason when it does
-// not.
+// Checks the counts and the photometric type of the profile `text`, before
+// pxrIES makes room for as many values as the counts say:
+// - The text is long enough to hold the TILT angles, the vertical angles, the
+//   horizontal angles and the candelas that it counts.
+// - The photometric type is one of LM-63's: 1 for type C, 2 for type B and 3
+//   for type A.
+// Fails with the reason when either does not hold.
 std::expected<void, std::string> CheckCounts(std::string_view text) {
   auto numbers = NumbersOfPhotometry(text);
   if (!numbers.has_value()) {
@@ -181,7 +199,8 @@ std::expected<void, std::string> CheckCounts(std::string_view text) {
     return Failure(kNotAProfile);
   }
   // The text needs a candela for each pair of angles, and a character or
-  // more for each candela.
+  // more for each candela. The division asks whether vertical · horizontal is
+  // more than the characters left, without a product that may overflow.
   if (vertical < 0 || horizontal < 0 || vertical > numbers->left() ||
       horizontal > numbers->left() / std::max<std::int64_t>(vertical, 1)) {
     return Failure(kTooFewValues);
@@ -202,8 +221,8 @@ std::vector<base::quantity::Radians<float>> AnglesOfRadians(
 }
 
 // Converts `rows`, intensities in candelas as pxrIES gives them, into typed
-// intensities. pxrIES holds one row of vertical angles per horizontal angle.
-// The result keeps that order, flattened.
+// intensities. Each row holds the intensities of one horizontal angle, one per
+// vertical angle. The result holds the rows one after another.
 std::vector<base::quantity::Candelas<float>> CandelasOfRows(
     std::span<const std::vector<float>> rows) {
   std::vector<base::quantity::Candelas<float>> candelas;
@@ -216,12 +235,12 @@ std::vector<base::quantity::Candelas<float>> CandelasOfRows(
   return candelas;
 }
 
-// Whether `angles` are finite, do not descend, and lie within 0 and
-// `limit`, give or take kAngleTolerance. A lookup by angle into the table
-// needs all three. An empty list fails.
+// Whether `angles` are finite, do not descend, and lie within 0 and `limit`,
+// give or take kAngleTolerance. All three let a direction be looked up between
+// two angles of the table. An empty list fails.
 bool IsAscendingWithin(std::span<const base::quantity::Radians<float>> angles,
                        base::quantity::Radians<float> limit) {
-  // A NaN is within nothing.
+  // Every comparison with a NaN is false, so the range refuses a NaN too.
   return !angles.empty() &&
          std::ranges::all_of(angles,
                              [&](base::quantity::Radians<float> angle) {
@@ -231,8 +250,8 @@ bool IsAscendingWithin(std::span<const base::quantity::Radians<float>> angles,
          std::ranges::is_sorted(angles);
 }
 
-// Whether every one of `candelas` is finite and not negative. A luminous
-// intensity is never infinite or negative.
+// Whether every one of `candelas` is finite and not negative. No lamp sends an
+// infinite amount of light, or less than none.
 bool IsIntensityTable(
     std::span<const base::quantity::Candelas<float>> candelas) {
   return std::ranges::all_of(
@@ -242,14 +261,15 @@ bool IsIntensityTable(
       });
 }
 
-// A profile as pxrIES reads it. It loads as PxrIESFile::load does, except
-// that it refuses type A photometry. pxrIES's conversion of type A
-// (process_type_a) reads past the end of its angles.
+// A profile as pxrIES reads it. It loads as PxrIESFile::load does, with two
+// differences: it checks the counts first, and it refuses type A photometry.
+// pxrIES's conversion of type A (process_type_a) reads past the end of its
+// angles.
 class Profile final : public pxr::PxrIESFile {
  public:
-  // Parses `text`, converts it to type C with its symmetries unfolded, and
-  // integrates its power. pxrIES's parse returns false on a malformed file.
-  // pxrIES's process returns false on a table without angles.
+  // Parses `text`, converts it to type C with its symmetries filled in, and
+  // computes its power. pxrIES's parse returns false on a file it cannot read,
+  // and its process returns false on a table without angles.
   std::expected<void, std::string> Load(const std::string& text) {
     clear();
     if (auto counts = CheckCounts(text); !counts.has_value()) {
@@ -268,8 +288,8 @@ class Profile final : public pxr::PxrIESFile {
     return {};
   }
 
-  // Returns the loaded table, checked. pxrIES forgives files outside the
-  // standard, so this checks what the devices rely on.
+  // Returns the loaded table, checked. pxrIES also reads files that break the
+  // standard, so its table may hold angles out of order or intensities below 0.
   [[nodiscard]] std::expected<IesPhotometry, std::string> Table() const {
     constexpr base::quantity::Radians<float> kHalfTurn(
         std::numbers::pi_v<float>);

@@ -2,12 +2,20 @@
 // Copyright The Umbra Authors
 //
 // Tests the parse of an IES profile's photometry,
-// include/umbra/render/frontend/ies/ies_photometry.h. A profile's counts size
-// the arrays that pxrIES reads into. So the parse must refuse a profile by its
-// counts alone when its text has too few values for them. The refusal comes
-// before anything is read into memory. A profile with as many values as it
-// counts must still read, whatever separates them. What reads is a photometry
-// with one candela for each pair of angles.
+// include/umbra/render/frontend/ies/ies_photometry.h.
+//
+// A profile says how many values it holds before it lists them, and pxrIES,
+// the parser of OpenUSD that umbra calls, makes room for as many as the counts
+// say. A false count would have it ask for gigabytes. So the tests check both
+// sides of the count:
+//
+// - A profile with too few values for its counts is refused, and the reason
+//   says so. That reason comes only from the check that runs before pxrIES.
+// - A profile with exactly as many values as it counts reads, whatever
+//   separates them. So the check refuses no valid file.
+//
+// They also check that what reads is a whole table, with one candela for each
+// pair of angles.
 
 #include "umbra/render/frontend/ies/ies_photometry.h"
 
@@ -23,9 +31,10 @@
 namespace umbra::render::frontend::ies {
 namespace {
 
-// Builds a profile whose counts are `vertical` and `horizontal` angles, of
-// the photometric type `type`. The TILT line and data `tilt` come first.
-// The values that follow are those of 2 vertical and 1 horizontal angle.
+// Builds a profile that counts `vertical` and `horizontal` angles, of the
+// photometric type `type`. `tilt` is what follows "TILT=", with any TILT data.
+// Whatever the counts say, the values listed are those of 2 vertical angles, 0
+// and 90, and 1 horizontal angle, 0, with 100 and 50 candelas.
 std::string ProfileOf(std::string_view tilt, std::string_view vertical,
                       std::string_view horizontal, std::string_view type) {
   return std::format(

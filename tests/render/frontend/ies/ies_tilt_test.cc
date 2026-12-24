@@ -2,16 +2,17 @@
 // Copyright The Umbra Authors
 //
 // Tests the tilt factor, the inclination and the TILT parser of
-// include/umbra/render/frontend/ies/ies_tilt.h.
+// include/umbra/render/frontend/ies/ies_tilt.h, which explains all three.
 //
-// - The tilt factor is right when it has three properties. It is exactly
-//   the file's factor at a tilt angle. It is linear between two angles. It
-//   holds beyond the first and the last angle. These are the three cases of
-//   the interpolation, so together they fix it everywhere.
-// - The inclination is right when it is the angle between the light's -Z
-//   axis and gravity. Rotations of 0, 60, 90 and 180 degrees, on Y-up and
-//   Z-up stages, have answers known by hand. A matrix's scale and
-//   translation change nothing.
+// - The tilt factor is right when it has three properties. At a tilt angle, it
+//   is the file's factor. Between two angles, it changes in a straight line.
+//   Before the first angle and beyond the last, it stays the same. Every
+//   inclination falls in one of these cases, so together they leave no other
+//   answer.
+// - The inclination is right when it is the angle between the light's −Z
+//   axis and straight down. Lights turned by 0, 60, 90 and 180 degrees, on
+//   stages whose up is Y and Z, have answers known by hand. Moving or scaling
+//   the light changes nothing.
 // - The parser is right when it reads each form of the TILT line: NONE,
 //   INCLUDE and a file name. It must also refuse each way data can break
 //   LM-63: the geometry, the angles' order and range, negative factors, and
@@ -90,17 +91,20 @@ TEST(IesTiltFactorTest, IsConstantForASingleAngle) {
 using LightToWorld =
     base::math::Transformd<base::math::Light, base::math::World>;
 
-// Builds the transform for row vectors whose numbers, row-major, are
-// `numbers` (see include/umbra/base/math/transform.h). The third row is the
-// image of +Z.
+// Builds the transform whose four rows of four numbers are `numbers`, one row
+// after another. The first three rows say where the transform carries +X, +Y
+// and +Z, and the last where it carries the origin
+// (include/umbra/base/math/transform.h). So the third row, negated, is where
+// the light's −Z axis aims.
 LightToWorld Rows(const std::array<double, 16>& numbers) {
   return delegate::TransformOfRows<base::math::Light, base::math::World>(
       numbers);
 }
 
+// The transform that changes nothing: the light is as its own space has it.
 constexpr LightToWorld kIdentity;
 
-// A rotation by 90 degrees about X: -Z turns to +Y.
+// A rotation by 90° about X: −Z turns to +Y.
 constexpr std::array<double, 16> kRotateXBy90{
     1.0, 0.0,  0.0, 0.0,  //
     0.0, 0.0,  1.0, 0.0,  //
@@ -108,8 +112,8 @@ constexpr std::array<double, 16> kRotateXBy90{
     0.0, 0.0,  0.0, 1.0,
 };
 
-// A rotation by -90 degrees about X: -Z turns to -Y. The transform also
-// scales by 2 and translates, which change nothing.
+// A rotation by −90° about X: −Z turns to −Y. The transform also scales by 2
+// and moves the light, and neither changes where it aims.
 constexpr std::array<double, 16> kRotateXByMinus90{
     2.0, 0.0, 0.0,  0.0,  //
     0.0, 0.0, -2.0, 0.0,  //
@@ -117,7 +121,7 @@ constexpr std::array<double, 16> kRotateXByMinus90{
     5.0, 6.0, 7.0,  1.0,
 };
 
-// A rotation by 60 degrees about Y: -Z turns to (-sin 60, 0, -cos 60).
+// A rotation by 60° about Y: −Z turns to (−sin 60°, 0, −cos 60°).
 constexpr double kCos60 = 0.5;
 constexpr double kSin60 = 0.8660254037844386;
 constexpr std::array<double, 16> kRotateYBy60{
@@ -135,21 +139,21 @@ double InclinationInDegrees(const LightToWorld& light_to_world,
       .Value();
 }
 
-// The inclination is 0 when the nadir points down. An unrotated light's -Z
-// axis is the down direction of a Z-up stage.
+// The inclination is 0 when the nadir points down. The case is an unrotated
+// light on a Z-up stage, where its −Z axis is the down direction.
 TEST(IesInclinationTest, IsZeroForALightFacingDownAZUpStage) {
   EXPECT_NEAR(InclinationInDegrees(kIdentity, UpAxis::kZ), 0.0, 1e-9);
 }
 
-// The inclination is 90° when the light aims level. On a Y-up stage, an
-// unrotated light's -Z is horizontal.
+// The inclination is 90° when the light aims level. The case is an unrotated
+// light on a Y-up stage, where its −Z axis is horizontal.
 TEST(IesInclinationTest, IsLevelForAnUnrotatedLightOnAYUpStage) {
   EXPECT_NEAR(InclinationInDegrees(kIdentity, UpAxis::kY), 90.0, 1e-9);
 }
 
 // The inclination follows the light's rotation, and only the rotation. The
-// case is rotations whose inclination is known by hand. One of them is
-// also scaled and translated, which the nadir, a direction, ignores.
+// cases are rotations whose inclination is known by hand. One of them also
+// scales and moves the light, which leaves the angle as it is.
 TEST(IesInclinationTest, FollowsTheLightsRotation) {
   EXPECT_NEAR(InclinationInDegrees(Rows(kRotateXBy90), UpAxis::kY), 180.0,
               1e-9);
@@ -159,10 +163,11 @@ TEST(IesInclinationTest, FollowsTheLightsRotation) {
   EXPECT_NEAR(InclinationInDegrees(Rows(kRotateYBy60), UpAxis::kY), 90.0, 1e-9);
 }
 
-// A degenerate matrix gives an inclination of 0, rather than the NaN of
-// acos(0 / 0). The case is a matrix that flattens Z.
+// A light whose nadir has no length has an inclination of 0. Dividing by that
+// length would give 0 / 0, a NaN. The case is a transform that flattens the
+// light along Z, so that its −Z axis is the zero vector.
 TEST(IesInclinationTest, IsZeroWhenTheNadirHasNoLength) {
-  // Flattened along Z.
+  // The third row, where +Z goes, is all zeros.
   constexpr std::array<double, 16> kFlat{
       1.0, 0.0, 0.0, 0.0,  //
       0.0, 1.0, 0.0, 0.0,  //
