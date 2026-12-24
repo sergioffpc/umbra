@@ -1,70 +1,128 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a device builds its render data from, as the render delegate hands it
-// over at a commit (docs/adr/0013-devices-render-from-their-own-memory.md).
-// The views are plain data: spans and string views into the host copies of
-// the prims. They are valid only during the commit. They own nothing and
-// hold no OpenUSD type. Each device copies what they show into its own
-// memory before the commit ends, and renders from that copy alone.
+// Render data: what a device renders from, and the form in which it receives
+// it. This file owns what render data is, and the units and conventions that
+// every number in it follows.
 //
-// This file fixes the units and conventions in which every device reads
-// render data. It includes the views of each kind of prim, each in a header
-// of its own: prim_id.h, color.h, primvar.h, instance.h, emission.h,
-// prototype.h, texture.h, material_network.h, light.h and camera.h.
+// Two sides. On one side is the render frontend, the part of umbra that reads
+// the scene. On the other are the devices, the CPUs and GPUs that render
+// (include/umbra/device/pipeline/device.h). A device renders from its own
+// memory, so everything it needs has to go from the one side to the other.
 //
-// Lengths are in meters. A USD stage measures lengths in units of its own
-// choosing. The render delegate scales every length by the stage's
-// metersPerUnit as it syncs (see
-// include/umbra/render/frontend/delegate/meters.h). So a light's radius, a
-// camera's focal length and a mesh's points agree, whatever the stage's unit.
+// The problem. A number alone does not say what it means. Suppose that the
+// frontend hands over a lamp 250 away, in the centimeters of the scene. A
+// device that counts in meters puts the lamp a hundred times too far, and the
+// image comes out nearly black. No function fails, and nothing says why.
 //
-// Angles are in radians. UsdLux and IES files author degrees, and the
-// render delegate converts them as it reads them. Lengths and angles are
-// typed by their unit, base::quantity::Meters and base::quantity::Radians
-// (include/umbra/base/quantity/quantity.h). The coordinates of points and
-// transforms are the exception: they are typed by their space instead.
+// The solution. Both sides use the types of this module, and one set of
+// conventions. The frontend converts each value once, as it reads the scene
+// (include/umbra/render/frontend/scene/host_copy.h). Every device then reads
+// the numbers as they are, and converts no unit.
 //
-// Times are relative to the frame. The shutter runs from its open to its
-// close. A prim that moves gives one value per motion sample, equally spaced
-// over the shutter (see include/umbra/render/frontend/delegate/motion.h).
+// From the scene to render data. The frontend holds the converted values in
+// host copies, in the memory of the host, which is the part of umbra outside
+// the devices. A device receives views of them:
 //
-// Colors are in ACEScg, the reference color space: linear RGB on the AP1
-// primaries, with the D60 white point. The renderer works in ACEScg, and
-// the spectral uplift turns its colors into spectra
-// (docs/adr/0007-spectral-rendering-from-acescg.md; see
-// include/umbra/base/bridge/ocio/ocio.h). Emission is a luminance in nits,
-// cd/m² (see include/umbra/render/frontend/delegate/light.h for the units of
-// light). An exposure in stops scales it, and a color temperature in
-// kelvins may tint it. Each is typed by its unit: base::quantity::Nits,
-// Stops and Kelvins. An IES profile's intensities are base::quantity::Candelas.
-// Materials are neutral networks
-// (docs/adr/0008-materials-cross-as-neutral-networks.md).
+//    the host                the memory of a device
+//   ┌─────────────┐  views  ┌──────────┐ builds ┌──────────────────────┐
+//   │ host copies ├────────▶│  copies  ├───────▶│ structures and lists │
+//   └─────────────┘         └──────────┘        └──────────────────────┘
+//                           └──────────────── render data ─────────────┘
 //
-// Points and transforms are umbra::base::math's, typed by their coordinate
-// space (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md). A
-// mesh's points are in its object space. Each placement carries an object, a
-// light or a camera into world space, in double precision. A device may
-// narrow the precision as it copies the placement. Transforms are affine and
-// for row vectors. A point p, as the row [p 1], maps to [p 1]·M. So the
-// translation, in meters, is the last row, and a chain of transforms reads left
-// to right. An object's object-to-world transform is its own times its parent's
-// (see include/umbra/base/math/transform.h for the mathematics).
+// 1. The host hands every device the same views, in a change set
+//    (include/umbra/contract/prim/change_set.h). A view is a struct of this
+//    module. It holds plain values, and the address and length of each array,
+//    as a span or a string view. It owns nothing, and holds no OpenUSD type. It
+//    is valid only until the device has committed the change set.
+// 2. The device copies what it needs of the views into its own memory.
+// 3. From that, it builds what makes rendering fast: the structures that find
+//    what a ray meets (include/umbra/device/memory/accel_update.h), and lists
+//    such as the color of each material.
 //
-// The layout is a structure of arrays. Each attribute is one array, which
-// the ray-tracing libraries read in place:
-// - Points are Float3 elements at a 16-byte stride, one array per motion
-//   sample.
-// - Triangles are three uint32 indices each.
-// - Every numeric array starts at a multiple of kBufferAlignment, 16 bytes,
-//   the alignment of a 128-bit vector load. So Embree takes it as a shared
-//   buffer, and OptiX as a vertex or index buffer, with no conversion. See
-//   include/umbra/render/frontend/scene/host_copy.h for how the host copies
-//   guarantee it.
+// What the device then holds is its render data. It renders from that alone
+// (docs/adr/0013-devices-render-from-their-own-memory.md).
 //
-// Each struct lists its members beside its definition. The code that walks
-// every member of a prim reads the list, such as the wire and the change
-// set check's digest (see include/umbra/contract/prim/members.h).
+// The kinds. The scene is made of prims, and each kind has a view in a header
+// of its own:
+//
+//   view              what it is                       header
+//   Prototype         a mesh, and where it is shown    prototype.h
+//   Light             a lamp, the sun or the sky       light.h
+//   MaterialNetwork   what a surface is made of        material_network.h
+//   Camera            what an image is seen through    camera.h
+//   Texture           an image file                    texture.h
+//
+// Four more headers hold their parts: prim_id.h, primvar.h, instance.h and
+// emission.h. This file includes them all, and the color
+// (include/umbra/base/colorimetry/color.h).
+//
+// Units. Each number that measures something has one unit, and its type says
+// which (include/umbra/base/quantity/quantity.h):
+//
+//   value                               unit       type
+//   length, such as a lamp's radius     meters     Meters
+//   angle, such as a lamp's cone        radians    Radians
+//   how bright a light is               nits       Nits
+//   exposure, which scales that         stops      Stops
+//   color temperature, which tints it   kelvins    Kelvins
+//   intensity in an IES profile         candelas   Candelas
+//
+// - A scene measures lengths in a unit of its own choosing, and its angles are
+//   in degrees. The frontend converts both
+//   (include/umbra/render/frontend/delegate/meters.h).
+// - A nit is one candela per square meter. The units of light are explained in
+//   include/umbra/render/frontend/delegate/light.h.
+// - The parameters of a material have no unit. Its nodes give them a meaning
+//   (include/umbra/contract/prim/material_network.h).
+//
+// Colors. Every color is in ACEScg: linear red, green and blue on the primaries
+// called AP1, with the white point D60
+// (include/umbra/base/colorimetry/colorimetry.h). The renderer turns them into
+// spectra (docs/adr/0007-spectral-rendering-from-acescg.md). The pixels of a
+// texture are the exception. They stay in their file, and the view names their
+// color space.
+//
+// Places. Coordinates are in meters too, but their type names their coordinate
+// space instead (include/umbra/base/math/spaces.h). The points of a mesh are in
+// its object space. An instance, a light and a camera each have a transform
+// that carries them into the world. Transforms are in double precision, and a
+// device may round them to float as it copies them.
+//
+// A transform is a table M of 4 × 4 numbers, for row vectors
+// (include/umbra/base/math/transform.h). A point p, written as the row [p 1],
+// goes to
+//
+//   [p 1] · M
+//
+// So the last row of M is the move, in meters. In a product of transforms, the
+// leftmost applies first. A wheel on a car goes to the world by the wheel's own
+// transform times the car's.
+//
+// Times. No view holds a time. The camera's shutter is open for a while, and
+// what moves meanwhile has several values, its motion samples. They are equally
+// spaced over the shutter: the first as it opens, and the last as it closes.
+// With three, the middle one is halfway
+// (include/umbra/render/frontend/delegate/motion_samples.h). What stands still
+// has one.
+//
+// Layout. Each attribute of a mesh is one array: one for the points, one for
+// the triangles, and so on. A point is a Float3, its x, y and z and then 4
+// unused bytes, so that each point starts 16 bytes after the one before:
+//
+//   byte   0       4       8       12      16      20      24      28
+//          ┌───────┬───────┬───────┬───────┬───────┬───────┬───────┬───────┐
+//          │  x₀   │  y₀   │  z₀   │   0   │  x₁   │  y₁   │  z₁   │   0   │
+//          └───────┴───────┴───────┴───────┴───────┴───────┴───────┴───────┘
+//          └────────── point 0 ───────────┘└────────── point 1 ────────────┘
+//
+// A triangle is three whole numbers of 32 bits. Embree and OptiX, the libraries
+// that trace the rays, read the points and the triangles in place, as the
+// device copied them. Every array of numbers starts at an address that is a
+// multiple of kBufferAlignment, 16 bytes.
+//
+// Each struct lists its members beside its definition, for the code that goes
+// through all the members of a prim (include/umbra/contract/prim/members.h).
 
 #pragma once
 
@@ -86,9 +144,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::prim {
 
-// The alignment, in bytes, of the first element of every numeric array a
-// view points to. It is the alignment of a 128-bit vector load, which
-// Embree and OptiX need to read the array in place.
+// The alignment, in bytes, of every numeric array a view points to: its first
+// element lies at a multiple of 16. A processor can then load 16 bytes, 128
+// bits, in one aligned step. Embree and OptiX accept multiples of 4, and OptiX
+// recommends 16 for the points, to build its structures faster
+// (vertexBuffers in optix_types.h).
 inline constexpr std::size_t kBufferAlignment = 16;
 
 }  // namespace umbra::contract::prim

@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The light a mesh's surface emits. It is a luminance in nits, which may be
-// normalized by the surface's area.
+// The light that a mesh gives off, when the mesh is itself a lamp, such as a
+// neon sign. The scene marks such a mesh with UsdLux's MeshLightAPI, and says
+// how bright it is in the same way as for any other light.
+// include/umbra/render/frontend/delegate/light.h explains how: the units of
+// light, the color temperature, and the size that a light may be divided by.
 //
-// Read in the units and conventions of render data: see
+// The render frontend reads this light from the scene, and the devices receive
+// it with the mesh. No device renders it. A mesh that emits looks like any
+// other mesh, and lights nothing
+// (include/umbra/render/backend/light/emitter.h).
+//
+// The numbers follow the conventions of
 // include/umbra/contract/prim/render_data.h.
 
 #pragma once
@@ -21,39 +29,43 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::prim {
 
-// Whether a light's emission is divided by the light's size. Divided, the
-// light's power does not change with its size. The size is:
+// Whether how bright a light is gets divided by its size. Without that, a
+// larger lamp of the same brightness sends out more light. With it, a lamp
+// sends out the same light at any size. The size is:
 //
-// - the world-space area, for an area light or each instance of an emissive
-//   mesh;
-// - the solid angle, for a distant light.
+// - the area in the world, in m², for a light with a surface and for each
+//   instance of a mesh that emits;
+// - a number that depends on how wide the light looks, for a distant light such
+//   as the sun (include/umbra/render/frontend/delegate/light.h).
+//
+// A dome light, the sky, has no size, and ignores this.
 enum class Normalization : std::uint8_t {
-  // The emission is a luminance as given. A larger light emits more power.
+  // The brightness is as the scene gives it. A larger light sends out more
+  // light.
   kUnnormalized,
-  // The emission is divided by the light's area or solid angle. The light's
-  // power stays the same whatever its size.
+  // The brightness is divided by the size. A light twice as large looks half as
+  // bright, and sends out as much light.
   kNormalized,
 };
 
-// The light a mesh's surface emits, authored by UsdLux's MeshLightAPI. It
-// holds what a Light's emission holds. Every instance of the mesh emits
-// alike.
+// The light that the surface of a mesh emits. The members are those that a
+// Light has for the same purpose (include/umbra/contract/prim/light.h). Every
+// instance of the mesh has the same emission.
 struct Emission {
-  // The luminance before the color: L = intensity · 2ᴱ, with E the
-  // exposure below. See
-  // include/umbra/render/frontend/delegate/light.h.
+  // How bright the surface is before the exposure and the color.
   base::quantity::Nits<float> intensity{1.0F};
-  // The power of 2 that scales intensity: +1 stop doubles the light.
+  // How often the intensity is doubled: 0 leaves it, 2 stops give four times
+  // the light, and −1 gives half.
   base::quantity::Stops<float> exposure{0.0F};
-  // Whether the emission is divided by the world-space area of each
-  // instance.
+  // Whether the light is divided by the area of each instance in the world.
   Normalization normalization = Normalization::kUnnormalized;
-  // The color the surface emits, of the illuminant kind
+  // The color of the light, which multiplies it. It becomes a spectrum as light
+  // does, and not as the color of a surface
   // (docs/adr/0007-spectral-rendering-from-acescg.md).
   base::colorimetry::Color color{.rgb = {1.0F, 1.0F, 1.0F}};
-  // The temperature of a blackbody whose spectrum multiplies the color. The
-  // spectrum is normalized so that 6500 K is white. None leaves the color
-  // alone. The temperature is never turned into RGB.
+  // The color temperature, which tints the light: a low one is orange, 6500 K
+  // is white, and a high one is blue. It multiplies the color as a spectrum,
+  // and is never turned into RGB. None leaves the color alone.
   std::optional<base::quantity::Kelvins<float>> color_temperature;
 };
 

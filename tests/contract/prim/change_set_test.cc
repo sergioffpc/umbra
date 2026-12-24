@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of kPrototypeMemberChanges (include/umbra/contract/prim/change_set.h).
-// It holds the flags that give each member of an updated prototype. The change
-// set check reads it to apply an update in part. An update applied by it
-// gives the members its flags name. The held prototype keeps every other
-// member. Two faults would make a device render another stage than the
-// render delegate holds:
+// Tests of the table that says which members of a prototype an update gives,
+// kPrototypeMemberChanges (include/umbra/contract/prim/change_set.h).
 //
-// - A member taken that no flag names would replace what a device holds with
-//   the update's empty value.
-// - A member that a flag names, but not taken, would leave a device
-//   rendering the old geometry.
+// When a mesh changes, a change set gives only what changed, with flags that
+// name it. Whoever keeps a whole copy of the mesh takes those members from the
+// update, and keeps its own of all the others. The table says, for each member,
+// which flags give it. Two mistakes in it would leave the copy different from
+// the scene:
 //
-// Each test updates a prototype with one flag. Every member of the held
-// prototype is told apart from the update's: arrays by where their elements
-// lie, the rest by value. The test checks which members came from the
-// update, against the list that UpdatedPrototype documents for that flag.
+// - A member is taken that no flag names. The update leaves it empty, so the
+//   copy loses what it had.
+// - A member that a flag names is not taken. The copy keeps the old value.
+//
+// Each test applies an update by the table, to a prototype that it calls held.
+// No array of the update is the held one, and no value is equal but the id and
+// the path, which every update gives. So the test can tell where each member of
+// the result came from. It expects the members that the comment of
+// UpdatedPrototype lists for the flags, and no other. The change set check
+// reads the same table for its own record
+// (src/device/validation/check_state.cc).
 
 #include "umbra/contract/prim/change_set.h"
 
@@ -38,7 +42,8 @@
 namespace umbra::contract::prim {
 namespace {
 
-// The arrays that one prototype's members view, apart from another's.
+// The arrays that the members of one prototype point into. Two of these never
+// share an address, so the address of an array says which prototype it is of.
 struct Arrays {
   std::array<Float3, 3> points{};
   std::array<std::span<const Float3>, 1> samples = {points};
@@ -77,9 +82,9 @@ Prototype PrototypeOf(const Arrays& arrays, std::string_view normals,
   };
 }
 
-// The members of `updated` that hold what `given` holds, rather than what
-// the prototype held. They are the arrays that view given's elements, and
-// the values equal to given's, which differ from the held ones.
+// The names of the members of `updated` that came from the update `given`. An
+// array came from it when it points into the arrays of `given`. A value did
+// when it equals that of `given`, since the held one differs.
 std::set<std::string_view> FromUpdate(const Prototype& updated,
                                       const Prototype& given) {
   std::set<std::string_view> taken;
@@ -105,10 +110,9 @@ std::set<std::string_view> FromUpdate(const Prototype& updated,
   return taken;
 }
 
-// `held`, a whole prototype, with the members that `update` gives in place
-// of its own. Those are the members whose entry of kPrototypeMemberChanges
-// the update's flags hold. Code that keeps a whole copy applies an update in
-// part this way.
+// Returns `held`, a whole prototype, once `update` is applied by the table. For
+// each member, it takes that of the update when the update has any of the flags
+// in the member's entry, and that of `held` otherwise.
 Prototype Updated(const Prototype& held, const UpdatedPrototype& update) {
   const auto kept = Members(held);
   const auto given = Members(update.prototype);
@@ -119,8 +123,8 @@ Prototype Updated(const Prototype& held, const UpdatedPrototype& update) {
   }(std::make_index_sequence<kMemberCount<Prototype>>());
 }
 
-// The members that Updated takes from an update of `flags` of a held
-// prototype.
+// The names of the members that a held prototype takes from an update with the
+// flags `flags`. Checks too that the id and the path come with every update.
 std::set<std::string_view> TakenBy(ChangeFlags flags) {
   const Arrays held_arrays;
   const Arrays given_arrays;
