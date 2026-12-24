@@ -1,5 +1,9 @@
 # Comments and documents are plain, and say what is
 
+Revised by docs/adr/0083-prose-teaches-with-pictures-first.md. The
+reader, rules 2, 4 and 7, and the readability report below are replaced
+there.
+
 This decision revises docs/adr/0020-code-teaches-rendering-theory.md. ADR
 0020 says what to document and where. This one says how to write it, for
 whom, and in which tense. It covers every comment and every document: C++

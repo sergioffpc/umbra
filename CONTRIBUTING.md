@@ -1096,15 +1096,19 @@ Review checks these rules; no tool does.
 
 umbra's C++ teaches the rendering theory it implements
 (docs/adr/0020-code-teaches-rendering-theory.md, revised by
-docs/adr/0072-comments-and-documents-are-plain-and-say-what-is.md). Review
+docs/adr/0072-comments-and-documents-are-plain-and-say-what-is.md and
+docs/adr/0083-prose-teaches-with-pictures-first.md). Review
 checks these rules; the `lint-cpp` job checks only that every file has a
 description block. How to write the prose is in [Writing](#writing).
 
-- **Reader.** The reader knows modern C++. They know nothing of computer
-  graphics, and nothing of umbra's design. Comments teach the theory (the
-  mathematics, the physics of light, the algorithms) and the design. They
-  never teach the language: `std::expected`, attributes and move semantics
-  are not explained.
+- **Reader.** The reader knows modern C++ and the mathematics of secondary
+  school: fractions, averages, percentages, angles, distances and
+  Pythagoras. They do not know calculus, probability densities, vectors or
+  coordinate spaces. They know nothing of computer graphics, and nothing of
+  umbra's design. Comments teach the theory (the mathematics, the physics
+  of light, the algorithms) and the design, with pictures first (rule 4 of
+  [Writing](#writing)). They never teach the language: `std::expected`,
+  attributes and move semantics are not explained.
 - **Scope.** The C++ in `src/`, `include/`, `apps/`, `tests/` and
   `benchmarks/`. Python, CMake, shell, Docker and YAML follow their own
   rules above; `third_party/` and its patches are out.
@@ -1112,8 +1116,9 @@ description block. How to write the prose is in [Writing](#writing).
   theory of what it implements; there is no separate theory document.
 - **Owner file.** A concept several files share (the camera model, the
   units of light, the color spaces, ...) has one owner file, usually where
-  it is implemented, which explains it in full. Every other file summarizes
-  it in one or two sentences and points at the owner by path
+  it is implemented, which explains it in full, with its canonical analogy
+  (rule 6 of [Writing](#writing)). Every other file summarizes it in one or
+  two sentences, with the same analogy, and points at the owner by path
   (`See include/umbra/render/backend/camera/camera_rays.h.`).
 - **Header and source.** The `.h` says *what and why*: the theory, the
   module's role in a render, and the contract of every public class,
@@ -1178,7 +1183,8 @@ description block. How to write the prose is in [Writing](#writing).
   (radiance, BSDF, PDF, Monte Carlo estimator, tangent space) are defined in
   full in their owner file. Another file defines such a term in one sentence
   where it first uses it, with a pointer to the owner. `GLOSSARY.md` holds
-  umbra's domain, and what the acronyms of umbra's documents and code stand for.
+  umbra's domain, what the acronyms of umbra's documents and code stand for,
+  and the canonical analogy of each concept, in one line.
 - **Names.** Code names follow `GLOSSARY.md` too, and so do test names.
   A name never uses a term of an `_Avoid:_` list. A pull request that only
   rewrites prose renames nothing. When it finds a name against the
@@ -1188,8 +1194,9 @@ description block. How to write the prose is in [Writing](#writing).
   this order:
   1. *What it is*: one or two sentences on the file's role in a render.
   2. *Theory*: the full concept if the file owns it, otherwise the summary
-     and the pointer. Formulas in Unicode, every symbol defined with its
-     units.
+     and the pointer. It follows rule 4 of [Writing](#writing): the
+     analogy, the concept in plain words, then the formulas, in Unicode,
+     every symbol defined with its units.
   3. *How* (`.cc` only): the algorithm in numbered steps.
   4. *Sources*: the citations, when there are any.
 
@@ -1220,14 +1227,26 @@ A file description that teaches, in a header that owns its concept:
 // pixel each sample lands, so that the pixel's value is the image filtered
 // by a Blackman-Harris window rather than a box. ...
 //
-// Reconstruction. The radiance L reaching the film is a continuous image;
-// a pixel is one value of it. ... A pixel's value is instead a weighted
-// average of L around its center,
+// Reconstruction. Picture the film as a sheet of graph paper laid over a
+// sharp photograph. Each square of the paper is a pixel, and holds one
+// color, yet the photograph changes color inside the square. A pixel that
+// averages only its own square draws slanted edges as stairs. So each
+// pixel looks a little past its square, as a soft brush paints a little
+// past the line. It counts the colors near its center more than those at
+// its edge:
+//
+//   weight
+//     ▲      ▄█▄
+//     │    ▄█████▄
+//     │ ▁▄▇███████▇▄▁
+//     └───────┼───────▶ distance
+//          center
+//
+// The filter is that curve of weights. With L the light reaching the film,
+// x a point of the film and c the pixel's center, both in pixels, and f
+// the filter, unitless, the pixel's value is
 //
 //   I = ∫ f(x − c) L(x) dx / ∫ f(x) dx
-//
-// with x a point of the film and c the pixel's center, both in pixels, and
-// f the filter, unitless, which falls to 0 a little way from the center.
 ```
 
 and one that only restates the file name:
@@ -1252,29 +1271,59 @@ double focus_distance = 0.0;
 
 ### Writing
 
-Every comment and document is plain, short and in the present tense
-(docs/adr/0072-comments-and-documents-are-plain-and-say-what-is.md). These
-rules cover C++ comments, Python comments and docstrings, and Markdown. They
-write for the reader of [Documentation](#documentation): someone who knows
-modern C++ and nothing of graphics or of umbra's design.
+Every comment and document is plain, easy to read and in the present tense,
+and teaches with pictures first
+(docs/adr/0072-comments-and-documents-are-plain-and-say-what-is.md and
+docs/adr/0083-prose-teaches-with-pictures-first.md). These rules cover C++ comments, Python comments and docstrings, and
+Markdown. They write for the reader of [Documentation](#documentation):
+someone who knows modern C++ and school mathematics, and nothing of
+graphics or of umbra's design.
 
 1. **Present tense.** Say what the code is. History lives in git,
    `CHANGELOG.md` and the ADRs. Plans live in issues and `ROADMAP.md`.
    State a limit as a fact: "Volumes are not rendered.", not "not yet".
    Code names no issue numbers.
-2. **One idea per sentence.** Aim for 20 words or fewer. Split any sentence
-   over 30. Do not chain clauses with semicolons.
+2. **Easy to read.** A reader who knows nothing of graphics understands each
+   paragraph on the first read. Explain the idea with something familiar
+   before you name it. Let sentences be as long as the idea needs, and vary
+   their length. Split a sentence when it makes the reader go back, not when
+   it reaches a count.
 3. **Answer first.** The first sentence says what the thing is or does.
-4. **Intuition before formula.** Give one plain sentence, then the math,
-   then an example with numbers.
+4. **Picture first, formula last.** Explain a concept in this order:
+   1. an analogy the reader can see: a scene from everyday life that
+      behaves as the concept does, such as darts thrown at a board, water
+      poured into cups, or a torch shone through a window;
+   2. the concept in plain words, tied to the analogy and to what the code
+      does;
+   3. the formula, only when the code computes it, in a block of its own.
+      It lets a reader match a line of code to the mathematics. The
+      explanation never depends on it;
+   4. an example with numbers, when it helps.
+
+   Explain a concept as to someone who has never met it and skips nothing.
+   Write every step, even one that seems too plain to write. Bring in one
+   new idea at a time, and use it before the next one arrives. Never write
+   "obviously", "simply", "just" or "it is easy to see": what is plain to
+   the writer is the step the reader is missing.
+
+   An analogy is required where a comment explains a concept: a mechanism,
+   an algorithm or a design decision. A file's description and the owner
+   of a concept always have one. A comment that only says what a member
+   holds or returns stays direct, without an analogy.
 5. **Name the subject, in the active voice.** "The coordinator node sends the
    block." Not "the block is let go". Repeat the noun rather than chain "it"
    and "its".
-6. **Define a term where it is first used.** The owner file defines it in
-   full. Other files define it in one sentence and point at the owner.
-7. **Shape for sequences and comparisons.** Use numbered steps, tables, and
-   diagrams in plain text for state machines. A diagram may use
-   box-drawing characters.
+6. **One picture per concept.** Each concept has one canonical analogy.
+   The owner file defines the concept in full, with that analogy, and
+   `GLOSSARY.md` gives the analogy in one line. Other files define the
+   concept in one sentence, reuse the same analogy, and point at the owner.
+7. **Draw what has a shape.** A concept with a shape in space, in time or
+   in a distribution gets a small drawing in plain text next to its
+   analogy: a grid of samples, a ray striking a surface, a timeline of
+   passes. Use numbered steps and tables for sequences and comparisons,
+   and diagrams for state machines. A drawing may use box-drawing and
+   block characters. It fits on a screen without scrolling, and never
+   replaces the words.
 8. **Concise is not compressed.** Cut filler and repetition. Keep the
    articles, verbs and subjects that make a sentence parse.
 
@@ -1295,7 +1344,7 @@ say what the code used to do.
   parameter.
 - **Lists in comments.** Start a list item or a numbered step at the `//`:
   `// 1.` or `// -`. An indented block after a blank `//` line is a
-  formula, and the readability report skips it.
+  formula.
 - **Lists in a member's comment.** The list sits at the comment's
   indentation:
   - the sentence that introduces it ends with `:`. The list follows with no
@@ -1319,9 +1368,8 @@ say what the code used to do.
   comment that cites the step changes with it.
 - **Formulas, tables, diagrams and output.** In a comment, give each its
   own lines, after a blank `//` line and indented by two spaces. A sample
-  of a program's output takes the same shape. The readability report skips
-  them. A sentence built around a long formula
-  names it, and the formula follows on its own lines.
+  of a program's output takes the same shape. A sentence built around a
+  long formula names it, and the formula follows on its own lines.
 - **Rates.** A rate says "per": "539 ms per frame", "3.6 rays per
   sample", "once per second". It never says "539 ms a frame". "A" stays an
   article, as in "the passes a device loses", and in a duration, as in "a
@@ -1357,7 +1405,9 @@ say what the code used to do.
 **Exemptions.**
 
 - ADRs, `CHANGELOG.md` and `ROADMAP.md` record the past or plan the
-  future. Rule 1 does not bind them. Rules 2 to 8 do.
+  future. Rule 1 does not bind them. Rules 2 to 8 do. The ADRs written
+  before docs/adr/0083-prose-teaches-with-pictures-first.md stay as they
+  are, since they are records.
 - `third_party/` is out of scope.
 - `CODE_OF_CONDUCT.md` is out of scope. It is the Contributor Covenant's
   text.
@@ -1373,12 +1423,15 @@ say what the code used to do.
 | Command | What it does | Fails |
 |---|---|---|
 | `python3 -m forge lint --only tense` | Finds issue numbers in code, phrases about the past or the future, and `TODO` markers ([Style and lint](#style-and-lint)). The pre-commit hook and CI run it too. | Yes |
-| `python3 -m forge lint --only readability` | Reports the length of the sentences, by group and by file. With `--long`, it also lists every sentence over 30 words, one per line, as `path:line: N words: <its first 12 words>…`. `python3 -m checks.readability --files all --long <path>...` reports given files, each one listed. | Never: review applies the 30-word limit |
 | `python3 -m forge lint --only comment-only --since origin/develop` | Compares the branch with its merge base. Any change to code fails it: a C++ file's tokens, or a Python file's syntax tree without its docstrings. So does a change to any file but Markdown. | Yes |
 
 A pull request that only rewrites prose runs the comment-only guard. Its
-description gives the readability report of the files it rewrote, before
-and after.
+description lists each concept it explains, with its analogy and its
+drawing.
+
+Review judges whether prose is easy to read, with one question: does a
+newcomer understand each concept on the first read, without the formula?
+No tool reports a score.
 
 One step of an algorithm, compressed into one sentence of about 70 words:
 

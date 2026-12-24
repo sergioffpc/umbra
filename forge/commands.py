@@ -43,7 +43,6 @@ import sys
 
 from checks import git
 from checks import report as failures
-from checks import sentence_limit
 from forge import bench as bench_module
 from forge import github
 from forge import layer_image as layer_image_module
@@ -180,9 +179,7 @@ class Options:
             whose changes since select the tests to run; None runs every
             test.
         only: The one check of lint that runs: descriptions, modules, tense,
-            readability or comment-only; None for every check.
-        long: Whether lint --only readability also lists every sentence over
-            the limit, with its file and line.
+            or comment-only; None for every check.
         json: The file that lint also writes its failures to as JSON
             records, ``-`` for standard output; None for none.
         junit: The file that check has ctest write its JUnit report to;
@@ -295,7 +292,6 @@ class Options:
     verbose: bool = False
     since: str | None = None
     only: str | None = None
-    long: bool = False
     json: str | None = None
     junit: str | None = None
     summary: str = ""
@@ -979,11 +975,6 @@ def tense(options: Options) -> list[Step]:
     return [Call("checks.tense")]
 
 
-def readability(options: Options) -> list[Step]:
-    """Returns the step that reports the length of the prose's sentences."""
-    return [Call("checks.readability", ["--long"] if options.long else [])]
-
-
 def comment_only(options: Options) -> list[Step]:
     """Returns the step that checks a change touches no code.
 
@@ -1004,7 +995,6 @@ ONLY: dict[str, Callable[[Options], list[Step]]] = {
     "descriptions": descriptions,
     "modules": modules,
     "tense": tense,
-    "readability": readability,
     "comment-only": comment_only,
 }
 
@@ -1944,14 +1934,6 @@ LINT_SINCE = value(
     "BASE",
 )
 
-# The flag of lint --only readability that lists the long sentences.
-LONG = switch(
-    "--long",
-    "long",
-    "with --only readability, also list every sentence over"
-    f" {sentence_limit.LIMIT} words, with its file and line",
-)
-
 JSON = Arg(
     ("--json",),
     "json",
@@ -2290,8 +2272,7 @@ LINT = Command(
             " with a description block; modules, that the target graph is"
             " acyclic and keeps the layers, and that each module includes"
             " only the modules it depends on; tense, that comments and"
-            " documents say what the code is; readability, a report of their"
-            " sentences' length;"
+            " documents say what the code is;"
             " comment-only, that a change since --since changes no code.",
             lint,
             "--only descriptions",
@@ -2301,7 +2282,7 @@ LINT = Command(
                 "run only that check",
                 choices=tuple(ONLY),
             ),
-            args=(LINT_SINCE, LONG, JSON),
+            args=(LINT_SINCE, JSON),
             details=(
                 "The description block continues the SPDX header's comment"
                 " after a bare '//' line, in src/, include/, apps/umbra/,"
@@ -2313,9 +2294,7 @@ LINT = Command(
                 " tense fails on issue numbers in"
                 " code and on phrases about the past or the future. The ADRs,"
                 " CHANGELOG.md and ROADMAP.md are exempt, and the default lint"
-                " runs it too. readability never fails; with --long it also"
-                f" lists each sentence over {sentence_limit.LIMIT} words, by"
-                " file and line. comment-only reads"
+                " runs it too. comment-only reads"
                 " --since, origin/develop by default, and compares HEAD with"
                 " its merge base. It fails when a C++ file's tokens change, or"
                 " a Python file's syntax tree without its docstrings. A change"

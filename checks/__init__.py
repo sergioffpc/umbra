@@ -21,10 +21,8 @@ file_description. ``forge lint --only descriptions`` runs file_description.
 tests: use over the repository validates them, as the rest of the
 infrastructure.
 
-Report modules print a measure and never fail: ``readability`` measures the
-length of the sentences of the comments and documents. ``comment_only``
-checks that a documentation change changes no code. ``forge lint --only
-comment-only`` runs it.
+``comment_only`` checks that a documentation change changes no code.
+``forge lint --only comment-only`` runs it.
 
 Driver modules run the tools:
 
