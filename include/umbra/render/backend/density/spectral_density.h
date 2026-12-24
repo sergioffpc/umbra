@@ -1,48 +1,56 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What the four wavelengths of a path make of one sample: the density each
-// wavelength would have drawn it with, and the weight each gets. The code is
-// single-source, and never allocates
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns why one
-// sample has four densities.
+// What the four wavelengths of a path make of one sample: the density with
+// which each of them would have drawn it, and the weight each one gets. This
+// file owns why one sample has four densities.
 //
-// A path carries four wavelengths λ₀ … λ₃ along one geometry
-// (docs/adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md). So one traced
-// path estimates four points of the spectrum. What a path draws may depend on
-// the wavelength. For example, a colored metal, or a coat over a colored base,
-// chooses its lobes in other proportions for blue than for red. The path draws
-// a sample only once, so one wavelength leads: the hero. The hero draws the
-// sample X with its density p(X | λ_hero). The other three wavelengths take the
-// same X.
+// Four wavelengths, one path. Light is a mix of wavelengths. A path carries
+// four of them, λ₀ to λ₃, along the same rays
+// (docs/adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md). So the costly
+// work, finding what the rays hit, serves four wavelengths at once.
 //
-// Dividing by p(X | λ_hero) alone would be wrong for the other three. Where the
-// hero draws X rarely and another wavelength carries much through it, the
-// quotient is huge: a colored firefly. Where the hero never draws, the others
-// get nothing.
+// The hero. Where a path goes on may depend on the wavelength. A colored
+// surface may send blue light mostly one way, and red light mostly another way.
+// But the four share one path, so only one of them can choose. That one is the
+// hero, λ₀. The hero draws the sample X, such as the next direction, with its
+// own density, and the other three take the same X
+// (include/umbra/render/backend/spectrum/wavelengths.h draws the hero).
 //
-// But any of the four could have led, each as likely as another. So the density
-// of X is the mean of the four densities:
+// The problem. An estimate divides what a sample brings by its density
+// (include/umbra/render/backend/density/density.h). Dividing by the hero's
+// density alone goes wrong for the other three. Say that the hero draws X with
+// the density 0.01, and that another wavelength brings 1 through X. The
+// quotient is 1/0.01 = 100, a firefly of one color: a speck far too bright. And
+// what the hero never draws is missing from the others too.
+//
+// The solution. The hero is drawn at random, and any of the four was as likely
+// to be the hero as another. So the draw of X is a mixture of four choices,
+// each with the probability 1/4, and its density is the mean of the four:
 //
 //   p(X) = (1/4) Σₖ p(X | λₖ)
 //
-// Every wavelength divides by that mean, whichever led. The mean is large
-// wherever any of the four draws often, so the quotient stays bounded. For
-// example, the densities 0, 2, 4 and 2 have the mean 2. The first wavelength
-// alone never draws X, yet it divides by 2, not by 0.
+// Here p(X | λₖ) is the density with which λₖ draws X when it is the hero.
+// Every wavelength divides by this mean, whichever one led. In the example, let
+// the other three have the density 1. The mean is
+// (0.01 + 1 + 1 + 1) / 4 = 0.7525, and the quotient is 1.33, not 100. The mean
+// is large wherever any of the four draws often. A density of 0 does no harm
+// either. The densities 0, 2, 4 and 2 have the mean 2, and the first wavelength
+// divides by 2, not by 0.
 //
 // This is the balance heuristic of multiple importance sampling, over the four
-// choices of the hero (Wilkie et al. 2014; see
-// include/umbra/render/backend/density/mis_weight.h). A sampler therefore gives
-// all four densities. It repeats one density when it does not depend on
-// wavelength.
+// choices of the hero (Wilkie et al. 2014;
+// include/umbra/render/backend/density/mis_weight.h). So a strategy always
+// gives four densities. It repeats one number when the wavelength changes
+// nothing.
 //
-// The mean is the density of a sample only if the hero is drawn uniformly among
-// the four, and independently of what the path drew before. The samples of two
-// vertices that one hero led are not independent. X and Y drawn by one hero
-// have the density (1/4) Σₖ p(X | λₖ) p(Y | λₖ). That is not the product of the
-// two means. So a path carries a ratio for each wavelength
+// Its limit. The mean holds for one draw. A path makes several, all led by the
+// same hero, and the density of them all is not the product of their means. So
+// a path also carries a ratio for each wavelength
 // (include/umbra/render/backend/density/hero_ratios.h).
+//
+// The code is single-source (include/umbra/base/core/single_source.h), and
+// never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Source:
 // - Alexander Wilkie, Sehera Nawaz, Marc Droske, Andrea Weidlich and

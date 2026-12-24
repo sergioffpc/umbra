@@ -1,20 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the ratios of include/umbra/render/backend/density/hero_ratios.h.
+// Checks the hero ratios of include/umbra/render/backend/density/hero_ratios.h,
+// which keep a path's estimate right on average when one wavelength draws the
+// whole path.
 //
-// - The example of the file's description, worked by hand.
-// - The hero's ratio stays 1. A ratio too large for a float stays finite. A
-//   wavelength of ratio 0 adds nothing to a mix, even of infinite density.
-// - A path of two vertices:
-//   - The hero draws the first vertex, by a density that depends on the
-//     wavelength.
-//   - Two strategies draw the second vertex, weighed by MIS.
+// The first tests check the example of that file's description, and the ends of
+// the range: the hero's ratio stays 1, a ratio too large for a float stays
+// finite, and a wavelength of ratio 0 adds nothing.
 //
-//   The estimator's expected value is the integral. That value runs over the
-//   four wavelengths that may lead, and over every sample. Dividing each vertex
-//   by the mean of its own densities gives another number. The difference is
-//   the bias the ratios remove. The midpoint rule takes both sums.
+// The last test checks what the ratios are for, on a path of two vertices:
+//
+// - The hero draws the first vertex, with a density that depends on the
+//   wavelength.
+// - Either of two strategies draws the second vertex, weighed by multiple
+//   importance sampling (include/umbra/render/backend/density/mis_weight.h).
+//
+// The test draws nothing at random. It computes the expected value of the
+// estimate, the mean over endlessly many tries
+// (include/umbra/render/backend/density/density.h). To do so it goes through
+// the four wavelengths that may lead and through every sample, cut into small
+// pieces, and adds up what each gives times its probability. With the ratios,
+// the result must be the exact integral. Dividing each vertex by the mean of
+// its own densities must miss it, which shows that the test tells the two
+// apart.
 
 #include "umbra/render/backend/density/hero_ratios.h"
 
@@ -44,6 +53,8 @@ Densities Of(const std::array<float, 4>& lanes) {
                  Directional(lanes.at(2)), Directional(lanes.at(3))});
 }
 
+// Before the first draw, every wavelength is as likely to lead. So every ratio
+// is 1, and a mix is the plain mean of the densities.
 TEST(HeroRatiosTest, StartAtOne) {
   EXPECT_EQ(HeroRatios().Lanes(), (std::array{1.0F, 1.0F, 1.0F, 1.0F}));
   EXPECT_FLOAT_EQ(HeroRatios().Mean(), 1.0F);
@@ -51,8 +62,8 @@ TEST(HeroRatiosTest, StartAtOne) {
   EXPECT_EQ(HeroRatios().Mix(drawn), drawn.Mean());
 }
 
-// Two vertices of densities (2, 1, 2, 1): the path's density is 2.5, where the
-// product of the means is 2.25.
+// The ratios give the density of a whole path. For two vertices of densities
+// (2, 1, 2, 1), it is 2.5, where the product of the means is 2.25.
 TEST(HeroRatiosTest, MatchTheWorkedExample) {
   const Densities drawn = Of({2.0F, 1.0F, 2.0F, 1.0F});
   const HeroRatios once = HeroRatios().After(drawn);
@@ -65,6 +76,9 @@ TEST(HeroRatiosTest, MatchTheWorkedExample) {
   EXPECT_FLOAT_EQ(once.Mix(drawn).Value(), 1.25F);
 }
 
+// A ratio too large for a float stays the largest float, and not an infinity. A
+// ratio of 0 takes its wavelength out of a mix, even where its density is
+// infinite. The product of the two would be a NaN.
 TEST(HeroRatiosTest, StayFinite) {
   constexpr float kHuge = std::numeric_limits<float>::max();
   const Densities steep = Of({1e-30F, 1e30F, 1.0F, 0.0F});
@@ -78,7 +92,7 @@ TEST(HeroRatiosTest, StayFinite) {
 }
 
 // The densities over [0, 1] of the strategy that draws by the BSDF, one ramp
-// per wavelength, each of integral 1: 2x, 2(1 − x), 1 and 2x.
+// per wavelength, each adding up to 1 over the range: 2x, 2(1 − x), 1 and 2x.
 std::array<float, 4> Ramps(float x) {
   return {2.0F * x, 2.0F * (1.0F - x), 1.0F, 2.0F * x};
 }
@@ -145,6 +159,9 @@ std::array<double, 4> Expected(Division division) {
   return sums;
 }
 
+// With the ratios, the expected value is the integral of (w + 1) x y², which is
+// (w + 1) · 1/2 · 1/3 = (w + 1)/6. With the mean of each vertex, it is off by
+// more than 1%.
 TEST(HeroRatiosTest, KeepATwoVertexEstimateUnbiased) {
   const std::array<double, 4> ratios = Expected(Division::kRatios);
   const std::array<double, 4> means = Expected(Division::kMeans);
