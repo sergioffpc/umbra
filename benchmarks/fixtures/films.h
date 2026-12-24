@@ -1,44 +1,63 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The films that the merge benchmarks fold together, and the roofline they
-// are read against.
+// The films that the merge benchmarks fold together, and the measure that tells
+// whether a merge is fast. This file owns the roofline of a merge.
 //
-// A film holds the running mean of a render product's samples (GLOSSARY.md).
-// Its layout is a count plane, then one float32 plane per render var
-// (include/umbra/contract/film/film_layout.h). A render node merges its device
-// films into the render buffers of a partial film
-// (include/umbra/contract/film/host_film.h). The coordinator node folds the
-// partial films into the product film
-// (include/umbra/contract/film/product_film.h).
+// What is merged. A film holds, for each pixel, the mean of its samples so far
+// and how many they are. Each device that renders has a film of its own. To get
+// the image, umbra merges the films: first those of the devices of one machine,
+// then those of the machines. include/umbra/contract/film/film_layout.h
+// explains the films and the merge.
 //
-// A merge reads every film once. It reads and writes the buffers once per
-// film. Each float costs a subtraction and a multiply-add. That is too
-// little arithmetic per byte: only the memory's bandwidth bounds a merge.
+// The problem. A benchmark says that a merge takes 50 ms. Is that slow? Compare
+// it with the fastest thing that can be done to the same bytes.
 //
-// A merge is thus measured against the fastest copy of the same bytes. The
-// copy writes each film, in turn, into the same buffers. std::ranges::copy
-// lowers it to memmove. The merge's rate over the copy's rate is the
-// merge's share of the roofline. The roofline is the bandwidth limit of the
-// roofline model (Williams, Waterman and Patterson, "Roofline: an
-// insightful visual performance model for multicore architectures", CACM
-// 52(4), 2009). Near 100 %, the merge is as fast as the memory allows. Only
-// fewer bytes would make it faster.
+// A merge reads every film once. It copies the first film into the buffers of
+// the result. For each further film, it reads the buffers, moves each mean
+// toward the film's, and writes the buffers back. Moving a mean takes a few
+// arithmetic operations, and a core does them faster than the memory brings the
+// numbers. So the memory is what limits a merge.
 //
-// The data windows are 16:9, named by height:
+// The roofline. A copy of the same films, one after another into the same
+// buffers, does no arithmetic at all. Its rate, in bytes of films per second,
+// is about as fast as the memory goes. That is the merge's roofline: a roof
+// that no merge can pass by much. The benchmark reports the merge's rate as a
+// share of the copy's. For example, let the copy read 20 GB of films per
+// second, and the merge 15 GB:
+//
+//   copy   ████████████████████  20 GB/s  the roofline
+//   merge  ███████████████       15 GB/s  75%
+//
+// Near 100%, better code would not make the merge faster. Only fewer bytes
+// would. The idea is that of the roofline model, which draws the same limit for
+// any program, from how much arithmetic it does per byte.
+//
+// The films. The data window, the rectangle of pixels that is rendered, has the
+// shape 16:9. Its height names it:
 //
 //   1080p   1920 × 1080
 //   4K      3840 × 2160
 //   8K      7680 × 4320
 //
-// A film holds 1 var or 4. The 1 var is the RGBA color that a beauty render
-// writes. The 4 vars add the albedo, the depth and the normal that a
-// denoiser reads. With the count plane, 4 vars take 12 floats per pixel:
+// A film holds 1 or 4 render vars, the quantities that each pixel has. With 1,
+// it is the color, in 4 numbers: red, green, blue and alpha, which says how
+// much of the pixel is covered. With 4, the film adds what a denoiser reads
+// (include/umbra/coordinator/image/denoiser.h). Those are the albedo, the share
+// of light that a surface sends back; the depth, how far away it is; and the
+// normal, the direction that it faces. With the count of samples, 4 vars take
+// 12 floats per pixel:
 //
-//   1 + 4 + 3 + 1 + 3 = 12
+//   1 count + 4 color + 3 albedo + 1 depth + 3 normal = 12
 //
-// An 8K film of 4 vars is 1.59 GB. A case that merges dozens of them does
-// not fit every machine. Affordable tells a case whether its buffers fit.
+// An 8K film of 4 vars takes 1.59 GB, and a case may merge dozens of them. That
+// does not fit every machine. Affordable tells a case whether its buffers fit.
+//
+// Sources:
+// - Samuel Williams, Andrew Waterman and David Patterson, "Roofline: An
+//   Insightful Visual Performance Model for Multicore Architectures",
+//   Communications of the ACM 52(4), 2009, doi:10.1145/1498765.1498785; the
+//   limit that the memory's bandwidth sets.
 
 #pragma once
 
@@ -69,10 +88,11 @@ inline constexpr std::uint32_t k8K = 4320;
 [[nodiscard]] contract::film::FilmLayout FilmLayoutOf(std::uint32_t height,
                                                       std::uint32_t vars);
 
-// The render buffers of the vars over `buffer`, one var per plane of
-// `layout`. Each var views its plane's floats in `buffer`. The count plane
-// comes first in `buffer`. The result is what the render pass hands
-// TakeFilms. `buffer` holds layout.floats floats.
+// The render buffers of the vars over `buffer`, one var per plane of `layout`.
+// Each var views the floats of its plane in `buffer`. The plane of the counts
+// comes first in `buffer`, and no var views it. A render pass hands such
+// buffers to TakeFilms, the merge (include/umbra/contract/film/host_film.h).
+// `buffer` holds layout.floats floats.
 [[nodiscard]] std::vector<contract::product::FilmVar> FilmVarsOver(
     const contract::film::FilmLayout& layout,
     std::span<float> buffer UMBRA_LIFETIMEBOUND);
@@ -82,10 +102,10 @@ inline constexpr std::uint32_t k8K = 4320;
 // runs. Affordable returns true when it cannot read the available memory.
 [[nodiscard]] bool Affordable(base::quantity::Bytes bytes);
 
-// The rate of a plain copy of each of `films`, in turn, into `into`. The
-// rate is in bytes of `films` read per second. `into` is as large as each
-// film, and the copy overwrites it. The rate is the median of at least
-// three runs, and of as many as fit in 0.2 s.
+// The rate of a plain copy of each of `films`, one after another, into `into`:
+// the roofline of their merge, in bytes of `films` read per second. `into` is
+// as large as each film, and the copy overwrites it. The rate is that of the
+// median copy. CopyRate repeats the copy for 0.2 s, and at least three times.
 [[nodiscard]] double CopyRate(std::span<const std::span<const float>> films,
                               std::span<float> into);
 

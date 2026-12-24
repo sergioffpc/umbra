@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Renders a reference scene with the built umbra executable.
+// How a reference scene is rendered with the built umbra executable.
 // reference_scene.h explains what a reference scene is.
 //
-// How a scene is rendered:
-//
 // 1. Start UMBRA_EXECUTABLE as `umbra render --devices=cpu0 --root=<root>
-//    <scene>.usda`. Its stdout and stderr go into <root>/umbra.log. It runs
-//    with the environment of this process, which CTest sets up as umbra
-//    requires.
-// 2. Wait for it to end. On a failure, return its log.
-// 3. Find the one OpenEXR file under the run directories of <root>. That
-//    file is the scene's one render product.
+//    <scene>.usda`. What it writes on stdout and stderr goes into
+//    <root>/umbra.log. It runs with the environment of this process, which
+//    CTest sets up as umbra requires.
+// 2. Wait for it to end. When it fails, return its log.
+// 3. Find the one OpenEXR file that it wrote under <root>. That is the scene's
+//    image.
 
 #include "reference_scene.h"
 

@@ -1,33 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The entry point of every benchmark executable (umbra_add_benchmark). It
-// runs the Google Benchmark cases linked into the executable. The main
-// thread has the floating-point state that umbra renders with, so a
-// benchmark times the arithmetic that a render does.
-// include/umbra/base/thread/floating_point.h owns subnormal flushing.
+// The entry point of every benchmark executable (umbra_add_benchmark in
+// cmake/UmbraModules.cmake). It runs the Google Benchmark cases that are linked
+// into the executable. benchmarks/micro.h says what a case, an iteration and a
+// repetition are, and how to read their times.
 //
-// A number means something only beside what produced it. Each run thus
-// records its context: the header of its console output, and the "context"
-// object of its JSON. Google Benchmark records the date, the host, the CPUs'
-// count and frequency, the caches and the load. umbra adds these:
+// A number alone does not say much. This file adds what makes the numbers of a
+// run worth keeping: how the machine and the build were, what each case
+// allocated, and an order of the repetitions that treats every case alike. It
+// also sets up the main thread as a render sets up its threads. So a benchmark
+// times the arithmetic that a render does
+// (include/umbra/base/thread/floating_point.h).
+//
+// The context. A case that takes 10 ms on one machine may take 20 ms on
+// another, or in a debug build. So each run records its context: the header of
+// its console output, and the "context" object of its JSON. Google Benchmark
+// records the date, the host, the CPUs' count and frequency, the caches and the
+// load. umbra adds these:
 //
 //   umbra_version     umbra's version, "MAJOR.MINOR.PATCH";
 //   umbra_commit      the commit built, "-dirty" when it had changes;
 //   umbra_build_type  the CMake build type: numbers count only from Release;
 //   umbra_arch        the architecture the build targets;
-//   integrator        the integrator the devices render with: a series
+//   integrator        the code that says what a sample computes: a series
 //                     timed with one is not compared with another;
 //   cpu_model         the CPU's model name;
 //   cpu_cores         the physical cores of every NUMA node;
-//   cpu_isa           the widest vector ISA the CPU runs;
-//   numa_nodes        the NUMA nodes with CPUs, one CPU device each;
-//   cpu_governor      the frequency governor of CPU 0: "performance"
-//                     holds the clock high, the others let it drop between
-//                     repetitions;
-//   thp               the transparent huge page mode ("always",
-//                     "madvise" or "never"): huge pages cut the TLB misses
-//                     of a large BVH or film;
+//   cpu_isa           the widest vector instructions the CPU runs;
+//   numa_nodes        the NUMA nodes with CPUs, one CPU device each
+//                     (include/umbra/base/machine/cpu_topology.h);
+//   cpu_governor      the frequency governor of CPU 0, the part of Linux
+//                     that chooses the clock's speed: "performance" holds
+//                     it high, the others let it drop between repetitions;
+//   thp               the transparent huge page mode ("always", "madvise"
+//                     or "never"), see below;
 //   gpu, gpu_driver   the NVIDIA GPUs' models and the kernel driver's
 //                     version, "none" without them;
 //   tmp_filesystem    the type of the file system of build/bench/tmp, where
@@ -35,49 +42,73 @@
 //                     "tmpfs", "overlay"): a write that ends in fsync is
 //                     timed as much on the disk as on the CPU.
 //
-// The file reads each entry from the build, or from procfs and sysfs. It
-// never initializes CUDA, which would leave CUDA's threads in a CPU
-// benchmark. An entry that cannot be read is "unknown".
+// Huge pages. Linux hands out memory in pages, of 4 KiB on most machines. The
+// CPU keeps the addresses of the pages it used last in a small table, the TLB.
+// A read from any other page first has to look the address up in memory. A
+// large film, or the tree of boxes over a large scene, spans more pages than
+// the table holds. With huge pages, of 2 MiB for example, far fewer cover the
+// same memory.
 //
-// The executable also counts the allocations of a case. Google Benchmark
-// runs each case once more after timing it. That run lies between the
-// Start and Stop of the registered MemoryManager. Google Benchmark reports
-// what the run allocated per iteration ("allocs_per_iter",
-// "max_bytes_used"). An allocation inside a timed loop is one that the
-// render's hot path may make. ADR 0003 forbids it
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// This file reads each entry of umbra's from the build, or from the files in
+// which Linux describes the machine, under /proc and /sys. It never initializes
+// CUDA, which would leave CUDA's threads in a benchmark of the CPU. An entry
+// that cannot be read is "unknown".
 //
-// The count covers every thread and every caller of the C allocator,
-// libraries included. This executable defines malloc and its kin. The
-// dynamic linker binds every library's calls to these definitions. Each
-// forwards to glibc's allocator, under the names glibc exports for that
-// purpose (__libc_malloc, ...). Each counts while a count runs. Sizes are
-// the usable sizes of the blocks, from malloc_usable_size. The frees read
-// the same sizes, so the bytes freed match the bytes allocated. A case
-// counts the allocations of one piece of its work with
-// bench::AllocationCount (benchmarks/micro.h). This file defines
-// AllocationCount over the same counts.
+// Counting allocations. The hot path, the code that a device repeats for every
+// sample, never allocates memory
+// (docs/adr/0003-no-allocations-on-the-hot-path.md). An allocation that slips
+// into it may cost too little time to notice, so the executable counts them.
+// After each repetition, Google Benchmark runs the case again for a few
+// iterations, untimed. It calls Start of the registered MemoryManager before
+// them, and Stop after. It then reports the allocations per iteration
+// ("allocs_per_iter") and the most memory held ("max_bytes_used").
 //
-// The flags default to the micro defaults:
-// - a warm-up of 0.5 s before each case is timed;
-// - 5 repetitions;
-// - the repetitions of every case interleaved in a random order.
+// The count covers every thread, and libraries as well as umbra. For that, this
+// executable defines malloc and its kin itself. The dynamic linker, which joins
+// a program with its libraries as it starts, binds every library's calls to
+// these definitions:
 //
-// The random order spreads a drift of the machine, such as its clock or
-// its temperature, over every case. Without it, the drift lands on the
-// last case. A flag given on the command line overrides its default, so
-// `forge bench` sets the flags per suite.
+//   a case    ───┐
+//                ├──▶ malloc, here ──▶ __libc_malloc, glibc's allocator
+//   a library ───┘         │
+//                          └─ while a count runs: counts the block
 //
-// `--umbra_context` runs no case. It writes the context alone to stdout, as
-// the JSON of a run with no case. The macro tier of `forge bench` runs
-// none of these cases. `forge bench` reads this context to file a macro run
-// under the same machine.
+// glibc exports its own allocator under the names __libc_malloc and so on, for
+// this purpose. A block counts with its usable size, from malloc_usable_size,
+// which may be more than was asked for. A free reads the same size, so what is
+// freed matches what was allocated. bench::AllocationCount (benchmarks/micro.h)
+// reads the same counts for one piece of a case's work. Its functions are
+// defined here.
+//
+// The default flags are those of a micro benchmark:
+//
+// - Each case runs for 0.5 s before its first timing, so that the caches and
+//   the memory it uses are ready.
+// - Each case has 5 repetitions.
+// - The repetitions of all the cases run in one random order.
+//
+// Why a random order. A machine changes as a run goes on: it warms up, and its
+// clock slows down. If the cases ran one after another, the last one would look
+// slow. In a random order, each case has some of its repetitions early and some
+// late:
+//
+//   in order   A A A A A B B B B B C C C C C    C runs on the warm machine
+//   at random  B A C C A B C A B A C B A C B    each case meets every state
+//
+// A flag on the command line overrides its default. `forge bench` sets the
+// flags of each suite this way.
+//
+// The context alone. `--umbra_context` runs no case. It writes the context to
+// stdout, as the JSON of a run with no case. `forge bench` reads it when it
+// times only whole renders, which run none of these cases, to file them under
+// the same machine.
 //
 // main runs these steps:
-// 1. Configure the floating-point state of the thread.
-// 2. Put the default flags before the command line's.
+//
+// 1. Set up the floating-point state of the thread.
+// 2. Put the default flags before those of the command line.
 // 3. Add umbra's context. With --umbra_context, write it and stop.
-// 4. Register the allocation counter and run the cases that the filter
+// 4. Register the counter of allocations, and run the cases that the filter
 //    selects.
 
 #include <benchmark/benchmark.h>
@@ -122,7 +153,8 @@ void __libc_free(void* pointer) noexcept;
 
 namespace {
 
-// The integrator that the CPU devices render with
+// The integrator that the CPU devices render with: a path tracer, which follows
+// light from surface to surface
 // (include/umbra/render/backend/integrator/path_throughput.h).
 constexpr std::string_view kIntegrator = "path-tracer";
 
@@ -282,9 +314,11 @@ std::string Unescaped(std::string_view field) {
 }
 
 // The type of the file system that holds `directory`, which it makes if
-// missing. The type is that of the mount whose mount point is the longest
-// prefix of `directory`. The mounts come from /proc/self/mountinfo. The
-// result is empty when no type can be read. Each line of mountinfo reads:
+// missing. A file system is attached to the tree of directories at a mount
+// point. So the function looks for the mount point that is the longest prefix
+// of `directory`, and gives the type of that mount. The mounts come from
+// /proc/self/mountinfo. The result is empty when no type can be read. Each line
+// of mountinfo reads:
 //
 //   <id> <parent> <device> <root> <mount point> <options> [<optional>...]
 //   - <type> <source> <options>
@@ -457,8 +491,9 @@ extern "C" {
 }  // extern "C"
 
 int main(int argc, char** argv) {
-  // This runs before any case. With unflushed subnormals, a case would
-  // time microcode assists that a render never pays.
+  // This runs before any case. Without it, a case that meets numbers very close
+  // to zero would time the slow routine that a CPU has for them. A render never
+  // pays for that (include/umbra/base/thread/floating_point.h).
   umbra::base::thread::ConfigureThread();
 
   // SAFETY: the C runtime passes argc arguments in argv.

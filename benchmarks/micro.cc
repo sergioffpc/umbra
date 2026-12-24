@@ -1,23 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The micro defaults of benchmarks/micro.h.
+// How the quantiles and the IQR of benchmarks/micro.h are computed.
 //
-// 1. Quantile and Iqr sort a copy of the values, x₍₀₎ ≤ … ≤ x₍ₙ₋₁₎.
-// 2. The quantile p lies at the fractional position h = (n − 1)·p, counted
-//    from 0. The quantile interpolates linearly between the two values
-//    around h. This is definition 7 of Hyndman and Fan, the default of R,
-//    NumPy and spreadsheets. A value that forge or a reader computes from
-//    the same repetitions thus agrees.
-// 3. The IQR is the quantile at 3/4 minus the quantile at 1/4.
+// 1. Quantile and Iqr sort a copy of the n values, from x₍₀₎, the least, to
+//    x₍ₙ₋₁₎, the greatest.
+// 2. The quantile p lies a share p of the way from the first position to the
+//    last. That is the position h = (n − 1)·p, counted from 0.
+// 3. When h falls between two positions, the quantile lies between their two
+//    values, as far along as h does.
+// 4. The IQR is the quantile 3/4 minus the quantile 1/4.
 //
-// The quantile of step 2:
+// For example, take the values 10, 12, 16 and 20, at the positions 0 to 3. The
+// quantile 1/4 is at h = 3 · 1/4 = 0.75, three quarters of the way from 10 to
+// 12. So it is 11.5. The quantile 3/4 is at h = 2.25, a quarter of the way from
+// 16 to 20. So it is 17, and the IQR is 5.5.
+//
+// There are other ways to place a quantile between two values. This one is
+// definition 7 of Hyndman and Fan, and the default of R, of NumPy and of
+// spreadsheets. forge uses it too. So a quartile that forge or a reader
+// computes from the same repetitions agrees with this file's. With ⌊h⌋ the
+// whole part of h, the quantile is
 //
 //   Q(p) = x₍⌊h⌋₎ + (h − ⌊h⌋)·(x₍⌊h⌋+1₎ − x₍⌊h⌋₎)
 //
-// Hyndman, R. J. and Fan, Y. "Sample Quantiles in Statistical Packages".
-// The American Statistician 50(4), 1996, pp. 361–365.
-// https://doi.org/10.1080/00031305.1996.10473566 (definition 7, section 2).
+// Sources:
+// - Rob J. Hyndman and Yanan Fan, "Sample Quantiles in Statistical Packages",
+//   The American Statistician 50(4), 1996, pp. 361–365,
+//   doi:10.1080/00031305.1996.10473566; definition 7, section 2.
 
 #include "micro.h"
 
