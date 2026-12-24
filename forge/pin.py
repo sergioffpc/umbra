@@ -2,9 +2,16 @@
 # Copyright The Umbra Authors
 """The devcontainer must pin the deps image built from the current inputs.
 
-The deps workflow builds that image and commits the pin. image --layer
-computes the image's reference from the inputs. deps --pin takes that
-reference and compares it with the pin.
+The devcontainer names the deps image by a tag that is computed from what the
+image is built from (forge/layer_image.py, forge/image.py). When a change
+touches one of these inputs, the tag that they give changes, and the pin in
+.devcontainer/devcontainer.json is stale: it names an image without the
+change.
+
+This check finds a stale pin. ``image --layer`` computes the image's
+reference from the inputs. ``deps --pin`` takes that reference, and compares
+it with the pin. The deps workflow puts a stale pin right: it builds the
+image and commits the new pin.
 
 Usage: python3 -m forge deps --pin IMAGE
 """

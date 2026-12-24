@@ -2,13 +2,34 @@
 # Copyright The Umbra Authors
 """GitHub Actions: annotations, step outputs, the event and the GitHub CLI.
 
-Under GitHub Actions (``GITHUB_ACTIONS`` set), an annotation is a workflow
-command printed to stdout, such as ``::error file=PATH::MESSAGE``. Elsewhere
-an annotation is a plain ``error: MESSAGE`` line on stderr, so that the
-commands also run outside CI. A step output is appended to the file named by
-``GITHUB_OUTPUT``, or printed as ``NAME=VALUE`` when there is none. The job's
-summary is Markdown. It is appended to the file named by
-``GITHUB_STEP_SUMMARY``, or printed.
+GitHub Actions is the service that runs umbra's CI on GitHub's machines. The
+words that forge uses for it:
+
+- An event, such as a push or a new pull request, starts a workflow, a file
+  of .github/workflows/. Each start is a run.
+- A run has jobs. Each job gets a machine of its own, and jobs can run side
+  by side.
+- A job has steps, which run one after the other. A step runs a command, most
+  often one of forge.
+
+  event ──▶ run ──┬──▶ job ──▶ step ──▶ step
+                  └──▶ job ──▶ step ──▶ step
+
+A command tells GitHub things in three ways. This module writes them, and
+also reads the event and runs gh, GitHub's command line. Outside CI there is
+no GitHub to tell, so each way has another form there, and the commands also
+run by hand:
+
+- An annotation is a message that GitHub shows on the run's page, and beside
+  the line of code that it is about. Under GitHub Actions
+  (``GITHUB_ACTIONS`` set), it is a line on stdout that GitHub reads, a
+  workflow command, such as ``::error file=PATH::MESSAGE``. Elsewhere it is
+  a plain ``error: MESSAGE`` line on stderr.
+- A step output is a named value that later steps and jobs can read. It is
+  appended to the file named by ``GITHUB_OUTPUT``, or printed as
+  ``NAME=VALUE`` when there is none.
+- The job's summary is a page of Markdown on the run's page. It is appended
+  to the file named by ``GITHUB_STEP_SUMMARY``, or printed.
 """
 
 from collections.abc import Mapping, Sequence
@@ -37,12 +58,19 @@ def in_actions() -> bool:
 
 
 def escape_data(text: str) -> str:
-    """Escapes the message of a workflow command."""
+    """Escapes the message of a workflow command.
+
+    The command is one line, so a line break in the message becomes a code.
+    So does the percent sign, which starts each code.
+    """
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def escape_property(text: str) -> str:
-    """Escapes a property value of a workflow command."""
+    """Escapes a property value of a workflow command.
+
+    A colon and a comma separate the properties, so they become codes too.
+    """
     return escape_data(text).replace(":", "%3A").replace(",", "%2C")
 
 

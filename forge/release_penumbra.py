@@ -2,19 +2,26 @@
 # Copyright The Umbra Authors
 """The contract of the penumbra image, and that penumbra starts in it.
 
-The penumbra image (docker/penumbra.Dockerfile) runs penumbra as user and
-group 65532, from /var/lib/penumbra, with ``--help`` as its default command.
-penumbra must be of the CMake project version, for two reasons:
+penumbra is umbra's render farm manager, and is released as a container image
+of its own. The image keeps a contract, as umbra's does
+(forge/release_image.py), and this command checks it.
 
-- penumbra is released and versioned with umbra.
-- An engine refuses an agent of another version
-  (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+The contract of the penumbra image (docker/penumbra.Dockerfile):
 
-The image is chiseled
-(docs/adr/0079-the-agent-drives-podman-through-its-rest-api.md). Its one
-program is Python, which runs penumbra. It has no shell, no package manager
-and no container engine: the agent speaks to the host's podman through its
-REST API. /var/lib/penumbra is a directory of user 65532.
+- It runs penumbra as user and group 65532, from /var/lib/penumbra, with
+  ``--help`` as its default command. /var/lib/penumbra is a directory of
+  that user.
+- penumbra is of the CMake project version, for two reasons:
+  - penumbra is released and versioned with umbra.
+  - An engine, the part of penumbra that manages the farm, refuses an agent,
+    the part on each host, of another version
+    (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+- The image is chiseled: it holds only the files of Ubuntu's packages that
+  penumbra needs
+  (docs/adr/0079-the-agent-drives-podman-through-its-rest-api.md). Its one
+  program is Python, which runs penumbra. It has no shell and no package
+  manager. It has no container engine either: the agent asks the host's
+  podman to start containers, through podman's REST API.
 
 With no network, the command then runs penumbra's ``--version``,
 ``engine --help`` and ``agent --help``.

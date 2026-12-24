@@ -2,17 +2,27 @@
 # Copyright The Umbra Authors
 """No ELF file may need a GCC runtime: umbra uses the LLVM runtimes only.
 
-The check fails in three cases, for the ELF files under the given files or
-directories:
+The problem. A C++ program needs a runtime: libraries with the standard
+library's code and the compiler's own helpers. There are two families. GCC
+brings libstdc++, libgcc_s and libatomic. LLVM, whose compiler umbra uses,
+brings libc++ and its own. Their types differ, even std::string. A program
+that loads both can pass an object of one to code of the other, and fail in
+ways hard to find. One library built with GCC is enough to bring its runtime
+in.
+
+The solution. This check reads what the ELF files under the given files or
+directories need (forge/elf.py), and fails in three cases:
 
 - An ELF file needs a GCC runtime: libstdc++, libgcc_s or GCC's libatomic.
-  It may need it directly (NEEDED) or through its dependencies (ldd).
-- An ELF file has a dependency that does not resolve.
+  It may need it itself (NEEDED), or through the libraries it loads (ldd).
+- An ELF file needs a library that ldd cannot find.
 - There is no ELF file at all, as for a wrong path.
 
-The CUDA driver, libcuda.so.1, may stay unresolved in a module loaded at run
-time (no_libcuda.RUNTIME_MODULES). The driver comes from the host, which CI
-runners lack. The check needs llvm-readelf and ldd. Three callers run it:
+One library may stay unfound: the CUDA driver, libcuda.so.1, in a module
+that umbra loads as it runs (no_libcuda.RUNTIME_MODULES). The driver comes
+from the machine that umbra runs on. The machines of CI have none.
+
+The check needs llvm-readelf and ldd. Three callers run it:
 
 - ``python3 -m forge audit`` checks the build trees;
 - the deps workflow checks the toolchain and deps images;
@@ -28,8 +38,8 @@ import re
 from forge import elf
 from forge import no_libcuda
 
-# compiler-rt's own atomics library is libclang_rt.atomic.so, which this
-# pattern does not match.
+# The names of GCC's runtime libraries. LLVM has an atomics library of its
+# own, libclang_rt.atomic.so, which this pattern does not match.
 GCC_RUNTIME = re.compile(
     r"libstdc\+\+\.so|libgcc_s\.so|(^|[^_.0-9A-Za-z])libatomic\.so"
 )

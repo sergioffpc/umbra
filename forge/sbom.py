@@ -2,25 +2,44 @@
 # Copyright The Umbra Authors
 """The SPDX 2.3 SBOM of the release image.
 
-The SBOM describes the image. The image contains umbra and the Ubuntu
-packages that Chisel cut into it. umbra contains the submodules whose license
-texts it installs in /opt/umbra/share/licenses/<component>/. Those submodules
-are the components of the image.
+The problem. An image holds libraries of many projects. When a security fault
+is found in one of them, somebody must know whether the image holds it, and
+in what version. A user must also know the licenses. The image itself does
+not say.
+
+The solution. An SBOM, a software bill of materials, is the list of what is
+in a piece of software: every package, with its version, license and origin.
+This one is a JSON file in the format SPDX 2.3, which programs such as the
+scanners of vulnerabilities read.
+
+What it holds. The image contains umbra, and the Ubuntu packages that Chisel
+cut into it. Chisel is the tool that takes from a package only the files that
+the image needs. umbra contains the submodules whose license texts it
+installs in /opt/umbra/share/licenses/<component>/. Those submodules are the
+components of the image:
+
+  the image ──contains──┬──▶ umbra ──contains──▶ each submodule
+                        └──▶ each Ubuntu package
+
+Where each fact comes from:
 
 - Each Ubuntu package comes from Chisel's manifest in the image,
   /var/lib/chisel/manifest.wall. The manifest gives its version,
   architecture and copyright file. Its license is the one that the Ubuntu
   table of third_party/versions.md declares, if any.
 - Each submodule comes from the table of submodules of that file, with its
-  tag, commit, upstream repository (.gitmodules) and license. The text of a
-  LicenseRef- license is read from the image.
+  tag, commit, upstream repository (.gitmodules) and license. SPDX has a
+  short name for each common license. A license without one gets a name that
+  starts with LicenseRef-, and the SBOM then holds its text, read from the
+  image.
 - umbra's version is the CMake project version, and its commit is HEAD. Its
   repository is the image's org.opencontainers.image.source label.
 
-The output is deterministic:
+The same image and commit always give the same SBOM, byte for byte:
 
 - The creation time is HEAD's commit time.
-- The namespace is made of the repository, the version and the image ID.
+- The namespace, the document's own unique address, is made of the
+  repository, the version and the image ID.
 - The packages and relationships are sorted.
 
 The command needs docker and git. It pulls the image when docker does not
@@ -111,6 +130,9 @@ def read_chisel_manifest(
 ) -> tuple[list[DebPackage], frozenset[str]]:
     """Reads Chisel's manifest, a Zstandard-compressed jsonwall database.
 
+    A jsonwall database is a text file with one JSON object per line. The
+    first line is a header, which gives the version of the layout.
+
     Args:
         data: The compressed manifest.
 
@@ -167,6 +189,9 @@ def ubuntu_licenses() -> dict[str, str]:
 
 def purl_of_repository(url: str, version: str) -> str | None:
     """Returns the package URL of a GitHub or GitLab repository's version.
+
+    A package URL names a package the same way for every program. That of
+    https://github.com/madler/zlib at v1.3 is pkg:github/madler/zlib@v1.3.
 
     Args:
         url: The repository's https URL.

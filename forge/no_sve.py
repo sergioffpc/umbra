@@ -2,22 +2,32 @@
 # Copyright The Umbra Authors
 """No arm64 ELF file may need SVE, except in functions selected at run time.
 
-The check reads the AArch64 ELF files under the given files or directories.
-It fails when one holds an SVE, SVE2 or SME instruction outside a function
-selected at run time. Such a function runs only after the CPU is found to
-have the extension. The arm64 image targets Armv8.2-A without SVE
-(docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md). The Apple M1 and the
-Neoverse N1 lack SVE, and GitHub's arm64 runners have it. So code that uses
-SVE unconditionally runs in CI, and dies with SIGILL on the M1 or the N1.
+The problem. Not every arm64 processor knows every arm64 instruction. SVE,
+SVE2 and SME are families of instructions that work on many numbers at once.
+Some processors have them, and others do not. The Apple M1 and the Neoverse
+N1 lack SVE. GitHub's arm64 machines, where CI runs, have it. A program that
+uses SVE without asking runs in CI. On an M1, Linux stops it at the first
+such instruction, with the signal SIGILL. The arm64 image is for the
+processors of Armv8.2-A, with or without SVE
+(docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md).
 
-The check skips files of other machines. It also fails when there is no ELF
-file at all, as for a wrong path. It needs llvm-objdump. The check tells
-llvm-objdump to decode SVE, SVE2, SVE2.1, SME and SME2 alike. The
-instructions of an extension it is not given come out as <unknown>. The deps
-workflow checks the arm64 deps image with it.
+What is allowed. A library may hold two versions of a function, one with SVE
+and one without. It asks the processor as it runs, and calls the version
+that fits. Such a function is selected at run time, and harms nobody.
 
-A function is selected at run time when its name says so, by one of two
-conventions:
+The check. It reads the machine code of the arm64 ELF files under the given
+files or directories (forge/elf.py). It fails when one holds an SVE, SVE2 or
+SME instruction outside a function selected at run time. It skips files for
+other processors. It also fails when there is no ELF file at all, as for a
+wrong path. The deps workflow checks the arm64 deps image with it.
+
+How it reads machine code. llvm-objdump turns the bytes back into
+instructions, one per line, under the name of their function. It writes
+<unknown> for an instruction of a family that it was not told of. So the
+check names every family: SVE, SVE2, SVE2.1, SME and SME2.
+
+How it knows a function selected at run time. By the function's name, which
+follows one of two conventions:
 
 - A suffix ``_sve``, ``_sve2``, ``_sme`` or ``_sme2``. libaom names its SVE
   and SVE2 versions so, and calls them only when it detects SVE
@@ -26,9 +36,11 @@ conventions:
   ``ff_aarch64_sve_length`` and ``ff_aarch64_sme_length``. FFmpeg calls them
   only once its CPU flags have SVE or SME.
 
-The compiler's suffixes for a function's parts (.cold, .isra.0) may follow
-either. Those are conventions, not a proof. A library that names or
-dispatches otherwise needs its own pattern here.
+A compiler may split a function in parts, and add a suffix of its own to the
+name (.cold, .isra.0). It may follow either suffix above.
+
+Those are conventions, not a proof. A library that names or selects its
+functions otherwise needs its own pattern here.
 
 Usage: python3 -m forge audit --no-sve PATH...
 """
@@ -46,14 +58,19 @@ from forge import github
 # pattern matches the suffix of the name, before those that the compiler
 # gives to a function's parts (.cold, .isra.0).
 RUNTIME_DISPATCHED = re.compile(r"_s(ve|me)(2|_length)?(\.|$)")
-# An SVE instruction names one of these:
-# - a Z (vector), P or PN (predicate) register;
-# - the vector length scaling of an address (mul vl).
-# Some SVE instructions name neither. They scale a general register by the
-# vector length, or set the first-fault register. An example is the
-# prologue's addvl sp, sp, #-N. SVE_MNEMONIC lists them. SME's streaming
-# mode, its own vector length, its ZA array and SME2's ZT0 register count
-# too.
+# How to tell an SVE or SME instruction. An instruction is a mnemonic, the
+# name of the operation, and its operands. A register is a place in the
+# processor that holds a value. Most of these instructions have an operand
+# that no other has (SVE_OPERAND):
+# - a Z register, which holds many numbers, or a P or PN register, which says
+#   which of them count;
+# - an address that counts in lengths of a Z register (mul vl);
+# - SME's ZA array, or SME2's ZT0 register.
+# A few have none, and the mnemonic tells (SVE_MNEMONIC):
+# - those that compute with the length of a Z register, such as
+#   addvl sp, sp, #-N, by which a function reserves its memory;
+# - setffr, which sets SVE's first-fault register;
+# - those that start and stop SME's streaming mode, or read its length.
 SVE_OPERAND = re.compile(
     r"\b(z|p|pn)[0-9]{1,2}\b|\bmul vl\b|\bza([0-9]|\b)|\bzt0\b"
 )
@@ -72,14 +89,15 @@ def is_sve(mnemonic: str, operands: str) -> bool:
 
 
 def sve_functions(lines: Iterable[str]) -> Counter[str]:
-    """Returns the SVE instructions of each function of a disassembly.
+    """Counts the SVE instructions of each function of a disassembly.
 
     Args:
         lines: The output of llvm-objdump --disassemble.
 
     Returns:
         The number of SVE instructions by function, for the functions that
-        have any. The instructions before the first symbol count under "?".
+        have any. The instructions before the first function's name count
+        under "?".
     """
     counts: Counter[str] = Counter()
     function = "?"
@@ -92,7 +110,7 @@ def sve_functions(lines: Iterable[str]) -> Counter[str]:
 
 
 def disassembled_sve(path: str) -> Counter[str]:
-    """Returns the SVE instructions of each function of an ELF file.
+    """Counts the SVE instructions of each function of an ELF file.
 
     Raises:
         StepError: llvm-objdump cannot start, or fails.

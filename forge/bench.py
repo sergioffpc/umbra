@@ -2,47 +2,67 @@
 # Copyright The Umbra Authors
 """Runs the benchmarks of the release build and files their results.
 
+A benchmark measures how long a piece of umbra takes. A case is one such
+piece, with its size and its settings. This command runs the cases, and
+files their times, so that the times of two commits can be compared
+(forge/bench_compare.py).
+
 Two tiers of cases run:
 
-- The micro tier is the Google Benchmark cases. Each benchmark executable
-  of build/release/bin runs with Google Benchmark's JSON output.
-- The macro tier renders whole scenes with umbra, and reads the figures of
-  its stats report (forge/bench_macro.py).
+- The micro tier times small pieces of code, such as one kernel. Its cases
+  are C++, written with the library Google Benchmark, and are built into the
+  benchmark executables of build/release/bin.
+- The macro tier renders whole scenes with umbra, and reads the times that
+  umbra's own report gives (forge/bench_macro.py).
 
 forge/bench_scenes.py first generates the scenes. The macro tier renders
-them, and some micro cases open them too. Every case of both tiers goes
-into one results file, build/bench/results/<date>-<commit>-<machine>.json:
+them, and some micro cases open them too.
 
-- ``date``: when the run started, UTC, ``YYYYMMDDTHHMMSSZ``;
-- ``commit``: the first 12 digits of the commit built, with ``-dirty``
-  when the tree has changes;
-- ``machine``: the machine key.
+Why a case repeats. The same code never takes the same time twice, because
+the machine does other work meanwhile. So each case runs several times, its
+repetitions. The command files all their times, and three numbers that sum
+them up: the median, which is the middle one, and the quartiles, which bound
+the middle half of them (benchmarks/micro.h).
 
-The machine key is a hash of the CPU's model, its cores, the GPUs and the
-architecture that the build targets. The runs of two machines, or of
-x86-64 and arm64, then never mix.
+The results file. Every case of both tiers goes into one JSON file,
+build/bench/results/<date>-<commit>-<machine>.json. Its name holds:
+
+- the date and time when the run started, UTC, ``YYYYMMDDTHHMMSSZ``;
+- the first 12 digits of the commit that the benchmarks were built from,
+  with ``-dirty`` when the tree had uncommitted changes;
+- the machine key.
+
+The machine key. A time means something only beside another of the same
+machine. The key is a hash, a short code computed from what makes a machine
+fast or slow: the CPU's model, its cores, the GPUs, and the architecture that
+the build targets. Machines that differ in one of these get different keys.
+So nobody compares their times by mistake, nor those of x86-64 and arm64.
 
 The file holds these fields:
 
-- ``schema``: 1;
-- ``date`` and ``commit``, the commit in full;
-- ``suite``, ``label`` and ``machine``;
-- ``context``: the context of the run (benchmarks/main.cc);
+- ``schema``: 1, the version of this layout;
+- ``date``, as ``YYYY-MM-DDTHH:MM:SSZ``, and ``commit``, in full;
+- ``suite``, ``label`` and ``machine``, the machine key;
+- ``context``: what the run measured on, such as the CPU, the build and the
+  file system (benchmarks/main.cc);
 - ``cases``: the cases.
 
 Each case holds these fields:
 
 - ``name``, ``tier`` (``micro`` or ``macro``) and ``executable``;
 - ``seconds``: the time of an iteration in each repetition, or of a phase
-  in each run for a macro case;
-- ``median``, ``q1`` and ``q3`` of those times: Hyndman and Fan's
-  definition 7, as in benchmarks/micro.cc;
-- the median of each counter over the repetitions.
+  in each run for a macro case. An iteration is one pass of the code that
+  the case times. A repetition makes many and gives their mean time;
+- ``median``, ``q1`` and ``q3`` of those times. When a quartile falls
+  between two times, it is interpolated: taken in proportion between them.
+  The rule is Hyndman and Fan's definition 7, as in benchmarks/micro.cc;
+- ``counters``: the median of each counter over the repetitions. A counter
+  is another number that a case reports, such as the rays per second.
 
-A run of the macro tier alone takes its context from a benchmark
-executable's ``--umbra_context``.
+A run of the macro tier alone has no benchmark executable to give the
+context. It asks one with ``--umbra_context``, which runs no case.
 
-The suites:
+The suites say how much to run:
 
 - ``quick``: the micro defaults, 5 repetitions after a 0.5 s warm-up, and
   3 renders of each scene after one dropped;
@@ -51,11 +71,23 @@ The suites:
   crashes; its numbers mean nothing.
 
 The cases also get the suite in the environment variable UMBRA_BENCH_SUITE
-(benchmarks/micro.h). Only the numbers of a Release build count. The
-command refuses a run of another build type. It warns of a CPU frequency
-governor other than ``performance``, which lets the clock drop between
-repetitions. A case that fails, or an executable that crashes, fails the
-command. A slower number never does.
+(benchmarks/micro.h).
+
+What the command refuses. Only the numbers of a Release build count, since
+that is the build that users run. The command refuses a run of another build
+type. It also warns when the processor may slow down. The frequency governor
+is the part of Linux that sets the processor's clock. Every governor other
+than ``performance`` lets the clock drop between repetitions, and the times
+then vary for no reason of the code's.
+
+A case that fails, or an executable that crashes, fails the command. A
+slower number never does.
+
+Source:
+
+- Rob J. Hyndman and Yanan Fan, "Sample Quantiles in Statistical Packages",
+  The American Statistician 50(4), 1996, doi:10.1080/00031305.1996.10473566;
+  definition 7.
 
 Usage: python3 -m forge bench [--suite quick|full|smoke] [--label gpu]
     [--tier micro|macro] [--filter REGEX]
@@ -141,7 +173,8 @@ def machine_key(context: Mapping[str, str]) -> str:
 
     Returns:
         12 hexadecimal digits of the SHA-256 of the fields. The fields are
-        hashed as JSON, so no field's end slides into the next one's start.
+        hashed as JSON, which marks where each one ends. Without the marks,
+        the fields "a" and "bc" would hash as "ab" and "c" do.
     """
     fields = [context.get(name, "unknown") for name in MACHINE_FIELDS]
     digest = hashlib.sha256(json.dumps(fields).encode())
@@ -151,8 +184,11 @@ def machine_key(context: Mapping[str, str]) -> str:
 def quartiles(values: Sequence[float]) -> tuple[float, float, float]:
     """Returns the first quartile, the median and the third of `values`.
 
-    Each interpolates linearly between the order statistics around it
-    (Hyndman and Fan's definition 7). A single value is all three.
+    One quarter of the sorted values lies up to the first quartile, one half
+    up to the median, and three quarters up to the third. When a quartile
+    falls between two values, it lies in proportion between them (Hyndman and
+    Fan's definition 7). For example, the quartiles of 1, 2, 3 and 4 are
+    1.75, 2.5 and 3.25. A single value is all three.
     """
     if len(values) == 1:
         return values[0], values[0], values[0]
@@ -228,9 +264,10 @@ def executables(label: str | None) -> list[pathlib.Path]:
     """Returns the benchmark executables that a run with `label` runs.
 
     Raises:
-        RunError: The build has no benchmark executable. The Release check
-            and the governor's warning read an executable's context. Or the
-            label is gpu, and the build has no GPU benchmarks.
+        RunError: The build has no benchmark executable, or the label is
+            gpu and the build has no GPU benchmarks. The macro tier needs an
+            executable too: the check of the build type and the warning
+            about the governor read its context.
     """
     every = sorted(BIN_DIR.glob("umbra_*_benchmarks"))
     if label == "gpu":

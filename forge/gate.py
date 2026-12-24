@@ -2,27 +2,47 @@
 # Copyright The Umbra Authors
 """Whether the jobs that a run needs passed.
 
-The jobs are the check, lint and penumbra jobs, and the jobs that only the
-nightly and release profiles of ci.yml run, the sanitizer jobs among them.
-The rulesets of develop and main require one check of ci.yml, ``ci-gate``,
-in place of each of them. A matrix job that its ``if`` skips is reported
-under its unexpanded name, such as
-``check-umbra-debug (${{ matrix.arch }})``. It is never reported as
-``check-umbra-debug (amd64)``. A ruleset that named the architectures' jobs
-then waits forever on a pull request that changes no C++.
+The problem. A pull request may merge into develop or main only when its
+checks passed. GitHub's rulesets hold this rule: each names the jobs that a
+branch requires, and GitHub waits for a job of every name. But umbra's CI
+skips the jobs that a change does not need (forge/changes.py), and some of
+these change their name when they are skipped.
 
-The ci-gate job needs ci-night, ci-changes, ci-conventions, image-deps,
-deps-third-party, the check jobs, the four lint jobs, and check-penumbra.
-It also needs the sanitizer jobs, coverage-umbra, bench-umbra,
+A matrix job is one that runs once per value of a list, here once per
+architecture. check-umbra-debug gives two jobs, ``check-umbra-debug (amd64)``
+and ``check-umbra-debug (arm64)``. When its ``if`` skips it, GitHub never
+makes the two. It reports one job, with the name as the workflow writes it:
+``check-umbra-debug (${{ matrix.arch }})``. A ruleset that named
+``check-umbra-debug (amd64)`` would then wait forever on a pull request that
+changes no C++.
+
+The solution. The rulesets require one job of ci.yml, ``ci-gate``, in place
+of each of the others. It runs after them, and this command says whether all
+is well:
+
+  check-umbra-debug   passed   ──┐
+  lint-docs           passed   ──┼──▶ ci-gate: passed
+  check-umbra-asan    skipped  ──┘
+
+It passes when each job it needs passed or was skipped. It fails when one
+failed or was cancelled.
+
+What it needs. The ci-gate job needs ci-night, ci-changes, ci-conventions,
+image-deps, deps-third-party, the check jobs, the four lint jobs, and
+check-penumbra. It also needs the jobs that only the nightly and release
+profiles of ci.yml run: the sanitizer jobs, coverage-umbra, bench-umbra,
 release-branch, release-umbra-image, release-penumbra-image,
 audit-umbra-repeatable, fuzz and vulnerabilities. So a release pull request
 and a nightly run wait for them. A pull request into develop runs no
-sanitizer job, and the gate passes with them skipped. The ci-gate job runs
-whatever the jobs it needs did. It passes when each of them passed or was
-skipped. It fails when one failed or was cancelled.
+sanitizer job, and the gate passes with them skipped.
+
+The ci-gate job runs whatever the jobs it needs did. If it were skipped after
+a failure, GitHub would count it as passed. Only a night that does not start
+leaves it out (forge/nightly.py).
 
 The gate reads the needed jobs' results from NEEDS, which the job sets to
-the JSON of the workflow's ``needs`` context.
+the JSON of the workflow's ``needs`` context: the name of each needed job,
+with its result.
 
 Usage: python3 -m forge ci --gate
 """

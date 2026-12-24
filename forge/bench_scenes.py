@@ -2,20 +2,31 @@
 # Copyright The Umbra Authors
 """Generates the scenes that the macro benchmarks render.
 
-Each scene stands for one kind of production load. Its size makes its
-phase measurable. A scene is the same on every run and every machine. The
-generator draws from Python's seeded Mersenne Twister, and writes every
-number with six significant digits. The scenes:
+The problem. A benchmark needs a scene to render. The scene must be large
+enough for its times to stand out, and the same everywhere, or two results
+cannot be compared. Such scenes are too large to keep in the repository.
 
-- ``cloud``: a soup of a million triangles, each in its own random plane in
-  a cube, as the cloud of benchmarks/fixtures/scenes.h. It is one large
-  mesh. Its sync copies the mesh, and its commit builds one large
-  structure.
-- ``forest``: a PointInstancer of ten thousand trees on a ground plane.
-  Three prototypes of a trunk and a crown make the trees. The devices hold
-  few triangles and many instances, as for a set dressed with props.
-- ``subdiv``: a grid of Catmull-Clark tori, each a quad cage. The sync
-  dices each torus to the pixels that the camera sees it at
+The solution. This file makes them from a few numbers. A generated scene is
+the same on every run and every machine, for two reasons. Its random numbers
+come from Python's seeded generator, the Mersenne Twister: the same seed, the
+number it starts from, always gives the same series. And every number is
+written with six significant digits.
+
+Each scene stands for one kind of production load. Its size makes its phases
+measurable. The scenes:
+
+- ``cloud``: a million triangles, each in its own random plane in a cube, as
+  the cloud of benchmarks/fixtures/scenes.h. They are one large mesh. Its
+  sync copies the mesh, and its commit builds one large structure to find
+  what a ray hits.
+- ``forest``: ten thousand trees on a ground plane. The scene holds three
+  trees, its prototypes, and a PointInstancer places copies of them. The
+  devices hold few triangles and many instances, as for a set dressed with
+  props.
+- ``subdiv``: a grid of tori, rings with a round section. Each is a
+  Catmull-Clark subdivision surface: a coarse mesh of quads, the cage, that
+  stands for a smooth shape. The sync cuts each torus into pieces about the
+  size of the pixels that the camera sees it at
   (docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md).
 - ``animated``: spheres orbiting over a rippling grid, frames 1 to 8. Each
   later frame syncs and commits only the transforms and points that
@@ -24,23 +35,25 @@ number with six significant digits. The scenes:
   an area light. Its frame costs little but its pixels. So a denoise of it
   costs what any image of its size costs.
 
-Every scene has three RenderSettings:
+Every scene has three RenderSettings, the prims that say how to render it:
 
 - ``/Render/bench``: the settings that the macro benchmarks render,
   640 × 360, 16 samples per pixel, the color only;
 - ``/Render/open``: the same with 1 sample per pixel. A benchmark that
-  times the load and the sync uses it, to keep the rest of the frame short.
+  times the load and the sync uses it, to keep the rest of the frame short;
 - ``/Render/denoise``: three times as wide and as high, 1920 × 1080, at 1
-  sample per pixel.
+  sample per pixel. It holds the color, the albedo and the normal that the
+  denoise reads, and the denoised color.
 
-The product of ``/Render/denoise`` holds the color, the albedo and the
-normal that the denoise reads, and the denoised color.
+The Cornell box is square: its images are 512 × 512, and 1536 × 1536 for the
+denoise.
 
-forge writes a scene as ``.usda`` under build/bench/scenes/. OpenUSD's
-``usdcat`` converts it into ``.usdc``, the binary format that production
-scenes come in. The ``.usdc`` is kept with the key it was made from: the
-hash of this file and of the scene's parameters. forge makes the scene
-again only when the key changes.
+The files. forge writes a scene as text, in a ``.usda`` file under
+build/bench/scenes/. OpenUSD's ``usdcat`` converts it into ``.usdc``, the
+binary format that production scenes come in. Making a scene takes a while,
+so forge keeps the ``.usdc``. Beside it lies a key: a hash of this file, of
+the scene's name and of its parameters. forge makes the scene again only
+when the key changes.
 """
 
 from collections.abc import Callable, Iterable, Mapping
@@ -118,7 +131,10 @@ def normalize(value: Vector) -> Vector:
 
 
 def cross(a: Vector, b: Vector) -> Vector:
-    """Returns the cross product a x b."""
+    """Returns the cross product a × b, a vector at a right angle to both.
+
+    Its length is 0 when a and b point along one line.
+    """
     return (
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -127,9 +143,11 @@ def cross(a: Vector, b: Vector) -> Vector:
 
 
 def gaussian_vector(rng: random.Random) -> Vector:
-    """Returns a vector of normal deviates.
+    """Returns a vector whose direction is random, each as likely as any other.
 
-    The vector's direction is uniform on the sphere.
+    Each coordinate is drawn from the bell curve around 0. Coordinates drawn
+    evenly from -1 to 1 would fill a cube, and favor the directions of its
+    corners. The bell curve favors none.
     """
     return (rng.gauss(0, 1), rng.gauss(0, 1), rng.gauss(0, 1))
 
@@ -164,8 +182,9 @@ def write_header(
 def write_camera(out: TextIO, position: Vector, tilt: float) -> None:
     """Writes /World/camera at `position`, and the scene's light beside it.
 
-    The camera looks down -Z, pitched by `tilt` degrees. It has a 35 mm
-    lens on a 16:9 gate of 36 mm.
+    The camera looks along -Z, tilted up by `tilt` degrees. It has a 35 mm
+    lens. Its gate, the area that the image falls on, is 36 mm wide and has
+    the shape of the image, 16:9.
     """
     out.write('    def Camera "camera"\n    {\n')
     out.write("        float focalLength = 35\n")
@@ -179,8 +198,8 @@ def write_camera(out: TextIO, position: Vector, tilt: float) -> None:
         ' "xformOp:rotateX"]\n'
     )
     out.write("    }\n\n")
-    # A distant light lights nothing here, since CPU devices sample only the
-    # lights that have an area. This sphere, 100 m away, stands for the sun.
+    # This sphere stands for the sun. It has a radius of 10 m, 100 m from the
+    # middle of the scene.
     out.write('    def SphereLight "sun"\n    {\n')
     out.write("        float inputs:radius = 10\n")
     out.write("        float inputs:intensity = 100\n")
@@ -306,9 +325,12 @@ def cloud(
 ) -> None:
     """Writes the cloud: `triangles` equilateral triangles.
 
-    The triangles' centres are uniform in [-1, 1]³. Each triangle lies in a
-    random plane, at a random angle. Its edge is 2 / cbrt(triangles), so
-    the cloud's opacity does not depend on its size.
+    The triangles' centres are spread evenly over the cube [-1, 1]³. Each
+    triangle lies in a random plane, at a random angle.
+
+    Its edge is 2 / ∛triangles, about the distance between two centres. For
+    a million triangles that is 2 / 100 = 0.02. The more triangles there are,
+    the smaller they get, and the gaps between them shrink alike.
     """
     del directory  # Unused: the scene names no other file.
     count = params["triangles"]
@@ -343,8 +365,10 @@ def forest(
 ) -> None:
     """Writes the forest: `instances` trees of three prototypes.
 
-    Each prototype is a trunk and a crown of `segments` sides each. The
-    trees are placed, turned and scaled at random over a 100 m square.
+    Each prototype is a trunk and a crown. The trunk is an open cylinder of
+    `segments` sides. The crown is a sphere of twice as many sides, in
+    `segments` rings. The trees are placed, turned and scaled at random over
+    a 100 m square.
     """
     del directory  # Unused: the scene names no other file.
     count = params["instances"]
@@ -416,7 +440,9 @@ def torus(
 ) -> tuple[list[Vector], list[int], list[int]]:
     """Returns a torus in the XY plane, facing +Z.
 
-    The torus has radii 1 and 0.35, and a cage of `rings` × `sides` quads.
+    A torus is a tube bent into a ring. The middle of this tube runs along a
+    circle of radius 1, and the tube has radius 0.35. Its cage has `rings`
+    quads around the ring, and `sides` around the tube.
     """
     points: list[Vector] = []
     for ring in range(rings):
@@ -490,8 +516,9 @@ def animated(
     """Writes the animated scene: frames 1 to `frames`.
 
     `spheres` spheres orbit at random speeds over a `grid` × `grid` quad
-    grid. The grid's points ripple. The spheres and the grid have a time
-    sample per frame each.
+    grid. The grid's points ripple. A time sample is a value that the scene
+    gives for one frame. The positions of the spheres and the points of the
+    grid have one for each frame.
     """
     del directory  # Unused: the scene names no other file.
     frames = params["frames"]
@@ -576,10 +603,12 @@ def cornell_box(
     """Writes the Cornell box: the example's layer under the benchmarks'
     settings.
 
-    The layer is in millimetres. Its bench images are `size` pixels square.
-    The example is a sublayer, named relative to `directory`, where the
-    scene is written. So the scene renders the example as the example
-    stands, and the scene's key does not depend on the example.
+    The scene is in millimetres. Its bench images are `size` pixels square.
+    The scene holds no copy of the example. It names the example's file as a
+    sublayer, a file that OpenUSD reads under this one, by its path from
+    `directory`, where the scene is written. So the scene renders the
+    example as the example stands. An edit of the example needs no new
+    scene, and the scene's key does not depend on it.
     """
     size = params["size"]
     write_header(

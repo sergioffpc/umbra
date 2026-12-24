@@ -2,22 +2,33 @@
 # Copyright The Umbra Authors
 """The versions manifest of the third-party submodules and their licenses.
 
-Every row of third_party/versions.md whose Path cell is code names four
-things of a submodule:
+umbra's libraries come from other projects, as git submodules: their
+repositories, at a given commit, under third_party/. Two questions matter for
+each. Is it the release that it says it is? And may umbra use and ship it?
+third_party/versions.md, the manifest, answers both in a table. This command
+checks that the answers are true.
 
+Every row of the table whose Path cell is code describes one submodule:
+
+- its name;
 - its path;
-- its upstream release tag;
+- its upstream release tag. Upstream is the project that the library comes
+  from;
 - the commit the tag points to;
-- its license, an SPDX expression.
+- its license, an SPDX expression. SPDX gives each license a short standard
+  name, such as ``Apache-2.0``.
 
-The command compares the license whole with LICENSES. A license of
-LIMITED_LICENSES is allowed only for the submodules it is limited to. The
-command checks three more rules:
+The command checks these rules:
 
-- Every gitlink of the tree is listed.
-- Every listed path is a gitlink at that commit.
+- Every submodule is listed.
+- Every listed path is a submodule at that commit. git records the commit of
+  a submodule in an entry called a gitlink.
 - The tag exists upstream, at the URL in .gitmodules, and points to that
-  commit, peeled when annotated.
+  commit. An annotated tag is an object of its own, which names a commit. The
+  command follows it to that commit, which git calls to peel the tag.
+- The license is on the list LICENSES. The command compares the expression
+  whole. A license of LIMITED_LICENSES is allowed only for the submodules
+  that it is limited to.
 
 The command needs git and access to the upstream repositories. deps
 --bump-submodules and image --verify-toolchain read the manifest through
@@ -54,8 +65,9 @@ LICENSES = frozenset(
         "libtiff",
     }
 )
-# Licenses allowed only for the submodules named. FFmpeg's LGPL is one. A
-# release may ship FFmpeg as shared libraries only, with their source
+# Licenses allowed only for the submodules named, since each asks something
+# of whoever ships the library. FFmpeg's LGPL is one. A release may ship
+# FFmpeg as shared libraries only, with their source
 # (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
 LIMITED_LICENSES = types.MappingProxyType(
     {"LGPL-2.1-or-later": frozenset({"third_party/FFmpeg"})}
@@ -125,7 +137,7 @@ def find(path: str) -> Entry | None:
 
 
 def gitlinks() -> dict[str, str]:
-    """Returns the commit of every gitlink of HEAD's tree, by path."""
+    """Returns the commit of every submodule of HEAD's tree, by path."""
     links = {}
     for line in git.run("ls-tree", "-r", "HEAD").splitlines():
         info, path = line.split("\t", 1)

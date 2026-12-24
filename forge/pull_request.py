@@ -2,7 +2,12 @@
 # Copyright The Umbra Authors
 """The branch name, commits, title and description of a pull request.
 
-On a pull request event, the pull request is that of the event. On another
+umbra's history is read by people and by programs: git-cliff writes the
+changelog from the messages of the commits. So a pull request must follow
+rules that no compiler checks, on its names and messages. This command checks
+them.
+
+The pull request. On a pull request event, it is that of the event. On another
 event, such as a dispatched run, it is the open pull request whose head is
 the branch of the run. When there is none, the command skips the checks with
 a notice.
@@ -11,33 +16,41 @@ The checks form two sets, one per flavor. The checks of a set run in order,
 and stop at the first that fails.
 
 ``ci --branch-and-commits`` checks the branch and its commits. The
-conventions job of the ci workflow runs it:
+ci-conventions job of the ci workflow runs it:
 
-1. The branch name follows git flow. Dependabot's branches
-   (dependabot/<ecosystem>/<dependency>) are exempt.
-2. Every commit has a signature that GitHub verified. Every commit is a
-   Conventional Commit that carries its author's Developer Certificate of
-   Origin sign-off. Bots, such as Dependabot and the submodules workflow,
-   are exempt from the sign-off.
-   a. Merge commits are allowed only in release and hotfix pull requests,
-      into main or develop. Such a merge commit is the merge of main that
-      the branch carries into develop. The check verifies its signature,
-      and not its message.
+1. The branch name follows git flow, the scheme in which a name starts with
+   the kind of the branch, such as feature/ or release/. Dependabot's
+   branches (dependabot/<ecosystem>/<dependency>) are exempt. Dependabot is
+   GitHub's bot that updates dependencies.
+2. Every commit has a signature that GitHub verified, which proves who made
+   it. Every commit is a Conventional Commit: its first line has the form
+   ``type(scope): summary``. It carries its author's sign-off, a line by
+   which the author certifies the right to submit the work (the Developer
+   Certificate of Origin). Bots, such as Dependabot and the submodules
+   workflow, are exempt from the sign-off.
+   a. A merge commit joins two branches. It is allowed only in release and
+      hotfix pull requests, into main or develop. Such a merge commit is the
+      merge of main that the branch carries into develop. The check verifies
+      its signature, and not its message.
    b. A release or hotfix pull request into main checks only its commits
       that are not on develop. Those on develop passed these checks in
       their own pull requests.
    c. GitHub lists at most MAX_COMMITS commits of a pull request. So a pull
-      request with that many commits or more fails.
+      request with that many commits or more fails, since some may be
+      missing from the list.
 
 ``ci --title-and-description`` checks what the author writes on GitHub. The
-pull-request workflow runs it, on the ``edited`` event too:
+pull-request workflow runs it, also when the author edits either:
 
-1. The title is a Conventional Commit. Features and bugfixes are
-   squash-merged, and the title becomes the commit header on develop.
+1. The title is a Conventional Commit. The commits of a feature or a bugfix
+   become one commit on develop as they merge, a squash merge, and the title
+   becomes its first line.
 2. The description names, by its path, every reference image
    (tests/references/*.exr) that the pull request changes, adds or removes.
-   The description says why each changed, and shows the old image, the new
-   one and their difference (CONTRIBUTING.md, Pull requests).
+   A reference image is what a test compares umbra's render with. A changed
+   one means that umbra renders something else. So the description says why
+   each changed, and shows the old image, the new one and their difference
+   (CONTRIBUTING.md, Pull requests).
 
 The command needs the GitHub Actions variables GITHUB_EVENT_NAME,
 GITHUB_EVENT_PATH, GITHUB_REF_NAME and GITHUB_REPOSITORY. It needs gh,

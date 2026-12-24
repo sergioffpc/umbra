@@ -2,14 +2,40 @@
 # Copyright The Umbra Authors
 """The ELF files under some paths, and the libraries they need.
 
-The module holds the helpers of the ELF rules ``no_gcc_runtime``,
-``no_libcuda`` and ``no_sve``, and the driver they share (audit). An ELF file
-is a regular file, not a symbolic link, that starts with the ELF magic number.
+ELF is the format of Linux's programs and libraries (Executable and Linkable
+Format). An ELF file holds machine code, and beside it what the system needs
+to run it.
+
+Why umbra checks its ELF files. A program rarely holds all its code. The
+file names other files, its shared libraries, and Linux loads them when the
+program starts. If one is missing, the program does not start. The machine
+that builds umbra has every library, so nothing goes wrong there. It goes
+wrong on a user's machine. So forge reads what each file needs, and refuses
+the wrong needs. Three modules hold the rules: ``no_gcc_runtime``,
+``no_libcuda`` and ``no_sve``. This module holds what they share: how to find
+the ELF files, how to read them, and the loop over them (audit).
+
+A file is an ELF file when it starts with four given bytes, 0x7F and "ELF",
+its magic number. The module takes regular files, and no symbolic links.
+
 The module reads three things of an ELF file:
 
-- its machine, from its header;
-- its NEEDED entries, with llvm-readelf;
-- the libraries it loads, through its dependencies too, with ldd.
+- its machine, the kind of processor its code is for, from its header, the
+  fixed fields at its start;
+- its NEEDED entries, with llvm-readelf. Each names one library that the
+  file itself needs;
+- the libraries it loads, with ldd. These are the needed ones, those that
+  they need, and so on:
+
+    umbra ──NEEDED──▶ liba.so ──NEEDED──▶ libb.so
+      └────────────── ldd lists both ────────┘
+
+  ldd also says "not found" of a library that the machine lacks.
+
+Source:
+
+- "System V Application Binary Interface", chapters 4 and 5; the header of an
+  object file and its dynamic section.
 """
 
 from collections.abc import Callable, Iterator, Sequence
@@ -20,11 +46,13 @@ import sys
 from forge import github
 
 MAGIC = b"\x7fELF"
-# The offset of e_ident[EI_DATA], the header's byte order, and its values.
+# Where the header holds the file's byte order, e_ident[EI_DATA], and its two
+# values. The byte order says which byte of a number comes first in the file:
+# the lowest one (LSB, little-endian) or the highest one (MSB, big-endian).
 EI_DATA = 5
 ELFDATA2LSB = 1
 ELFDATA2MSB = 2
-# The offset of e_machine, the header's 16-bit machine field.
+# Where the header holds the machine, e_machine, a number of 2 bytes.
 E_MACHINE = 18
 # The e_machine of arm64 (AArch64).
 EM_AARCH64 = 183
@@ -70,9 +98,8 @@ def is_elf(path: str) -> bool:
 def machine(path: str) -> int | None:
     """Returns the e_machine of an ELF file's header.
 
-    Returns None when the header cannot be read.
-
-    e_machine is in the byte order that e_ident[EI_DATA] gives.
+    The function reads it in the byte order that e_ident[EI_DATA] gives. It
+    returns None when the header cannot be read.
     """
     end = E_MACHINE + 2
     try:
@@ -94,7 +121,8 @@ def audit(
     """Checks the ELF files under the given paths with one rule.
 
     The function reports each error. It also fails when there is no ELF file
-    at all, as for a wrong path.
+    at all. The path is then most likely wrong, and a check of nothing must
+    not pass.
 
     Args:
         paths: Files or directories.
@@ -151,7 +179,8 @@ def run(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
 def needed(path: str) -> list[str]:
     """Returns the NEEDED lines of an ELF file's dynamic section.
 
-    A file without a dynamic section has none.
+    The dynamic section is the part that lists what the file needs as it is
+    loaded. A file without one needs no library.
 
     Raises:
         StepError: llvm-readelf cannot start.
