@@ -1,16 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The frames that `umbra render` renders. They are the time codes of
-// --frames, or else of the stage, --step apart, which is 1 by default.
-// Without either range, the default time alone renders.
+// The frames that one `umbra render` renders: at which time codes, and how
+// many.
 //
-// A frame renders at a USD time code. At that time code, the render delegate
-// syncs the stage, and the devices render every render product once. Within
-// a frame, motion blur spans the camera's shutter around the time code (see
-// include/umbra/render/frontend/delegate/motion.h). The stage's
-// timeCodesPerSecond maps time codes to seconds. A file stores that rate as an
-// exact fraction of frames over seconds.
+// The problem. An animation is a scene that changes over time. A render makes a
+// picture of it at some moments, one frame for each. The user may ask for all
+// of them, for some, or for every tenth one to have a quick look. And a scene
+// may have no animation at all.
+//
+// The solution. A frame is given by its time code, a position on the scene's
+// timeline (include/umbra/base/quantity/time_code.h). The frames are a range of
+// time codes and a step: the first, and then one every step, up to the last.
+// With `--frames=1..10 --step=4`:
+//
+//   time code   1    2    3    4    5    6    7    8    9    10
+//               ●                   ●                   ●
+//   frame       0                   1                   2
+//
+// Both ends are part of the range. The last time code gets a frame only when a
+// step falls on it, and 10 does not here.
+//
+// Where the range comes from. The first of these that is there:
+// 1. --frames;
+// 2. the range that the scene itself states, its start and end time codes;
+// 3. neither. The one frame is then at the default time, which stands for the
+//    scene without its animation.
+//
+// The step comes from --step. Without it, the step is 1. The scene also says
+// how many time codes pass in a second, which does not change what is rendered.
+// Each image file stores that rate
+// (include/umbra/coordinator/image/product_file.h).
+//
+// A frame is one time code, but motion blur needs a short span of time around
+// it, while the camera's shutter is open
+// (include/umbra/render/frontend/delegate/motion.h).
+//
+// Exact time codes. A computer cannot hold 0.1 exactly, so 3 × 0.1 gives
+// 0.30000000000000004. Such a number would show in the names of the files. So
+// each time code is rounded to 9 decimals, which gives 0.3. And each is
+// computed from its place in the range, as start + 3 × step. Adding the step
+// three times would also add up its errors, more with every frame.
 
 #pragma once
 
@@ -45,19 +75,17 @@ using FrameRange = render::frontend::session::TimeCodes;
 ParseStep(std::string_view text);
 
 // The frames that a render renders: the time codes from a range's start to
-// its end, both included, `step` apart. Without a range, they are the
-// default time alone. Each frame is rounded to a nanoframe, 10⁻⁹ of a time
-// code. So steps of 0.1 give 0.3, not 0.30000000000000004. Each frame is
-// computed from its index, not by adding steps. So rounding errors do not
-// accumulate over a long range.
+// its end, `step` apart. Without a range, they are the default time alone. The
+// object holds only the range and the step, and computes a time code when it is
+// asked for one. So a range of a million frames takes no more memory than one.
 class Frames {
  public:
   // The default time alone.
   Frames() = default;
 
   // The frames of `range`, `step` apart. Fails with kInvalidArgument when
-  // there are more than one process renders. That limit is 2⁵³, past which
-  // the frame indices are no longer exact.
+  // there are more than 2⁵³. A time code is computed from its frame's index as
+  // a double, which holds every whole number only up to there.
   [[nodiscard]] static std::expected<Frames, base::core::Error> Of(
       const FrameRange& range, base::quantity::TimeCodeInterval step);
 
@@ -69,8 +97,8 @@ class Frames {
   [[nodiscard]] std::optional<base::quantity::TimeCode> At(
       std::uint64_t index) const;
 
-  // The range of the frames as --frames or the stage gave it, not rounded to
-  // the step. None for the default time. Cheap.
+  // The range as --frames or the stage gave it. Its end need not be a frame.
+  // None for the default time. Cheap.
   [[nodiscard]] const std::optional<FrameRange>& range() const {
     return range_;
   }
@@ -79,7 +107,8 @@ class Frames {
   [[nodiscard]] base::quantity::TimeCodeInterval step() const { return step_; }
 
  private:
-  // The `count` frames of `range`, `step` apart. Of has checked `count`.
+  // The `count` frames of `range`, `step` apart. Of has computed `count`, and
+  // checked it.
   Frames(const FrameRange& range, base::quantity::TimeCodeInterval step,
          std::uint64_t count)
       : range_(range), step_(step), count_(count) {}

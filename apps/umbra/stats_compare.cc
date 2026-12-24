@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How `umbra stats --compare` lays out the comparison of two runs. See
-// apps/umbra/stats_compare.h.
+// How `umbra stats --compare` lays out the comparison of two runs. What a
+// comparison is, and what it marks, is in apps/umbra/stats_compare.h.
 //
-// 1. Read each frame's figures from its report: its time, its phases, and
-//    each device's rate and waiting, summed by the device's name.
-// 2. Pair the frames of the two runs by their names.
-// 3. Lay out each pair's figures, the new value first.
+// 1. Pair the frames of the two runs by their names. Runs that share no frame
+//    are an error.
+// 2. Read the figures of each frame from its report: its time, its phases, its
+//    rays and its IO.
+// 3. Write the figures, the new value first:
+//    a. For one pair, write its phases. Then read each device's rate, wait and
+//       rays, add them up by the device's name, and write them.
+//    b. For several pairs, add up the figures of each run, and write the
+//       totals. Then write one line per pair.
+// 4. Name the frames that one run alone holds.
+//
+// The JSON takes steps 1 and 2, and always holds both the totals and the pairs.
 
 #include "stats_compare.h"
 
@@ -46,7 +54,7 @@ using ::umbra::base::bridge::json::Value;
 // The share of a change beyond which a phase is marked: 5%.
 constexpr base::quantity::Fraction kMarkedShare(0.05F);
 
-// The time a phase must take in either run, per frame, for its mark to count.
+// The time that a phase must take in either run, per frame, to be marked.
 constexpr Seconds kMarkedTime{1.0};
 
 // The figures of one frame that a comparison shows, or their totals over
@@ -58,9 +66,9 @@ struct FrameFigures {
   Seconds render{};
   // The products' denoise and write.
   ProductTimes products;
-  // The sync's time of the slowest render node.
+  // The time of the frame's sync on the render node that took longest.
   Seconds sync{};
-  // The commit's time of the slowest render node.
+  // The time of the frame's commit on the render node that took longest.
   Seconds commit{};
   // The coordinator node's peak memory; over several frames, the largest.
   std::optional<base::quantity::Bytes> peak_rss_bytes;
@@ -76,7 +84,7 @@ struct FrameFigures {
 struct DeviceFigures {
   // The device's name, such as "cpu0".
   std::string name;
-  // Its passes per second.
+  // Its passes per second, over a time that includes its waits.
   double rate = 0.0;
   // Its time waiting for passes.
   Seconds waiting{};
@@ -105,15 +113,15 @@ FrameFigures FiguresOf(const Value& report) {
   return figures;
 }
 
-// The passes per second of `device`: its passes over the time it rendered
-// them, summed over its products.
+// The passes per second of `device`: its passes over the time it spent on its
+// products, its waits for passes included. It is 0 when it spent no time.
 double RateOf(const Value& device) {
   Seconds rendering{};
   for (const Value& product : Elements(device, "products")) {
     rendering += TimeOf(product, "seconds").value_or(Seconds());
   }
   const double passes = Number(device, "passes").value_or(0.0);
-  // A rate is passes per second.
+  // The passes and the seconds are both summed over the products.
   return rendering > Seconds::zero() ? passes / rendering.count() : 0.0;
 }
 
@@ -167,7 +175,8 @@ std::vector<DeviceFigures> DevicesOf(const Value& report) {
 }
 
 // The change from `was` to `now`, as a whole percentage with its sign:
-// "+10%", "−11%", or "0%". Empty when `was` is zero.
+// "+10%", "−11%", or "0%". Empty when `was` is zero, since no percentage of
+// zero gives `now`.
 std::string Change(double now, double was) {
   if (was == 0.0) {
     return {};
@@ -205,10 +214,10 @@ std::string SizesCompared(base::quantity::Bytes now,
                     static_cast<double>(was.Value())));
 }
 
-// Rays compared: their total, their rays per sample and their rate, each
-// "<now> (was <was>, <change>)". A figure either run cannot give is left
-// out. It takes no mark: the rays per sample and the rate tell a deeper scene
-// from a slower device, which a mark would not.
+// Rays compared: their total, their rays per sample and their rays per second,
+// each "<now> (was <was>, <change>)". A figure that either run cannot give is
+// left out. There is no mark. More rays per sample mean longer paths, and
+// fewer rays per second a slower device. A mark would not tell the two apart.
 std::string RaysCompared(const Rays& now, const Rays& was) {
   const auto per_sample = [](const Rays& rays) {
     return rays.samples > 0 ? static_cast<double>(rays.Total()) /
@@ -240,8 +249,8 @@ std::string RaysCompared(const Rays& now, const Rays& was) {
   });
 }
 
-// Whether a phase that took `was`, then `now`, changed beyond the noise: by
-// more than kMarkedShare, over kMarkedTime in either run.
+// Whether a phase that took `was`, then `now`, is marked: its time changed by
+// more than kMarkedShare of `was`, and is kMarkedTime or more in either run.
 bool IsMarked(Seconds now, Seconds was) {
   return std::max(now, was) >= kMarkedTime && was > Seconds::zero() &&
          std::chrono::abs(now - was) > double{kMarkedShare.Value()} * was;
@@ -407,8 +416,8 @@ std::vector<const Value*> FramesOnlyIn(std::span<const FrameFile> frames,
   return only;
 }
 
-// Whether the frame of `next` follows the frame of `report`, one time code
-// later.
+// Whether the frame of `next` follows the frame of `report`: both have a time
+// code, the first is a whole number, and the second is one more.
 bool IsNextFrame(const Value& report, const Value& next) {
   const std::optional<double> frame = Number(report, "frame");
   const std::optional<double> following = Number(next, "frame");
@@ -505,8 +514,9 @@ PairTotals TotalsOf(std::span<const FramePair> pairs) {
   return totals;
 }
 
-// A phase's total time over `frames` frames, compared, with its mean a
-// frame. Its mark goes by the mean, as a frame's would.
+// A phase's total time over `frames` frames, compared, with its mean time per
+// frame. The mean decides the mark, so a phase has the same limit of a second
+// here as in the comparison of one frame.
 std::string TotalText(Seconds now, Seconds was, std::size_t frames) {
   const double count = static_cast<double>(std::max<std::size_t>(frames, 1));
   return std::format("{}, {} per frame (was {}){}", DurationsCompared(now, was),

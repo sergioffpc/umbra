@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How `umbra stats` finds, reads and joins the stats files of a scene's
-// runs. See apps/umbra/stats_files.h.
+// How `umbra stats` finds, reads and joins the stats files of a scene's runs.
+// What it joins, and what it refuses, is in apps/umbra/stats_files.h.
 //
-// 1. List the stats files of each run directory. A missing directory holds
-//    none.
-// 2. Parse each file, and check that it is an object of umbra's schema.
-// 3. Count the files of each run that has not completed.
-// 4. Sort the files of every run by their frames' time codes. The default
-//    time comes first. Two neighbors of the same frame name a frame that
-//    two runs hold.
+// 1. For each run:
+//    a. List the stats files of its directory. A directory that does not exist
+//       holds none.
+//    b. Parse each file, and check that its schema is umbra's.
+//    c. If the run has not completed, note how many files it has.
+// 2. Sort the files of all the runs by their frames' time codes. The default
+//    time comes first.
+// 3. Look at each file and the one after it. In a sorted list, two files of the
+//    same frame are neighbors. So two neighbors with the same time code are a
+//    frame that two runs hold.
 
 #include "stats_files.h"
 
@@ -98,8 +101,9 @@ std::expected<std::string, Error> ReadFile(const std::filesystem::path& path) {
 }
 
 // Reads and checks the stats file at `path`. Fails with kInvalidArgument,
-// naming the file, when it is not JSON, not an object, or of another
-// schema. Fails with kUnavailable when it cannot be read.
+// naming the file, when it is not JSON, or is of another schema. JSON that is
+// not an object has no schema. Fails with kUnavailable when the file cannot be
+// read.
 std::expected<FrameFile, Error> ReadFrame(const std::filesystem::path& path) {
   const auto text = ReadFile(path);
   if (!text.has_value()) {
@@ -182,7 +186,8 @@ std::expected<void, Error> ReadRun(const RunToJoin& run, JoinedRuns& joined) {
   return {};
 }
 
-// The frames that two neighbors of `frames`, sorted, both hold.
+// The frames that two runs hold: each time code that two neighbors of `frames`
+// share. `frames` is sorted by time code.
 std::vector<coordinator::directory::FrameHeldTwice> HeldTwice(
     std::span<const FrameFile> frames) {
   std::vector<coordinator::directory::FrameHeldTwice> twice;

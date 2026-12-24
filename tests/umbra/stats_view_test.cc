@@ -5,7 +5,7 @@
 // (apps/umbra/stats_view.h). The tests check that:
 // - a frame shows its time by phase, its products, its render nodes and
 //   their devices, one figure or one subject per line;
-// - a lost render node shows the coordinator node's measures of it alone;
+// - a lost render node shows only what the coordinator node measured of it;
 // - --node keeps one render node, and names those there are when it is
 //   missing;
 // - a run of several frames shows its totals, how its frames' times
@@ -19,8 +19,8 @@
 //   frames fired it;
 // - the joined JSON holds the reports and their totals.
 //
-// The reports are written here as the coordinator node writes them, from the
-// stats file of a render of examples/cornell_box.usda.
+// The tests write the reports themselves, with the fields that the coordinator
+// node writes. The figures are those of a render of examples/cornell_box.usda.
 
 #include "stats_view.h"
 
@@ -103,7 +103,7 @@ std::string Report(std::string_view frame, double seconds,
       frame, seconds, nodes, members);
 }
 
-// A render node lost during the frame, as the coordinator node reports it.
+// Render node 2, lost during the frame, as the coordinator node reports it.
 constexpr std::string_view kLostNode =
     R"(,{"number":2,"host":"render-02","passes":128,"films":4,)"
     R"("received_bytes":1048576,"rate":4.3,"passes_returned":6,)"
@@ -138,6 +138,8 @@ bool HasLine(std::string_view text, std::string_view line) {
          text.starts_with(std::format("{}\n", line));
 }
 
+// One frame shows every section, and each figure in its place. What is zero or
+// absent shows no line: the frame synced no instancer, and diced no mesh.
 TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
   const auto text = FrameText(Parsed(Report("null", 9.34)), std::nullopt);
   ASSERT_TRUE(text.has_value()) << text.error().message();
@@ -216,6 +218,8 @@ constexpr std::string_view kLoadIo = R"("read_bytes":0,"written_bytes":0})";
 constexpr std::string_view kWriteIo =
     R"("read_bytes":0,"written_bytes":1875968})";
 
+// Bytes over network mounts follow those of the disks. The load read and wrote
+// some. The write read none, so only what it wrote shows.
 TEST(StatsViewTest, TheIoLinesShowTheBytesOfNetworkMounts) {
   std::string report = Replaced(
       Report("null", 9.34), kLoadIo,
@@ -270,6 +274,8 @@ TEST(StatsViewTest, TheScenesFileSystemShowsItsKind) {
       << *text;
 }
 
+// Network bytes that are zero, or null on a machine without a network mount,
+// are left out. The load has zeros and the write has nulls.
 TEST(StatsViewTest, TheIoLinesLeaveOutNullOrZeroNetworkBytes) {
   std::string report =
       Replaced(Report("null", 9.34), kLoadIo,
@@ -319,6 +325,8 @@ TEST(StatsViewTest, TheFilmsLineHasNoRateOverNoTime) {
       << *text;
 }
 
+// A render node that was lost sent no figures of its own. It shows its passes,
+// those that came back, and its films, without a rate.
 TEST(StatsViewTest, ALostRenderNodeShowsTheCoordinatorNodesMeasuresAlone) {
   const auto text =
       FrameText(Parsed(Report("1001", 9.34, kLostNode)), std::nullopt);
@@ -336,6 +344,8 @@ TEST(StatsViewTest, ALostRenderNodeShowsTheCoordinatorNodesMeasuresAlone) {
       << *text;
 }
 
+// With --node=2, the text has the run, the frame and render node 2, and nothing
+// else.
 TEST(StatsViewTest, NodeKeepsOneRenderNode) {
   const auto text =
       FrameText(Parsed(Report("1001", 9.34, kLostNode)), std::uint64_t{2});
@@ -349,6 +359,8 @@ TEST(StatsViewTest, NodeKeepsOneRenderNode) {
             "  films: 4 films, 1 MiB received\n");
 }
 
+// A --node that the frame does not have is refused, and the error lists those
+// it has.
 TEST(StatsViewTest, NodeNamesTheRenderNodesThereAre) {
   const auto text =
       FrameText(Parsed(Report("1001", 9.34, kLostNode)), std::uint64_t{3});
@@ -358,6 +370,9 @@ TEST(StatsViewTest, NodeNamesTheRenderNodesThereAre) {
             "stats: frame 1001 has no render node 3; it has 1, 2");
 }
 
+// Two frames, of 10 s and 12 s, show the whole text of a run. The times add up
+// to 22 s, and their median is 11 s. The render times are equal, so their
+// sparkline is flat.
 TEST(StatsViewTest, ARunShowsItsTotalsAndTheSpreadOfItsFrames) {
   const std::vector<FrameFile> frames = Frames({
       Report("1", 10.0, {}, kHint),
@@ -415,6 +430,9 @@ std::string PressureHint(std::string_view waited) {
       waited);
 }
 
+// Three of four frames fired the same rule, each with its own figure. The text
+// shows the hint of frame 2, the slowest of the three, and says that there were
+// three.
 TEST(StatsViewTest, ARunShowsTheHintsOfARuleOnceFromItsSlowestFrame) {
   const std::string text =
       RunText(Frames({
@@ -433,6 +451,8 @@ TEST(StatsViewTest, ARunShowsTheHintsOfARuleOnceFromItsSlowestFrame) {
       << text;
 }
 
+// A frame stands out when it takes over 1.5 times the median. The median is 10
+// s, so the frame of 16 s does, and the one of exactly 15 s does not.
 TEST(StatsViewTest, ARunNamesTheFramesOverOneAndAHalfTimesTheMedian) {
   const std::string text = RunText(Frames({
                                        Report("1", 10.0),
@@ -445,6 +465,8 @@ TEST(StatsViewTest, ARunNamesTheFramesOverOneAndAHalfTimesTheMedian) {
   EXPECT_TRUE(HasLine(text, "  frames over 1.5× the median: 2")) << text;
 }
 
+// Ten of 21 frames stand out: they take 9 s, and the median is 1 s. The line
+// names the first eight, and counts the other two.
 TEST(StatsViewTest, ARunNamesEightOutliersAndCountsTheRest) {
   std::vector<std::string> reports;
   for (int frame = 1; frame <= 21; ++frame) {
@@ -473,6 +495,8 @@ std::vector<FrameFile> FramesWithANetworkLoad() {
   });
 }
 
+// The total has the network bytes of the one frame that holds any. The rate is
+// over the 500 ms blocked: 1.2 GiB and 4 MiB in half a second are 2.6 GB/s.
 TEST(StatsViewTest, ARunSumsTheBytesOfNetworkMounts) {
   const std::string text = RunText(FramesWithANetworkLoad(), {});
   EXPECT_TRUE(HasLine(text,
@@ -483,6 +507,8 @@ TEST(StatsViewTest, ARunSumsTheBytesOfNetworkMounts) {
       << text;
 }
 
+// The JSON has the same sums as the text. The write has no network figure, so
+// none of its own shows.
 TEST(StatsViewTest, TheJoinedTotalsHoldTheBytesOfNetworkMounts) {
   const Value joined = JoinedReport(FramesWithANetworkLoad());
   const Value* const totals = base::bridge::json::Find(joined, "totals");
@@ -496,6 +522,8 @@ TEST(StatsViewTest, TheJoinedTotalsHoldTheBytesOfNetworkMounts) {
       << *written;
 }
 
+// The JSON holds each report as it was read, and the sums of the two frames. No
+// write was measured as blocked, so that member is left out.
 TEST(StatsViewTest, TheJoinedReportHoldsTheReportsAndTheirTotals) {
   const std::vector<FrameFile> frames = Frames({
       Report("1", 10.0),

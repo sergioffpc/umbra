@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How `umbra stats` reads the fields of a stats file and formats the parts
-// of a line. See apps/umbra/stats_fields.h.
+// How `umbra stats` reads the fields of a stats file, and writes the parts of a
+// line. What they are for is in apps/umbra/stats_fields.h.
+//
+// The JSON bridge keeps a number as it is written in the file: as a whole
+// number without a sign, as one with a sign, or as a decimal
+// (include/umbra/base/bridge/json/json.h). A figure that may have decimals
+// takes any of the three. A count takes only the first.
 
 #include "stats_fields.h"
 
@@ -109,7 +114,7 @@ std::string Duration(Seconds time) {
 }
 
 std::string Percentage(Seconds part, Seconds whole) {
-  // A share of two times is the ratio of their counts in one unit.
+  // Both times are in seconds, so the ratio of their counts is the share.
   return std::format("{:.0}",
                      base::quantity::ShareOf(part.count(), whole.count()));
 }
@@ -162,7 +167,7 @@ std::string BytesRatePart(std::optional<base::quantity::Bytes> bytes,
   if (!bytes.has_value() || !time.has_value() || *time <= Seconds::zero()) {
     return {};
   }
-  // A rate is bytes per second.
+  // `time` counts seconds, so this is bytes per second.
   const std::string rate = base::diagnostic::FormatRate(
       static_cast<double>(bytes->Value()) / time->count(), "B");
   return label.empty() ? rate : std::format("{} {}", rate, label);
@@ -220,8 +225,8 @@ std::optional<Rays> DeviceRaysOf(const Value& device,
       .bounce = Count(*traced, "bounce").value_or(0),
       .shadow = Count(*traced, "shadow").value_or(0),
   };
-  // A device's products are in the frame's order, so each takes the pixels
-  // of the frame's product beside it.
+  // The device lists its products in the order the frame does. So the two lists
+  // go side by side, and each product finds its pixels.
   for (const auto& [product, frame_product] :
        std::views::zip(Elements(device, "products"), products)) {
     rays.samples += Count(product, "passes").value_or(0) *

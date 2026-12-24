@@ -1,43 +1,67 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The stats report that every `umbra render` writes
-// (docs/adr/0023-phases-are-timed-and-reported.md). It is one file per
-// frame, `stats.<frame>.json`, in the run directory beside the frame's
-// images (include/umbra/coordinator/directory/run_directory.h). Each file holds
-// the coordinator node's report of its frame as one JSON object
-// (include/umbra/coordinator/run/frame_report.h). The file is written when the
-// frame's report is made.
+// The stats report: the file of figures that every `umbra render` writes for
+// each frame (docs/adr/0023-phases-are-timed-and-reported.md). This file owns
+// what the file is, how it is named and how it is written.
 //
-// `<frame>` is the number that the frame's files carry, such as `0012` or
-// `0012.5` (see FrameNumber in include/umbra/contract/product/outputs.h). So
-// `stats.0012.json` sorts beside `beauty.0012.exr`. A run of the default
-// time alone writes `stats.json`. This file owns the report's schema.
-// apps/umbra/diagnostics.md documents the schema for its readers.
+// The problem. The render of a frame is over, and the user asks why it took so
+// long. umbra measured it: the time of each phase, the memory, the rays, the
+// waits (include/umbra/coordinator/run/frame_report.h). The log shows a
+// summary, but the log scrolls away, and a script cannot read it. The figures
+// have to stay, in a form that a program reads.
 //
-// A file stands alone. Besides its frame's figures, it holds the schema's
-// version and the run's identity: umbra's version and commit, the scene,
-// and the render settings prim. A file copied out of its run directory then
-// still says what it measured, and so do the files of several runs put
-// together. Each render node's entry holds its own load of the stage, with
-// the first frame that the render node rendered.
+// The solution. The coordinator node, which directs the render, writes the
+// figures of each frame as one JSON object, into a file beside the frame's
+// images:
 //
-// Sizes and counts are integers, and times are seconds, as numbers. A
-// field's name gives its unit (`…_bytes`, `seconds`). The schema's version
-// is 1 while umbra's version is 0.X.Y. A change to a field, even a breaking
-// one, keeps it (CONTRIBUTING.md, "Formats that outlive a build").
+//   output/shot010/final/1-24/
+//   ├── beauty.0012.exr
+//   ├── stats.0012.json
+//   └── ...
 //
-// The coordinator node's thread builds and writes a frame's file once the
-// frame's report is made and its products are written:
-// 1. The file is written whole to a temporary file beside it,
-//    `stats.<frame>.json.tmp`.
-// 2. The temporary file is renamed over the file's name. rename(2) replaces
-//    a name in one step.
-// So no reader ever finds half a frame under a frame's name. A run killed
-// while it writes leaves at most the temporary file. Rendering a frame
-// again replaces only that frame's file, as a resumed run does with the
-// frame it was suspended in. The render farm tasks that share a root never
-// share a file, because each writes in its own run directory.
+// `umbra stats` reads these files (apps/umbra/stats_view.h), and so can any
+// script. apps/umbra/diagnostics.md describes every field for the people who
+// read them.
+//
+// The name. The number is the one that umbra puts into the names of its own
+// files: `0012` for time code 12, and `0012.5` for 12.5 (FrameNumber in
+// include/umbra/contract/product/outputs.h). So the two files of a frame sort
+// to the same place. A run of the default time, that of a scene without
+// animation, writes `stats.json`.
+//
+// A file stands alone. People copy these files elsewhere, and put those of
+// several runs together. So each file also says what it measured: the version
+// and the commit of umbra, the scene, and the render settings. A render node
+// loads the stage once, before its first frame, so its load is in the file of
+// that frame.
+//
+// Units. A size or a count is an integer, and a time is a number of seconds.
+// The name of the field says which: `peak_rss_bytes`, `render_seconds`.
+//
+// The schema. The schema is the set of fields and what each means. Its version
+// is the first member of the file, so that a program can refuse a file it does
+// not understand. The version is 1 while umbra's own version is 0.X.Y, even
+// when a field changes (CONTRIBUTING.md, "Formats that outlive a build").
+//
+// Half a file. A run may be killed at any moment, also while it writes. A
+// program that then read the file would find half an object. So the file is
+// written in two steps:
+//
+// 1. The whole text goes into a temporary file beside it,
+//    `stats.0012.json.tmp`.
+// 2. The temporary file is renamed to `stats.0012.json`. The kernel replaces a
+//    name in one step (rename(2)).
+//
+// Whoever opens `stats.0012.json` finds either all of it or none. A run that is
+// killed while it writes leaves the `.tmp` file at most.
+//
+// A frame rendered again. A run that crashed goes on from its last checkpoint,
+// and renders again the frames that finished after it
+// (include/umbra/coordinator/checkpoint/checkpoint.h). The new file of such a
+// frame replaces the old one, and the other frames keep theirs. Two tasks of a
+// render farm never write the same file, because each has a run directory of
+// its own.
 
 #pragma once
 
@@ -57,17 +81,19 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra {
 
-// The version of the schema that the files follow. apps/umbra/diagnostics.md
-// documents the schema.
+// The version of the schema that the files follow. `umbra stats` refuses a file
+// of any other.
 inline constexpr int kStatsSchema = 1;
 
-// What a run is. It is the same in the file of each of the run's frames.
+// What a run renders, and with which umbra. It is the same in the file of each
+// of the run's frames.
 struct RunIdentity {
   // The build of umbra that renders the run
-  // (include/umbra/base/core/build.h). The file holds its version whole, such
-  // as "0.1.0", and its commit abbreviated, as base::core::Abbreviated gives
-  // it. The commit ends with "-dirty" when the built tree has changes. It
-  // is written as null when unknown.
+  // (include/umbra/base/core/build.h). The file holds two things of it:
+  // - its version, such as "0.1.0";
+  // - its commit, abbreviated as base::core::Abbreviated does. The commit ends
+  //   with "-dirty" when umbra was built from changed files. It is null when
+  //   unknown.
   base::core::Build build;
   // The scene's path, as the command line gave it.
   std::string scene;

@@ -19,8 +19,8 @@
 // - the JSON holds each run's identity and totals, each frame's pair of
 //   figures, and the frames one run alone holds.
 //
-// The reports are written here as the coordinator node writes them, with only
-// the fields the comparison reads.
+// The tests write the reports themselves, with only the fields that the
+// comparison reads.
 
 #include "stats_compare.h"
 
@@ -115,8 +115,8 @@ FrameFile Frame(const Figures& figures) {
                                        : base::bridge::json::Value()};
 }
 
-// The frame of the base run, and the same frame of a run that renders it
-// faster with a later build.
+// The frame of the base run, and the same frame of a run by a later build,
+// which renders it faster.
 const Figures kBase{};
 const Figures kFaster{
     .umbra = "0.6.0",
@@ -136,6 +136,9 @@ const Figures kFaster{
     .device_members = {},
 };
 
+// Each figure shows its new value, the base's and the change. The render and
+// the commit are marked. The write changed by 2% and took under a second, and
+// the sync changed by 1%, so neither is.
 TEST(StatsCompareTest, AFrameShowsEachPhaseNewFirstThenTheBaseAndTheChange) {
   const std::vector<FrameFile> base = {Frame(kBase)};
   const std::vector<FrameFile> current = {Frame(kFaster)};
@@ -169,8 +172,9 @@ Figures WithRays(Figures figures) {
 }
 
 // A device compares its rays, their rays per sample and their rate, without
-// a mark: the same rays per sample at a higher rate is a faster device. The
-// totals of several frames compare the run's rays.
+// a mark. The rays per sample are the same in both runs and the rate is higher,
+// so the device is faster and the scene is not simpler. The totals of several
+// frames compare the rays of the whole run.
 TEST(StatsCompareTest, ADeviceAndTheTotalsCompareTheirRays) {
   const std::vector<FrameFile> base = {Frame(WithRays(kBase))};
   const std::vector<FrameFile> current = {Frame(WithRays(kFaster))};
@@ -209,6 +213,8 @@ FrameFile FrameAt(std::string_view frame, double seconds, double render) {
   return Frame(figures);
 }
 
+// The runs share frames 1 and 2, so the totals cover those two alone. Frame 3
+// is only in the base and frame 4 only in the new run, and each is named.
 TEST(StatsCompareTest, FramesShowTheTotalsOfThoseInBothAndALineEach) {
   const std::vector<FrameFile> base = {
       FrameAt("1", 10.0, 8.0),
@@ -241,9 +247,12 @@ TEST(StatsCompareTest, FramesShowTheTotalsOfThoseInBothAndALineEach) {
             "Only in the new run: frame 4\n");
 }
 
+// The mark of a total looks at the mean time per frame, so that a long run does
+// not mark what one frame would not.
 TEST(StatsCompareTest, ATotalIsMarkedByItsTimeAFrame) {
-  // Each frame renders in 600 ms, then 300 ms: half the time, but under a
-  // second a frame. Their sum, 1.80 s, is not marked.
+  // Each frame renders in 600 ms in the base, and in 300 ms in the new run.
+  // That is half the time, but under a second per frame. So the line has no
+  // mark, though the base's sum is 1.80 s.
   const std::vector<FrameFile> base = {
       FrameAt("1", 1.0, 0.6),
       FrameAt("2", 1.0, 0.6),
@@ -261,6 +270,8 @@ TEST(StatsCompareTest, ATotalIsMarkedByItsTimeAFrame) {
       << *text;
 }
 
+// Three frames or more that follow each other are named by the first and the
+// last. A long list then stays short.
 TEST(StatsCompareTest, ConsecutiveFramesOfOneRunAreNamedAsARange) {
   std::vector<FrameFile> base = {FrameAt("1", 1.0, 0.6)};
   for (const std::string_view frame : {"5", "25", "26", "27", "28"}) {
@@ -302,6 +313,9 @@ FrameFile TwoRenderNodes(std::uint64_t passes, std::string_view device) {
                                        : base::bridge::json::Value()};
 }
 
+// Two render nodes each have a cpu0. Their rates add up, 15 and 15 passes per
+// second to 30, and so do their waits. The base alone has a gpu0, which is
+// named.
 TEST(StatsCompareTest, DevicesAreSummedOverTheRenderNodesByTheirName) {
   const std::vector<FrameFile> base = {TwoRenderNodes(100, "gpu0")};
   const std::vector<FrameFile> current = {TwoRenderNodes(150, "")};
@@ -315,6 +329,8 @@ TEST(StatsCompareTest, DevicesAreSummedOverTheRenderNodesByTheirName) {
       << *text;
 }
 
+// Without a frame in common there is nothing to compare. The error lists the
+// frames of each run.
 TEST(StatsCompareTest, RunsThatShareNoFrameAreRefused) {
   const std::vector<FrameFile> base = {FrameAt("1", 10.0, 8.0),
                                        FrameAt("2", 10.0, 8.0)};
@@ -327,6 +343,8 @@ TEST(StatsCompareTest, RunsThatShareNoFrameAreRefused) {
             "this run has frame 3");
 }
 
+// A run may be compared with a run of another scene. The text then says so,
+// since the change may come from the scene and not from umbra.
 TEST(StatsCompareTest, ABaseOfAnotherSceneIsNamedWithAWarning) {
   Figures other = kBase;
   other.scene = "examples/other.usda";
@@ -346,7 +364,7 @@ TEST(StatsCompareTest, ABaseOfAnotherSceneIsNamedWithAWarning) {
 
 // A frame at time code `frame` whose render node loaded its stage from NFS,
 // blocked for `blocked` seconds, and sent `received` bytes of films. The
-// product's write wrote 31.6 MiB to the disk in 1 ms.
+// product's write wrote 31.6 MiB to the disk, blocked for 1 ms.
 FrameFile FrameWithIo(std::string_view frame, double blocked,
                       std::uint64_t network_read, std::uint64_t received) {
   const std::string node =
@@ -362,6 +380,8 @@ FrameFile FrameWithIo(std::string_view frame, double blocked,
   return Frame(figures);
 }
 
+// The IO figures follow the phases. The network bytes that the load wrote are
+// zero in both runs, and are left out.
 TEST(StatsCompareTest, AFrameComparesItsIo) {
   const std::vector<FrameFile> base = {
       FrameWithIo("1001", 0.4, 1073741824, 1048576)};
@@ -380,6 +400,7 @@ TEST(StatsCompareTest, AFrameComparesItsIo) {
       << *text;
 }
 
+// Over two frames, each IO figure is the sum of the two.
 TEST(StatsCompareTest, TheTotalsCompareTheIoSummed) {
   const std::vector<FrameFile> base = {
       FrameWithIo("1", 0.4, 1073741824, 1048576),
@@ -411,6 +432,8 @@ std::string JsonOf(const base::bridge::json::Value* UMBRA_NULLABLE value) {
   return text.has_value() ? *text : std::string();
 }
 
+// The JSON says the same as the text of the same runs: the totals of frames 1
+// and 2, the pair of each, and frames 3 and 4 as those of one run.
 TEST(StatsCompareTest, TheJsonHoldsTotalsPairsAndTheFramesOfOneRun) {
   const std::vector<FrameFile> base = {
       FrameAt("1", 10.0, 8.0),
@@ -458,6 +481,8 @@ TEST(StatsCompareTest, TheJsonHoldsTotalsPairsAndTheFramesOfOneRun) {
             R"("commit_seconds":3.12,"peak_rss_bytes":1073741824}})");
 }
 
+// The IO figures come after the others, in the totals and in each pair. Those
+// that are zero stay, since a script may want them.
 TEST(StatsCompareTest, TheJsonHoldsTheIoOfEachRun) {
   const std::vector<FrameFile> base = {
       FrameWithIo("1", 0.4, 1073741824, 1048576)};

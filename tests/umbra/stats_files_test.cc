@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks how `umbra stats` joins the stats files of a settings' runs
+// Checks how `umbra stats` joins the stats files of a scene's runs
 // (apps/umbra/stats_files.h). The tests check that:
 // - the runs' files are joined in the order of their frames;
 // - the temporary file of a write in progress is left out;
-// - a frame two runs hold is refused, naming the frame and both runs;
-// - a run that has not completed joins with its written frames, and is
+// - a frame that two runs hold is refused, naming the frame and both runs;
+// - a run that has not completed joins with the frames it has written, and is
 //   counted;
-// - runs with no stats file, a file that is not JSON, and a file of
-//   another schema are refused, naming the file;
+// - runs with no stats file are refused;
+// - a file that is not JSON, or of another schema, is refused, naming the file;
 // - a frame is found by its name, and a missing one names those there are.
 //
 // Each test writes its runs into a settings' directory of its own, under
@@ -94,6 +94,9 @@ class StatsFilesTest : public testing::Test {
   std::filesystem::path directory_;
 };
 
+// The frames come in the order of their time codes, whichever run they are
+// from, and the default time first. A temporary file and an image beside them
+// are left out.
 TEST_F(StatsFilesTest, JoinsTheRunsInTheOrderOfTheirFrames) {
   Write("10-12", "stats.0012.json", Report("12"));
   Write("10-12", "stats.0010.json", Report("10"));
@@ -114,6 +117,8 @@ TEST_F(StatsFilesTest, JoinsTheRunsInTheOrderOfTheirFrames) {
   EXPECT_TRUE(HasStatsFile(directory_ / "10-12"));
 }
 
+// Runs of frames 1 to 2 and 2 to 3 both hold frame 2, and umbra does not
+// choose. The error names the file and both directories, and says what to do.
 TEST_F(StatsFilesTest, RefusesAFrameThatTwoRunsHold) {
   Write("1-2", "stats.0001.json", Report("1"));
   Write("1-2", "stats.0002.json", Report("2"));
@@ -132,6 +137,9 @@ TEST_F(StatsFilesTest, RefusesAFrameThatTwoRunsHold) {
       << joined.error().message();
 }
 
+// A run that has not completed gives the frames it has written, and is counted.
+// One of the two runs has written 1 frame of 4. The other has none yet, only
+// its checkpoint.
 TEST_F(StatsFilesTest, JoinsTheWrittenFramesOfARunNotCompleted) {
   Write("1-2", "stats.0001.json", Report("1"));
   Write("1-2", "stats.0002.json", Report("2"));
@@ -151,6 +159,8 @@ TEST_F(StatsFilesTest, JoinsTheWrittenFramesOfARunNotCompleted) {
   EXPECT_EQ(joined->not_completed.at(1).written, FrameCount(0));
 }
 
+// Without a stats file there is nothing to show, and a temporary file does not
+// count. A directory that does not exist holds no stats file either.
 TEST_F(StatsFilesTest, RefusesRunsWithNoStatsFile) {
   Write("1-2", "stats.0001.json.tmp", Report("1"));
   const std::vector<RunToJoin> runs = {Run("1-2", 2)};
@@ -163,6 +173,7 @@ TEST_F(StatsFilesTest, RefusesRunsWithNoStatsFile) {
   EXPECT_FALSE(HasStatsFile(directory_ / "missing"));
 }
 
+// A file cut off in the middle is refused, and the error names it.
 TEST_F(StatsFilesTest, RefusesAFileThatIsNotJson) {
   Write("default", "stats.json", R"({"schema":1,)");
   const std::vector<RunToJoin> runs = {Run("default", 1)};
@@ -173,6 +184,8 @@ TEST_F(StatsFilesTest, RefusesAFileThatIsNotJson) {
       << joined.error().message();
 }
 
+// The fields of another schema may mean something else. The file is refused,
+// and the error names both schemas.
 TEST_F(StatsFilesTest, RefusesAFileOfAnotherSchema) {
   Write("default", "stats.json", Report("null", 4));
   const std::vector<RunToJoin> runs = {Run("default", 1)};
@@ -184,6 +197,8 @@ TEST_F(StatsFilesTest, RefusesAFileOfAnotherSchema) {
       << joined.error().message();
 }
 
+// A frame is found by its time code, "2". For one that is not there, the error
+// lists those that are.
 TEST_F(StatsFilesTest, FindsAFrameByItsName) {
   Write("1-2", "stats.0001.json", Report("1"));
   Write("1-2", "stats.0002.json", Report("2"));

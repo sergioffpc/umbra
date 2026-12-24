@@ -1,15 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What `umbra stats` shares between showing one run and comparing two
-// (apps/umbra/stats_view.h, apps/umbra/stats_compare.h):
-// - the fields of a stats file, read. Each takes the object and the
-//   member's name. It gives nothing when the member is absent, null, or of
-//   another kind (apps/umbra/diagnostics.md lists the fields);
-// - the parts of a line, with the numbers formatted as the log formats them
-//   (include/umbra/base/diagnostic/number_format.h). A part that lacks its
-//   figure is empty, and Joined leaves it out;
-// - the text, laid out a line at a time.
+// Reads the figures of a stats file, and writes them as parts of a line. The
+// two views of `umbra stats` share it: the one that shows a run
+// (apps/umbra/stats_view.h), and the one that compares two
+// (apps/umbra/stats_compare.h).
+//
+// The problem. A stats file is a JSON object (apps/umbra/stats_report.h). Many
+// of its fields may be missing, or hold null: a render node that was lost sends
+// no figures, and some machines cannot measure all of them. If the code that
+// writes the text had to ask at each field whether it is there, the questions
+// would hide the text.
+//
+// The solution. A missing figure passes through on its own, in three steps:
+//
+// - Reading. A function such as TimeOf takes an object and the name of a
+//   member. It returns nothing when the member is absent, null, or of another
+//   kind.
+// - Parts. A line is made of parts, such as "12 ms" or "17 prims". A function
+//   such as DurationPart makes one from a figure. Without the figure, the part
+//   is an empty text.
+// - Lines. Joined puts commas between the parts and leaves out the empty ones.
+//   Lines::Add leaves out a line without text.
+//
+// For example, a load of 4 ms and 35 prims whose layers were not counted:
+//
+//   "4 ms"   ""   "35 prims"   ──Joined──▶   "4 ms, 35 prims"
+//
+// The numbers are written as in the log
+// (include/umbra/base/diagnostic/number_format.h). apps/umbra/diagnostics.md
+// lists the fields of a stats file, and what each means.
 
 #pragma once
 
@@ -68,7 +88,8 @@ Child(const base::bridge::json::Value& object, std::string_view name);
 // The text of `time`, as the diagnostics write a duration.
 [[nodiscard]] std::string Duration(Seconds time);
 
-// The share `part` is of `whole`, as a whole percentage, or 0% of no time.
+// The share that `part` is of `whole`, as a whole percentage: "91%". It is
+// "0%" when `whole` is zero, and "100%" at most.
 [[nodiscard]] std::string Percentage(Seconds part, Seconds whole);
 
 // A count of `singular` or `plural` things: "1 layer", "35 prims".
@@ -84,20 +105,23 @@ Child(const base::bridge::json::Value& object, std::string_view name);
                                     std::string_view singular,
                                     std::string_view plural);
 
-// The part of a line that a bare count makes, or empty without it.
+// The part of a line that a count alone makes, without a noun: "262,144".
+// Empty without the count.
 [[nodiscard]] std::string NumberPart(std::optional<std::uint64_t> count);
 
-// The part of a line that a time makes, after `label` when there is one.
+// The part of a line that a time makes, after `label` when there is one:
+// "blocked 312 ms". Empty without the time.
 [[nodiscard]] std::string DurationPart(std::optional<Seconds> time,
                                        std::string_view label = {});
 
-// The part of a line that a size makes, before `label` when there is one.
+// The part of a line that a size makes, before `label` when there is one:
+// "6.5 KiB copied". Empty without the size.
 [[nodiscard]] std::string BytesPart(std::optional<base::quantity::Bytes> bytes,
                                     std::string_view label = {});
 
-// The part of a line that `bytes` over `time` makes, a rate before `label`
-// when there is one: "13.3 MB/s". Empty without either figure, or over no
-// time.
+// The part of a line that the rate of `bytes` over `time` makes, before `label`
+// when there is one: "13.3 MB/s". Empty when either figure is missing, or when
+// the time is zero.
 [[nodiscard]] std::string BytesRatePart(
     std::optional<base::quantity::Bytes> bytes, std::optional<Seconds> time,
     std::string_view label = {});
@@ -152,9 +176,10 @@ struct ProductTimes {
 [[nodiscard]] ProductTimes ProductTimesOf(
     const base::bridge::json::Value& report);
 
-// The rays some devices traced, with the samples and the time they took
-// (include/umbra/contract/pass/ray_counts.h). Rays per sample tell how deep
-// the paths went. Rays per second tell how fast the devices traced.
+// The rays that one device or several traced, with the samples they were for
+// and the time they took. The rays per sample tell how long the paths of light
+// are, and the rays per second how fast the devices trace
+// (include/umbra/contract/pass/ray_counts.h).
 struct Rays {
   // The rays from the camera.
   std::uint64_t camera = 0;
@@ -162,9 +187,11 @@ struct Rays {
   std::uint64_t bounce = 0;
   // The rays toward the lights.
   std::uint64_t shadow = 0;
-  // The samples the rays were traced for: passes times pixels.
+  // The samples the rays were traced for. A pass is one sample of every pixel,
+  // so these are the passes times the pixels.
   std::uint64_t samples = 0;
-  // The time the rays took.
+  // The time that the rays per second are over. DeviceRaysOf and FrameRaysOf
+  // say which time it is.
   Seconds time{};
 
   // The rays of every kind.
@@ -174,25 +201,29 @@ struct Rays {
   Rays& operator+=(const Rays& other);
 };
 
-// The rays `device` traced over a frame whose products are `products`.
-// Each of its products' samples are their passes times the product's
-// pixels. Its time is its busy time: its products' time less their
-// waiting. Empty when the device holds no rays, as one that sat the frame
-// out, or a report without a `rays` member.
+// The rays that `device` traced over a frame whose products are `products`. The
+// report gives the passes of each product under the device, and the pixels
+// under the frame. So the samples of a product are the passes of one times the
+// pixels of the other. The time is the device's busy time: the time it spent on
+// its products, less its waits for passes. Empty when the report holds no rays
+// of the device, such as one that sat the frame out.
 [[nodiscard]] std::optional<Rays> DeviceRaysOf(
     const base::bridge::json::Value& device,
     std::span<const base::bridge::json::Value> products);
 
-// The rays of every device of every render node of `report`, over the
-// frame's render time. Empty when no device holds rays.
+// The rays of every device of every render node of `report`, summed. The
+// devices trace at the same time, so their times do not add up. The time is the
+// frame's render time instead. Empty when no device holds rays.
 [[nodiscard]] std::optional<Rays> FrameRaysOf(
     const base::bridge::json::Value& report);
 
 // The total of `rays`, rays per sample and rays per second:
-// "268.4M, 4.0 per sample, 31.7 Mrays/s". A figure over nothing is left out.
+// "268.4M, 4.0 per sample, 31.7 Mrays/s". Without samples, the rays per sample
+// are left out, and without time, the rays per second.
 [[nodiscard]] std::string RaysText(const Rays& rays);
 
-// Each kind's share of the rays: "camera 25%, bounce 50%, shadow 25%".
+// Each kind's share of the rays: "camera 25%, bounce 50%, shadow 25%". Each is
+// rounded on its own, so the three may add up to 99% or 101%.
 [[nodiscard]] std::string RaySharesText(const Rays& rays);
 
 }  // namespace umbra::stats

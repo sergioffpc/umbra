@@ -13,13 +13,16 @@
 //   the phase's last line erases them;
 // - a figure that holds the render back is drawn in reverse video.
 //
-// The phases write to file descriptor 2. Each test points that descriptor
-// at its own file in memory for its duration (stderr_capture.h), and reads
-// the lines back from the file. That file is not a terminal, so progress
-// shows as it does in a log file or a pipe. There is a line at every 10% of
-// the work, and the phase's last line, so the output is deterministic. The
-// suffix of a cancel's countdown shows only on a terminal. Its test points
-// stderr at a pseudo-terminal instead.
+// Where the lines go. The phases write on stderr. Most tests point stderr at a
+// file in memory, and read the lines back from it (stderr_capture.h). That file
+// is not a terminal, so progress shows as it does in a log file or a pipe: a
+// line at every 10% of the work, and the phase's last line.
+//
+// On a terminal, the line is redrawn in place, a notice ends it, and the
+// machine's lines follow it. The tests of these point stderr at a
+// pseudo-terminal instead. The kernel makes it, and it behaves as a terminal
+// does, but the test itself reads what is drawn on it. A system without
+// pseudo-terminals skips these tests.
 
 #include "progress_output.h"
 

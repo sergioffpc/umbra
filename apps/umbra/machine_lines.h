@@ -1,75 +1,103 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The lines under a phase's line that show the machine's resources, on a
-// terminal (docs/adr/0074-the-progress-shows-the-machines-io.md). They show
-// whether the CPU, the memory, the GPUs, the disk or the network holds the
-// phase back:
+// The lines under the progress of a phase, which show what the machine is doing
+// (docs/adr/0074-the-progress-shows-the-machines-io.md). This file owns what
+// each figure of these lines means.
 //
-//   Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+// The problem. A render runs, and is slower than it could be. The image comes
+// out right all the same, so nothing tells the user. The cause may be a disk
+// that cannot keep up, a container with too few CPUs, or another program on the
+// GPU. The user could change it, if they knew.
+//
+// The solution. On a terminal, under the line of the phase, umbra shows how
+// much each resource of the machine is used, and how long umbra waited for it:
+//
+//   Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.33 s
 //     cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
 //     gpu 88% busy, 9% throttled, 15% others · vram 80%
 //     disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s, 60% blocked
+//     render-01 cpu1   3% waiting, ram 62%, throttled: thermal
 //
-// The CPU and memory line shows umbra's cgroup, over the last second:
-// - "N% busy": the CPU time the cgroup ran, over the CPUs umbra may use. A
-//   CPU device keeps them near 100% by design, so busy alone is no
-//   bottleneck;
-// - "N% throttled": the time the cgroup's CPU quota held it;
-// - "N% pressure": the time a thread was ready to run and had no CPU;
-// - "ram N%": the memory only swap or the OOM killer frees, over the
-//   cgroup's limit, or over the machine's memory without one. It is the
-//   only figure of now, not of the last second;
-// - "N% stalled": the time a task waited for memory.
-// A figure without its source is left out, and a resource without any.
+// The figures of waiting are the ones that matter. A CPU that is 94% busy does
+// its work. A network on which umbra is blocked 60% of the time holds the
+// render back. So a high figure of waiting is drawn in reverse video
+// (apps/umbra/figure_marks.h).
 //
-// The GPU line shows the machine's GPU devices, as their render node reads
-// them through NVML (include/umbra/base/machine/live_devices.h), over the last
-// second:
-// - "N% busy": the share of the time a kernel ran;
-// - "N% throttled": the share of the time the GPU ran slowed by its power
-//   or thermal limit;
-// - "N% others": the share of the GPU's time that other processes took;
-// - "vram N%": the VRAM in use over the VRAM there is.
-// The shares are means over the GPUs that hold them, as "cpu N%" is over
-// the CPUs. The VRAM sums the GPUs' memory in use and their totals. The
-// machine's GPU devices are those on the board of the sample's host: a
-// render node's own, or those of the render node that `umbra render`
-// forks. A GPU in trouble shows in its device line.
+// The last second. A percentage is a share of the last second, unless said
+// otherwise below. It comes from counters that only grow
+// (include/umbra/base/machine/machine_sample.h). The progress reads them every
+// 100 ms. A SampleWindow keeps what was read in the last second, and the growth
+// of a counter from its oldest sample to its newest gives the figure.
 //
-// The IO line lists each resource that had traffic since the phase began,
-// in a fixed order: the disk, then the network. The network sums the
-// network mounts and umbra's connections. Each resource shows:
-// - its throughput over the last second, ↓ in (read, received) and ↑ out
-//   (written, sent), each left out when it is zero;
-// - "N% blocked": the share of the last second spent waiting on the
-//   resource, capped at 100%, left out when its source is missing. The
-//   network's is the larger share of its two sources, which may overlap.
-// The kernel's counters miss a wait on a FUSE mount, virtiofs included. So
-// each resource has a sampled share too: the time the wait sampler caught
-// a thread of umbra's process waiting on such a mount
-// (include/umbra/base/machine/wait_sampler.h). A process's sampler sees its
-// own threads alone. So the render nodes of the same host count too: the
-// one `umbra render` forks, and any `umbra join` of the machine. Their
-// heartbeats carry what their samplers caught
-// (include/umbra/base/machine/live_waits.h). A render node's share is the
-// growth of its sampled time between its last two heartbeats, over the time
-// between them. "N% blocked" is the largest of the share above, the
-// process's sampled share, and each such render node's share. Shares that
-// may overlap are never added. No counter holds the bytes of such a mount,
-// so a resource with a sampled wait since the phase began, the process's
-// or such a render node's, is listed too. A render node of another host
-// waits on another machine, and changes nothing here.
+// A figure that the machine cannot measure is left out. A resource without any
+// figure is left out, and so is a line without any.
 //
-// The figures of waiting are marked in reverse video while they hold the
-// phase back (apps/umbra/figure_marks.h). They are "throttled",
-// "pressure", "stalled", the GPUs' "throttled" and "others", and "blocked"
-// here, and on the device lines each "waiting" and "throttled: <reason>".
+// The CPU and memory line. Its figures are those of umbra's cgroup, the group
+// of processes that Linux limits together, such as a container:
 //
-// The counters come from machine (include/umbra/base/machine/machine_sample.h).
-// A SampleWindow keeps the phase's first sample, and the samples of the last
-// second. The functions here only compute and format, so that tests give
-// them samples made by hand.
+//   figure          what it is a share of
+//   N% busy         the time of the CPUs that umbra may use: they ran umbra
+//   N% throttled    the time: the CPU limit held umbra's threads back
+//   N% pressure     the time: a thread was ready to run, and had no CPU
+//   ram N%          the memory limit, or the machine's memory without one:
+//                   what umbra holds, and the kernel cannot drop
+//   N% stalled      the time: a thread waited for memory
+//
+// A CPU device keeps its CPUs near 100% busy by design, so that figure alone is
+// no problem. `ram` is as of the newest sample, and not over the last second.
+//
+// The GPU line. It covers the GPUs of this machine that render. Their render
+// node reads the figures through NVML, the library of NVIDIA's driver for such
+// figures, and sends them with its heartbeats
+// (include/umbra/base/machine/live_devices.h):
+//
+//   figure          what it is a share of
+//   N% busy         the time: the GPU was computing
+//   N% throttled    the time: its power or heat limit slowed it down
+//   N% others       the time: other programs had the GPU
+//   vram N%         the GPUs' own memory: what is in use
+//
+// With several GPUs, the first three are the mean over the GPUs that have the
+// figure. `vram` is the memory in use of all of them, over the memory of all.
+//
+// The IO line. It has the disk, then the network, each shown once it has been
+// used since the phase began. The network is two things together: the file
+// servers that the machine reads and writes, and the connections between
+// umbra's own processes. Each resource shows:
+//
+// - its rates, in bytes per second: ↓ what came in, by a read or a message
+//   received, and ↑ what went out. A rate of zero is left out, and with both
+//   zero the line shows "0.0 B/s";
+// - "N% blocked", the share of the time that umbra waited for it, 100% at most.
+//
+// One wait, several sources. Up to four sources may tell how long umbra waited
+// on a resource:
+//
+// - the kernel's counters. They miss waits on some file systems, those that a
+//   program outside the kernel serves;
+// - the wait sampler, which finds those by looking at umbra's threads
+//   (include/umbra/base/machine/wait_sampler.h). It sees only its own process;
+// - for the network, the time that messages to other umbra processes waited to
+//   leave;
+// - the wait samplers of the render nodes on this machine
+//   (apps/umbra/node_shares.h).
+//
+// Two sources may see the same wait, or two waits at the same time. If they
+// were added, 60% and 50% would give 110% of a second. So the line shows the
+// largest, and never the sum.
+//
+// A file system that the kernel's counters miss has no count of its bytes
+// either. So a resource that a sampler caught a wait on shows even when no byte
+// was counted. A render node of another machine changes nothing here, because
+// it waits on the disk of that machine.
+//
+// The device lines. A render phase has one more line for each device that
+// renders, of every machine. DeviceLines says what they show.
+//
+// These functions only compute and write text. The caller gives them the
+// samples (apps/umbra/progress_output.cc), so a test can give them samples of
+// its own.
 
 #pragma once
 
@@ -94,8 +122,9 @@ class SampleWindow {
   // A window that starts with `first`, the phase's first sample.
   explicit SampleWindow(const base::machine::MachineSample& first);
 
-  // Adds `sample`, newer than every sample before. Drops the samples that
-  // a sample at least a second older than `sample` makes useless.
+  // Adds `sample`, newer than every sample before. Of the samples that are a
+  // second older than `sample` or more, only the newest stays, since the growth
+  // over the last second starts from it.
   void Add(const base::machine::MachineSample& sample);
 
   // The phase's first sample.
@@ -122,17 +151,16 @@ class SampleWindow {
   std::deque<base::machine::MachineSample> samples_;
 };
 
-// The CPU and memory line of `window`: the CPU's shares and the memory's,
-// separated by " · ". It is empty without a figure. `marks` marks its
-// figures of waiting.
+// The CPU and memory line of `window`. " · " separates the CPU's figures from
+// the memory's. It is empty without a figure. `marks` marks its figures of
+// waiting.
 [[nodiscard]] std::string CpuMemoryLine(const SampleWindow& window,
                                         FigureMarks& marks);
 
-// The GPU line of `window`: the shares of the machine's GPU devices, then
-// their VRAM, separated by " · ", in the newest sample. It is empty
-// without a GPU device on the machine, or without a figure. `marks` marks
-// its shares throttled and taken by others; the share busy and the VRAM
-// are never marked.
+// The GPU line of `window`, from its newest sample. " · " separates the shares
+// of the machine's GPU devices from their VRAM. It is empty without a GPU
+// device on the machine, or without a figure. `marks` marks the shares
+// throttled and taken by others, and never the share busy or the VRAM.
 [[nodiscard]] std::string GpuLine(const SampleWindow& window,
                                   FigureMarks& marks);
 
@@ -162,15 +190,17 @@ inline constexpr std::size_t kMostDeviceLines = 8;
 // - "ram N%" or "vram N%": its memory in use, over its total;
 // - "throttled: thermal" or "throttled: power", only when its clocks are
 //   slowed down.
-// Past kMostDeviceLines devices, the 7 that waited most show, in the same
-// order, then "… K more devices, at most P% waiting". `marks` marks each
-// share waited, and the slowdown whenever it shows.
+// With more than kMostDeviceLines devices, the 7 that waited most show, in the
+// same order. A last line counts the others, with the largest share that one of
+// them waited: "… 3 more devices, at most 3% waiting". `marks` marks each share
+// waited when it is high, and the slowdown whenever it shows.
 [[nodiscard]] std::vector<std::string> DeviceLines(const SampleWindow& window,
                                                    FigureMarks& marks);
 
-// Whether `first` goes before `second` in natural order: digits compare as
-// numbers, by value, and the rest by character. "render-2" goes before
-// "render-10".
+// Whether `first` goes before `second` in natural order, the order that a
+// person expects of names with numbers in them. The digits in a row compare as
+// one number, by its value, and the rest by character. So "render-2" goes
+// before "render-10", though the character '1' comes before '2'.
 [[nodiscard]] bool IsNaturallyBefore(std::string_view first,
                                      std::string_view second);
 

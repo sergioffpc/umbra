@@ -1,25 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The IO of a run that `umbra stats` sums and compares
-// (apps/umbra/stats_view.h, apps/umbra/stats_compare.h). A frame's report
-// holds three kinds of IO (apps/umbra/diagnostics.md):
-// - each render node's `load` of the stage, with the time it was blocked
-//   on IO, and the bytes it read and wrote on the disk and over network
-//   mounts;
-// - each product's `write`, with the same figures;
-// - each render node's `received_bytes`: its films, as the coordinator node
-//   received them.
+// How much a run read, wrote and received, and how long it waited for that: the
+// IO that `umbra stats` adds up, shows and compares (apps/umbra/stats_view.h,
+// apps/umbra/stats_compare.h).
 //
-// A frame's IO sums its loads, its writes and its films. A run's IO sums
-// its frames'. A figure that no report holds stays absent, so a run without
-// network mounts shows no network bytes.
+// The problem. A phase that takes long may be computing, or may stand still
+// while a disk or a network delivers data (include/umbra/base/machine/io_wait.h
+// explains IO, and how it is measured). The report of a frame says so, but in
+// pieces: one for each render node and one for each image. The user wants to
+// know it for the frame, and for the run.
 //
-// A rate of bytes per second tells whether a disk or a link held a phase
-// back. A load's or a write's is the bytes it moved over its time blocked
-// on IO. Its network bytes are the machine's, so other processes' traffic
-// on the same mounts counts too. The films' rate is their bytes over the
-// render's time, while they were sent.
+// What a report holds. Three kinds of IO (apps/umbra/diagnostics.md):
+//
+// - `load`, for each render node: the time that loading the stage was blocked
+//   on IO, and the bytes read and written meanwhile, on disks and over network
+//   mounts. Only the first frame that a render node rendered has one;
+// - `write`, for each product: the same figures of writing its file;
+// - `received_bytes`, for each render node: the bytes that the coordinator node
+//   received from it. Most are partial films, the images on their way to be
+//   added up (include/umbra/contract/pass/product_passes.h).
+//
+// Adding up. The IO of a frame is the sum of its loads, the sum of its writes
+// and the sum of its received bytes. The IO of a run is the sum of its frames'.
+// Some figures may be missing: a machine without a network mount has no bytes
+// of one. A sum skips a missing figure. A sum in which every figure is missing
+// is missing too, and not zero, since zero would say that somebody measured.
+//
+// Rates. A total of bytes does not tell whether a disk is slow. Bytes per
+// second do, when the time is the right one:
+//
+// - For a load or a write, it is the time blocked on IO. A load that read 1.2
+//   GiB and was blocked for 0.5 s moved 2.6 GB/s while blocked. The bytes over
+//   a network mount are those of the whole machine, so other programs' traffic
+//   counts too.
+// - For the received bytes, it is the render's time, because the partial films
+//   arrive all along it.
 
 #pragma once
 
@@ -63,8 +79,8 @@ struct FrameIo {
   std::optional<base::quantity::Bytes> received_bytes;
 };
 
-// One figure of a FrameIo, as the comparison and the JSON name it. It holds
-// a time or a size, and is absent when the FrameIo lacks it.
+// One figure of a FrameIo, with its names. It is a time or a size, so one of
+// the two is absent. Both are, when the FrameIo lacks the figure.
 struct IoFigure {
   // Its name in the JSON of the totals: "load_read_bytes".
   std::string_view name;
@@ -76,10 +92,11 @@ struct IoFigure {
   std::optional<base::quantity::Bytes> bytes;
 };
 
-// The figures of a FrameIo: each phase's, then the films'.
+// How many figures a FrameIo has: the 5 of the load, the 5 of the write, and
+// the bytes received.
 inline constexpr std::size_t kIoFigures = 11;
 
-// The IO of one load or write.
+// The IO of `phase`, a `load` or a `write` of a report.
 [[nodiscard]] PhaseIo PhaseIoOf(const base::bridge::json::Value& phase);
 
 // The IO of the frame that `report` reports.
@@ -89,7 +106,9 @@ inline constexpr std::size_t kIoFigures = 11;
 // is.
 void Accumulate(FrameIo& sum, const FrameIo& frame);
 
-// The figures of `frame`, in a fixed order.
+// The figures of `frame`: the load's, the write's, then the bytes received.
+// The order is the same for every frame, so two frames can be compared figure
+// by figure.
 [[nodiscard]] std::array<IoFigure, kIoFigures> IoFiguresOf(
     const FrameIo& frame);
 
@@ -98,8 +117,9 @@ void Accumulate(FrameIo& sum, const FrameIo& frame);
 [[nodiscard]] base::bridge::json::Object IoMembers(const FrameIo& frame);
 
 // The line of a load's or a write's IO: its time blocked, its major faults
-// when given, the bytes it read and wrote, and their rate while blocked.
-// Network bytes that are zero are left out:
+// when given (include/umbra/base/machine/io_wait.h), the bytes it read and
+// wrote, and the rate of all those bytes over the time blocked. Network bytes
+// that are zero are left out, and so is the rate when the time is zero:
 //
 //   blocked 312 ms, 1,204 major faults, 41 MiB read, 0 B written,
 //   137.8 MB/s while blocked
