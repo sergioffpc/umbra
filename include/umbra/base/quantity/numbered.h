@@ -1,40 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a run numbers: its frames, a frame's render products, a product's
-// sample passes and a pixel's samples, and the devices of a render node. It
-// also numbers what more than one component counts: the motion samples of a
-// moving thing.
-// This file owns their tags, and so the width each is counted in
-// (docs/adr/0069-quantities-carry-their-unit.md, rule 3).
-// include/umbra/base/quantity/index.h owns what an index and a count are.
+// What a run numbers: its frames, and the parts that each frame is rendered in.
+// This file owns their tags, the types that say what an index or a count
+// numbers (docs/adr/0069-quantities-carry-their-unit.md, rule 3).
+// include/umbra/base/quantity/index.h owns what an index, a count and a tag
+// are.
 //
-// A run renders its frames one after another, and frame 0 is its first. A
-// frame has one or more render products, in the order of the render
-// settings. A product renders in sample passes: pass s draws sample s of
-// every pixel (include/umbra/contract/pass/pass_counter.h). So the four nest:
+// The parts of a run. A run is one render, from its start to its end. Its work
+// splits step by step:
+//
+// - A run renders frames, one after another. A frame is one image of an
+//   animation, or the only one.
+// - A frame has one or more render products. A render product is an image file
+//   that the frame writes.
+// - A render product is rendered in sample passes. A sample is one try at the
+//   light that a pixel receives. One try is rough, so a pixel averages many.
+// - A sample pass takes one sample of every pixel: pass s takes sample s
+//   (include/umbra/contract/pass/pass_counter.h).
 //
 //   run ─► frames ─► render products ─► sample passes ─► one sample per pixel
 //
-// Each is numbered from 0, and each number is 32 bits wide. The wire and
-// the files hold them in 32 bits too
-// (include/umbra/network/protocol/protocol.h). A film counts at most 2²⁴
-// samples per pixel (include/umbra/contract/film/film_layout.h), so 32 bits
-// hold every pass of a product.
+// Numbers and widths. Each part is numbered from 0. The render products are in
+// the order of the render settings, the part of the scene that asks for them.
+// Each number is 32 bits wide, in memory, in the files and between machines
+// (include/umbra/network/protocol/protocol.h). That is wide enough: umbra
+// counts at most 2²⁴ samples per pixel
+// (include/umbra/contract/film/film_layout.h), and a product has one pass for
+// each of them.
 //
-// A sum of passes over several products, frames or render nodes is a total.
-// A total may outgrow 32 bits, so it has a tag of its own, 64 bits wide. A
-// count of one product's passes becomes a term of a total through TotalOf,
-// and a total never becomes a count of one product's passes.
+// Totals. A total sums the passes of several products, frames or render nodes.
+// Such a sum may outgrow 32 bits, so it has a tag of its own, 64 bits wide.
+// TotalOf turns a count of one product's passes into a part of a total. A total
+// never becomes a count of one product's passes.
 //
-// A few other things are counted by several components, which share no
-// module below this one: a product's pixels and its channels, a device's
-// batches, the samples it dropped, a run's render nodes, a connection's TCP
-// segments, and the motion samples of a moving thing. This file owns their
-// tags too.
+// Other tags. Several modules also count a product's pixels and channels, a
+// device's batches and dropped samples, a run's render nodes, a connection's
+// TCP segments, and the motion samples of a moving thing. Those modules share
+// no module below this one that could hold the tags, so they are here.
 //
-// The tags are single-source (include/umbra/base/core/single_source.h): a
-// device reads a batch of passes as the host wrote it.
+// The tags are single-source, for CPUs and GPUs
+// (include/umbra/base/core/single_source.h): a device reads a batch of passes
+// as the host wrote it.
 
 #pragma once
 

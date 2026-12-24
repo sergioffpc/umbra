@@ -1,50 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A quantity is a number typed by its unit. Two numbers of different units
-// cannot mix unseen (docs/adr/0069-quantities-carry-their-unit.md). This
-// file owns what a unit is. include/umbra/base/math/spaces.h owns what a
-// coordinate space is in the same way.
+// A quantity: a number whose type says its unit
+// (docs/adr/0069-quantities-carry-their-unit.md). This file owns what a
+// quantity and a unit are, and defines the units that umbra measures with.
 //
-// A raw number does not say what it measures. A light's size in meters and
-// a cone's angle in degrees are both a float. A buffer's size in bytes and
-// its count of elements are both an integer. Code that adds, compares or
-// swaps such numbers still compiles. The image or the log then comes out
-// plausibly wrong.
+// The problem. A plain number does not say what it measures. The size of a lamp
+// in meters and the opening of its cone in degrees are both a float. The size
+// of a buffer in bytes and its count of elements are both an integer. Code that
+// adds one to the other, or passes them in the wrong order, still compiles. The
+// image then comes out wrong, but not so wrong that anyone sees why.
 //
-// A Quantity<Unit, Rep> holds one number of type Rep. Its type names its
-// unit as an empty tag. The tag costs nothing at run time and exists only
-// for the compiler:
+// The solution. A Quantity<Unit, Rep> holds one number, of type Rep. Its type
+// also names a unit. The compiler sees two units as two types, and refuses to
+// mix them. The unit is an empty type, called a tag. It takes no memory, and no
+// time as the program runs:
 //
 //   Quantity<Meter, float> size(0.5F);
-//   size + size                     // a quantity in meters: 1 m
-//   size * 2.0F                     // scaled by a number: 1 m
-//   size / Quantity<Meter, float>(0.25F)   // a ratio, a number: 2
+//   size + size                     // 1 m
+//   size * 2.0F                     // 1 m
+//   size / Quantity<Meter, float>(0.25F)   // 2, a number without a unit
 //   size + Quantity<Kelvin, float>(6500.0F)   // does not compile
 //   size * size                     // does not compile
 //
-// The last line fails on purpose: umbra does no dimensional analysis.
-// Meters times meters is not an area by itself. A product with a meaning
-// in a renderer is a named function where it is written. A change of unit
-// is a named function too: ToRadians and ToDegrees. So is the factor an
-// exposure in stops stands for: ToLinearScale.
+// Products. The last line fails on purpose. Meters times meters give square
+// meters, which is another unit. Working out the unit of every product is
+// called dimensional analysis, and umbra does none. Few products mean something
+// in a renderer, so each of those is a function with a name.
 //
-// A quantity of one Rep does not mix with the same quantity of another Rep
-// either. A change of precision is an explicit conversion, as it is
-// between the values of umbra::base::math.
+// Conversions. A change of unit is a function with a name too: ToRadians and
+// ToDegrees. So is the factor that an exposure stands for: ToLinearScale. A
+// change of Rep, such as from double to float, may round the number. So it has
+// to be written out as well: Meters<float>(length).
 //
-// A raw number stands only at a boundary: a call into a dependency, or the
-// encoders of the wire and the files. There the explicit constructor makes
-// a quantity from its number. Value() reads the number back. That one named
-// place is where a reader looks for the unit:
+// Raw numbers. A raw number is one without its unit. It stands only at a
+// boundary: where umbra calls a library, or writes the bytes of a file or of a
+// network message. There the constructor makes a quantity from the number, and
+// Value() reads the number back. That place is where a reader looks for the
+// unit:
 //
 //   // The size a GPU allocation takes, in bytes as CUDA counts them.
 //   cudaMalloc(&data, size.Value());
 //
-// A Quantity is single-source (include/umbra/base/core/single_source.h). It is
-// laid out as its Rep, so a GPU reads it as the host wrote it. nvcc
-// compiles it as clang does. include/umbra/base/quantity/quantity_format.h
-// writes a quantity for a person, with its unit and scaled.
+// On a GPU. A Quantity is single-source: one source that CPUs and GPUs both run
+// (include/umbra/base/core/single_source.h). It is laid out in memory as its
+// Rep alone, so a GPU reads it as the CPU wrote it.
+//
+// include/umbra/base/quantity/quantity_format.h writes a quantity for a person,
+// with its unit. include/umbra/base/math/spaces.h does for positions what this
+// file does for numbers: their type says which coordinate space they are in.
 
 #pragma once
 
@@ -63,9 +67,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::quantity {
 
-// How a unit scales for a person to read. It names the prefixes or
-// divisions a value takes as it grows or shrinks
-// (include/umbra/base/quantity/quantity_format.h).
+// How a unit scales for a person to read: whether 10 000 m is written as 10 km.
+// It names the prefixes, or the divisions of time, that a value takes as it
+// grows or shrinks (include/umbra/base/quantity/quantity_format.h).
 enum class UnitScaling : std::uint8_t {
   // SI prefixes, a step of 1000: millimeters, meters, kilometers.
   kSi,
@@ -216,9 +220,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr Bytes BytesOf(std::uint64_t count) {
   return Bytes(count * sizeof(Element));
 }
 
-// Meters are the unit of every length in render data. The render delegate
-// converts a stage's own units into meters as it syncs
-// (include/umbra/render/frontend/delegate/meters.h).
+// Meters are the unit of every length in render data, the scene as the devices
+// read it. A scene file may count its lengths in another unit, such as
+// centimeters. The render delegate converts them into meters as it reads the
+// scene (include/umbra/render/frontend/delegate/meters.h).
 struct Meter {
   static constexpr UnitScaling kScaling = UnitScaling::kSi;
   static constexpr std::string_view kSymbol = "m";
@@ -228,7 +233,8 @@ struct Meter {
 template <typename Rep>
 using Meters = Quantity<Meter, Rep>;
 
-// Nanometers are the unit of every wavelength of light
+// Nanometers are the unit of every wavelength of light. The wavelength is what
+// tells one pure color from another
 // (include/umbra/render/backend/spectrum/wavelengths.h). A nanometer is 10⁻⁹ m.
 // It is a unit apart from Meter, since a wavelength is not a distance in a
 // scene. The two never mix.
@@ -242,9 +248,9 @@ template <typename Rep>
 using Nanometers = Quantity<Nanometer, Rep>;
 
 // Nits are the unit of luminance: how bright a surface looks from one
-// direction. A nit is one candela per square meter, cd/m². UsdLux states a
-// light's emission in nits
-// (include/umbra/render/frontend/delegate/light.h).
+// direction. A nit is one candela per square meter, cd/m². UsdLux, the part of
+// USD that describes lights, states a light's emission in nits.
+// include/umbra/render/frontend/delegate/light.h explains the units of light.
 struct Nit {
   static constexpr UnitScaling kScaling = UnitScaling::kSi;
   static constexpr std::string_view kSymbol = "cd/m²";
@@ -254,9 +260,11 @@ struct Nit {
 template <typename Rep>
 using Nits = Quantity<Nit, Rep>;
 
-// Candelas are the unit of luminous intensity: the light a source sends
-// into each unit of solid angle around one direction. An IES profile
-// measures a lamp in candelas (include/umbra/contract/prim/light.h).
+// Candelas are the unit of luminous intensity: how much light a source sends
+// one way. It counts the light within one unit of solid angle around a
+// direction (include/umbra/render/backend/density/density.h). An IES profile, a
+// file that describes a real lamp, measures the lamp in candelas
+// (include/umbra/contract/prim/light.h).
 struct Candela {
   static constexpr UnitScaling kScaling = UnitScaling::kSi;
   static constexpr std::string_view kSymbol = "cd";
@@ -266,8 +274,9 @@ struct Candela {
 template <typename Rep>
 using Candelas = Quantity<Candela, Rep>;
 
-// Kelvins are the unit of a color temperature: the temperature of the
-// blackbody whose light tints a light's color
+// Kelvins are the unit of a color temperature. A blackbody is a body that glows
+// only from its heat, and its temperature alone sets its color. So a
+// temperature can name the color of a light
 // (include/umbra/render/backend/spectrum/blackbody.h).
 struct Kelvin {
   static constexpr UnitScaling kScaling = UnitScaling::kFixed;
@@ -278,10 +287,12 @@ struct Kelvin {
 template <typename Rep>
 using Kelvins = Quantity<Kelvin, Rep>;
 
-// Stops are the unit of an exposure. One stop more doubles the light, so
-// an exposure is the power of 2 that scales it. A stop is no factor by
-// itself: ToLinearScale gives the factor. A person reads an exposure in
-// EV, the symbol photographers write a difference of exposure with.
+// Stops are the unit of an exposure, which makes light stronger or weaker. Each
+// stop more doubles the light, and each stop less halves it. So 3 stops make it
+// 2 · 2 · 2 = 8 times as strong, and 0 stops leave it as it is. The number of
+// stops is not itself the factor: ToLinearScale gives the factor. A person
+// reads an exposure in EV, the symbol photographers write a difference of
+// exposure with.
 struct Stop {
   static constexpr UnitScaling kScaling = UnitScaling::kFixed;
   static constexpr std::string_view kSymbol = "EV";
@@ -291,19 +302,26 @@ struct Stop {
 template <typename Rep>
 using Stops = Quantity<Stop, Rep>;
 
-// The factor `exposure` scales light by: 2ᴱ for E stops. The factor is a
-// number without unit, 1 at 0 stops. No other function turns stops into a
-// factor.
+// The factor that `exposure` scales light by, a number without a unit. It is 1
+// at 0 stops, and doubles with each stop: 2ᴱ for E stops. No other function
+// turns stops into a factor.
 template <std::floating_point Rep>
 UMBRA_HOST_DEVICE [[nodiscard]] inline Rep ToLinearScale(Stops<Rep> exposure) {
   return std::exp2(exposure.Value());
 }
 
-// Radians are the unit of every angle in render data. The trigonometric
-// functions take only radians (include/umbra/base/math/trigonometry.h). An
-// angle in radians is the length of the arc it cuts from a circle of
-// radius 1. A half turn is thus π. A person reads every angle in degrees,
-// whatever unit holds it (include/umbra/base/quantity/quantity_format.h).
+// Radians are the unit of every angle in render data. Draw a circle of radius 1
+// around the tip of an angle. The angle cuts an arc out of the circle, and the
+// length of that arc is the angle in radians. The whole circle is 2π long, so:
+//
+//   turn      quarter   half   full
+//   degrees      90      180    360
+//   radians     π/2       π      2π
+//
+// The trigonometric functions take only radians
+// (include/umbra/base/math/trigonometry.h). A person reads every angle in
+// degrees, whatever unit holds it
+// (include/umbra/base/quantity/quantity_format.h).
 struct Radian {
   static constexpr UnitScaling kScaling = UnitScaling::kFixed;
   static constexpr std::string_view kSymbol = "rad";

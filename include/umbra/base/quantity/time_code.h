@@ -1,19 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A stage's time codes, and how fast they pass
-// (docs/adr/0069-quantities-carry-their-unit.md, rule 6). This file owns
-// the three types that hold them.
+// Time codes, the positions on the timeline of a scene, and how fast they pass
+// (docs/adr/0069-quantities-carry-their-unit.md, rule 6). This file owns the
+// three types that hold them.
 //
-// A USD stage has a timeline of its own. A time code is a point of that
-// timeline, a double. An animated attribute has a value at each time code.
-// The stage says how many time codes pass in a second. So a time code is
-// not a time in seconds. It is not a frame's number in a run either: a run
-// that renders the time codes 101, 103 and 105 numbers its frames 0, 1
-// and 2.
+// What a time code is. A stage is a scene as USD, its file format, describes
+// it. A stage may be animated, so it has a timeline. A time code is a position
+// on that timeline: a number such as 101, or 101.5. What is animated has a
+// value at each time code. The stage also says how many time codes pass in one
+// second, such as 24.
 //
-// As raw doubles, a time code, an interval of time codes, a rate and a
-// number of seconds all mix unseen. As types they do not:
+// What a time code is not. It is not a time in seconds: at 24 time codes per
+// second, 48 of them take 2 seconds. Nor is it the number of a frame in a run.
+// A run numbers its frames from 0, and may render only some of the time codes:
+//
+//   time code   101   102   103   104   105
+//              ──┼─────┼─────┼─────┼─────┼──▶ timeline
+//   frame        0           1           2
+//
+// The solution. As plain numbers, a time code, a distance between two of them,
+// a rate and a number of seconds would all mix unseen. So each has a type:
+//
+// - TimeCode is a position on the timeline.
+// - TimeCodeInterval is the distance between two positions, in time codes.
+// - TimeCodesPerSecond is how many time codes pass in a second.
+//
+// Two time codes do not add, since their sum depends on where the timeline
+// starts. Their difference is an interval, and so is a rate times a duration:
 //
 //   TimeCode first(101.0);
 //   TimeCode last(105.0);
@@ -22,17 +36,13 @@
 //   TimeCodesPerSecond rate(24.0);
 //   rate * std::chrono::seconds(2)      // an interval: 48 time codes
 //
-// A time code differs from an interval as a point differs from a vector
-// (include/umbra/base/math/values.h). Two time codes do not add, since
-// their sum depends on where the timeline starts.
+// Raw numbers. The constructors make each type from a raw number, at a
+// boundary: OpenUSD, the command line, the files and what machines send each
+// other. Value() reads the number back there.
 //
-// The explicit constructors make each from a raw number, at a boundary:
-// OpenUSD, the command line, the wire and the files. Value() reads the
-// number back there.
-//
-// A time code is written as its number, "12" or "12.5", the way umbra
-// names a frame's files. The file is host-only, since std::chrono and
-// std::format are not on a GPU.
+// A person reads a time code as its number, "12" or "12.5", the way umbra names
+// a frame's files. This header is host-only, since std::chrono and std::format
+// are not on a GPU.
 
 #pragma once
 

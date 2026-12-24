@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Hamilton's method, as include/umbra/base/quantity/apportion.h describes it.
+// The method of largest remainders, which
+// include/umbra/base/quantity/apportion.h explains.
 //
-// 1. Round each part down to whole seats.
-// 2. Sort the parts by their remainders, the largest first. The sort is
-//    stable, so a tie keeps the parts' order.
+// 1. Round each part down to whole seats, and keep its remainder.
+// 2. Sort the parts by their remainders, the largest first. The sort is stable:
+//    two equal remainders keep the parts' order.
 // 3. Give the seats left in that order, one each.
 //
-// The remainders are kept exact, in units of 1/whole of a seat. No float
-// decides a tie.
+// A remainder is less than one seat, and a float cannot hold every such number
+// exactly. So the code counts it in units of 1/whole of a seat, where it is a
+// whole number. For a part of 2 out of 7 and 100 seats, 2 · 100 = 200, and 200
+// divided by 7 is 28 with a remainder of 4. The part gets 28 seats, and lost
+// 4/7 of one. No rounding decides which remainder is larger.
 
 #include "umbra/base/quantity/apportion.h"
 

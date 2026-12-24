@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a quantity, a fraction, an index and a count are written for a
-// person (docs/adr/0069-quantities-carry-their-unit.md, rule 11). This file
-// gives each a std::formatter. std::format("{}", distance) and every line
-// of the log then write a value with its unit. The value is scaled to be
-// read at a glance. The file is host-only, since std::format is not on a
-// GPU.
+// How a quantity, a fraction, an index and a count are written for a person
+// (docs/adr/0069-quantities-carry-their-unit.md, rule 11). This file gives each
+// a std::formatter. So std::format("{}", distance) and every line of the log
+// write a value with its unit.
 //
-// A quantity scales as its unit declares
+// The problem. "10737418240" does not say what it counts, and nobody sees at a
+// glance how much it is. "10 GiB" says both. So a value is written with its
+// unit, scaled so that the number stays short.
+//
+// Prefixes. A prefix in front of a unit names a larger or a smaller one: a
+// kilometer is 1000 meters. Each unit declares how it scales
 // (include/umbra/base/quantity/quantity.h):
 //
 //   1 mm   10 km   2.5 µm      SI prefixes, a step of 1000
@@ -17,47 +20,50 @@
 //   2 h 5 min                  minutes and seconds, then hours and minutes
 //   6500 K   550 nm   90°      no prefix at all
 //
-// A number has three significant digits, as many as a person compares at a
-// glance. It never has fewer digits than its whole part ("1023 B"). The
-// zeros that end a decimal are dropped: "1.5 KiB", not "1.50 KiB".
+// Digits. A number has three significant digits, as many as a person compares
+// at a glance: 1.23456 m is "1.23 m". It never has fewer digits than its whole
+// part ("1023 B"). The zeros that end a decimal are dropped: "1.5 KiB", not
+// "1.50 KiB".
 //
-// A duration's unit holds seconds. Below a minute, a duration takes an SI
-// prefix of the second. From a minute, it is written in whole seconds. From
-// an hour, it is written in whole minutes. FormatMinutesAndHours writes
+// Durations. A duration's unit holds seconds. Below a minute, a duration takes
+// an SI prefix of the second. From a minute, it is written in whole seconds.
+// From an hour, it is written in whole minutes. FormatMinutesAndHours writes
 // those last two forms. It also writes them for the durations of the
-// diagnostics (include/umbra/base/diagnostic/number_format.h), so a duration
-// of a minute or more reads the same everywhere.
+// diagnostics (include/umbra/base/diagnostic/number_format.h), so a duration of
+// a minute or more reads the same everywhere.
 //
-// An angle is written in degrees, whatever unit holds it, since few people
-// read radians. The degree sign follows the number with no space.
+// Angles. An angle is written in degrees, whatever unit holds it, since few
+// people read radians. The degree sign follows the number with no space.
 //
-// A column of values that must align fixes its unit in the format.
-// std::format("{:MiB}", size) writes "1024 MiB" for a GiB. The fixed unit
-// must be one the quantity's own unit scales to:
+// A fixed unit. The values of a column compare at a glance only when all are in
+// one unit. So a format may name the unit: std::format("{:MiB}", size) writes
+// "1024 MiB" for a GiB. It must be a unit that the quantity's own scales to:
 //
 // - for SI or binary scaling, the unit's symbol under one of its prefixes;
 // - for a duration, ns, µs, ms, s, min or h;
-// - for a fixed unit, its symbol.
+// - for a unit that takes no prefix, its symbol.
 //
-// Any other unit breaks an invariant. With a constant format string, it is
-// a compile error. At run time, as with std::vformat, it aborts, since
-// umbra throws no exception.
+// Any other unit breaks an invariant. With a constant format string, it is a
+// compile error. At run time, as with std::vformat, it aborts, since umbra
+// throws no exception.
 //
-// A fraction (include/umbra/base/quantity/fraction.h) is written as a
-// percentage with three significant digits, and no space before its sign:
+// Percentages. A fraction (include/umbra/base/quantity/fraction.h) is written
+// as a percentage with three significant digits, and no space before its sign:
 // "12.5%". Its format may fix the decimals and the width:
 //
 //   {:.0}    "15%"     no decimal: the percentage is rounded to a whole
 //   {:.1}    "2.0%"    one decimal, kept when it is a zero
 //   {:4.0}   "  5%"    at least four columns, aligned to the right
 //
-// A half rounds away from zero. An index and a count
-// (include/umbra/base/quantity/index.h) are written as their numbers, with the
-// format options of an integer.
+// A half rounds away from zero.
 //
-// These formats are for people only. What programs read keeps raw numbers,
-// with the unit in the key's name: JSON, reports for machines, the wire
-// and the files.
+// Indices and counts. Both (include/umbra/base/quantity/index.h) are written as
+// their numbers, with the format options of an integer.
+//
+// These formats are for people only. What programs read keeps raw numbers, with
+// the unit in the key's name: JSON, reports for machines, the files, and what
+// machines send each other. The header is host-only, since std::format is not
+// on a GPU.
 
 #pragma once
 

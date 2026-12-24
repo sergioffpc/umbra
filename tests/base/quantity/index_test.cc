@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests the algebra of include/umbra/base/quantity/index.h.
+// Tests what an index and a count can do (include/umbra/base/quantity/index.h).
 //
-// At compile time, the tests check that the algebra rejects what has no
-// meaning:
+// At compile time, the tests check that what has no meaning does not compile:
 //
 // - two indices added;
 // - an index or a count of one tag mixed with one of another tag;
 // - a raw number taken for an index or a count.
 //
-// At run time, the tests check the operations that do compile, on values
-// worked by hand.
+// At run time, the tests check the operations that do compile, on values worked
+// by hand.
 
 #include "umbra/base/quantity/index.h"
 

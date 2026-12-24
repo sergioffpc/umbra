@@ -1,25 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The two times of a frame the devices' code holds: a fraction of the
-// shutter and an offset in frames
-// (docs/adr/0069-quantities-carry-their-unit.md, rule 6). This file owns
-// both types.
+// The two times of a frame that the devices' code works with: a frame offset
+// and a shutter fraction (docs/adr/0069-quantities-carry-their-unit.md, rule
+// 6). This file owns both types.
 //
-// A frame integrates the light of an interval of time, its shutter
-// (include/umbra/contract/product/frame_parameters.h). Two numbers say when
-// something happens within it:
+// Times within a frame. A camera takes a picture while its shutter is open.
+// What moves in that time leaves a blur. umbra renders the blur the same way: a
+// frame has a shutter, an interval of time
+// (include/umbra/contract/product/frame_parameters.h). Each ray of light is
+// cast at some instant within it, and meets the scene as it is at that instant.
 //
-// - A FrameOffset counts frames from the frame's own instant. USD authors
-//   a shutter this way: an open of -0.25 is a quarter of a frame before the
-//   frame. Hydra samples a moving prim at such offsets.
-// - A ShutterFraction says how far through the shutter an instant lies. It
-//   is 0 when the shutter opens and 1 when it closes. A ray is cast at one,
-//   and Embree and OptiX interpolate motion by it.
+// Two ways to name an instant. Each suits one use:
 //
-// Both are small numbers near 0. One taken for the other still compiles as
-// a raw float, and blurs the image at the wrong instants. As types, they do
-// not mix:
+// - A frame offset counts from the frame itself, in frames. The frame is at 0,
+//   and the next frame at 1. A scene file gives the shutter this way: open at
+//   -0.25 means a quarter of a frame before the frame. Hydra, which hands the
+//   scene to umbra, samples a moving thing at such offsets.
+// - A shutter fraction says how far through the shutter an instant lies. It is
+//   0 when the shutter opens and 1 when it closes, however long that takes.
+//   Each ray has one. Embree and OptiX, the libraries that find what a ray
+//   hits, use it to place what moves.
+//
+// For a shutter from -0.25 to 0.25, the two name the same instants so:
+//
+//   frame offset     -0.25    0    0.25                1
+//                   ───┼──────┼──────┼─────────────────┼───▶ time
+//                    opens  frame  closes          next frame
+//   shutter fraction   0     0.5     1
+//
+// The problem. Both are small numbers near 0. As plain numbers, one taken for
+// the other compiles, and blurs the image at the wrong instants. As types, they
+// do not mix:
 //
 //   FrameOffset open(-0.25);
 //   FrameOffset close(0.25);
@@ -27,17 +39,18 @@
 //   ShutterFraction time(0.5F);  // halfway through the shutter
 //   open + time                  // does not compile
 //
-// The two convert in one place only, the camera's frame time
-// (src/render/backend/camera/camera_rays.cc). It places the frame's own
-// instant within its shutter.
+// One place turns an offset into a fraction: the camera's frame time, which
+// says where in the shutter the frame itself lies
+// (src/render/backend/camera/camera_rays.cc).
 //
-// A ShutterFraction holds a float that lies within [0, 1] by invariant. The
-// constructor asserts the invariant
-// (docs/adr/0059-invariants-no-type-expresses-are-asserted.md). A NaN, or a
-// number outside [0, 1], aborts a debug build.
+// The range. A shutter fraction is always within [0, 1], since no ray is cast
+// while the shutter is closed. The constructor asserts it: a debug build aborts
+// at a number outside [0, 1], or at a NaN
+// (docs/adr/0059-invariants-no-type-expresses-are-asserted.md).
 //
-// Both types are single-source (include/umbra/base/core/single_source.h),
-// and each is laid out as its number.
+// Both types are single-source, one source that CPUs and GPUs both run
+// (include/umbra/base/core/single_source.h). Each is laid out in memory as its
+// number.
 
 #pragma once
 
