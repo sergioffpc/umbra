@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the run directory
-// (include/umbra/coordinator/directory/run_directory.h). The run directory is
-// the one directory a run writes into, and its contents decide what the run
-// does. The module is right when:
+// Tests of the run directory, the one directory that a run writes into
+// (include/umbra/coordinator/directory/run_directory.h). Its path follows from
+// what the run renders, and its contents decide what the run does. The module
+// is right when:
+// - the frames give the directory its name, and the name gives back the same
+//   frames. So `umbra encode` and `umbra stats` recognize a run directory by
+//   its name alone;
 // - a missing or empty directory renders from the start;
-// - a directory that holds a checkpoint resumes. The checkpoint also tells
-//   `umbra encode` that the run has not completed;
-// - any other directory, a user's files included, is refused, named and
-//   left as it is. umbra never deletes what it cannot tell is its own.
+// - a directory that holds a checkpoint, the file from which a stopped run goes
+//   on, resumes. The checkpoint also tells `umbra encode` that the run has not
+//   completed;
+// - any other directory is refused, and left as it is. The error names it.
+//   umbra cannot tell whose files they are, so it must not delete them.
 
 #include "umbra/coordinator/directory/run_directory.h"
 
@@ -109,8 +113,9 @@ TEST(FramesNameTest, TakesOnlyTheNameItWouldGive) {
   }
 }
 
-// A run directory's path joins the root, the scene file's stem, the
-// settings and the frames. The cases are a relative and an absolute root.
+// A run directory's path joins the root, the scene file's name without its
+// extension, the settings and the frames. The cases are a relative and an
+// absolute root.
 TEST(RunDirectoryTest, IsTheRootTheSceneTheSettingsAndTheFrames) {
   EXPECT_EQ(SettingsDirectory("output", "shots/shot010.usda", "final"),
             std::filesystem::path("output/shot010/final"));
@@ -146,10 +151,10 @@ TEST(RunDirectoryTest, AMissingOrEmptyDirectoryRendersFromTheStart) {
   EXPECT_FALSE(std::filesystem::exists(scratch.path() / "missing"));
 }
 
-// A directory with files and no checkpoint is refused, named and left as it
-// is. The error says to remove it. umbra cannot tell an earlier run's files
-// from others. The cases are a frame, a frame's report, a user's file and a
-// subdirectory.
+// A directory with files and no checkpoint is refused, and left as it is. The
+// error names the directory, and says to remove it. The cases are a frame, a
+// frame's report, a user's file and a subdirectory, since umbra cannot tell an
+// earlier run's files from others.
 TEST(RunDirectoryTest, FilesWithoutACheckpointAreRefusedAndKept) {
   for (const std::string_view entry :
        {"beauty.0001.exr", "stats.0001.json", "notes.txt", "beauty"}) {
@@ -283,15 +288,17 @@ std::filesystem::path MakeRun(const std::filesystem::path& settings,
   return run;
 }
 
-// CompletedRuns lists the run directories of frames, sorted by their
-// frames. The case sorts "100-148" after "25-99x2", unlike text, and leaves
-// out a still, a movie and a name FramesName would not write.
+// CompletedRuns lists the run directories of frames, sorted by their frames.
+// The case sorts "100-148" after "25-99x2", where a sort of the names as text
+// puts it before. It leaves out a run of the default time, a movie and a name
+// that FramesName does not write.
 TEST(CompletedRunsTest, AreTheRunDirectoriesOfFramesInTheirOrder) {
   const checkpoint::ScratchDirectory scratch;
   const std::filesystem::path late = MakeRun(scratch.path(), "100-148");
   const std::filesystem::path early = MakeRun(scratch.path(), "1-24");
   const std::filesystem::path middle = MakeRun(scratch.path(), "25-99x2");
-  // A still's run, a movie and a user's directory are not runs of frames.
+  // The default time's run, a user's directory and a movie are not runs of
+  // frames.
   MakeRun(scratch.path(), "default");
   MakeRun(scratch.path(), "01-24");
   WriteFile(scratch.path() / "beauty.mp4");
@@ -321,7 +328,7 @@ TEST(CompletedRunsTest, RefusesARunThatHasNotCompleted) {
 
 // CompletedRuns refuses a settings' directory with no run of frames, and
 // names the command that renders it. The cases are a missing directory, and
-// one that holds only a still's run.
+// one that holds only the run of the default time.
 TEST(CompletedRunsTest, RefusesASettingsDirectoryWithoutARunOfFrames) {
   const checkpoint::ScratchDirectory scratch;
 

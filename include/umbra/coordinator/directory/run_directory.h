@@ -1,64 +1,132 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The run directory is the one directory a run writes into
-// (docs/adr/0030-a-run-writes-into-its-own-directory.md). Its path is
-// `<root>/<scene>/<settings>/<frames>/`, and umbra infers the name of every
-// file in it.
+// The run directory: the one directory that a run writes its files into
+// (docs/adr/0030-a-run-writes-into-its-own-directory.md). A run is one `umbra
+// render` over its frames, from the first to the last, however often it stops
+// and goes on. This file owns where the run directory is, what lies in it, and
+// how its contents decide what the next `umbra render` does.
 //
-// The parts of the path:
-// - `<root>` is `output/`, or the directory of --root;
-// - `<scene>` is the scene file's name without its extension;
-// - `<settings>` is the name of the RenderSettings prim the run uses;
-// - `<frames>` is the run's frames: its first and last time codes, then its
-//   step when the step is not 1.
+// The problem. A run writes many files: an image for each frame of each render
+// product, a report for each frame, and a file from which it can go on if it
+// stops. Two things can go wrong:
 //
-// The frames read `1-24` or `1-24x2`. Render farm schedulers (Deadline,
-// OpenCue, Houdini) write a range the same way.
+// - Files of two runs mix. A quick preview and the final render of one scene
+//   both write a beauty.0001.exr. In one directory, each would replace the
+//   other's.
+// - A run that stopped is not found again. A render may take days, and the
+//   machine may stop halfway. Somebody then has to tell umbra where the
+//   unfinished work is.
 //
-// The files in a run directory:
-// - each render product, whose relative productName resolves against the
-//   run directory;
-// - the checkpoint, named `checkpoint`
-//   (include/umbra/coordinator/checkpoint/checkpoint_file.h);
-// - the stats report, one `stats.<frame>.json` per frame.
+// The solution. Each run has a directory of its own, and its path follows from
+// what the run renders. Runs with other settings or other frames get other
+// directories. The same command, typed again in the same place, gives the same
+// directory, and so finds the work that is already there.
 //
-// The movie of each product is `<product>.mp4`, which `umbra encode` writes.
-// It sits in the settings' directory, `<root>/<scene>/<settings>/`. A movie
-// joins the frames of every run directory there.
+// The path. It is `<root>/<scene>/<settings>/<frames>/`:
 //
-// The path carries the run's frames, and the checkpoint does not
-// (include/umbra/coordinator/checkpoint/resume.h). A run of other frames thus
-// has its own run directory, and never finds another run's checkpoint. Consider
-// the tasks of a render farm, each rendering its own frames of one scene and
-// settings, under one root on a shared disk. Each task gets its own run
-// directory, checkpoint and report. The command line names the directory,
-// or the stage does for a run without --frames. Running the command again,
-// or `umbra encode`, thus finds the same directory.
+// - `<root>` is `output/`, or the directory of --root. It is the one part that
+//   the user chooses freely.
+// - `<scene>` is the scene file's name without its directory and its
+//   extension: `shot010` for shots/shot010.usda.
+// - `<settings>` is the name of the RenderSettings prim that the run uses. It
+//   is the object in the scene that says which images to render, how large and
+//   with how many samples.
+// - `<frames>` is the first and the last time code of the run
+//   (include/umbra/base/quantity/time_code.h), such as `1-24`. When the step
+//   from one frame to the next is not 1, the step follows: `1-24x2`. Deadline
+//   and OpenCue, which share out renders among many machines, write a range
+//   the same way.
 //
-// A run directory's contents decide what a run does
+// For example, two runs render frames 1 to 24 and 25 to 48 of one scene. The
+// first has completed, and the second still renders:
+//
+//   output/                          the root
+//   └── shot010/                     the scene
+//       └── final/                   the settings' directory
+//           ├── 1-24/                a run directory
+//           │   ├── beauty.0001.exr
+//           │   ├── stats.0001.json
+//           │   └── ...              up to frame 24
+//           └── 25-48/               another run directory
+//               ├── beauty.0025.exr
+//               ├── stats.0025.json
+//               ├── ...              up to the last frame written
+//               └── checkpoint
+//
+// The files. A run directory holds:
+//
+// - the images. Each render product
+//   (include/umbra/contract/product/render_vars.h) has a productName, the file
+//   name that the scene gives it. A relative name starts from the run
+//   directory. An absolute one is written where it says, outside of it;
+// - the report, a file of figures for each frame: `stats.<frame>.json`. A run
+//   of the default time, that of a scene without animation, writes
+//   `stats.json`;
+// - the checkpoint, from which a stopped run goes on
+//   (include/umbra/coordinator/checkpoint/checkpoint.h). It holds the frame
+//   that was not finished.
+//
+// umbra writes each file under a temporary name first, `<name>.tmp`, and then
+// gives it its own name. So if umbra is killed while it writes, a `.tmp` file
+// may stay behind.
+//
+// Movies. `umbra encode` makes a movie of each product, such as `beauty.mp4`.
+// The movie lies in the settings' directory, beside the run directories,
+// because it joins the frames of all of them.
+//
+// Why the frames are in the path. A render farm splits an animation among many
+// machines. Each renders its own frames, and all write under one root on a
+// shared disk. With the frames in the path, each machine has a directory, a
+// checkpoint and reports of its own, and goes on by itself after it stops.
+//
+// What the contents decide. `umbra render` has no option that says "go on" or
+// "start again". It looks at what the run directory holds
 // (docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md):
-// - missing or empty: the run renders from its first frame;
-// - holding a checkpoint: the run resumes from it, and keeps the frames
-//   written before it;
-// - holding anything else: umbra refuses the run before anything slow.
 //
-// umbra keeps no list of the files a run wrote. So umbra cannot tell the
-// finished frames of an earlier run from a user's files. Nor can it tell
-// them from the frames of a run that crashed before its first checkpoint.
-// umbra deletes none of these files. The refusal names the directory, and
-// says to remove it to render again.
+//   the run directory                    the run
+//   ──────────────────────────────────   ─────────────────────────────────
+//   does not exist, or is empty          renders from its first frame
+//   holds a checkpoint, and any others   resumes, and keeps the frames
+//                                        written before the checkpoint
+//   holds anything, and no checkpoint    is refused, before anything slow
 //
-// A run directory with a checkpoint holds a run that has not completed. The
-// run is suspended, failed or still rendering. `umbra encode` makes no movie
-// of its frames. `umbra stats` shows the frames it has written, and names
-// the run.
+// A checkpoint found is not yet a checkpoint that can be used. The scene may
+// have changed since, or another scene of the same file name may have written
+// it. The coordinator node, which directs the run, checks that later
+// (include/umbra/coordinator/checkpoint/resume.h).
 //
-// A product's productName may hold a frame token: $F, $F4 or $FF. The render
-// expands the token for each frame (ExpandFrame in
-// include/umbra/contract/product/outputs.h). A run of several frames needs a
-// token in every product's name. Without one, each frame would write over the
-// last.
+// What a checkpoint tells. A run writes its checkpoint every 15 minutes. It
+// also writes one when it is suspended, when it fails because no render node is
+// left, and when it fails because an image cannot be written. It deletes the
+// checkpoint when it completes or is cancelled. So a checkpoint means that the
+// run has not completed: it is suspended, it failed, or it still renders.
+//
+// The absence of a checkpoint tells less. Files without one may come from:
+//
+// - a run that completed;
+// - a run that was cancelled, whose finished frames stay;
+// - a run that ended before its first checkpoint, such as one that was killed
+//   after 10 minutes;
+// - a run that still renders, and has not written its first checkpoint;
+// - somebody who put files of their own there.
+//
+// Why umbra refuses. umbra keeps no list of the files that a run wrote, so it
+// cannot tell these cases apart. To render over the files, or to delete them,
+// could destroy hours of work. So umbra touches nothing. The error names the
+// directory, and says to remove it to render again. The user decides.
+//
+// Several runs together. Two commands read every run directory of a settings'
+// directory. `umbra encode` refuses when a run of frames holds a checkpoint,
+// since the movie would lack frames. `umbra stats` shows the frames written so
+// far, and names the run that has not completed. Neither can tell that a run
+// still renders before its first checkpoint: it passes for a completed one.
+//
+// Frame tokens. A frame's number gets into its file's name through a token
+// that the scene writes, such as beauty.$F4.exr
+// (include/umbra/contract/product/outputs.h). Without a token, every frame of
+// a run would have the same file name, and only the last would be left. So a
+// run of several frames needs a token in the name of every product.
 
 #pragma once
 
@@ -85,19 +153,20 @@ namespace umbra::coordinator::directory {
 // relative to the directory umbra runs in.
 inline constexpr std::string_view kDefaultRoot = "output";
 
-// The name of the checkpoint in the run directory. The file's layout is in
-// include/umbra/coordinator/checkpoint/checkpoint_file.h. A checkpoint there
-// means the run has not completed.
+// The name of the checkpoint in the run directory.
+// include/umbra/coordinator/checkpoint/checkpoint_file.h says what is in the
+// file.
 inline constexpr std::string_view kCheckpointFile = "checkpoint";
 
-// The name of the run directory of a run of the default time alone. Such a
-// run has no --frames, and its stage has no time codes of its own.
+// The name of the run directory of a run that renders the default time alone.
+// Such a run has no --frames, and its scene has no range of time codes.
 inline constexpr std::string_view kDefaultTimeName = "default";
 
-// The frames of a run, as its run directory names them. RunFrames holds the
-// range of --frames, or of the stage, and the step of --step, as given. It
-// does not hold the frames they give. For example, `1..10` with step 4
-// renders 1, 5 and 9, and its name is `1-10x4`.
+// The frames of a run, as its run directory names them: a range and a step, as
+// the user gave them. The range is that of --frames, or else the scene's own.
+// The step is that of --step. The last time code need not be a frame of the
+// run. For example, `--frames=1..10 --step=4` renders frames 1, 5 and 9, and
+// its directory is `1-10x4`.
 struct RunFrames {
   // The first time code. It is never after `last`.
   base::quantity::TimeCode first{0.0};
@@ -106,52 +175,60 @@ struct RunFrames {
   // The time codes between two frames. The step is above 0.
   base::quantity::TimeCodeInterval step{1.0};
 
-  // Whether two runs have the same frames. Runs of the same frames have the
-  // same name.
+  // Whether the range and the step are the same, and so the name.
   friend bool operator==(const RunFrames&, const RunFrames&) = default;
 };
 
-// The name of the run directory of `frames` inside its settings'
-// directory. The name is "<first>-<last>", then "x<step>" when the step is
-// not 1. Each time code is written as --frames takes it: the shortest
-// decimal that reads back to it, without an exponent. Examples are "1-24",
-// "1-24x2" and "-5--1x0.5". With no frames, the run renders the default time
-// alone, and the name is kDefaultTimeName.
+// The name of the run directory of `frames` inside its settings' directory. It
+// is "<first>-<last>", then "x<step>" when the step is not 1:
+// - "1-24" is frames 1 to 24;
+// - "1-24x2" is every second one of them, from 1;
+// - "-5--1x0.5" is from -5 to -1, in steps of a half.
+// Each number is the shortest decimal that reads back to the same number,
+// without an exponent. With no frames, the run renders the default time alone,
+// and the name is kDefaultTimeName.
 [[nodiscard]] std::string FramesName(const std::optional<RunFrames>& frames);
 
-// The frames whose name is `name`, as FramesName gives it. Returns none
-// when FramesName gives no frames that name:
-// - a name of other digits: "01-24", "1-24x1";
-// - a name that is not a range: "24-1", "1-24x0";
-// - a name that is not of frames at all: "default", "beauty.mp4".
-// So every name ParseFramesName takes is a name a run gave its directory.
+// The frames whose name is `name`: FramesName read backward. A settings'
+// directory may also hold movies and a user's files, so ParseFramesName takes
+// only a name that FramesName writes, to the letter. It returns none for:
+// - frames spelled another way: "01-24", "1-24x1";
+// - a range that runs backward, or a step of 0: "24-1", "1-24x0";
+// - a name of something else: "default", "beauty.mp4".
 [[nodiscard]] std::optional<RunFrames> ParseFramesName(std::string_view name);
 
-// The settings' directory: the directory of the runs of the scene at
-// `scene` with the RenderSettings prim named `settings`, under `root`. It
-// holds their run directories and the movies of `umbra encode`. For
-// example, "output", "shots/shot010.usda" and "final" give
+// The settings' directory: the parent of the run directories of one scene and
+// one RenderSettings prim. `scene` is the path of the scene's file, `settings`
+// the prim's name, and `root` the root. The directory also holds the movies of
+// `umbra encode`. For example, "output", "shots/shot010.usda" and "final" give
 // "output/shot010/final".
+//
+// Only the file's name counts, and not its directory. So a/shot010.usda and
+// b/shot010.usda share a settings' directory under one root.
 [[nodiscard]] std::filesystem::path SettingsDirectory(
     std::string_view root, std::string_view scene, std::string_view settings);
 
-// The run directory of a run of `frames` of the scene at `scene`, with the
-// RenderSettings prim named `settings`, under `root`. With no frames, the
-// run renders the default time. For example, "output",
-// "shots/shot010.usda", "final" and frames 1 to 24 give
+// The run directory of a run of `frames`: the directory that FramesName names,
+// in the settings' directory of `root`, `scene` and `settings`. For example,
+// "output", "shots/shot010.usda", "final" and frames 1 to 24 give
 // "output/shot010/final/1-24".
 [[nodiscard]] std::filesystem::path RunDirectory(
     std::string_view root, std::string_view scene, std::string_view settings,
     const std::optional<RunFrames>& frames);
 
-// Checks that a run of `frames` frames gives each frame its own files. With
-// more than one frame, every name of `products` must hold a frame token.
-// Fails with kInvalidArgument, naming the first product that does not.
+// Checks that a run of `frames` frames has a frame token in every name of
+// `products`. A run of one frame needs none. Fails with kInvalidArgument,
+// naming the first product without a token.
+//
+// The check looks for a token, and not at the names that it gives. $F and $F4
+// keep only the whole part of a time code. So frames 1 and 1.5 both write
+// beauty.0001.exr with $F4, and the check lets them pass. A run with a step
+// that is not whole needs $FF, which keeps the fraction.
 [[nodiscard]] std::expected<void, base::core::Error> CheckFrameTokens(
     std::span<const contract::product::PlannedProduct> products,
     base::quantity::FrameCount frames);
 
-// What a run does in its run directory, as ClassifyRunDirectory finds it.
+// What a run does in its run directory, once ClassifyRunDirectory accepts it.
 enum class RunDirectoryState : std::uint8_t {
   // The directory is missing or empty. The run renders from its first
   // frame.
@@ -162,51 +239,51 @@ enum class RunDirectoryState : std::uint8_t {
   kResumable,
 };
 
-// The advice that ends every refusal of a run directory. Every refusal thus
-// says it in the same words: "remove '<path>' to render again". An example
-// is "remove 'output/shot010/final/1-24' to render again". umbra never
-// deletes what a user must decide to lose.
+// The advice that ends every refusal of a run directory, so that all say it in
+// the same words: "remove 'output/shot010/final/1-24' to render again".
 [[nodiscard]] std::string RemoveToRenderAgain(
     const std::filesystem::path& directory);
 
-// The advice that ends `umbra encode`'s refusal of movies that exist. umbra
-// never replaces a movie either, so the words follow RemoveToRenderAgain:
+// The advice that ends the refusal of `umbra encode` when its movies already
+// exist. umbra never replaces a movie either, so the words follow
+// RemoveToRenderAgain:
 // - one movie: "remove 'beauty.mp4' to encode it again";
 // - several: "remove 'beauty.mp4', 'albedo.mp4' to encode them again".
 // `movies` holds at least one movie.
 [[nodiscard]] std::string RemoveToEncodeAgain(
     std::span<const std::filesystem::path> movies);
 
-// What a run does in `directory`. The run finds it before anything slow,
-// and leaves the directory as it is. Returns:
+// What a run does in the run directory `directory`, from what it holds. The
+// run asks before anything slow, so nobody waits for a refusal.
+// ClassifyRunDirectory only looks: it creates, changes and deletes nothing.
+// Returns:
 // - kEmpty when the directory is missing or empty;
 // - kResumable when the directory holds a checkpoint, whatever else it
-//   holds. A checkpoint is a regular file named kCheckpointFile.
-// Whether the checkpoint can be resumed is for the coordinator node to find.
+//   holds. A checkpoint is a regular file named kCheckpointFile. Its contents
+//   are not read here.
 //
 // Fails with kInvalidArgument when the directory holds anything and no
-// checkpoint. The error names the directory. It says why there may be no
-// checkpoint:
-// - the run there completed, was cancelled, or ended before its first
-//   checkpoint;
-// - or the files are not umbra's.
-// The error ends with RemoveToRenderAgain.
+// checkpoint. The error names the directory, and says why there may be no
+// checkpoint. It ends with RemoveToRenderAgain.
 //
 // Fails with kUnavailable when the directory, or its checkpoint's entry,
 // cannot be read, or when the path is not a directory.
 [[nodiscard]] std::expected<RunDirectoryState, base::core::Error>
 ClassifyRunDirectory(const std::filesystem::path& directory);
 
-// Creates `directory`, with its missing parents. The run calls it once
-// ClassifyRunDirectory has accepted the directory, and only the run's frames
-// are left to fail. A directory that exists stays as it is. Fails with
-// kUnavailable when the directory cannot be created.
+// Creates `directory`, with its missing parents. A directory that exists stays
+// as it is. The run calls it once ClassifyRunDirectory has accepted the
+// directory, and before the scene loads. Fails with kUnavailable when the
+// directory cannot be created.
 [[nodiscard]] std::expected<void, base::core::Error> CreateRunDirectory(
     const std::filesystem::path& directory);
 
-// Whether the run in a run directory has completed.
+// Whether the run in a run directory has completed, as far as its checkpoint
+// tells.
 enum class RunProgress : std::uint8_t {
-  // The directory holds no checkpoint: the run completed, or was cancelled.
+  // The directory holds no checkpoint. The run completed or was cancelled. A
+  // run that ended, or still renders, before its first checkpoint looks the
+  // same.
   kCompleted,
   // The directory holds a checkpoint: the run is suspended, failed or still
   // rendering.
@@ -224,24 +301,30 @@ struct FoundRun {
   RunProgress progress = RunProgress::kCompleted;
 };
 
-// Every run directory in `settings`, a settings' directory: each
-// subdirectory named kDefaultTimeName, or whose name ParseFramesName takes.
-// The run of the default time comes first. The runs of frames follow, in
-// the order of their first frames, then of their last. Every other entry
-// is left out. The list is empty when `settings` does not exist. Fails with
-// kUnavailable when `settings` cannot be read.
+// Every run directory in `settings`, a settings' directory. A run directory is
+// a subdirectory named kDefaultTimeName, or whose name ParseFramesName takes.
+// Every other entry is left out. The order is:
+// 1. the run of the default time;
+// 2. the runs of frames, by their first time code. Those that start together
+//    go by their last. Two that differ only in their step, such as "1-24" and
+//    "1-24x2", come in either order.
+// The list is empty when `settings` does not exist. Fails with kUnavailable
+// when `settings` cannot be read.
 [[nodiscard]] std::expected<std::vector<FoundRun>, base::core::Error> RunsIn(
     const std::filesystem::path& settings);
 
-// The advice that ends the refusal of a settings' directory with no run in
-// it. `render` is the command that renders the scene into it, and `root`
-// the root it was looked for under: "render the scene first, with
-// 'umbra render shot010.usda', or give the --root it was rendered under
-// (now 'output')".
+// The advice that ends the refusal of a settings' directory with no run in it.
+// Either nobody has rendered the scene, or the runs lie under another root, so
+// the advice names both ways out: "render the scene first, with 'umbra render
+// shot010.usda', or give the --root it was rendered under (now 'output')".
+// `render` is the command that renders the scene there, and `root` the root
+// that was searched.
 [[nodiscard]] std::string RenderFirst(std::string_view render,
                                       std::string_view root);
 
-// A frame that two run directories of one settings' directory hold.
+// A frame that two run directories of one settings' directory hold. For
+// example, runs of frames 1 to 24 and 24 to 48 both hold frame 24. umbra does
+// not choose between the two, since it cannot know which one is meant.
 struct FrameHeldTwice {
   // The frame's file below each run directory: "beauty.0024.exr".
   std::string name;
@@ -258,9 +341,9 @@ struct FrameHeldTwice {
 [[nodiscard]] std::string HeldTwiceList(std::span<const FrameHeldTwice> twice);
 
 // The run directories in `settings` whose frames `umbra encode` joins into
-// movies. `settings` is a settings' directory under `root`. The result holds
-// the runs of frames of RunsIn, in its order. The run of the default time
-// alone, a still, is left out.
+// movies: those of RunsIn, in its order. The run of the default time is left
+// out, since a still makes no movie. `settings` is a settings' directory under
+// `root`.
 //
 // Fails with kInvalidArgument when:
 // - `settings` does not exist, or holds no run directory of frames. The
