@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How umbra's own materials are built.
-// include/umbra/render/frontend/delegate/own_materials.h says what they are.
+// How umbra builds its two own materials, as networks of MaterialX nodes.
+// include/umbra/render/frontend/delegate/own_materials.h says when a mesh gets
+// each.
+//
+//   fallback        ND_oren_nayar_diffuse_bsdf ─▶ ND_surface
+//   display color   displayColor primvar ─▶ to a color ─▶ UsdPreviewSurface
 
 #include "umbra/render/frontend/delegate/own_materials.h"
 
@@ -30,8 +34,9 @@
 namespace umbra::render::frontend::delegate {
 namespace {
 
-// The reflectance of umbra's diffuse materials: 18% gray. It is the albedo
-// ρ of their Lambertian BRDF ρ / π, the same in each ACEScg channel.
+// How much light umbra's own materials send back: 18%, the same in each ACEScg
+// channel. It is their albedo
+// (include/umbra/render/backend/material/lambert.h).
 constexpr float kGray = 0.18F;
 
 // A MaterialX node named `name` of the nodedef `shader`, for umbra's own
@@ -49,7 +54,7 @@ scene::MaterialNode MaterialXNode(std::string name, std::string shader) {
 }  // namespace
 
 scene::MaterialNetwork FallbackMaterial() {
-  // Oren-Nayar at its default roughness, 0, is Lambert's BRDF.
+  // At its default roughness, 0, Oren-Nayar is Lambert's BSDF.
   scene::MaterialNode bsdf =
       MaterialXNode("diffuse", "ND_oren_nayar_diffuse_bsdf");
   bsdf.parameters.push_back({

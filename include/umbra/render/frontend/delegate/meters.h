@@ -1,35 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The conversion of the stage's lengths into meters. Meters are the unit of
-// every length in the host copies and in render data. The render delegate
-// reads the stage's `metersPerUnit` once, as a MetersPerUnit, and scales
-// what it syncs by it. This file is the one place that scale is applied.
+// The conversion of a stage's lengths into meters. This file is the one place
+// where the stage's scale is applied.
 //
-// A USD stage measures lengths in units of its own choosing. Its
-// `metersPerUnit` metadata, k, says how many meters one unit is: 0.01 for a
-// stage in centimeters, 1 for meters. umbra converts at the Hydra boundary
-// and computes in meters past it. Then a light's radius, a camera's focus
-// distance and a mesh's points agree whatever the stage's unit. A length ℓ
-// in units is k·ℓ in meters. Points, radii, focal lengths and distances
-// scale by k. Angles, normals, directions and texture coordinates do not.
+// The problem. A stage measures lengths in a unit of its own choosing. One
+// stage may be in centimeters, and another in meters. A ball of radius 5 is
+// then the size of a grapefruit in the first, and as large as a house in the
+// second. The light that arrives from a lamp depends on real distances, so
+// umbra needs to know which it is.
 //
-// A transform scales only its translation. Transforms are affine, for row
-// vectors (see include/umbra/base/math/transform.h). A point p maps to
+// The solution. The stage says how many meters its unit is, its metersPerUnit:
+// 0.01 for centimeters. This file calls that number k. The render delegate
+// converts each length as it reads it from Hydra, and computes in meters from
+// there on:
 //
-//   p L + t
+//   length in meters = k · length in the stage's units
 //
-// with L the 3 × 3 linear part, unitless, and t the translation, in units.
-// The object-space points are already scaled: p_m = k·p. The world-space
-// point in meters is then
+// For k = 0.01, the ball of radius 5 has a radius of 0.05 m. The points of a
+// mesh, the radius of a lamp, and the focal length and focus distance of a
+// camera all scale so. Angles, directions, normals and texture coordinates are
+// no lengths, and stay.
 //
-//   k·(p L + t) = p_m L + k·t
+// Transforms. A transform takes a point p from an object's own space to the
+// world. It multiplies p by a 3 × 3 matrix L, which scales and turns, and adds
+// a move t (include/umbra/base/math/transform.h):
 //
-// So a transform in meters keeps its linear part and scales only its
-// translation by k. Scaling the whole matrix would scale an object twice.
+//   p · L + t
 //
-// k is meters per scene unit, a quantity of its own. It is no length, and no
-// number without unit: a length in units times k is a length in meters.
+// The points are already in meters. L has no unit: "twice as large" is the same
+// in any unit. Only the move t is a length. So a transform scales its t by k,
+// and keeps L. Scaling L too would apply k twice: the ball above would shrink
+// to 0.0005 m.
+//
+// The types. k is meters per scene unit, a quantity of its own, MetersPerUnit.
+// A length in the stage's units is a SceneUnits. The two types keep a length
+// that is not yet converted from being used as one that is.
 
 #pragma once
 
@@ -68,8 +74,8 @@ struct MeterPerSceneUnit {
   static constexpr std::string_view kSymbol = "m/unit";
 };
 
-// k, how many meters one of the stage's units is: the stage's
-// `metersPerUnit`, positive. 0.01 for a stage in centimeters, 1 for meters.
+// k, how many meters one of the stage's units is: the stage's `metersPerUnit`,
+// positive.
 using MetersPerUnit = base::quantity::Quantity<MeterPerSceneUnit, double>;
 
 // `length`, as Hydra gives it, in meters: k·ℓ, computed in double.

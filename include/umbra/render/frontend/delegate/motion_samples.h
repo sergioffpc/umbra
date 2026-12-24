@@ -1,51 +1,60 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How many motion samples a value gets over the shutter, and the value at
-// each of them. This file owns motion samples
-// (docs/adr/0012-umbra-is-a-hydra-renderer.md). Motion blur itself, and how
-// transforms blend, are in include/umbra/render/frontend/delegate/motion.h.
+// How many motion samples a value gets over the shutter, and the value at each
+// of them. This file owns what a motion sample is.
+// include/umbra/render/frontend/delegate/motion.h explains motion blur, and how
+// two transforms are blended.
 //
-// Why umbra resamples. A motion sample is the value of a transform or of a
-// mesh's points at one time. Hydra gives the value at the times USD authored
-// it. Those times need not be equally spaced, nor fall on the shutter's ends.
-// Hydra gives the samples within the shutter [t₀, t₁], and one on each side
-// that brackets it. Embree and OptiX take motion as n samples equally spaced
-// over the shutter:
+// A motion sample is the value of a transform, or of a mesh's points, at one
+// time.
 //
-//   tᵢ = t₀ + i·(t₁ − t₀) / (n − 1)
+// The problem. A scene gives such values at times of its own choosing, called
+// keys. An animator may have placed a key at the frame, another a third of a
+// frame later, and none where the shutter opens. Embree and OptiX, which trace
+// the rays, take motion in one form only: n samples at equal distances, the
+// first as the shutter opens and the last as it closes. So umbra reads the
+// value again at those n times. It resamples.
 //
-// So umbra resamples the authored values at those times.
+// What Hydra gives. For a shutter, Hydra gives the values at the keys within
+// it, and the nearest key on each side when the shutter opens or closes between
+// two keys:
 //
-// The count. A value keeps as many samples as it has keys. A value with k
-// authored times strictly inside the shutter gets n = k + 2 samples: one at
-// each end, and one per authored time between them. Authored times on the
-// shutter's ends count as the ends. n is capped at kMaxMotionSamples. Values
-// sampled together, such as a prim's points and transform, take the larger
-// of their two counts.
+//   keys         ●          ●     ●                      ●
+//                └──────────┴─────┴──────────────────────┘ Hydra gives these
+//   shutter             ├─────────────────────┤
+//   samples             ○      ○       ○      ○             n = 4
 //
-// The inner samples land on the authored times only when those times are
-// equally spaced over the shutter. One key at the center of a centered
-// shutter is such a case. Elsewhere, the inner samples fall between keys and
-// blend them.
+// How many. A value gets one sample for each end of the shutter, and one for
+// each key strictly between them. With k keys inside, that is n = k + 2. A key
+// right at an end counts as that end. n is at most 16 (kMaxMotionSamples). A
+// value with more keys loses some of its detail, and a warning says so.
 //
-// The value at a time. Two authored samples (τⱼ, vⱼ) and (τⱼ₊₁, vⱼ₊₁)
-// bracket a time t. The value at t blends them by how far t lies between
-// them:
+// When. For a shutter from t₀ to t₁, sample i, counted from 0, is at
 //
-//   v(t) = blend(vⱼ, vⱼ₊₁, w),   w = (t − τⱼ) / (τⱼ₊₁ − τⱼ) ∈ [0, 1]
+//   tᵢ = t₀ + i · (t₁ − t₀) / (n − 1)
 //
-// Before the first authored time, the value holds the first sample's value.
-// After the last, it holds the last sample's value. `blend` is linear for
-// points and the decomposed blend for transforms. For example, keys 0 at
-// τ = −1 and 1 at τ = 0 give 0.75 at t = −0.25.
+// A shutter from −0.25 to 0.25 with n = 3 has its samples at −0.25, 0 and 0.25.
+// The inner samples fall on the keys only when the keys lie at equal distances,
+// such as one key at the center. Otherwise a sample falls between two keys, and
+// is a blend of them.
 //
-// A value whose resampled samples are all equal does not move. It keeps one
-// sample, so devices treat it as still and build no motion for it.
+// The value at a time. Between two keys, the value is blended by how far the
+// time lies on the way from one to the other:
 //
-// Every time here is a quantity::FrameOffset, in frames relative to the frame
-// (include/umbra/base/quantity/shutter_time.h). Hydra holds its times as
-// floats. HydraTimeOf and FrameOffsetOf convert between the two.
+//   w = (t − start) / (end − start)
+//
+// Say the key at −1 has the value 0, and the key at 0 has the value 1. The time
+// −0.25 lies three quarters of the way, so w = 0.75 and the value is 0.75.
+// Before the first key, the value is the first key's. After the last, it is the
+// last key's.
+//
+// Still values. When all samples of a value come out equal, it does not move.
+// It keeps one, and the devices store no motion for it.
+//
+// Times are counted in frames from the frame that is rendered, as a FrameOffset
+// (include/umbra/base/quantity/shutter_time.h). Hydra holds them as floats.
+// HydraTimeOf and FrameOffsetOf convert between the two.
 
 #pragma once
 
@@ -157,9 +166,9 @@ struct MotionSampleCount {
     std::span<const base::quantity::FrameOffset> times,
     const scene::Shutter& shutter);
 
-// The count for two values sampled together, such as a prim's points and
-// its transform. It takes the larger count, so neither value loses detail,
-// and the more severe outcome.
+// The count for two values sampled together, such as an instancer's transform
+// and one of the parts that place its instances. It takes the larger count, so
+// that neither value loses detail, and the more severe outcome.
 [[nodiscard]] MotionSampleCount Merge(const MotionSampleCount& lhs,
                                       const MotionSampleCount& rhs);
 

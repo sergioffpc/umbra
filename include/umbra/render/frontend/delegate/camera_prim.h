@@ -1,41 +1,50 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A Camera prim as Hydra gives it. The prim syncs first. Once the render's
-// shutter is known, the commit places it: it converts the prim into its host
-// copy, in meters.
+// A camera, as Hydra gives it, and its conversion into a host copy.
 //
-// UsdGeomCamera describes a physical camera. It has these parts:
+// What a camera is. USD describes one as a real camera. It has a lens of some
+// focal length, a rectangle of film behind it (the aperture, which may lie off
+// the center), and the distance that it is focused at. The f-number says how
+// far the lens is open: it is the focal length divided by the width of the
+// opening. A small one blurs what is out of focus. 0 stands for a pinhole, with
+// everything sharp. A camera also has a projection, perspective or
+// orthographic, and two clipping planes, which cut away what is too near or too
+// far. include/umbra/render/backend/camera/camera_rays.h explains all of this,
+// and makes rays of it.
 //
-// - a lens of focal length f;
-// - a film back behind the lens: the aperture's width and height, and its
-//   offset from the lens's axis;
-// - a projection, perspective or orthographic;
-// - clipping planes;
-// - a thin lens of f-number N = f / D, focused at a distance, with D the
-//   diameter of its opening.
+// Exposure. How bright does a photograph come out? The light on the film is the
+// same for all the settings below, but the film may gather it for longer, or be
+// more sensitive. The exposure scale is the one factor that a camera's settings
+// come to. The film multiplies the light of every sample by it
+// (include/umbra/render/backend/pixel/accumulation.h). Hydra computes it from
+// the exposure attributes:
 //
-// N = 0 is a pinhole, with everything in focus.
-// include/umbra/render/backend/camera/camera_rays.h explains the camera model,
-// its depth of field and its rays.
+//   responsivity · (time · ISO / 100 · 2^exposure) / f-stop²
 //
-// Exposure. The exposure scale is the factor by which the radiance reaching
-// the film becomes a pixel value. Radiance is the flux a ray carries per
-// unit projected area and solid angle, in W/(m²·sr) (see
-// include/umbra/render/frontend/delegate/light.h). Hydra computes the scale
-// from the exposure attributes:
+// - time is how long the film gathers light, in seconds;
+// - ISO is how sensitive the film is, with 100 as the reference;
+// - exposure is a number of stops, each of which doubles the light;
+// - f-stop is how far the lens is open. A lens twice as narrow lets in a
+//   quarter of the light, so it is squared;
+// - responsivity is how strongly the sensor as a whole responds.
 //
-//   responsivity · (time · ISO / 100 · 2ᴱ) / F²
+// With the defaults, the scale is 1. For a time of 1/50 s, an ISO of 400 and an
+// f-stop of 2, it is (1/50 · 4) / 4 = 0.02.
 //
-// with E the exposure in stops and F the exposure f-stop. The scale is 1
-// with the defaults. The exposure f-stop is not the lens's, so a pinhole is
-// still exposed (see include/umbra/contract/prim/camera.h). The film scales the
-// light of every sample by it
-// (include/umbra/render/backend/pixel/accumulation.h).
+// This f-stop is an attribute of its own, and not the f-number that blurs. So a
+// pinhole camera has an exposure too (include/umbra/contract/prim/camera.h).
 //
-// A scale that is not finite and positive is ignored: the camera renders at
-// a scale of 1, with a warning. An exposure f-stop of 0 gives such a scale,
-// and so does a negative ISO. One bad camera thus never ends a long render.
+// A setting may make the scale useless: an f-stop of 0 makes it infinite, and a
+// negative ISO makes it negative. Such a scale is ignored. The camera renders
+// at a scale of 1, with a warning, so that one bad camera does not end a long
+// render.
+//
+// When it is converted. A camera syncs before the render's shutter is known,
+// since the shutter is itself a setting of the camera. So the sync keeps the
+// transform at the times that Hydra gives. Once the shutter is chosen, the
+// commit places the camera: it converts it into the host copy, in meters, with
+// the transform sampled over that shutter.
 
 #pragma once
 

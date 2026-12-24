@@ -1,29 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// ConvertMesh turns a polygon mesh that Hydra gives into its host copy.
-// Triangulation, winding, primvar rates and smooth normals are explained in
-// include/umbra/render/frontend/delegate/mesh.h. Reading a primvar is in
-// include/umbra/render/frontend/delegate/primvar.h. Stage units are in
-// include/umbra/render/frontend/delegate/meters.h.
+// How a mesh made of polygons becomes its host copy.
+// include/umbra/render/frontend/delegate/mesh.h explains faces, triangles, the
+// front, primvars and normals. include/umbra/render/frontend/delegate/primvar.h
+// says how a primvar is read, and
+// include/umbra/render/frontend/delegate/meters.h how lengths become meters.
 //
-// 1. The points, which must be point3f[], are scaled to meters.
-// 2. The topology is checked. Every face has three points or more, the
-//    counts add up to the indices, and every index names a point.
-// 3. The faces are fanned into triangles. Holes are skipped, and leftHanded
-//    fans are flipped. Each triangle corner remembers its face-vertex, for
-//    faceVarying primvars.
-// 4. Each primvar is classified. Its rate comes from its interpolation. Its
-//    numbers come from its type: scalars, vectors and 4 × 4 matrices of
-//    float, double, half or int. Ints stay ints, and the rest become float.
-//    A primvar umbra cannot take is dropped with a debug message. A primvar
-//    whose count does not match its rate fails the mesh.
-// 5. Indexed values are resolved into elements. A faceVarying primvar is the
-//    exception. Its face-vertex indices become three per triangle, through
-//    the corners.
-// 6. The normals are the authored ones when usable. Otherwise they are
-//    smooth normals from the points at the frame.
-// 7. The points are one array per motion sample, or the frame's alone.
+// 1. Convert the points to meters. They must be point3f[], three floats each.
+// 2. Check the topology. Every face has three points or more, the counts add up
+//    to the number of indices, and every index names a point.
+// 3. Cut the faces into fans of triangles. Leave out the holes, and turn the
+//    triangles of a leftHanded mesh around. Remember which face-vertex each
+//    corner of a triangle came from, for the faceVarying primvars.
+// 4. Read each primvar. Its interpolation gives its rate, and its type gives
+//    its numbers. Integers stay integers, and any other number becomes a float.
+//    A primvar of a type that umbra does not take is dropped, with a debug
+//    message. One with the wrong number of values fails the mesh.
+// 5. Replace indices by the values they pick. A faceVarying primvar keeps its
+//    indices, as three per triangle, found through the corners of step 3.
+// 6. Take the normals that the scene gives, if they are usable. Otherwise
+//    compute smooth ones, from the points at the frame.
+// 7. Store the points as one array per motion sample, or as the frame's alone.
 
 #include "umbra/render/frontend/delegate/mesh.h"
 

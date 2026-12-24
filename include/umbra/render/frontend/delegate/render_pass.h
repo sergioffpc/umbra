@@ -1,31 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// umbra's render pass and render buffers in Hydra. There is one render pass
-// per render product. It prepares the product's sample passes for the
-// devices (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
-// The devices render a frame's products in order. Each device moves to the
-// next product as it finds no pass left in its own
-// (include/umbra/device/pipeline/frame_render.h). The render pass fills render
-// buffers of float32 over the product's data window. The delegate creates them,
-// rather than Hydra as bprims.
+// umbra's render pass and render buffers. In Hydra, a render pass is what makes
+// one image from the synced prims, and a render buffer is the memory that a
+// part of the image goes into.
 //
-// A render buffer holds one render var of a product, one quantity per pixel
-// (include/umbra/contract/product/render_vars.h). Hydra binds it to the pass by
-// its AOV name. On a render node, a product's passes flow like this:
+// One render pass, one product. A frame may write several images, its render
+// products. umbra has one render pass for each. A product has one render buffer
+// for each quantity that it holds, such as color or depth
+// (include/umbra/contract/product/render_vars.h). Hydra calls such a quantity
+// an AOV, and names each buffer by it. A buffer covers the product's data
+// window, the rectangle of pixels that is rendered, with floats.
 //
-// 1. The coordinator node hands out the product's sample passes in blocks.
-// 2. The blocks feed the counter that the devices take passes from.
-// 3. The devices render the passes into their device films as running means.
-// 4. A partial film merges the device films into the render buffers. Each
-//    pixel is the mean of the devices' means, weighted by their counts.
-// 5. The partial film goes from the render buffers to the coordinator node
-//    (include/umbra/contract/pass/product_passes.h,
-//    include/umbra/contract/film/film_layout.h).
+// The render pass renders nothing itself. Its Execute only prepares the product
+// for the devices and returns. The devices render the frame's products in
+// order, on threads of their own. A device goes on to the next product once the
+// one it is on has no work left for it
+// (include/umbra/device/pipeline/frame_render.h).
 //
-// The coordinator node folds the partial films, denoises them and writes them.
-// The buffers of the denoise inputs that the product has no var of are there
-// for the denoise.
+// What the devices share out. An image is rendered in sample passes: each pass
+// adds one sample to every pixel
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). On a
+// render node, the passes of a product flow like this:
+//
+// 1. The coordinator node hands them out in blocks.
+// 2. A block goes to the product's counter, which the devices take passes from.
+// 3. Each device renders into a film of its own. It holds, for each pixel, the
+//    mean of its samples so far.
+// 4. From time to time, the films of the devices are merged into the render
+//    buffers. This is a partial film. A pixel's value is the mean of the
+//    devices' means, each counted by its number of samples.
+// 5. The partial film goes to the coordinator node
+//    (include/umbra/contract/pass/product_passes.h). It adds all of them up,
+//    removes the noise, and writes the file.
+//
+// For example, one device has a mean of 0.4 from 30 samples, and another 0.8
+// from 10. The pixel is then (0.4 · 30 + 0.8 · 10) / 40 = 0.5.
+//
+// The coordinator node may need a quantity to remove the noise that the product
+// itself does not hold. Such a quantity has a render buffer too.
 
 #pragma once
 

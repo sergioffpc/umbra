@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render settings a render uses, as the render delegate reads them from
-// the stage's UsdRender prims. They give the render's camera and its render
-// products. `product` owns the types of the products
-// (include/umbra/contract/product/render_product.h). The render settings stay
-// on the host, where the render buffers are created and the render products
-// written (docs/adr/0013-devices-render-from-their-own-memory.md).
+// The render settings of a frame, as the render delegate reads them from the
+// stage: the camera that the render sees through, and the images that it makes,
+// its render products.
+//
+// They stay on the host, which creates the render buffers and writes the files
+// from them. No device needs them
+// (docs/adr/0013-devices-render-from-their-own-memory.md).
+// include/umbra/contract/product/render_product.h owns the type of a render
+// product.
 
 #pragma once
 

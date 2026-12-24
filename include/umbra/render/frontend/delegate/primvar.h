@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the render delegate reads a primvar that Hydra gives into numbers at
-// a rate. It reads the values by type, takes the rate from the
-// interpolation, and resolves the indices into elements.
-// include/umbra/render/frontend/delegate/mesh.h says what each interpolation
-// means on a mesh, and the rate a device reads it at.
+// How the render delegate reads a primvar into numbers. A primvar is a named
+// value that a mesh carries over its surface, such as a color per point.
+// include/umbra/render/frontend/delegate/mesh.h explains the kinds.
+//
+// Hydra gives a primvar as a name, a value of one of many types, and an
+// interpolation. It may also give indices. A device takes a flat list of
+// numbers and a rate, which says what each number belongs to. The reading takes
+// three steps:
+//
+// 1. The value's type becomes numbers and a count of components. Two GfVec3f
+//    become six floats, three to an element.
+// 2. The interpolation becomes the rate.
+// 3. The indices, when there are some, pick the value of each element. With the
+//    values red and blue and the indices 0, 1, 1, the three elements are red,
+//    blue and blue.
 
 #pragma once
 

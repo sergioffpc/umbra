@@ -1,92 +1,114 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// umbra's side of Hydra (docs/adr/0012-umbra-is-a-hydra-renderer.md): the
-// render delegate. The session creates it directly, not as a plugin. The
-// render delegate creates the prims, each in a file of its own. Each prim
-// converts what it syncs into its host copy. Hydra syncs rprims in parallel,
-// each into its own host copy. The render delegate's CommitResources builds
-// the change set the devices commit from the host copies. The host copies
-// are freed once every device has committed the change set
-// (docs/adr/0013-devices-render-from-their-own-memory.md). The frame in
-// progress that owns the change set frees them
-// (src/render/frontend/session/frames_in_progress.h). This file owns the theory
-// of Hydra and of the sync, then commit.
+// umbra's render delegate: the side of umbra that Hydra talks to. This file
+// owns what Hydra is, and why each frame has a sync and then a commit.
 //
-// Hydra. Hydra is OpenUSD's rendering framework. It stands between a scene
-// and a renderer. The scene is a USD stage, read through a chain of scene
-// indices. The renderer sees the scene as prims of a few kinds, not as USD's
-// schemas.
-// - A render index holds the prims.
-// - A render delegate is the renderer's side. It creates a prim of its own
-//   for each prim of a type it takes.
-// - Hydra calls each prim's Sync when the prim is dirty.
+// The problem. The scene that umbra renders is a USD stage. USD (Universal
+// Scene Description) is Pixar's scene format, and a stage is a scene as USD
+// opens it. A stage is a tree of prims, and each prim is one thing of the
+// scene, such as a mesh, a lamp or a camera. A stage may be spread over many
+// files. Some of them override others, and a prim may stand for a thousand
+// copies of another. If umbra read the stage itself, it would have to work all
+// of that out. And from one frame to the next, it would have to find out what
+// moved, or read everything again.
 //
-// Prims come in three kinds:
-// - rprims, the geometry drawn: meshes, curves, points, volumes;
-// - sprims, the state the geometry is seen with: cameras, lights,
-//   materials;
-// - bprims, buffers: the render settings, the render buffers.
+// Hydra. Hydra is the part of OpenUSD, Pixar's library for USD, that stands
+// between a scene and a renderer. It reads the stage, and tells the renderer
+// what there is to render and what changed. The scene goes through these
+// objects:
 //
-// A change tracker keeps a mask of dirty bits per prim. Each bit stands for
-// one part of the prim: its points, its transform, its primvars, and so on.
-// A change to the scene sets the bits, and the prim's Sync clears them. So a
-// frame after the first syncs only the prims that changed, and only the
-// parts of them that changed.
+//   USD stage ──▶ scene indices ──▶ render index ──▶ render delegate
+//                (Hydra's)         (Hydra's)        (umbra's)
 //
-// Sync, then commit. HdEngine::Execute runs one frame in phases. The render
-// delegate splits its work along them:
-// 1. Sync. Hydra syncs the bprims and the sprims (render settings, cameras,
-//    lights, materials). Then it syncs the tasks, then the rprims (meshes),
-//    in parallel.
-//    a. Each prim pulls from the scene what its dirty bits name. It
-//       converts that into its host copy, in umbra's types and units (see
-//       include/umbra/render/frontend/scene/host_copy.h). Gf's types become
-//       umbra's math types, lengths become meters, and colors become ACEScg.
-//    b. A prim writes only its own host copy. So the parallel syncs share
-//       nothing and take no lock.
-//    c. Between the sprims and the rprims, the render task's Sync runs. It
-//       has the render delegate choose what the rprims depend on and the
-//       sprims decide. That is the shutter the motion is sampled over
-//       (ChooseShutter) and the view the limit surfaces are diced for
-//       (ChooseDicing). It also places the lights over that shutter (Place).
-//    d. No device reads anything during the sync.
-// 2. Commit. Once every prim has synced, Hydra calls CommitResources on one
-//    thread. CommitResources sees every prim at once.
-//    a. It builds the change set from the host copies and from the ledger,
-//       what the devices hold after the last commit. The change set lists
-//       the prims added, updated and removed since the last commit, by dense
-//       id, with what changed in each.
-//    b. Each device commits the change set as it moves to the frame, on its
-//       own host thread. Meanwhile the devices still on the frame before
-//       render from their own memory (see
-//       include/umbra/device/pipeline/frame_render.h).
-//    c. A device copies what it needs into its own memory. It builds or
-//       updates its render data from that copy.
-//    d. Once every device has committed, the frame in progress has the
-//       render delegate free every host copy (FreeHostCopies). When some
-//       device never commits, the frame in progress frees them before the
-//       next frame syncs, at the latest. From then on only the devices'
-//       copies exist, and the next frame may sync (see
-//       src/render/frontend/session/frames_in_progress.h).
-// 3. Render. The render task's Execute hands the frame's render products to
-//    the devices, each product through a render pass. The devices render
-//    them from their own memory only (see
-//    include/umbra/device/pipeline/frame_render.h).
+// - A scene index gives the scene as prims with their data. Several form a
+//   chain, and each one changes a part of what it gets from the one before. One
+//   of the chain, for example, turns spheres and cubes into meshes
+//   (src/render/frontend/delegate/scene_index.h).
+// - The render index holds the prims that are rendered.
+// - The render delegate is the renderer's part. For each prim of a type that it
+//   takes, Hydra asks it to create an object of its own. In this module that
+//   object is called a prim too: MeshPrim, LightPrim and so on.
+// - A prim gets its data from a scene delegate. That is an object of Hydra's
+//   with one function for each kind of data, such as the transform of a prim or
+//   the points of a mesh.
 //
-// Why two steps, not one. A device renders only from its own memory
-// (docs/adr/0013-devices-render-from-their-own-memory.md). So whatever the
-// prims convert must reach every device before a pixel renders.
-// - The sync is Hydra's: per prim, in parallel, in an order Hydra chooses.
-//   It is the cheapest place to convert each prim. But no prim can see the
-//   others there.
-// - The commit sees all the prims. It resolves what refers to what: a mesh
-//   to its material, an instancer to its prototypes, a dome light to its
-//   portals. It assigns the ids every device shares. It gives each device
-//   the whole change at once. So a device rebuilds or refits its
-//   acceleration structures once per frame, not once per prim.
-// - The host copies are freed once every device has committed. So they
-//   stay in host memory only for that hand-off.
+// The session creates umbra's render delegate directly
+// (docs/adr/0012-umbra-is-a-hydra-renderer.md). It is no plugin that another
+// program could load.
+//
+// Three kinds of prim. Hydra sorts them by their part in the image:
+//
+// - An rprim is something to draw: a mesh, a curve, a cloud of points, a
+//   volume.
+// - An sprim is what the rprims are seen with: a camera, a light, a material.
+// - A bprim is a buffer or a setting. umbra takes one type, the render
+//   settings.
+//
+// Dirty bits. Hydra calls a prim's Sync to have it read its data. It passes a
+// set of dirty bits, one for each part of the prim: its points, its transform,
+// its colors and so on. A bit that is set means that this part changed. In the
+// first frame, all of them are. If only one ball moves in the second frame,
+// Hydra syncs that ball alone, with the bit of its transform. Sync clears the
+// bits as it is done.
+//
+// Two steps. umbra renders on several devices at once, and each device reads
+// only its own memory (include/umbra/device/pipeline/device.h). So every device
+// has to receive what the prims read, before it renders the frame. umbra does
+// that in two steps, the sync and then the commit:
+//
+//   sync     mesh ──▶ host copy ┐
+//            mesh ──▶ host copy ┼──▶ commit ──▶ change set ─┬─▶ device 0
+//            lamp ──▶ host copy ┘                           └─▶ device 1
+//
+// The sync alone could not do it. Hydra syncs each prim by itself, in an order
+// of its own, and the meshes in parallel. A prim sees only its own data there.
+// The commit runs once every prim has synced, so it sees them all. It finds
+// what each prim refers to: a mesh its material, a dome light its portals. It
+// gives each prim the id that every device knows it by. And a device gets the
+// whole change at once, so it updates its search structures once for the frame
+// and not once for each prim.
+//
+// The steps of a frame. HdEngine::Execute is Hydra's function that runs one
+// frame:
+//
+// 1. Sync. The prims that changed convert their data into host copies, which
+//    hold umbra's own types and units
+//    (include/umbra/render/frontend/scene/host_copy.h). Lengths become meters,
+//    and colors become ACEScg.
+//    a. The bprims sync first, then the sprims. They are the render settings,
+//       the cameras, the materials and the lights.
+//    b. The render task syncs next (src/render/frontend/session/render_task.h).
+//       It has the render delegate choose what the meshes depend on.
+//       ChooseShutter chooses the time that the motion is sampled over.
+//       ChooseDicing chooses the view that smooth surfaces are cut into
+//       triangles for. Place puts the lights where they are over that time.
+//    c. The rprims sync last, in parallel. Each writes only its own host copy,
+//       so they need no lock among them.
+// 2. Commit. Hydra calls CommitResources, on one thread. The committer builds
+//    the change set: the list of the prims added, changed and removed since the
+//    last commit (include/umbra/contract/prim/change_set.h). It compares the
+//    prims with the ledger, the record of what the devices hold
+//    (include/umbra/render/frontend/commit/ledger.h). The change set holds no
+//    copy of the prims' data, only views of the host copies.
+// 3. Prepare. The render task's Execute prepares each image of the frame
+//    (include/umbra/render/frontend/delegate/render_pass.h). It gives them,
+//    with the change set, to the frame in progress. HdEngine::Execute then
+//    returns.
+//
+// The session then hands the frame to the devices. Each device commits the
+// change set on a thread of its own, as it moves to the frame. It copies what
+// it needs into its own memory, and then renders from there alone
+// (include/umbra/device/pipeline/frame_render.h). Until then it may still
+// render the frame before.
+//
+// The life of a host copy. The host copies of a large scene are large, and no
+// one needs them once the devices have theirs. So they are freed as soon as
+// every device has committed
+// (docs/adr/0013-devices-render-from-their-own-memory.md). FreeHostCopies frees
+// them, and the frame in progress that owns the change set calls it. If a
+// device never commits, that happens before the next frame syncs, at the latest
+// (src/render/frontend/session/frames_in_progress.h).
 
 #pragma once
 
@@ -140,11 +162,11 @@ namespace umbra::render::frontend::delegate {
 
 namespace pxr = PXR_NS;
 
-// The prims the render delegate synced, by path, as CommitResources sees
-// them, and the shutter they were sampled over. The prims' headers come with
-// this one, and the commit reads the prims through it. Each map holds every
-// live prim of its kind. Hydra owns the prims. The render delegate adds a
-// prim as Hydra creates it, and forgets it as Hydra destroys it.
+// The prims that the render delegate synced, by path, and the shutter they were
+// sampled over. The commit reads the prims through it, and the prims' headers
+// come with this one. Each map holds every live prim of its kind. Hydra owns
+// the prims. The render delegate adds a prim as Hydra creates it, and forgets
+// it as Hydra destroys it.
 struct SyncedPrims {
   // The shutter the motion of this frame is sampled over, relative to the
   // frame. It is the instant [0, 0] when there is no motion blur (see
@@ -172,14 +194,15 @@ struct SyncedPrims {
   // The lights, whose host copies the commit reads and the render delegate
   // frees.
   std::map<pxr::SdfPath, LightPrim*> lights;
-  // The placed PortalLights that a placed dome light targets. The commit
-  // gives only these portals to the devices.
+  // The placed PortalLights that a placed dome light targets. A portal is an
+  // opening, such as a window, that a dome's light comes in through
+  // (include/umbra/contract/prim/light.h). The commit gives only these portals
+  // to the devices.
   std::set<pxr::SdfPath> guided_portals;
 };
 
-// What a commit gives the host: the render settings, the frame parameters,
-// and a description of what it committed. The description feeds the debug
-// line that counts the prims. It is built only when the debug log is on.
+// What a commit gives the host: the render settings, the frame parameters, the
+// change set, and a description of what it committed.
 struct Committed {
   // The render settings committed, which stay on the host. The render task
   // creates the render buffers from them, and the outputs write the files
@@ -188,7 +211,8 @@ struct Committed {
   // The frame parameters: what every device takes besides its render data
   // to render a product of this frame.
   contract::product::FrameParameters frame;
-  // The debug line's counts, or empty when the debug log is off.
+  // How many prims were committed, for the debug log. It is empty when that log
+  // is off.
   std::string description;
   // The change set every device commits as it moves to the frame. It holds
   // views of the host copies, valid until RenderDelegate::FreeHostCopies.
@@ -224,19 +248,22 @@ struct StageConventions {
 };
 
 // umbra's render delegate, which renders on `devices`.
-// - It syncs cameras, render settings, materials, meshes, their instancers,
-//   and lights. It scales their lengths by the stage's `conventions`.
-// - It inclines the lights from the down direction of the stage's up axis.
-// - It binds the meshes to their materials for the full purpose.
-// - It counts the rprims and lights of the types umbra does not take. Its
-//   prims count their syncs into the counter.
-// - The render settings read only one thing from `stage`, the stage Hydra
-//   syncs: which render vars author their dataType. Hydra does not tell it.
-// - The meshes run ext computations for their points. Those are Hydra's
-//   own, neither counted nor committed.
-// Hydra creates and destroys the prims on one thread. The prims live for
-// the whole render. Each HdEngine::Execute syncs the prims that changed since
-// the last one, and commits them.
+// - It takes cameras, render settings, materials, meshes, their instancers, and
+//   lights. It scales their lengths by the stage's `conventions`.
+// - It measures how far a light is tilted from the stage's down direction, the
+//   opposite of its up axis.
+// - A stage may bind one material for previews and another for final images.
+//   The meshes take the one for final images, whose purpose USD names "full".
+// - It counts the rprims and lights of the types umbra does not take. Its prims
+//   count their syncs into the counter.
+// - It reads only one thing from `stage` itself: which render vars author their
+//   dataType. Hydra does not tell it.
+// - An ext computation is a calculation that Hydra runs for a prim, such as the
+//   points of a character's skin from its bones. The meshes run those of their
+//   points. They are Hydra's own, and are neither counted nor committed.
+// Hydra creates and destroys the prims on one thread. The prims live for the
+// whole render. Each HdEngine::Execute syncs the prims that changed since the
+// last one, and commits them.
 class RenderDelegate final : public pxr::HdRenderDelegate {
  public:
   RenderDelegate(SyncCounter& counter UMBRA_LIFETIMEBOUND,
@@ -254,9 +281,11 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   // the sum of the maps' sizes.
   [[nodiscard]] std::size_t PrimCount() const;
 
-  // The render tags of the rprims to sync: the purposes the settings
-  // include, once synced. The purpose "default" becomes Hydra's "geometry".
-  // Empty when `settings` has not synced.
+  // The render tags of the rprims to sync. USD gives each prim a purpose:
+  // default, render, proxy or guide. A proxy, for example, is a simple stand-in
+  // for a heavy model. Hydra calls the purpose a render tag, and names
+  // "default" as "geometry". These are the tags of the purposes that the
+  // settings include. Empty when `settings` has not synced.
   [[nodiscard]] pxr::TfTokenVector RenderTags(
       const pxr::SdfPath& settings) const;
 
@@ -268,13 +297,14 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   // sync after are sampled over it.
   void ChooseShutter(const pxr::SdfPath& settings);
 
-  // Chooses the view the subdivided meshes are diced for, once the shutter
-  // is chosen. The view holds the settings' camera over the shutter and its
-  // image, and the settings' dicing rate. The image is the largest of those
-  // of the products that see through the camera. When the view changes,
-  // every refined mesh is refined again in parallel
-  // (MeshPrim::RefineForView). Hydra cannot be asked to sync the meshes: it
-  // takes no invalidation while it syncs.
+  // Chooses the view that the subdivided meshes are diced for, once the shutter
+  // is chosen. To dice a smooth surface is to cut it into triangles small
+  // enough for the view (include/umbra/render/frontend/subdivision/dicing.h).
+  // The view holds the settings' camera over the shutter and its image, and the
+  // settings' dicing rate. The image is the largest of those of the products
+  // that see through the camera. When the view changes, every refined mesh is
+  // refined again in parallel (MeshPrim::RefineForView). Hydra cannot be asked
+  // to sync the meshes: it takes no invalidation while it syncs.
   void ChooseDicing(const pxr::SdfPath& settings);
 
   // Places the lights that synced since the last commit over the chosen
@@ -328,9 +358,10 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
       pxr::HdRenderIndex* index,
       const pxr::HdRprimCollection& collection) override;
   // The prims. Each is added to its map of prims_ as it is created, and
-  // forgotten as it is destroyed. A type umbra does not take gives null.
-  // The fallback prims, and hdsi's fallback render settings, stay out of
-  // prims_. They stand for no prim of the stage and are never committed.
+  // forgotten as it is destroyed. A type umbra does not take gives null. A
+  // fallback prim is one that Hydra creates by itself, with default values, for
+  // a type and not for a prim of the stage. The fallback prims, and hdsi's
+  // fallback render settings, stay out of prims_ and are never committed.
   pxr::HdInstancer* CreateInstancer(pxr::HdSceneDelegate* delegate,
                                     const pxr::SdfPath& prim_id) override;
   void DestroyInstancer(pxr::HdInstancer* instancer) override;
@@ -347,9 +378,9 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   pxr::HdBprim* UMBRA_NULLABLE
   CreateFallbackBprim(const pxr::TfToken& type_id) override;
   void DestroyBprim(pxr::HdBprim* bprim) override;
-  // The commit: see the file's description. On the first frame, it counts
-  // the rprims Hydra did not sync first, so that the phase completes. Then
-  // it calls the committer, and keeps what the committer gives for
+  // The commit: see the file's description. On the first frame, it first counts
+  // the rprims that Hydra did not sync, so that the phase's count completes.
+  // Then it calls the committer, and keeps what the committer gives for
   // TakeCommitted. The host copies stay until FreeHostCopies.
   void CommitResources(pxr::HdChangeTracker* tracker) override;
 

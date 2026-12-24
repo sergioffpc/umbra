@@ -1,26 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The conversion of Gf's vectors, quaternions and matrices into umbra's
-// values. Gf is OpenUSD's math library. A Gf value becomes its components,
-// or one of umbra's points, vectors, transforms and rotations. Each keeps
-// the coordinate space Hydra gives it in
-// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md). The
-// render delegate converts each value where Hydra hands it over. Past that
-// read, the render delegate computes only with umbra's math types.
+// The conversion of the vectors, quaternions and matrices that Hydra gives into
+// umbra's values.
 //
-// Gf and umbra's math agree on conventions, so the conversion copies the
-// numbers and never reorders them:
+// The problem. OpenUSD has a math library of its own, Gf. A GfVec3f is three
+// numbers, and does not say whether they are a point, a move or a scale, nor in
+// which space. umbra's types say both, so that the compiler refuses to mix them
+// up (include/umbra/base/math/spaces.h). Hydra hands over Gf's types.
 //
-// - Both store matrices row-major.
-// - Both transform row vectors, p' = p M, with the translation in the last
-//   row (see include/umbra/base/math/transform.h).
-// - Both write a quaternion q = r + v as its real part r and its imaginary
-//   vector v = (i, j, k).
+// The solution. The render delegate converts each value where it reads it from
+// Hydra. The caller names what the value is and its space there, as in
+// PointOf<Object>(value). After that, it computes with umbra's types alone
+// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 //
-// Every value widens to double. Then composing and blending transforms
-// loses no precision before render data narrows what it needs. Only a
-// mesh's points stay in the float Hydra gives them in.
+// The numbers are copied, and never reordered, because the two libraries agree:
+//
+// - Both store a matrix row after row.
+// - Both multiply a point from the left, p · M, so the move is in the last row
+//   (include/umbra/base/math/transform.h).
+// - Both write a quaternion, the four numbers of a rotation
+//   (include/umbra/base/math/rotation.h), as a real part r and an imaginary
+//   vector (i, j, k).
+//
+// Every value becomes a double, so that multiplying and blending many
+// transforms loses nothing that counts. Render data narrows what it needs
+// afterwards. Only the points of a mesh stay in the float that Hydra gives them
+// in.
 
 #pragma once
 

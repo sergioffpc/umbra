@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The color space that a stage authors a color or a texture in, as the
-// render delegate reads it. The render delegate converts a color into
-// ACEScg. It gives a texture the name of its texels' color space in the
-// OCIO config. include/umbra/base/bridge/ocio/ocio.h explains color spaces.
+// The color space that a scene gives a color or a texture in, as the render
+// delegate reads it. Three numbers do not say which red, green and blue they
+// count, and the color space does (include/umbra/base/bridge/ocio/ocio.h). The
+// render delegate converts a color into ACEScg at once. The texels of a texture
+// are not read here. It only gets the name of its color space in the OCIO
+// config.
 
 #pragma once
 

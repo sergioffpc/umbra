@@ -1,25 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the render delegate reads motion from Hydra and blends transforms
-// between motion samples. Motion blur, the polar decomposition and slerp
-// are in include/umbra/render/frontend/delegate/motion.h.
+// How motion is read from Hydra, and how transforms are blended.
+// include/umbra/render/frontend/delegate/motion.h explains motion blur, and why
+// a transform is blended in three parts.
 //
-// 1. SampleTransform asks Hydra for a prim's transform over the shutter.
-//    Hydra gives the authored samples within the shutter and the two that
-//    bracket it. SampleTransform converts them from Gf to umbra's
-//    transforms.
-// 2. ResampleTransform reads them at the equally spaced times of the motion
-//    samples (include/umbra/render/frontend/delegate/motion_samples.h).
-//    BlendTransforms blends the two samples that bracket each time.
-// 3. BlendTransforms decomposes both transforms by the polar decomposition
-//    of the linear part M₃. The singular value decomposition M₃ = U Σ Vᵀ
-//    gives the rotation R = U Vᵀ and the stretch S = M₃ Rᵀ = U Σ Uᵀ. Then
-//    M₃ = S R. BlendTransforms blends S and t linearly, and R by
-//    shortest-arc slerp. It then recomposes the transform.
-// 4. ComposeMotion brings two motions to a common count of samples. It
-//    resamples the one with fewer samples over a unit shutter. It then
-//    multiplies the two sample by sample.
+// 1. SampleTransform asks Hydra for a prim's transform over the shutter. It
+//    gets the values at the keys within the shutter, and at the nearest key on
+//    each side. It converts them from Gf's type to umbra's.
+// 2. ResampleTransform computes the transform at the equally spaced times of
+//    the motion samples
+//    (include/umbra/render/frontend/delegate/motion_samples.h). For each time,
+//    BlendTransforms blends the two that lie on either side.
+// 3. BlendTransforms splits both transforms into stretch, rotation and move
+//    (include/umbra/base/math/decomposition.h). It blends each part, and puts
+//    the blended parts together again.
+// 4. ComposeMotion multiplies two motions, such as an instance's and its
+//    prim's. The two may have different counts of samples. It first resamples
+//    the one that has fewer, so that sample i of both is at the same time. Then
+//    it multiplies them sample by sample.
 
 #include "umbra/render/frontend/delegate/motion.h"
 

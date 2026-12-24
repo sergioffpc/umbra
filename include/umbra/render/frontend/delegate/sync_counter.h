@@ -1,37 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The sync counter is what the prims of the render delegate count and time
-// their syncs into. It feeds two things:
-//
-// - the phase of the frame being synced, which the render's progress shows;
-// - the work of each type of prim and of the dicings, which the frame's
-//   statistics keep (include/umbra/contract/metric/frame_statistics.h).
+// What the prims count and time their syncs into. It feeds the progress that
+// umbra shows, as in "Syncing scene", and the figures that the frame's
+// statistics keep of each type of prim
+// (include/umbra/contract/metric/frame_statistics.h).
 //
 // The prims live for the whole render, and each frame syncs in a phase of its
 // own. So the prims share one counter, and the session points it at each
 // frame's phase in turn. include/umbra/render/frontend/delegate/hydra.h says
-// when and how the sync runs.
+// when the sync runs.
 //
-// Work, not wall time. Hydra syncs prims in parallel, so counting must be
-// safe from any thread. base::diagnostic::ProgressPhase is. The counter sums
-// the times in relaxed atomics, because nothing reads them until every prim has
-// synced. Each sync costs two reads of the clock. The syncs' times, summed over
-// many threads, are time of work. That work exceeds the wall-clock span the
-// syncs ran in by up to the number of threads. The counter also keeps the
-// dicings' span, from the first one's start to the last one's end. Work about
-// equal to that span shows that the dicings ran one at a time.
+// Work and wall time. Hydra syncs the meshes in parallel. So there are two
+// times, and they differ. The wall time is what a clock on the wall shows from
+// the start to the end. The work is the time of every sync, added up:
 //
-// The CPU time of the dicings. A dicing's own time cannot show whether it ran
-// on one thread or on many. A mesh refined on 64 threads in 1 s adds 1 s of
-// work, as one refined on one thread does. So each dicing also reads the CPU
-// time that the process has used, at its start and at its end. The counter
-// keeps the least of the start readings and the most of the end readings.
-// Their difference is the CPU time that the process used from the first
-// dicing's start to the last one's end. CPU time about equal to the wall time
-// shows that the dicing kept one core busy. A refine on n threads uses about
-// n times its wall time. The process's other work in that span counts too,
-// such as the syncs of other prims.
+//   thread A   ▐███ mesh 1 ███▌▐███ mesh 2 ███▌     4 s + 4 s
+//   thread B   ▐███████ mesh 3 ███████████████▌     8 s
+//              └───────── wall time: 8 s ─────┘     work: 16 s
+//
+// The counter sums the work of each type of prim. For the dicings, which cut
+// smooth surfaces into triangles
+// (include/umbra/render/frontend/subdivision/dicing.h), it also keeps the wall
+// time, from the first one's start to the last one's end. Work equal to the
+// wall time shows that they ran one at a time.
+//
+// CPU time. One question is still open. A mesh that is refined on 64 threads in
+// 1 s adds 1 s of work, and so does a mesh refined on one thread in 1 s. So
+// each dicing also reads the CPU time: the time that all the threads of the
+// process have been running, added up. It reads it at its start and at its end.
+// The counter keeps the smallest start and the largest end, and their
+// difference is what the process used meanwhile. On 64 threads that is about 64
+// s for each second of wall time, and on one thread about 1 s. Whatever else
+// the process does in that time counts too, such as the syncs of other prims.
+//
+// Threads. Any thread may add to the counter. The sums are atomics, with the
+// relaxed order, which is enough because nothing reads them until every prim
+// has synced. A sync costs two readings of the clock.
 
 #pragma once
 

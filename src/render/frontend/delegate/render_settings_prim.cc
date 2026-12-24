@@ -1,26 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a RenderSettings prim reads what it keeps from the terminal scene
-// index. There, usdImaging's UsdRender schemas expose every attribute the
-// scene delegate API does not (see src/render/frontend/delegate/scene_index.h).
+// How a RenderSettings prim reads the settings.
+// include/umbra/render/frontend/delegate/render_settings_prim.h says what it
+// reads beside Hydra. It finds those values in the terminal scene index, which
+// holds every attribute of the prim
+// (src/render/frontend/delegate/scene_index.h).
 //
-// 1. The settings' framing, from their UsdRender data source. An attribute
-//    with no value stays at UsdRender's fallback.
-// 2. umbra:dicingRate, from their namespaced settings. It is a float or a
-//    double, finite and above 0. Otherwise the rate is 1, with the reason it
-//    is invalid.
-// 3. umbra:samplesPerPixel, from their namespaced settings and from each
-//    product's, unchecked. It is an int, a value of another type, or none
-//    when not authored.
-// 4. Each var's description, from Hydra's flattened var. Hydra gives the
-//    dataType with its fallback filled in. So whether the dataType is
-//    authored is read from the stage, and an unauthored color3f stays half.
-// 5. DescriptionOf gathers them with Hydra's flattened products, for
-//    `render` to convert.
+// 1. The framing of the settings. An attribute that the scene does not give
+//    keeps UsdRender's default.
+// 2. umbra:dicingRate. It is a float or a double, finite and above 0. For
+//    anything else, the rate is 1, with the reason.
+// 3. umbra:samplesPerPixel, of the settings and of each product. It is not
+//    checked here. The scene may give an int, a value of another type, or none.
+// 4. The description of each var, as Hydra gives it. Hydra fills in the default
+//    for a dataType that the scene does not give, so the two cases look alike.
+//    The stage itself tells them apart. A color3f that the scene does not give
+//    stays half, 16-bit floats.
+// 5. DescriptionOf gathers all of it for `product`, which converts it into
+//    render products (include/umbra/contract/product/settings_products.h).
 //
-// Every value is read at time 0 of the data source, the frame the scene
-// index is set to.
+// Every value is read at the frame that the scene index is set to, time 0 of
+// its data source.
 
 #include "umbra/render/frontend/delegate/render_settings_prim.h"
 
