@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node writes its checkpoints. Why a periodic checkpoint is
-// written on a thread of its own is in src/coordinator/run/checkpoints.h.
+// How the coordinator node writes its checkpoints.
+// src/coordinator/run/checkpoints.h says which thread writes each, and why.
 //
-// 1. A periodic checkpoint is due once the clock passes the interval since
-//    the last one, and none is being written. Then:
-//    a. the thread of the checkpoint before is joined;
-//    b. a new thread writes the frame handed over;
-//    c. the next checkpoint is due an interval after the hand-over.
-// 2. A write is a phase. Its time and the bytes of the file add to the
-//    figures. It is kept too with its IO, until the frame's report takes
-//    it. A periodic write slower than 5% of the interval logs a warning.
-// 3. A checkpoint written at once, and the checkpoint's removal, wait for
-//    the periodic write first. So no write overwrites another.
+// 1. A periodic checkpoint is due once the interval has passed since the last
+//    one was handed over, and none is being written. Then the thread of the
+//    last one is joined, and a new thread writes the frame handed over.
+// 2. A checkpoint written at once, and the removal of the checkpoint, first
+//    wait for the periodic one. So neither runs into it.
+// 3. A write is timed as a phase. Its time, its bytes and its IO add to the
+//    figures of the run, and are kept for the next report of a frame.
 
 #include "checkpoints.h"
 

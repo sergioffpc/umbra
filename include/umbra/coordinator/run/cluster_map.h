@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The cluster map: what each render node, and each device inside it, did
-// over the whole run. The coordinator node logs it at info when the run ends,
-// after the last frame's summary line. The map comes from the frames'
-// reports alone (include/umbra/coordinator/run/frame_report.h). So it says
-// nothing that the summaries and `stats.<frame>.json` do not.
+// The cluster map: a table of what each render node, and each of its devices,
+// did over a whole run. The coordinator node logs it when the run ends. This
+// file owns it.
+//
+// The problem. Someone who renders on several machines wants to know which of
+// them did the work, how fast each is, and which stood still. The report of
+// each frame says it for that frame
+// (include/umbra/coordinator/run/frame_report.h). With hundreds of frames,
+// nobody adds that up by hand.
+//
+// The solution. The coordinator node adds the reports up, and measures nothing
+// more:
 //
 //   Cluster map: 4,096 passes on 2 render nodes
 //     render node 1 (render-01), 2 devices
@@ -19,46 +26,36 @@
 //       passes: 1,024 (25%), 34.1 passes/s
 //       ...
 //
-// Each render node's figures sit on lines of their own under its heading.
-// Each device's figures sit on one line.
+// Passes and percentages. A pass is one sample of every pixel
+// (include/umbra/contract/pass/pass_counter.h). Each percentage is of all the
+// passes of the render. Here the render nodes have 75% and 25%, which add up to
+// 100%. The devices of render node 1 have 25% and 50%, which add up to its 75%.
+// Rounding each percentage by itself would not always keep these sums. So they
+// are rounded together (include/umbra/base/quantity/apportion.h).
 //
-// The percentages say which render nodes, and which devices inside each,
-// rendered most of the render's passes. Each is a percentage of all the
-// render's passes. The render nodes' percentages add up to 100%. Each render
-// node's devices' percentages add up to the render node's own. Hamilton's
-// method rounds them so (include/umbra/base/quantity/apportion.h).
+// Rates. A rate is the passes over the time that the device or the render node
+// took part in the render, with its waits. Here gpu0 took 30 s for 2,048
+// passes, which is 68.3 per second. So the rates compare machines that joined
+// at different times.
 //
-// The rates say which render nodes and devices are fastest, whatever time
-// each took part. A rate is the passes over the time it took part in the
-// render, waits included.
+// Whose count. The passes of a render node are those in its films that the
+// coordinator node folded. The figures of its devices only say how to split
+// them. A render node that is lost, or leaves for a failure, sends no figures
+// of the frame that it was in. The films that it had sent of that frame count
+// all the same. They are split between its devices as those of the frames
+// before. If it never sent any figures, nothing says how to split them, and the
+// lines of its devices say "no figures of its passes".
 //
-// A render node's passes are those folded from its films, summed over every
-// frame. The coordinator node measures them, and their sum is the render's. The
-// render node's devices split those passes as their figures do. A device's
-// figures give the passes it rendered, over every frame the render node
-// sent figures of.
-//
-// A render node lost in the middle of a frame sends no figures of that
-// frame. Yet the passes of its films folded before the loss count. Its
-// devices split them by the figures it sent before the loss. A render node
-// lost before it sent any figures has no split. Its devices' rows say so:
-// "no figures of its passes". Otherwise the figures and the films count the
-// same passes. So the split is exact for a render node that is never lost.
-//
-// A device's time in the render has two parts:
-//
-// - its time on each product of each frame, from its first batch to the
-//   hand-over of its device film;
-// - its waits after its last product.
-//
-// The device's time waiting for work is a part of that time
+// Time. A device takes part in a frame from its first batch of a product until
+// it hands over its film of it, product after product. Its wait after the last
+// product counts too. The time that it waits for passes is a part of that
 // (include/umbra/network/protocol/render_node_figures.h).
 //
-// A render node's time in a frame is that of its device longest in the
-// frame. A render node may be lost in a frame before it sends figures of
-// it. Then its time is the frame's render, from the frame's first commit to
-// its last folded film. A render node's row sums its devices' waits, and
-// their times.
+// A render node takes part in a frame for as long as the device that takes part
+// the longest. If it sent no figures of the frame, the time of the whole
+// frame's render counts instead. Its line "waiting" adds up the waits of its
+// devices, as a percentage of their times added up. Here that is 1.20 s of 60
+// s, or 2%.
 
 #pragma once
 
@@ -89,10 +86,10 @@ struct DeviceRow {
   // node's join gives it.
   std::string name;
   // The device's kind, as the render node's join gives it. None for a device
-  // that only its figures name.
+  // that the join did not name, and only its figures do.
   std::optional<contract::metric::DeviceKind> kind;
-  // The device's share of the render node's passes, as its figures split
-  // them.
+  // The part of the render node's passes that this device rendered, as its
+  // figures split them.
   base::quantity::PassTotal passes;
   // Those passes as a share of the render's passes, in whole hundredths.
   base::quantity::Fraction share_of_render{0.0F};
@@ -130,12 +127,12 @@ struct RenderNodeRow {
   contract::metric::PhaseTime commit{};
   // The render node's largest peak RSS, as its figures say. 0 without any.
   base::quantity::Bytes peak_rss_bytes{0};
-  // The most memory one of the render node's devices held after a commit,
+  // The most memory that one of the render node's devices held after a commit,
   // as its figures say. 0 without any.
   base::quantity::Bytes largest_held_bytes{0};
-  // The time code of each frame in which one of the render node's devices
-  // sat out, because the frame's render data was too large for it. None
-  // stands for the default time.
+  // The time code of each frame that a device of the render node sat out,
+  // because its memory had no room for the frame. None stands for the default
+  // time.
   std::vector<std::optional<base::quantity::TimeCode>> sat_out;
   // Whether the render node is lost: its connection closed, went silent or
   // was at fault. A render node that leaves, or stays to the end, is not
@@ -173,8 +170,8 @@ struct ClusterMap {
 [[nodiscard]] ClusterMap ClusterMapOf(std::span<const FrameReport> frames);
 
 // The lines of `map` as the coordinator node logs them, each ending in a
-// newline. A heading comes first. Then each render node's heading follows, with
-// its figures and its devices' rows indented under it.
+// newline. The first line is the heading of the map. Then each render node has
+// a heading, with its figures and its devices indented below it.
 [[nodiscard]] std::string ClusterMapText(const ClusterMap& map);
 
 }  // namespace umbra::coordinator::run

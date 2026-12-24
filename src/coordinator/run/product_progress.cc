@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node counts a product frame's progress from heartbeats
-// and films. The reasons are in
-// include/umbra/coordinator/run/product_progress.h.
+// How the coordinator node keeps the progress count up to date. What it counts
+// is in include/umbra/coordinator/run/product_progress.h.
 //
-// 1. A change reaches one render node: a heartbeat, a folded film, the
-//    passes a device lost, or a loss.
-// 2. The coordinator node recomputes that render node's unsent passes.
-// 3. The coordinator node moves the phase by the difference in progress.
+// Each event is about one render node: a heartbeat, a film folded, passes that
+// a device lost, or a loss. So the sum over all of them is never computed
+// again. The coordinator node takes the count before and after the event, for
+// that render node alone, and moves the phase by the difference.
 
 #include "umbra/coordinator/run/product_progress.h"
 

@@ -2,20 +2,16 @@
 // Copyright The Umbra Authors
 //
 // How the coordinator node measures each render node over a frame. See
-// frame_measures.h.
+// src/coordinator/run/frame_measures.h for what it measures, and why.
 //
-// 1. Folding a film. A film folded whole gives two measures:
-//    a. the render node's rate on the product, from the time since its
-//       last film, or its first block;
-//    b. the film's cost, from its grant until now.
-// 2. Choosing T. The coordinator node chooses T again for every render node as
-//    a cost changes, and as a render node joins or leaves.
-// 3. Taking the measures. A render node's measures run from the frame's
-//    start, or its join, until it goes or the frame ends. They range from
-//    the bytes its connection received to the passes it returned.
-// 4. Hearing a heartbeat. Each device whose live figures say why its
-//    clocks slow down counts the time since the heartbeat before, for that
-//    reason. A device whose figures cannot say has no slowdowns.
+// 1. When a film is folded whole, it gives a rate and a cost. The rate goes
+//    into the next blocks. The cost goes into the smoothed cost, from which T
+//    is chosen again for every render node.
+// 2. A heartbeat says of each device whether it runs slowed down, and why. The
+//    time since the heartbeat before counts for that reason. A device that
+//    cannot tell is left out.
+// 3. The connection counts its bytes from its own start. So the measures note
+//    the counts when they start, and take the difference when they end.
 
 #include "frame_measures.h"
 
@@ -50,9 +46,9 @@
 namespace umbra::coordinator::run {
 namespace {
 
-// Counts `since` into the slowdowns of `device` in `measures`, for
-// `slowdown`. A device not slowed down gets an entry of no time, which says
-// that its figures can tell.
+// Counts `since` into the slowdowns of `device`, for `slowdown`. A device that
+// is not slowed down gets an entry too, with no time in it. The entry says that
+// the device can tell.
 void CountSlowdown(NodeMeasures& measures, const std::string& device,
                    base::machine::Slowdown slowdown,
                    contract::metric::PhaseTime since) {

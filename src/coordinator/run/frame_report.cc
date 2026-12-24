@@ -1,29 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node sums up a frame from what it measured and what its
-// render nodes sent. What each part says is in
+// How the coordinator node makes the report of a frame from what it measured
+// and from what the render nodes sent. What the report says is in
 // include/umbra/coordinator/run/frame_report.h.
 //
-// 1. The hints:
-//    a. The coordinator node's own frame statistics: its peak RSS, the frame's
-//       time and each product's write. They are read with its system and
-//       the checkpoints it wrote.
-//    b. Each render node's figures, made into frame statistics of its own:
-//       its sync, commit and peak RSS over its span. They are read with its
-//       system and its load, and each hint names the render node.
-//    c. Each device's slowdowns, from the render node's heartbeats, against
-//       the device's render time from its figures. Then each device's passes,
-//       against those of the render node's fastest device that the frame
-//       fit.
-//    d. Each connection's link: the devices' render time and film wait,
-//       against the smaller of the two kernels' buffer ceilings.
-//    e. Each render node's films against the coordinator node's budget for
-//       them, when its T is held at the longest.
-//    f. The frame's passes against the devices the frame fit.
-// 2. The line of the report: the objects of the frame statistics, as
-//    include/umbra/contract/metric/report_json.h writes them. Each object has
-//    one owner.
+// 1. The hints. The rules read figures in the types of
+//    include/umbra/contract/metric/, so this file puts the figures into them:
+//    a. of the coordinator node: its peak RSS, the frame's time and the write
+//       of each product, with the state of its machine and the checkpoints that
+//       it wrote;
+//    b. of each render node: its sync, commit, peak RSS and load, with the
+//       state of its machine;
+//    c. of each device: its slowdowns against the time that it rendered, and
+//       its passes against those of the fastest device of its render node. A
+//       device without room for the frame does not count;
+//    d. of each connection: how long the devices waited while a film was sent,
+//       against the time that they rendered. The size of the connection's
+//       buffer counts as the smaller of the two that the kernels at its ends
+//       allow;
+//    e. of each render node's films: their cost, when the rule for T asked for
+//       more than the longest T;
+//    f. of the frame: its passes, against the devices with room for it.
+// 2. The summary. It takes the largest of each figure over the render nodes
+//    that sent theirs, and names the render node.
+// 3. The object for programs. include/umbra/contract/metric/report_json.h
+//    writes the parts that belong to frame_statistics.h. This file writes the
+//    rest, and src/coordinator/run/device_report.h what a device rendered.
 
 #include "umbra/coordinator/run/frame_report.h"
 
@@ -70,9 +73,9 @@ using ::umbra::base::diagnostic::Plural;
 using ::umbra::contract::metric::SecondsOf;
 using ::umbra::network::protocol::RenderNodeFigures;
 
-// The coordinator node's figures of `report` as frame statistics, for the hints
-// about its own machine. They are the frame's time, the peak RSS and each
-// product's write.
+// The figures of the coordinator node in `report`, as the rules about its own
+// machine read them: the frame's time, the peak RSS, and the write of each
+// product.
 contract::metric::FrameStatistics CoordinatorNodeStatisticsOf(
     const FrameReport& report) {
   contract::metric::FrameStatistics frame;
@@ -88,8 +91,8 @@ contract::metric::FrameStatistics CoordinatorNodeStatisticsOf(
   return frame;
 }
 
-// A render node's `figures` as frame statistics, for the hints about its
-// machine. They are its span, its peak RSS, its sync and its commit.
+// The `figures` of a render node, as the rules about its machine read them: the
+// time that they cover, the peak RSS, the sync and the commit.
 contract::metric::FrameStatistics NodeStatisticsOf(
     const RenderNodeFigures& figures) {
   contract::metric::FrameStatistics frame;
@@ -237,9 +240,8 @@ std::vector<contract::metric::Hint> NodeHintsOf(const RenderNodeFrame& node) {
   return hints;
 }
 
-// The film-interval hint of `node`, in a run of `frames` frames. It weighs
-// the render node's films against the coordinator node's budget. It fires only
-// when the render node's T is held at the longest.
+// The film-interval hint of `node`, in a run of `frames` frames. None unless
+// the rule for the render node's T asked for more than the longest T.
 std::optional<contract::metric::Hint> FilmIntervalHintOf(
     const RenderNodeFrame& node, base::quantity::FrameCount frames) {
   const NodeMeasures& measures = node.measures;
@@ -260,9 +262,9 @@ std::optional<contract::metric::Hint> FilmIntervalHintOf(
   });
 }
 
-// The number of devices of `node` that the frame fit, as its kCommitted
-// says. The frame may end before the kCommitted reaches the coordinator node.
-// Then the render node's own figures say it. None when it sent neither.
+// How many devices of `node` had room for the frame, as its kCommitted says.
+// The frame may end before the kCommitted arrives. The render node's own
+// figures then say it. None when it sent neither.
 std::optional<base::quantity::DeviceCount> DevicesFitOf(
     const RenderNodeFrame& node) {
   if (node.fit.has_value()) {
@@ -277,10 +279,10 @@ std::optional<base::quantity::DeviceCount> DevicesFitOf(
           &network::protocol::DeviceFigures::fit)));
 }
 
-// The frame's passes against the devices the frame fit, over every render
-// node that committed it. A render node still committing when another
-// renders the last pass counts too. Its devices would have had no pass
-// either.
+// The passes of the frame, and the devices that had room for it, over every
+// render node that committed it. A render node may still be committing when
+// another renders the last pass. Its devices count too, since there was no pass
+// for them either.
 contract::metric::PassSpread SpreadOf(const FrameReport& report) {
   contract::metric::PassSpread spread{
       .passes = {},
@@ -411,16 +413,9 @@ Value SystemOf(const base::machine::SystemFigures& system) {
   };
 }
 
-// The members of the entry of `node`. Its number and host come first. Then
-// come the coordinator node's measures of it:
-//
-// - the passes and films folded;
-// - the bytes received;
-// - the rate;
-// - the passes returned;
-// - the mean film interval and the mean film cost.
-//
-// Each measure is null when the render node has none.
+// The first members of the entry of `node`: its number, its host, and what the
+// coordinator node measured of it. A measure that the render node has none of
+// is null.
 Object MeasuresOf(const RenderNodeFrame& node) {
   const NodeMeasures& measures = node.measures;
   return Object{

@@ -1,40 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node prepares a distributed render before its first
-// frame, and then runs it. include/umbra/coordinator/run/coordinator_node.h
-// says what the coordinator node does. It also says why a fold of the partial
-// films is the image of every pass rendered.
-//
-// 0. Start accepting render nodes (Members, members.h) before anything
-//    slow. The coordinator node greets each render node that connects at once.
-//    The render node then waits for its run. No render node gives up on a
-//    welcome while the stage opens and is read.
-// 1. Open the stage, with every payload loaded as a render node loads it.
-//    Read all that the run needs of it (StageRead):
-//    a. the RenderSettings prim the render uses;
-//    b. the products of the settings at every frame's time code;
-//    c. the stage's timeCodesPerSecond;
-//    d. the stage identity: the digests of the layers the stage used and
-//       its value clips name, and of the color configuration. The layers
-//       are read as the render delegate of a render node reads them
-//       (base::bridge::usd::UsedLayersOf).
-//    Then close the stage. The coordinator node holds no composed scene while
-//    its render nodes hold theirs, the one on its own machine among them.
-// 2. Reserve each product's product film (ProductFilm) for its largest
-//    frame, from the products read. A film holds the floats of the planes
-//    of the render vars a device renders. The render delegate lays them out
-//    (contract::product::LayoutOf, contract::film::PlanFilm; ProductFrameState,
-//    product_frame_state.h).
-// 3. Begin the run among the render nodes. The coordinator node sends each
-//    render node that connected, or connects later, the run, with the frame
-//    in progress. It accepts the render node's join when its identity is
-//    the coordinator node's, and refuses it otherwise. A run without a cluster,
-//    with no render node in it or joining, fails once the render node it
-//    counts on has ended (RunRequest::awaited).
-//
-// Steps 4 to 7 run the render frame after frame: see
+// How the coordinator node prepares a run, and starts it.
+// include/umbra/coordinator/run/coordinator_node.h says what the coordinator
+// node does in a run. Steps 5 to 7, which render the frames, are in
 // src/coordinator/run/run.cc.
+//
+// 1. Listen for render nodes first (Members), since the steps below may take
+//    minutes. A render node that connects is greeted at once, and then waits
+//    for the run. Without that, it would give up.
+// 2. Open the stage, and read from it:
+//    a. the path of the RenderSettings prim, which describes the images;
+//    b. the products of every frame;
+//    c. how many time codes make a second, which the files record;
+//    d. the stage identity.
+//    Then close the stage. It is opened with everything loaded, as a render
+//    node opens it, so that both have the same layers to compare.
+// 3. Reserve the product film of each product, for its largest frame. A run
+//    that needs more memory than there is fails here, before anything renders.
+//    Then find where the run starts: at the first frame, or at the frame of the
+//    checkpoint.
+// 4. Give Members the run, which goes to each render node, and begin with the
+//    frames.
 
 #include "umbra/coordinator/run/coordinator_node.h"
 
@@ -79,10 +66,10 @@ namespace {
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 
-// The path of the RenderSettings prim the run renders with: `given`, or the
-// stage's, as base::bridge::usd::SettingsPathOf finds it. Unlike
-// SettingsPathOf, it fails with kInvalidArgument and
-// contract::product::kNoSettingsMessage when neither names a prim.
+// The path of the RenderSettings prim that the run renders with: `given`, or
+// the one that the stage names when `given` is empty. Fails with
+// kInvalidArgument and contract::product::kNoSettingsMessage when neither names
+// one.
 std::expected<std::string, Error> RunSettingsPath(
     const base::bridge::usd::Scene& stage, std::string_view given) {
   return stage.SettingsPath(given).and_then(
@@ -117,10 +104,9 @@ FrameProductsOf(const base::bridge::usd::Scene& stage,
       });
 }
 
-// Reserves the product film of each product of the run, for the product's
-// largest frame over every frame of the run. `products` holds the products
-// of each frame, as StageRead holds them, by their index. A product that
-// some frames lack is included. Logs the memory reserved at info. Fails as
+// Reserves the product film of each product of the run, for the largest frame
+// of that product. `products` holds the products of each frame. A product that
+// only some frames have counts too. Logs the memory at info. Fails as
 // ProductFramesOf does, and with kOutOfRange when the memory cannot be had.
 std::expected<std::vector<contract::film::ProductFilm>, Error> ReserveFilms(
     const std::vector<std::vector<contract::product::RenderProduct>>&
@@ -158,10 +144,9 @@ std::expected<std::vector<contract::film::ProductFilm>, Error> ReserveFilms(
   return product_films;
 }
 
-// The identity of `stage`, which a render node's stage identity must match
+// The stage identity of `stage`, which that of each render node must equal
 // (include/umbra/contract/provenance/stage_identity.h). The layers are read as
-// the render delegate of a render node reads its own
-// (base::bridge::usd::UsedLayersOf).
+// a render node reads them (base::bridge::usd::UsedLayersOf).
 std::expected<contract::provenance::StageIdentity, Error> IdentityOfStage(
     const base::bridge::usd::Scene& stage) {
   std::vector<contract::provenance::LayerSource> sources;
@@ -175,10 +160,9 @@ std::expected<contract::provenance::StageIdentity, Error> IdentityOfStage(
   return contract::provenance::IdentityOf(sources);
 }
 
-// Opens the stage of `request`, reads what the run needs of it, and closes
-// it. Every payload is loaded as a render node loads it. The identity thus
-// digests the same layers as a render node's. Fails as opening the stage,
-// RunSettingsPath, FrameProductsOf and IdentityOfStage do.
+// Opens the stage of `request`, reads what the run needs from it, and closes
+// it. Fails as opening the stage, RunSettingsPath, FrameProductsOf and
+// IdentityOfStage do.
 std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
   const auto stage = base::bridge::usd::Scene::Open(request.scene);
   if (!stage.has_value()) {
@@ -207,12 +191,10 @@ std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
   return read;
 }
 
-// Where the run of `request` starts. `checkpoints` are the run's
-// checkpoints, and `identity` is the run's identity. A new run starts at its
-// first frame. A resumed run starts at its checkpoint's frame, and takes up
-// the checkpoint's frame in progress. Fails, as NotResumable, when the
-// checkpoint cannot be read or is of another run. It also fails when the
-// checkpoint's frame is not among the run's.
+// Where the run of `request` starts. A new run starts at its first frame, and a
+// resumed one at the frame of its checkpoint. `identity` says which run this
+// is. Fails as NotResumable when the checkpoint cannot be read, is of another
+// run, or holds a frame that this run does not render.
 std::expected<RunStartAt, Error> StartOf(
     const RunRequest& request, const RunCheckpoints& checkpoints,
     const checkpoint::CheckpointIdentity& identity) {
@@ -252,11 +234,11 @@ std::expected<RunStartAt, Error> StartOf(
   };
 }
 
-// The checkpoints of the run of `request`, and where the run starts, as
-// StartOf gives it. The run's RenderSettings prim is at `settings`, its
-// stage identity is `identity`, and `clock` times its checkpoints. When the
-// request asks for no checkpoints, the run is new and has none. Fails as
-// StartOf does.
+// Where the run of `request` starts (StartOf), and its checkpoints. `settings`
+// is the path of its RenderSettings prim, `identity` its stage identity, and
+// `clock` times the checkpoints. A checkpoint records the layers of the
+// identity, and not its color configuration. A request that asks for no
+// checkpoints gets a new run without any. Fails as StartOf does.
 std::expected<std::pair<RunStartAt, std::unique_ptr<Checkpoints>>, Error>
 CheckpointsOf(const RunRequest& request, const std::string& settings,
               const contract::provenance::StageIdentity& identity,
@@ -285,9 +267,9 @@ CheckpointsOf(const RunRequest& request, const std::string& settings,
 std::expected<RunFigures, Error> Coordinate(
     network::transport::Listener& listener, const RunRequest& request,
     const network::protocol::Clock& clock) {
-  // The coordinator node greets render nodes from now on, while the stage
-  // opens. Opening may take longer than a render node waits for its welcome.
-  // Each render node then waits for its run.
+  // From now on, each render node that connects is greeted, and waits for the
+  // run. Opening the stage may take longer than a render node waits for a
+  // greeting.
   Members members(listener, clock);
   // ReadStage closes the stage once read, before the run begins.
   auto read = ReadStage(request);

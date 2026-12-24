@@ -1,25 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The member outbox sends what the coordinator node sends one render node,
-// from its admission on, on a thread of that render node's own. Two threads
-// post to it: the coordinator node's thread, and the heartbeat thread. Neither
-// sends itself, so neither waits on a send.
+// The outbox of a render node: what the coordinator node sends to it, and the
+// thread that sends it. There is one per render node. This file owns it.
 //
-// A render node may read nothing while its heartbeats still come
-// (include/umbra/network/protocol/liveness.h). A send to it then stalls once
-// the socket's buffers fill. Only that render node's outbox thread waits on
-// the stalled send. Every other render node's messages and heartbeats go on
-// leaving on time. Without that, the other render nodes would hear nothing
-// for as long as the send stalls, and would hold the coordinator node lost.
+// The problem. What a program sends waits in the memory that the operating
+// systems at both ends keep for the connection. When the other end stops
+// reading, that memory fills up, and the next send waits
+// (include/umbra/network/protocol/liveness.h). A render node can be in that
+// state while its heartbeats still come, since another of its threads sends
+// them. If the coordinator node's thread sent, it would wait there, and answer
+// no other render node. If the heartbeat thread sent, the others would get no
+// more heartbeats. After 5 s, all of them would hold the coordinator node lost,
+// because of one that is stuck.
 //
-//   coordinator node's thread ──post──►  outbox 1 ──► render node 1
-//   heartbeat thread          ──post──►  outbox 2 ──► render node 2 (stalled)
-//                                        outbox 3 ──► render node 3
+// The solution. Each render node has a queue and a thread of its own. The
+// coordinator node's thread and the heartbeat thread only put messages in the
+// queue, which takes no time. The outbox's thread sends them, one after
+// another, and may wait:
 //
-// The watchdog thread looks at each outbox (Watch). It closes the
-// connection once something has waited to go out for kSilence with no byte
-// written. Closing ends the stalled send, and the render node is lost.
+//   coordinator node's thread ─┐      ┌─▶ outbox 1 ─▶ render node 1
+//                              ├─post─┼─▶ outbox 2 ─▶ render node 2, stuck
+//   heartbeat thread ──────────┘      └─▶ outbox 3 ─▶ render node 3
+//
+// Render nodes 1 and 3 get all their messages on time.
+//
+// The way out. Render node 2 must not stay stuck forever. A third thread, the
+// send watch (src/coordinator/run/members.h), looks at each outbox ten times
+// per second. When something is due to go out and no byte has left for more
+// than 5 s, the outbox closes its connection. The send then fails, and the
+// render node is lost.
 
 #pragma once
 
@@ -42,14 +52,14 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::run {
 
-// The sends to one render node, as the file's description says.
-// Every method is thread-safe. The outbox's own thread sends what is
-// posted, in order, one whole message at a time.
+// The sends to one render node, as the file's description says. Every method is
+// thread-safe. The messages leave in the order in which they are posted, one
+// whole message at a time.
 class MemberOutbox {
  public:
-  // Sends on `connection`, to the render node that `name` names in the log.
-  // `clock` times the sends for Watch. `connection` and `clock` outlive the
-  // outbox. Starts now the thread that sends.
+  // Sends on `connection`. `name` names the render node in the log. `clock`
+  // times the sends for Watch. `connection` and `clock` outlive the outbox. The
+  // thread that sends starts now.
   MemberOutbox(
       network::transport::Connection& connection UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const network::protocol::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS,
@@ -58,36 +68,35 @@ class MemberOutbox {
   MemberOutbox& operator=(const MemberOutbox&) = delete;
   MemberOutbox(MemberOutbox&&) = delete;
   MemberOutbox& operator=(MemberOutbox&&) = delete;
-  // Stops the outbox's thread once the send under way ends, and drops what
-  // is still posted. A send stalled on a connection that nobody closes
-  // stalls the destructor too. So the connection is closed first.
+  // Stops the outbox's thread once the send under way ends, and drops the
+  // messages still in the queue. A stuck send would hold the destructor up. So
+  // the caller closes the connection first, which ends the send.
   ~MemberOutbox() UMBRA_EXCLUDES(mutex_);
 
-  // A message to send. It sends itself on the connection it is given, and
-  // fails as Connection::Send does.
+  // A message to send: a function that sends it on the connection it is given,
+  // and fails as Connection::Send does.
   using Message = std::function<std::expected<void, base::core::Error>(
       network::transport::Connection&)>;
 
-  // Has the outbox's thread send `message` after those posted before it,
-  // and returns at once. A send that fails closes the connection, and
-  // WhyClosed then says why.
+  // Puts `message` in the queue, and returns at once. When its send fails, the
+  // outbox closes the connection, and WhyClosed says why.
   void Post(Message message) UMBRA_EXCLUDES(mutex_);
 
-  // Waits until every message posted so far has gone, or failed. A send
-  // that stalls holds the wait until Watch ends it.
+  // Waits until every message posted so far has gone, or failed. When a send is
+  // stuck, Watch ends the wait.
   void AwaitSent() UMBRA_EXCLUDES(mutex_);
 
   // Whether every message posted so far has gone, or failed. Unlike
   // AwaitSent, it never waits.
   [[nodiscard]] bool HasSent() const UMBRA_EXCLUDES(mutex_);
 
-  // Looks at the sends, as the watchdog does every so often. Closes the
-  // connection once something has been due to go out for kSilence with no
-  // byte written (network::protocol::ProgressWatch).
+  // Looks at how many bytes have left. Closes the connection once something has
+  // been due to go out for more than kSilence with no byte written
+  // (network::protocol::ProgressWatch). The send watch calls it every so often.
   void Watch() UMBRA_EXCLUDES(mutex_);
 
-  // Why the connection was closed under the render node: a send failed, or
-  // made no progress. Empty while no send has failed.
+  // Why the outbox closed the connection: a send failed, or did not move. Empty
+  // while it has not.
   [[nodiscard]] std::string WhyClosed() const UMBRA_EXCLUDES(mutex_);
 
  private:
@@ -116,7 +125,7 @@ class MemberOutbox {
   std::deque<Message> posted_ UMBRA_GUARDED_BY(mutex_);
   // See Sending.
   Sending sending_ UMBRA_GUARDED_BY(mutex_) = Sending::kNo;
-  // How long the sends have made no progress, as of Watch's last look.
+  // For how long nothing of the sends has moved, as of Watch's last look.
   network::protocol::ProgressWatch progress_ UMBRA_GUARDED_BY(mutex_);
   // See WhyClosed.
   std::string closed_ UMBRA_GUARDED_BY(mutex_);

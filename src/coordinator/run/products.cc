@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node converts the products of the render settings. The
-// coordinator node reads the settings with UsdRender, without Hydra. It
-// describes the products to the product module, and places their files. The
-// product module converts them by the rules the render delegate uses too
-// (include/umbra/contract/product/settings_products.h).
+// How the coordinator node turns the render settings into products.
+// include/umbra/coordinator/run/products.h says why it does.
 //
-// 1. The coordinator node copies each value the OpenUSD bridge reads into the
-//    render description:
-//    a. the framing's motion blur and depth of field, as the devices' enums;
-//    b. umbra:samplesPerPixel, unchecked, with whether it is an int.
-// 2. contract::product::ProductsOf converts the description.
-// 3. Each relative file resolves against the directory. Then the file is
-//    prepared for writing.
+// 1. Describe what the USD bridge read, in the types of the rules
+//    (SettingsDescription). Nothing is judged here. A value of
+//    umbra:samplesPerPixel that is no int is passed on as such, and the rules
+//    refuse it.
+// 2. Let the rules convert the description (contract::product::ProductsOf).
+// 3. Take each relative file name from the run's directory, and prepare the
+//    file for writing.
 
 #include "umbra/coordinator/run/products.h"
 

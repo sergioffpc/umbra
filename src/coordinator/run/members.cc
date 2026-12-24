@@ -1,65 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node holds the render nodes of a run. See members.h for
-// the threads and why each exists.
+// How the coordinator node looks after the render nodes of a run.
+// src/coordinator/run/members.h says which threads there are, and why.
 //
-// 1. The listener's thread accepts the connections, and hands each one over.
-// 2. Each round of Next first admits the connections handed over. Each gets
-//    its outbox, which sends it the run. They join from then on. The round
-//    then lets go of each refused render node whose refusal has gone.
-// 3. Next then looks at each connection in turn, from the one after the
-//    last that had a message:
-//    a. An accepted render node's message, or its lost connection, is for
-//       the run to deal with.
-//    b. A joining render node's join is checked against the coordinator node's
-//       stage identity, and accepted or refused.
-//    c. A joining render node's heartbeat is heard. It beats while it opens
-//       its stage, and stays out of the run. A heartbeat that does not read
-//       turns it away.
-//    d. A joining render node's leave, or any other message of it, turns
-//       it away.
-//    e. A joining render node that is lost is forgotten. It is lost when its
-//       connection closes, or when it is silent too long, as in step 5. Its
-//       connection closes when a send to it fails, or makes no progress, as
-//       in step 7.
-//    Every heartbeat's sampled waits, a joining or an accepted render
-//    node's, go on the process's board of waits for the IO line. A render
-//    node that leaves the members leaves that board too.
-// 4. When no connection has anything, Next rests kIdle, and then gives no
-//    event. It polls each connection in turn with a Receive that waits for
-//    nothing. A network::transport::Connection can wait only on itself. A wait
-//    on every connection at once would need a set of connections in the cluster
-//    module. That set would rest on poll(2) over TCP, and on a shared
-//    condition in memory. At kIdle, the rest delays a render node's request
-//    by at most a millisecond. The render node's block lasts T. An idle
-//    coordinator node wakes once a millisecond.
-// 5. In the round, a render node is lost when two things hold. Its
-//    connection has nothing waiting, and it was last heard from more than
-//    kSilence ago. A render node beats from the run on, while it opens its
-//    stage too (docs/adr/0077-a-hello-names-the-render-nodes-host.md). So
-//    its silence counts from the moment it is sent the run, joining or
-//    accepted.
-// 6. The heartbeat thread reads the clock every kBeatPoll. Once
-//    kHeartbeatInterval has passed since the last heartbeat, it posts one
-//    to each render node in the run. Those render nodes are the accepted
-//    ones, kept apart in in_run_ under a lock of their own. The heartbeat
-//    thread thus never reads the round's state, which belongs to the
-//    coordinator node's thread alone. The next heartbeat is due
-//    kHeartbeatInterval after the clock's reading that found this one due.
-// 7. Every message to a render node goes through its outbox, on either
-//    thread (member_outbox.h). A render node gets its outbox as it is
-//    admitted, so the run, kAccepted and a refusal go through it too. No
-//    send thus holds the coordinator node's thread. Every kWatch, the
-//    watchdog looks at each outbox of watched_. An outbox closes its
-//    connection once its sends have made no progress for kSilence.
-//    A refused render node waits in leaving_ while its refusal goes, and is
-//    watched meanwhile. The round then closes its connection.
-// 8. A render node goes from joining to accepted in Join, and from accepted
-//    to gone in Remove. It never goes back. Each move asserts the state it
-//    leaves. Next likewise asserts that Begin gave it the run.
+// 1. Accepting. The accept thread greets each render node that connects, and
+//    hands its connection over.
+// 2. A round. Next first admits the connections handed over: each gets an
+//    outbox, which sends it the run. It lets go of the refused render nodes
+//    whose refusal has gone. Then it looks at the connections, from the one
+//    after the last that gave an event:
+//    a. A message of an accepted render node, or its loss, goes to the run.
+//    b. The join of a joining render node is checked against the coordinator
+//       node's stage identity, and accepted or refused.
+//    c. A heartbeat of a joining render node says that it is alive. One that
+//       does not decode turns it away, and so does any other message.
+//    d. A joining render node that is lost is forgotten.
+//    Every heartbeat carries the time that the render node waited on files. It
+//    goes on the process's board, for the IO line of the progress, until the
+//    render node is gone.
+// 3. The rest. A connection can wait only for a message of its own, and not for
+//    one of any connection. So Next asks each of them without waiting, and
+//    sleeps kIdle, 1 ms, when none has anything. That delays an answer by about
+//    1 ms, which is little beside a block's T of 1 s or more.
+// 4. Silence. A render node is lost when its connection has nothing waiting,
+//    and it was last heard more than kSilence ago. That counts from the moment
+//    when the run is posted to it
+//    (docs/adr/0077-a-hello-names-the-render-nodes-host.md).
+// 5. Heartbeats. The heartbeat thread reads the clock every kBeatPoll. When a
+//    second has passed since the last heartbeat, it posts one to each accepted
+//    render node. It finds them in in_run_, which has a lock of its own. So it
+//    never reads the state of the round.
+// 6. Watching the sends. Every kWatch, the send watch looks at each outbox. An
+//    outbox closes its connection when nothing of its sends has moved for more
+//    than kSilence. The next look at the connection finds it closed.
+// 7. States. A render node goes from joining to accepted in Join, and from
+//    accepted to gone in Remove, and never back:
 //
-//   joining ──Join──► accepted ──Remove──► gone
+//   joining ──Join──▶ accepted ──Remove──▶ gone
+//      │
+//      └── refused, turned away or lost: destroyed
 
 #include "members.h"
 
@@ -108,19 +88,19 @@ constexpr std::chrono::milliseconds kAcceptWait{250};
 // How long the listener rests when a wait ended at once without a
 // connection, as an in-memory listener's wait does.
 constexpr std::chrono::milliseconds kAcceptPause{5};
-// How long Next rests when no connection has anything. The rest is short
-// beside the round trip of a block request. A render node sends that
-// request before it runs out of passes.
+// How long Next rests when no connection has anything. A request for a block
+// waits that long at most for the round to start. The render node sends it
+// before its devices run out, so they do not notice.
 constexpr std::chrono::milliseconds kIdle{1};
-// How often the watchdog looks at the send under way.
+// How often the send watch looks at the outboxes.
 constexpr std::chrono::milliseconds kWatch{100};
 // How often the heartbeat thread reads the clock, a test's clock included,
 // to see whether a heartbeat is due. A heartbeat goes out at most this late.
 constexpr std::chrono::milliseconds kBeatPoll{100};
 
-// Sleeps for `duration`, or less once `stop` is requested. A thread of
-// Members sleeps so between two looks. Gives whether to look again, which
-// is false once stopped.
+// Sleeps for `duration`, or until `stop` is requested. A thread of Members
+// sleeps like this between two looks. Returns whether to look again: not once
+// stopped.
 bool ShouldLookAgain(const std::stop_token& stop,
                      std::chrono::milliseconds duration) {
   std::mutex sleeping;
@@ -141,8 +121,8 @@ std::string JoinOf(const Member& member) {
                      base::diagnostic::Plural(devices, "device", "devices"));
 }
 
-// Puts the sampled waits that `member`'s `heartbeat` carries on the
-// process's board, for the IO line
+// Puts the time that `member` waited on files, as its `heartbeat` says, on the
+// process's board for the IO line of the progress
 // (include/umbra/base/machine/live_waits.h).
 void PostWaits(const Member& member,
                const network::protocol::NodeHeartbeat& heartbeat) {
@@ -154,9 +134,9 @@ void PostWaits(const Member& member,
                                std::chrono::steady_clock::now());
 }
 
-// Puts the sampled waits on the process's board when `received` is a
-// heartbeat of the accepted `member` that reads. The run reads the rest of
-// the heartbeat, and faults one that does not read.
+// Does the same for `received`, if it is a heartbeat of the accepted `member`
+// that decodes. The run reads the rest of the heartbeat, and loses a render
+// node whose heartbeat does not decode.
 void PostHeartbeatWaits(const Member& member,
                         const network::transport::Received& received) {
   if (received.kind != MessageKind::kHeartbeat) {

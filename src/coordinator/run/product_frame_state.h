@@ -1,25 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// One product frame on the coordinator node. A product frame is one render
-// product of one frame of the run. Its state holds:
-// - the product, as its file is written;
-// - its ledger of passes (include/umbra/contract/pass/pass_ledger.h);
-// - the product film that its partial films fold into
-//   (include/umbra/contract/film/product_film.h).
-// The product film has the layout that a render node's devices give their
-// device films (contract::film::PlanFilm). So a partial film folds plane by
-// plane. frame_passes.h hands out the passes and folds the films. frame_write.h
-// writes a product frame once it is folded whole.
+// The state of one product frame on the coordinator node. A product frame is
+// one image file of one frame
+// (include/umbra/coordinator/run/coordinator_node.h). Its state holds:
 //
-// A checkpoint takes its frame from the product frames. Each product frame
-// gives its current buffer and the passes folded into it, read between two
-// folds. A run that resumes from a checkpoint starts each product frame of
-// the checkpoint's frame in progress from that film and those passes. It
-// does so only once it finds that the product is still the scene's. What a
-// checkpoint holds is in include/umbra/coordinator/checkpoint/checkpoint.h.
-// When the coordinator node writes one is in
-// include/umbra/coordinator/run/coordinator_node.h.
+// - the product, with all that its file needs;
+// - the ledger, which says where each pass is
+//   (include/umbra/contract/pass/pass_ledger.h);
+// - the product film, in which the coordinator node adds up what the render
+//   nodes send (include/umbra/contract/film/product_film.h).
+//
+// The render nodes and the coordinator node lay the numbers of a film out in
+// the same way (contract::film::PlanFilm). So a film that arrives folds number
+// by number. frame_passes.h hands out the passes and folds the films, and
+// frame_write.h writes the product once it is whole.
+//
+// To a checkpoint and back. A checkpoint is a file from which the run can go on
+// after its process has ended
+// (include/umbra/coordinator/checkpoint/checkpoint.h). This file makes the
+// checkpoint's content from the product frames: from each, the film so far and
+// the passes in it. A resumed run takes the other way. It gives each product
+// frame the film and the passes of the checkpoint, and the ledger hands out
+// only the passes that are missing. First it checks that the checkpoint's
+// product is the one that the scene describes: the same file, size, samples and
+// vars. A film of another size, or of other vars, could not fold with the films
+// that come.
 
 #pragma once
 
@@ -53,52 +59,47 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::run {
 
-// The state of one product frame on the coordinator node: its ledger of
-// passes, and the product film that its partial films fold into.
+// The state of one product frame, as the file's description says.
 struct ProductFrameState {
   // The render product, as its file is written.
   contract::product::RenderProduct product;
-  // The source and the channels of each render buffer of the product's
-  // layout (contract::product::LayoutOf), in order. The product's render vars
-  // come first, then the inputs of the denoise.
+  // What each render buffer of the product holds, and in how many channels
+  // (contract::product::LayoutOf). The render vars of the product come first.
+  // Then come the images that only the denoise needs.
   std::vector<contract::product::BufferSlot> slots;
-  // How the film lays out the planes of the slots a device renders, in
-  // slot order.
+  // How the film lays out its planes, one for each slot that a device renders,
+  // in the order of the slots (include/umbra/contract/film/film_layout.h).
   contract::film::FilmLayout layout;
   // Where each pass of the product is: not handed out yet, held by a
   // render node, returned, or folded. Made with the product.
   std::unique_ptr<contract::pass::PassLedger> ledger;
-  // The product film, reserved for the run. Null until the write of the
-  // frame before frees it and this frame starts on it.
+  // The product film, whose memory serves the whole run. Null while the write
+  // of the frame before still reads from it.
   contract::film::ProductFilm* UMBRA_NULLABLE product_film = nullptr;
-  // The product of the checkpoint that this product frame resumes from,
-  // which holds some of its passes. Null for a product frame rendered from
-  // nothing.
+  // The product of the checkpoint that this product frame goes on from. Null
+  // when it starts with no pass.
   const checkpoint::CheckpointProduct* UMBRA_NULLABLE resumed = nullptr;
   // What has been folded, with the product's file, frame and index.
   ProductFrameFigures figures;
   // The passes of the partial film that is arriving, from its header. Only
   // one film of a product arrives at a time (ProductFilm).
   contract::film::PassRanges arriving;
-  // When the coordinator node granted the last film (kFilmSend), on its clock,
-  // and how long the film's chunks have taken to fold so far. The film's
-  // cost is measured from both once the film is whole
-  // (include/umbra/coordinator/run/film_interval.h).
+  // When the coordinator node let the last film come (kFilmSend), on its clock,
+  // and how long the chunks of that film have taken to fold so far. The cost of
+  // the film comes from both (include/umbra/coordinator/run/film_interval.h).
   std::chrono::steady_clock::time_point granted;
   std::chrono::duration<double> folding{0.0};
-  // Whether every render node has been told that the product has no pass
-  // left. Every pass is folded by then, and an empty block went to each
-  // render node.
+  // Whether every render node was sent the empty block that ends the product.
+  // By then, every pass is folded.
   enum class Told : std::uint8_t { kNo, kYes };
   Told ended = Told::kNo;
-  // Where each render node's next rate on the product is measured from, by
-  // the render node's id. It is the time of the render node's first block,
-  // then of its last film folded whole. No entry exists before the first
-  // block.
+  // From when on the next rate of each render node on the product is measured,
+  // by the number of the render node. It is the time of its first block, and
+  // then of its last film folded. A render node that got no block has no entry.
   std::map<base::identity::RenderNodeId, std::chrono::steady_clock::time_point>
       since;
-  // The "Rendering <file>" phase, and the progress that counts into it,
-  // from the frame's start.
+  // The phase that shows the line "Rendering <file>", and the progress that
+  // counts into it. The run gives both as the frame starts.
   std::unique_ptr<base::diagnostic::ProgressPhase> phase;
   ProductProgress progress;
 
@@ -117,8 +118,7 @@ std::expected<std::vector<std::unique_ptr<ProductFrameState>>,
 ProductFramesOf(std::vector<contract::product::RenderProduct> products,
                 base::quantity::FrameIndex frame);
 
-// The checkpoint's frame at `time_code`, whose product frames are
-// `product_frames`. CheckpointProductOf takes each product.
+// The frame at `time_code` as a checkpoint holds it, from its product frames.
 checkpoint::CheckpointFrame CheckpointOf(
     std::optional<base::quantity::TimeCode> time_code,
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
@@ -128,28 +128,29 @@ checkpoint::CheckpointFrame CheckpointOf(
 // be resumed: <why>".
 base::core::Error NotResumable(std::string_view why);
 
-// The passes that `frame`, a frame of a checkpoint, holds of each of its
-// products, as the resume line says them:
+// The passes that `frame`, of a checkpoint, holds of each of its products, as
+// the log says them when a run resumes:
 //
 //   4 of the 6 passes of beauty.0002.exr,
 //   1 of the 3 passes of second.0002.exr
 //
-// A product whose file has no name yet is named by its index in the render
-// settings.
+// A product without a file name is named by its index in the render settings.
 std::string HeldPasses(const checkpoint::CheckpointFrame& frame);
 
-// Has `product_frame` resume from `resumed`, a product of the checkpoint. The
-// ledger then hands out only the passes the checkpoint lacks. The product film
-// starts from the checkpoint's film (ResumedFilmOf). A product with no pass
-// in the checkpoint renders from nothing. Fails as NotResumable, naming the
-// product, when `resumed` is not this product. Then `resumed` has another
-// file, samples per pixel, data window or vars, or no count per pixel.
+// Makes `product_frame` go on from `resumed`, a product of the checkpoint. The
+// ledger then hands out only the passes that the checkpoint lacks, and
+// ResumedFilmOf gives the film to start from. When the checkpoint holds no pass
+// of the product, nothing changes.
+//
+// Fails as NotResumable, naming the product, when `resumed` is another product:
+// its file, its samples per pixel, the size of its data window or its vars
+// differ, or its numbers do not fill that window.
 std::expected<void, base::core::Error> Resume(
     ProductFrameState& product_frame,
     const checkpoint::CheckpointProduct& resumed);
 
-// The film that `product_frame`, resumed, starts from: the checkpoint's counts
-// in the count plane, and the means of each var in its own plane.
+// The film that `product_frame` starts from when it is resumed: the
+// checkpoint's counts and means, each in its plane.
 std::vector<float> ResumedFilmOf(const ProductFrameState& product_frame);
 
 }  // namespace umbra::coordinator::run
