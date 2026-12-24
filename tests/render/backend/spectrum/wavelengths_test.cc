@@ -2,10 +2,12 @@
 // Copyright The Umbra Authors
 //
 // Tests of the wavelengths of a path (see
-// include/umbra/render/backend/spectrum/wavelengths.h). Each wavelength lies
-// within the visible range. The four lie a quarter of the range apart. Each is
-// distributed as its density says. That is what makes dividing by the density
-// right.
+// include/umbra/render/backend/spectrum/wavelengths.h).
+//
+// Each wavelength lies within the visible range, and the four lie a quarter of
+// the range apart. The tests also check that the wavelengths fall as thickly as
+// their density says. Light is divided by that density, so a density that did
+// not match the draw would make every image too bright or too dark.
 
 #include "umbra/render/backend/spectrum/wavelengths.h"
 
@@ -30,6 +32,8 @@ float UniformAt(int step) {
   return static_cast<float>(step) / static_cast<float>(kSteps);
 }
 
+// No wavelength leaves the visible range, whatever the uniform. A uniform of 1
+// is tried too, since rounding may give one.
 TEST(SampleWavelengthsTest, StaysWithinTheVisibleRange) {
   for (int step = 0; step <= kSteps; ++step) {
     for (const base::quantity::Nanometers<float> wavelength :
@@ -40,8 +44,9 @@ TEST(SampleWavelengthsTest, StaysWithinTheVisibleRange) {
   }
 }
 
-// Sorted, the four lie a quarter of the range apart, whatever the hero. The
-// spacing holds to float's rounding at 830 nm. Each quarter holds one.
+// The four wavelengths are spread over the whole range, wherever the hero
+// falls. Sorted, each lies a quarter of the range after the one before, to
+// float's rounding at 830 nm.
 TEST(SampleWavelengthsTest, SpreadsTheFourAQuarterOfTheRangeApart) {
   constexpr float kRounding = 1e-3F;
   for (int step = 0; step <= kSteps; ++step) {
@@ -55,15 +60,18 @@ TEST(SampleWavelengthsTest, SpreadsTheFourAQuarterOfTheRangeApart) {
   }
 }
 
+// The hero comes first, at the fraction of the range that the uniform says: 0
+// is the start of the range, and 0.5 its middle, 595 nm.
 TEST(SampleWavelengthsTest, LeadsWithTheHeroAtItsFractionOfTheRange) {
   EXPECT_EQ(SampleWavelengths(0.0F).lanes.front(), kShortestWavelength);
   EXPECT_FLOAT_EQ(SampleWavelengths(0.5F).lanes.front().Value(), 595.0F);
 }
 
-// Take evenly spaced uniforms. A lane's share that falls within an interval
-// of the range equals the integral of its density over the interval. An
-// interval [a, b) holds that share of kSteps steps, to one step at each end.
-// Where the wrap cuts the interval, two more steps may differ.
+// Each wavelength falls as thickly as its density says. The test cuts the range
+// into 10 equal intervals, and draws from evenly spaced uniforms. The share of
+// the draws that falls into an interval has to be the density times the
+// interval's width, which is 1/10. The count may differ by a draw at each end
+// of the interval, and by two more where the wrap cuts it.
 TEST(SampleWavelengthsTest, FollowsItsDensity) {
   constexpr int kBins = 10;
   constexpr float kTolerance = 4.0F / static_cast<float>(kSteps);
@@ -88,7 +96,8 @@ TEST(SampleWavelengthsTest, FollowsItsDensity) {
   }
 }
 
-// The density of a uniform draw integrates to 1 over the range.
+// The density adds up to 1 over the range, since every draw falls somewhere in
+// it. An even density adds up to its value times the width of the range.
 TEST(SampleWavelengthsTest, HasADensityThatIntegratesToOne) {
   for (const density::WavelengthDensity density :
        SampleWavelengths(0.25F).densities) {
@@ -98,6 +107,8 @@ TEST(SampleWavelengthsTest, HasADensityThatIntegratesToOne) {
 
 #ifndef NDEBUG
 
+// A uniform lies in [0, 1]. A debug build stops at 1.5, which would place the
+// hero outside the range.
 TEST(SampleWavelengthsDeathTest, AbortsOnAUniformOutsideTheUnitInterval) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_DEATH(static_cast<void>(SampleWavelengths(1.5F)),

@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Computes k(T), the scale that keeps a light's luminance at any color
-// temperature (see include/umbra/render/backend/spectrum/blackbody.h).
+// Computes k(T), the one number that keeps a light as bright as it is at any
+// color temperature (see include/umbra/render/backend/spectrum/blackbody.h).
 //
 // How:
 //
-// 1. 1/k(T) is a weighted mean of B(λ, T) / B(λ, 6500 K) over the observer's
-//    table. The weight of a wavelength is ȳ W, its share of the luminance of
-//    white.
-// 2. At a low temperature the ratios span more orders of magnitude than a
-//    double holds. So the code divides them by the largest of them, and adds
-//    its logarithm back: Σ wᵢ exp(gᵢ) = exp(g_max) Σ wᵢ exp(gᵢ − g_max).
+// 1. Take the wavelengths of the observer's table, one every 5 nm. Each has a
+//    share of the luminance of white: ȳ, how bright an eye finds it, times W,
+//    how much of it white holds.
+// 2. Average the ratio B(λ, T) / B(λ, 6500 K) over these wavelengths. A
+//    wavelength with a larger share counts more. The average is 1/k(T).
+// 3. At a low temperature, the ratios are too small and too far apart for a
+//    double. So the code holds their logarithms gᵢ, and finds the largest,
+//    g_max. It divides every ratio by the largest ratio before it adds them up.
+//    The largest then counts as 1, and those too small to be held become 0
+//    without harm. At the end, the code puts the largest back, as a logarithm:
+//
+//   Σ wᵢ exp(gᵢ) = exp(g_max) Σ wᵢ exp(gᵢ − g_max)
 
 #include "umbra/render/backend/spectrum/blackbody.h"
 

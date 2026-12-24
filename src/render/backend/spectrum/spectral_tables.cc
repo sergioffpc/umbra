@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a device gets its copy of the spectral tables. The bytes that the build
-// embedded are written over the device's copy.
+// How a device gets its copy of the spectral tables. The build embedded the
+// bytes of the tables in umbra. The copy is made by writing those bytes over
+// the device's own tables.
 
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 

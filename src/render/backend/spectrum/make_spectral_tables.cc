@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The program that the build runs to compute the spectral tables
-// (include/umbra/render/backend/spectrum/spectral_tables.h). It writes the
-// bytes of a SpectralTables to the file it is given. The build embeds that
-// file.
+// The program that the build runs to compute the spectral tables. umbra reads
+// them as it renders (include/umbra/render/backend/spectrum/spectral_tables.h).
+// The program writes the bytes of one SpectralTables to the file it is given,
+// and the build embeds that file in umbra.
 //
 //   umbra_make_spectral_tables <file>
+//
+// How:
+//
+// 1. Make the observer's table, which also holds the white.
+// 2. Solve for the uplift's polynomials, which are sought under that white.
+// 3. Write the bytes of both.
 
 #include <cstddef>
 #include <cstdio>
