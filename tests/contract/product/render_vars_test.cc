@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the table of render vars. The table is the one place where the
-// render delegate learns what a var of each source is. Each row must agree
-// with the rest of umbra:
+// Tests of the table of render vars
+// (include/umbra/contract/product/render_vars.h). The render nodes and the
+// coordinator node learn from it what a var of each source is. Each row must
+// agree with the rest of umbra:
 // - The name is the AOV that the render buffer binds, and the sourceName
 //   the stage authors. A wrong name leaves a var unbound.
 // - The kind decides how the stage's RenderVar is read.
 // - The rendered source is what a device fills. Only color, depth, normal
 //   and albedo may have one.
 // - The channels size the buffer and the file's layer.
-// - The denoise reads exactly the color and its two auxiliary features,
-//   the albedo and the normal.
+// - The denoise reads exactly the color, the albedo and the normal.
 //
 // ImageOf must hand a device the product's framing unchanged. A RenderVar
 // prim's sourceType, sourceName and dataType must give the same var to

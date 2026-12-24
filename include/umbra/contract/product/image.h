@@ -1,65 +1,130 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The image a render product holds, as its render settings frame it. This
-// file gives the image's resolution, the pixels of its data window, and the
-// quantities its render vars hold. It also says how the camera's aperture
-// is conformed to the image when their aspect ratios differ, as UsdRender
-// defines it.
+// The image that a render product holds: its pixels, which of them are
+// rendered, and how the camera's view fits them. This file owns pixel
+// coordinates, NDC, the data window, and how the aperture conforms to the
+// image. The coordinator node and the render nodes make the same Image from the
+// render settings, and the devices render it.
 //
-// Pixel coordinates. An image of resolution R_w × R_h pixels is a grid on
-// the film. The grid is numbered from the top left, x to the right and y
-// down, as in an OpenEXR file. Pixel (i, j), at column i and row j, covers
-// the square [i, i + 1) × [j, j + 1) in continuous pixel coordinates. Its
-// center is (i + 1/2, j + 1/2). A sample with no filter offset sees that
-// point (see include/umbra/render/backend/camera/camera_rays.h).
+// Pixel coordinates. An image is a grid of pixels, R_w across and R_h down.
+// Positions on it are counted in pixels from the top left corner, x to the
+// right and y down. Each pixel is a square of side 1:
 //
-// NDC. Normalized device coordinates place a point of the film by the
-// fraction of the image's width and height it lies at, whatever the
-// resolution. UsdRender's NDC runs from (0, 0) at the bottom left of the
-// image to (1, 1) at its top right. So y is flipped from pixel coordinates:
+//    (0, 0) ──▶ x
+//      │ ┌─────┬─────┬─────┐
+//      ▼ │  ·  │  ·  │  ·  │   row 0
+//      y ├─────┼─────┼─────┤
+//        │  ·  │  ·  │  ●  │   row 1
+//        └─────┴─────┴─────┘
+//          col 0 col 1 col 2
+//
+// A whole number names a corner between pixels. The center of a pixel lies half
+// a pixel further on, both ways. So the center of the pixel at column 2 and row
+// 1, the large dot, is at (2.5, 1.5). An OpenEXR file counts its rows from the
+// top too. The rays of a pixel lie around its center
+// (include/umbra/render/backend/camera/camera_rays.h).
+//
+// NDC. The point (320, 240) is the middle of an image of 640 × 480, and the
+// corner of one of 320 × 240. To name a place whatever the resolution, one
+// counts in fractions of the image's width and height. These are normalized
+// device coordinates, NDC. The middle is always (0.5, 0.5). Two kinds of NDC
+// are in use, and they differ in which way y runs:
+//
+//      UsdRender's                    OpenEXR's
+//
+//   (0, 1) ┌─────┐ (1, 1)          (0, 0) ┌─────┐ (1, 0)
+//          │     │                        │     │
+//   (0, 0) └─────┘ (1, 0)          (0, 1) └─────┘ (1, 1)
+//
+// - UsdRender, the part of OpenUSD that describes renders, counts up from the
+//   bottom left. The data window below is given in it.
+// - OpenEXR counts down from the top left. The matrix worldToNDC, which a
+//   product's file carries, leads to it. CameraToNdc makes its last step
+//   (include/umbra/render/backend/camera/camera_rays.h).
+//
+// From a point (x, y) in pixels to UsdRender's NDC (u, v), the y is flipped:
 //
 //   u = x / R_w,   v = 1 − y / R_h
 //
-// with (x, y) in pixel coordinates. For example, on an 8 × 4 image, the
-// pixel center (0.5, 0.5) lies at u = 1/16 and v = 7/8. OpenEXR's
-// worldToNDC, which a render product's file carries, uses another NDC. That
-// NDC has (0, 0) at the top left and y down. CameraToNdc gives it (see
-// include/umbra/render/backend/camera/camera_rays.h).
+// On an image of 8 × 4 pixels, the center of the top left pixel is (0.5, 0.5).
+// It has u = 0.5 / 8 = 1/16 and v = 1 − 0.5 / 4 = 7/8.
 //
-// The data window. A product need not render every pixel of its image. Its
-// render settings give a dataWindowNDC, a rectangle in UsdRender's NDC. The
-// product renders the pixels whose centers lie in it, edges included.
-// - A window within [0, 1]² crops the image.
-// - A window beyond [0, 1]² overscans. It renders pixels outside the image,
-//   at negative coordinates or at and beyond the resolution. A later step,
-//   such as a lens distortion or a blur, may need them.
-// The film and the render buffers cover the data window alone (see
-// include/umbra/contract/film/film_layout.h).
+// The data window. Someone who works on one corner of an image does not want to
+// wait for the rest. Someone else wants more than the image: a later step that
+// blurs or bends the picture also needs what lies a little past its edges. So a
+// product says which rectangle it renders, its data window. The render settings
+// give the rectangle in UsdRender's NDC, as dataWindowNDC. The product renders
+// each pixel whose center lies in the rectangle, or on its edge.
 //
-// Aspect ratio conform. The camera's aperture is a_w × a_h in meters, with
-// the aspect ratio α_a = a_w / a_h. The image has the aspect ratio
+// Take an image of 8 × 4 pixels, and the window from (0.25, 0) to (0.75, 0.5).
+// It runs from x = 2 to x = 6, and over the lower half of the image. So it
+// holds the columns 2 to 5 of the rows 2 and 3:
 //
-//   α_i = R_w · r / R_h
+//   row 0   · · · · · · · ·
+//   row 1   · · · · · · · ·
+//   row 2   · · ■ ■ ■ ■ · ·
+//   row 3   · · ■ ■ ■ ■ · ·
 //
-// with r the pixel aspect ratio, a pixel's width over its height. When α_a
-// and α_i differ, the camera cannot show its aperture exactly on the image.
-// The policy picks what gives way:
+// - A window smaller than the image crops it, as here.
+// - A window larger than the image overscans it. Its pixels past the left and
+//   the top edge have negative coordinates. The window from (−0.25, −0.25) to
+//   (1.25, 1.25) gives the columns −2 to 9 and the rows −1 to 4 of this image.
 //
-// - Expand: the aperture grows in one dimension until α_a = α_i. It shows
-//   all it did and more. When the image is wider (α_i > α_a), the width
-//   becomes a_h · α_i. When the image is taller, the height becomes
-//   a_w / α_i.
-// - Crop: the aperture shrinks in one dimension, so it shows less. When the
-//   image is wider, the height becomes a_w / α_i. When the image is taller,
-//   the width becomes a_h · α_i.
-// - Adjust width: the width becomes a_h · α_i, whichever is wider.
-// - Adjust height: the height becomes a_w / α_i.
-// - Adjust pixel aspect ratio: the aperture is kept. The pixels change shape
-//   to fit it, r = α_a · R_h / R_w.
+// A pixel keeps its coordinates whatever the window. Memory holds the pixels of
+// the data window alone (include/umbra/contract/film/film_layout.h).
 //
-// The aperture's offset is not conformed. It shifts the conformed
-// aperture's center as it shifted the original's.
+// Conforming the aperture. The aperture is the size of the camera's film, such
+// as 36 × 24 mm (include/umbra/render/backend/camera/camera_model.h). The scene
+// gives it on the camera, and the resolution on the render settings, so the two
+// may differ in shape. The shape is the aspect ratio, the width over the
+// height. A film of 36 × 24 mm has 1.5, and an image of 1920 × 1080 has 1.78.
+// If one were stretched over the other, a ball would come out as an egg.
+//
+// So something has to give way before the camera sees the image. Making the
+// aperture match is called conforming it. UsdRender has five policies. For this
+// film and this image, they give:
+//
+//   policy                what changes                      the aperture, mm
+//   expand                it grows, one way                 42.67 × 24
+//   crop                  it shrinks, one way               36 × 20.25
+//   adjust width          the width, larger or smaller      42.67 × 24
+//   adjust height         the height, larger or smaller     36 × 20.25
+//   adjust pixel aspect   the pixels, 0.84 as wide as tall  36 × 24
+//
+// Expand shows all that the film would, and more at the sides. Crop loses some
+// at the top and the bottom, and adds nothing:
+//
+//          expand                    crop
+//   ┌─┬───────────────┬─┐      ┌───────────────┐
+//   │+│               │+│      ├───────────────┤
+//   │+│   the film    │+│      │   the film    │
+//   │+│               │+│      ├───────────────┤
+//   └─┴───────────────┴─┘      └───────────────┘
+//   + is added                 the two strips are lost
+//
+// For an image less wide than the film, expand makes the height grow, and crop
+// makes the width shrink. An image of 1000 × 1000 gives 36 × 36 mm and
+// 24 × 24 mm.
+//
+// Pixels need not be square. The pixel aspect ratio r is a pixel's width over
+// its height. It counts in the shape of the image:
+//
+//   α = R_w · r / R_h
+//
+// With the film a_w wide and a_h high, a new width is a_h · α, and a new height
+// is a_w / α. The last policy keeps the film, and finds the r that makes the
+// image match it:
+//
+//   r = (a_w / a_h) · R_h / R_w
+//
+// Here that is 1.5 · 1080 / 1920 = 0.84. The film may also lie off the lens's
+// axis, by the aperture offset. Conforming leaves that offset as it is.
+//
+// Source:
+// - Pixar, "UsdRender : USD Render Schema", OpenUSD,
+//   https://openusd.org/release/api/usd_render_page_front.html; the attributes
+//   dataWindowNDC and aspectRatioConformPolicy.
 
 #pragma once
 
@@ -76,8 +141,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::product {
 
-// How the aspect ratio of the aperture is conformed to that of the image
-// when they differ, as UsdRender defines it.
+// What gives way when the aperture and the image differ in shape, as UsdRender
+// defines it. The file's description explains the policies.
 enum class AspectRatioConformPolicy : std::uint8_t {
   // The aperture grows in width or in height until it matches. The image
   // shows everything the aperture did, and more on two sides.
@@ -93,41 +158,43 @@ enum class AspectRatioConformPolicy : std::uint8_t {
   kAdjustPixelAspectRatio,
 };
 
-// The quantity a render var of a product holds per pixel. Each value is
+// The quantities that a device renders, one for each render var. Each value is
 // the mean of the pixel's samples. include/umbra/contract/product/render_vars.h
-// explains render vars and render products.
+// explains render vars, and each quantity.
 enum class VarSource : std::uint8_t {
-  // The radiance reaching the film, as the observer sees it, in CIE XYZ
-  // (include/umbra/base/colorimetry/colorimetry.h). Radiance is the flux a ray
-  // carries per unit projected area and solid angle, in W/(m²·sr) (see
-  // include/umbra/render/frontend/delegate/light.h). An alpha follows: the
-  // pixel's coverage.
+  // The light that reaches the film, in CIE XYZ
+  // (include/umbra/base/colorimetry/colorimetry.h), then the alpha. The light
+  // is a radiance in nits (include/umbra/render/frontend/delegate/light.h),
+  // scaled by the camera's exposure.
   kColor,
-  // The distance along the camera ray to the first hit, in meters.
+  // The distance along the camera ray to the first hit, in meters. It is
+  // infinite when any of the pixel's rays meets nothing.
   kDepth,
-  // The geometric normal of the first hit, in world space, facing the ray.
+  // The geometric normal of the first hit, in world space, on the side that
+  // the ray comes from.
   kNormal,
-  // The diffuse reflectance of the first hit, from 0 to 1 per channel: its
-  // base color (include/umbra/render/backend/material/base_color.h). The
-  // denoiser reads it.
+  // The albedo of the first hit, one number per channel: its base color
+  // (include/umbra/render/backend/material/base_color.h). The denoiser reads
+  // it.
   kAlbedo,
 };
 
-// How a render var's plane of a film folds with the same plane of another
-// film of the product, pixel by pixel.
+// How a render var's plane of a film folds: how it merges, pixel by pixel, with
+// the same plane of another film of the product. The devices, the render nodes
+// and the coordinator node all merge films, and have to do it alike.
 // include/umbra/contract/film/film_layout.h owns the folds and explains each
 // kind.
 enum class FoldKind : std::uint8_t {
-  // Each float is a running mean, and folds alone.
+  // Each float is the mean of the samples taken so far, and folds alone.
   kMean,
-  // A pixel's floats are K ranked entries, and fold together. No film
-  // holds a plane of this kind.
+  // The floats of a pixel are a short list of entries, sorted by importance,
+  // and fold together. No film holds a plane of this kind.
   kRankedEntries,
 };
 
-// Whether a render product integrates over the shutter, or renders the
-// frame's instant. include/umbra/render/frontend/delegate/motion.h explains
-// motion blur.
+// Whether a render product shows all that happens while the shutter is open,
+// or the frame's instant alone.
+// include/umbra/render/frontend/delegate/motion.h explains motion blur.
 enum class MotionBlur : std::uint8_t {
   // Each camera ray is cast at a time drawn within the shutter. What moves
   // then blurs along its path.
@@ -149,9 +216,9 @@ enum class DepthOfField : std::uint8_t {
   kDisabled,
 };
 
-// The pixels of a data window, as a half-open range of pixels of raster
-// space. The columns run from first.x() to end.x(), and the rows from
-// first.y() to end.y(), the ends excluded. With overscan, the coordinates
+// The pixels of a data window. The columns run from first.x() up to end.x(),
+// and the rows from first.y() up to end.y(). The ends are excluded: a window
+// from 2 to 6 holds the columns 2, 3, 4 and 5. With overscan, the coordinates
 // go below 0 or beyond the resolution.
 struct PixelWindow {
   // The first pixel: its column, from the left, and its row, from the top.
@@ -193,8 +260,9 @@ struct Image {
   // the resolution.
   PixelWindow window;
   // r, the width of a pixel over its height, before the aperture is
-  // conformed. It is 1 for square pixels, and 2 for anamorphic footage
-  // squeezed by 2.
+  // conformed. It is 1 for square pixels. It is 2 for anamorphic footage
+  // squeezed by 2: the lens halved the width of the picture on the film, so
+  // each pixel is shown twice as wide.
   float pixel_aspect_ratio = 1.0F;
   // What gives way when the aperture's aspect ratio and the image's differ.
   AspectRatioConformPolicy aspect_ratio_conform_policy =

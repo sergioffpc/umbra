@@ -1,34 +1,50 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The rules that turn a RenderSettings prim into the render products that a
-// render writes, in one place. Two readers describe the prim:
+// The rules that turn the render settings of a scene into the render products
+// that umbra renders.
 //
-// - the render delegate reads it through Hydra;
-// - the coordinator node of a distributed render reads it through UsdRender,
-//   without Hydra (include/umbra/base/bridge/usd/render_settings.h).
+// The problem. A scene says which images it wants in prims, the objects that
+// OpenUSD builds a scene from
+// (include/umbra/base/bridge/usd/render_settings.h). Two processes read them. A
+// render node, which renders, reads them through Hydra, OpenUSD's interface to
+// renderers. The coordinator node, which directs the render, reads them with
+// UsdRender, OpenUSD's own description of renders, and without Hydra. The
+// render nodes then send films, which are bare numbers, plane after plane.
+// Suppose that one side left out a var that the other kept. Every plane after
+// it would be taken for another var.
 //
-// Each reader only describes what it read as a SettingsDescription. So a
-// render node's partial film of a product and the coordinator node's product
-// film agree plane for plane (docs/adr/0035-only-the-render-node-renders.md).
+// The solution. Each reader only describes what it read, as a
+// SettingsDescription, a plain type that knows nothing of OpenUSD. One
+// function, ProductsOf, applies the rules to it:
 //
-// A RenderSettings prim names its camera and its products. Each product has
-// its file, camera, framing and render vars. A product inherits the framing
-// from the settings where it does not author it; see
-// include/umbra/base/bridge/usd/render_settings.h. Both readers resolve that
-// inheritance. This file holds what umbra makes of the result:
+//   prims ──▶ Hydra ─────▶ SettingsDescription ──┐
+//                                                ├─▶ ProductsOf ──▶ products
+//   prims ──▶ UsdRender ─▶ SettingsDescription ──┘
 //
-// - the implicit product of settings that name none;
-// - the vars umbra renders (include/umbra/contract/product/render_vars.h);
-// - the samples per pixel, the N of a pixel's Monte Carlo estimate
-//   (include/umbra/render/backend/sampler/sampler.h);
-// - the pixels of each product's data window
-//   (include/umbra/contract/product/image.h).
+// So the films of the two sides agree plane for plane
+// (docs/adr/0035-only-the-render-node-renders.md).
 //
-// Some values only the camera model gives: a product's camera id,
-// worldToCamera, worldToNDC, and its file's pixel aspect ratio under its
-// conform policy. The render delegate evaluates the cameras and sets them.
-// The coordinator node writes a product's file, and decides where it goes.
+// What the readers do. A product takes from the settings what it does not say
+// itself, such as the resolution
+// (include/umbra/base/bridge/usd/render_settings.h). Both readers work that out
+// before they describe the product.
+//
+// What the rules decide:
+//
+// - The implicit product. Settings that name no product still give one image,
+//   the implicit product. It holds the color, and is named after the scene.
+// - Which vars umbra renders (include/umbra/contract/product/render_vars.h).
+// - The samples per pixel: how many camera rays each pixel averages
+//   (include/umbra/render/backend/sampler/sampler.h).
+// - The pixels of the data window (include/umbra/contract/product/image.h).
+// - Which settings cannot be rendered.
+//
+// What is left open. Some values need the camera itself, which only a render
+// node holds: the camera's id, the matrices worldToCamera and worldToNDC, and
+// the pixel aspect ratio of the file. The render delegate, umbra's side of
+// Hydra, sets them later. And the coordinator node, which writes the files,
+// decides in which directory they go.
 
 #pragma once
 
@@ -51,9 +67,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::product {
 
-// The default of umbra:samplesPerPixel. The Monte Carlo estimate of each
-// pixel averages this many camera rays
-// (include/umbra/render/backend/sampler/sampler.h).
+// The samples per pixel of a product when neither it nor its settings author
+// umbra:samplesPerPixel.
 inline constexpr base::quantity::SampleCount kDefaultSamplesPerPixel(64);
 
 // How a prim authors umbra:samplesPerPixel.
@@ -75,9 +90,10 @@ struct AuthoredSamples {
   std::int32_t value = 0;
 };
 
-// The attributes that a RenderProduct shares with its RenderSettings, those
-// of UsdRenderSettingsBase, resolved for one prim. Each is the prim's own
-// where it authors it, else the settings', else UsdRender's fallback below.
+// How the image of one prim is framed: the attributes that a RenderProduct and
+// a RenderSettings prim both have, those of UsdRenderSettingsBase. Each value
+// is the prim's own where it authors one, else that of its settings, else
+// UsdRender's fallback, the default below.
 struct SettingsFraming {
   // In pixels, width then height.
   std::array<std::int32_t, 2> resolution{2048, 1080};

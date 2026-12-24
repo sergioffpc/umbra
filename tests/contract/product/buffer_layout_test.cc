@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of a product's buffer layout. The render task keeps a product's
-// render buffers across frames, keyed by the layout. Two properties make
-// the layout right:
+// Tests of a product's buffer layout, the list of the render buffers that a
+// product needs (include/umbra/contract/product/buffer_layout.h). A render node
+// and the coordinator node each make it, and have to get the same list. Two
+// properties make the layout right:
 // 1. It names exactly the buffers the render needs. There is one buffer per
 //    render var, in the product's order, so buffer i holds var i. Then come
 //    the denoise inputs (color, normal, albedo) that the product has no var
-//    of. A denoised var then always has its color and auxiliary features.
+//    of. So the denoiser always has what it reads.
 // 2. Two frames' layouts are equal exactly when the same buffers can serve
 //    both. The file, the samples and a var's name leave the layout equal.
 //    The data window's size, a var's channels and an added var change it.
-//    So buffers are neither reallocated for nothing nor reused when they no
-//    longer fit.
 
 #include "umbra/contract/product/buffer_layout.h"
 
@@ -138,9 +137,9 @@ TEST(LayoutOfTest, AddsAnRgbaColorToADenoiseWithNoColorVar) {
   EXPECT_EQ(LayoutOf(product).slots, expected);
 }
 
-// The layout stays equal when nothing that shapes a buffer changes. The
-// next frame changes the file, the samples per pixel and a var's name, and
-// reuses the buffers.
+// The layout stays equal when nothing that shapes a buffer changes. A product
+// with another file, other samples per pixel and another name of a var has an
+// equal layout, so the same buffers could serve it.
 TEST(LayoutOfTest, IsTheSameOnTheNextFrameOfTheSameImages) {
   const RenderProduct first = Product({
       Var("color", RenderVarSource::kColor, 4),

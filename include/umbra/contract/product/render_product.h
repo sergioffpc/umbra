@@ -1,24 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A render product as a render writes it, and a render product once
-// rendered. The product gives its file, its framing, its samples per pixel
-// and its render vars. The rendered product gives its vars' pixels.
+// A render product, as umbra renders it: one image file, with all that decides
+// what is in it. This file holds the types.
+// include/umbra/contract/product/render_vars.h explains what render products,
+// render vars and channels are, and include/umbra/contract/product/image.h how
+// an image is framed.
 //
-// Two places convert products from the stage's UsdRender prims:
-// - The render delegate reads the prims through Hydra.
-// - The coordinator node of a distributed render holds no scene. It reads the
-//   same prims without Hydra.
+// Who shares them. The scene describes its products in prims, the objects that
+// OpenUSD builds a scene from. Two processes read those prims:
 //
-// Both write the products as include/umbra/coordinator/image/product_file.h
-// says.
+// - A render node, which renders, reads them through Hydra, OpenUSD's interface
+//   to renderers.
+// - The coordinator node, which directs the render, reads them without Hydra,
+//   since it holds no scene. It alone writes the files
+//   (include/umbra/coordinator/image/product_file.h).
 //
-// A render product is an image file. It holds render vars, each one
-// quantity per pixel of the product's data window: the color, the depth,
-// the normal, and others (see include/umbra/contract/product/render_vars.h). A
-// product sees through a camera. The product's resolution, pixel aspect
-// ratio, conform policy and data window describe the camera's image plane
-// (see include/umbra/contract/product/image.h).
+// Both have to end up with the same product. So both turn what they read into
+// the RenderProduct below, by the same rules
+// (include/umbra/contract/product/settings_products.h).
+//
+// The three stages of a product. Each has a type of its own:
+//
+// 1. PlannedProduct is the product as the scene writes it. The plan of a run
+//    reads it before any frame renders.
+// 2. RenderProduct is the product of one frame, ready to render. The number of
+//    the frame is in its file's name, and its data window is in pixels.
+// 3. RenderedProduct is the same product with the pixels of its vars, ready to
+//    be written.
 
 #pragma once
 
@@ -43,24 +52,26 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::contract::product {
 
 // The quantity a render var holds per pixel.
+// include/umbra/contract/product/render_vars.h explains each. A device renders
+// only kColor, kDepth, kNormal and kAlbedo.
 enum class RenderVarSource : std::uint8_t {
-  // The radiance, RGBA, in W/(m²·sr). Radiance is the flux a ray carries
-  // per unit projected area and per unit solid angle (see
-  // include/umbra/render/frontend/delegate/light.h).
+  // The light that reaches the camera, as red, green and blue, and the alpha.
+  // It is a radiance in nits (include/umbra/render/frontend/delegate/light.h),
+  // scaled by the camera's exposure.
   kColor,
-  // The denoised color, RGBA. Open Image Denoise computes it from the
-  // color, the albedo and the normal. It keeps the color's alpha.
+  // The denoised color, and the color's own alpha. Open Image Denoise computes
+  // it from the color, the albedo and the normal.
   kDenoisedColor,
-  // The distance from the camera to the first hit, in meters.
+  // The distance to the first hit along the camera's ray, in meters.
   kDepth,
-  // The world-space shading normal of the first hit.
+  // The geometric normal of the first hit, in world space.
   kNormal,
-  // The diffuse reflectance of the first hit.
+  // The albedo of the first hit: the share of the light that it sends back.
   kAlbedo,
-  // The radiance of the light paths that a light path expression matches.
+  // The light of the paths that a light path expression picks.
   // No device renders it, so its pixels stay 0.
   kLpe,
-  // A primvar of the first hit, interpolated. No device renders it, so its
+  // The value of a primvar at the first hit. No device renders it, so its
   // pixels stay 0.
   kPrimvar,
 };
@@ -77,9 +88,7 @@ enum class ChannelType : std::uint8_t {
   kFloat,
 };
 
-// One quantity per pixel that a render product holds. The var is a layer of
-// the product's file, named after the var. "color" gives color.R, color.G,
-// and so on.
+// A render var of a render product, ready to render.
 struct RenderVar {
   // The RenderVar prim's name, which names the layer in the file.
   std::string name;
@@ -140,7 +149,7 @@ struct RenderProduct {
   std::array<float, 4> data_window_ndc{};
   // The pixels whose centers lie in data_window_ndc. It is never empty.
   PixelWindow window;
-  // Whether the product integrates the shutter, from the settings'
+  // Whether what moves while the shutter is open blurs, from the settings'
   // disableMotionBlur.
   MotionBlur motion_blur = MotionBlur::kEnabled;
   // Whether the product renders the lens's depth of field, from the
@@ -150,14 +159,15 @@ struct RenderProduct {
   // The samples each pixel takes, from umbra:samplesPerPixel. It is at
   // least 1.
   base::quantity::SampleCount samples_per_pixel{64};
-  // The camera's transforms at the frame, as OpenEXR's worldToCamera and
-  // worldToNDC give them. They are in meters, for row vectors.
-  // - world_to_camera maps world space to camera space.
-  // - world_to_ndc maps world space to the NDC of the screen window. After
-  //   the divide by w, (0, 0) is the top left and (1, 1) the bottom right.
+  // Where the camera stands at the frame, and what it sees, as two matrices in
+  // meters, for row vectors (include/umbra/base/math/transform.h):
+  // - world_to_camera takes a point from world space to camera space;
+  // - world_to_ndc takes it to its place in the image. After the divide by w,
+  //   (0, 0) is the image's top left and (1, 1) its bottom right
+  //   (include/umbra/base/math/projection.h).
   //
-  // The file's header holds both. A later step can then project world
-  // points into the image.
+  // The file's header holds both, as OpenEXR's worldToCamera and worldToNDC. A
+  // later step can then find which pixel shows a point of the scene.
   base::math::Transformd<base::math::World, base::math::Camera> world_to_camera;
   base::math::Projectiond<base::math::World> world_to_ndc;
   // The pixel aspect ratio of the file. It is pixel_aspect_ratio, or the
@@ -167,13 +177,13 @@ struct RenderProduct {
   std::vector<RenderVar> vars;
 };
 
-// A render var of a rendered product, and its pixels. The pixels are
-// float32, `channels` per pixel of the product's data window. They run row
-// by row from the window's top left.
+// A render var of a rendered product, and its pixels.
 struct RenderedVar {
-  // The var, in its product. It is valid as long as `pixels`.
+  // The var, in its product, which outlives the RenderedVar.
   const RenderVar* var;
-  // The pixels, in a render buffer that the renderer owns.
+  // The pixels, in memory that the caller owns. They are float32, with the
+  // var's `channels` per pixel. They cover the product's data window, row by
+  // row from its top left.
   std::span<const float> pixels;
 };
 
@@ -185,7 +195,7 @@ struct RenderedProduct {
   std::vector<RenderedVar> vars;
 };
 
-// A render var as authored, before the render converts it.
+// A render var as the scene writes it, before the render converts it.
 struct PlannedVar {
   // The RenderVar prim's name, which names the var's layer in the file.
   std::string name;
@@ -194,7 +204,7 @@ struct PlannedVar {
   std::optional<RenderVarSource> source;
 };
 
-// A render product as authored, before the render converts it.
+// A render product as the scene writes it, before the render converts it.
 struct PlannedProduct {
   // The RenderProduct prim's path ("/Render/beauty").
   std::string path;

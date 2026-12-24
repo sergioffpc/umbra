@@ -1,23 +1,50 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The frame parameters: what a device renders a render product with,
-// besides its render data. They hold everything that may change from one
-// product to the next while the render data stays committed:
+// The frame parameters: what a device is told for each image that it renders.
+// This file owns them, and what the shutter is.
+//
+// The problem. A device keeps the scene in its own memory: the meshes, the
+// lights, the cameras. This is its render data
+// (docs/adr/0013-devices-render-from-their-own-memory.md). It is large, and
+// changes only from one frame to the next. But a frame may have several render
+// products, its image files, and each may want another camera or another size.
+// Changing the render data for every product would cost time.
+//
+// The solution. What may differ from one product to the next stays out of the
+// render data. The device receives it with the call that renders the product:
+//
 // - the frame's number, the shutter and the camera;
-// - the image;
+// - the image (include/umbra/contract/product/image.h);
 // - whether motion blur and depth of field are on;
-// - the samples per pixel and the render vars to fill;
-// - what asks the device for copies of its film.
+// - the samples per pixel, and the render vars to fill;
+// - how the host asks for the device's film
+//   (include/umbra/contract/product/film_schedule.h).
 //
-// See include/umbra/device/pipeline/device.h for devices and frames, and
-// include/umbra/contract/pass/pass_counter.h for the sample passes a product
-// renders in.
+// So two products of one frame, each with its own FrameParameters, render from
+// the same render data. The host makes the parameters, and the devices read
+// them. include/umbra/device/pipeline/device.h explains devices and frames.
 //
-// A device reads the frame parameters only during its render of the
-// product. So they cross the boundary of the GPU module as views
-// (include/umbra/device/gpu/module_abi.h). This header holds them apart from
-// the Device interface, so that the module's ABI includes them alone.
+// The shutter. A film camera opens its shutter for a moment, and what moves in
+// that time leaves a blur. The shutter is that interval of time. It is counted
+// in frames from the frame that is rendered:
+//
+//                the shutter
+//                   ├───────┤
+//   ────┼───────────┴───┼───┴───────────┼───▶ time, in frames
+//      −1         −0.25 0  0.25         1
+//
+// Here it opens a quarter of a frame before the frame, and closes a quarter
+// after it. Each camera ray has a time within the shutter, and meets the scene
+// as it is at that time. What moves is held at a few equally spaced times, the
+// first as the shutter opens and the last as it closes
+// (include/umbra/render/frontend/delegate/motion.h).
+//
+// How they reach a GPU. A device reads the frame parameters only while it
+// renders the product. So nothing has to be copied: the code for GPUs, a module
+// that umbra loads as it runs, gets pointers to them
+// (include/umbra/device/gpu/module_abi.h). They have a header of their own, so
+// that the module needs nothing else of the devices' interface.
 
 #pragma once
 
@@ -35,14 +62,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::product {
 
-// The interval a frame integrates: when the shutter opens and when it
-// closes, in frames relative to the frame
-// (include/umbra/base/quantity/shutter_time.h). Both are 0 when there is no
-// motion blur. The motion samples of a prim that moves are equally spaced
-// over the shutter. The first is at the open, and the last at the close. A
-// prim that does not move has one sample, at the frame. Each camera ray
-// samples a time within the shutter, and that blurs what moves (see
-// include/umbra/render/frontend/delegate/motion.h).
+// The shutter of a frame: when it opens and when it closes, in frames relative
+// to the frame (include/umbra/base/quantity/shutter_time.h). Both are 0 when
+// the render settings turn motion blur off. All products of a frame share one
+// shutter, since the render data holds what moves at times within it.
 struct Shutter {
   // When the shutter opens: -0.25 opens a quarter of a frame before the
   // frame.
@@ -53,9 +76,10 @@ struct Shutter {
   friend bool operator==(const Shutter&, const Shutter&) = default;
 };
 
-// A render var a device renders, and the render buffer it fills. The
-// render buffer is host memory that the render pass owns. No device writes
-// it: the render pass merges the device films into it (TakeFilms).
+// A render var that the devices render, and its render buffer in host memory.
+// No device writes the buffer. Each device fills its own film, and the host
+// merges the films into the buffer (film::TakeFilms in
+// include/umbra/contract/film/host_film.h). The buffer outlives the render.
 struct FilmVar {
   // The quantity the var holds (see include/umbra/contract/product/image.h).
   VarSource source = VarSource::kColor;
@@ -68,21 +92,21 @@ struct FilmVar {
   // include/umbra/contract/film/film_layout.h).
   base::quantity::ChannelCount channels{1};
   // How the var's plane folds, as the product's layout gives it (see
-  // FoldKind in include/umbra/contract/film/film_layout.h).
+  // FoldKind in include/umbra/contract/product/image.h).
   FoldKind fold = FoldKind::kMean;
 };
 
-// What a device renders a render product with, besides its render data.
-// It holds everything that may change from one product to the next while
-// the render data stays committed. It is valid during Device::Render only.
+// What a device renders a render product with, besides its render data (see
+// the file's description). A device reads it during Device::Render only.
 struct FrameParameters {
   // The frame's number in the run, from 0, in the order of the run's time
-  // codes. The coordinator node numbers the frames. So the number is the same
-  // on every render node, and in a resumed run. The sampler draws the frame's
-  // samples by it, so two frames' noise differs (see
-  // include/umbra/render/backend/sampler/sampler.h).
+  // codes. The random numbers of the frame's samples depend on it, so two
+  // frames have different noise
+  // (include/umbra/render/backend/sampler/sampler.h). The coordinator node
+  // numbers the frames. So the number is the same on every render node, and in
+  // a resumed run.
   base::quantity::FrameIndex number{0};
-  // The interval the product integrates.
+  // When the frame's shutter opens and closes.
   Shutter shutter;
   // The camera the product sees through. The devices hold it from the
   // commits (see include/umbra/render/backend/camera/camera_rays.h).
@@ -95,24 +119,22 @@ struct FrameParameters {
   MotionBlur motion_blur = MotionBlur::kEnabled;
   // Whether camera rays sample the lens, or all leave from a pinhole.
   DepthOfField depth_of_field = DepthOfField::kEnabled;
-  // The samples each pixel takes, at least 1. It is the number of camera
-  // rays whose Monte Carlo estimate is the pixel's value (see
-  // include/umbra/render/backend/sampler/sampler.h).
+  // The samples each pixel takes, at least 1. Each is one camera ray, and the
+  // pixel's value is their mean
+  // (include/umbra/render/backend/sampler/sampler.h).
   base::quantity::SampleCount samples_per_pixel{1};
   // The render vars the device renders, each a plane of its device film.
   std::span<const FilmVar> vars;
-  // What asks the device for its film between two batches: a render node's
-  // partial films (CopyRequest). It is null when nothing asks. The device
-  // then copies its film once, after its last batch, for the merge. It
-  // outlives the render.
+  // What asks the device for its film between two batches. It is null when
+  // nothing asks. The device then gives its film once, after its last batch.
+  // It outlives the render.
   const CopyRequest* UMBRA_NULLABLE copies = nullptr;
-  // On a render node, what each device asks, after each batch, whether a
-  // partial film of the product is due. It raises `copies` when one is due.
-  // With it, a device answers a copy request by swap and zero: it hands its
-  // film over and restarts it at zero passes, rather than copying it (see
-  // include/umbra/contract/film/host_film.h). It is null for a counter of the
-  // device's own, as in the tests and benchmarks of a device. It outlives
-  // the render.
+  // On a render node, what raises `copies` when a partial film of the product
+  // is due. Each device asks it after each batch. With it, a device answers a
+  // request by swap and zero: it hands its film over and restarts it at zero
+  // passes, rather than copying it (include/umbra/contract/film/host_film.h).
+  // It is null where no render node hands out the passes, as in the tests and
+  // benchmarks of a device. It outlives the render.
   FilmSchedule* UMBRA_NULLABLE partial_films = nullptr;
 };
 

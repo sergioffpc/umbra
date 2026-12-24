@@ -1,16 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a render var's plane of a film holds. A film holds light in CIE XYZ,
-// and the var of that light shows ACEScg. Every other plane holds its var's
-// own channels. FilmValue names the two cases.
+// What the numbers of a film mean. A film is the memory that holds an image as
+// it renders. It has one plane, a block of numbers, for each render var, each
+// quantity that the image holds (include/umbra/contract/film/film_layout.h).
 //
-// A render var's row says which case its plane is
-// (include/umbra/contract/product/render_vars.h). A checkpoint records the case
-// of each var it keeps (include/umbra/coordinator/checkpoint/checkpoint.h).
+// The problem. A render var of light shows ACEScg, a red, a green and a blue.
+// But a film gathers light in CIE XYZ, three other numbers for the same color
+// (include/umbra/base/colorimetry/colorimetry.h). The depth has no color, and a
+// film holds it as it is. All planes are plain floats, so nothing in them says
+// which is which. Someone who shows XYZ as if it were red, green and blue gets
+// wrong colors.
 //
-// include/umbra/coordinator/image/film_color.h owns the theory: why a film
-// holds XYZ, and where XYZ becomes ACEScg.
+// The solution. FilmValue names the two cases. Each render var's row in the
+// table says which one its plane is
+// (include/umbra/contract/product/render_vars.h). A checkpoint, the file that a
+// stopped render goes on from, records it for each var it keeps
+// (include/umbra/coordinator/checkpoint/checkpoint.h).
+//
+// include/umbra/coordinator/image/film_color.h says why a film holds XYZ, and
+// where XYZ becomes ACEScg.
 
 #pragma once
 

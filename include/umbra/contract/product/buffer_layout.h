@@ -1,19 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The layout of the render buffers a product renders into. The layout says
-// which buffers a product has, in which order, with their channels and size.
-// - The render delegate's render task creates these buffers for the
-//   product, each frame.
-// - The coordinator node of a distributed render folds the partial films of the
-//   product into these buffers, and writes them.
+// Which blocks of memory a render product needs, in which order, and of what
+// size. The list is the product's buffer layout.
 //
-// A product renders one render buffer per render var (see
-// include/umbra/contract/product/render_vars.h). The denoised var needs three
-// more inputs: the color, and two auxiliary features, the albedo and the normal
-// (see include/umbra/coordinator/image/denoiser.h). A product with a denoised
-// var renders all three. An input the product has no var of gets a buffer of
-// its own. No file holds that buffer, but the denoise reads it.
+// The problem. A render product is one image file, and holds render vars: a
+// color, a depth and others (include/umbra/contract/product/render_vars.h).
+// Each var needs a render buffer, a block of memory with its channels for every
+// pixel. Two processes need the list. A render node renders the vars, and sends
+// them as numbers in a row. The coordinator node, which directs the render,
+// merges those numbers into its own. If the two had the vars in another order,
+// depths would be merged into colors.
+//
+// The solution. LayoutOf makes the list from the product alone, by one rule. So
+// both sides get the same list:
+//
+// - The render task of a render node makes the product's render buffers from
+//   it, for each frame (src/render/frontend/session/render_task.h).
+// - The coordinator node plans the product's film from it, one plane per var
+//   that devices render. It then takes the images to denoise and to write in
+//   the same order.
+//
+// Buffers that no file holds. The denoised color is computed from three other
+// images: the color, the normal and the albedo
+// (include/umbra/coordinator/image/denoiser.h). A product may ask for the
+// denoised color and not for those. They then have to be rendered all the same.
+// So they get buffers at the end of the list, after the vars. For example, a
+// product with the vars denoised and depth has five:
+//
+//   buffer   holds      channels   in the file
+//   0        denoised   4          yes
+//   1        depth      1          yes
+//   2        color      4          no
+//   3        normal     3          no
+//   4        albedo     3          no
 
 #pragma once
 
@@ -31,18 +51,18 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::product {
 
-// One render buffer of a product. The buffer binds the AOV of `source`. It
-// holds `channels` float32 channels per pixel. `fold` says how its plane of
-// a film folds.
+// One render buffer of a product, with float32 channels.
 struct BufferSlot {
-  // What the buffer holds. The source also names the AOV it binds.
+  // What the buffer holds. Hydra knows the buffer by the name of this source in
+  // kRenderVars (include/umbra/contract/product/render_vars.h).
   RenderVarSource source = RenderVarSource::kColor;
-  // 1 to 4. A var's buffer takes the var's channels. A denoise input with
-  // no var takes its source's channels from kRenderVars.
+  // The channels per pixel, 1 to 4. A var's buffer takes the var's channels. A
+  // denoise input with no var takes its source's channels from kRenderVars.
   base::quantity::ChannelCount channels{1};
-  // How this var folds, pixel by pixel, from kRenderVars. The device films,
-  // the partial films, the product film and the checkpoint all fold it this
-  // way (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+  // How two films of this var merge, pixel by pixel, from kRenderVars. The
+  // device films, the partial films, the product film and the checkpoint all
+  // fold it this way
+  // (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
   FoldKind fold = FoldKind::kMean;
 
   friend bool operator==(const BufferSlot&, const BufferSlot&) = default;
