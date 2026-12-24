@@ -1,48 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the payload of a message of a distributed render is written and read.
-// A payload is a sequence of fields with no padding and no alignment. Each
-// field is a little-endian number, a string or an array. The reader takes
-// the fields in the order the writer puts them.
-// include/umbra/network/protocol/protocol.h lays out each message.
+// The wire format: how a message becomes bytes, and bytes a message again.
+// This file owns it. include/umbra/network/protocol/protocol.h says what each
+// message holds. The wire is whatever carries the bytes between the two ends.
 //
-// Every number is copied as it lies in memory. Every host umbra builds for is
-// little-endian (include/umbra/network/transport/frame.h). So neither end swaps
-// bytes.
+// The problem. A struct in memory is not only its members. The compiler may
+// leave unused bytes between them, called padding, and it chooses the size of
+// some types, such as bool. The two ends may be machines of different kinds,
+// amd64 and arm64 (docs/adr/0029-linux-arm64-is-a-native-target.md). If one
+// sent the bytes of a struct as they lie, the other could read them wrongly.
 //
-// Why fields and not structs. A coordinator node and its render nodes may be of
-// different architectures, amd64 and arm64
-// (docs/adr/0029-linux-arm64-is-a-native-target.md). Their compilers may lay
-// one struct out differently: its padding, its alignment, the width of a
-// bool. So a field is a number of fixed width or an enum, never a struct. A
-// struct crosses member by member, in the order its encoder puts them. Its
-// bytes on the wire then do not depend on its layout in memory.
+// The solution. A struct crosses member by member, in an order that the writer
+// and the reader share. Each number has a fixed size, and nothing lies between
+// two of them. This is a block of frame 3, product 1, passes 4 and 5, with a
+// film interval of 1 s, which is 10⁹ ns:
 //
-// The writer and the reader take numbers and enums alone. So code that puts
-// a whole struct does not compile. An array of structs may cross as its raw
-// bytes only under one condition. Its encoder checks, at compile time, that
-// those bytes equal what writing member by member gives. That is its numbers
-// one after another, with no padding.
+//   03 00 00 00  01 00 00 00  04 00 00 00  06 00 00 00  00 ca 9a 3b 00 00 00 00
+//   frame        product      first pass   end          film interval
 //
-// Optionals. An optional is a byte, then the value when the byte is 1. The
-// byte is 0 for an optional with no value.
+// The lowest byte of a number comes first: 3 is 03 00 00 00. This order is
+// called little-endian. Every machine that umbra builds for keeps its numbers
+// so (include/umbra/network/transport/frame.h), and no end turns bytes around.
 //
-// Durations. A duration is its nanoseconds, a signed 64-bit count, whatever
-// type holds it in memory
-// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md). So no time
-// crosses as a float of seconds, and every time has one unit on the wire.
+// What is not one plain number is made of them:
 //
-// Strings and arrays. A string is its length in bytes, a 64-bit count, then
-// its bytes. An array is its count of elements, then its elements one after
-// another. A reader checks every count against the bytes left before it
-// allocates. So a payload that is cut short, or lies about a count, fails
-// its read. The payload cannot make the reader allocate more than it holds.
+// - An optional is a byte, 1 or 0, then the value if the byte is 1.
+// - A string is its length in bytes, in 64 bits, then its bytes.
+// - An array is its count of elements, in 64 bits, then the elements.
+// - A duration is its nanoseconds, a signed 64-bit count, whatever type holds
+//   it in memory (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
 //
-// Parts. The planes of a film chunk already lie in memory. The writer copies
-// the small fields into buffers of its own. It views each large array where
-// the array lies. So a message is a list of parts. A connection sends the
-// parts one after another, without copying them together
+// The writer and the reader take only numbers and enums, so code that puts a
+// whole struct does not compile.
+//
+// Bytes that lie. A payload may be cut short, or claim a billion elements and
+// hold ten. The reader checks each count against the bytes left, before the
+// caller makes room for the elements. A payload that does not hold what it
+// claims fails its read.
+//
+// Parts. The numbers of a film chunk already lie in memory, up to 256 KiB of
+// them. The writer does not copy so large an array. It copies the small fields
+// into buffers of its own, and keeps a view of the array. So a message is a
+// list of parts, which the connection sends one after another
 // (include/umbra/network/transport/connection.h, SendParts).
 
 #pragma once
@@ -77,7 +77,7 @@ static_assert(std::endian::native == std::endian::little);
 
 // A type that a field holds. It is an integer, a float or a double, each of
 // one width and one meaning on every host umbra builds for. Or it is an
-// enum, which crosses as its underlying integer. Three types are left out:
+// enum, which crosses as its underlying integer. These types are left out:
 //
 // - bool, whose width the compiler chooses. A bool crosses as a
 //   std::uint8_t instead.
@@ -100,9 +100,9 @@ concept WireNumbered = requires(const T& value) {
   requires std::constructible_from<T, typename T::Rep>;
 };
 
-// The payload of a message as it is written: parts to send one after
-// another. The parts view the large arrays the writer was given. Those
-// arrays must outlive the send.
+// Writes the payload of a message, field after field. The result is a list of
+// parts to send one after another. A part may view an array that the writer was
+// given, so such an array must outlive the send.
 class WireWriter {
  public:
   // Writes `value` as its bytes.
@@ -198,10 +198,10 @@ class WireWriter {
   std::vector<std::span<const std::byte>> parts_;
 };
 
-// The fields of a payload as they are read, in the order they were
-// written. A read past the end fails the reader. So does a count the bytes
-// left cannot hold. A failed reader reads zeros and empties, and HasFailed
-// says so. A decoder then checks once, at its end.
+// Reads the fields of a payload, in the order they were written. A read past
+// the end fails the reader. So does a count that the bytes left cannot hold. A
+// failed reader goes on giving zeros and empty values. So the code that reads a
+// message checks HasFailed once, at the end, and not after every field.
 class WireReader {
  public:
   // A reader of `bytes`, which outlive it.
@@ -339,6 +339,7 @@ void PutOptional(WireWriter& out, const std::optional<T>& value) {
   }
 }
 
+// The optional value PutOptional wrote. A byte above 1 fails the reader.
 template <typename T>
 std::optional<T> GetOptional(WireReader& wire) {
   const auto has = wire.Get<std::uint8_t>();
@@ -393,18 +394,17 @@ inline std::optional<base::quantity::Bytes> GetOptionalBytes(WireReader& wire) {
   return static_cast<std::int64_t>(nanoseconds);
 }
 
-// The nanoseconds of `time`, as a duration of fractional seconds crosses.
-// The count is one that reads back as `time` itself, when one lies within a
-// nanosecond of the nearest. So GetSeconds reads every count written here,
-// and a time read from the wire is written again as the same count.
+// The nanoseconds of `time`, as a duration of fractional seconds crosses. The
+// count is one that reads back as `time` itself, when one lies within a
+// nanosecond of the nearest. So a time read from the wire is written again as
+// the same count, and GetSeconds reads every count written here.
 //
-// Why the nearest count is not enough. A double of seconds holds a time of
-// more than 2⁵¹ ns, about 26 days, only to the nearest few nanoseconds. The
-// nearest count to such a double may read back as the next double. Written
-// again, it becomes another count. Below 2⁵³ ns, the count a double was read
-// from lies within a nanosecond of the nearest. So the search finds it, or
-// another count that reads back the same. Above 2⁵³ ns, the nearest count
-// reads back.
+// Why the nearest count is not enough. The larger a double is, the farther
+// apart are the numbers it can hold. For a time in seconds, they are almost
+// 1 ns apart from 2²² s on, about 48 days. The product with 10⁹ is rounded too,
+// so the nearest count may come out 1 ns off, and read back as the next double.
+// Below 2⁵³ ns, about 104 days, a count that reads back lies at most 1 ns away,
+// and the search finds it. Above, the nearest count reads back.
 [[nodiscard]] inline std::int64_t NanosecondsOf(
     std::chrono::duration<double> time) {
   const std::int64_t nearest = NearestNanosecondsOf(time);
@@ -440,10 +440,10 @@ inline std::chrono::nanoseconds GetDuration(WireReader& wire) {
   return std::chrono::nanoseconds(wire.Get<std::int64_t>());
 }
 
-// Reads a duration of fractional seconds: 64 bits, its nanoseconds. Past
-// 2⁵¹ ns, 26 days, neighboring counts may read as the same double. The read
-// fails on every count but the one NanosecondsOf writes for that double. So
-// a duration that reads crosses again as its own bytes.
+// Reads a duration of fractional seconds: 64 bits, its nanoseconds. Past 2²³ s,
+// about 97 days, neighboring counts may read as the same double. The read fails
+// on every count but the one NanosecondsOf writes for that double. So a
+// duration that reads crosses again as its own bytes.
 inline std::chrono::duration<double> GetSeconds(WireReader& wire) {
   const auto count = wire.Get<std::int64_t>();
   const std::chrono::duration<double> time = std::chrono::nanoseconds(count);

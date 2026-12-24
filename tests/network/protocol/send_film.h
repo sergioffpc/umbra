@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Sends a partial film whole, for a test that plays a render node. The
-// film's messages go out one after another, with nothing between them,
-// through FilmSender (include/umbra/network/protocol/protocol.h). A
-// render node's outbox sends them the same way when nothing else is queued
-// (src/network/service/outbox.h).
+// Sends a partial film whole, for a test that plays a render node. A film
+// crosses as a header and then chunks, and FilmSender sends one of them per
+// call (include/umbra/network/protocol/protocol.h). SendFilm sends them all,
+// one after another. A render node's outbox does the same when it has no other
+// message to send in between (src/network/service/outbox.h).
 //
 // This file is test support. The tests of protocol, service and run link it as
 // the library umbra_network_protocol_test_support

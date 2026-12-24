@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests the messages of a render node's run as they cross a connection
-// (include/umbra/network/protocol/protocol.h). The tests check five
+// Tests the messages that a coordinator node and a render node send each other
+// (include/umbra/network/protocol/protocol.h). Most tests send a message
+// through a connection in memory, and read it at the other end. They check five
 // properties:
 //
-// - each message reads back as it was sent;
-// - a message read from the wire is sent again as the same bytes;
-// - a partial film's planes arrive as one stream of floats in the film's
-//   order, however its chunks cut them;
-// - a payload of the wrong length is refused, not read as something else;
-// - a block and a heartbeat cross as the bytes their layouts give. The
-//   tests write those bytes by hand, so the writer and the reader are each
-//   checked alone.
+// - Each message reads back as it was sent. So the two ends agree on what was
+//   said.
+// - A message read from the wire is sent again as the same bytes. So reading
+//   loses nothing.
+// - The planes of a partial film arrive as one row of floats in the film's
+//   order, wherever its chunks cut them. So each number lands in its pixel.
+// - A payload that is cut short, has bytes left over, or holds a value that
+//   makes no sense is refused. So a broken message is never taken for another.
+// - A block and a heartbeat cross as the bytes that the wire format gives
+//   (src/network/protocol/wire.h). The tests write those bytes by hand. A
+//   writer and a reader that shared one mistake would agree with each other,
+//   and these tests would still catch them.
 
 #include "umbra/network/protocol/protocol.h"
 
@@ -242,9 +247,9 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   EXPECT_EQ(join->load_time, std::chrono::nanoseconds(1'500'000'001));
 }
 
-// A partial film is granted for its product frame. The render node says
-// that the film of frame 4, product 2, is ready. The coordinator node's grant
-// names the same product frame.
+// A film's request and its grant each carry their product frame. The render
+// node says that the film of frame 4, product 2, is ready, and the coordinator
+// node grants it. Both messages read back with that product frame.
 TEST(ProtocolTest, AFilmIsGrantedForItsProductFrame) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   const ProductFrame product = At(4, 2);
@@ -729,12 +734,12 @@ TEST(ProtocolTest, EveryDurationOfTheFiguresReadsBackToTheNanosecond) {
   }
 }
 
-// Figures read from the wire are sent again as the same bytes, whatever
-// count each duration has. A double of seconds holds a count of about 50
-// days only to the nearest few nanoseconds. Read, written and read again, a
-// count moves by none of them. Each duration here is 4 315 422 224 325 012
-// ns, then 217 ns more each. Rounded to the nanosecond nearest its double,
-// each such count would move by one at each round trip.
+// Figures read from the wire are sent again as the same bytes, even with
+// durations so long that rounding could change them. A double of seconds near
+// 50 days holds a time only to about 1 ns. The durations here are
+// 4 315 422 224 325 012 ns, then 217 ns more each. If the writer took the
+// nanosecond nearest each double, every one of these counts would come out 1 ns
+// larger (NanosecondsOf, src/network/protocol/wire.h).
 TEST(ProtocolTest, FiguresReadFromTheWireAreSentAsTheSameBytes) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(

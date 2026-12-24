@@ -1,59 +1,89 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How each end of a distributed render knows the other is still there
-// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md). This file owns
-// the theory of heartbeats and silence. What the coordinator node does with a
-// render node it holds failed is in src/coordinator/run/members.h. What a
-// render node does when it loses its coordinator node is in
-// include/umbra/network/service/render_node.h.
+// How each end of a connection knows that the other is still there. This file
+// owns the heartbeat, the silence that a missing heartbeat leaves, and the
+// watch over sends that no longer move
+// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 //
-// Why heartbeats. A machine can vanish with its connections open: its power
-// cut, its cable pulled, its process stopped by a debugger. TCP says nothing
-// of it until it has data to send and gives up retransmitting. That takes
-// minutes (RFC 6298; RFC 9293, section 3.8.3). An end that only waits to
-// receive hears nothing at all.
+// The problem. A coordinator node waits for the films of its render nodes, and
+// a render node waits for passes. Either may wait for minutes. Meanwhile, the
+// machine at the other end may lose its power, its network cable may be
+// pulled, or the program there may hang. Whoever waits must find out. Otherwise
+// the coordinator node waits forever for passes that nobody renders.
 //
-// So each end sends a heartbeat on its control connection every
-// kHeartbeatInterval. It sends from a thread of its own, whatever else it is
-// doing. An end holds the other failed once it has heard nothing from it for
-// kSilence: no heartbeat, and no message of any kind. kSilence is five
-// heartbeats. So one heartbeat late or lost on a busy link does not fail a
-// peer that is alive. A dead peer is still noticed within seconds rather
-// than minutes. A heartbeat is a message of a few bytes, nothing against the
-// link (include/umbra/network/protocol/protocol.h).
+// The connection does not tell. It is a TCP connection: the operating systems
+// of the two machines carry the bytes, and each confirms to the other what
+// arrived. That goes wrong in two ways, and TCP reports neither in time:
 //
-// Judging the silence. An end hears a message only when it reads one. So
-// the end judges the silence only when a read has found nothing waiting.
-// Take a reader that spent longer than kSilence on one message, such as a
-// partial film on a slow link. It finds the heartbeats sent meanwhile
-// queued. So it does not mistake its own delay for the peer's silence.
+// - The machine is gone. While neither end sends, no confirmation is due, and
+//   TCP notices nothing. If there is something to send, TCP sends it again and
+//   again, and waits longer after each try (RFC 6298, section 5). Its standard
+//   advises at least 100 s before it gives up (RFC 9293, section 3.8.3).
+// - The program hangs, or a debugger has stopped it. The operating system of
+//   its machine still runs, and goes on confirming. For TCP, all is well.
 //
-// Each end reads the time from a Clock. The Clock is the steady clock, except
-// in a test, which steps a clock of its own. So a silence of seconds takes
-// no seconds to test.
+// Heartbeats. So each end sends the other a heartbeat every second
+// (kHeartbeatInterval): a tiny message that says "I am here". A thread of its
+// own posts it, whatever else the program is doing. The other end holds the
+// sender lost once it has heard nothing for more than 5 s (kSilence). Any
+// message counts as a sign of life, not only a heartbeat. Here the cable is
+// pulled after 3.5 s:
 //
-// Watching the sends. A peer may be heard and yet read nothing. Its
-// heartbeat runs on a thread of its own, while the code that should read the
-// rest of its connection has stopped. What is sent to the peer then fills
-// the socket's buffers and stops. A send then blocks until TCP gives up. TCP
-// never gives up, since the peer's acknowledgements still come. So the
-// coordinator node also watches what it sends a render node. Something may be
-// due to go out on the render node's connection while no byte of it has left
-// for kSilence. The coordinator node then holds the render node failed, as it
-// does a silent one. Progress counts, not completion. A send on a slow link
-// that keeps moving fails no one, however long it takes.
+//   time, s     0    1    2    3    4    5    6    7    8
+//   heard       ●    ●    ●    ●
+//   silence                    ├────── 5 s of nothing ──┤ lost
 //
-// TCP keepalive is on as a backstop under the connection
-// (include/umbra/network/transport/tcp_transport.h). It ends a connection whose
-// peer has gone, even while nothing reads the connection.
+// Why 5 s. One heartbeat that comes late on a busy link says nothing. Five in a
+// row that do not come say that something is wrong. And 5 s is short beside
+// the minutes of a frame.
+//
+// When it starts. A render node sends heartbeats from the moment it has the run
+// (kRun, include/umbra/network/protocol/protocol.h), so also while it opens its
+// stage. The coordinator node counts its silence from the moment it sends the
+// run. The coordinator node sends heartbeats to a render node that it has
+// accepted, and the render node counts its silence from then on.
+//
+// Whose silence. An end hears a message only when it reads it. Say the
+// coordinator node spends 8 s on one piece of work. When it comes back, the
+// heartbeats of those 8 s have arrived, and wait to be read. If it looked at
+// the clock first, it would hold every render node lost. So an end judges the
+// silence only when it has tried to read, and nothing was there.
+//
+// Sends that do not move. A program may be heard and still be broken. Its
+// thread for heartbeats runs, but the thread that should read has stopped. What
+// the other end sends then piles up, first in the memory that the receiving
+// machine keeps for the connection, then in that of the sending one. When both
+// are full, a send waits. TCP lets it wait forever, as long as the machine
+// answers that it has no room (RFC 9293, section 3.8.6.1).
+//
+// So the coordinator node also watches what it sends to each render node. When
+// something is due to go out, and no byte of it has left for more than 5 s, it
+// holds the render node lost. The watch asks whether bytes move, not whether
+// the message is done. On a slow link, a message may take a minute, and as long
+// as its bytes keep leaving, nobody is lost.
+//
+// After a loss. src/coordinator/run/members.h says what the coordinator node
+// does with a render node it has lost.
+// include/umbra/network/service/render_node.h says what a render node does
+// without its coordinator node.
+//
+// TCP has a probe of its own for a connection on which nothing moves, called
+// keepalive. umbra turns it on
+// (include/umbra/network/transport/tcp_transport.h). It ends the connection to
+// a machine that is gone, even when no thread reads the connection.
+//
+// The clock. Each end reads the time from a Clock. In a render, that is the
+// steady clock, which never jumps. A test gives a clock of its own and moves it
+// by hand, so that a silence of 5 s takes no time to test.
 //
 // Sources:
-//
-// - V. Paxson et al., "Computing TCP's Retransmission Timer", RFC 6298,
-//   IETF, 2011, https://www.rfc-editor.org/rfc/rfc6298.
-// - W. Eddy (ed.), "Transmission Control Protocol (TCP)", RFC 9293, IETF,
-//   2022, https://www.rfc-editor.org/rfc/rfc9293, section 3.8.3.
+// - V. Paxson et al., "Computing TCP's Retransmission Timer", RFC 6298, IETF,
+//   2011, https://www.rfc-editor.org/rfc/rfc6298; section 5, the wait that
+//   doubles after each retransmission.
+// - W. Eddy (ed.), "Transmission Control Protocol (TCP)", RFC 9293, IETF, 2022,
+//   https://www.rfc-editor.org/rfc/rfc9293; section 3.8.3, when TCP gives up,
+//   and section 3.8.6.1, the receiver with no room.
 
 #pragma once
 
@@ -68,12 +98,12 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::network::protocol {
 
-// How often each end sends a heartbeat on its connection. It is a constant
-// of umbra's, not an option.
+// How often each end sends a heartbeat on its connection. The user cannot
+// change it.
 inline constexpr std::chrono::seconds kHeartbeatInterval{1};
 
 // How long an end hears nothing from the other before it holds the other
-// failed. It is a constant of umbra's, not an option.
+// lost. The user cannot change it.
 inline constexpr std::chrono::seconds kSilence{5};
 
 // What an end reads the time from: the steady clock, or a test's own.
@@ -84,8 +114,8 @@ using Clock = std::function<std::chrono::steady_clock::time_point()>;
   return [] { return std::chrono::steady_clock::now(); };
 }
 
-// How long one end has heard nothing from the other. One thread, the one
-// that reads the connection, uses it.
+// Measures how long one end has heard nothing from the other. Only the thread
+// that reads the connection uses it.
 class SilenceWatch {
  public:
   // A watch that reads `clock`, which outlives it. The watch starts as if
@@ -115,8 +145,9 @@ enum class Backlog : std::uint8_t {
   kPending,
 };
 
-// How long a send to the other end has made no progress. One thread sends.
-// Another thread, the watcher, looks at the send from time to time.
+// Measures for how long what goes out to the other end has not moved. One
+// thread sends. Another, the watcher, looks from time to time at how many bytes
+// have left.
 class ProgressWatch {
  public:
   // A watch that reads `clock`, which outlives it, with nothing to send.
@@ -125,9 +156,10 @@ class ProgressWatch {
 
   // Looks at the send. `backlog` says whether something is due to go out.
   // `written` is how many bytes the connection has written so far. The time
-  // without progress runs from the first look that finds something pending.
-  // It runs again from each look that finds more bytes written. So a
-  // watcher that looks late mistakes no time of its own for the send's.
+  // without progress starts at the first look that finds something pending. It
+  // starts over at each look that finds more bytes written. So the time counts
+  // from a look, never from before it, and a watcher that comes late does not
+  // blame the send for its own delay.
   void Look(Backlog backlog, base::quantity::Bytes written) {
     if (backlog == Backlog::kEmpty || backlog_ == Backlog::kEmpty ||
         written != written_) {
@@ -144,8 +176,8 @@ class ProgressWatch {
   }
 
  private:
-  // Times the stillness as a silence. The watch "hears" the send whenever
-  // the send moves.
+  // Measures the time without progress. It counts as "heard" each look at
+  // which bytes have left, or nothing was pending.
   SilenceWatch still_;
   // The backlog at the last look.
   Backlog backlog_ = Backlog::kEmpty;

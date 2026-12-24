@@ -1,30 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the messages of a render node's run are laid out, field by field.
-// The fields go in the order their structs declare them
-// (include/umbra/network/protocol/protocol.h).
+// How each message of the protocol becomes the bytes of a payload, and is read
+// back (include/umbra/network/protocol/protocol.h).
 //
-// 1. Fields take these shapes:
-//    a. A string is its length, 64 bits, then its bytes.
-//    b. A list is its count, 64 bits, then its items.
-//    c. An optional time code is a byte, then the double when the byte is
-//       1. The byte is 0 for none.
-//    d. A heartbeat's counts of passes take 64 bits each. A pass number
-//       takes 32.
-//    e. Pass ranges are a list of ranges, each its first pass and its end.
-//       They come sorted and apart, so the reader appends each one.
-// 2. A partial film's planes go out as views of the merged film, the count
-//    plane first. FilmSender cuts them into chunks of at most
-//    kFilmChunkBytes. Each chunk ends on a pixel of the plane it ends in.
-//    A chunk may cross from one plane into the next. So the receiver sees
-//    one stream of floats, as the film lays them out. FilmSender sends one
-//    message per call, so its caller may send others between two chunks.
-// 3. A reader fails the whole message as soon as one field does not read.
-//    It also fails when bytes are left over.
-// 4. A render node's figures are laid out as
-//    src/network/protocol/figures_wire.cc says. kBye carries them after its
-//    message, as an optional.
+// 1. Writing. The fields of a struct go one after another, in the order the
+//    struct declares them. src/network/protocol/wire.h says how a number, a
+//    string, an array, an optional and a duration become bytes. Here is what
+//    this file adds:
+//    a. A product frame is two numbers of 32 bits, its frame and its product.
+//    b. The number of a pass takes 32 bits, and a count of passes 64.
+//    c. Pass ranges are an array of ranges, each its first pass and its end.
+//       They go sorted and apart, as a PassRanges holds them.
+//    d. The figures of a frame go as src/network/protocol/figures_wire.cc
+//       writes them. In a kBye they come last, as an optional.
+// 2. Reading. Each reader takes the fields in the same order. It checks what
+//    the type does not, such as an enum past its last value. A field that does
+//    not read fails the reader, which then gives zeros. Whole looks at the end:
+//    it refuses the message if the reader failed, or if bytes are left over.
+// 3. Sending a film. FilmSender sends one message per call, so that its caller
+//    may send others in between:
+//    a. The first call sends the header, with the ranges and the number of
+//       floats.
+//    b. Each later call sends a chunk of at most kFilmChunkBytes, as views of
+//       the film's planes. The planes go in order, the count plane first.
+//    c. A chunk may hold the end of one plane and the start of the next. It
+//       ends where a pixel ends. So the receiver sees one row of floats, in the
+//       order in which the film lays them out.
 
 #include "umbra/network/protocol/protocol.h"
 
@@ -120,11 +122,13 @@ std::optional<base::quantity::TimeCode> GetTimeCode(WireReader& wire) {
                   : std::nullopt;
 }
 
+// A product frame: its frame's number, then its product's index.
 void PutProduct(WireWriter& out, ProductFrame product) {
   out.Put(product.frame);
   out.Put(product.product);
 }
 
+// The product frame PutProduct wrote.
 ProductFrame GetProduct(WireReader& wire) {
   ProductFrame product;
   product.frame = wire.Get<base::quantity::FrameIndex>();
@@ -144,7 +148,7 @@ void PutRanges(WireWriter& out, const contract::film::PassRanges& ranges) {
 // Reads ranges as PutRanges wrote them: sorted, and apart, as a PassRanges
 // holds them. A range that is empty, or that starts at or before the end of
 // the range before it, fails the message. So each range goes in after the
-// last one, and no range moves: the ranges read in one pass.
+// last one, and adding it moves no other.
 contract::film::PassRanges GetRanges(WireReader& wire) {
   contract::film::PassRanges ranges;
   const std::uint64_t count = wire.GetCount(kRangeBytes);
@@ -172,6 +176,7 @@ void PutMatrix(WireWriter& out, const std::array<double, 16>& rows) {
   }
 }
 
+// The sixteen doubles PutMatrix wrote.
 std::array<double, 16> GetMatrix(WireReader& wire) {
   std::array<double, 16> rows{};
   for (double& value : rows) {

@@ -2,18 +2,14 @@
 // Copyright The Umbra Authors
 //
 // How RenderNodeFigures is written and read
-// (src/network/protocol/figures_wire.h). The figures go struct by struct,
-// member by member. The order is that of
-// include/umbra/network/protocol/render_node_figures.h, and of the frame
-// statistics' structs that the figures hold. Four kinds of member take a shape
-// of their own:
+// (src/network/protocol/figures_wire.h). The figures go struct by struct, and
+// member by member, in the order in which the structs declare them
+// (include/umbra/network/protocol/render_node_figures.h,
+// include/umbra/contract/metric/frame_statistics.h). Each function that writes
+// a struct has one beside it that reads the same members in the same order. A
+// member added to one is added to the other.
 //
-// - An optional is a byte, then the value when the byte is 1. The byte is
-//   0 for an optional with no value.
-// - A time is its nanoseconds, a signed count of 64 bits
-//   (src/network/protocol/wire.h).
-// - A count of passes takes 64 bits.
-// - A file system is its kind, a byte, then its type.
+// src/network/protocol/wire.h says how each kind of member becomes bytes.
 
 #include "figures_wire.h"
 
@@ -49,6 +45,7 @@ constexpr std::uint64_t kDeviceFiguresBytes =
 // three times, its samples dropped and its rays of three kinds.
 constexpr std::uint64_t kProductFiguresBytes = std::uint64_t{9} * 8;
 
+// What a phase read, wrote and waited for.
 void PutIo(WireWriter& out, const base::machine::IoFigures& figures) {
   PutOptionalDuration(out, figures.blocked);
   out.Put(figures.major_faults);
@@ -60,6 +57,7 @@ void PutIo(WireWriter& out, const base::machine::IoFigures& figures) {
   PutOptionalDuration(out, figures.sampled_network_blocked);
 }
 
+// The figures PutIo wrote.
 base::machine::IoFigures GetIo(WireReader& wire) {
   base::machine::IoFigures figures;
   figures.blocked = GetOptionalSeconds(wire);
@@ -73,6 +71,7 @@ base::machine::IoFigures GetIo(WireReader& wire) {
   return figures;
 }
 
+// The load of the stage.
 void PutLoad(WireWriter& out, const contract::metric::LoadStatistics& load) {
   PutDuration(out, load.time);
   out.Put(load.layers);
@@ -82,6 +81,7 @@ void PutLoad(WireWriter& out, const contract::metric::LoadStatistics& load) {
   PutIo(out, load.io);
 }
 
+// The load PutLoad wrote.
 contract::metric::LoadStatistics GetLoad(WireReader& wire) {
   contract::metric::LoadStatistics load;
   load.time = GetSeconds(wire);
@@ -93,6 +93,8 @@ contract::metric::LoadStatistics GetLoad(WireReader& wire) {
   return load;
 }
 
+// The sync of a frame. Its prim types go in the order of PrimType, and their
+// number is fixed, so no count goes before them.
 void PutSync(WireWriter& out, const contract::metric::SyncStatistics& sync) {
   PutDuration(out, sync.time);
   out.Put(sync.prims);
@@ -123,6 +125,7 @@ void PutSync(WireWriter& out, const contract::metric::SyncStatistics& sync) {
   out.Put(dicing.triangles);
 }
 
+// The sync PutSync wrote.
 contract::metric::SyncStatistics GetSync(WireReader& wire) {
   contract::metric::SyncStatistics sync;
   sync.time = GetSeconds(wire);
@@ -155,6 +158,8 @@ contract::metric::SyncStatistics GetSync(WireReader& wire) {
   return sync;
 }
 
+// One device's commit of a frame. The bytes held by kind go in the order of
+// MemoryKind, and their number is fixed, so no count goes before them.
 void PutCommit(WireWriter& out, const contract::metric::CommitFigures& commit) {
   PutBytes(out, commit.held_bytes);
   for (const base::quantity::Bytes kind : commit.held_by_kind.bytes) {
@@ -170,6 +175,7 @@ void PutCommit(WireWriter& out, const contract::metric::CommitFigures& commit) {
   PutDuration(out, commit.tlas_time);
 }
 
+// The commit PutCommit wrote.
 contract::metric::CommitFigures GetCommit(WireReader& wire) {
   contract::metric::CommitFigures commit;
   commit.held_bytes = GetBytes(wire);
@@ -187,6 +193,7 @@ contract::metric::CommitFigures GetCommit(WireReader& wire) {
   return commit;
 }
 
+// The state of the machine over the frame.
 void PutSystem(WireWriter& out, const base::machine::SystemFigures& system) {
   out.Put(system.major_faults);
   PutOptionalDuration(out, system.memory_stalled);
@@ -199,6 +206,7 @@ void PutSystem(WireWriter& out, const base::machine::SystemFigures& system) {
   PutOptionalDuration(out, system.cpu_usage);
 }
 
+// The state PutSystem wrote.
 base::machine::SystemFigures GetSystem(WireReader& wire) {
   base::machine::SystemFigures system;
   system.major_faults = wire.Get<base::machine::MajorFaultCount>();
@@ -213,7 +221,7 @@ base::machine::SystemFigures GetSystem(WireReader& wire) {
   return system;
 }
 
-// Writes `device` into `out`, as GetDevice reads it.
+// One device over the frame: its commit, then its render of each product.
 void PutDevice(WireWriter& out, const DeviceFigures& device) {
   out.PutString(device.name);
   out.Put(device.fit);
@@ -233,6 +241,7 @@ void PutDevice(WireWriter& out, const DeviceFigures& device) {
   PutDuration(out, device.waiting);
 }
 
+// The device PutDevice wrote.
 DeviceFigures GetDevice(WireReader& wire) {
   DeviceFigures device;
   device.name = wire.GetString();
