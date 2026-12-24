@@ -4,12 +4,13 @@
 // Tests of a light's color temperature (see
 // include/umbra/render/backend/spectrum/blackbody.h).
 //
-// A temperature of 6500 K must leave a light as it is. Any temperature must
-// keep the light's luminance. The tests integrate the luminance over the
-// observer's table. An independent source checks the shape of the spectrum.
-// The CIE's standard illuminant A is a blackbody at 2856 K, and the CIE
-// publishes its table. Scenes may hold absurd temperatures. So the tests go
-// from 1 K to 10³⁰ K, and expect finite numbers.
+// A temperature of 6500 K must leave a light as it is, and any other must keep
+// how bright the light looks. The tests add up the luminance over the
+// observer's table to check that. The shape of the spectrum is checked against
+// a source other than umbra. The CIE publishes a table of its standard
+// illuminant A, the light of a blackbody at 2856 K. Scenes may hold absurd
+// temperatures, so the tests also go from 1 K to 10³⁰ K, and expect finite
+// numbers.
 
 #include "umbra/render/backend/spectrum/blackbody.h"
 
@@ -27,8 +28,9 @@
 namespace umbra::render::backend::spectrum {
 namespace {
 
-// The tint of `blackbody` at `wavelength`. Every wavelength of the path is
-// `wavelength`, so the test reaches the last of the visible range too.
+// The tint of `blackbody` at `wavelength`. All four wavelengths of the path are
+// `wavelength`, so the test can ask for any one, up to the end of the visible
+// range.
 float TintOf(const Blackbody& blackbody,
              base::quantity::Nanometers<float> wavelength) {
   const PathWavelengths wavelengths{
@@ -38,13 +40,15 @@ float TintOf(const Blackbody& blackbody,
   return TintAt(blackbody, wavelengths).Lanes().front();
 }
 
-// Planck's law at 6500 K and `nanometers`, up to the factors that do not
-// depend on the wavelength.
+// Planck's law at 6500 K and `nanometers`, without the factors that are the
+// same at every wavelength.
 double PlanckAtWhite(double nanometers) {
   return std::pow(nanometers, -5.0) /
          std::expm1(1.438776877e7 / (nanometers * 6500.0));
 }
 
+// A light of 6500 K keeps its color: the tint is 1 at wavelengths across the
+// whole range.
 TEST(BlackbodyTest, WhiteTemperatureTintsNothing) {
   const Blackbody white = BlackbodyOf(kWhiteTemperature);
   for (const float nanometers : {360.0F, 450.0F, 555.0F, 700.0F, 829.0F}) {
@@ -54,6 +58,9 @@ TEST(BlackbodyTest, WhiteTemperatureTintsNothing) {
   }
 }
 
+// A temperature changes the color of a white light, and not how bright it
+// looks. The test adds up the luminance of white with the tint and without it,
+// from 500 to 20000 K, and the two sums agree.
 TEST(BlackbodyTest, AnyTemperatureKeepsTheLuminance) {
   const auto tables = std::make_unique<SpectralTables>();
   InitializeSpectralTables(*tables);
@@ -76,8 +83,11 @@ TEST(BlackbodyTest, AnyTemperatureKeepsTheLuminance) {
   }
 }
 
-// CIE 015:2018, table 5: illuminant A is 14.7080 at 400 nm and 198.261 at
-// 700 nm. The table scales it to 100 at 560 nm.
+// The tint has the shape of a blackbody's spectrum. The tint at 2856 K, times
+// Planck's law at 6500 K, is the light of a blackbody at 2856 K, which is
+// illuminant A. CIE 015:2018, table 5, gives it as 14.7080 at 400 nm and
+// 198.261 at 700 nm. The table scales it to 100 at 560 nm, and so does the
+// test.
 TEST(BlackbodyTest, MatchesIlluminantA) {
   const Blackbody blackbody =
       BlackbodyOf(base::quantity::Kelvins<float>(2856.0F));
@@ -90,6 +100,9 @@ TEST(BlackbodyTest, MatchesIlluminantA) {
   EXPECT_NEAR(100.0 * spectrum(700.0F) / spectrum(560.0F), 198.261, 0.2);
 }
 
+// No temperature that a scene may hold makes a light infinite, negative or NaN.
+// The test goes from 1 K, where the exponentials alone would overflow, to
+// 10³⁰ K.
 TEST(BlackbodyTest, IsFiniteAtAnyTemperature) {
   for (const float temperature : {1.0F, 100.0F, 1e5F, 1e30F}) {
     const Blackbody blackbody =

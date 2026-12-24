@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The curves that the spectral tables are computed from, as the CIE publishes
-// them. They run from 360 to 830 nm, every 5 nm:
+// The curves that the spectral tables are computed from, as the CIE, the
+// international body for light and color, publishes them. They run from 360 to
+// 830 nm, with a value every 5 nm:
 //
-// - the color-matching functions of the 1931 2° standard observer;
-// - the three components of daylight.
+// - the three color-matching functions of the 1931 2° standard observer, which
+//   say how an eye responds to each wavelength;
+// - the three components of daylight, which are added up in different amounts
+//   to give the daylight of any hour.
 //
 // include/umbra/render/backend/spectrum/observer.h owns what they are and how
 // they are used. Only the build's own program reads them
@@ -19,8 +22,8 @@
 //   Version 2.0. SPDX: Apache-2.0
 //
 // Sources:
-// - Commission Internationale de l'Éclairage, "Colorimetry", CIE 015:2018,
-//   4th edition, doi:10.25039/TR.015.2018; the curves.
+// - Commission Internationale de l'Éclairage, "Colorimetry", CIE 015:2018, 4th
+//   edition, doi:10.25039/TR.015.2018; the curves.
 // - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering:
 //   From Theory to Implementation", 4th edition, 2023, and its renderer,
 //   https://github.com/mmp/pbrt-v4; the numbers.
@@ -42,7 +45,7 @@ using Curve = std::array<double, kObserverSamples>;
 // NOLINTBEGIN(modernize-use-std-numbers): measured curves, some of whose
 // samples lie near a constant of mathematics by chance.
 
-// x̄(λ), the first color-matching function.
+// x̄(λ): how much light of each wavelength adds to X.
 inline constexpr Curve kObserverX = {
     0.0001299,      0.0002321,      0.0004149,      0.0007416,
     0.001368,       0.002236,       0.004243,       0.00765,
@@ -70,7 +73,8 @@ inline constexpr Curve kObserverX = {
     0.000002522525, 0.000001776509, 0.000001251141,
 };
 
-// ȳ(λ), the second. It is also the luminous efficiency of light.
+// ȳ(λ): how much light of each wavelength adds to Y. It is also how bright an
+// eye finds each wavelength, the luminous efficiency.
 inline constexpr Curve kObserverY = {
     0.000003917,  0.000006965,  0.00001239,    0.00002202,    0.000039,
     0.000064,     0.00012,      0.000217,      0.000396,      0.00064,
@@ -93,7 +97,7 @@ inline constexpr Curve kObserverY = {
     0.0000018366, 0.0000012934, 0.00000091093, 0.00000064153, 0.00000045181,
 };
 
-// z̄(λ), the third.
+// z̄(λ): how much light of each wavelength adds to Z.
 inline constexpr Curve kObserverZ = {
     0.0006061,  0.001086,    0.001946,   0.003486,    0.006450001,
     0.01054999, 0.02005001,  0.03621,    0.06785001,  0.1102,

@@ -3,16 +3,21 @@
 //
 // How the uplift's polynomials are solved. See uplift_solver.h.
 //
-// 1. Weigh the wavelengths. The wavelengths are the observer's samples and
-//    those halfway between. A wavelength's weight is what a reflectance of 1
-//    there adds to the color in XYZ, under white. Simpson's rule computes the
-//    weights. It integrates the product of the response and the white
-//    exactly.
-// 2. Take each part of the table and each pair of ratios. Solve the nodes
-//    from a fifth of the way along the brightness axis up to white. Each node
-//    starts from the last. Then solve from there down to black.
-// 3. Each solve repeats damped Gauss-Newton steps. It stops when the error no
-//    longer falls by a millionth.
+// 1. Weigh the wavelengths. The color of a reflectance is a sum over the
+//    wavelengths: those of the observer's table, and those halfway between. The
+//    weight of a wavelength is what a surface that reflects all of it adds to
+//    X, Y and Z under white. Every solve reads the same weights, so they are
+//    computed once. Simpson's rule computes them. It gives the samples of a
+//    curve the shares 1, 4, 2, 4, … 4, 1, and is exact for a curve that is a
+//    parabola between two wavelengths of the table. The response times the
+//    white is one, since each of the two is a straight line there.
+// 2. Take each part of the table, and each pair of ratios in it. Solve the
+//    nodes from a fifth of the way along the brightness axis up to white. Each
+//    node starts from the answer of the one before. Then solve from that first
+//    node down to black.
+// 3. Each solve repeats damped Gauss-Newton steps. It stops at a step that
+//    makes the error smaller by less than a millionth of it. It also stops when
+//    no step helps, however short, and after 200 steps.
 
 #include "uplift_solver.h"
 
@@ -34,8 +39,8 @@ namespace {
 // and those halfway between.
 constexpr std::size_t kSums = (2 * kObserverSamples) - 1;
 
-// What a reflectance of 1 at one wavelength adds to X, Y and Z under white.
-// It also holds where the wavelength lies, from −1 to 1.
+// One wavelength of the sum: its place `across` the visible range, from −1 to
+// 1, and what a reflectance of 1 there adds to X, Y and Z under white.
 struct Weight {
   double across = 0.0;
   Triple xyz{};
@@ -43,15 +48,15 @@ struct Weight {
 // The weights of every wavelength summed.
 using Weights = std::array<Weight, kSums>;
 
-// The weights of `observer`'s white.
+// The weights under the white of `observer`.
 Weights WeightsOf(
     const std::array<ObserverSample, kObserverSamples>& observer) {
   Weights weights{};
   for (std::size_t index = 0; index < kSums; ++index) {
     const ObserverSample& before = observer.at(index / 2);
     const ObserverSample& after = observer.at((index + 1) / 2);
-    // Simpson's rule weighs the samples 1, 4, 2, 4, … 4, 1, times a sixth of
-    // a step.
+    // The shares of Simpson's rule: 1, 4, 2, 4, … 4, 1, times a sixth of a
+    // step.
     const double inner = index % 2 == 1 ? 4.0 : 2.0;
     const double share = index == 0 || index + 1 == kSums ? 1.0 : inner;
     const auto middle = [](float left, float right) {
@@ -73,16 +78,21 @@ Weights WeightsOf(
   return weights;
 }
 
-// A color in XYZ, and how it changes with each coefficient. The Jacobian has a
-// row per channel and a column per coefficient.
+// A color, in XYZ or in L*a*b*, and how fast it changes with each coefficient.
+// That rate is a Jacobian: a row per number of the color, and a column per
+// coefficient.
 struct Reduced {
   Triple xyz{};
   Matrix change{};
 };
 
-// Adds to `reduced` what the reflectance of `coefficients` sends the observer
-// at the wavelength of `weight`. It also adds how that changes with each
-// coefficient. The sigmoid's slope is S'(x) = 1 / (2 (1 + x²)^(3/2)).
+// Adds to `reduced` what the observer sees of the reflectance of `coefficients`
+// at the wavelength of `weight`, and how that changes with each coefficient.
+// The rate is a product of two: how fast the parabola moves with the
+// coefficient, which is t², t or 1, and how fast the sigmoid S moves with the
+// parabola:
+//
+//   S'(x) = 1 / (2 (1 + x²)^(3/2))
 void AddWavelength(const Weight& weight, const Triple& coefficients,
                    Reduced& reduced) {
   const Triple powers = {weight.across * weight.across, weight.across, 1.0};
@@ -99,8 +109,8 @@ void AddWavelength(const Weight& weight, const Triple& coefficients,
   }
 }
 
-// The color under white of the reflectance of `coefficients`, and the
-// color's Jacobian.
+// The color of the reflectance of `coefficients` under white, in XYZ, and how
+// fast it changes with each coefficient.
 Reduced Reduce(const Weights& weights, const Triple& coefficients) {
   Reduced reduced;
   for (const Weight& weight : weights) {
@@ -109,14 +119,17 @@ Reduced Reduce(const Weights& weights, const Triple& coefficients) {
   return reduced;
 }
 
-// The cube root of L*a*b*, and its slope. Near 0 the root's slope would be
-// infinite, so a line takes its place there.
+// The cube root that L*a*b* takes, and its slope. Near 0 the root rises ever
+// more steeply, and at 0 its slope would be infinite. So a straight line takes
+// its place there.
 struct Bent {
   double value;
   double slope;
 };
 
-// `ratio`, a channel over the white's channel, bent.
+// `ratio`, bent by the cube root. It is a channel of the color over the same
+// channel of the white. The line starts below (6/29)³, about 0.009, where it
+// meets the root with the same value and the same slope.
 Bent Bend(double ratio) {
   constexpr double kDelta = 6.0 / 29.0;
   if (ratio > kDelta * kDelta * kDelta) {
@@ -127,10 +140,14 @@ Bent Bend(double ratio) {
   return {.value = (kSlope * ratio) + (4.0 / 29.0), .slope = kSlope};
 }
 
-// `color` in L*a*b*, with its Jacobian carried through. Each channel is
-// divided by the white's channel:
+// `color`, in XYZ, as L*a*b*, and how fast the three numbers change with each
+// coefficient. f is the cube root, and each channel is first divided by the
+// white's channel:
 //
 //   L* = 116 f(Y) − 16,   a* = 500 (f(X) − f(Y)),   b* = 200 (f(Y) − f(Z))
+//
+// The code leaves out the −16, which shifts every color alike, and so changes
+// no distance.
 Reduced ToLab(const Reduced& color) {
   std::array<Bent, 3> bent{};
   Matrix change{};
@@ -169,10 +186,11 @@ Reduced ToLab(const Reduced& color) {
   return lab;
 }
 
-// ε, the pull toward small coefficients.
+// ε, how strongly the error pulls the coefficients toward 0.
 constexpr double kPull = 1e-2;
 
-// E(c): how far `lab`, the color of `coefficients`, lies from `target`.
+// E(c), the error: the squared distance from `lab`, the color of
+// `coefficients`, to `target`, plus the pull toward small coefficients.
 double ErrorOf(const Triple& lab, const Triple& target,
                const Triple& coefficients) {
   double error = kPull * kPull * Dot(coefficients, coefficients);
@@ -183,15 +201,16 @@ double ErrorOf(const Triple& lab, const Triple& target,
   return error;
 }
 
-// The normal equations of one step: JᵀJ and −Jᵀr. The pull's residuals ε c
-// are among them.
+// The normal equations of one step: JᵀJ, and −Jᵀr. They cover all six
+// residuals, the three differences in L*a*b* and the three of the pull, ε times
+// a coefficient.
 struct NormalEquations {
   Matrix squares{};
   Triple descent{};
 };
 
-// Adds to `equations` a residual that is still `short_by` of its target. The
-// residual changes as `change` with the coefficients.
+// Adds one residual to `equations`. `short_by` is what the residual lacks to
+// reach its target, and `change` is how fast it changes with each coefficient.
 void AddResidual(double short_by, const Triple& change,
                  NormalEquations& equations) {
   for (std::size_t row = 0; row < change.size(); ++row) {
@@ -218,7 +237,8 @@ NormalEquations EquationsOf(const Reduced& lab, const Triple& target,
   return equations;
 }
 
-// The step that solves `equations`, damped by `damping`.
+// The step that solves `equations`, made shorter by `damping`, the λ of
+// Levenberg and Marquardt.
 Triple StepOf(NormalEquations equations, double damping) {
   for (std::size_t row = 0; row < equations.squares.size(); ++row) {
     equations.squares.at(row).at(row) *= 1.0 + damping;
@@ -226,7 +246,8 @@ Triple StepOf(NormalEquations equations, double damping) {
   return Solve(equations.squares, equations.descent);
 }
 
-// The answer so far of one solve.
+// The best coefficients that a solve has found so far, with their color and
+// their error.
 struct Answer {
   Triple coefficients{};
   Reduced lab;
@@ -276,8 +297,8 @@ Triple SolveColor(const Weights& weights, const Triple& color,
   return answer.coefficients;
 }
 
-// The value of node `node` of an axis. It inverts the map that
-// include/umbra/render/backend/spectrum/uplift.h reads the axis by.
+// The value of node `node` of an axis: v from u, as
+// include/umbra/render/backend/spectrum/uplift.h spaces the nodes.
 double ValueAt(std::size_t node) {
   const double along =
       static_cast<double>(node) / static_cast<double>(kUpliftResolution - 1);
@@ -285,8 +306,8 @@ double ValueAt(std::size_t node) {
                      : 1.0 - (2.0 * (1.0 - along) * (1.0 - along));
 }
 
-// A column of the table: the colors of one part and one pair of ratios, at
-// every brightness.
+// A column of the table: the nodes of one part and one pair of ratios, at every
+// brightness. They have one hue, from black up to its brightest.
 struct Column {
   // The largest channel, and the nodes of the ratios of the two channels
   // after it.
@@ -295,8 +316,9 @@ struct Column {
   std::size_t after;
 };
 
-// The color at node `layer` of `column`, in XYZ. No spectrum tells the ratios
-// of black. So black is taken as the darkest color that has the ratios.
+// The color at node `layer` of `column`, in XYZ. The node of brightness 0 is
+// black for every pair of ratios, and black has no hue to solve for. So the
+// solver takes a very dark color with those ratios instead.
 Triple ColorAt(const Column& column, std::size_t layer) {
   constexpr double kDarkest = 1e-5;
   const double largest = std::fmax(ValueAt(layer), kDarkest);
@@ -314,7 +336,8 @@ Triple ColorAt(const Column& column, std::size_t layer) {
   };
 }
 
-// Solves the colors of `column` into `polynomials`.
+// Solves the colors of `column` into `polynomials`, from the first node up to
+// white, and then from the first node down to black.
 void SolveColumn(const Weights& weights, const Column& column,
                  std::span<Coefficients> polynomials) {
   const auto solve = [&](std::size_t layer, const Triple& start) {

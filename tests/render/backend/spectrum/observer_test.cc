@@ -2,10 +2,13 @@
 // Copyright The Umbra Authors
 //
 // Tests of the observer (see include/umbra/render/backend/spectrum/observer.h).
-// A spectrum's X, Y and Z are the mean of what paths see of it. The paths'
-// heroes spread evenly across the visible range. Light of 1 at every wavelength
-// gives the equal-energy white, which the CIE scaled its curves for. umbra's
-// white gives ACEScg's white.
+//
+// One path gives only an estimate of a light's X, Y and Z. Their average over
+// many paths has to be the right value. The tests take paths whose heroes are
+// spread evenly over the visible range, and check the average for two lights
+// whose X, Y and Z are known. Light of 1 at every wavelength is the
+// equal-energy white, whose X, Y and Z the CIE's curves make 1. umbra's white
+// has those of ACEScg's white.
 
 #include "umbra/render/backend/spectrum/observer.h"
 
@@ -32,8 +35,8 @@ std::unique_ptr<const SpectralTables> Tables() {
   return tables;
 }
 
-// The mean of what `paths` paths see of `light`. `light` is callable as
-// SampledSpectrum(const PathWavelengths&). The paths' heroes lie at the
+// The average of what `paths` paths see of `light`. `light` is callable as
+// SampledSpectrum(const PathWavelengths&). The heroes of the paths lie at the
 // middles of `paths` equal parts of the visible range.
 template <typename Light>
 std::array<double, 3> Seen(const SpectralTables& tables, const Light& light,
@@ -51,12 +54,14 @@ std::array<double, 3> Seen(const SpectralTables& tables, const Light& light,
   return mean;
 }
 
-// Enough paths that the midpoints' mean is the integral to about 10⁻⁶. The
-// curves are linear over 5 nm, and the paths' wavelengths sample them every
-// 0.03 nm.
+// Enough paths that their average is the exact value to about 10⁻⁶. The curves
+// are straight lines over 5 nm, and the wavelengths of all the paths together
+// lie 0.03 nm apart.
 constexpr int kPaths = 4096;
 
-// The CIE scaled its curves to one area, to five digits.
+// Light of 1 at every wavelength has X, Y and Z of 1. X is off by about 0.0001
+// and Z by 0.0003, because the areas under the three curves of the CIE are only
+// nearly the same.
 TEST(ObserverTest, SeesAConstantSpectrumAsTheEqualEnergyWhite) {
   const std::unique_ptr<const SpectralTables> tables = Tables();
   const std::array<double, 3> seen = Seen(
@@ -67,6 +72,8 @@ TEST(ObserverTest, SeesAConstantSpectrumAsTheEqualEnergyWhite) {
   EXPECT_NEAR(seen.at(2), 1.0, 1e-3);
 }
 
+// The white of the tables has the X, Y and Z of ACEScg's white. The average
+// over the paths of the light of white gives them.
 TEST(ObserverTest, SeesWhiteAsTheWhiteOfAcescg) {
   const std::unique_ptr<const SpectralTables> tables = Tables();
   const std::array<double, 3> seen = Seen(
@@ -81,8 +88,8 @@ TEST(ObserverTest, SeesWhiteAsTheWhiteOfAcescg) {
   }
 }
 
-// Daylight has no dark wavelength. So the light that a surface is seen under
-// hides no surface.
+// White holds light at every wavelength, so whatever a surface reflects shows
+// under it. Every sample of the white lies well above 0.
 TEST(ObserverTest, HasAWhiteWithEveryWavelength) {
   const std::unique_ptr<const SpectralTables> tables = Tables();
   for (const ObserverSample& sample : tables->observer) {
@@ -91,9 +98,10 @@ TEST(ObserverTest, HasAWhiteWithEveryWavelength) {
   }
 }
 
-// The eye sees least at the ends of the range. It sees most of Y at 555 nm,
-// where the CIE places the peak. Midway between two samples, the response is
-// their mean.
+// An eye sees best in the green, and least at the ends of the range. The curve
+// of Y peaks at 555 nm, where the CIE places the peak, with the value 1 over
+// the area of 106.857 nm. Midway between two samples, the curve is their
+// average.
 TEST(ObserverTest, PeaksInGreen) {
   const std::unique_ptr<const SpectralTables> tables = Tables();
   const float peak =
@@ -114,6 +122,8 @@ TEST(ObserverTest, PeaksInGreen) {
 
 #ifndef NDEBUG
 
+// The table holds the visible range alone. A debug build stops at 900 nm, which
+// lies outside it.
 TEST(ObserverDeathTest, AbortsOnAnInvisibleWavelength) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   const std::unique_ptr<const SpectralTables> tables = Tables();
