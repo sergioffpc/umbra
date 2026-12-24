@@ -1,29 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The OptiX programs of a GPU device's path tracer. nvcc compiles them to
-// PTX, and the driver's OptiX compiles the PTX when a device first renders.
+// The programs that run on the GPU: one ray generation program per stage of the
+// path tracer, and the programs that OptiX calls while it traces a ray.
+// pipeline.h explains what each kind of program is and how OptiX runs it.
+// paths.h explains the stages, and how a sample goes through them by way of the
+// queues.
 //
-// The path tracer is a wavefront: each stage is a ray generation program,
-// which one launch runs over the paths of a wave. paths.h lays out the
-// paths, the queues and the stages. Each stage calls the single-source
-// functions of the rendering modules that a CPU device's stages call too
-// (src/device/cpu/stages.cc). So a GPU computes the same light. Only what
-// a GPU does in its own way lives here: where the paths lie, how the
-// threads share the queues, and how OptiX traces a ray.
-// include/umbra/base/core/single_source.h explains code that compiles for
-// the CPU and CUDA alike.
+// What a path computes at each stage is not written here. It is in the
+// single-source functions of the rendering modules, which a CPU device's stages
+// call too (src/device/cpu/stages.cc, include/umbra/base/core/single_source.h).
+// So both render the same light. Here is only what a GPU does in its own way:
+// where the paths lie, how the threads share the queues, and how OptiX traces a
+// ray.
 //
-// A camera ray or a ray that a BSDF drew finds its first hit. The
-// closest-hit program of what it meets writes the hit into the path's slot
-// (paths.h). A triangle's normal comes from its vertices, and a light
-// shape's from the intersection program, which meets the shape in the
-// light's own space. Either is carried to the world by the instance's
-// transform at the ray's time. A shadow ray ends at its first hit, and
-// runs no closest-hit program. The miss program tells both kinds of ray
-// that they met nothing.
+// What happens at a hit. The closest-hit program writes what the ray met into
+// the path's slot. The normal of a triangle comes from its vertices, and that
+// of a light's shape from the intersection program. Both are in the object's
+// own space, and the instance's transform at the ray's time carries them to the
+// world.
 //
-// See pipeline.h for how OptiX runs these programs and traverses the IAS.
+// A shadow ray only asks whether anything is in the way. So it stops at the
+// first thing it meets, and runs no closest-hit program. The miss program tells
+// both kinds of ray that they met nothing.
 
 #include <optix.h>
 
@@ -61,8 +60,8 @@
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 
-// The launch's parameters, in constant memory. OptiX fills them from the
-// LaunchParams that the host wrote before the batch. The name is the one
+// The launch's parameters, the same for every thread (launch.h). OptiX fills
+// them from what the host wrote before the batch. The name is the one
 // that the pipeline's compile options give (pipeline.cc).
 extern "C" {
 __constant__ umbra::device::gpu::backend::LaunchParams params;
@@ -221,7 +220,8 @@ __device__ void AddLight(std::uint32_t path,
   gathered = gathered + light;
 }
 
-// Appends `path` to the queue `queue`, whose entries `size` counts.
+// Appends `path` to the queue `queue`, whose entries `size` counts. atomicAdd
+// gives each thread a place of its own, however many add at once.
 __device__ void Push(std::uint32_t* queue, std::uint32_t& size,
                      std::uint32_t path) {
   queue[atomicAdd(&size, 1U)] = path;
@@ -375,10 +375,10 @@ __device__ Shaded ShadePath(std::uint32_t path, std::uint32_t bounces) {
   return shaded;
 }
 
-// Traces the shadow ray of `path`, from t = 0 to 1. When nothing blocks it,
-// adds the light that waits for it to the path. The ray ends at its first
-// hit, and runs no closest-hit program. Only the miss program clears the
-// register that starts as blocked.
+// Traces the shadow ray of `path`, from the surface at t = 0 to the point on
+// the light at t = 1. When nothing blocks it, adds the light that waits for it
+// to the path. The register starts as blocked. A ray that ends at a hit runs no
+// program, and only the miss program clears it.
 __device__ void TraceShadow(std::uint32_t path) {
   const PendingLight pending = params.paths.pending[path];
   unsigned int slot = path;
@@ -593,7 +593,7 @@ extern "C" __global__ void __raygen__intersect() {
 }
 
 // Stage 4: shades each hit of the wave. Queues the paths that wait for a
-// shadow ray, and the paths that go on.
+// shadow ray, and the paths that go on. A path may join both queues.
 extern "C" __global__ void __raygen__shade() {
   backend::WaveControl& control = backend::Control();
   const std::uint32_t entry = backend::Thread();
@@ -685,8 +685,8 @@ extern "C" __global__ void __raygen__gather() {
 }
 
 // The miss program, of every ray. It clears the register that tells whether
-// the ray met something: a camera ray's starts clear, and a shadow ray's
-// starts as blocked.
+// the ray met something. A shadow ray's starts as blocked, and any other's
+// starts clear.
 extern "C" __global__ void __miss__wavefront() { optixSetPayload_1(0); }
 
 // The closest-hit program of triangles. The geometric normal of a triangle

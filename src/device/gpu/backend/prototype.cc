@@ -1,28 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a GPU uploads a prototype, builds its GAS, and keeps the GAS in step
-// with the prototype's updates. See prototype.h for what a GPU holds of a
-// prototype. See include/umbra/device/memory/accel_update.h for the plan to
-// keep, refit or rebuild.
+// How a GPU uploads a prototype, builds its GAS, and keeps the GAS in step with
+// the prototype's updates. See prototype.h for what a GPU holds of a prototype,
+// and include/umbra/device/memory/accel_update.h for the plan to keep, refit or
+// rebuild.
 //
 // 1. Add a prototype:
 //    a. Upload the points of every motion key into one buffer. Upload the
 //       triangles, primvars and materials.
-//    b. Build the GAS, rigid. A prototype without triangles has none.
-//    c. Upload the records of the instances, and their primvars. The
-//       primvars are packed one value per instance, in the records' order.
-// 2. Update the geometry. Plan the GAS's update from what the GPU holds
-//    and what changed:
-//    a. New topology uploads the points and triangles, and rebuilds.
-//    b. New points alone refit the GAS in place, or rebuild it. They
-//       rebuild it the first time, to make it refittable. They rebuild it
-//       when the count of keys or of points changed. They rebuild it after
-//       kMaxRefits refits in a row, since each refit loosens its boxes.
+//    b. Build the GAS, for tracing only. A prototype without triangles has
+//       none.
+//    c. Upload the records of the instances, and their primvars. The primvars
+//       are packed one value per instance, in the records' order.
+// 2. Update the geometry, by the plan for what the GPU holds and what changed:
+//    a. New triangles: upload the points and triangles, and rebuild the GAS.
+//    b. New points alone: refit the GAS in place, or rebuild it in one of three
+//       cases. It is rebuilt the first time, so that it can refit from then on.
+//       It is rebuilt when the count of motion keys or of points changed. It is
+//       rebuilt after kMaxRefits refits in a row, since a refit may loosen its
+//       boxes.
 // 3. Upload new primvars and materials, if any.
-// 4. New placements re-upload the instance records. When the GAS moved to
-//    new memory without new placements, only the records' pointers are
-//    patched.
+// 4. When the instances moved, upload all their records again. When only the
+//    GAS lies in new memory, write its new handle into the records.
 
 #include "prototype.h"
 
@@ -166,8 +166,8 @@ enum class GasBuild : std::uint8_t {
 };
 
 // Builds the GAS of `held`, or refits it. The build has one triangle build
-// input, and one vertex buffer per motion key. It has a single SBT record
-// and no any-hit program. A refittable GAS also carries
+// input, and one vertex buffer per motion key. It has a single SBT record, and
+// no any-hit program runs for it (pipeline.h). A GAS that refits also carries
 // OPTIX_BUILD_FLAG_ALLOW_UPDATE.
 Result<void> BuildGas(GpuPrototype& held, GasBuild build, const Gpu& gpu) {
   // The address of each motion key's points within `held.points`. OptiX

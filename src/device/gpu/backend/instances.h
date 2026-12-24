@@ -1,15 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The records in the IAS of the instances of a prim that has a GAS of its
-// own: a prototype, or a light with a shape. Instancing places one GAS many
-// times. Each placement is a record of the IAS, with its own transform. The
-// geometry is thus held once (see
-// include/umbra/render/frontend/delegate/instancer.h). An instance that moves
-// within the shutter cannot carry a single matrix. Its record points to a
-// motion transform instead. The motion transform holds the instance's keys, and
-// points to the GAS. See pipeline.h for the traversable graph that these
-// records make.
+// The places where one piece of geometry stands in the scene, as OptiX takes
+// them. This file owns what a motion transform is. pipeline.h explains the IAS
+// and the GAS, which it joins.
+//
+// The records. A scene may show one chair a hundred times. The GPU holds the
+// chair's triangles once, in its GAS. Each chair is a record in the IAS, with
+// the transform that places it in the world. This is instancing
+// (include/umbra/render/frontend/delegate/instancer.h). The prims with a GAS of
+// their own are the prototypes, and the lights with a shape.
+//
+// The problem. A record has room for one transform. A ball that flies past
+// while the shutter is open has no single place. Each ray has a time, and has
+// to meet the ball where the ball is at that time.
+//
+// The solution. The record of a moving instance does not point to the GAS. It
+// points to a motion transform, a node of its own, which points to the GAS. The
+// motion transform holds several transforms, the motion keys, at equal steps
+// from the shutter's open, time 0, to its close, time 1. When a ray comes by,
+// OptiX finds the two keys around the ray's time, and blends them, number by
+// number, in proportion. Say a ball has two keys. It stands at x = 0 m at time
+// 0, and at x = 4 m at time 1:
+//
+//   key 0       the ray                             key 1
+//   time 0      time 0.25                           time 1
+//   ├───────────●───────────────────────────────────┤
+//   x = 0 m     ¾ · 0 + ¼ · 4 = 1 m                 x = 4 m
+//
+// The ray meets the ball at x = 1 m. Many rays of different times meet the ball
+// at many places, and their mean is a blurred ball.
+//
+// The two kinds of record:
+//
+//   still    record: places it ─────────────────────────────────▶ GAS
+//   moving   record: identity ──▶ motion transform: places it ──▶ GAS
 
 #pragma once
 
@@ -40,7 +65,7 @@ struct RecordKind {
   std::uint32_t prim = 0;
   // The index of the prim's hit record in the SBT (accel.h).
   std::uint32_t sbt_offset = kTriangleHitGroup;
-  // The rays that see the prim (accel.h).
+  // Which rays see the prim (accel.h).
   std::uint32_t mask = kGeometryMask;
 };
 
@@ -53,12 +78,14 @@ struct InstanceRecords {
   base::bridge::cuda::DeviceBuffer still;
   std::uint32_t still_count = 0;
   // The records of the moving instances. Each has the identity transform,
-  // and points to the motion transform that places the instance.
+  // which moves nothing, and points to the motion transform that places the
+  // instance.
   base::bridge::cuda::DeviceBuffer moving;
   std::uint32_t moving_count = 0;
   // The motion transforms of the moving instances, in their order, and
-  // `transform_stride` bytes apart. The stride has room for the most keys
-  // any of them has, rounded up to OPTIX_TRANSFORM_BYTE_ALIGNMENT.
+  // `transform_stride` bytes apart. OptiX wants each to start at a multiple
+  // of OPTIX_TRANSFORM_BYTE_ALIGNMENT. So the stride is the size of the one
+  // with the most keys, rounded up to that multiple.
   base::bridge::cuda::DeviceBuffer transforms;
   base::quantity::Bytes transform_stride{0};
 };
@@ -94,8 +121,9 @@ template <typename Space>
                                          const Gpu& gpu);
 
 // Points every record of `records` at `gas`: each still instance, and the
-// motion transform of each moving one. A rebuild moves a GAS to new memory
-// and a new handle. PointAt rewrites only the handles, not the transforms.
+// motion transform of each moving one. A GAS that is rebuilt lies in new
+// memory, with a new handle, and the records still name the old one. PointAt
+// rewrites only the handles, not the transforms.
 [[nodiscard]] Result<void> PointAt(const InstanceRecords& records,
                                    OptixTraversableHandle gas,
                                    cudaStream_t stream);

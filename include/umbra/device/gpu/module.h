@@ -1,19 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Loads the GPU module, libumbra-gpu.so, at run time. umbra never links CUDA.
-// The GPU backend lives in that module, which umbra loads only when it is
-// installed. The module describes the GPUs the CUDA runtime sees.
+// Finds the GPUs of a machine, and makes a render device of each. The code that
+// runs a GPU is not in the umbra binary. It is in a library of its own, the GPU
+// module, libumbra-gpu.so, and this file loads it.
 //
-// Each GPU is a device of its own, gpu<ordinal>. The device commits into the
-// GPU's memory. It renders the sample passes it takes from the counter that
-// every device shares. Pointers:
-// - include/umbra/device/pipeline/device.h: devices and frames;
-// - include/umbra/contract/pass/pass_counter.h: sample passes;
-// - src/device/gpu/backend/pipeline.h: how a GPU traces rays with OptiX.
+// The problem. umbra has to run on machines with NVIDIA GPUs, and on machines
+// that have none. The code for a GPU is built on CUDA and OptiX, NVIDIA's
+// libraries. A machine without a GPU has no use for it, and umbra can be
+// built without it.
 //
-// Each GPU is attached to a NUMA node, which the loader reads from sysfs.
-// See include/umbra/base/machine/cpu_topology.h.
+// The solution. umbra never links CUDA. As it runs, it looks for the module's
+// file, and loads it with dlopen, the call by which a program takes in a
+// library while it runs:
+//
+//   umbra binary ── this loader ──▶ libumbra-gpu.so ──▶ CUDA, OptiX ──▶ GPU
+//                        │
+//                        └─▶ no such file: umbra has no GPU devices
+//
+// Then the module says which GPUs the CUDA runtime sees, and which of them
+// umbra can render on. include/umbra/device/gpu/module_abi.h explains how the
+// two sides talk.
+//
+// The devices. Each GPU is a device of its own, named gpu<ordinal>, such as
+// gpu0. It implements the same interface as a CPU device, so the rest of umbra
+// drives both alike (include/umbra/device/pipeline/device.h). It copies
+// the scene into the GPU's memory at a commit. It then renders sample passes,
+// which it takes from the counter that all devices share
+// (include/umbra/contract/pass/pass_counter.h). How a GPU traces rays and
+// renders is in src/device/gpu/backend/pipeline.h and
+// src/device/gpu/backend/paths.h.
+//
+// A GPU is wired to one of the machine's NUMA nodes, a group of cores with
+// memory near them. The loader reads which one from sysfs
+// (include/umbra/base/machine/cpu_topology.h).
 
 #pragma once
 
@@ -101,8 +121,9 @@ class UMBRA_OWNER Module {
   // A device on the usable GPU of CUDA ordinal `ordinal`, named gpu<ordinal>.
   // The device commits into the GPU's memory and renders through the module.
   // The module must stay loaded while the device lives. The device renders a
-  // product in batches of about contract::pass::kBatchTarget passes. Each batch
-  // runs over the whole data window, in waves of paths. The device copies its
+  // product in batches of passes that each take about
+  // contract::pass::kBatchTarget. Each batch runs over the whole data window,
+  // in waves of paths (src/device/gpu/backend/paths.h). The device copies its
   // film into host memory once the counter is exhausted. It also copies after
   // a batch when a copy request asks (contract::product::CopyRequest). Fails
   // with kUnavailable, and the cause, when the GPU cannot be used.

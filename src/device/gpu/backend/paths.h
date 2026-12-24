@@ -1,28 +1,79 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The paths that a GPU device carries through the wavefront stages of a
-// batch, and the queues between the stages
+// The paths that a GPU device carries at once, and the lists that say which of
+// them each step of the path tracer works on. This file owns warp divergence
+// and path queues, and explains how a sample goes through the GPU from its
+// camera ray to its pixel
 // (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
-// The host allocates them once, at the device's first render. Their size
-// depends on neither the image nor the batch. The stages (wavefront.cu)
-// read and write them. Both sides read this file, so it holds plain data,
-// the same bytes to clang and to nvcc.
+// pipeline.h explains kernels, launches, and how a GPU traces a ray.
 //
-// Why a wavefront. A GPU runs thousands of threads at once, in warps of 32
-// that execute one instruction together. It hides the time a thread waits
-// for memory by running other warps meanwhile. It loses most when the
-// threads of a warp take different branches, since the warp then runs each
-// branch in turn. A path that runs every step of its own, from the camera
-// to its end, branches its own way at each step. So the GPU keeps about a
-// million paths in flight. It runs one step, a wavefront stage, over all the
-// paths that need it, as one launch, then the next step (Laine, Karras and
-// Aila, "Megakernels Considered Harmful: Wavefront Path Tracing on GPUs",
-// HPG 2013).
+// What there is to compute. Each sample of a pixel is one path: a chain of rays
+// from the camera to a surface, from there to the next surface, and so on,
+// until it meets a light or ends
+// (include/umbra/render/backend/integrator/indirect_light.h). The simple way is
+// one kernel that follows a path from its start to its end, with one thread per
+// path.
 //
-// A batch's samples are numbered pass after pass: sample s is pixel s mod P
-// of pass s div P, for P pixels. A wave takes the next samples that fit the
-// paths (WaveSamples). Each wave runs these stages, each one launch:
+// The problem. A GPU does not run its threads one by one. It runs them in
+// groups of 32, called warps, and the threads of a warp run the same
+// instruction at the same time. That works well while all 32 do the same. At an
+// `if`, some threads may go one way and the rest the other. The warp then runs
+// both ways, one after the other, and the threads that do not take a way stand
+// still meanwhile. This is warp divergence:
+//
+//   a warp in which half of the paths trace a ray, and half shade a wall
+//
+//     time ──────────────────────────▶
+//     16 threads   trace     ·            each · stands still while the
+//     16 threads   ·         shade        other half works
+//
+// Paths part all the time. After one bounce, one path has left the scene, the
+// next is at a wall, and a third has ended. A thread that follows one path to
+// the end soon shares its warp with 31 threads that do something else, or that
+// have nothing left to do.
+//
+// The solution. The device cuts the work of a path into steps, the wavefront
+// stages. It holds about a million paths in memory. One launch runs one stage
+// over all of the paths that need it. The next launch runs the next stage. So
+// the threads of a warp mostly do the same thing, on 32 different paths. A path
+// tracer made like this is a wavefront path tracer (src/device/cpu/paths.h).
+//
+// Why a million. A thread that reads the GPU's memory waits long for the
+// answer. The GPU does not wait with it. It runs other warps meanwhile. That
+// works only while other warps have something to do, so the GPU needs many more
+// paths than it can run at once.
+//
+// Path queues. After a stage, some paths need the next one and others do not.
+// Suppose that thread i always took path i. Once most paths have ended, each
+// warp would hold two or three paths that still go on, and 29 threads with
+// nothing to do. So each stage takes its paths from a queue. A path queue is an
+// array with the numbers of the paths that wait for a stage, one after another
+// and with no gaps, and a count of them. Thread i takes the path at place i of
+// the queue, so the paths that go on fill whole warps. The stage before fills
+// the queue.
+//
+// Many threads add to a queue at the same time. Two of them must not write into
+// the same place. The GPU has an instruction, an atomic add, that adds 1 to the
+// count and gives back what the count was, and no other thread can come in
+// between. Say the count is 5. Two threads add at once: one gets 5 and the
+// other 6, whichever comes first, and the count is 7. Each writes its path into
+// the place that it got. So the order of a queue is by chance, and no result
+// depends on it.
+//
+// The waves. A device renders a batch of sample passes at a time, and a pass is
+// one sample of every pixel (include/umbra/contract/pass/pass_counter.h). The
+// samples of a batch are numbered pass after pass. With P pixels, sample s is
+// of pixel s mod P, in the batch's pass number s div P. There may be more
+// samples than paths. So the device takes them in waves, each as many as fit
+// (WaveSamples). Path i of a wave is the sample first + i. For example, with
+// 2²⁰ = 1,048,576 paths:
+//
+//   image                       a wave                    a batch
+//   200 × 130 = 26,000 pixels   40 whole passes           80 passes: 2 waves
+//   1920 × 1080 = 2,073,600     a part of one pass        1 pass: 2 waves
+//
+// The stages. Each is one launch, and they run in this order for every wave:
 //
 //   stage        reads                          writes
 //   1 wave       the batch's next sample        the wave's samples; the
@@ -44,28 +95,70 @@
 //   7 gather     light, wavelengths, first      the device film
 //                surfaces, the device film
 //
-// Stages 3 to 5 run once per bounce, kWavefrontBounces times. A path ends
-// when its ray meets nothing or a light, or when Russian roulette ends it
-// (include/umbra/render/backend/integrator/path_throughput.h). The host
-// cannot know when the last path ends without waiting for the GPU. So it
-// queues a fixed number of bounces. Stage 6 carries the few paths left to
-// their end, each in one thread, with the functions of stages 3 to 5.
-// Stage 7 folds each pixel's samples into the device film, one thread a
-// pixel, so no two threads update a pixel at once. The stages count the
-// rays they trace, by kind, into BatchTally. The host waits once, for
-// the last wave's stage 7.
+// Stages 3 to 5 run once per bounce, kWavefrontBounces times:
 //
-// The queues. A queue lists the paths a stage takes, without gaps, by their
-// numbers in the wave. A stage adds to the next stage's queue through an
-// atomic count. A stage's launch runs one thread per path of the wave. A
-// thread past the end of its queue does nothing. The paths going on
-// alternate between two queues, by the parity of the bounce. The first
-// thread of a stage empties the queues that the stage neither reads nor
-// writes, and that the next stage writes.
+//   wave ─▶ camera ─▶ intersect ─▶ shade ─▶ shadow ─┬▶ finish ─▶ gather
+//                         ▲                         │
+//                         └──────── 8 times ────────┘
 //
-// Each path keeps its slot in the arrays for the whole wave, with its
-// light, until stage 7 gathers it. Path i of a wave is the wave's sample
-// first + i.
+// An example. A wave has four paths, 0 to 3. Here is what the queues hold:
+//
+// 1. Camera. Each path gets its ray. The queue of the paths going on holds all
+//    four.
+// 2. Intersect. The rays of paths 0 and 2 meet a wall, and that of path 3 a
+//    lamp. Path 1 meets nothing. It adds the light of the sky, and has ended.
+//    The queue of the hits holds paths 0, 2 and 3.
+// 3. Shade. Path 3 adds the light of the lamp, and has ended. Paths 0 and 2
+//    each draw a point on a light, and the ray of their next bounce. Both go
+//    into the shadow queue, and into the queue of the paths going on.
+// 4. Shadow. Nothing stands between path 0 and its light, so path 0 adds that
+//    light. Something blocks the shadow ray of path 2, which adds nothing.
+// 5. Intersect again, and only for paths 0 and 2.
+//
+// A path that has ended is in no queue, so no stage spends time on it. It keeps
+// its place in the arrays, with the light that it found, until stage 7.
+//
+// The last paths. A path ends when its ray meets nothing or a light, when its
+// surface draws no direction to go on, or when Russian roulette ends it, a
+// random draw that stops paths of little light
+// (include/umbra/render/backend/integrator/path_throughput.h). The host cannot
+// know when the last path of a wave ends, unless it waits for the GPU. So it
+// queues the launches of 8 bounces, and does not look at the result. Few paths
+// are left after those. Stage 6 carries each of them to its end in one thread,
+// with the same functions as stages 3 to 5.
+//
+// Into the film. The device film holds the mean of each pixel's samples. Stage
+// 7 adds a wave to it, with one thread per pixel. A wave holds every one of its
+// pixels the same number of times, P paths apart. So the thread of a pixel
+// finds all of its samples, and no two threads change one pixel at once.
+//
+// How the stages share the counts. The counts lie in the GPU's memory
+// (WaveControl), so a stage reads what the stage before it left, and the host
+// reads nothing. Three rules make this work:
+//
+// - A launch starts one thread per path of the wave, since the host does not
+//   know how long the queue is. A thread whose number is past the end of the
+//   queue ends at once.
+// - The paths going on have two queues. One stage reads the queue of this
+//   bounce while another fills the queue of the next. The two swap roles at
+//   each bounce: even bounces read queue 0, and odd bounces queue 1.
+// - A queue must be empty before a stage fills it. The first thread of an
+//   earlier stage empties it, at a time when no thread reads it or adds to it.
+//
+// The stages also count the rays they trace, by kind, into BatchTally. The host
+// waits once per batch, after stage 7 of the last wave, and reads the tally.
+//
+// The memory. The host allocates the arrays once, at the device's first render.
+// Their size depends on neither the image nor the batch. Each quantity has an
+// array of its own, over all paths, so a stage reads only what it needs
+// (src/device/cpu/paths.h). The host's compiler and the GPU's both read this
+// file, so it holds plain data, the same bytes to both.
+//
+// Source:
+// - Samuli Laine, Tero Karras and Timo Aila, "Megakernels Considered Harmful:
+//   Wavefront Path Tracing on GPUs", High-Performance Graphics (HPG) 2013,
+//   2013, doi:10.1145/2492045.2492060; a stage per launch, and the queues
+//   between them.
 
 #pragma once
 
@@ -91,19 +184,22 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
-// The paths a GPU device holds in flight: 2²⁰, about a million. A wave holds
-// at most this many samples, whatever the image and the batch.
+// The most paths that a GPU device carries at once: 2²⁰, about a million. A
+// wave holds at most this many samples, whatever the image and the batch.
 inline constexpr std::uint32_t kPathCapacity = 1U << 20U;
 
 // The bounces that stages 3 to 5 run for each wave. Stage 6 carries the
 // paths still going on after them to their end.
 inline constexpr std::uint32_t kWavefrontBounces = 8;
 
-// The samples of the wave that starts at sample `first` of a batch of
-// `total` samples over `pixels` pixels. When a pass fits the paths, a wave
-// holds whole passes, as many as fit. Otherwise it holds the pixels of one
-// pass that fit, and ends with the pass. So a wave holds each pixel the
-// same number of times, and stage 7 sums a pixel in one thread.
+// How many samples the wave holds that starts at sample `first` of a batch of
+// `total` samples over `pixels` pixels:
+// - When a pass fits the paths, the wave holds whole passes, as many as fit
+//   and are left.
+// - When a pass does not fit, the wave holds as many pixels of one pass as
+//   fit, and ends where the pass ends.
+// So a wave never holds one pixel twice and another once. Stage 7 needs that,
+// to sum each pixel in one thread.
 UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint32_t WaveSamples(
     std::uint64_t first, std::uint64_t pixels,
     std::uint64_t total) UMBRA_NONBLOCKING {
@@ -155,12 +251,16 @@ struct PathHit {
   base::math::RayParameter<float> parameter{0.0F};
   // The geometric normal at the hit, facing the ray.
   base::math::Normalf<base::math::World> normal;
-  // How large the numbers are that place the instance's surface.
+  // The size of the numbers that place the instance's surface. It says how
+  // far the next ray starts off the surface
+  // (include/umbra/base/math/reach.h).
   base::math::Reach reach;
 };
 
-// The light that reaches the camera through a surface, if its shadow ray
-// meets nothing.
+// The light that a point on a light sends to the camera by way of a surface.
+// Stage 4 computes it before anyone knows whether the surface sees that point.
+// So it waits here for the shadow ray, and adds to the path only if the ray
+// meets nothing (include/umbra/render/backend/integrator/direct_light.h).
 struct PendingLight {
   // The ray from the surface to the light.
   render::backend::integrator::ShadowRay ray;
@@ -169,8 +269,9 @@ struct PendingLight {
 };
 
 // What a batch counts as its waves run, for the host to read once the batch
-// ends. The counts are raw, for threads add to them atomically. The host
-// gives them their types as it reads them (render.cc).
+// ends. The counts are plain integers, since the threads add to them with
+// atomic adds, which take plain integers. The host gives them their types as it
+// reads them (render.cc).
 struct BatchTally {
   // The samples the batch dropped as not finite.
   std::uint64_t dropped = 0;
@@ -182,9 +283,12 @@ struct BatchTally {
   std::uint64_t shadow_rays = 0;
 };
 
-// The counts that the stages share in the GPU's memory.
+// The counts that the stages share in the GPU's memory: how long each queue is,
+// and how far the batch and the wave have come. The host zeroes them before
+// each batch.
 struct WaveControl {
-  // The entries of each of the two queues of paths going on.
+  // The entries of each of the two queues of paths going on. After an even
+  // number of bounces, the stages take the first.
   std::array<std::uint32_t, 2> going{};
   // The entries of the hits' queue.
   std::uint32_t hits = 0;
@@ -218,16 +322,20 @@ struct PathArrays {
   render::backend::spectrum::SampledSpectrum* UMBRA_NULLABLE light = nullptr;
   // What each path's camera ray met first.
   render::backend::integrator::FirstSurface* UMBRA_NULLABLE first = nullptr;
-  // What each path carries to the end of its ray, β.
+  // The path throughput β of each path: the share of the light met by its ray
+  // that reaches the camera
+  // (include/umbra/render/backend/integrator/path_throughput.h).
   render::backend::spectrum::SampledSpectrum* UMBRA_NULLABLE throughputs =
       nullptr;
-  // How each path's ray was drawn.
+  // How each path's ray was drawn. It weighs the light of a lamp that the ray
+  // meets, which the path could also have found by a shadow ray.
   render::backend::integrator::Scattering* UMBRA_NULLABLE scatterings = nullptr;
   // What each path's ray met.
   PathHit* UMBRA_NULLABLE hits = nullptr;
   // The light each path waits to add, once its shadow ray is traced.
   PendingLight* UMBRA_NULLABLE pending = nullptr;
-  // The two queues of the paths going on, by the parity of the bounce.
+  // The two queues of the paths going on: the first for an even number of
+  // bounces made, the second for an odd one.
   std::array<std::uint32_t* UMBRA_NULLABLE, 2> going{};
   // The queue of the paths whose ray met something.
   std::uint32_t* UMBRA_NULLABLE hit_queue = nullptr;

@@ -1,39 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The loader of the GPU module, and the device it makes of each GPU. Every
-// call of that device goes through the module's table. See
-// include/umbra/device/gpu/module.h for the module, and
-// src/device/gpu/backend/pipeline.h for how a GPU traces rays.
+// The loader of the GPU module, and the device it makes of each GPU. Every call
+// of that device goes through the module's table. See
+// include/umbra/device/gpu/module.h for why the module is loaded, and
+// include/umbra/device/gpu/module_abi.h for the table.
 //
 // How:
 //
 // 1. Load opens the module:
 //    a. It checks that the file exists.
-//    b. It dlopens the file with every symbol bound now.
-//    c. It finds the one entry point, and checks that the table it returns
-//       has this build's ABI version. Any failure closes the module again.
+//    b. It dlopens the file with every symbol bound now, so that a module that
+//       misses one fails here and not in the middle of a render.
+//    c. It finds the one entry point, and checks that the table it returns has
+//       this build's ABI version. Any failure closes the module again.
 //    d. It hands the module umbra's log function and the gpu component's
 //       threshold.
 // 2. DescribeDevices has the module fill an inventory of every GPU. The
-//    inventory lives on the heap for its size. DescribeDevices adds what
-//    sysfs says: the kernel driver's version, and each GPU's NUMA node from
-//    its PCI address.
-// 3. CreateDevice has the module make a device on a GPU. It wraps that
-//    device in a pipeline::Device, which destroys it through the module. After
-//    each commit, the device has the module hand back the commit's figures.
-//    It keeps them for the render delegate to read. It has the module read
-//    the GPU's live figures from NVML when the live progress asks.
+//    inventory lives on the heap for its size. DescribeDevices adds what sysfs
+//    says, the files in which Linux describes the hardware: the driver's
+//    version, and each GPU's NUMA node from its PCI address.
+// 3. CreateDevice has the module make a device on a GPU. It wraps that device
+//    in a pipeline::Device, which destroys it through the module. After each
+//    commit, the device has the module hand back the commit's figures. It keeps
+//    them for the render delegate to read. It has the module read the GPU's
+//    live figures from NVML when the live progress asks.
 // 4. The device renders a product:
 //    a. It prepares the product once.
-//    b. It takes batches of about contract::pass::kBatchTarget from the
-//       counter.
-//    c. It renders each batch over the whole data window, in waves of paths.
+//    b. It takes batches from the counter, each of as many passes as take about
+//       contract::pass::kBatchTarget.
+//    c. It has the module render each batch over the whole data window, and
+//       waits for it.
 //    d. It has the module copy the device film into the host's copy after a
 //       batch when a copy request asks, and once after the last batch.
 //    e. When a launch or a copy fails, it tells the counter the passes lost
-//       with its film. The GPU then sits out the rest of the run
-//       (include/umbra/device/pipeline/frame_render.h).
+//       with its film, so that other devices render them. The GPU then sits out
+//       the rest of the run (include/umbra/device/pipeline/frame_render.h).
 
 #include "umbra/device/gpu/module.h"
 
@@ -228,9 +230,9 @@ class ModuleBackedDevice final : public pipeline::Device {
   // OptiX may fail on one GPU while the other devices render on.
   [[nodiscard]] bool CanSitOut() const override { return true; }
 
-  // Takes batches of about kBatchTarget. It renders each in waves of paths,
-  // and waits for the batch before it takes the next one. It has the module
-  // copy the film into `film` as a FilmHandOff decides:
+  // Takes batches that each last about kBatchTarget. It renders each in waves
+  // of paths, and waits for the batch before it takes the next one. It has the
+  // module copy the film into `film` as a FilmHandOff decides:
   // - after the batch that follows a copy request;
   // - before the feed waits for passes, on a render node;
   // - once after the last batch, when no copy holds it yet.

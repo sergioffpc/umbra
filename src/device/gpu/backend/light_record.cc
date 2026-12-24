@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a light is flattened into a LightRecord. The record takes the
-// parameters every light has first. A visit of the variant then adds what
-// the shape gives. See light_record.h for the record.
+// How a light is flattened into a LightRecord. The record first takes the
+// parameters that every light has. A visit of the variant then adds what the
+// shape gives. See light_record.h for the record.
 
 #include "light_record.h"
 

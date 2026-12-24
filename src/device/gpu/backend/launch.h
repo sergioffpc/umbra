@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The parameters that every launch of a batch reads. The host writes them
-// once per batch, and the wavefront stages (wavefront.cu) read them. They are
-// plain data, with the GPU's addresses as integers or pointers. The same
-// bytes thus mean the same thing to clang's host code and to nvcc's device
-// code.
+// The parameters that every launch of a batch reads: the camera, where the
+// tables of the scene lie in the GPU's memory, and which passes to render.
+// pipeline.h says what a launch is.
 //
-// Before each batch, the host writes the parameters into the GPU's memory.
-// OptiX copies them into the programs' constant memory at each launch. Every
-// stage of the batch reads the same parameters. What changes from one stage
-// to the next, the wave and its bounce, lies in the paths' WaveControl
-// (paths.h). See pipeline.h for how a launch runs the programs.
+// A thread of a launch gets no arguments. It knows its own number, and it can
+// read one block of memory that all threads share, the launch parameters. The
+// host fills in the block once per batch, and writes it into the GPU's memory.
+// At each launch, OptiX copies it into the programs' constant memory. That is
+// memory which no thread can change while the launch runs, and which the GPU
+// reads fast. Every stage of the batch reads the same block. What changes from
+// one stage to the next, the wave and its bounce, lies in the paths'
+// WaveControl (paths.h).
+//
+// A CUdeviceptr is an address in the GPU's memory, held as an integer. The host
+// cannot follow it, and only passes it on. The block is plain data. So its
+// bytes mean the same to clang, which compiles the host's code, and to nvcc,
+// which compiles the GPU's programs (wavefront.cu).
 
 #pragma once
 
@@ -33,8 +39,9 @@ namespace umbra::device::gpu::backend {
 
 // Where the materials of a prototype lie in the GPU's memory. The
 // closest-hit program of triangles reads them by the prototype's id. It finds
-// there the material of the triangle a ray meets. contract::prim::Prototype
-// gives what each array holds.
+// there the material of the triangle that a ray meets. See
+// contract::prim::Prototype (include/umbra/contract/prim/prototype.h) for what
+// each array holds.
 struct PrototypeMaterials {
   // Its materials, a contract::prim::MaterialId each.
   CUdeviceptr materials = 0;
@@ -45,26 +52,26 @@ struct PrototypeMaterials {
   std::uint32_t triangle_count = 0;
 };
 
-// The table of emitters, as the GPU holds it
-// (include/umbra/render/backend/light/emitter.h). Each array lies in the GPU's
-// memory. A program views them as a light::EmitterTable.
+// Where the table of emitters lies in the GPU's memory. An emitter is one
+// instance of a light (include/umbra/render/backend/light/emitter.h). A program
+// views the arrays as a light::EmitterTable.
 struct EmitterAddresses {
   // A light::Emitter per emitter.
   CUdeviceptr emitters = 0;
-  // The emitters.
+  // The count of emitters.
   std::uint32_t emitter_count = 0;
   // A light::Placement per motion sample of each emitter.
   CUdeviceptr placements = 0;
-  // The placements, over every emitter.
+  // The count of placements, over every emitter.
   std::uint32_t placement_count = 0;
-  // The running sums of the emitters' probabilities, a float each. None when
-  // no emitter has power.
+  // The running sums of the emitters' probabilities, a float each. A path
+  // draws an emitter by searching them. None when no emitter has power.
   CUdeviceptr cumulative = 0;
-  // The running sums: one per emitter, or none.
+  // The count of running sums: one per emitter, or none.
   std::uint32_t cumulative_count = 0;
   // The indices of the infinite emitters that a ray leaving the scene sees.
   CUdeviceptr infinite = 0;
-  // The infinite emitters.
+  // The count of infinite emitters.
   std::uint32_t infinite_count = 0;
   // The sphere around the scene.
   render::backend::light::SceneSphere scene;
@@ -76,14 +83,16 @@ struct LaunchParams {
   // The camera model of the product's camera. It makes each sample's ray
   // (include/umbra/render/backend/camera/camera_rays.h).
   render::backend::camera::CameraModel camera;
-  // The IAS, the BVH over the instances. 0 when it is empty.
+  // The IAS, the BVH over every instance of the scene, where each ray starts
+  // its walk (pipeline.h). 0 when the scene is empty.
   OptixTraversableHandle top = 0;
-  // The sampler's cache, which the camera stage draws its samples from. It
-  // holds kSamplerCacheSize bytes, written once per device
+  // The sampler's cache, a table from which a path draws its random numbers.
+  // It holds kSamplerCacheSize bytes, written once per device
   // (include/umbra/render/backend/sampler/sampler.h).
   CUdeviceptr sampler_cache = 0;
-  // The spectral tables, a render::backend::spectrum::SpectralTables, written
-  // once per device (include/umbra/render/backend/spectrum/spectral_tables.h).
+  // The spectral tables, which turn colors into spectra and back: a
+  // render::backend::spectrum::SpectralTables, written once per device
+  // (include/umbra/render/backend/spectrum/spectral_tables.h).
   CUdeviceptr spectral_tables = 0;
   // The shape of each light, by light id, a render::backend::light::LightShape
   // each. A light without a shape has zeros. The intersection program indexes
@@ -97,7 +106,8 @@ struct LaunchParams {
   CUdeviceptr prototype_materials = 0;
   // The box of each prototype's points in object space, by prototype id, a
   // base::math::Boxf<base::math::Object> each. It gives the reach of a point
-  // that a ray meets (include/umbra/base/math/reach.h).
+  // that a ray meets, which says how far off the surface the next ray starts
+  // (include/umbra/base/math/reach.h).
   CUdeviceptr prototype_boxes = 0;
   std::uint32_t prototype_count = 0;
   // The base color of each material, by material id, a base::colorimetry::Color
@@ -109,8 +119,8 @@ struct LaunchParams {
   CUdeviceptr instance_emitters = 0;
   // The emitters that the lights sample.
   EmitterAddresses emitters;
-  // The device film: `layout.floats` floats. Each plane is laid out as its
-  // render buffer.
+  // The device film, the image that this device averages: `layout.floats`
+  // floats. Each plane is laid out as its render buffer.
   CUdeviceptr film = 0;
   // Where each render var's plane lies in the device film, and its channels
   // (include/umbra/contract/film/film_layout.h).

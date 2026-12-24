@@ -1,30 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The interface between umbra and its GPU module, libumbra-gpu.so. umbra
-// loads the module at run time with dlopen (see module.h). The module exports
-// one C symbol, kModuleEntryPoint. It is a function that returns the module's
-// ModuleApi, a table of functions.
+// The interface between umbra and its GPU module, libumbra-gpu.so, which umbra
+// loads as it runs (module.h). This file owns what the module's ABI is, and its
+// version.
 //
-// The loader and the module come from the same build, so the table may use
-// C++ types. abi_version guards only against a module left over from another
-// build, whose types may have another layout. The version is a hash of this
-// header and of every umbra header it includes, directly or not. The build
-// computes it (cmake/UmbraModuleAbi.cmake), so a change to any of them changes
-// the version.
+// The table. The module exports one C symbol, kModuleEntryPoint. It is a
+// function that returns the module's ModuleApi, a table of pointers to the
+// functions of the module. umbra calls a GPU only through this table.
 //
-// Every call is synchronous. The module reads what it is given only during
-// the call. The change set and the frame parameters cross as views of plain
-// data, which include/umbra/contract/prim/change_set.h and
+// The problem. When a program is built whole, the compiler and the linker see
+// that its parts agree. Here they see only one side at a time. The two sides
+// have to agree on every byte that crosses: where each member of a struct lies,
+// and which function has which place in the table. That is the ABI, the
+// application binary interface. Say this build puts the major number of a
+// compute capability at byte 0 and the minor at byte 4, and another build adds
+// a member before them. A loader of one build would then read the wrong numbers
+// from the module of the other, and nothing would say so.
+//
+// The solution. The loader takes only a module of its own build. Both sides
+// hold a version of the ABI, and the loader compares them before it calls
+// anything else. Nobody has to remember to raise the version. It is a hash of
+// this header and of every umbra header that it includes, directly or not. The
+// build computes it (cmake/UmbraModuleAbi.cmake), so a change to any of them
+// changes the version. Since both sides are of one build, the table may use C++
+// types.
+//
+// What crosses. Every call returns only once its work is done, and the module
+// reads what it is given only during the call. The change set and the frame
+// parameters cross as views of plain data, which
+// include/umbra/contract/prim/change_set.h and
 // include/umbra/contract/product/frame_parameters.h describe. The module hands
 // back plain data of a fixed size: a status, or a commit's figures
-// (include/umbra/contract/metric/commit_figures.h). The loader's memory holds
-// that data, so nothing is allocated across the boundary.
+// (include/umbra/contract/metric/commit_figures.h). It writes them into memory
+// that the loader owns. So neither side ever frees memory that the other
+// allocated.
 //
-// The GPU renders a batch of sample passes over the whole data window, in
-// waves of paths. include/umbra/contract/pass/pass_counter.h defines sample
-// passes. src/device/gpu/backend/pipeline.h says how the GPU traces rays with
-// OptiX.
+// What the calls do to the GPU is in src/device/gpu/backend/paths.h, which
+// follows a sample through it, and in src/device/gpu/backend/pipeline.h.
+// include/umbra/contract/pass/pass_counter.h defines sample passes.
 
 #pragma once
 
@@ -60,7 +74,8 @@ namespace umbra::device::gpu {
 // computes. The hash covers the headers that define the ABI: this one and
 // those it includes. The version changes whenever one of them changes, such
 // as a type of the change set, of the frame parameters or of the commit's
-// figures. Two versions only compare. It is written as its number.
+// figures. Two versions are equal or not, and neither is the later one. It is
+// written as its number.
 enum class ModuleAbiVersion : std::uint32_t {};
 
 // The version of the ABI of this build. The loader and the module of one
@@ -126,9 +141,9 @@ inline ModuleStatus FailedStatus(
   return status;
 }
 
-// umbra's diagnostics, as the loader hands them to the module. The module
-// keeps no logging state of its own. It logs through this function, as the
-// gpu component, from the source line that `origin` names.
+// The function of umbra's log, as the loader hands it to the module. The module
+// writes no log itself. Each message goes through this function, and shows as
+// one of the gpu component, from the source line that `origin` names.
 using ModuleLogFunction = void (*)(base::diagnostic::LogLevel level,
                                    std::string_view message,
                                    base::diagnostic::LogOrigin origin);
@@ -289,15 +304,16 @@ struct ModuleApi {
   // from what it committed. It sets the camera model. It makes a device film
   // in the GPU's memory for the product's vars. The device keeps the device
   // film across products while it is large enough. At the first render, it
-  // uploads the sampler's cache. It reads `frame` only during the call. Fails
+  // compiles the programs, uploads the tables they read, and allocates the
+  // paths. It reads `frame` only during the call. Fails
   // with the cause when it cannot.
   ModuleStatus (*prepare_render)(
       ModuleDevice* gpu, const contract::product::FrameParameters* frame);
 
   // Renders the passes of `batch` over every pixel of the data window, in
   // waves of paths, into the device film of the prepared product. The device
-  // film holds a running mean over the `rendered` passes. Each pixel folds
-  // its mean of the batch into that running mean. The call waits for the
+  // film holds the mean of the `rendered` passes before. Each pixel's samples
+  // of the batch are brought into that mean. The call waits for the
   // batch. It writes into *counted the samples the batch dropped as not
   // finite, and the rays it traced.
   ModuleStatus (*render_passes)(ModuleDevice* gpu,

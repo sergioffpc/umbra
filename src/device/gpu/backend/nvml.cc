@@ -2,16 +2,18 @@
 // Copyright The Umbra Authors
 //
 // The NVML figures of src/device/gpu/backend/nvml.h. LoadedNvml dlopens
-// libnvidia-ml.so.1, finds the calls, and initializes NVML, once. Any
-// failure leaves NVML unloaded, and every figure absent.
+// libnvidia-ml.so.1, finds the calls, and initializes NVML, once. Any failure
+// leaves NVML unloaded, and every figure absent.
 //
 // A read of the share that other processes took:
-// 1. Lists the GPU's compute processes. Without umbra's PID among them,
-//    NVML cannot tell the processes apart, and the share is left out.
-// 2. Takes the process samples of the last second. NVML_ERROR_NOT_FOUND
-//    means no process ran a kernel: the share is 0.
-// 3. Averages each process's SM shares, and sums the means of the
-//    processes other than umbra's, capped at 100%.
+// 1. Lists the GPU's compute processes. Without umbra's PID among them, NVML
+//    cannot tell the processes apart, and the share is left out.
+// 2. Takes the process samples of the last second. NVML_ERROR_NOT_FOUND means
+//    that no process ran a kernel, so the share is 0.
+// 3. Averages each process's SM shares, and sums the means of the processes
+//    other than umbra's, capped at 100%. Say one process has samples of 10% and
+//    20%, and another has one of 5%. Their means are 15% and 5%, and the share
+//    is 20%.
 
 #include "nvml.h"
 

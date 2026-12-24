@@ -1,24 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a GPU renders a render product with its path tracer. The GPU renders
-// from its own memory
-// (docs/adr/0013-devices-render-from-their-own-memory.md). It holds:
-// - its pipeline;
-// - its sampler's cache;
-// - its spectral tables;
-// - the paths of its wavefront and their queues, of a fixed size (paths.h);
-// - a device film over the product's data window, in float32, for each
-//   render var of the product.
-// The device film holds the running mean of the samples the GPU has
-// rendered. The GPU renders the sample passes that its host thread takes.
-// Each batch runs over the whole data window, in waves of paths, and the
-// host waits once, at its end. The GPU copies the device film into host
-// memory when the host asks
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). See
-// include/umbra/contract/film/film_layout.h for the film and its planes,
-// include/umbra/contract/pass/pass_counter.h for sample passes, and pipeline.h
-// for the launch.
+// How a GPU renders a render product, one image file, with its path tracer.
+// paths.h says what the GPU does for each sample. This file is the
+// host's side: it gives the GPU its memory, queues the launches, and fetches
+// the result.
+//
+// What the GPU holds to render, all in its own memory
+// (docs/adr/0013-devices-render-from-their-own-memory.md):
+// - its pipeline, the compiled programs (pipeline.h);
+// - the table that its random numbers come from, the sampler's cache;
+// - its spectral tables, which turn colors into spectra and back;
+// - the paths of its wavefront and their queues, of a fixed size;
+// - a device film, in float32: the mean of the samples that it has rendered,
+//   for each pixel of the data window and each render var of the product
+//   (include/umbra/contract/film/film_layout.h).
+//
+// A batch. The host thread of the device takes sample passes from a counter
+// that all devices share, a batch at a time
+// (include/umbra/contract/pass/pass_counter.h). The host queues all of the
+// batch at once, and then waits once:
+//
+//   host     queue the batch │ sleep ─────────────────────────────┐ wake
+//   GPU        parameters ─▶ wave ─▶ wave ─▶ wave ─▶ counts back ─┘
+//
+// It can queue it all because the number of waves, and the samples in each,
+// follow from the size of the batch alone. A wait in between would leave the
+// GPU idle until the host had queued more.
+//
+// The film stays on the GPU from batch to batch. The host asks for a copy when
+// it needs one
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 
 #pragma once
 
@@ -44,8 +56,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
-// What a render product is rendered from, besides its frame parameters. It
-// is what the device holds, as the launch reads it.
+// What a render product is rendered from, besides its frame parameters: the
+// scene that the device holds, as addresses in the GPU's memory that a launch
+// reads (launch.h).
 struct Scene {
   // The camera model of the product's camera at the frame
   // (include/umbra/render/backend/camera/camera_rays.h).
@@ -81,12 +94,11 @@ class Renderer {
       const contract::product::FrameParameters& frame, const Scene& scene,
       OptixDeviceContext context, cudaStream_t stream);
 
-  // Renders the passes of `batch` into the device film, and waits for it
-  // once. The batch's samples run through the stages in waves (paths.h).
-  // Each wave folds its samples of a pixel into the running mean of the
-  // `rendered` passes the device film holds, and of the batch's passes
-  // before the wave's. Gives the samples the batch dropped as not finite, and
-  // the rays it traced. Fails when no product is prepared.
+  // Renders the passes of `batch` into the device film, and waits for it once.
+  // The batch's samples run through the stages in waves (paths.h). The device
+  // film holds the mean of `rendered` passes before the batch, and each wave
+  // brings its samples into that mean. Gives the samples the batch dropped as
+  // not finite, and the rays it traced. Fails when no product is prepared.
   [[nodiscard]] Result<RenderedBatch> RenderPasses(
       const contract::film::PassBatch& batch,
       base::quantity::PassCount rendered, cudaStream_t stream);

@@ -1,46 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a device on a GPU commits a change set and renders. See device.h for
-// what the device holds, and pipeline.h for the traversable graph that its
-// IAS roots.
+// How a device on a GPU commits a change set and renders. See device.h for what
+// the device holds, and pipeline.h for the traversable graph that its IAS
+// roots.
 //
-// 1. Create. Load OptiX, and check that the GPU is sm_120 or newer. Make
-//    the GPU current, and make the device's stream and OptiX context.
+// 1. Create. Load OptiX, and check that the GPU is sm_120 or newer. Make the
+//    GPU current, have its waits sleep, and make the device's stream and OptiX
+//    context.
 // 2. Commit.
-//    a. Apply the prototypes. Removals come first. Updates refit or
-//       rebuild their GAS. Additions build their GAS.
-//    b. Apply the lights and cameras, each uploaded whole.
-//    c. Apply the materials, each held as its base color
-//       (include/umbra/render/backend/material/base_color.h).
-//    d. Apply the ids of the textures.
-//    e. Each kind applies its ids first. A failure is worded as a CPU
-//       device words it (include/umbra/device/memory/held_prims.h).
-//    f. Rebuild the IAS from every instance record. The build gives the
-//       box of the scene.
-//    g. Join the emitters of every light, in the order of their ids, as a
-//       CPU device does. Finish them with the sphere around the scene's
-//       box, and upload them, with the emitter of each instance record.
-//    h. Upload the lights' shapes by id. Upload what the stages read of a
-//       hit, by id: each light's color, each prototype's materials and
-//       box, and each material's base color.
-//    i. Wait for the stream, even when a step failed. The copies queued
-//       before the failure still read the change set's host memory.
-//    j. Count the commit's figures:
-//       - the bytes held and uploaded, from the CUDA bridge's counts for
-//         the GPU before and after;
+//    a. For each kind of prim, apply the ids first: free those removed, and
+//       take those added. A failure is worded as a CPU device words it
+//       (include/umbra/device/memory/held_prims.h).
+//    b. Apply the prototypes. An update refits, rebuilds or keeps its GAS, and
+//       an addition builds one.
+//    c. Apply the lights and cameras, each uploaded whole. Then come the
+//       materials, each held as its base color
+//       (include/umbra/render/backend/material/base_color.h), and the ids of
+//       the textures.
+//    d. Rebuild the IAS from every instance record. The build also gives the
+//       box around the scene.
+//    e. Join the emitters of every light, in the order of their ids, as a CPU
+//       device does. Finish them with the sphere around the scene's box, and
+//       upload them, with the emitter of each instance record.
+//    f. Upload the lights' shapes by id. Upload what the stages read of a hit,
+//       by id: each light's color, each prototype's materials and box, and each
+//       material's base color.
+//    g. Wait for the stream, even when a step failed. The copies queued before
+//       the failure still read the change set's memory on the host.
+//    h. Count the commit's figures:
+//       - the bytes held and uploaded, from the CUDA bridge's counts for the
+//         GPU before and after;
 //       - the GASes built and refitted, which BuildAccel tallies;
 //       - the IAS's instances and time;
 //       - the GASes kept: those held that were neither built nor refitted.
-// 3. PrepareRender. Make the product's camera model from the held camera.
-//    The renderer lays out the device film and writes the launch's
-//    parameters.
-// 4. RenderPasses. Run the batch's waves over the data window, and wait for
-//    it once.
+// 3. PrepareRender. Make the product's camera model from the held camera. The
+//    renderer lays out the device film and fills in the launch's parameters.
+// 4. RenderPasses. Run the batch's waves over the data window, and wait once.
 // 5. CopyFilm. Copy the device film into host memory.
 //
-// Each commit rebuilds the IAS, and never refits it. Instances come and go,
-// and a refit cannot change the count of records the IAS was built over.
+// Each commit rebuilds the IAS, and never refits it. Instances come and go, and
+// a refit cannot change how many records the IAS was built over.
 
 #include "device.h"
 
@@ -290,8 +290,8 @@ std::uint64_t CountGases(const Table& table) {
 }
 
 // The box that an IAS build wrote into `box`, an OptixAabb in the GPU's
-// memory. It holds every instance over the whole shutter. Waits for the
-// copy.
+// memory, brought to the host. It holds every instance over the whole shutter.
+// Waits for the copy.
 Result<base::math::Boxf<base::math::World>> ReadBox(const DeviceBuffer& box,
                                                     cudaStream_t stream) {
   std::array<OptixAabb, 1> read{};

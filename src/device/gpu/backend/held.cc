@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a GPU uploads what it holds of a prim. See rows.h for the row-vector
-// to column-vector conversion of transforms.
+// How a GPU uploads what it holds of a prim. See rows.h for the layout of the
+// transforms.
 //
-// 1. Upload a primvar's values and its indices, each into a buffer of its
-//    own. An empty span leaves an empty buffer.
-// 2. Flatten the placements on the host: a KeyRange per instance, and
-//    every key one after another. Upload them in two buffers.
+// 1. Upload a primvar's values and its indices, each into a buffer of its own.
+//    An empty span leaves an empty buffer.
+// 2. Flatten the placements on the host: a KeyRange per instance, and every key
+//    one after another. Upload them in two buffers.
 
 #include "held.h"
 

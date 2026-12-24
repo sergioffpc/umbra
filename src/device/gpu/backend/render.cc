@@ -4,26 +4,26 @@
 // How a GPU renders a product's sample passes. See render.h for what the
 // renderer keeps, and paths.h for the stages of a wave.
 //
-// 1. At the first render, make the pipeline. Upload the sampler's cache,
-//    computed on the host, and the spectral tables. Allocate the paths and
-//    their queues, and the counts the stages share.
+// 1. At the first render, make the pipeline. Upload the sampler's cache, which
+//    the host computes, and the spectral tables. Allocate the paths and their
+//    queues, and the counts the stages share.
 // 2. Prepare a product:
 //    a. Lay out the device film for the product's vars.
 //    b. Grow the device film and the parameters' buffer when they are too
 //       small.
 //    c. Fill the launch's parameters for the product.
 // 3. Render a batch:
-//    a. Write the parameters, with the batch's passes and the passes the
-//       device film holds. Zero the counts the stages share.
-//    b. Queue the launches of each wave: the wave, the camera rays,
-//       kWavefrontBounces bounces of intersect, shade and shadow, the
-//       finish and the gather, which folds the wave's samples into the
-//       device film. The host knows each wave's samples from the batch
-//       alone (WaveSamples), so it waits for none.
-//    c. Copy the batch's counts back, and wait, once: the samples dropped,
-//       and the rays traced.
-// 4. Copy the device film. Copy each plane's rows into host memory, at the
-//    same offsets, then wait for the copies.
+//    a. Write the parameters, with the batch's passes and the count of passes
+//       that the device film holds. Zero the counts the stages share.
+//    b. Queue the launches of each wave: the wave and the camera rays, then
+//       kWavefrontBounces times intersect, shade and shadow, then the finish
+//       and the gather. That is 2 + 8 · 3 + 2 = 28 launches. The host knows
+//       each wave's samples from the batch alone (WaveSamples), so it waits for
+//       none.
+//    c. Copy the batch's counts back, the samples dropped and the rays traced.
+//       Then wait, once.
+// 4. Copy the device film. Copy each plane's rows into host memory, at the same
+//    offsets, then wait for the copies.
 
 #include "render.h"
 
@@ -328,8 +328,9 @@ Result<RenderedBatch> Renderer::RenderPasses(
   const auto pixels = static_cast<std::uint64_t>(window.width()) *
                       static_cast<std::uint64_t>(window.height());
   const std::uint64_t total = pixels * batch.size().Value();
-  // The stream runs the writes, the launches and the copy in order. Both
-  // arrays live until it has run them.
+  // Everything below only joins the stream's queue, which runs it in order. The
+  // copies read `params` and write `tally` when their turn comes. So both must
+  // live until the wait at the end.
   std::array<BatchTally, 1> tally{};
   Result<void> queued =
       params_.Write(std::as_bytes(std::span(params)), {}, stream).and_then([&] {

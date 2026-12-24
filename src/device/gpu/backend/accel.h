@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// OptiX acceleration structures, as a GPU holds them, and how the GPU module
-// builds them. A GAS holds the geometry of a prototype or of a light's shape.
-// The IAS holds their instances. Every ray of a launch traverses the IAS. An
-// acceleration structure is a BVH over bounding boxes. See
-// include/umbra/device/memory/accel_update.h for BVHs, and for when one is
-// built, refitted or rebuilt. See pipeline.h for the traversable graph a ray
-// walks, and for how motion keys are interpolated.
+// How the GPU module builds the acceleration structures that its rays walk. An
+// acceleration structure is a tree of nested boxes, a BVH, that lets a ray skip
+// most of a scene (include/umbra/device/memory/accel_update.h). OptiX builds
+// and walks two kinds (pipeline.h):
+// - a GAS holds the geometry of a prototype, or of a light's shape;
+// - the IAS holds the instances, which say where the GASes stand. Every ray
+//   starts there.
+//
+// A build runs on the GPU. The host says where the triangles, the boxes or the
+// instances lie in the GPU's memory, and gives OptiX memory for the result.
+// OptiX returns a handle, a number that names the finished structure. An
+// instance names its GAS by the handle, and a program names the IAS by its own.
+//
+// A structure can hold moving geometry. It then takes several copies of the
+// points, called motion keys, each at one moment of the shutter. This file says
+// at which moments. pipeline.h says how OptiX blends the keys at a ray's time.
 
 #pragma once
 
@@ -40,11 +49,10 @@ struct BuildTally {
   std::chrono::duration<double> time{};
 };
 
-// The GPU a device works on, as its builds need it. Gpu borrows from the
-// device. The device owns the context, the stream and the tally, and
-// outlives every build.
+// What a build needs of the device it runs for. Gpu borrows all of it. The
+// device owns the context, the stream and the tally, and outlives every build.
 struct Gpu {
-  // The device's OptiX context, which the builds run on.
+  // The device's OptiX context, which stands for its GPU in OptiX.
   OptixDeviceContext context;
   // The device's stream. It queues the builds and uploads, in order.
   cudaStream_t stream;
@@ -55,17 +63,17 @@ struct Gpu {
   BuildTally* UMBRA_NULLABLE tally;
 };
 
-// The visibility masks of the instances of the IAS, one bit each. A ray
-// meets an instance only when the ray's mask and the instance's mask share
-// a bit. Geometry and lights each have a bit of their own. A ray can thus
-// see one and not the other. A path's rays and its shadow rays see both, as
-// a CPU's do.
+// The visibility masks of the instances of the IAS, one bit each. A ray carries
+// a mask of 8 bits too, and meets an instance only when the two masks share a
+// bit. A ray of the binary mask 01 would meet the geometry and pass through the
+// lights' shapes, whose mask is 10. A path's rays and its shadow rays have
+// every bit set, so they see both, as a CPU's do.
 inline constexpr std::uint32_t kGeometryMask = 1U << 0U;
 inline constexpr std::uint32_t kLightMask = 1U << 1U;
 
-// The SBT offsets of the instances of the IAS. Each is the index of the
-// instances' hit record. The hit group of triangles comes first, then the
-// hit group of the lights' shapes (pipeline.h).
+// The SBT offsets of the instances of the IAS. Each is the index of the record
+// that names the programs for a hit on the instance: the first for triangles,
+// the second for the lights' shapes (pipeline.h).
 inline constexpr std::uint32_t kTriangleHitGroup = 0;
 inline constexpr std::uint32_t kLightHitGroup = 1;
 
@@ -89,14 +97,14 @@ struct AccelStructure {
 
 // Builds `accel` from `inputs`, as `options` say. The build is one of two:
 // - a build anew, into memory of its own;
-// - an update, or refit, of what `accel` holds, in place.
-// An update needs the same inputs but for moved points. It needs a
-// structure built with OPTIX_BUILD_FLAG_ALLOW_UPDATE. Waits for the build,
-// so that the inputs may be freed when it returns. Counts the build, and
-// its time, into the GPU's tally, if there is one. Fails with OptiX's or
-// CUDA's message. A build anew that fails leaves `accel` as it was. The build
-// writes the properties that `emitted` asks for, such as its box, into the
-// GPU memory each names.
+// - an update, or refit, of what `accel` holds, in place. It keeps the tree,
+//   and fits the boxes to points that moved. It needs the same inputs but for
+//   those points, and a structure built with OPTIX_BUILD_FLAG_ALLOW_UPDATE.
+// Waits for the build, so that the inputs may be freed when it returns. Counts
+// the build, and its time, into the GPU's tally, if there is one. The build
+// also writes what `emitted` asks for, such as the box around everything, into
+// the GPU memory that each entry names. Fails with OptiX's or CUDA's message. A
+// build anew that fails leaves `accel` as it was.
 [[nodiscard]] Result<void> BuildAccel(
     const Gpu& gpu, const OptixAccelBuildOptions& options,
     std::span<const OptixBuildInput> inputs, AccelStructure& accel,
