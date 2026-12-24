@@ -1,17 +1,24 @@
 # sampler
 
-The sampler every device draws its samples from. It is OpenQMC's
-progressive multi-jittered (0,2) sequences, with blue noise between pixels,
-behind one alias. This module explains Monte Carlo estimation, the
-estimator, importance sampling, stratification and quasi-Monte Carlo points.
-Every other module that samples points to it for that theory.
+The sampler gives a render its random numbers. Every device draws its samples
+from it. A pixel's color is a sum over endlessly many rays of light, so umbra
+estimates it from a few rays chosen at random. The random numbers come from
+OpenQMC's progressive multi-jittered (0, 2) sequences, which spread the choices
+evenly, with blue noise between pixels, which makes the error that is left look
+finer.
 
-The module is header-only and single-source. clang compiles it into the CPU
-devices, and nvcc into the GPU devices' kernels. It depends on `core`,
-`quantity` and OpenQMC only. It knows nothing of cameras, films or devices: the caller
+`include/umbra/render/backend/sampler/sampler.h` explains the theory: integrals,
+Monte Carlo estimation, noise, importance sampling, stratification, quasi-Monte
+Carlo points, the PMJ02 sequence, sampling domains and blue noise. Every other
+module that samples points to it.
+
+The module is header-only and single-source: clang compiles it into the CPU
+devices, and nvcc into the GPU devices' kernels
+(`include/umbra/base/core/single_source.h`). It depends on `core`, `quantity`
+and OpenQMC only. It knows nothing of cameras, films or devices: the caller
 decides what each sample is for
 (`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`).
-The densities that samples are drawn with are `density`'s
+How likely each choice is to be drawn, its density, belongs to `density`
 (`src/render/backend/density/README.md`).
 
 Public headers (`include/umbra/render/backend/sampler/`):
@@ -21,6 +28,6 @@ Public headers (`include/umbra/render/backend/sampler/`):
   - `SamplerNumber`: the checked conversion of a frame's or a pass's number
     into the one a `Sampler` takes.
   - `kSamplerCacheSize` and `InitializeSamplerCache`: the tables each
-    device initializes once, in its own memory.
-  - `SampleDomain`: the domains a path's samples are drawn in. Each
-    domain gives its quantity a pattern independent of the others.
+    device fills once, in its own memory.
+  - `SampleDomain`: the choices a path makes. Each draws in a domain of its
+    own, so its numbers are unrelated to those of the others.
