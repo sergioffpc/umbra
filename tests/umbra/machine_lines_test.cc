@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the machine's lines under a phase's line on a terminal
-// (apps/umbra/machine_lines.h). The tests build samples by hand, a known
-// time apart, and check the lines' text:
+// Checks the lines under a phase's line that show what the machine is doing
+// (apps/umbra/machine_lines.h). A figure there is the growth of a counter over
+// the time between two samples. The tests make up both samples, so each figure
+// can be worked out by hand. They check the lines' text:
 // - the CPU and memory line's shares, each left out without its source;
 // - the arrows and the directions left out when they are zero;
 // - the rates, formatted as the log formats them, with one unit for both
@@ -21,7 +22,7 @@
 // - the GPU line: the means over the machine's GPUs, the VRAM summed, and
 //   the GPUs of other machines and the CPU devices left out;
 // - the device lines: their order, their names, the figures each leaves out,
-//   and the limit of 8 lines.
+//   and the limit of 8 lines;
 // - the figures of waiting marked in reverse video, and the others never.
 
 #include "machine_lines.h"
@@ -128,6 +129,9 @@ MachineSample At(milliseconds after) {
           .node_waits = {}};
 }
 
+// Each resource shows its rates and its share blocked. In a second, the disk
+// read 150 MB and wrote 30 MB, and was waited on for 350 ms. The network adds
+// the 90 MB of the mounts to the 1.1 GB of the connections.
 TEST(IoLine, ShowsEachResourceWithItsRatesAndItsShareBlocked) {
   MachineSample first = At(milliseconds(0));
   first.disk = Io(0, 0, microseconds(0));
@@ -145,6 +149,8 @@ TEST(IoLine, ShowsEachResourceWithItsRatesAndItsShareBlocked) {
                                 Marked("60% blocked"));
 }
 
+// A mount that does not measure its waits, such as SMB, shows its rate alone.
+// The samples are half a second apart, so 2 MB are 4 MB/s.
 TEST(IoLine, LeavesOutTheShareBlockedWithoutItsSource) {
   MachineSample first = At(milliseconds(0));
   first.network_mounts = Io(0, 0);
@@ -156,6 +162,8 @@ TEST(IoLine, LeavesOutTheShareBlockedWithoutItsSource) {
   EXPECT_EQ(IoLine(window), "network ↑4.0 MB/s");
 }
 
+// NFS adds up the time of requests that run side by side, so 3 s of waiting may
+// pass in one second. The line says 100%.
 TEST(IoLine, CapsTheShareBlockedAt100Percent) {
   MachineSample first = At(milliseconds(0));
   first.network_mounts = Io(0, 0, microseconds(0));
@@ -197,9 +205,9 @@ TEST(IoLine, TheNetworkTakesItsShareBlockedFromTheSourceThatHasOne) {
   EXPECT_EQ(IoLine(window), "network ↓5.0 MB/s, 20% blocked");
 }
 
-// PSI counts little of a wait on a virtiofs mount, and the samples of
-// umbra's threads count it. The disk shows the larger share: 60% sampled
-// against PSI's 5%.
+// The kernel's own measure of waits, PSI, counts little of a wait on a virtiofs
+// mount (include/umbra/base/machine/io_wait.h). The wait sampler counts it. The
+// disk shows the larger share: 60% sampled against PSI's 5%.
 TEST(IoLine, TheDiskKeepsItsSampledShareWhenItIsTheLarger) {
   MachineSample first = At(milliseconds(0));
   first.disk = Sampled(Io(0, 0, microseconds(0)), microseconds(0));
@@ -212,7 +220,7 @@ TEST(IoLine, TheDiskKeepsItsSampledShareWhenItIsTheLarger) {
   EXPECT_EQ(IoLine(window), "disk ↓150.0 MB/s, " + Marked("60% blocked"));
 }
 
-// A buffered read shows in PSI, and a local disk only there. The disk
+// PSI counts a wait on a local disk, and the wait sampler does not. The disk
 // keeps PSI's 40% against 10% sampled.
 TEST(IoLine, TheDiskKeepsItsPsiShareWhenItIsTheLarger) {
   MachineSample first = At(milliseconds(0));
@@ -298,6 +306,9 @@ TEST(IoLine, ShowsAResourceWithASampledWaitAndNoTraffic) {
   EXPECT_EQ(IoLine(window), "disk 0.0 B/s, " + Marked("43% blocked"));
 }
 
+// A resource that the phase has not used is left out. The disk moved 500 bytes
+// each way before the phase began, and none since. Its share blocked alone does
+// not make it show.
 TEST(IoLine, LeavesOutAResourceWithoutTrafficSinceThePhaseBegan) {
   MachineSample first = At(milliseconds(0));
   first.disk = Io(500, 500, microseconds(0));
@@ -311,6 +322,8 @@ TEST(IoLine, LeavesOutAResourceWithoutTrafficSinceThePhaseBegan) {
   EXPECT_EQ(IoLine(window), "network ↑1.0 kB/s, 0% blocked");
 }
 
+// One sample gives no growth, so no rate. Two samples without traffic give no
+// resource to show.
 TEST(IoLine, IsEmptyWithoutTrafficOrWithASingleSample) {
   MachineSample first = At(milliseconds(0));
   first.disk = Io(500, 500, microseconds(0));
@@ -532,6 +545,8 @@ TEST(CpuMemoryLine, ShowsTheMemoryAloneFromOneSample) {
   EXPECT_EQ(CpuMemoryLine(window), "ram 50%");
 }
 
+// Without a cgroup, a sample has no figure of the CPU or the memory, and there
+// is no line.
 TEST(CpuMemoryLine, IsEmptyWithoutACgroup) {
   SampleWindow window(At(milliseconds(0)));
   window.Add(At(milliseconds(1000)));
@@ -539,8 +554,8 @@ TEST(CpuMemoryLine, IsEmptyWithoutACgroup) {
   EXPECT_EQ(CpuMemoryLine(window), "");
 }
 
-// Busy is capped at 100%, as the CPUs may run a little past their share
-// between two reads.
+// Busy is capped at 100%. The counter and the clock are not read at the same
+// instant, so the CPU time may come out a little above what the CPUs can give.
 TEST(CpuMemoryLine, CapsTheSharesAt100Percent) {
   MachineSample first = At(milliseconds(0));
   first.cpu = Cpu(microseconds(0), 1.0, std::nullopt, std::nullopt);
@@ -747,15 +762,17 @@ TEST(DeviceLines, MarksTheLargestShareWaitedOfTheDevicesNotShown) {
             "… 2 more devices, at most " + Marked("52% waiting"));
 }
 
+// Before a render node has said anything of its devices, there is no line of
+// one.
 TEST(DeviceLines, IsEmptyWithoutDevices) {
   const SampleWindow window = DevicesWindow({}, {});
 
   EXPECT_TRUE(DeviceLines(window).empty());
 }
 
-// Numbers in names compare by value, and the rest by character.
-// Two render nodes whose names natural order holds equal never mix: their
-// characters order them, and each keeps its number's devices together.
+// Natural order holds "render-01" and "render-1" equal, since both numbers are
+// 1. Their devices still never mix: the characters of the names order the two
+// render nodes, and the devices of each stay together.
 TEST(DeviceLines, KeepsApartRenderNodesNaturalOrderHoldsEqual) {
   const auto devices = [](milliseconds heard) {
     return std::vector<LiveDevice>{
@@ -874,6 +891,9 @@ TEST(GpuLine, KeepsTheMarkOfEachShareUntilItFallsBelow15Percent) {
             "gpu 20% throttled, " + Marked("16% others") + " · vram 0%");
 }
 
+// Numbers in names compare by value, and the rest by character. So 2 comes
+// before 10, and 02 before 3. A name comes after one that it begins with, and
+// not before itself.
 TEST(IsNaturallyBefore, ComparesTheNumbersInNamesByValue) {
   EXPECT_TRUE(IsNaturallyBefore("render-2", "render-10"));
   EXPECT_FALSE(IsNaturallyBefore("render-10", "render-2"));

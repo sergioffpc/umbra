@@ -1,34 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the CPU check of cpu_check.h runs. See cpu_check.h.
+// How the CPU check of cpu_check.h runs.
 //
-// The check runs from umbra's .preinit_array. The dynamic loader calls that
-// array before the initializers of every library and of umbra itself. This
-// file is compiled for the target's baseline, x86-64 or generic Armv8-A
-// (UMBRA_ARCH_BASELINE in cmake/UmbraCompiler.cmake). The check is not
-// sanitized. It calls only these functions, which use no instruction past
-// the baseline either:
-// - the CPU detection of compiler-rt or libc;
-// - libc's memmove, which libc picks for the CPU it runs on;
-// - libc's write and _exit.
+// The check has to run before any code that may use an instruction the CPU
+// lacks. Three things make that so:
+//
+// - When it runs. A program's file may hold a list of functions called
+//   .preinit_array. The dynamic loader, the part of the system that brings a
+//   program and its libraries into memory, calls them first. The initializers
+//   of the libraries and of umbra, which build their global variables, come
+//   after.
+// - How it is compiled. This file alone is compiled for the instructions that
+//   every CPU of the target has: x86-64 or generic Armv8-A
+//   (UMBRA_ARCH_BASELINE in cmake/UmbraCompiler.cmake). It is not sanitized
+//   either. The code that a sanitizer adds needs the sanitizer's own runtime,
+//   which may not have started.
+// - What it calls. It calls only functions that keep to those instructions too:
+//   the CPU detection of compiler-rt or libc, libc's write and _exit, and
+//   libc's memmove, which libc picks for the CPU it runs on.
 //
 // In sanitizer builds, the sanitizer runtime's own .preinit_array entry may
 // run first.
 //
-// 1. The loader calls CheckCpu, the function kPreinitCheckCpu points to,
-//    with main's arguments, before any initializer.
-// 2. On amd64, CheckCpu fills compiler-rt's table of CPU features from
-//    CPUID. It asks the table whether the CPU supports every feature of
-//    x86-64-v3.
-// 3. On arm64, user code cannot read the CPU's ID registers on its own.
-//    CheckCpu reads the features the kernel found instead: the bits of the
-//    auxiliary vector's AT_HWCAP and AT_HWCAP2, through getauxval.
-//    CpuCheckMessage checks each feature of UMBRA_ARCH that the compiler
-//    may emit in user code.
-// 4. When a feature is missing, CheckCpu writes one fatal line to stderr
-//    and exits with 1. It runs no destructors or atexit handlers, since
-//    none exist yet. On arm64 the line names the missing features.
+// 1. The loader calls CheckCpu, the function that kPreinitCheckCpu points to,
+//    with main's arguments.
+// 2. On amd64, a program can ask the CPU what it has, with the instruction
+//    CPUID. CheckCpu has compiler-rt ask, and keep the answers in a table. Then
+//    it asks the table whether the CPU has every feature of x86-64-v3.
+// 3. On arm64, only the kernel may ask the CPU itself. It tells each process
+//    what it found, in the auxiliary vector: a short list of facts that the
+//    process gets as it starts. CheckCpu reads two entries of it with
+//    getauxval, AT_HWCAP and AT_HWCAP2. Each bit of them stands for one
+//    feature. CpuCheckMessage looks for each feature of UMBRA_ARCH that the
+//    compiler may use in a program.
+// 4. When a feature is missing, CheckCpu writes one fatal line to stderr, and
+//    exits with 1. It runs no destructors or atexit handlers, since none exist
+//    yet. On arm64 the line names the missing features.
 //
 // Sources:
 // - The Linux kernel, "ARM64 ELF hwcaps",
@@ -108,7 +116,7 @@ struct Feature {
   // The feature's bit in that entry, an HWCAP_ or HWCAP2_ constant of
   // <sys/auxv.h>.
   std::uint64_t bit;
-  // The feature's name in the fatal line, as the Arm architecture names it.
+  // The name that the fatal line gives the feature, such as "DOTPROD".
   std::string_view name;
 };
 

@@ -1,22 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The stats files of a scene's runs, as `umbra stats` joins them
-// (docs/adr/0081-umbra-stats-takes-the-scene.md). A render writes one file
-// per frame into its run directory: `stats.json` for the default time, or
-// `stats.<frame>.json` (apps/umbra/stats_report.h). Each holds one JSON
-// object of the schema that apps/umbra/stats_report.h owns.
+// The stats files of a scene's runs, read and joined for `umbra stats`
+// (docs/adr/0081-umbra-stats-takes-the-scene.md).
 //
-// `umbra stats` joins the files of every run directory of one settings'
-// directory, as `umbra encode` joins their frames. So the tasks of a render
-// farm (`1-24/`, `25-48/`) show as one run. `umbra stats` refuses a frame
-// that two run directories hold: neither file is more the frame's than the
-// other.
+// The problem. A render writes one stats file per frame into its run directory:
+// `stats.<frame>.json`, or `stats.json` for the default time, that of a scene
+// without animation (apps/umbra/stats_report.h). A render farm splits an
+// animation into tasks, and each task has a run directory of its own
+// (include/umbra/coordinator/directory/run_directory.h). So the figures of one
+// animation lie in many files of many directories. The user asks about the
+// scene, and wants one answer.
 //
-// The files are read whole, before anything is shown. A file that is being
-// written is a `.tmp` file, which is left out. So a run that is still
-// rendering shows the frames it has finished. Such a run holds a
-// checkpoint, and the totals count the frames it has written.
+// The solution. `umbra stats` reads every stats file of every run directory of
+// one scene and settings, and puts them in one list, in the order of their
+// frames:
+//
+//   1-24/    stats.0001.json ... stats.0024.json ──┐
+//                                                  ├──▶ frames 1 to 48
+//   25-48/   stats.0025.json ... stats.0048.json ──┘
+//
+// A frame in two run directories. Runs of frames 1 to 24 and 24 to 48 both hold
+// frame 24. umbra cannot know which of the two files is meant, so it refuses,
+// and names the frame and both directories.
+//
+// A run that has not completed. Its finished frames count like any others, and
+// its name is shown with how many it has written, such as 12 of 24. umbra knows
+// such a run by the checkpoint in its directory. A run writes its first
+// checkpoint after 15 minutes, so a run that is younger, or that was killed
+// before, passes for a completed one.
+//
+// A file that is being written. A render writes a stats file under a name that
+// ends in `.tmp`, and renames it once it is whole. JoinRuns leaves the `.tmp`
+// files out, so it never reads half a file. It reads everything before anything
+// is shown.
 
 #pragma once
 
@@ -54,7 +71,7 @@ struct RunToJoin {
   std::string name;
   // How many frames the run renders.
   base::quantity::FrameCount frames;
-  // Whether the run has completed.
+  // Whether the run has completed, as far as its checkpoint tells.
   coordinator::directory::RunProgress progress =
       coordinator::directory::RunProgress::kCompleted;
 };
@@ -71,22 +88,22 @@ struct RunNotCompleted {
 
 // The stats files of several runs, joined.
 struct JoinedRuns {
-  // The files of every run, in the order of their frames. The default time
-  // comes first.
+  // The files of every run, in the order of their frames' time codes. The
+  // default time comes first.
   std::vector<FrameFile> frames;
   // The runs that have not completed, in the order JoinRuns takes them.
   std::vector<RunNotCompleted> not_completed;
 };
 
 // Reads the stats files of `runs`, and joins them: `stats.json` and every
-// `stats.<frame>.json` of each. It leaves out the temporary files of a
-// write in progress. `runs` holds one run at least. Fails with
-// kInvalidArgument, naming the file, when:
-// - two runs hold a frame of the same time code, naming each such frame
-//   and its two run directories;
-// - no run holds a stats file;
-// - a file is not JSON, or not an object;
-// - a file's schema is not the one umbra writes.
+// `stats.<frame>.json` of each. A run whose directory does not exist holds
+// none. `runs` holds one run at least. Fails with kInvalidArgument when:
+// - two runs hold a frame of the same time code. The error names each such
+//   frame's file and its two run directories;
+// - no run holds a stats file. The error names the settings' directory, which
+//   holds the run directories;
+// - a file is not JSON, or its schema is not the one umbra writes. The error
+//   names the file.
 // Fails with kUnavailable when a file or a directory cannot be read.
 [[nodiscard]] std::expected<JoinedRuns, base::core::Error> JoinRuns(
     std::span<const RunToJoin> runs);

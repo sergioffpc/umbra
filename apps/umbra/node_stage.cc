@@ -4,21 +4,27 @@
 // How a render node's stage maps the service's calls onto its session. See
 // node_stage.h.
 //
-// 1. SyncFrame starts the frame in the session. The session syncs the
-//    frame on the host and holds it back from the devices. SyncFrame
-//    returns the products' prim paths.
-// 2. Views returns each product's camera transforms and file pixel aspect
-//    ratio, as the sync's commit of the products found them.
-// 3. CommitFrame hands the frame to the devices. It returns each device's
-//    fit and the memory it holds.
+// 1. SyncFrame starts the frame in the session. The session reads what changed
+//    in the scene, on the host, and holds the frame back from the devices.
+//    SyncFrame returns the prim paths of the frame's products, the images to
+//    render.
+// 2. Views returns how each product's camera sees the frame: its camera
+//    transforms, and the pixel aspect ratio of its file, as the sync found
+//    them.
+// 3. CommitFrame hands the frame to the devices. It returns whether each device
+//    had memory for the frame, and how much memory it holds.
 // 4. FinishFrame waits for the frame's products and ends the frame.
 //    FrameFigures returns the figures that the session kept of the frame.
 //
-// None of these functions catches exceptions, and neither does
-// OpenNodeStage. Each reaches OpenUSD only through the session's public
-// functions, which catch at the delegate's edge
-// (include/umbra/render/frontend/delegate/edge.h). Each adds only copies of
-// what those functions return.
+// Three functions belong to no step. Identity says which scene the stage is.
+// LoadFigures says what opening it took. LiveFigures asks each device what it
+// is doing now.
+//
+// None of these functions catches exceptions, and neither does OpenNodeStage.
+// Each reaches OpenUSD, which may throw, only through the session's public
+// functions. Those catch every exception
+// (include/umbra/render/frontend/delegate/edge.h). The functions here add only
+// copies of what the session returns.
 
 #include "node_stage.h"
 

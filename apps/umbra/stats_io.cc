@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How `umbra stats` reads, sums and lays out a run's IO. See
-// apps/umbra/stats_io.h.
+// How `umbra stats` reads, adds up and lays out a run's IO. What the figures
+// are is in apps/umbra/stats_io.h.
 //
-// 1. Each byte figure of a phase is read through one table, kBytesFields.
-//    The table holds its name in a report and its label on a line.
-// 2. A sum keeps a figure absent until a frame holds it.
-// 3. A phase's rate sums every byte figure it holds, read and
-//    written, on the disk and over the network.
+// 1. Reading. A load and a write have the same four figures of bytes. One
+//    table, kBytesFields, holds for each its name in a report, its label on a
+//    line and its place in PhaseIo. The code that reads, adds or writes them
+//    goes through the table.
+// 2. Adding up. A sum starts out absent. It becomes present with the first
+//    figure that is added to it.
+// 3. The rate of a phase. It takes all the bytes that the phase moved: read and
+//    written, on disks and over the network.
 
 #include "stats_io.h"
 
@@ -63,7 +66,8 @@ constexpr std::array<BytesField, 4> kBytesFields = {
     },
 };
 
-// Adds `value` to `sum`, which becomes present with it.
+// Adds `value` to `sum`. An absent `value` changes nothing. An absent `sum`
+// becomes `value`.
 template <typename T>
 void AddTo(std::optional<T>& sum, std::optional<T> value) {
   if (value.has_value()) {
@@ -106,7 +110,7 @@ struct PhaseNames {
   std::array<std::string_view, kBytesFields.size() + 1> labels;
 };
 
-// The names and the labels of a load's figures, and of a write's.
+// The names of the figures of a load, and of a write.
 constexpr PhaseNames kLoadNames = {
     .names =
         {
@@ -163,7 +167,8 @@ void PhaseFigures(const PhaseNames& names, const PhaseIo& phase,
   }
 }
 
-// The figures of a FrameIo: a load's and a write's, then the films'.
+// A load and a write each have a time blocked and the figures of kBytesFields.
+// The bytes received are one more.
 static_assert(kIoFigures == (2 * (kBytesFields.size() + 1)) + 1);
 
 }  // namespace

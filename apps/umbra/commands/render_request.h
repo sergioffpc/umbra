@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What `umbra render` is asked to render, as its command line says it.
-// See apps/umbra/commands/render.h for the command and its options.
+// What `umbra render` is asked to render, read from its command line.
+// apps/umbra/commands/render.h explains the command and its options.
 
 #pragma once
 

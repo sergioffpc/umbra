@@ -1,34 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// `umbra stats [--render-settings=<name>] [--root=<dir>] [--frame=<time>]
-// [--node=<n>] [--json] [--compare=<scene>] [--compare-render-settings=<name>]
-// [--compare-root=<dir>] <scene>` shows the stats report of a scene's runs
-// on stdout (docs/adr/0081-umbra-stats-takes-the-scene.md). It finds the
-// runs as `umbra encode` does: in the settings' directory
-// `<root>/<scene>/<settings>/` (include/umbra/coordinator/directory/
-// run_directory.h). The command joins the stats files of every run there
-// (apps/umbra/stats_files.h). So the tasks of a render farm (`1-24/`,
-// `25-48/`) show as one run. It lays out their figures
+// `umbra stats` shows on stdout the figures that a scene's runs have written
+// (docs/adr/0081-umbra-stats-takes-the-scene.md):
+//
+//   umbra stats [--render-settings=<name>] [--root=<dir>]
+//               [--frame=<time>] [--node=<n>] [--json]
+//               [--compare=<scene>] [--compare-render-settings=<name>]
+//               [--compare-root=<dir>] <scene>
+//
+// The problem. Each frame of a run leaves a stats file, one long line of JSON.
+// A person who asks why a render is slow cannot read many of them.
+//
+// The solution. The command finds the runs as `umbra encode` does, in the
+// settings' directory `<root>/<scene>/<settings>/`
+// (include/umbra/coordinator/directory/run_directory.h). It joins the stats
+// files of every run there (apps/umbra/stats_files.h), so the tasks of a render
+// farm (`1-24/`, `25-48/`) show as one run. Then it lays out their figures
 // (apps/umbra/stats_view.h):
-// - one frame joined, or the frame of --frame, shows the frame's detail;
+//
+// - one frame joined, or the frame of --frame, shows in detail;
 // - several frames show their totals, and the runs not completed;
 // - --node keeps one render node of the frame;
-// - --json writes the reports joined into one JSON object, with the totals;
-// - a base, given by --compare, --compare-render-settings or
-//   --compare-root, is compared with the runs, frame by frame
-//   (apps/umbra/stats_compare.h). Each of the three defaults to the runs'
-//   own value. --frame then chooses the frame of both.
+// - --json writes the files joined into one JSON object, with the totals.
+//
+// The base. To tell whether a change made a render faster, one compares it with
+// a render from before. --compare, --compare-render-settings and --compare-root
+// give the scene, the settings and the root of those runs, the base. Each is by
+// default that of the runs themselves. The command then compares the two, frame
+// by frame (apps/umbra/stats_compare.h), and --frame chooses the frame of both.
 //
 // 1. Check the options.
-// 2. Find the settings' name: --render-settings, or else the stage's
-//    render settings, read from the scene's layers without their payloads.
-//    A scene that cannot be read, such as a directory or a stats file, is a
-//    failure.
-// 3. List the run directories, and join their stats files. No run, and a
-//    frame that two run directories hold, are usage errors.
-// 4. With a base, find its runs and join them alike. A base that is the
-//    runs themselves is a usage error.
+// 2. Find the settings' name: --render-settings, or else the stage's render
+//    settings, read from the scene's layers without their payloads. A scene
+//    that cannot be read, such as a directory or a stats file, is a failure.
+// 3. List the run directories, and join their stats files. No run, and a frame
+//    that two run directories hold, are usage errors.
+// 4. With a base, find its runs and join them alike. A base that is the runs
+//    themselves is a usage error.
 // 5. Print the frames, or their comparison with the base.
 //
 // The command touches no hardware, and reads no more of the scene than its

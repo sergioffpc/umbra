@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How `umbra stats` lays out the figures of a run's stats files. See
-// apps/umbra/stats_view.h for what it shows, and apps/umbra/diagnostics.md
-// for what each field means. The text is laid out section by section. Each
-// line is built from the fields it needs, and is left out when they are
-// absent.
+// How `umbra stats` lays out the figures of a run's stats files. What it shows
+// is in apps/umbra/stats_view.h, and what each field means is in
+// apps/umbra/diagnostics.md.
+//
+// Each section of the text has a function that adds its lines. A line is made
+// of parts, and a figure that is missing leaves its part out
+// (apps/umbra/stats_fields.h).
 
 #include "stats_view.h"
 
@@ -138,9 +140,9 @@ std::string RenderNodeHeading(const Value& node) {
 }
 
 // Adds what the coordinator node measured of a render node: its passes, and its
-// partial films, sent over the render's time, `render`. A lost render
-// node has these alone, and no rate of films: it stopped sending before
-// the render ended.
+// partial films, whose rate is over the render's time, `render`. The caller
+// gives no time for a lost render node, which stopped sending before the render
+// ended. Its films then have no rate.
 void AddRenderNodeFilms(Lines& lines, const Value& node,
                         std::optional<Seconds> render) {
   const std::optional<double> rate = Number(node, "rate");
@@ -259,8 +261,8 @@ std::string SystemLine(const Value& system) {
   });
 }
 
-// The time of a device's batches, as "<passes> in <batches> batches, <time>
-// each". The mean time of a batch is over all of the device's products.
+// The passes of a device, and the batches it took them in: "256 passes in 126
+// batches, each 67 ms". The time is the mean over the batches of every product.
 std::string BatchesLine(const Value& device) {
   std::uint64_t batches = 0;
   Seconds batching{};
@@ -281,7 +283,7 @@ std::string BatchesLine(const Value& device) {
 }
 
 // The bytes of each kind that `kinds` holds, as "<bytes> <kind>", joined by
-// commas: "4.0 MiB points, 1.2 MiB structures". `kinds` holds each as
+// commas: "4 MiB points, 1.2 MiB structures". `kinds` holds each as
 // "<kind>_bytes". A kind of no bytes is left out. Empty without `kinds`.
 std::string KindsText(const Value* UMBRA_NULLABLE kinds) {
   if (kinds == nullptr) {
@@ -453,8 +455,8 @@ struct RuleHints {
   const Value* last;
 };
 
-// Counts `hint` of the frame `report` in `fired`, where its rule may be
-// already. The hint of the slower frame is the one shown.
+// Counts `hint` of the frame `report` in `fired`. When its rule is there
+// already, the hint of the slower of the two frames stays as the one shown.
 void Fire(std::vector<RuleHints>& fired, const Value& report,
           const Value& hint) {
   const std::string_view rule = Text(hint, "rule");
@@ -480,10 +482,9 @@ void Fire(std::vector<RuleHints>& fired, const Value& report,
   }
 }
 
-// Adds one hint per rule the frames of `reports` fired, in the order the
-// rules first fired. A hint's figures are its frame's, so the hints of a
-// rule differ from frame to frame. The hint shown is the slowest frame's.
-// Over several frames, a line says how many fired the rule.
+// Adds one hint per rule that the frames of `reports` fired, in the order in
+// which the rules first fired. Over several frames, a line under the hint says
+// how many fired the rule, and which frame's hint it is.
 void AddHints(Lines& lines, std::span<const Value* const> reports) {
   std::vector<RuleHints> fired;
   for (const Value* const report : reports) {

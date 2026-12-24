@@ -5,22 +5,23 @@
 //
 // 1. Each CPU node gets these lines:
 //    a. a name line, "cpu0  <model>";
-//    b. a line with its cores, threads and memory;
+//    b. a line with its NUMA node, cores, threads and memory;
 //    c. its cache lines;
-//    d. a line with the CPU's vector ISA, Embree's ISA and OSL's batch
-//       width.
-//    The caches print per core and shared when every core of the node is
-//    alike. They print per group of cores when the node mixes kinds of
-//    cores.
+//    d. a line with the CPU's vector ISA, Embree's ISA and OSL's batch width,
+//       the number of points that OSL shades at once.
+//
+//    When every core of the node is alike, one line shows the caches that each
+//    core has to itself, and one line shows each shared cache. When the node
+//    mixes kinds of cores, each kind gets one line with all its caches.
 // 2. Each usable GPU gets these lines:
 //    a. a name line with its compute capability (sm_XY);
 //    b. a line with its memory and NUMA node;
-//    c. a line with the driver, CUDA and OptiX versions;
-//    d. a line that says renders leave it out, when GPU devices cannot
-//       render.
+//    c. a line with the driver, CUDA and OptiX versions.
+//
 //    An unusable GPU gets one line, named "-", with the reason.
-// 3. The render start block gets one line per chosen device. The line holds
-//    a CPU node's model and threads, or a GPU's name and memory.
+// 3. The start block gets one line per chosen device. The line holds a CPU
+//    node's model and threads, or a GPU's name and memory.
+//
 // Every detail line is indented to the width of the name column.
 
 #include "device_listing.h"
@@ -96,7 +97,8 @@ std::string PerCoreCaches(const CoreGroup& group) {
   return text.empty() ? text : text + " per core";
 }
 
-// A cache shared by several cores. The text takes three forms:
+// A cache shared by several cores. A node may have several of them, each for
+// some of its cores. They are its slices. The text takes three forms:
 //
 //   "L3 16 MiB per 4 cores, 128 MiB in 8 slices"   several slices
 //   "L3 32 MiB shared by 8 cores"                  one slice
@@ -205,8 +207,8 @@ std::string UnusableReason(const GpuDevice& gpu, const GpuDevices& gpus) {
 }
 
 // Appends the lines of `gpu`, one of `gpus`. `gpus` gives the driver, CUDA
-// and OptiX versions. An unusable GPU has one line. A usable GPU has three,
-// and one more that says renders leave it out.
+// and OptiX versions. An unusable GPU has one line, and a usable GPU has
+// three.
 void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
                std::string& text) {
   // A GPU that the runtime cannot read has no name or compute capability.
@@ -235,8 +237,8 @@ void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
                  driver, gpus.cuda_driver_version, gpus.optix_version);
 }
 
-// Appends the lines of every GPU, or one "gpu  none" line. That line gives
-// the reason when the module or the driver is missing.
+// Appends the lines of every GPU, or one "gpu   none" line. That line gives
+// the reason when the GPU module or the driver is missing.
 void AppendGpus(const Hardware& hardware, std::string& text) {
   if (!hardware.gpus.has_value()) {
     std::format_to(std::back_inserter(text), "{}none: {}\n", NameColumn("gpu"),
@@ -252,7 +254,7 @@ void AppendGpus(const Hardware& hardware, std::string& text) {
   }
 }
 
-// What a render start block says of a device: the model and threads of a
+// What the start block says of a device: the model and threads of a
 // CPU node, or the name and memory of a GPU. Empty when `hardware` does not
 // hold the device.
 std::string DeviceSummary(const Hardware& hardware,

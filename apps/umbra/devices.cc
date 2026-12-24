@@ -3,10 +3,11 @@
 //
 // How the umbra app finds and creates its render devices. See devices.h.
 //
-// 1. ReadHardware reads the CPU nodes from sysfs. It asks the GPU module,
-//    from its default path, to describe the GPUs. A missing module or driver
-//    leaves the GPUs as the error, and is not a failure. amd64 and arm64 ask
-//    alike (docs/adr/0062-gpu-devices-on-both-architectures.md).
+// 1. ReadHardware reads the CPU nodes from sysfs, the files in which Linux
+//    describes the hardware. It asks the GPU module, the library with umbra's
+//    code for GPUs, to describe the GPUs. A missing module or driver is not a
+//    failure: `gpus` then holds the reason. amd64 and arm64 ask alike
+//    (docs/adr/0062-gpu-devices-on-both-architectures.md).
 // 2. RenderDevices names a device for every CPU node. Then it names one for
 //    every GPU that the module calls usable, in CUDA ordinal order.
 // 3. ResolveDevices takes "all", or no value, for every device a render may
@@ -216,7 +217,7 @@ std::expected<CreatedDevices, Error> CreateDevices(
       return std::unexpected(made.error());
     }
     Own(*std::move(made), created);
-    // The denoiser may run on any GPU the render chose.
+    // Keeps the GPU in the form that the denoiser takes.
     if (const auto* const ordinal =
             std::get_if<base::identity::CudaOrdinal>(&device.id)) {
       created.gpus.push_back({.cuda_ordinal = *ordinal, .name = device.name});

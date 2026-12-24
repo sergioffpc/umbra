@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The devices that umbra renders on (docs/adr/0004-render-devices.md).
-// There is one device per NUMA node with CPUs (cpu0, cpu1, …). There is one
-// per usable GPU, by CUDA ordinal (gpu0, gpu1, …). This file reads the
-// hardware behind the devices, and creates the devices. A render picks them
-// with --devices. `umbra devices` lists them (see device_listing.h).
+// Which devices umbra can render on, and how it makes them. A device is what a
+// render runs on (include/umbra/device/pipeline/device.h). There are two kinds
+// (docs/adr/0004-render-devices.md):
 //
-// A device renders a render product's sample passes from render data in its
-// own memory. It takes the passes from a counter that every device of the
-// render shares. See include/umbra/device/pipeline/device.h and
-// include/umbra/contract/pass/pass_counter.h.
-// include/umbra/base/machine/cpu_topology.h describes the CPU topology behind
-// the cpu devices.
+// - cpu0, cpu1, …: one per NUMA node with CPUs, a group of cores with memory of
+//   its own (include/umbra/base/machine/cpu_topology.h);
+// - gpu0, gpu1, …: one per GPU that umbra can use. The number is the CUDA
+//   ordinal, the place of the GPU in the list of NVIDIA's library CUDA.
+//
+// A command goes from the machine to its devices in steps:
+//
+//   ReadHardware ──▶ RenderDevices ──▶ ResolveDevices ──▶ CreateDevices
+//   what the         the names that    the names that     the devices,
+//   machine has      it can offer      --devices picks    ready to render
+//
+// `umbra render` and `umbra join` choose with --devices. `umbra devices` stops
+// after the first step, and shows the hardware (device_listing.h). Names and
+// devices are apart, so that a wrong name in --devices shows before any device
+// is made.
 
 #pragma once
 
@@ -101,8 +108,9 @@ struct RenderDevice {
 [[nodiscard]] std::expected<std::vector<RenderDevice>, base::core::Error>
 ResolveDevices(std::string_view spec, std::span<const RenderDevice> devices);
 
-// The devices of a render, made from the RenderDevices it chose. It holds
-// too the GPU module that makes the GPU devices, which outlives them.
+// The devices of a render, made from the RenderDevices it chose. It also holds
+// the GPU module, the library with umbra's code for GPUs, which makes the GPU
+// devices (include/umbra/device/gpu/module.h). The module outlives them.
 struct CreatedDevices {
   // The GPU module, loaded only when the render chose a GPU device. It is
   // declared before `owned`, so it is destroyed after the GPU devices it
@@ -112,8 +120,9 @@ struct CreatedDevices {
   std::vector<std::unique_ptr<device::pipeline::Device>> owned;
   // The devices of `owned`, in its order. The render commits to them.
   std::vector<device::pipeline::Device*> devices;
-  // The GPUs among the devices. The denoiser chooses from them (see
-  // include/umbra/coordinator/image/denoiser.h).
+  // The GPUs among the devices, in the form that the denoiser takes
+  // (include/umbra/coordinator/image/denoiser.h). Nothing reads them: the
+  // coordinator node denoises on the CPU.
   std::vector<coordinator::image::Gpu> gpus;
 };
 

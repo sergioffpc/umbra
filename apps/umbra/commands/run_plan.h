@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The plan of a run of `umbra render`: its frames and its run directory.
-// The plan is decided before the run creates anything.
+// The plan of a run of `umbra render`: which frames it renders, into which run
+// directory, and whether it resumes.
+//
+// The problem. A render may take hours. A name that no RenderSettings prim has,
+// or a run directory that holds other files, must stop it at once, before it
+// creates or replaces anything.
+//
+// The solution. PlanRun decides all of this first, from the scene's layers and
+// the run directory, and changes nothing. DryRun does the part that does not
+// depend on the run directory, and prints it, for `umbra render --dry-run`.
 
 #pragma once
 

@@ -1,19 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the umbra app works out the frames of a render. See frames.h.
+// How the frames of a render are parsed, counted and computed. What they are is
+// in apps/umbra/frames.h.
 //
-// 1. Parse each time code of --frames and --step as a fixed-point decimal.
-//    Reject a leading dot, an exponent, trailing text and infinities.
-// 2. Count the frames n of a range:
+// 1. Parse the time codes of --frames and the interval of --step. Each is a
+//    decimal number with a digit first, after a minus sign if any. ".5", "1e3"
+//    and "12 " are refused.
+// 2. Count the frames of the range:
 //
 //      n = ⌊(end − start) / step + 10⁻⁹⌋ + 1
 //
-//    The 10⁻⁹ lets a step that misses the end only by rounding still reach
-//    it. Refuse n above 2⁵³, past which a double no longer holds every frame
-//    index exactly.
-// 3. Give frame i the time code start + i × step, rounded to the nearest
-//    10⁻⁹.
+//    ⌊x⌋ is x rounded down. The division gives how many whole steps fit between
+//    the two ends, and there is one more frame than steps. From 1 to 10 with a
+//    step of 4, 2.25 steps fit, rounded down to 2, so there are 3 frames.
+//
+//    The 10⁻⁹ is there because the division is not exact. When 3 steps should
+//    fit, it may give 2.9999999999999996, and rounding down would lose the last
+//    frame.
+// 3. Compute the time code of frame i as start + i × step, and round it to 9
+//    decimals.
 
 #include "frames.h"
 
@@ -112,8 +118,8 @@ std::expected<Frames, Error> Frames::Of(const FrameRange& range,
   // The most frames that a range gives, so that its frame indices stay
   // exact.
   constexpr double kMaxCount = 9007199254740992.0;  // 2⁵³
-  // A step that does not divide the range exactly still reaches the end
-  // when it misses the end by rounding alone.
+  // How far below a whole number of steps still counts as that number, for a
+  // division that misses it by rounding alone.
   constexpr double kTolerance = 1e-9;
   const double count =
       std::floor(((range.end - range.start) / step) + kTolerance) + 1.0;
@@ -131,7 +137,7 @@ std::optional<base::quantity::TimeCode> Frames::At(std::uint64_t index) const {
   if (!range_.has_value()) {
     return std::nullopt;
   }
-  // Nanoframes per time code, the precision that a time code is rounded to.
+  // How many nanoframes make a time code. A time code is rounded to one.
   constexpr double kNanoframes = 1e9;
   const base::quantity::TimeCode time_code =
       range_->start + (static_cast<double>(index) * step_);
@@ -143,8 +149,8 @@ std::expected<Frames, Error> FramesOf(
     const std::optional<FrameRange>& requested,
     const std::optional<FrameRange>& stage,
     base::quantity::TimeCodeInterval step) {
-  // ParseFrames has already checked the order of a requested range. This
-  // function checks the stage's range.
+  // ParseFrames has already checked that a requested range does not run
+  // backward. Nothing has checked the stage's range.
   if (requested.has_value()) {
     return Frames::Of(*requested, step);
   }

@@ -1,123 +1,150 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// `umbra render [--devices=cpu0,gpu0 | --devices=none]
-// [--render-settings=<name>] [--frames=<start>..<end>] [--step=<step>]
-// [--display=tev[://host[:port]]] [--root=<dir>] [--cluster=<name>
-// [--interface=<name>] [--port=<port>]
-// [--cluster-token-file=<path>]] [--dry-run] <scene>` renders each frame of
-// the scene (apps/umbra/frames.h) into its run directory
-// (include/umbra/coordinator/directory/run_directory.h). It is the coordinator
-// node of a distributed render
-// (include/umbra/coordinator/run/coordinator_node.h), on one machine and on a
-// cluster alike. The coordinator node:
-// - reads the render settings without Hydra;
-// - hands out the sample passes of each product frame to its render nodes;
-// - folds the partial films they send back;
-// - denoises the products that ask for it, with Open Image Denoise on the
-//   CPU;
-// - writes the products as OpenEXR files
-//   (include/umbra/coordinator/image/product_file.h);
-// - writes each frame's figures to a JSON file of its own in the run
-//   directory (apps/umbra/stats_report.h).
+// `umbra render` renders each frame of a scene into image files:
 //
-// With --display, the coordinator node also shows the frames in tev as they
-// render (apps/umbra/tev.h).
+//   umbra render [--devices=cpu0,gpu0 | --devices=none]
+//                [--render-settings=<name>] [--frames=<start>..<end>]
+//                [--step=<step>] [--display=tev[://host[:port]]]
+//                [--root=<dir>]
+//                [--cluster=<name> [--interface=<name>] [--port=<port>]
+//                 [--cluster-token-file=<path>]]
+//                [--dry-run] <scene>
 //
-// The render nodes render. `umbra render` forks a render node of its own,
-// on the devices that --devices names (apps/umbra/devices.h), all by
-// default. That render node opens the stage itself. It syncs and commits
-// each frame through Hydra on its devices, and renders the passes it is
-// handed (apps/umbra/commands/join.h). The coordinator node and its render node
-// are two processes that share no memory. They talk over TCP on the
-// loopback, as a render node on another machine talks over the network
-// (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
+// This file owns how the command makes two processes of itself, what each
+// signal does to a render, and what a dry run is.
+//
+// Two processes. A render may use one machine or many. Every machine has to
+// render, and one has to share out the work and write the files. If one process
+// did both, umbra would need one way to give work to its own devices, and
+// another for those of other machines. So `umbra render` always does it in the
+// second way. It forks: the operating system makes a second process, the child,
+// as a copy of the first, the parent:
+//
+//   parent: the coordinator node        child: a render node
+//   reads the render settings           opens the stage
+//   hands out sample passes      ─────▶ renders them on its devices
+//   joins the results, denoises  ◀───── sends partial films
+//   writes the images
+//                TCP over the machine's loopback
+//
+// The two share no memory. They talk over TCP on the loopback, the network
+// address by which a machine reaches itself. A render node on another machine
+// talks the same way over the network
+// (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). These
+// files explain the two sides:
+//
+// - the coordinator node: include/umbra/coordinator/run/coordinator_node.h. It
+//   reads the render settings without Hydra. It denoises with Open Image
+//   Denoise, on the CPU. It writes the products as OpenEXR files
+//   (include/umbra/coordinator/image/product_file.h) into the run directory
+//   (include/umbra/coordinator/directory/run_directory.h). It writes the
+//   figures of each frame to a JSON file there (apps/umbra/stats_report.h).
+//   With --display, it also shows the frames in tev as they render
+//   (apps/umbra/tev.h);
+// - the render node: apps/umbra/commands/join.h, which says how the child
+//   differs from `umbra join`. It renders on the devices that --devices names
+//   (apps/umbra/devices.h), all by default.
+//
 // --devices=none forks no render node. The coordinator node then renders only
 // with the render nodes that join it, which needs --cluster.
 //
-// With --cluster=<name>, umbra render is the coordinator node of that cluster.
-// While it renders, it claims and announces the cluster's name by mDNS
-// (include/umbra/network/discovery/announcer.h). It refuses to start when
-// another machine holds the name, and it withdraws the name when the run ends.
-// The render nodes of the cluster (`umbra join`) find the coordinator node, and
-// join at any time. The coordinator node accepts a render node only when the
-// stage the render node opened has the coordinator node's stage identity.
+// A cluster. With --cluster=<name>, umbra render is the coordinator node of
+// that cluster, and render nodes of other machines (`umbra join`) may join at
+// any time:
 //
-// --interface=<name> limits the announcement and the listening socket to
-// one network interface. --port=<port> names the port the coordinator node
-// listens on, and the system chooses one otherwise. The coordinator node always
-// listens on the loopback too. The coordinator node chooses how often each
-// render node sends a partial film
-// (include/umbra/coordinator/run/film_interval.h).
+// - While it renders, it claims and announces the cluster's name by mDNS
+//   (include/umbra/network/discovery/announcer.h). It refuses to start when
+//   another machine holds the name. It withdraws the name when the run ends.
+// - It accepts a render node only when the stage that the render node opened
+//   has the coordinator node's stage identity
+//   (include/umbra/contract/provenance/stage_identity.h). Otherwise one image
+//   could mix two versions of a scene.
+// - --interface=<name> limits the announcement and the listening socket to one
+//   network interface. --port=<port> chooses the port to listen on, and
+//   otherwise the system does. The coordinator node always listens on the
+//   loopback too.
+// - A cluster token, from --cluster-token-file or UMBRA_CLUSTER_TOKEN, keeps
+//   other machines out (include/umbra/network/transport/token.h). The
+//   coordinator node and each render node prove to each other that they hold
+//   the same one. The child holds it too. Without a token, the coordinator node
+//   warns that any machine that reaches it can join.
+// - It chooses how often each render node sends a partial film
+//   (include/umbra/coordinator/run/film_interval.h).
 //
-// A cluster token comes from --cluster-token-file or UMBRA_CLUSTER_TOKEN
-// (include/umbra/network/transport/token.h). With one, the coordinator node
-// accepts only the render nodes that prove they hold the same cluster token.
-// The coordinator node proves it holds the cluster token to each of them. Its
-// own render node holds the cluster token too. With --cluster and no cluster
-// token, the coordinator node warns that any machine that reaches it can join.
+// Checkpoints. A render may take hours, so a crash must not lose all of it.
+// Every 15 minutes, the coordinator node writes the frame in progress to a
+// checkpoint in the run directory
+// (include/umbra/coordinator/checkpoint/checkpoint.h). It deletes the
+// checkpoint once every frame is written. The contents of the run directory
+// decide what the next run does:
 //
-// The run directory's contents decide what the run does
-// (include/umbra/coordinator/directory/run_directory.h):
 // - a missing or empty run directory renders from the first frame;
 // - a run directory that holds a checkpoint resumes from it;
-// - any other run directory is refused, with an error that says to remove
-//   it.
+// - any other run directory is refused, with an error that says to remove it.
 //
-// While it renders, the coordinator node writes a checkpoint of the frame in
-// progress in the run directory every 15 minutes. It deletes the
-// checkpoint once every frame is written. The signals act as follows
-// (include/umbra/coordinator/run/cancel_confirmation.h):
+// To resume, the coordinator node first checks that the checkpoint is of this
+// same run (include/umbra/coordinator/checkpoint/resume.h). If it is not, or
+// cannot be read, umbra refuses to render and keeps the checkpoint. If it is,
+// the render skips the frames written before the checkpoint. It renders only
+// the samples that the checkpoint's frame lacks, and replaces the stats file of
+// that frame.
+//
+// Signals. A signal is a message that the operating system sends to a process,
+// for a key such as Ctrl-C or for the command kill. A user has to be able to
+// stop a render and keep the work, or to give it up, and not to give it up by
+// mistake:
+//
 // - SIGTERM and SIGTSTP (Ctrl-Z) suspend the render. The coordinator node hands
-//   out no more passes, and asks every render node to leave with its
-//   partial films sent. Then it writes the checkpoint, and says that the
-//   same command resumes the run. umbra exits with 75.
+//   out no more passes, and asks every render node to leave with its partial
+//   films sent. Then it writes the checkpoint, and says that the same command
+//   resumes the run. umbra exits with 75.
 // - A first SIGINT (Ctrl-C) cancels nothing. The progress line asks for a
 //   second SIGINT within 5 s, and counts down. Off a terminal, one log line
 //   asks instead.
-// - A second SIGINT within those 5 s cancels the render. Nothing of the
-//   frame in progress is written, the checkpoint is deleted, and umbra
-//   exits with 130.
+// - A second SIGINT in time cancels the render. Nothing of the frame in
+//   progress is written, the checkpoint is deleted, and umbra exits with 130.
+//   include/umbra/coordinator/run/cancel_confirmation.h owns this rule, and its
+//   exceptions.
 // - Once the render suspends or cancels, SIGINT, SIGTERM and SIGTSTP change
-//   nothing. Each prints "already suspending" or "already cancelling",
-//   followed by "Ctrl-\ ends at once".
-// - SIGQUIT (Ctrl-\) alone ends umbra at once
-//   (apps/umbra/thread_stacks.h).
+//   nothing. Each prints "already suspending" or "already cancelling", followed
+//   by "Ctrl-\ ends at once".
+// - SIGQUIT (Ctrl-\) alone ends umbra at once (apps/umbra/thread_stacks.h).
 //
-// The render node of the fork ignores these signals, and the coordinator node
-// alone acts on them (include/umbra/coordinator/checkpoint/checkpoint.h).
+// The coordinator node alone acts on the first three signals, and the child
+// ignores them.
 //
-// When the run directory holds a checkpoint, the coordinator node first checks
-// that the checkpoint is of this same run
-// (include/umbra/coordinator/checkpoint/resume.h). If it is not, or cannot be
-// read, umbra refuses to render and keeps the checkpoint. It says to remove the
-// run directory. If the checkpoint is of this run, the render resumes:
-// - it skips the frames written before the checkpoint;
-// - the render nodes render only the samples that the checkpoint's frame
-//   lacks;
-// - the stats file of that frame is replaced.
+// The dry run. A render farm wants to know that a job can start before it
+// queues it. With --dry-run, umbra render checks the render without rendering
+// it. It reads the render's plan as step 4 below does, and makes every check
+// that a render makes before it reads its run directory. Then it prints one
+// line of JSON on stdout with what it resolved, such as this one, broken here
+// to fit:
 //
-// With --dry-run, umbra render checks the render without rendering it. It
-// reads the render's plan as step 4 below does, from the scene's layers
-// without their payloads. It makes every check that a render makes before
-// it reads its run directory. Then it prints one line of JSON on stdout
-// with what it resolved:
-//
-//   {"schema":1,"scene":"shot010","settings":"final",
+//   {"version":"0.5.0","commit":"0fcdbdb02ceb9c4e1d2a7b3f8e6d5c4b3a291807",
+//    "scene":"shot010","settings":"final",
 //    "directory":"/mnt/renders/shot010/final","frames":[1.0,2.0,3.0]}
 //
-// `directory` is the settings' directory, as an absolute path. It is the
-// parent of the run directories. `frames` holds the time codes the run
-// would render, after --step. Without --frames, they span the stage's
-// range. [null] stands for the default time alone.
+// - `version` and `commit` are umbra's build (include/umbra/base/core/build.h),
+//   with the commit in full.
+// - `scene` is the scene file's name without its extension, and `settings` the
+//   name of the RenderSettings prim.
+// - `directory` is the settings' directory, as an absolute path. It is the
+//   parent of the run directories.
+// - `frames` holds the time codes the run would render, after --step. Without
+//   --frames, they span the stage's range. [null] stands for the default time
+//   alone.
 //
-// A dry run writes nothing, creates no directory, and does not look at the
-// run directory. A render farm reads its tasks' run directories itself
-// (docs/adr/0056-a-tasks-run-directory-decides-its-state.md). A dry run
-// forks no render node and claims no cluster. It leaves --devices to the
-// machine that renders. It exits with 0 when the render would start. It
-// exits with 2 when the render would not, with the error that a render
-// would report. It exits with 1 when the libraries fail to initialize.
+// A dry run writes nothing, creates no directory, forks no render node and
+// claims no cluster. It does not look at the run directory, since a render farm
+// reads those of its tasks itself
+// (docs/adr/0056-a-tasks-run-directory-decides-its-state.md). It does not check
+// --devices, which the machine that renders does. It exits with 0 when the run
+// resolves. It exits with 2 when the run does not, with the error reported,
+// also for a scene that cannot be read, where a render exits with 1. It exits
+// with 1 when the libraries fail to initialize, or the line fails to serialize.
+//
+// The steps of a render:
 //
 // 1. Check the options before anything slow, so that a usage error costs
 //    nothing. --devices=none without --cluster is one such error
@@ -126,40 +153,36 @@
 //    listens on the loopback alone. With --cluster, it listens on the loopback
 //    and on --interface's address, or on every address. It also opens the mDNS
 //    sockets of its announcement.
-// 3. Fork, unless --devices=none, before anything starts a thread. The
-//    child closes the sockets, ignores the terminal's signals and runs the
-//    render node. The render node connects over the loopback, and ends
-//    once its connection closes. When the coordinator node draws its
-//    progress on a terminal, the child's stderr is a pipe, opened before
-//    the fork. The coordinator node relays it from then on: it writes each
-//    line of its render node above its progress line
-//    (apps/umbra/stderr_relay.h).
-// 4. Start oneTBB and initialize the libraries. Show the devices of the own
-//    render node. Read the render's plan from the scene's layers, without
-//    their payloads (apps/umbra/commands/run_plan.cc, which also prints the
-//    plan for --dry-run):
+// 3. Fork, unless --devices=none, before anything starts a thread.
+//    apps/umbra/commands/render.cc explains why. The child closes the sockets,
+//    ignores the signals above and runs the render node. It connects over the
+//    loopback, and ends once its connection closes. When the coordinator node
+//    draws its progress on a terminal, it writes the lines of the child too,
+//    above its progress line (apps/umbra/stderr_relay.h).
+// 4. Start oneTBB and initialize the libraries. Show the devices of the child.
+//    Read the render's plan from the scene's layers, without their payloads
+//    (apps/umbra/commands/run_plan.h):
 //    a. The plan holds the frames. With several frames, a product's name
 //       without a frame token is refused.
-//    b. The plan holds the run directory, classified as empty or
-//       resumable. A run directory with files and no checkpoint is refused.
-//    c. With --cluster, the coordinator node claims the cluster's name. So a
-//       name that another machine holds stops the render before anything
+//    b. The plan holds the run directory, classified as empty or resumable. A
+//       run directory with files and no checkpoint is refused.
+//    c. With --cluster, the coordinator node then claims the cluster's name. So
+//       a name that another machine holds stops the render before anything
 //       slow.
-// 5. Create the run directory, if it is missing, and the report in it.
-//    From then on, SIGTERM and SIGTSTP ask the run to suspend. SIGINT asks
-//    it to cancel, and a second SIGINT confirms.
+// 5. Create the run directory, if it is missing, and the report in it. From
+//    then on, the signals act as above. Before, they end umbra as they end any
+//    program.
 // 6. Coordinate the run, frame after frame. The coordinator node writes each
-//    frame's stats file as it makes the frame's report. It logs each
-//    frame's summary line, and the cluster map at the end
-//    (docs/adr/0023-phases-are-timed-and-reported.md). A run that completes
-//    deletes its checkpoint. A run that suspends writes its checkpoint. A
-//    cancelled run deletes its checkpoint. As the render returns, with
-//    success or not, the coordinator node withdraws the cluster's announcement
-//    and reaps the render node of the fork. Then it writes what that render
-//    node wrote last on the pipe.
-// 7. Name the command that shows the stats report, once a frame's stats
-//    file is written: `umbra stats <scene>`, with the --render-settings and
-//    --root of the render (apps/umbra/commands/stats.h).
+//    frame's stats file as it makes the frame's report. It logs each frame's
+//    summary, and the cluster map at the end
+//    (docs/adr/0023-phases-are-timed-and-reported.md). A run that completes or
+//    is cancelled deletes its checkpoint, and one that suspends writes it. As
+//    the render returns, with success or not, the coordinator node withdraws
+//    the cluster's announcement and waits for the child to end. Then it writes
+//    what the child wrote last.
+// 7. Name the command that shows the figures, once a frame's stats file is
+//    written: `umbra stats <scene>`, with the --render-settings and --root of
+//    the render (apps/umbra/commands/stats.h).
 
 #pragma once
 

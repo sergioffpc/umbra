@@ -1,40 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The machine's lines under a phase's line. What they show is in
+// How the machine's lines are computed. What they show is in
 // apps/umbra/machine_lines.h.
 //
-// For the CPU and memory line:
-// 1. Divide the growth of each time counter, from the window's oldest
-//    sample to its newest, by the time between them: by that time times
-//    the CPUs umbra may use, for busy.
-// 2. Divide the memory held by its limit, in the newest sample.
-// 3. Write each share whose counters both samples hold, capped at 100%.
+// The CPU and memory line:
+// 1. Take how much each time counter grew from the window's oldest sample to
+//    its newest.
+// 2. Divide it by the time between the two samples. For busy, divide by that
+//    time times the CPUs that umbra may use: 4 CPUs have 4 s to give in each
+//    second.
+// 3. Divide the memory held by its limit, both of the newest sample.
 //
-// For the GPU line:
-// 1. Take the board's GPU devices of the newest sample's host.
-// 2. Average each share over the GPUs that hold it.
-// 3. Sum the VRAM in use and the VRAM there is, over the GPUs that hold
-//    both, and divide.
+// The GPU line:
+// 1. Take the GPU devices of the newest sample whose host is the sample's.
+// 2. For each share, take the mean over the GPUs that have it.
+// 3. Sum the VRAM in use and the VRAM there is, over the GPUs that have both,
+//    and divide.
 //
-// For each resource of the IO line:
-// 1. Take the growth of its sources' counters from the window's oldest
-//    sample to its newest. A source's share blocked is the larger of two:
-//    the share its counter of time blocked grew by, and the share its
-//    sampled time grew by. The disk has one source. The network has two,
-//    the mounts and umbra's connections: their bytes add up, and the
-//    larger of their shares blocked stands for both.
-// 2. Take the largest share of the newest sample's render nodes of its host
-//    (apps/umbra/node_shares.h). The larger of it and the share of step 1
-//    stands for the resource.
-// 3. Skip the resource unless its bytes, or a sampled time, grew from the
-//    phase's first sample to the newest. A render node first heard after
-//    that sample counts from its first heartbeat.
-// 4. Divide the bytes by the time between the window's samples. Write the
-//    rates that are not zero, after their arrows. Two rates of the same
-//    unit share it: "↓150.0 ↑30.0 MB/s".
-// 5. Add the share of the time blocked, when a source holds it in both
-//    samples, or a render node in its last two heartbeats.
+// The IO line, for each resource:
+// 1. Leave the resource out unless something grew since the phase's first
+//    sample: its bytes, its sampled time, or that of a render node of this
+//    machine. A render node that was first heard later counts from its first
+//    heartbeat.
+// 2. Take how much each source grew from the window's oldest sample to its
+//    newest. The disk has one source. The network has two, the file servers and
+//    umbra's connections, and their bytes add up.
+// 3. Divide the bytes by the time between the samples, for the rates. Two rates
+//    with the same unit share it: "↓150.0 ↑30.0 MB/s".
+// 4. Take the largest share blocked: by each source's counter, by its sampled
+//    time, and by the render nodes of this machine (apps/umbra/node_shares.h).
+//    Without any of them, write no share.
+//
+// The device lines:
+// 1. Sort the devices by the render node's name and number, then by their own
+//    name.
+// 2. Make a row of figures from each device.
+// 3. With more than kMostDeviceLines rows, keep the 7 that waited most, and
+//    count the others in a last line.
+// 4. Pad the names to the same width, so that the figures line up.
 
 #include "machine_lines.h"
 
@@ -77,7 +81,7 @@ constexpr std::chrono::seconds kWindow{1};
 // What separates two resources on a line.
 constexpr std::string_view kSeparator = " · ";
 
-// The share `part` is of `whole`.
+// The share of memory that `part` is of `whole`.
 Fraction ShareOf(base::quantity::Bytes part, base::quantity::Bytes whole) {
   return base::quantity::ShareOf(part.Value(), whole.Value());
 }
@@ -95,8 +99,8 @@ struct Flow {
   std::chrono::microseconds sampled{0};
 };
 
-// The growth of a counter from `older` to `newer`. It is 0 when either
-// lacks the counter, or when the counter fell.
+// The growth of a counter of bytes from `older` to `newer`. It is 0 when either
+// lacks the counter, or when `newer` is smaller.
 base::quantity::Bytes Growth(
     const std::optional<base::quantity::Bytes>& older,
     const std::optional<base::quantity::Bytes>& newer) {
@@ -107,7 +111,7 @@ base::quantity::Bytes Growth(
 }
 
 // The growth of a time counter from `older` to `newer`. None when either
-// lacks the counter. It is 0 when the counter fell.
+// lacks the counter. It is 0 when `newer` is smaller.
 std::optional<std::chrono::microseconds> Growth(
     const std::optional<std::chrono::microseconds>& older,
     const std::optional<std::chrono::microseconds>& newer) {
@@ -117,8 +121,8 @@ std::optional<std::chrono::microseconds> Growth(
   return std::max(*newer - *older, std::chrono::microseconds(0));
 }
 
-// The larger of two shares of one span, which may overlap. A share that
-// is none leaves the other to stand alone.
+// The larger of two shares of the same time, or the only one there is. The
+// waits that they measure may overlap, so their sum would mean nothing.
 std::optional<Fraction> Larger(std::optional<Fraction> first,
                                std::optional<Fraction> second) {
   if (!first.has_value() || !second.has_value()) {
@@ -140,8 +144,9 @@ std::optional<Fraction> ShareOf(std::optional<std::chrono::microseconds> time,
 
 // What crossed a source whose counters are `older` and `newer`, `span`
 // apart. Its share blocked is the larger of its counter's and its sampled
-// one. A sampled time of zero is no share: the samples catch the waits on
-// FUSE mounts alone, so they say nothing of a source with no such wait.
+// one. The sampler sees only the waits on FUSE and virtiofs mounts. So a
+// sampled time of zero gives no share: "0% blocked" would say that nothing
+// waited, and on a local disk the sampler does not know.
 Flow FlowOf(const IoCounters& older, const IoCounters& newer,
             std::chrono::duration<double> span) {
   const std::chrono::microseconds sampled =
@@ -159,7 +164,7 @@ Flow FlowOf(const IoCounters& older, const IoCounters& newer,
 }
 
 // The flow of two sources of one resource: their bytes add up, and the
-// larger share blocked stands for both, since the two may overlap.
+// larger share blocked stands for both.
 Flow Combined(const Flow& first, const Flow& second) {
   return {
       .in = first.in + second.in,
@@ -262,9 +267,10 @@ std::string ResourceText(std::string_view name, const Flow& flow,
   return text;
 }
 
-// The share of `span` times `cpus` that a time counter grew by from `older`
-// to `newer`, in whole hundredths. None when either sample lacks the
-// counter, or the window holds one sample.
+// How much a time counter grew from `older` to `newer`, as a share of `span`
+// times `cpus`, in whole hundredths. `cpus` is 1 for a counter of the clock's
+// time. None when either sample lacks the counter, or when `span` is zero,
+// since the window holds one sample.
 std::optional<Fraction> TimeShare(
     const std::optional<std::chrono::microseconds>& older,
     const std::optional<std::chrono::microseconds>& newer,
@@ -432,9 +438,9 @@ std::strong_ordering CompareNextPart(std::string_view& first,
   return first_character <=> second_character;
 }
 
-// Whether `first` goes before `second` in natural order, and by their
-// characters when natural order holds them equal: "render-01" and
-// "render-1".
+// Whether `name` goes before `other` in natural order. Natural order holds
+// "render-01" and "render-1" equal, since both numbers are 1. Such names go by
+// their characters, so that two render nodes never mix.
 bool IsNameBefore(std::string_view name, std::string_view other) {
   const bool is_before = IsNaturallyBefore(name, other);
   const bool is_after = IsNaturallyBefore(other, name);
@@ -542,8 +548,8 @@ DeviceRow RowOf(const base::machine::LiveDevice& device,
   };
 }
 
-// The figures of `row`, joined by commas, marked by `marks`. The share
-// waited is padded to 3 digits and its sign, outside its mark.
+// The figures of `row`, joined by commas, marked by `marks`. Spaces before the
+// share waited make it as wide as "100%", and are not part of the mark.
 std::string FiguresOf(const DeviceRow& row, FigureMarks& marks) {
   std::vector<std::string> parts;
   if (row.waiting.has_value()) {
@@ -593,9 +599,9 @@ std::string RestLine(std::size_t left, std::optional<Fraction> most_left,
                      WaitingText(marks, "more devices", *most_left, "waiting"));
 }
 
-// The rows past kMostDeviceLines: the 7 that waited most stay, in their
-// order. Gives the line that counts the rest, its share waited marked by
-// `marks`.
+// Keeps the 7 of `rows` that waited most, in the order they had, and drops the
+// others. A row without a share counts as having waited least. Gives the line
+// that counts the dropped rows, its share waited marked by `marks`.
 std::string KeepThoseThatWaitedMost(std::vector<DeviceRow>& rows,
                                     FigureMarks& marks) {
   constexpr std::size_t kKept = kMostDeviceLines - 1;
@@ -633,8 +639,8 @@ SampleWindow::SampleWindow(const MachineSample& first)
 
 void SampleWindow::Add(const MachineSample& sample) {
   samples_.push_back(sample);
-  // The second sample replaces the oldest while it is a second older than
-  // the newest too.
+  // While the second sample is a second older than the newest too, the first
+  // is not needed.
   while (samples_.size() > 2 &&
          std::next(samples_.begin())->time <= sample.time - kWindow) {
     samples_.pop_front();

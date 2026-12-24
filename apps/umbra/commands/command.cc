@@ -2,20 +2,22 @@
 // Copyright The Umbra Authors
 //
 // How umbra's commands report their errors, read their shared options and
-// initialize the libraries. See apps/umbra/commands/command.h for what
-// they share.
+// initialize the libraries. apps/umbra/commands/command.h says what they share.
 //
-// A command reads the cluster token before any thread starts. `umbra
-// render` reads it before its fork.
+// The cluster token is a secret text that the machines of a cluster share
+// (include/umbra/network/transport/token.h). A command reads it before any
+// thread starts. `umbra render` reads it before its fork. The steps are:
+//
 // 1. Read --cluster-token-file, when given:
 //    a. Open the file.
-//    b. Check the file through its descriptor, so the file checked is the
-//       file read. It must be a regular file that neither its group nor
-//       others may read, write or run. OpenSSH asks the same of a private
-//       key.
+//    b. Check the file through its descriptor, so that the file checked is the
+//       file read. A path could name another file a moment later. It must be a
+//       regular file that neither its group nor others may read, write or run.
+//       OpenSSH asks the same of a private key.
 //    c. Read at most kMaxTokenBytes and a line break.
 // 2. Otherwise, read UMBRA_CLUSTER_TOKEN. Both at once are refused. So a
-//    stray variable never silently replaces the file, or conflicts with it.
+//    variable set for something else never silently replaces the file, or
+//    conflicts with it.
 // 3. Turn the text into a cluster token
 //    (network::transport::ClusterToken::FromText), and wipe the buffer that
 //    held the file's text.

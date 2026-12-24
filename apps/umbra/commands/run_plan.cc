@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a run's plan is resolved from the scene's layers and its run
-// directory, or printed by --dry-run instead. See
-// apps/umbra/commands/run_plan.h.
+// How a run's plan is read from the scene's layers and its run directory, and
+// how --dry-run prints it instead. apps/umbra/commands/run_plan.h says what a
+// plan is for.
 
 #include "commands/run_plan.h"
 

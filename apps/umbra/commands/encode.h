@@ -1,22 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// `umbra encode [--render-settings=<name>] [--root=<dir>] [--layer=<name>]
-// <scene>` encodes the frames of a scene's runs into one movie per render
-// product. The command reads the scene's render settings. It finds each
-// product's frames in every completed run directory of that scene and those
-// settings (include/umbra/coordinator/directory/run_directory.h). The `1-24/`
-// and `25-48/` of two render farm tasks count alike. Each movie is HDR10 AV1,
-// named `<product>.mp4`. It goes in the settings' directory, beside the run
-// directories (apps/umbra/movies.h, include/umbra/movie/encode.h).
+// `umbra encode` makes movies of the frames that a scene's runs have rendered:
+//
+//   umbra encode [--render-settings=<name>] [--root=<dir>]
+//                [--layer=<name>] <scene>
+//
+// The problem. A render of an animation leaves many image files. The tasks of a
+// render farm leave them in several run directories, such as `1-24/` and
+// `25-48/`. People want to watch one movie.
+//
+// The solution. The command takes the scene, the settings' name and the root as
+// `umbra render` does, so it finds the directories that the runs wrote
+// (include/umbra/coordinator/directory/run_directory.h). For each render
+// product, it joins the frames of every completed run into one movie,
+// `<product>.mp4`. The movie goes in the settings' directory, beside the run
+// directories (apps/umbra/movies.h). include/umbra/movie/encode.h explains the
+// movie, which is HDR10 AV1.
+//
+// An encode takes long, so the command checks everything first:
 //
 // 1. Check the options, then initialize the libraries.
-// 2. Read the render settings from the scene's layers. Before it encodes
-//    anything, the command checks that:
-//    a. no run directory holds a checkpoint;
+// 2. Read the render settings from the scene's layers. Then check that:
+//    a. no run directory holds a checkpoint, the sign of a run that has not
+//       completed;
 //    b. every product has each of its frames, in exactly one run directory;
 //    c. no movie's file exists.
 // 3. Encode each movie in two passes. A summary line ends each movie.
+//
+// A run that was killed before its first checkpoint has none either. The
+// command takes such a run as completed.
 
 #pragma once
 

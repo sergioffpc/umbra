@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// `umbra devices` prints the devices umbra can render on, and the hardware
-// behind them, on stdout (apps/umbra/device_listing.h). It first
-// initializes the libraries. This file's name differs from its command's,
-// unlike the other commands' files. A commands/devices.h would hide
-// apps/umbra/devices.h from the files beside it that include
-// apps/umbra/devices.h.
+// `umbra devices` prints on stdout the devices that umbra can render on, and
+// the hardware behind them (apps/umbra/device_listing.h). A user finds there
+// the names that --devices takes. The command first initializes the libraries.
+//
+// The name of this file. The files of the other commands have the name of their
+// command. A file commands/devices.h would hide apps/umbra/devices.h from the
+// files beside it that include apps/umbra/devices.h.
 
 #pragma once
 

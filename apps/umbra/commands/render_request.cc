@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How `umbra render` reads its request from its options and checks it,
-// before anything starts. This code runs before the fork. So nothing here
-// may start a thread or initialize a library. See
-// apps/umbra/commands/render.cc, which owns that rule.
+// How `umbra render` reads and checks its options, before anything starts. This
+// code runs before the fork. So nothing here may start a thread or initialize a
+// library. apps/umbra/commands/render.cc explains why.
 
 #include "commands/render_request.h"
 

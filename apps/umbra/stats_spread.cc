@@ -1,11 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The spread of a time over a run's frames, and its sparkline. See
-// apps/umbra/stats_spread.h. The spread sorts a copy of the times. The
-// sparkline first folds the times into at most kSparklineColumns columns,
-// each the most time of its frames. It then maps each column linearly from
-// the least time to the most onto the eight block characters.
+// How the spread of a run's times, and its sparkline, are computed. What they
+// are is in apps/umbra/stats_spread.h.
+//
+// The spread sorts a copy of the times, and reads the median, the 95th
+// percentile, the least and the most from their places in it.
+//
+// The sparkline takes two steps:
+// 1. Share the frames out among the columns, in order. Of n frames and c
+//    columns, frame i goes to column i × c / n, rounded down. Each column keeps
+//    the most time of its frames. There are as many columns as frames, up to
+//    kSparklineColumns.
+// 2. Give each column a block. The range from the least column to the most is
+//    cut into eight equal parts, one per block, from the lowest. A column takes
+//    the block of the part that it falls in. The most itself lies at the end of
+//    the last part, and takes the highest block.
+//
+// With columns from 10 s to 16 s, each part is 0.75 s wide. A column of 11 s
+// falls in the second part, from 10.75 s to 11.5 s, and draws ▂.
 
 #include "stats_spread.h"
 
@@ -25,7 +38,7 @@
 namespace umbra::stats {
 namespace {
 
-// The rank of the 95th percentile, as a share of the frames.
+// How far along the sorted times the 95th percentile is.
 constexpr base::quantity::Fraction kPercentileShare(0.95F);
 
 // The blocks of a sparkline, from the lowest to the highest.
@@ -45,7 +58,8 @@ std::vector<Seconds> Columns(std::span<const Seconds> times) {
   return folded;
 }
 
-// The block that draws `time` between `least` and `most`.
+// The block that draws `time`, where `least` draws the lowest block and `most`
+// the highest. It is the lowest when the two are the same.
 std::string_view BlockOf(Seconds time, Seconds least, Seconds most) {
   if (most <= least) {
     return kBlocks.front();

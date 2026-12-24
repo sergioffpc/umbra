@@ -2,14 +2,16 @@
 // Copyright The Umbra Authors
 //
 // How `umbra stats` finds a scene's runs, and chooses what to show of them.
-// See apps/umbra/commands/stats.h for the steps.
+// apps/umbra/commands/stats.h gives the steps.
 //
 // The runs and the base are each a scene, a settings' name and a root. The
-// base's three default to the runs' own. A base of the stage's settings
-// thus takes the name the runs' stage gives, and the command reads no
-// stage of the base.
-// The command line that renders either side names --render-settings when
-// that side's stage may not choose it.
+// three of the base are by default those of the runs. So when the runs take
+// their settings from the stage, the base takes the same name, and the command
+// reads no stage of the base.
+//
+// An error may name the `umbra render` command that makes the runs of one side.
+// That command line has --render-settings when the stage of that side may not
+// choose the same settings.
 
 #include "commands/stats.h"
 

@@ -1,26 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the umbra app parses its command line and formats its help. See
-// command_line.h.
+// How umbra's command line is parsed, and how its help is laid out.
+// command_line.h says what the parser accepts.
 //
-// 1. A Parser for the program's global options consumes options until the
-//    first argument that is not an option. That argument names the command.
-// 2. A second Parser, for that command's spec, consumes the rest. Options
-//    and arguments come in any order. After "--", every argument is a plain
-//    argument.
+// 1. A Parser for the program's global options takes options until the first
+//    argument that is not one. That argument names the command.
+// 2. A second Parser, for that command, takes the rest. Options and arguments
+//    come in any order. After "--", everything is an argument.
 // 3. The Parser looks up each option:
 //    a. A long option goes by its name: --name or --name=value.
-//    b. A run of short flags (-qh) goes one letter at a time. A value option
-//       in the run takes the rest of the run, or the next argument, as its
-//       value.
+//    b. A group of short options (-qh) goes one letter at a time. An option in
+//       it that takes a value takes the rest of the group, or the next
+//       argument.
 //    c. A value must be among the option's choices, when it has any. An
-//       argument must be among the command's argument choices, when it has
-//       any.
-// 4. The help lays out the usage line from the specs. The line wraps at 80
-//    columns, under its first token. The help lists the choices of the
-//    arguments, when they have any. It lists each option with its help at
-//    column 28, or on the next line when the option's names are wider.
+//       argument must be among the command's argument choices, when it has any.
+// 4. The help starts with the usage line, made from the tables. The line wraps
+//    at 80 columns, under its first token. Then come the choices of the
+//    arguments, if any, and each option. The text of an option starts at column
+//    28, or on the next line when the option's names are too wide.
 
 #include "command_line.h"
 

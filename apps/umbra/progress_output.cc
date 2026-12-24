@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// umbra's progress output. Each phase shown has a timer thread, which reads
-// the phase's two relaxed counters and draws or writes its line. The threads
-// that do the work only add to a counter. See apps/umbra/progress_output.h
-// for what the lines look like.
+// umbra's progress output. The threads that do the work only add to a counter.
+// Each phase shown has a timer thread, which reads the phase's counters of the
+// work done and of the total, and draws or writes its line. See
+// apps/umbra/progress_output.h for what the lines look like.
 //
 // 1. ConfigureProgress reads whether stderr is a terminal, and installs the
 //    sink. When progress is hidden, the sink shows only notices.
 // 2. When a library begins a phase, the sink starts the phase's timer thread.
 //    Every 100 ms the thread shows the line:
-//    a. On a terminal, it reads the machine's counters into the phase's
-//       window of samples, and redraws the line in place, with the
-//       machine's lines below it. The phase's marks of the figures of
-//       waiting carry from one redraw to the next.
+//    a. On a terminal, it reads the machine's counters into the phase's window
+//       of samples. Then it draws the line again in place, with the machine's
+//       lines below it. The phase remembers which figures it marked, from one
+//       redraw to the next.
 //    b. Elsewhere, it writes a line when the work reaches a further tenth of
 //       the total, below 100%.
-// 3. When the library ends the phase, finished or failed, the sink stops the
-//    timer thread. The thread wakes at once through its stop token. Then the
-//    sink writes the phase's last line. Core may end a phase that it never
-//    began, one whose line was to show later. That phase has no timer thread,
-//    and writes only its last line.
-// 4. On a terminal, a notice ends the line drawn in place, through the
-//    writer's suffix. Off a terminal or with progress hidden, a notice set
-//    where none was set is logged once, at info.
+// 3. When the library ends the phase, the sink stops the timer thread, which
+//    wakes at once through its stop token. Then the sink writes the phase's
+//    last line. A phase may end before its line was ever to show
+//    (ProgressLine::kLater). Such a phase has no timer thread, and writes only
+//    its last line.
+// 4. On a terminal, a notice ends the line drawn in place, through the writer's
+//    suffix (stderr_output.h). Off a terminal or with progress hidden, a notice
+//    set where none was set is logged once, at info.
 
 #include "progress_output.h"
 
@@ -283,8 +283,8 @@ class ShownPhase {
   std::jthread timer_;
 };
 
-// The sink of diagnostic's phases. It holds the phases shown, each with its
-// timer thread, and the notice on their line.
+// The sink of umbra's phases. It holds the phases shown, each with its timer
+// thread, and the notice set last off a terminal.
 class StderrProgress final : public base::diagnostic::ProgressSink {
  public:
   // Shows phases on `output` from this call on, with the machine's lines

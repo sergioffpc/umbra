@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The stderr of a test of umbra's diagnostics, pointed at a file in memory.
-// The file comes from memfd_create, and dup2 points stderr at it for the
-// test's duration. The test then reads back what umbra writes. The file is
-// not a terminal, so umbra writes as it does to a log file or a pipe.
+// Reads back what a test writes on stderr.
+//
+// umbra writes its log and its progress on stderr. A test wants to compare that
+// text with what it should be. So StderrCapture makes a file that lives only in
+// memory (memfd_create), and points stderr at it (dup2) while the test runs.
+// The test then reads the file. The file is not a terminal, so umbra writes as
+// it does to a log file or a pipe.
 
 #pragma once
 

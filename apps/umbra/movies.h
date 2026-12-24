@@ -1,37 +1,65 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The movies that `umbra encode` makes of the runs of one scene and one
-// render settings (docs/adr/0030-a-run-writes-into-its-own-directory.md).
-// It makes one movie for each render product whose productName holds a
-// frame token. The movie takes the frames it finds in every run directory
-// of the frames (include/umbra/coordinator/directory/run_directory.h). So the
-// frames that the tasks of a render farm render make one movie, though each
-// task has its own run directory (`1-24/`, `25-48/`).
+// The plan of the movies that `umbra encode` makes: which movies, from which
+// frames, into which files
+// (docs/adr/0030-a-run-writes-into-its-own-directory.md).
+// include/umbra/movie/encode.h owns what a movie is and how it is encoded.
 //
-// The movie is `<product>.mp4` in the settings' directory, beside the run
-// directories. A movie is never replaced: `umbra encode` refuses a movie
-// that exists, until someone deletes it. It refuses a frame found in two run
-// directories, rather than take it from either. It refuses a frame missing
-// between the first and the last as it reads the frames
-// (include/umbra/movie/encode.h, which also says how a movie is encoded).
+// The problem. A render of an animation leaves thousands of image files. They
+// belong to several render products, the images that the scene asks for, such
+// as a color image and one of depths. On a render farm, each task has written
+// its share of the frames into a run directory of its own
+// (include/umbra/coordinator/directory/run_directory.h). Somebody has to sort
+// out which files make one movie, and in which order.
 //
-// The stage names the products. So `umbra encode` tells a product renamed
-// since the run, or never rendered, apart from one whose frames are missing. A
-// product's frames are the files whose names its productName gives for
-// some frame. The tokens $F, $F4 and $FF match any frame number (see
-// ExpandFrame in include/umbra/contract/product/outputs.h). The movie's name is
-// the product's file name without its frame token, its extension and the
-// separators the token leaves. So `beauty.$F4.exr` makes `beauty.mp4`. The
-// movie goes in the directory where the product's name stops being fixed,
-// resolved against the settings' directory. Settings without products
-// render an implicit product, `<scene>.<frame>.exr`, whose movie is
-// `<scene>.mp4`.
+// The solution. The scene says how it names the files of each product. So umbra
+// reads the names from the scene, and looks in every run directory for files
+// that have them:
 //
-// A movie shows one layer of its frames. By default it is the product's
-// first var whose source is the denoised color (sourceName denoised). Else
-// it is the product's first var of the color. The names of the var prims do
-// not matter. The implicit product's one var is color.
+//   output/shot010/final/          the settings' directory
+//   ├── 1-24/                      a run directory
+//   │   ├── beauty.0001.exr ─┐
+//   │   └── ...              │
+//   ├── 25-48/               ├──▶  one movie
+//   │   ├── beauty.0025.exr ─┘
+//   │   └── ...
+//   └── beauty.mp4                 the movie
+//
+// Finding the frames. The productName of a product holds a frame token, such as
+// `$F4` in `beauty.$F4.exr`. A render puts the frame's number in its place
+// (ExpandFrame in include/umbra/contract/product/outputs.h). Here the token
+// stands for any number, so the name is a pattern, and every file that fits it
+// is a frame. A product without a token has one image per run, which makes no
+// movie.
+//
+// Since the names come from the scene, umbra notices a product without a single
+// file. It was renamed since the render, or never rendered, and umbra says so.
+//
+// Settings without a product render the implicit product, named after the
+// scene: `<scene>.<frame>.exr`. Its movie is `<scene>.mp4`.
+//
+// The name of the movie. It is the product's file name, without the extension
+// and the token, and without a separator (`.`, `_`, `-` or a space) that is
+// left at either end. So `beauty.$F4.exr` gives `beauty.mp4`. The movie goes
+// beside the run directories. When the productName has directories before the
+// token, such as `color/beauty.$F4.exr`, the movie goes into the same
+// directories there: `color/beauty.mp4`.
+//
+// What umbra refuses. It never guesses which file is meant, and destroys
+// nothing:
+//
+// - A frame that two run directories hold. Either could be the right one.
+// - A movie that exists already. The user deletes it to encode again.
+// - A frame that is missing between the first and the last. The encoder finds
+//   that out, once it reads the frames.
+//
+// What the movie shows. An image file has several layers, one for each render
+// var, such as the color and the depth
+// (include/umbra/contract/product/render_vars.h). A movie shows one. It is the
+// first var whose source is the denoised color, the color cleaned of its grain,
+// or else the first var whose source is the color. The source decides, and not
+// the name that the scene gives the var.
 
 #pragma once
 
@@ -57,7 +85,9 @@ struct PlannedMovie {
   std::string product;
   // The movie's file, `<product>.mp4`.
   std::filesystem::path file;
-  // The paths of the product's frames, in the order of their names.
+  // The paths of the product's frames, in the order of their names as text.
+  // "beauty.10.exr" comes before "beauty.9.exr", so this is not the order of
+  // their time codes. The encoder sorts them by the time code in each file.
   std::vector<std::string> frames;
   // The directories that hold the product's frames, one per run that holds
   // any. The errors about its frames name them.
