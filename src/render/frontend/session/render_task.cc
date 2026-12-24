@@ -1,34 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render task syncs and renders a frame here.
+// How the render task takes a frame through HdEngine::Execute, and finishes it
+// later. src/render/frontend/session/render_task.h says when Hydra calls each
+// function, and why.
 //
 // 1. Sync reads the render tags of the settings' purposes. Then it has the
 //    delegate choose the shutter, then the dicing view over the shutter,
 //    then place the lights over the shutter.
 // 2. Prepare keeps the render index.
-// 3. Execute runs after the commit, and takes what was committed from the
-//    delegate. If the commit failed, it returns at once and keeps the error,
-//    which the session reports. Otherwise it gives the frame in progress the
-//    render settings, the frame parameters and the change set. Then it
-//    begins the frame. The render passes read the settings and the
-//    parameters that the frame owns.
-// 4. Begin creates a render pass for each of the frame's products. The frame
-//    before may still render. Then, for each product in turn:
+// 3. Execute runs after the commit's build, and takes what it gave from the
+//    delegate. If the build failed, Execute keeps the error, which the session
+//    reports, and returns. Otherwise it gives the frame in progress the render
+//    settings, the frame parameters and the change set. The render passes read
+//    the first two from there. Then it calls Begin.
+// 4. Begin makes a render pass for each of the frame's products. The frame
+//    before may still render, with passes of its own. Then, for each product in
+//    turn:
 //    a. Bind makes the product's buffers, set to 0, and the pass state that
-//       binds them.
-//    b. The product's feed comes from the render node's ProductPasses.
-//    c. The product's pass prepares its render into the bound buffers.
-//    The first product that fails to prepare fails the frame before any
-//    product renders. The frame is held for the frame pipeline until the
-//    session commits it. The pipeline is created with the first frame.
-// 5. The frame pipeline has each device commit the frame's change set as it
-//    moves to the frame. Then the device renders the products. The pipeline
-//    tells the frame as each product starts, becomes the oldest, and is
-//    finished. The frame tells the product's pass. The pass keeps its
-//    figures in the product's statistics.
-// 6. Finish finishes the frame handed on, on the calling thread. It finishes
-//    each product in order, once every device has returned from it. A
+//       says which buffer holds which render var.
+//    b. The render node's ProductPasses gives the product's feed, from which
+//       the devices take the product's sample passes.
+//    c. The product's render pass prepares its render into the buffers.
+//    When a product cannot be prepared, the frame fails before any product
+//    renders. Otherwise the frame is held for the frame pipeline until the
+//    session commits it. The first frame creates the pipeline.
+// 5. The frame pipeline has each device commit the change set as it moves to
+//    the frame, and then render the products. It tells the frame as each
+//    product starts, becomes the oldest, and is finished. The frame tells the
+//    product's render pass, which keeps its figures in the product's
+//    statistics.
+// 6. Finish finishes the frame that the devices have, on the calling thread. It
+//    finishes each product in order, once every device has returned from it. A
 //    device's error fails the frame. Otherwise the first product that failed
 //    fails it.
 
@@ -78,8 +81,8 @@
 namespace umbra::render::frontend::session {
 namespace {
 
-// The path of the task. The path is not in the render index. The task names
-// its render buffers under it.
+// The path of the task, in the style of a prim's. The render index knows no
+// such path. The task names its render buffers under it.
 const pxr::SdfPath& TaskPath() {
   static const pxr::SdfPath kPath("/__umbraRenderTask");
   return kPath;
@@ -176,8 +179,8 @@ RenderTask::RenderTask(delegate::RenderDelegate& delegate,
 void RenderTask::Sync(pxr::HdSceneDelegate* UMBRA_NULLABLE /*delegate*/,
                       pxr::HdTaskContext* /*context*/,
                       pxr::HdDirtyBits* dirty_bits) {
-  // Hydra syncs the sprims before the tasks, and the rprims after. The
-  // sprims are the render settings, the cameras and the lights.
+  // By now Hydra has synced the render settings, the cameras and the lights.
+  // It syncs the meshes after this.
   render_tags_ = delegate_->RenderTags(settings_);
   delegate_->ChooseShutter(settings_);
   delegate_->ChooseDicing(settings_);
@@ -191,7 +194,7 @@ void RenderTask::Prepare(pxr::HdTaskContext* /*context*/,
 }
 
 void RenderTask::Execute(pxr::HdTaskContext* /*context*/) {
-  // CommitResources ran between the syncs and the execution of the tasks.
+  // CommitResources has run since the syncs, and built the change set.
   std::optional<std::expected<delegate::Committed, base::core::Error>>
       committed = delegate_->TakeCommitted();
   if (!committed.has_value()) {

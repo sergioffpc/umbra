@@ -1,45 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests a render end to end (include/umbra/render/frontend/session/session.h).
-// Each test takes a USD stage through these steps
-// (tests/render/frontend/session/stage_render.h):
+// Tests a render end to end (include/umbra/render/frontend/session/session.h):
+// from the text of a scene to the numbers in the pixels. Other tests check each
+// part alone. These check that the parts fit together, and that what a scene
+// says is what a device renders.
 //
-// 1. The test writes the stage as text, and opens it in a Session on cpu0.
+// The steps of a test (tests/render/frontend/session/stage_render.h):
+//
+// 1. The test writes a stage, a scene as OpenUSD holds it, as text. It opens
+//    the stage in a Session on the CPU device cpu0.
 // 2. The session syncs the stage through Hydra. It commits the stage's
 //    geometry, materials and camera to the device.
-// 3. The render task renders the stage. It hands out every pass at once,
-//    and keeps the film whole.
+// 3. The device renders the stage. StageRender hands out every sample pass at
+//    once, and keeps the film whole.
 //
-// Each test of one frame compares the buffers with a value derived from
-// the scene alone, by geometry or by symmetry. It never compares with an
-// image that an earlier render gave.
+// How a test knows the right answer. Each test of one frame works it out from
+// the scene alone, by geometry or by symmetry. It never compares with an image
+// that an earlier render gave, since that image may be wrong too.
 //
-// The tests of an edit render a frame, edit the stage, and render the next
-// frame. The session syncs only what the edit changed. The device applies
-// that change, as a change set, to the render data it holds
-// (docs/adr/0013-devices-render-from-their-own-memory.md). The test
-// compares that frame with a render of the edited stage from scratch, which
-// builds the render data whole. The two agree up to rounding, whatever the
-// scene looks like. Each kind of edit has a test:
+// What a pixel holds. A pixel is the mean of its samples. Each sample follows
+// one ray from the camera into the scene
+// (include/umbra/render/backend/camera/camera_rays.h). The tests read four
+// render vars, the quantities that an image holds per pixel
+// (include/umbra/contract/product/render_vars.h):
+//
+// - The color var holds the light that comes back along the ray, in CIE XYZ
+//   (include/umbra/base/colorimetry/colorimetry.h). It is black where the ray
+//   meets nothing, unless a dome shows there: a light all around the scene.
+// - The albedo var holds the base color of what the ray meets first.
+// - The depth var holds the distance along the ray to it, in meters.
+// - The normal var holds the direction that the surface faces there. The
+//   direction is on the side that the ray comes from.
+//
+// The samples of a pixel land around its center, up to 0.75 pixels to each side
+// (include/umbra/render/backend/pixel/pixel_filter.h). So a pixel also sees a
+// little of its neighbors.
+//
+// The tests of an edit. A session converts only what changed since the frame
+// before, and the device applies only that change to what it holds
+// (docs/adr/0013-devices-render-from-their-own-memory.md). A mistake there
+// would leave something old in the image. So these tests render a frame, edit
+// the stage, and render the next frame. They compare it with a render of the
+// edited stage from scratch, which has nothing old to keep. The two agree up to
+// rounding. Each kind of edit has a test:
 //
 // - a light moved;
 // - a material's parameter changed;
 // - a mesh's transform changed;
 // - a prim added and one removed.
-//
-// A pixel holds the mean over its samples. Each sample is a camera ray
-// traced to its first hit (include/umbra/contract/film/film_layout.h):
-//
-// - The color var holds the direct light the ray carries, in CIE XYZ. It
-//   is black where the ray meets nothing, unless a dome shows there.
-// - The albedo var holds the base color of what the ray meets.
-// - The depth var holds the distance along the ray, in meters.
-// - The normal var holds the geometric normal at the hit, facing the ray.
-//
-// The pixel filter spreads a pixel's samples over the pixel. It is a
-// Blackman-Harris window 1.5 pixels wide, so 0.75 pixels on each side of
-// the pixel's center (include/umbra/render/backend/pixel/pixel_filter.h).
 //
 // Other tests check what the sync makes of the stage:
 //
@@ -47,8 +56,7 @@
 // - Meshes of a broken topology are left out.
 // - A point instancer places each copy at its own distance. It blurs a copy
 //   that moves.
-// - Motion blur averages a moving edge over the shutter. Each pixel takes
-//   the part of the shutter for which the edge covers it.
+// - Motion blur averages a moving edge over the time that the shutter is open.
 // - A point light, a parallel distant light, the sun and a dome each light
 //   the plane as their units say. A ray that meets nothing sees the dome.
 // - A light whose IES profile is broken warns, and renders without the
@@ -60,15 +68,21 @@
 //   the commit of a stage that holds every kind of prim. Its only warnings
 //   are about the lights that no device samples as authored.
 //
-// One more test checks the delegate's edge. An exception thrown inside
-// OpenUSD, while the render plan is read, comes back as an error. It does
-// not pass through the caller, which is built without exceptions.
+// The last tests check how the render settings are found, and the delegate's
+// edge (include/umbra/render/frontend/delegate/edge.h). An exception thrown
+// inside OpenUSD, while the render plan is read, comes back as an error. It
+// does not pass through the caller, which is built without exceptions.
 //
-// The stages are in centimeters (metersPerUnit = 0.01). So every distance
-// that the buffers hold, in meters, checks the conversion from the stage's
-// units too. The camera sits at the origin and looks down -Z. The stages of
-// one frame render 9 × 9 pixels. An odd resolution puts the center of the
-// middle column, column 4, on the camera's axis.
+// The stages are in centimeters (metersPerUnit = 0.01), and umbra renders in
+// meters. So every distance in the images checks that conversion too. The
+// camera sits at the origin and looks down -Z:
+//
+//      camera                      plane
+//        ●────────▶ -Z               │
+//        ├────────── 250 cm ─────────┤
+//
+// The stages of one frame render 9 × 9 pixels. With an odd number of pixels,
+// one column has its center on the camera's axis: the middle one, column 4.
 
 #include <gtest/gtest.h>
 #include <pxr/base/gf/vec3d.h>
@@ -131,7 +145,9 @@ constexpr std::size_t kMiddle = kResolution / 2;
 // centimeters and in meters.
 constexpr double kDistanceUnits = 250.0;
 constexpr float kDistance = 2.5F;
-// The plane's diffuseColor, a neutral gray: ρ in every channel.
+// The plane's diffuseColor, a neutral gray. It is the albedo, the share of the
+// light that the plane sends back: a half, in every channel. The comments below
+// call it ρ.
 constexpr float kAlbedo = 0.5F;
 // The floats a color var's pixel takes: RGBA.
 constexpr std::size_t kColorChannels = 4;
@@ -277,10 +293,10 @@ std::size_t IndexOf(std::size_t column, std::size_t row, std::size_t channels) {
 }
 
 // A plane that fills an orthographic view holds the plane's values in
-// every pixel, up to rounding. Every ray meets the plane at the same
-// distance and with the same normal. So every sample of every pixel is the
-// same, except for the wavelengths it sees the color at. Each value comes
-// from the scene:
+// every pixel, up to rounding. In that view all rays run side by side, so every
+// ray meets the plane at the same distance and with the same normal. So every
+// sample of every pixel is the same, except for the wavelengths it sees the
+// color at. Each value comes from the scene:
 //
 // - The albedo is the diffuseColor, ρ, a neutral gray. Any conversion into
 //   ACEScg leaves it as it is, since a change of RGB primaries keeps white
@@ -317,17 +333,34 @@ TEST(SessionTest,
   }
 }
 
-// A plane under a rect light has the luminance of the light's form factor.
-// This checks what the sync makes of a light: its units, its terms, its
+// A plane under a rect light is as bright as the light's size and place say.
+// This checks what the sync makes of a light: its units, its brightness, its
 // place and the side it emits from.
 //
-// The rect light is 1 m by 0.6 m, 1 m in front of the plane, beside the
-// view. Its intensity is 2 nits and its exposure 1 stop. So its luminance
-// is L = 4 nits. It spans 0.3 to 1.3 m along X, and -0.3 to 0.3 m along Y.
-// Its form factor F, from the point the camera looks at, is twice the
-// difference of two rects with a corner on the light's axis
-// (tests/render/backend/integrator/form_factors.h). The plane has this
-// luminance:
+// The light's brightness. The rect light has an intensity of 2, so 2 nits, the
+// unit of how bright a surface looks
+// (include/umbra/render/frontend/delegate/light.h). Its exposure of 1 stop
+// doubles that. So its luminance is L = 4 nits.
+//
+// The light's place. The rect light is 1 m by 0.6 m, 1 m in front of the plane,
+// beside the view. Seen from the point P that the camera looks at, it spans 0.3
+// to 1.3 m along X, and -0.3 to 0.3 m along Y. The form factor F is the share
+// of the view from P that the light fills
+// (tests/render/backend/integrator/form_factors.h). A formula gives it for a
+// rect with a corner straight in front of P. The light is made of four such
+// rects:
+//
+//       ┌───────────┬───────────────┐  0.3
+//       │  no light │  upper half   │
+//     P ●───────────┼───────────────┤  0
+//       │  no light │  lower half   │
+//       └───────────┴───────────────┘  -0.3
+//       0          0.3             1.3
+//
+// The upper half is the rect from P to 1.3 m, less the rect from P to 0.3 m.
+// The lower half is the same, so F is twice that difference.
+//
+// The plane sends back the share ρ of the light it gets. So its luminance is:
 //
 //   ρ · L · F
 TEST(SessionTest, PlaneUnderARectLightHasTheLightOfItsFormFactor) {
@@ -360,7 +393,8 @@ TEST(SessionTest, PlaneUnderARectLightHasTheLightOfItsFormFactor) {
                            {.rgb = {1.0F, 1.0F, 1.0F}},
                            backend::spectrum::SpectralKind::kIlluminant)
                            .deviations.at(1);
-  // One sample is at most A / (π d²), for an area of 0.6 m² at 1 m or more.
+  // One sample of the form factor is at most A / (π d²), for a light of area
+  // A = 0.6 m² at a distance d of 1 m or more.
   EXPECT_NEAR(luminance / (4.0 * static_cast<double>(kAlbedo)), factor,
               backend::integrator::testing::FactorTolerance(
                   factor, {
@@ -370,7 +404,8 @@ TEST(SessionTest, PlaneUnderARectLightHasTheLightOfItsFormFactor) {
                           }));
 }
 
-// Returns the mean luminance Y over every pixel of the render's color var.
+// Returns the mean luminance over every pixel of the render's color var. The
+// luminance is Y, the second channel of CIE XYZ.
 double MeanLuminanceOf(const StageRender& render) {
   const std::vector<float> color = PixelsOf(render, "color");
   constexpr std::size_t kPixels = kResolution * kResolution;
@@ -383,8 +418,9 @@ double MeanLuminanceOf(const StageRender& render) {
 }
 
 // How far the mean luminance of `samples` samples per pixel may lie from
-// `expected`. `largest` bounds one sample's luminance. The wavelengths add
-// the spread of white light (tests/render/backend/integrator/form_factors.h).
+// `expected`, by chance alone. `largest` bounds one sample's luminance. Each
+// sample sees the light at a few wavelengths only, which adds to the spread
+// (tests/render/backend/integrator/form_factors.h).
 double LuminanceTolerance(double expected, double largest, int samples) {
   const double noise = backend::integrator::testing::NoiseOf(
                            {.rgb = {1.0F, 1.0F, 1.0F}},
@@ -402,10 +438,17 @@ double LuminanceTolerance(double expected, double largest, int samples) {
 // A sphere light treated as a point lights the plane as a point does. This
 // checks that the sync reads treatAsPoint, and the point's intensity.
 //
-// The sphere's radius is 10 cm and its intensity 2 nits. As a point, its
-// intensity is J = L π r² = 0.02π cd. It lies 1 m in front of the plane, on
-// the camera's axis, and no camera ray meets it. The plane faces it, so the
-// plane receives E = J / d² lux, and has the luminance ρ E / π.
+// 1. The sphere has a radius r of 10 cm and a luminance L of 2 nits. From any
+//    side it looks like a disk of area π r². So the light it sends in one
+//    direction, its intensity in candelas, is J = L π r² = 0.02π cd.
+// 2. The point lies d = 1 m in front of the plane, on the camera's axis. The
+//    light spreads with the distance, so the plane receives E = J / d² lux
+//    where it faces the point.
+// 3. A matte surface spreads the light it sends back over all directions
+//    (include/umbra/render/backend/material/lambert.h). So its luminance is
+//    ρ E / π = 0.02 ρ.
+//
+// No camera ray meets the point, so the image shows the plane alone.
 TEST(SessionTest, PlaneUnderAPointLightHasTheLightOfItsIntensity) {
   constexpr int kSamples = 256;
   const auto render =
@@ -424,8 +467,9 @@ TEST(SessionTest, PlaneUnderAPointLightHasTheLightOfItsIntensity) {
               LuminanceTolerance(expected, expected, kSamples));
 }
 
-// A distant light of angle 0 shining down on the plane gives it its
-// intensity in lux, E = 2. The plane has the luminance ρ E / π.
+// A distant light is so far away that its rays run side by side. With an angle
+// of 0, it gives a plane that faces it its intensity as lux: E = 2, whatever
+// the distance. The plane has the luminance ρ E / π.
 TEST(SessionTest, PlaneUnderAParallelDistantLightHasItsIlluminance) {
   constexpr int kSamples = 256;
   const auto render =
@@ -442,9 +486,11 @@ TEST(SessionTest, PlaneUnderAParallelDistantLightHasItsIlluminance) {
               LuminanceTolerance(expected, expected, kSamples));
 }
 
-// A normalized distant light of the sun's angle, 0.53°, gives a plane that
-// faces it its intensity in lux, whatever its angle. Its directions are
-// drawn over its cone, and weighed against the BSDF's.
+// The sun, a normalized distant light that looks 0.53° wide, gives a plane that
+// faces it its intensity as lux: E = 2. "Normalized" means that the light is
+// spread over the light's disk, so a wider disk is dimmer and gives as much
+// (include/umbra/render/backend/light/emitter.h). The plane has the luminance
+// ρ E / π, as under a parallel light.
 TEST(SessionTest, PlaneUnderTheSunHasItsIlluminance) {
   constexpr int kSamples = 256;
   const auto render =
@@ -461,11 +507,18 @@ TEST(SessionTest, PlaneUnderTheSunHasItsIlluminance) {
               LuminanceTolerance(expected, 1.01 * expected, kSamples));
 }
 
-// A plane under a dome of L nits sees the dome over its whole hemisphere. It
-// receives π L lux, and has the luminance ρ L. Light drawn from the dome and
-// directions drawn by the BSDF share the estimate by multiple importance
-// sampling. One sample is at most 4 ρ L: a direction drawn from the dome,
-// straight up, of density 1/(4π) for half the weight.
+// A plane under a dome sees the dome in every direction it faces. When the dome
+// has L nits everywhere, a surface that sends back all the light it gets looks
+// as bright as the dome. This one sends back the share ρ, so it has the
+// luminance ρ L.
+//
+// One sample is at most 4 ρ L. The brightest comes from a direction drawn from
+// the dome, straight out from the plane. The dome's directions are drawn evenly
+// over a whole sphere, with the density 1/(4π)
+// (include/umbra/render/backend/density/density.h). The plane sends back
+// ρ L / π of the light from there, and dividing it by the density gives 4 ρ L.
+// The directions drawn by the surface share the estimate, which keeps every
+// sample below that.
 TEST(SessionTest, PlaneUnderADomeHasTheDomesLuminanceTimesItsAlbedo) {
   constexpr int kSamples = 1024;
   const auto render =
@@ -520,10 +573,12 @@ void ExpectScaled(std::span<const float> exposed, std::span<const float> plain,
   }
 }
 
-// A camera's physical exposure scales the light that reaches the film. An
-// exposure of 1 stop doubles every pixel's light, sample for sample. The
-// alpha, the albedo, the depth and the normal hold no light, and stay as
-// they are.
+// A camera's exposure says how much light its film takes in, as the exposure
+// time and the f-stop of a real camera do
+// (include/umbra/render/frontend/delegate/camera_prim.h). It scales the light
+// that reaches the film. An exposure of 1 stop doubles every pixel's light,
+// sample for sample. The alpha, the albedo, the depth and the normal hold no
+// light, and stay as they are.
 TEST(SessionTest, TheCamerasExposureScalesTheLightAndNothingElse) {
   const auto plain = Rendered(DomeStageSeenWith(""));
   const auto exposed = Rendered(DomeStageSeenWith("float exposure = 1"));
@@ -562,10 +617,10 @@ TEST(SessionTest, AnExposureFStopOfZeroWarnsAndRendersUnexposed) {
 }
 
 // A sample that is not finite is dropped whole, before the film takes it.
-// The plane's base color is NaN, so every sample that meets it is. Every
-// ray meets the plane, so the device drops every sample, and counts them.
-// No pixel keeps a sample: each holds the zeros of none, and nothing of the
-// NaN.
+// Otherwise one such sample would spoil the mean of its pixel for good. The
+// plane's base color is NaN, a float that is no number, so every sample that
+// meets the plane is NaN too. Every ray meets it, so the device drops every
+// sample, and counts them. No pixel keeps a sample, so none holds a NaN.
 TEST(SessionTest, ASampleThatIsNotFiniteIsDroppedAndCounted) {
   constexpr int kSamples = 4;
   std::string stage = StageText(Projection::kOrthographic, -1000.0, kSamples);
@@ -620,29 +675,36 @@ TEST(SessionTest, EmptyViewIsBlackAndInfinitelyFar) {
   }
 }
 
-// An edge through the pixel centers covers half of each pixel. The test
-// uses an orthographic camera. A plane's edge runs down the camera's axis,
-// x = 0, through the centers of the middle column's pixels. The pixel
-// filter is symmetric about a pixel's center. So a sample falls on the
-// plane's side with probability exactly 1/2. The middle column's albedo is
-// the mean of the base colors its samples meet. It is the Monte Carlo
-// estimate of ρ/2.
+// An edge through the pixel centers covers half of each pixel. The plane
+// begins at x = 0, on the camera's axis, so its edge runs down the middle of
+// column 4:
 //
-// Each sample is ρ or 0: a Bernoulli variable of p = 1/2, scaled by ρ. Its
-// variance and the standard deviation of a mean of N samples are:
+//   column     3       4       5
+//          │       │   ▒▒▒▒│▒▒▒▒▒▒▒│   ▒ the plane
+//          │       │   ▒▒▒▒│▒▒▒▒▒▒▒│
+//                      ▲
+//                    x = 0
 //
-//   ρ² · p(1 − p) = ρ²/4
+// The middle column. A pixel's samples land on both sides of its center alike.
+// So a sample falls on the plane with a chance of exactly one half, and then
+// has the albedo ρ. Else it has 0. The pixel is the mean of its samples, near
+// ρ/2.
+//
+// How near. The mean of N samples is off by chance, and less so for more
+// samples. The standard deviation σ says how far it typically lies from ρ/2
+// (include/umbra/render/backend/sampler/sampler.h). For samples that are ρ or 0
+// with equal chance, and independent of one another, it is
+//
 //   σ = ρ / (2√N)
 //
-// The sampler stratifies its samples, which only lowers the variance. So
-// σ bounds it. The tolerance is 4σ. A correct render exceeds it in a pixel
-// with probability below 10⁻⁴. At N = 1024, σ = ρ/64.
+// With N = 1024, σ is ρ/64. umbra spreads its samples evenly, which only lowers
+// σ. The test allows 4σ. A correct render goes beyond it in fewer than 1 of
+// 10,000 pixels.
 //
-// Away from the edge, every sample agrees. Some columns' filters lie wholly
-// on the plane, from column 5 on. Column 5's samples come no closer than
-// 0.25 pixels to the edge. Those columns are ρ at 2.5 m. The columns wholly
-// off the plane, up to column 3, are black. The middle column's depth is
-// infinite, as some of its samples miss.
+// The other columns. The samples of column 5 reach 0.75 pixels to the left of
+// its center, and the edge is 1 pixel away. So from column 5 on, every sample
+// meets the plane, at 2.5 m. Up to column 3, none does, and the pixels are
+// black. The middle column's depth is infinite, as some of its samples miss.
 TEST(SessionTest, EdgeThroughPixelCentersCoversHalfOfEachPixel) {
   constexpr int kSamples = 1024;
   const auto render =
@@ -671,24 +733,34 @@ TEST(SessionTest, EdgeThroughPixelCentersCoversHalfOfEachPixel) {
   }
 }
 
-// A pinhole camera's depth is the distance along the ray. So depth grows
-// toward the image's corners. A plane fills the camera's view, at distance
-// d along the axis. A ray leaves the lens at an angle θ to the axis. It
-// meets the plane after this distance along the ray:
+// A pinhole camera's depth is the distance along the ray. All of its rays
+// leave from one point, so a ray to the image's corner is longer than the one
+// down the axis:
 //
-//   d / cos θ = d · √(1 + tan²θ)
+//                               ╱│ the plane
+//                       ray  ╱   │
+//                         ╱      │ t · d
+//                      ╱         │
+//                   ╱            │
+//     camera     ●───────────────┤ axis
+//                        d
 //
-// A sample at screen offset (s_x, s_y) from the axis, on the plane z = -1
-// (include/umbra/render/backend/camera/camera_rays.h), has this angle:
+// The plane lies at the distance d along the axis. Say a ray moves t sideways
+// for each unit that it goes forward. At the plane, it is t · d away from the
+// axis. By Pythagoras, its length is
 //
-//   tan²θ = s_x² + s_y²
+//   √(d² + (t · d)²) = d · √(1 + t²)
 //
-// A pixel spans a / (F · R) of the screen. Here a is the aperture, F the
-// focal length and R the resolution. A pixel's samples lie within 0.75
-// pixels of its center along each axis. So the pixel's depth, their mean,
-// lies between d · √(1 + tan²θ) at the nearest and the farthest points of
-// that square. For the middle pixel, the nearest point is the axis itself,
-// at d.
+// The sideways step t. It has a part s_x across and a part s_y down, and by
+// Pythagoras again t² = s_x² + s_y². One pixel is a step of a / (F · R), with a
+// the aperture, F the focal length and R the pixels across
+// (include/umbra/render/backend/camera/camera_rays.h). Here it is
+// 20 / (50 · 9) = 0.044.
+//
+// The bounds. A pixel's samples lie within 0.75 pixels of its center, across
+// and down. So the pixel's depth, their mean, lies between the depths of the
+// nearest and the farthest points of that square. For the middle pixel, the
+// nearest point is the axis itself, at d.
 TEST(SessionTest, PinholeDepthIsTheDistanceAlongTheRay) {
   const auto render =
       Rendered(StageText(Projection::kPerspective, -1000.0, 16));
@@ -716,9 +788,11 @@ TEST(SessionTest, PinholeDepthIsTheDistanceAlongTheRay) {
   EXPECT_LE(corner, along(offset + kReach, offset + kReach) * (1.0 + 1e-5));
 }
 
-// The frames of a run over a still scene draw samples of their own. The
-// frame's number in the run chooses the samples. The test renders frames 0
-// and 1 at the same time code, of one sample each:
+// The frames of a run over a still scene draw samples of their own. If every
+// frame drew the same ones, each would repeat the same errors, and a movie
+// would show a still grain. The frame's number in the run chooses the samples
+// (include/umbra/render/backend/sampler/sampler.h). The test renders frames 0
+// and 1 at the same time code, with one sample per pixel:
 //
 // 1. The depth of the pinhole's plane varies with where in its pixel a ray
 //    leaves. So the two frames differ in every pixel off the axis. Only
@@ -909,8 +983,9 @@ std::vector<std::vector<float>> ImageOf(const StageRender& render) {
 
 // Whether two pixel values agree up to float rounding, relative to their
 // size. A pixel's running mean takes in its sample passes in the order the
-// device's threads finish them. That order varies from render to render.
-// An infinite depth, where every sample misses, agrees only with itself.
+// device's threads finish them. That order varies from render to render, and
+// floats added in another order round otherwise. An infinite depth, where a
+// sample misses, agrees only with itself.
 bool AgreeUpToRounding(float a, float b) {
   if (std::isinf(a) || std::isinf(b)) {
     return a == b;
@@ -1008,7 +1083,8 @@ TEST(SessionTest, MeshTransformEditedBetweenFramesShowsInTheNextFrame) {
 // Camera rays see a light's shape, in its color
 // (include/umbra/render/backend/light/light_shapes.h). So the edit shows. It
 // reaches the device as a new transform of the light. The device places the
-// light's shape again in its acceleration structure.
+// light's shape again in its acceleration structure, in which rays find what
+// they meet (include/umbra/device/memory/accel_update.h).
 TEST(SessionTest, LightMovedBetweenFramesShowsInTheNextFrame) {
   ExpectEditedFrameMatchesFreshRender([](const pxr::UsdStageRefPtr& stage) {
     stage->GetAttributeAtPath(pxr::SdfPath("/World/lamp.xformOp:translate"))
@@ -1251,9 +1327,11 @@ def Scope "Render"
 //
 // By frame 3, the session in order holds what the frames before left:
 //
-// - IDs that its ledger gave the triangle that came and went;
+// - the ids that its ledger, the record of what the device holds, gave the
+//   triangle that came and went;
 // - the hidden instance;
-// - a BVH refit around moved prims.
+// - a tree of boxes fitted again around the moved prims, not built for them
+//   (include/umbra/device/memory/accel_update.h).
 //
 // The fresh session builds all of it once. Nothing a sample computes may
 // depend on that difference (Determinism in docs/architecture.md). A render
@@ -1317,8 +1395,9 @@ std::string OrthographicStageWith(std::string_view prims, int samples = 4) {
   return stage;
 }
 
-// The width of a pixel in the orthographic view, in stage units. The view
-// is 20 tenths of a unit wide, so 2 cm. Column `column` is centered here:
+// The width of a pixel in the orthographic view, in stage units. The camera's
+// aperture is 20 tenths of a unit, so the view is 2 cm wide, from x = -1 to
+// x = 1. Column `column` is centered here:
 //
 //   x = -1 + (column + 1/2) · 2/9 cm
 //
@@ -1445,8 +1524,10 @@ TEST(SessionTest, APointInstancerPlacesEachCopy) {
             std::numeric_limits<float>::infinity());
 }
 
-// An IES profile of type C, with one horizontal angle. Its candelas fall
-// from 100 straight down to 50 sideways.
+// An IES profile, a lamp's measured brightness in each direction
+// (src/render/frontend/delegate/ies_profile.h). It is of type C, with one
+// horizontal angle, so the lamp is as bright all around. Its candelas fall from
+// 100 straight down to 50 sideways.
 constexpr std::string_view kIesProfile = R"(IESNA:LM-63-2002
 [TEST] umbra
 TILT=NONE
@@ -1680,19 +1761,26 @@ TEST(SessionTest, DebugLinesBreakDownTheLoadTheSyncAndTheCommit) {
               1e-5F);
 }
 
-// Motion blur averages an edge over the shutter. A plane's edge sweeps the
-// whole view during the shutter. At frame 1, the shutter is open from
-// frame 0.5 to 1.5. The edge moves from x = -1 cm, where the plane fills
-// the view, to x = 1 cm, where the plane leaves it.
+// Motion blur averages an edge over the shutter. While a camera's shutter is
+// open, what moves smears over the image
+// (include/umbra/render/frontend/delegate/motion.h). Here the shutter of frame
+// 1 is open from frame 0.5 to 1.5. Meanwhile a plane's left edge sweeps the
+// whole view:
 //
-// The plane lies right of its edge. So the edge covers the pixel centered
-// at x once the edge has passed it. That lasts for this part of the
-// shutter, and the pixel's albedo is ρ times it:
+//   frame    x = -1 cm             1 cm
+//    0.5       ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒     ▒ the plane
+//    1.0       │         ▒▒▒▒▒▒▒▒▒▒
+//    1.5       │                  │
+//
+// The plane covers the pixel centered at x until the edge gets there. The edge
+// has 1 + x cm to go, of the 2 cm that it moves in all. So the plane covers the
+// pixel for this part of the time, and the pixel's albedo is ρ times it:
 //
 //   (1 + x) / 2
 //
 // The albedo is ρ/2 in the middle column, less to the left and more to the
-// right. At 256 samples per pixel, σ ≤ ρ/32, and the tolerance is 4σ.
+// right. At 256 samples per pixel, the standard deviation σ is at most ρ/32, as
+// for the edge that stands still above. The tolerance is 4σ.
 TEST(SessionTest, MotionBlurAveragesAnEdgeOverTheShutter) {
   std::string stage = OrthographicStageWith(std::format(R"(
     def Mesh "plane" (prepend apiSchemas = ["MaterialBindingAPI"])
@@ -1814,8 +1902,8 @@ TEST(SessionTest, AMovingCopyOfAnInstancerBlurs) {
 }
 
 // A var that umbra does not render is left out, with a warning. The
-// product lists a motion vector var. The warning names it, and the other
-// vars render as they do without it.
+// product lists a var of motion vectors, which would say how far each point
+// moves. The warning names it, and the other vars still render.
 TEST(SessionTest, AVarNotRenderedIsLeftOutWithAWarning) {
   std::string stage = OrthographicStageWith("");
   const std::string_view vars = "</Render/normal>, </Render/depth>]";

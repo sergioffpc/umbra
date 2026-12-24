@@ -1,34 +1,81 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The API a render node opens. OpenSession loads a USD stage into a
-// Session. The session renders the stage frame by frame on the render node's
-// devices, through umbra's render delegate, as a Hydra renderer
-// (docs/adr/0012-umbra-is-a-hydra-renderer.md,
-// docs/adr/0035-only-the-render-node-renders.md). Its diagnostics go to
-// umbra's log as the usd component. No OpenUSD type and no exception leaves
-// it: what OpenUSD throws fails a function with kInternal
-// (include/umbra/render/frontend/delegate/edge.h).
+// The session: what a render node opens to render a scene, frame by frame. This
+// file owns what a session is, and what a render plan is.
 //
-// Each frame runs in two steps. Hydra syncs the stage's prims into host
-// copies. Then the render delegate commits the host copies to every device,
-// which renders from its own memory
-// (docs/adr/0013-devices-render-from-their-own-memory.md). See
-// include/umbra/render/frontend/delegate/hydra.h.
+// Where the scene comes from. A scene is a set of USD files. OpenUSD, the
+// library that reads them, combines them into one tree, the stage. Each thing
+// in the tree is a prim: a mesh, a light, a camera
+// (include/umbra/base/bridge/usd/stage.h). A render node is the process of
+// umbra that renders the stage on its machine's devices, the CPU's cores and
+// the GPUs (include/umbra/device/pipeline/device.h). A frame is the stage at
+// one moment, its time code (include/umbra/base/quantity/time_code.h). An
+// animation is many frames.
 //
-// A frame then renders each render product. A render product is an image
-// file that holds render vars, each one quantity per pixel (see
-// include/umbra/contract/product/render_vars.h). The coordinator node hands out
-// the products' sample passes. The films go back to it as partial films
-// (include/umbra/contract/pass/product_passes.h). The coordinator node folds
-// them, denoises and writes the files. So the session merges, denoises and
-// writes nothing.
+// The problem. Two frames in a row are nearly the same. In a shot of 100 frames
+// where a ball rolls over a floor, only the ball moves. If umbra rendered each
+// frame from nothing, it would read the same files and convert the same floor
+// 100 times.
 //
-// The frames render one after another. The session syncs the next frame on
-// the host while the devices render one. It holds the next frame from the
-// devices until the render node commits it. The render node commits it once
-// its coordinator node announces it
-// (docs/adr/0036-frames-render-one-after-another.md).
+// The solution. A session opens the stage once, and keeps it open until the
+// last frame. The first frame converts every prim. Each later frame converts
+// only what changed since the frame before: here, the place of the ball. The
+// devices keep the rest in their own memory.
+//
+// The steps of a frame:
+//
+// 1. The sync. OpenUSD's part for renderers is called Hydra. It finds which
+//    prims changed, and asks umbra's render delegate to read them. Each prim
+//    converts itself into a host copy, its data in umbra's own form
+//    (include/umbra/render/frontend/delegate/hydra.h). No device takes part.
+// 2. The commit. Every device takes over what changed, from the host copies
+//    into its own memory
+//    (docs/adr/0013-devices-render-from-their-own-memory.md).
+// 3. The render. The devices render the frame's render products. A render
+//    product is one image file. It holds render vars, each one quantity per
+//    pixel, such as the color or the depth
+//    (include/umbra/contract/product/render_vars.h).
+// 4. The finish. Once every device is done, the session keeps the frame's
+//    figures and drops the rest of the frame.
+//
+// One frame ahead. The sync runs on the CPU and may take long, and the devices
+// would wait for it at every frame. So the session syncs a frame while the
+// devices still render the one before
+// (docs/adr/0036-frames-render-one-after-another.md):
+//
+//   host     0000C··11111·······FC··22222·······FC··33333
+//   devices  ·····cc000000000000··cc111111111111··cc222222
+//
+//   digit  the host syncs that frame, or the devices render it
+//   C      CommitFrame hands the synced frame to the devices
+//   c      the devices commit the frame
+//   F      FinishFrame ends the frame that the devices rendered
+//   ·      waits
+//
+// The host syncs frame 1 while the devices render frame 0. A device never sees
+// frame 1 before the render node commits it. The render node does so once its
+// coordinator node announces the frame. The coordinator node is the process
+// that directs the render.
+//
+// What leaves the session. The coordinator node also hands out the work. Each
+// product takes its sample passes, one sample of every pixel each, from the
+// ProductPasses that the session is given. The images go back the same way, as
+// partial films (include/umbra/contract/pass/product_passes.h). The coordinator
+// node adds up the partial films of all render nodes, denoises the images and
+// writes the files. The session does none of that
+// (docs/adr/0035-only-the-render-node-renders.md).
+//
+// Render plans. Opening a large stage in full takes long. Before that, umbra
+// has to know which files the render writes, and for which frames: the files of
+// an earlier run may be there. A render plan says so. ReadRenderPlan reads it
+// without the payloads, the parts of the stage that a program may leave out
+// until it needs them. So a mistake shows at once, and not after the load.
+//
+// OpenUSD stays inside. No OpenUSD type and no exception leaves the session. An
+// exception of OpenUSD comes back as an error of kInternal
+// (include/umbra/render/frontend/delegate/edge.h). What the session logs is
+// under the log's component usd, and each device's lines under device.
 
 #pragma once
 
@@ -58,14 +105,15 @@ namespace umbra::render::frontend::session {
 
 // How OpenSession loads a stage.
 struct LoadOptions {
-  // The path of the RenderSettings prim to render with. Empty selects the
-  // stage's renderSettingsPrimPath.
+  // The path of the RenderSettings prim to render with. That prim names the
+  // camera and the render products of the render
+  // (include/umbra/base/bridge/usd/render_settings.h). Empty selects the one
+  // that the stage itself names, in its renderSettingsPrimPath.
   std::string settings;
   // Where the products' sample passes come from, and where their partial
   // films go (include/umbra/contract/pass/product_passes.h). The render node
-  // owns the passes, and its coordinator node hands them out. The passes
-  // outlive the session. The devices of a product hand their films over by swap
-  // and zero, and the passes take those films as partial films.
+  // owns this object, which outlives the session. Its coordinator node hands
+  // the passes out.
   contract::pass::ProductPasses* passes;
 };
 
@@ -82,8 +130,10 @@ struct TimeCodes {
 using contract::product::PlannedProduct;
 using contract::product::PlannedVar;
 
-// What a stage renders, as read before the stage is loaded. The plan says
-// where the files go, and whether each frame gets files of its own.
+// The render plan: which files a render of the stage writes, and which time
+// codes the stage spans. It is read before the stage is loaded. The product's
+// names are as the stage gives them. A name with a frame number in it, such as
+// "beauty.$F4.exr", gives each frame a file of its own.
 struct RenderPlan {
   // The name of the RenderSettings prim the render uses: the last element of
   // its path, "final" for /Render/final.
@@ -104,24 +154,25 @@ struct RenderPlan {
 // (include/umbra/contract/provenance/stage_identity.h).
 using contract::provenance::LayerSource;
 
-// What a render node keeps alive while it renders. The session holds the
-// stage, its render index and umbra's render delegate, whose prims stay
-// synced from frame to frame. It holds up to two frames in progress. The
-// render node drives it in this order:
-// 1. StartFrame syncs a frame on the host, while the devices render the
-//    frame before.
-// 2. FinishFrame finishes the frame before.
-// 3. CommitFrame commits the new frame on the devices.
-// 4. StartFrame starts the next frame, then FinishFrame finishes the new
-//    one, and so on.
+// A stage, open for rendering, and what umbra made of it. Its prims stay
+// synced from frame to frame. It holds two frames in progress at most: the one
+// that the devices render, and the one that the host syncs ahead.
+//
+// The render node makes every call on one thread, in this order:
+//
+// 1. StartFrame syncs frame 0.
+// 2. CommitFrame hands frame 0 to the devices, which begin to render it.
+// 3. StartFrame syncs frame 1 meanwhile.
+// 4. FinishFrame waits until the devices are done with frame 0, and ends it.
+// 5. CommitFrame hands over frame 1, and so on.
 class Session {
  public:
   Session(const Session&) = delete;
   Session& operator=(const Session&) = delete;
   Session(Session&&) = delete;
   Session& operator=(Session&&) = delete;
-  // Closes the stage and destroys its render index. The destructor catches
-  // nothing, as no destructor can report an error
+  // Closes the stage. The destructor catches no exception, because no
+  // destructor can report an error
   // (include/umbra/render/frontend/delegate/edge.h).
   ~Session();
 
@@ -141,29 +192,30 @@ class Session {
   // CommitFrame hands it to them. Meanwhile the devices may still render the
   // frame before.
   //
-  // At most two frames are in progress, from their StartFrame to their
-  // FinishFrame. StartFrame fails with kInternal when two are, or when the
-  // frame started before is still held. It first waits until every device
-  // has committed the frame started before, if any.
+  // A frame is in progress from its StartFrame to its FinishFrame, and at
+  // most two are. StartFrame fails with kInternal when two are, or when the
+  // frame started before is still held. It waits until every device has
+  // committed the frame started before, if any.
   //
   // The sync and the commit:
-  // - Hydra syncs the stage into the host copies of the render delegate's
-  //   prims. The sync is a phase of the render: "Syncing scene" for the first
-  //   frame, which adds every prim, and "Syncing frame <frame>" for each
-  //   later one.
-  // - Each device commits the host copies as CommitFrame hands them. The
-  //   commit is a phase of its own, "Committing scene" or "Committing frame
-  //   <frame>", which counts the devices. Once every device has committed,
-  //   the host copies are freed.
+  // - The sync is a phase, a part of the work that umbra times and shows
+  //   (include/umbra/base/diagnostic/progress.h). Its name is "Syncing scene"
+  //   for the first frame, which adds every prim. It is "Syncing frame
+  //   <frame>" for each later one.
+  // - The commit is another phase, "Committing scene" or "Committing frame
+  //   <frame>", which counts the devices. It begins at the end of the sync,
+  //   as the change set is built: the list of what the devices have to add,
+  //   update and remove. Each device commits the change set once CommitFrame
+  //   hands it over. Once every device has committed, the host copies are
+  //   freed.
   // - A later frame gives the devices only the prims that changed since the
   //   last frame, with what changed in each, and the prims removed. Changes
   //   come from the stage's time-varying values and from edits to its prims
   //   between the two frames alike. Edits are made on the thread that calls
   //   StartFrame, between calls.
-  // - The stage's metadata (its units and up axis) stays as the session
-  //   opened it. So does the render plan OpenSession read: the settings
-  //   prim, its products and their vars.
-  // - The stage, its textures and what does not change are loaded once.
+  // - The stage's units and up axis are read once, at the first frame. The
+  //   settings prim is the one that OpenSession chose. Which products it
+  //   names, and which vars they name, does not change with time.
   //
   // What a frame commits:
   // - Render settings. They stay on the host, with their camera and their
@@ -171,22 +223,29 @@ class Session {
   //   expanded. Settings without products render <scene-stem>.<frame>.exr,
   //   with the color.
   // - Render vars. The lpe and primvar render vars are read with their
-  //   expression or primvar's name, unchecked. The intrinsic render vars,
-  //   and the raw ones umbra does not know, are left out with one warning.
+  //   expression or primvar's name, unchecked, and rendered as 0. The
+  //   intrinsic render vars, and the raw ones umbra does not know, are left
+  //   out (include/umbra/contract/product/render_vars.h).
   // - Cameras: those the settings and their products see through.
-  // - Meshes. The visible meshes, implicit surfaces among them, become
-  //   prototypes, each held once, with their instances. A mesh not instanced
-  //   has one instance. Native instancing and PointInstancers give one
-  //   instance per instance, with the primvars they give per instance.
-  //   Nested instancers are flattened into one level.
-  // - Motion. Motion is sampled within the shutter of the settings' camera.
+  // - Meshes. Each visible mesh becomes a prototype, held once, and one
+  //   instance for each place where the stage puts it
+  //   (include/umbra/render/frontend/delegate/instancer.h). An implicit
+  //   surface, such as a sphere given by its radius alone, becomes a mesh
+  //   first. An instance keeps the primvars, the values on its surface, that
+  //   the stage gives it alone. Nested instancers are flattened into one
+  //   level.
+  // - Motion. What moves is sampled at several times while the shutter of the
+  //   settings' camera is open
+  //   (include/umbra/render/frontend/delegate/motion_samples.h).
   //   There is none when the settings disable motion blur. The moving
   //   transforms of instances and cameras, and the moving points of meshes,
   //   get equally spaced samples over the shutter. Their count is the
   //   shutter's two ends plus one per authored time within it, at most 16.
   // - Subdivision. A mesh whose subdivisionScheme is catmullClark, loop or
-  //   bilinear is refined through OpenSubdiv into triangles of its limit
-  //   surface. The refinement keeps its creases, corners, holes and
+  //   bilinear stands for a smoother surface, its limit surface
+  //   (include/umbra/render/frontend/subdivision/subdivision.h). OpenSubdiv
+  //   refines the mesh into triangles of that surface. The refinement keeps
+  //   its creases, corners, holes and
   //   faceVaryingLinearInterpolation. It stops once the mesh's edges span at
   //   most umbra:dicingRate pixels: a float from the settings, else 1. The
   //   edges are seen from the settings' camera, on the mesh's instance
@@ -194,12 +253,16 @@ class Session {
   //   frame when that view, its instances or what it is refined from
   //   changed.
   // - Materials. Every Material prim is committed from its first sync to its
-  //   removal. It is committed as a neutral network of its surface, of
+  //   removal. It is committed as a material network, a graph of nodes that
+  //   ends at the surface
+  //   (include/umbra/render/frontend/delegate/material.h). The nodes are
   //   MaterialX nodedefs and .oso shaders. UsdPreviewSurface's nodes become
   //   MaterialX's. OpenColorIO converts the colors into ACEScg from their
-  //   color space. Ar resolves the textures to absolute files, and a UDIM set
-  //   keeps its <UDIM> token. Each texture keeps its color space. It is
-  //   committed once for every material and light that reads it.
+  //   color space (include/umbra/base/colorimetry/colorimetry.h).
+  // - Textures. Ar, OpenUSD's resolver of file names, finds the absolute file
+  //   of each texture. A UDIM set, one texture split over many files, keeps
+  //   its <UDIM> token. Each texture keeps its color space. It is committed
+  //   once for every material and light that reads it.
   // - Fallbacks. A material that does not translate renders as an 18% gray
   //   diffuse. A mesh without a material renders as its displayColor,
   //   converted into ACEScg, when it has one.
@@ -209,19 +272,25 @@ class Session {
   //   their color temperatures kept as such. Their textures resolve as the
   //   materials' do. A light texture with no color space is sRGB when the
   //   file is, and scene-linear otherwise.
-  // - IES profiles. A light's IES profile is read into a candela table, with
-  //   its TILT data. The TILT data is in the profile or in the file its TILT
-  //   line names. It gives each instance a tilt factor at its inclination at
-  //   the frame.
+  // - IES profiles. An IES profile says how bright a real lamp is in each
+  //   direction (src/render/frontend/delegate/ies_profile.h). It is read into
+  //   a table, with its TILT data. The TILT data is in the profile, or in the
+  //   file that its TILT line names. It gives each instance a tilt factor,
+  //   for the angle at which the instance hangs at the frame
+  //   (include/umbra/render/frontend/ies/ies_tilt.h).
   // - Dome lights. A DomeLight_1's orientation follows its poleAxis. For
   //   "scene", the poleAxis is the stage's upAxis.
   // - Mesh lights. A mesh light's mesh is committed with its emission, read
   //   as a light's.
-  // - Physical lights. Lights and mesh lights are physical. Their diffuse
-  //   and specular multipliers, focus, cone softness, IES angle scale and
-  //   shadow controls are not taken.
+  // - Physical lights. A light has no control that a real lamp lacks
+  //   (docs/adr/0010-lights-are-physical.md). The diffuse and specular
+  //   multipliers, focus, cone softness, IES angle scale and shadow controls
+  //   of lights and mesh lights are not taken.
   //
   // One warning each reports:
+  // - the render vars left out, and those rendered as 0;
+  // - each camera whose exposure scale is not finite and above 0, rendered at
+  //   a scale of 1;
   // - the invalid meshes, dropped;
   // - the curves, points and volumes, left out;
   // - the materials that do not translate;
@@ -240,6 +309,11 @@ class Session {
   // - the lights' color temperatures not above 0 K;
   // - the lights' colors that do not convert, rendered white;
   // - the lights' textures not read;
+  // - the lights that light no surface, as no device samples them, mesh
+  //   lights among them;
+  // - the lights that emit their color alone, without their texture;
+  // - the lights that spread the mean of their IES profile evenly over their
+  //   directions;
   // - each artistic control the lights and the mesh lights author;
   // - the prims whose topology changes within the shutter, rendered without
   //   motion blur;
@@ -248,7 +322,8 @@ class Session {
   // A warning a frame logged is not logged again by a later frame.
   //
   // The render of each product:
-  // - Each product renders through a render pass of its own. The render is
+  // - Each product renders through a render pass of its own
+  //   (include/umbra/render/frontend/delegate/render_pass.h). The render is
   //   a phase, "Rendering <file>". It counts the sample passes rendered over
   //   the product's samples per pixel, and its line ends with the pixels.
   // - A pass is one sample of every pixel of the product's data window. The
@@ -257,20 +332,22 @@ class Session {
   // - The passes come from the feed at the product's index among the
   //   LoadOptions' passes. Every device renders them on a host thread of its
   //   own, into a film of its own.
-  // - The films go as partial films. They merge into render buffers of
-  //   float32, one per var. The buffers of the lpe and primvar vars stay
-  //   at 0.
-  // - A denoised var is a raw var whose sourceName is "denoised". A product
-  //   with one renders its color, albedo and normal. Those it has no var of
-  //   go into render buffers of their own. Its partial films carry them for
-  //   the coordinator node to denoise from.
+  // - A device film is the image that one device has so far. The devices'
+  //   films merge into one partial film, in render buffers of float32, one
+  //   per var. The buffers of the lpe and primvar vars stay at 0.
+  // - A denoised var is a raw var whose sourceName is "denoised". The
+  //   denoiser needs the color, the albedo and the normal of the image
+  //   (include/umbra/coordinator/image/denoiser.h). So a product with a
+  //   denoised var renders all three. Those it has no var of go into render
+  //   buffers of their own, and its partial films carry them too.
   // - The samples per pixel are umbra:samplesPerPixel, an int from the
   //   product, else from the settings, else 64.
   //
   // Errors:
   // - kNotFound: no RenderSettings prim is at the settings' path.
   // - kInvalidArgument: the settings or a product have no camera, or one
-  //   that is not a Camera. Or a product has no orderedVars, or its file is
+  //   that is not a Camera, or one whose transform cannot be inverted. Or a
+  //   product has no orderedVars, or none that umbra renders, or its file is
   //   not .exr. Or its dataWindowNDC holds no pixel. Or umbra:samplesPerPixel
   //   is not an int above 0. Or the settings' umbra:dicingRate is not a
   //   float above 0. Or a material reads a texture or shader, or a light a
@@ -278,19 +355,22 @@ class Session {
   //   product.
   // - A device's error, naming the device, when its commit or its render
   //   fails.
-  // After an error, the session renders no further frame. StartFrame fails
-  // with the errors of the sync and of the commit's build. FinishFrame fails
-  // with the others.
+  // StartFrame fails with the errors of the sync and of the commit's build.
+  // FinishFrame fails with the errors of the devices. Any error ends the run:
+  // the caller starts no further frame.
   [[nodiscard]] std::expected<void, base::core::Error> StartFrame(
       base::quantity::FrameIndex number,
       std::optional<base::quantity::TimeCode> time_code);
 
   // Hands the frame started last to the devices. Waits until every device
-  // has committed the frame or sat it out. Returns the commit's figures:
-  // each device's, with whether the frame fit it. The figures are empty when
-  // a device failed the commit, which FinishFrame then reports. Call it once
-  // the frame before, if any, is finished. Fails with kInternal when no
-  // frame was started.
+  // has committed the frame or sat it out. A device sits out when it ran out
+  // of memory at a commit, or when it is a GPU that failed as it rendered: it
+  // renders nothing more in the run
+  // (include/umbra/device/pipeline/frame_render.h). Returns the figures of
+  // each device's commit, with whether the device sits out. The figures are
+  // empty when a device failed the commit, which FinishFrame then reports.
+  // Call it once the frame before, if any, is finished. Fails with kInternal
+  // when no frame was started.
   [[nodiscard]] std::expected<contract::metric::CommitStatistics,
                               base::core::Error>
   CommitFrame();
@@ -308,13 +388,15 @@ class Session {
   [[nodiscard]] const delegate::RenderSettings& synced() const
       UMBRA_LIFETIMEBOUND;
 
-  // The layers of the stage, as the stage identity of a render node digests
-  // them. Fails with kInternal when OpenUSD throws reading one.
+  // The layers of the stage, the files it is made of. The render node digests
+  // them into its stage identity, by which the coordinator node checks that
+  // every render node renders the same scene. Fails with kInternal when
+  // OpenUSD throws reading one.
   [[nodiscard]] std::expected<std::vector<LayerSource>, base::core::Error>
   Layers() const;
 
-  // The session's state, with OpenUSD's types. It is the render delegate's
-  // own. src/render/frontend/session/session.cc defines it, so that no OpenUSD
+  // The session's state, which holds OpenUSD's types.
+  // src/render/frontend/session/session.cc defines it, so that no OpenUSD
   // type reaches this header.
   struct State;
 
@@ -333,9 +415,10 @@ class Session {
 using ChosenSettings = std::expected<std::string, base::core::Error>;
 
 // Finds the RenderSettings prim named `name` in the USD file at `path`
-// (base::bridge::usd::SettingsPathNamed). Empty `name` selects the stage's
-// renderSettingsPrimPath. The search reads the file's layers. The prims of
-// its payloads are not searched. The composition warnings are logged.
+// (base::bridge::usd::SettingsPathNamed). An empty `name` selects the stage's
+// renderSettingsPrimPath. The stage opens without its payloads, so the prims
+// in them are not searched. OpenUSD's warnings as it combines the layers are
+// logged.
 //
 // The two levels of the result keep the user's errors apart from the
 // scene's. The outer error says the stage cannot be read: it fails as
@@ -352,8 +435,8 @@ FindRenderSettings(std::string_view path, std::string_view name);
 // from the file's layers. Only the payloads that hold the settings and their
 // products are loaded. So a caller can check where the render writes before
 // anything slow. The plan's settings_path is the path OpenSession then
-// takes. The composition warnings are logged, and OpenSession logs them
-// again.
+// takes. OpenUSD's warnings as it combines the layers are logged, and
+// OpenSession logs them again.
 //
 // Fails as OpenSession does. Also fails with kNotFound when no
 // RenderSettings prim is at `settings_path`, such as when the stage's
@@ -364,9 +447,9 @@ FindRenderSettings(std::string_view path, std::string_view name);
 // Opens a session on the USD file at `path`. Opening is the render's first
 // phase, "Loading stage". The phase counts the layers, and its line ends
 // with the prims. OpenSession opens the stage with every payload loaded and
-// no session layer. Warnings while composing, such as a missing sublayer,
-// go to the log. The session commits its frames to `devices`, which must
-// outlive it.
+// no session layer (include/umbra/base/bridge/usd/stage.h). OpenUSD's warnings
+// as it combines the layers, such as a missing sublayer, go to the log. The
+// session commits its frames to `devices`, which must outlive it.
 //
 // Errors:
 // - kNotFound: the file does not exist.

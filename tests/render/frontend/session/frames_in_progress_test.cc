@@ -3,21 +3,22 @@
 //
 // Tests of the frames in progress
 // (src/render/frontend/session/frames_in_progress.h), the one owner of a frame
-// from its sync to its finish.
+// from its sync to its finish. They check two promises.
 //
-// A frame's change set views the host copies that its sync wrote
-// (include/umbra/render/frontend/delegate/hydra.h). So the host copies must
-// live while any device has still to commit the frame. The next sync must not
-// rewrite them before then. Once every device has committed, nothing reads
-// them. The frame then frees them itself, so no caller has to remember it.
+// The host copies live just long enough. The host copies are what the prims of
+// the scene convert themselves into at the sync. The devices read them as they
+// commit the frame, and the next sync writes over them. So they must stay while
+// any device has still to commit. Once every device has committed, nothing
+// reads them, and the frame frees them itself.
 //
-// The host syncs at most one frame ahead of the devices
+// Two frames at most. The host syncs one frame ahead of the devices
 // (docs/adr/0036-frames-render-one-after-another.md). So a third frame cannot
 // begin while two are in progress, until the oldest has ended.
 //
-// The devices are two CPU devices, which commit an empty change set. A vector
-// stands for the host copies of every prim. The frames free it through the
-// function they are given.
+// The tests need no scene. The devices are up to two CPU devices, which commit
+// an empty change set. A vector, or a count, stands for the host copies of
+// every prim. The frames free it through the function they are given, so a test
+// sees when they do.
 
 #include "frames_in_progress.h"
 
@@ -93,9 +94,11 @@ TEST(FramesInProgressTest, ADeviceThatSitsOutCountsAsCommittedAndSatOut) {
             contract::metric::CommitFit::kSatOut);
 }
 
-// The commit reads the process's RSS once every device has committed, while
-// the host copies are still held. Host copies of 64 MiB are then in the
-// RSS. The RSS read once they are freed is lower by about as much.
+// The commit reads the process's RSS, the memory it has in RAM, once every
+// device has committed, while the host copies are still held. Host copies of
+// 64 MiB are then in the RSS. The RSS read once they are freed is lower by
+// about as much. The test asks for half of that, 32 MiB, since the rest of the
+// process also takes and gives back memory.
 TEST(FramesInProgressTest, ReadsTheRssWhileTheHostCopiesAreHeld) {
   ASSERT_TRUE(StageRender::Initialize().has_value());
   device::cpu::CpuDevice cpu0(base::identity::NumaNode{0});

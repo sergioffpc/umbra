@@ -1,9 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The RenderSettings prim a render uses. A render plan finds it by its name,
-// as the command line gives it. A session finds it at the path the plan
-// found (include/umbra/render/frontend/session/session.h).
+// Which RenderSettings prim a render uses. That prim of the stage says what to
+// render: the camera, and the image files
+// (include/umbra/base/bridge/usd/render_settings.h). A stage may hold several,
+// such as one for a quick look and one for the final images.
+//
+// The prim is chosen in two steps
+// (include/umbra/render/frontend/session/session.h):
+//
+// 1. A person gives its name on the command line, such as "final", or nothing.
+//    FindRenderSettings finds the prim (SettingsPathNamed). With nothing given,
+//    it takes the prim that the stage itself names.
+// 2. The render plan and the session take the prim's path, such as
+//    "/Render/final", from step 1. SettingsPath checks for the session that it
+//    is written as the path of a prim.
+//
+// The OpenUSD bridge does the search. The functions here turn "none found" into
+// an error that says how to name one.
 
 #pragma once
 

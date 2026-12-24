@@ -1,39 +1,50 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The frames in progress begin, commit, render and end here.
+// How the frames in progress begin, commit, render and end.
+// src/render/frontend/session/frames_in_progress.h says what a frame owns, and
+// who frees the host copies.
 //
-// 1. Begin first settles the frame begun last. It waits until every device
-//    has committed that frame, through the frame pipeline it was handed to.
-//    A frame never handed needs no wait. Then Begin frees the host copies,
-//    unless the last device to commit has freed them. Then it appends the
-//    new frame, unless kFramesInProgress frames are in progress.
-// 2. A CommitTally holds the commit's phase and figures.
-//    a. Each device that commits counts into it on its own thread, with its
-//       figures.
-//    b. The last device ends the phase. The phase ends at the time the
-//       change set was built, plus the slowest device's commit. That is as
-//       if every device had committed at once.
-//    c. The device that ends the phase reads the process's RSS, while the
-//       host copies are still held. It then frees the host copies, under the
-//       frame's lock. So Begin's frees, on the calling thread, never overlap
-//       it.
-//    d. A commit that fails with kResourceExhausted means the device ran out
-//       of memory. The frames retire the device, under a lock of their own.
-//       Every later frame counts it as sitting out, without calling its
-//       Commit. So the device gets no change set, and no pass, for the rest
-//       of the run.
-//    e. A device that failed as it rendered an earlier frame sits out too.
-//       The frame pipeline keeps it from the frame, and the frame counts it
-//       as sitting out (SitsOut).
-// 3. The frame pipeline tells the frame as each product starts, becomes the
+// Two kinds of thread work here. The calling thread begins, hands over,
+// finishes and ends the frames. Each device's thread commits a frame, and tells
+// it that a product starts.
+//
+// 1. Begin first settles the frame begun last:
+//    a. It refuses to go on when that frame is still held.
+//    b. It waits until every device has committed that frame, through the frame
+//       pipeline that has it. A frame that no pipeline has needs no wait.
+//    c. It frees the host copies, unless the last device to commit has done so.
+//    Then it appends the new frame, unless kFramesInProgress frames are in
+//    progress.
+// 2. A CommitTally counts the devices as they commit, and holds the commit's
+//    phase and figures:
+//    a. Each device adds itself on its own thread, with its figures.
+//    b. The last device ends the phase. The phase ends as if every device had
+//       begun its commit the moment the change set was built: at that moment,
+//       plus the slowest device's commit. The frame may in fact have been held
+//       for a while, as the frame before rendered. That wait is no work, so the
+//       phase leaves it out.
+//    c. The last device also reads the process's RSS, the memory that the
+//       process has in RAM (include/umbra/contract/metric/peak_rss.h). It does
+//       so while the host copies are still held, so the RSS counts them. Then
+//       it frees them.
+//    d. The frame frees them under a lock and remembers it. So the last device
+//       and Begin, on two threads, never both free them.
+// 3. Two kinds of device sit a frame out, and count as committed:
+//    a. A device whose commit fails with kResourceExhausted ran out of memory.
+//       The frames retire it, under a lock of their own. Every later frame
+//       counts it as sitting out, without calling its Commit. So the device
+//       gets no change set, and no pass, for the rest of the run.
+//    b. A GPU may fail as it renders. The frame pipeline then keeps it from
+//       every later frame, and calls SitsOut in place of Commit.
+// 4. The frame pipeline tells the frame as each product starts, becomes the
 //    oldest, and is finished. The frame tells the product's render pass, and
 //    keeps how the product ended.
-// 4. FinishNext marks the oldest frame not finished. End takes the oldest
-//    finished frame out of the frames, under the lock, then destroys it.
-//    Every frame but the one begun last freed its host copies as the next
-//    frame began. So a destroyed frame frees none that a later frame's
-//    change set views.
+// 5. FinishNext marks the oldest frame not finished. End takes the oldest
+//    frame out of the list, under the lock, if it is finished. It then destroys
+//    the frame. Frame N may end after the sync of N+1, which has filled the
+//    host copies again. So N must not free them then, and it does not: it has
+//    done so before, at the latest as N+1 began.
 
 #include "frames_in_progress.h"
 
@@ -71,11 +82,12 @@
 
 namespace umbra::render::frontend::session {
 
-// The commit of one frame on the devices, each on its own thread. It holds
-// the commit's phase and the figures it keeps. The last device to commit
-// ends the phase, on its own thread. The phase's time is the build's, then
-// the slowest device's commit, as if every device had committed at once. The
-// class is thread-safe.
+// Counts the devices that have committed one frame, each on its own thread. It
+// holds the commit's phase and the figures it keeps. The last device to commit
+// ends the phase, on its own thread. The phase's time is the time that the
+// build of the change set took, plus the slowest device's commit. For a build
+// of 10 ms and commits of 30 ms and 50 ms, it is 60 ms. The class is
+// thread-safe.
 class CommitTally {
  public:
   // Whether a device's commit was the last the frame waits for.
@@ -110,8 +122,8 @@ class CommitTally {
       UMBRA_EXCLUDES(mutex_);
 
   // The commit's statistics, once every device has committed. They are empty
-  // otherwise, as when a commit failed. Take leaves them empty. Read leaves
-  // them as they are.
+  // otherwise, as when a commit failed. Take moves them out, and leaves them
+  // empty. Read copies them.
   [[nodiscard]] contract::metric::CommitStatistics Take()
       UMBRA_EXCLUDES(mutex_);
   [[nodiscard]] contract::metric::CommitStatistics Read()
@@ -121,7 +133,8 @@ class CommitTally {
   // Ends the phase, once every device has committed.
   void End() UMBRA_REQUIRES(mutex_);
 
-  // The devices and the build time that the constructor gave.
+  // The devices, and the time at which the change set was built. See the
+  // constructor.
   std::span<device::pipeline::Device* const> devices_;
   std::chrono::steady_clock::time_point built_;
   // Guards everything below.
@@ -350,8 +363,8 @@ void FrameInProgress::Finished(base::quantity::ProductIndex product,
 
 void FrameInProgress::AwaitCommitted() {
   if (pipeline_ != nullptr && handed_ == Handed::kNo) {
-    // The frame is held. No device has its change set yet, which views the
-    // host copies.
+    // The frame is held. The devices have yet to read its host copies, through
+    // the change set.
     return;
   }
   if (pipeline_ != nullptr) {
@@ -404,8 +417,8 @@ FramesInProgress::~FramesInProgress() = default;
 
 std::expected<FrameInProgress*, base::core::Error> FramesInProgress::Begin(
     std::optional<base::quantity::TimeCode> time_code) {
-  // The change set of the frame before views the host copies that the sync
-  // rewrites.
+  // The change set of the frame before views the host copies, and the sync
+  // writes over them.
   if (FrameInProgress* const UMBRA_NULLABLE newest = Newest();
       newest != nullptr) {
     if (newest->IsHeld()) {
