@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of CIE XYZ and ACEScg (see
-// include/umbra/base/colorimetry/colorimetry.h). The matrices are right when
-// they take the white and each primary to the chromaticities that define
-// ACEScg, and back.
+// Tests of the step between ACEScg and CIE XYZ, the two ways umbra writes a
+// color as three numbers (include/umbra/base/colorimetry/colorimetry.h).
+//
+// ACEScg is defined by the chromaticities of four colors, that is, by the
+// colors without their brightness: its red, green and blue primaries, and its
+// white. The step to XYZ is right when each of the four arrives at its own
+// chromaticity, and the white at a luminance of 1. No other nine numbers do
+// that. The step back is right when it undoes the first.
 
 #include "umbra/base/colorimetry/colorimetry.h"
 
@@ -58,8 +62,8 @@ TEST(ColorimetryTest, GivesWhiteALuminanceOfOne) {
   }
 }
 
-// ToAcescg inverts ToXyz: a color comes back as it was. One of the colors,
-// with a negative green, lies outside AP1's triangle.
+// ToAcescg undoes ToXyz: a color comes back as it was. One of the colors has a
+// negative green: it lies outside the triangle of ACEScg's primaries.
 TEST(ColorimetryTest, ComesBackToAcescg) {
   for (const Color& color : {
            Color{.rgb = {0.2F, 0.5F, 0.9F}},
