@@ -1,16 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The paths that one thread of a CPU device carries through the wavefront
-// stages of a render, and where they lie in memory
-// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+// The paths that one thread of a CPU device carries at once, and how they lie
+// in memory
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md). This
+// file owns the wavefront path tracer, its wavefront stages, and the structure
+// of arrays.
 //
-// Why wavefront stages. The simple way to render is to follow one path to
-// its end, then the next. Each path then runs every piece of code in turn:
-// the camera, the BVH, the materials, the lights. A core keeps the code and
-// the data it used last in small, fast caches. Each piece of code pushes the
-// others out. So a thread takes about a thousand paths at once. It runs one
-// piece of code, a wavefront stage, over all of them before the next stage.
+// A path is a chain of rays. It starts at the camera, and goes from surface to
+// surface toward the lights. Each sample of a pixel is one path
+// (src/render/backend/integrator/README.md). At each surface, a path needs
+// different code and different data: the trees of boxes to find the surface,
+// then the materials and the lights, then the trees again for the shadow ray.
+//
+// The problem. A core is fast only while what it needs lies in its caches, the
+// small memories beside it (include/umbra/base/machine/cpu_topology.h). Suppose
+// that a thread follows one path to its end, then the next. Each step loads its
+// code and its data into the caches, and pushes out those of the step before. A
+// moment later, the thread needs them again.
+//
+// The solution. A thread takes about a thousand paths at once. It runs one step
+// over all of them, and only then the next step. Such a step is a wavefront
+// stage, and the paths go forward together, as one wave. With four paths, where
+// path 2 meets nothing:
+//
+//   one path after another         one wavefront stage after another
+//
+//   camera     path 0              camera     paths 0 1 2 3
+//   intersect  path 0              intersect  paths 0 1 2 3
+//   shade      path 0              shade      paths 0 1   3
+//   shadow     path 0              shadow     paths 0 1   3
+//   intersect  path 0              intersect  paths 0 1   3
+//   …                              …
+//   camera     path 1
+//   …
+//
+// On the right, the code and the data of a stage are loaded once, and serve all
+// the paths. A path tracer built so is a wavefront path tracer.
 //
 // The wavefront stages, and what each reads and writes:
 //
@@ -18,7 +44,8 @@
 //   1 camera     camera, sampler's cache        sampler, ray, wavelengths;
 //                                               paths going on
 //   2 intersect  paths going on, ray, BVHs      hits; first surfaces of
-//                                               the camera rays
+//                                               the camera rays; light of
+//                                               the rays that meet nothing
 //   3 shade      hits, throughput, scattering,  light of lights met; shadow
 //                emitters, materials            rays; next ray, throughput,
 //                                               scattering and sampler;
@@ -27,44 +54,65 @@
 //   5 gather     light, wavelengths, first      pixel sums; samples
 //                surfaces                       dropped
 //
-// Stage 2 traces the camera rays in packets, and the rays after a bounce one
-// by one (src/device/cpu/trace.h).
+// Stages 2 to 4 run once per bounce, until no path goes on. Stage 2 traces the
+// camera rays in packets, and the rays after a bounce one by one
+// (src/device/cpu/trace.h). A path ends in one of these ways:
 //
-// Stages 2 to 4 run once per bounce, until no path goes on. A path ends
-// when it meets nothing, or meets a light. A path ends too when Russian
-// roulette ends it (include/umbra/render/backend/integrator/path_throughput.h).
-// A path that ends keeps its slot, with its light, until stage 5. The next wave
-// starts every slot anew.
+// - its ray meets a light, or nothing;
+// - its surface sends it in no direction;
+// - Russian roulette ends it, a random choice that ends paths with little light
+//   left (include/umbra/render/backend/integrator/path_throughput.h).
 //
-// A path that meets nothing leaves no hit. A hit that no light reaches
-// leaves no shadow ray. So the hits and the shadow rays are path queues:
-// lists without gaps, each entry naming its path. The paths that go on are
-// a path queue too, kept in the hits' list of paths. That works for two
-// reasons:
+// A path that ends keeps its place in the arrays, with the light that it found,
+// until stage 5. The next wave starts every place anew.
 //
-// - A path that goes on met something, so it has an entry among the hits.
-// - Each wavefront stage writes an entry no later than the one it reads.
+// Path queues. Fewer paths go on after each bounce. To look at all thousand
+// places for the few that still go on would waste time. So each stage leaves a
+// list of the paths that the next one has to visit, a path queue. Each entry
+// holds the number of its path, and there are no gaps. There are two: the hits,
+// and the light that waits for a shadow ray.
 //
-// The layout. Each quantity is an array over the paths. A wavefront stage
-// reads only the arrays it needs, one after another. A cache loads memory
-// best in that order. This layout is a structure of arrays.
+// The paths that go on have no queue of their own. They are listed in the hits'
+// list of paths. For example, paths 0 to 5 go on, path 2 meets nothing, and
+// path 3 meets a light:
 //
-// The size. The buffer must fit in the core's second cache, the L2, beside
-// the BVH nodes that the rays visit. An L2 holds 512 KiB on the smallest
-// processors umbra is built for. So the buffer takes at most 288 KiB of it,
-// a little over half: 9/16. That leaves the BVH nodes 224 KiB. It holds
-// kPathsPerWave paths of about 280 bytes each. A path keeps its first
-// surface to the end, so that its sample is judged whole
-// (include/umbra/render/backend/integrator/pixel_sums.h).
+//   paths going on     0 1 2 3 4 5
+//   2 intersect        0 1 3 4 5       the hits: path 2 has left
+//   3 shade            0 1 4 5         the paths going on: path 3 has ended
 //
-// A thread renders a block of pixels at a time, at most kPixelsPerBlock of
-// them. A wave is one filling of the buffer: every pixel of the block, over
-// as many passes as fit. A block of 16 × 16 pixels takes 4 passes a wave.
+// One list is enough because each stage reads an entry before it writes over
+// it. A stage writes at most one entry for each that it reads, so it never
+// writes past the entry that it is reading.
 //
-// A device allocates one buffer per thread of its arena as a product
-// starts. So no batch allocates
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). No path crosses from
-// one thread to another.
+// The layout. A path has a ray, a sampler, wavelengths, light and so on. The
+// buffer does not keep the things of one path side by side. It keeps each
+// quantity in an array of its own, over all the paths. That is a structure of
+// arrays:
+//
+//   one record per path     │ray 0│light 0│…│ray 1│light 1│…│ray 2│…
+//   structure of arrays     │ray 0│ray 1│ray 2│…  │light 0│light 1│…
+//
+// A wavefront stage needs a few quantities of every path. Here it reads only
+// their arrays, from one end to the other. A core loads memory in small blocks,
+// and guesses that the next block follows the last. So both work in its favor:
+// no block holds what the stage does not need, and the next one is on its way
+// before the stage asks for it.
+//
+// The size. The buffer has to fit in the core's second cache, the L2, and leave
+// room for the boxes that the rays visit. The smallest processors that umbra is
+// built for have an L2 of 512 KiB. So the buffer takes at most 288 KiB, which
+// leaves 224 KiB. That is room for kPathsPerWave paths, 1024, of about 280
+// bytes each. A static_assert below holds the buffer to its size.
+//
+// Blocks and waves. A thread renders a block of pixels at a time, at most
+// kPixelsPerBlock of them, 256. A wave is one filling of the buffer: every
+// pixel of the block, over as many sample passes as fit. A block of 16 × 16
+// pixels has 256 paths per pass, so a wave holds 4 passes.
+//
+// Each thread of the device's arena has one buffer, and no path goes from one
+// thread to another. The device allocates the buffers as its first product
+// starts, and never while it renders a batch
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
 #pragma once
 
@@ -139,7 +187,9 @@ struct PathBuffer {
   // path's light. A path's sample is judged whole there, so stage 2 keeps it
   // until then.
   std::array<render::backend::integrator::FirstSurface, kPathsPerWave> first{};
-  // What each path carries to the end of its ray, β.
+  // The path throughput β of each path: the share of a light found next that
+  // reaches the camera
+  // (include/umbra/render/backend/integrator/path_throughput.h).
   std::array<render::backend::spectrum::SampledSpectrum, kPathsPerWave>
       throughputs{};
   // How each path's ray was drawn, for the light the ray may meet. The

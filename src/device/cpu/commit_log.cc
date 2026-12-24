@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The trace log of a CPU device's commits. See src/device/cpu/commit_log.h
-// for what it says.
+// The trace log of a CPU device's commits. See src/device/cpu/commit_log.h for
+// what it says.
 //
 // How:
 //
-// 1. Before the ids apply, each prototype removed that the device holds is
-//    logged as dropped, by path.
-// 2. After the commit, unless trace logging is off, it logs each prototype
-//    added or updated. The line gives what happened to its BVH, its
-//    triangles and its time steps. It logs each shaped light with the
-//    shape's name.
-// 3. It logs the TLAS with its counts of prototype and light instances,
-//    from its placements.
+// 1. Before the commit drops the prototypes removed, LogDropped logs the path
+//    of each one that the device holds.
+// 2. After the commit, LogCommit logs each prototype added or updated: what
+//    happened to its BVH, its triangles and its time steps. It logs each light
+//    with a shape, by the name of the shape.
+// 3. It logs the TLAS, with how many instances are of prototypes and how many
+//    of lights.
 
 #include "commit_log.h"
 

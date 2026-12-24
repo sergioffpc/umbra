@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The oneTBB arena of a CPU device, and the observer that configures its
-// threads. See src/device/cpu/arena.h for why a device's threads keep to
-// its NUMA node.
+// How a CPU device makes its arena, and sets up the threads that enter it.
+// src/device/cpu/arena.h says what an arena is, and why a device's threads keep
+// to its NUMA node.
 //
 // How:
 //
-// 1. The arena's constraints bind it to the node when oneTBB lists the node
-//    among those it knows. Otherwise the arena spans every core.
-// 2. The observer, made on the arena, sees every thread enter it.
-//    a. It sets the thread's floating-point state.
-//    b. It names a oneTBB pool thread the first time the thread enters
+// 1. oneTBB lists the NUMA nodes that it knows. When the device's node is among
+//    them, the arena is bound to it. Otherwise the arena spans every core.
+// 2. The observer is made on the arena. oneTBB calls it as each thread enters,
+//    and the observer does this:
+//    a. It sets up the thread as every thread of umbra
 //       (include/umbra/base/thread/thread_setup.h).
-//    c. It charges the thread's Embree allocations to the device.
-//    d. It binds the thread's memory policy to the node. It keeps the policy
-//       the thread had in a thread-local slot.
-// 3. As the thread leaves the arena, the observer restores that policy. It
-//    charges the thread's Embree allocations to no device. So a thread that
-//    serves another device next binds and charges afresh.
+//    b. It names the thread, if the thread is one of the pool.
+//    c. It charges what Embree allocates on the thread to the device.
+//    d. It binds the thread's memory to the node, and keeps the policy that the
+//       thread had in a slot of the thread's own.
+// 3. oneTBB calls the observer again as the thread leaves. The observer charges
+//    Embree's allocations to no device, and gives the thread the kept policy
+//    back.
 
 #include "arena.h"
 

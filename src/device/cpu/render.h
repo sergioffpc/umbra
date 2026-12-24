@@ -1,49 +1,63 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device renders a render product
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). This
-// file covers three parts:
+// How a CPU device renders a render product, one image of a frame. This file
+// owns the tile.
 //
-// - the device film, sampler's cache and spectral tables, in the memory of
-//   the device's NUMA node;
-// - the batches of sample passes that the device takes from the counter
-//   every device shares;
-// - the hand-off of the device film to the host.
+// What the device renders. Every pixel is the mean of many samples, and each
+// sample is one path of light (src/render/backend/integrator/README.md). One
+// sample of every pixel is a sample pass. The devices of a render share the
+// passes of a product: each takes a few at a time, a batch, from one counter
+// (include/umbra/contract/pass/pass_counter.h). The device takes the mean of
+// each batch into its device film, which holds the mean of all the samples that
+// it has rendered (include/umbra/render/backend/pixel/accumulation.h). When no
+// pass is left, the device hands its film to the host, which joins the films of
+// all the devices (include/umbra/contract/film/host_film.h).
 //
-// Each sample of a pixel is one path, which carries direct light
-// (include/umbra/render/backend/integrator/direct_light.h). The mean of a
-// batch's paths joins the pixel's running mean
-// (include/umbra/render/backend/pixel/accumulation.h).
+// Tiles. A batch has to be shared among the device's threads. The device cuts
+// the pixels that it renders, the data window, into small squares of kTileSize
+// pixels. These are the tiles. One thread renders a tile through every pass of
+// the batch, and then takes another:
 //
-// A batch is one pass or more over every pixel. The device cuts the batch
-// into square tiles of the data window. One thread of the arena renders a
-// tile through every pass of the batch, and then takes another tile. Tiles
-// help in two ways
+//   ┌────┬────┬────┬────┬──┐
+//   │ A  │ A  │ B  │ B  │ B│     A, B, C: the thread that
+//   ├────┼────┼────┼────┼──┤     renders the tile
+//   │ A  │ C  │ C  │ B  │ B│
+//   ├────┼────┼────┼────┼──┤     the last column and the last row
+//   │ C  │ C  │ C  │ A  │ A│     are cut at the window's edge
+//   └────┴────┴────┴────┴──┘
+//
+// A window of 1920 × 1080 pixels has 120 × 68 tiles of 16 × 16. The last row of
+// them is only 8 pixels high.
+//
+// Why squares, and why small ones
 // (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md):
 //
-// - The rays of a tile start side by side, so they meet the same nodes of
-//   the BVHs.
-// - A tile's pixels are few enough to stay in the core's caches.
+// - The camera rays of pixels close together go almost the same way. They meet
+//   the same boxes of the BVHs, which stay in the core's caches from one ray to
+//   the next.
+// - The pixels of a tile are few enough to stay in those caches too.
+// - Some tiles take longer than others. With many small tiles, a thread that
+//   has an easy one takes another, and no thread waits long.
 //
-// Within a tile, the thread carries its paths through the wavefront stages,
-// in a path buffer of its own (src/device/cpu/paths.h).
+// Within a tile, the thread carries many paths at once, in a buffer of its own
+// (src/device/cpu/paths.h).
 //
-// include/umbra/contract/pass/pass_counter.h explains sample passes and the
-// counter that devices share. src/device/cpu/trace.h explains how a ray is
-// traced.
+// What a batch reads. A batch reads only the device's render state, which lies
+// in the memory of the device's NUMA node
+// (docs/adr/0013-devices-render-from-their-own-memory.md). A batch allocates
+// nothing and takes no lock (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// The render state holds these:
 //
-// Within a batch, the render neither allocates nor locks
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). It reads only the
-// device's render state, made on the device's arena
-// (docs/adr/0013-devices-render-from-their-own-memory.md):
-//
-// - the BVHs;
+// - the copies of the prims, and their BVHs (src/device/cpu/held.h);
 // - the device film;
-// - the sampler's cache;
-// - the spectral tables
+// - the sampler's cache, the tables from which the random numbers are made
+//   (include/umbra/render/backend/sampler/sampler.h);
+// - the spectral tables, which turn colors into spectra and back
 //   (include/umbra/render/backend/spectrum/spectral_tables.h);
-// - a copy of what the product and the batch give the device.
+// - the buffers of paths;
+// - what the product and the batch give: the camera, the window of pixels, and
+//   the passes.
 
 #pragma once
 
@@ -76,12 +90,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu::internal {
 
-// What a CPU device renders with, besides its BVHs:
-//
-// - the sampler's cache and the spectral tables, empty until the first
-//   render;
-// - the device film: the planes of the render vars of the product that
-//   renders, one after another, each laid out as its render buffer.
+// What a CPU device renders with, besides its prims and BVHs. The tables are
+// empty until the first render.
 struct Film {
   // The sampler's tables, kSamplerCacheSize bytes once initialized. They
   // are the same for every product.
@@ -90,14 +100,14 @@ struct Film {
   // product.
   std::unique_ptr<render::backend::spectrum::SpectralTables> UMBRA_NULLABLE
       spectral_tables;
-  // The planes, in float32. They are as large as the largest product
-  // rendered so far. They grow, and never shrink.
+  // The device film: one plane after another, of float32, as
+  // contract::film::FilmLayout says. It is as large as the largest product
+  // rendered so far, and never shrinks.
   std::vector<float> planes;
 };
 
-// What every tile of a batch reads, besides the device's BVHs, device film,
-// sampler's cache and spectral tables. StartProduct writes the product's
-// part. RenderBatches writes the batch's part, between two batches. The
+// What a product and a batch give to every tile. StartProduct writes the
+// product's part, and RenderBatches the batch's part, between two batches. The
 // tiles only read it.
 struct BatchInputs {
   // A copy of the product's camera model, fixed while the product renders.
@@ -112,16 +122,14 @@ struct BatchInputs {
   base::quantity::FrameIndex frame;
   // The batch's passes. Each pixel draws one sample per pass.
   contract::film::PassBatch passes{};
-  // The passes that the device film holds before the batch, and the
-  // batch's passes.
+  // How many passes the device film holds before the batch, and how many the
+  // batch has.
   contract::film::PassCounts counts;
 };
 
-// Everything a CPU device's batches read: the device's copies and BVHs, its
-// device film, sampler's cache and spectral tables, and the inputs of the
-// batch it renders. The state, and everything it points at, is made on the
-// device's arena. So a batch reads only memory that the device allocated on
-// its NUMA node.
+// Everything that a CPU device's batches read. The state, and all that it
+// points at, is made on the device's arena. So a batch reads only memory of the
+// device's NUMA node.
 struct RenderState {
   // The device's copies of the prims, their BVHs and the TLAS.
   Held held;
@@ -130,35 +138,34 @@ struct RenderState {
   Film film;
   // The product and the batch that the device renders.
   BatchInputs inputs;
-  // The paths of each thread of the arena, by the thread's index in the
-  // arena. They are made as the first product starts, and never read before
-  // they are written.
+  // One buffer of paths per thread of the arena, by the thread's index in the
+  // arena. They are made as the first product starts. No path in them is read
+  // before it is written.
   std::vector<std::unique_ptr<PathBuffer>> paths;
   // The size of the device's tiles, in pixels across and down. At least 1
   // each way.
   base::math::Vector2i<base::math::Raster> tile_size = kTileSize;
-  // The size of the device's batches. It keeps the device's time per
-  // sample from one product to the next, for the whole run.
+  // How many passes the device takes at a time. It keeps the device's time per
+  // sample for the whole run, from one product to the next
+  // (include/umbra/contract/pass/batch_size.h).
   contract::pass::BatchSize batch_size;
 };
 
 // A device's render state that holds nothing yet, made on the arena of the
-// calling thread. Its tiles are `tile_size` pixels across and down, at least
-// 1 each way. Logs
-// the NUMA node the state lies on, as the device `name`, at debug level.
+// calling thread. Its tiles are `tile_size` pixels across and down, at least 1
+// each way. Logs the NUMA node that the state lies on, as the device `name`, at
+// debug level.
 [[nodiscard]] std::unique_ptr<RenderState> MakeRenderState(
     std::string_view name, base::math::Vector2i<base::math::Raster> tile_size);
 
-// Readies `state`, on the device's arena, to render the product that
-// `frame` describes. The product is seen by `camera`, and has a device film
-// of `layout` over its data window. StartProduct does these:
-//
-// - It initializes the sampler's cache and the spectral tables, the first
-//   time.
-// - It grows the device film when the film is too small.
-// - It makes the threads' path buffers, the first time.
-// - It copies the camera, the layout, the window and the frame's number
-//   into the state's inputs.
+// Readies `state` to render the product that `frame` describes. It runs on the
+// device's arena. The product is seen by `camera`, and its device film has the
+// layout `layout`. StartProduct does these:
+// - it makes the sampler's cache and the spectral tables, the first time;
+// - it makes a larger device film, when the one there is too small;
+// - it makes the threads' buffers of paths, the first time;
+// - it copies the camera, the layout, the window and the frame's number into
+//   the state's inputs.
 //
 // Logs the NUMA node of what it allocates, as the device `name`, at debug
 // level.
@@ -176,17 +183,17 @@ struct BatchSource {
   contract::pass::BatchLog* log;
 };
 
-// Renders batches of passes into the device film of `state`, on the arena
-// it runs in. StartProduct readied `state` for `frame`.
+// Renders batches of passes into the device film of `state`, until the counter
+// has no pass left. It runs on the device's arena, after StartProduct has
+// readied `state` for `frame`.
+// - It takes each batch from `passes`' counter, and records it in `passes`'
+//   log.
+// - It copies the device film into `host` when contract::film::FilmHandOff says
+//   so.
 //
-// - It takes each batch from `passes`' counter, and records the batch in
-//   `passes`' log.
-// - It writes the device film into `host` as a contract::film::FilmHandOff of
-//   `frame` decides.
-//
-// Returns when the counter has no pass left. Fails as
-// PassCounter::ForEachBatch does, once it has told the counter the passes it
-// lost (PassCounter::Lose).
+// Fails as PassCounter::ForEachBatch does. The passes that the device took and
+// that `host` does not hold are then lost, and it tells the counter which they
+// are (PassCounter::Lose).
 [[nodiscard]] std::expected<void, base::core::Error> RenderBatches(
     RenderState& state, const contract::product::FrameParameters& frame,
     const BatchSource& passes, contract::film::HostFilm& host);

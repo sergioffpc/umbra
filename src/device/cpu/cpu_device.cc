@@ -1,36 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The CPU device of a NUMA node runs its commits and renders on its arena,
-// bound to the node. So everything they allocate and touch lies in the
-// node's memory (docs/adr/0013-devices-render-from-their-own-memory.md). See
-// include/umbra/base/machine/cpu_topology.h for NUMA. The device traces rays
-// through its two-level Embree BVH (src/device/cpu/trace.h).
+// The CPU device of a NUMA node. It holds the state of the device, and runs
+// every commit and every render on the device's arena, a group of threads that
+// keep to the node (src/device/cpu/arena.h). So what they allocate and touch
+// lies in the node's memory
+// (docs/adr/0013-devices-render-from-their-own-memory.md).
 //
 // How it works:
 //
-// 1. Commit applies the change set on the arena (src/device/cpu/commit.h).
-//    a. It applies the ids, the copies, the BVHs and the TLAS, and counts
-//       the commit's figures.
-//    b. It adds to the figures the bytes the device holds: its copies, its
-//       film and what Embree holds for it.
-//    c. On failure, it drops the TLAS, on the arena too. The TLAS's
-//       instances may point to BVHs or copies that the failed commit
-//       replaced.
-//    d. Out of memory (kResourceExhausted, from Embree), it drops all the
-//       device holds. The device is given nothing more in the run.
-//    Out of memory outside Embree, in the device's own copies, is no error
-//    it can return. The device is built without exceptions, so a failed
-//    allocation ends the process.
-// 2. Render renders a product (src/device/cpu/render.h).
-//    a. It makes the product's camera model from the camera it holds.
-//    b. It plans the film's layout.
-//    c. On the arena, it readies the film and the sampler's cache. It copies
-//       the camera model, the layout and the data window into its render
-//       state.
-//    d. It renders the batches of passes it takes, each over every tile of
-//       the window.
-//    e. It hands its film to the host.
+// 1. Commit applies the change set on the arena (src/device/cpu/commit.h). Then
+//    it adds to the commit's figures the bytes that the device holds: its
+//    copies, its film, its paths, and what Embree holds for it.
+// 2. When a commit fails, the device drops its TLAS, the tree through which a
+//    ray reaches everything else. Its instances may point to BVHs or copies
+//    that the failed commit has replaced. Without it, a ray meets nothing.
+// 3. When Embree runs out of memory (kResourceExhausted), the device drops all
+//    that it holds. It then sits out the rest of the run
+//    (include/umbra/device/pipeline/device.h).
+// 4. When the device's own copies run out of memory, the process ends. The
+//    device is built without exceptions, so a failed `new` cannot be reported
+//    as an error.
+// 5. Render renders a product (src/device/cpu/render.h).
+//    a. It makes the camera model from the camera that the device holds.
+//    b. It plans the layout of the film: which plane holds which render var.
+//    c. On the arena, it readies the film, the tables and the paths, and copies
+//       what the product gives into the device's state.
+//    d. On the arena, it renders batches of passes until none is left, and
+//       hands its film to the host.
 
 #include "umbra/device/cpu/cpu_device.h"
 
@@ -111,10 +108,11 @@ contract::metric::HeldByKind CountDevice(const internal::RenderState& render,
 
 }  // namespace
 
-// Everything a CPU device holds. The members are made in order. The arena
-// takes the name and the account of Embree's memory, which outlive it. The
-// arena then makes the render state. The rest is made on the thread that
-// makes the device, and no batch reads it.
+// Everything a CPU device holds. The members are made in their order. The arena
+// takes the name and the account of Embree's memory, so both are made before it
+// and outlive it. The render state is made on the arena, so it lies on the
+// node. The rest is made on the thread that makes the device, and no batch
+// reads it.
 struct CpuDevice::State {
   State(base::identity::NumaNode node,
         base::math::Vector2i<base::math::Raster> tile_size)

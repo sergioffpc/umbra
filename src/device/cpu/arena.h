@@ -1,20 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The oneTBB arena of a CPU device is bound to the device's NUMA node. So
-// every page its threads first touch lies on the node
-// (docs/adr/0001-onetbb-thread-pool.md,
-// docs/adr/0013-devices-render-from-their-own-memory.md).
+// The threads of a CPU device: a group of threads that run on the cores of one
+// NUMA node, and whose memory lies on that node.
 //
-// On a NUMA machine, each node's memory is nearer to its own cores than to
-// the others'. Linux places a page on the node of the thread that first
-// touches it (include/umbra/base/machine/cpu_topology.h). The device runs its
-// work only on its node's cores, with their memory policy bound to the node.
-// This keeps its render data and film in local memory.
+// The problem. A core reads the memory of its own NUMA node faster than that of
+// another node (include/umbra/base/machine/cpu_topology.h). So a CPU device
+// wants two things: its work done by the cores of its node, and its data in the
+// memory of its node. A program gets neither by itself. Linux may run a thread
+// on any core. It places a page of memory on the node of the thread that first
+// touches it (include/umbra/base/machine/memory_policy.h), so data written by a
+// thread elsewhere lies elsewhere.
 //
-// The observer also points each thread's Embree allocations at the device's
-// account. So the device counts the bytes Embree holds for it (see
-// src/device/cpu/embree_memory.h).
+// The arena. umbra shares out its parallel work with oneTBB, a library that
+// keeps one pool of threads for the whole process
+// (docs/adr/0001-onetbb-thread-pool.md). An arena is a place where some of
+// these threads work together on the tasks given to it. An arena can be bound
+// to a NUMA node, and the threads in it then run on the node's cores. Each CPU
+// device has an arena bound to its node, and does all of its work in it. On a
+// machine of two nodes:
+//
+//        oneTBB's pool of threads
+//           │               │
+//           ▼               ▼
+//    ┌─────────────┐ ┌─────────────┐
+//    │ arena, cpu0 │ │ arena, cpu1 │
+//    │ on node 0   │ │ on node 1   │
+//    └─────────────┘ └─────────────┘
+//
+// The observer. A thread of the pool may work in one arena now, and in another
+// after that. So it is set up each time it enters an arena. oneTBB calls an
+// observer whenever a thread enters or leaves. The observer of a CPU device
+// binds the memory of the entering thread to the device's node. All that the
+// thread touches first then lies on the node: the copies of the prims, the
+// BVHs, the film. As the thread leaves, it gets back the binding that it had.
+//
+// The observer also notes that whatever Embree allocates on this thread is for
+// this device. So the device can count the bytes that Embree holds for it
+// (src/device/cpu/embree_memory.h).
 
 #pragma once
 
@@ -32,19 +55,17 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu::internal {
 
-// Configures every thread that enters a CPU device's arena. That covers the
-// pool threads and the external thread alike. The observer sets three
-// things:
+// Sets up every thread that enters a CPU device's arena, be it a thread of the
+// pool or the one that gives the arena its work. The observer sets:
+// - the thread's floating-point mode, and the stack for its crash report
+//   (include/umbra/base/thread/thread_setup.h);
+// - the thread's memory policy, which binds the pages that it touches first to
+//   the device's NUMA node;
+// - the device that Embree's allocations on the thread are charged to.
 //
-// - The thread's floating-point state;
-// - The thread's memory policy, bound to the device's NUMA node, so every
-//   page first touched in the arena lies on the node;
-// - The account the thread's Embree allocations are charged to: the
-//   device's.
-//
-// A thread that leaves the arena gets its own policy back. It then charges
-// Embree's allocations to no account. A thread is in one device's arena at
-// a time.
+// As a thread leaves, it gets its own memory policy back, and Embree's
+// allocations are charged to no device. A thread is in the arena of one device
+// at a time.
 class ArenaObserver final : public tbb::task_scheduler_observer {
  public:
   // Observes `arena`, of the device `name` of NUMA node `node`. The

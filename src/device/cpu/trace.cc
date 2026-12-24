@@ -1,39 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The CPU device's trace of rays through its two-level BVH with Embree.
-// It runs on the hot path: no allocation, no lock, and every call
-// nonblocking (docs/adr/0003-no-allocations-on-the-hot-path.md).
-// src/device/cpu/trace.h gives the theory: rays, scenes, instances, motion
-// blur and hit records.
+// The calls to Embree that trace a ray, and the conversion of what Embree finds
+// into a Hit. src/device/cpu/trace.h explains rays, scenes, instances, packets
+// and motion.
 //
 // How Intersect traces a ray:
 //
-// 1. With no TLAS, nothing is committed, and the ray meets nothing.
-// 2. Intersect fills Embree's RTCRayHit from the ray. The record holds the
-//    origin, the direction, [t_min, t_max], the time, and a mask that sees
-//    every geometry. Its ids start invalid, and stay so unless the ray hits
-//    something.
-// 3. rtcIntersect1 descends the TLAS, and the BLASes of the instances it
-//    reaches. It leaves the nearest hit in the record, with its t in tfar.
-// 4. A geometry id that is still invalid is a miss.
-// 5. The hit's instance id indexes the placements. A placement names the
-//    prototype or light, and which of its instances the ray hit.
-// 6. Embree gives the geometric normal in the space of the instance's BVH:
-//    an object's or a light's. The instance's transform at the ray's time
-//    carries the normal to world space. Then the normal turns to face the
-//    ray.
+// 1. With no TLAS, the device holds nothing, and the ray meets nothing.
+// 2. Intersect fills Embree's record of a ray and its hit, RTCRayHit. It holds
+//    the origin, the direction, the range [t_min, t_max], the time, and a mask
+//    that lets the ray see every geometry. The numbers of the geometry and of
+//    the instance start at a value that means none.
+// 3. rtcIntersect1 traces the ray. It leaves the nearest hit in the record, and
+//    its t in tfar.
+// 4. When the number of the geometry still means none, the ray met nothing.
+// 5. Otherwise the number of the instance is an index into the placements. The
+//    placement names the prototype or the light that the ray met.
+// 6. Embree gives the normal in the space of the BLAS. The transform of the
+//    instance, at the ray's time, carries it to the world. Then the normal is
+//    turned to face the ray.
 //
-// IntersectPacket takes the same steps for up to 8 rays. Each ray's record
-// fills one lane of Embree's RTCRayHit8, and a mask leaves out the lanes past
-// the last ray. The coherent flag selects Embree's traversal by frustum.
-// rtcIntersect8 then leaves each ray's nearest hit in its lane.
+// IntersectPacket takes the same steps for up to 8 rays. Each ray fills one
+// lane of Embree's RTCRayHit8. A mask turns off the lanes past the last ray.
+// The flag RTC_RAY_QUERY_FLAG_COHERENT tells Embree that the rays are coherent.
+// rtcIntersect8 then leaves the nearest hit of each ray in its lane.
 //
-// IsOccluded fills Embree's ray alone. rtcOccluded1 stops at the first
-// thing the ray meets.
+// IsOccluded fills Embree's ray alone, without a hit. rtcOccluded1 stops at the
+// first thing that it finds in the ray's way.
 //
-// BaseColorOf looks the hit up by id in the colors the commit resolved. It
-// checks the id against their count.
+// BaseColorOf looks the color up in a table that the commit made, by the id of
+// the material or of the light. It checks the id against the size of the table.
+//
+// All of it runs on the hot path, so every call is nonblocking
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
 #include "trace.h"
 
@@ -108,20 +108,19 @@ struct Facing {
   HitSide side = HitSide::kFront;
 };
 
-// How the surface that `ray_hit` met faces `ray`. Embree gives the normal
-// in `Space`, the space of the BVH that the instance places. Three steps
-// bring the normal to world space:
+// How the surface that `ray_hit` met faces `ray`. Embree gives the normal in
+// `Space`, the space of the BLAS. Three steps bring it to the world:
+// 1. FacingOf brings the normal to length 1, since Embree's has any length.
+// 2. The transform of the instance, at the ray's time, carries it to the world
+//    by the rule for normals (include/umbra/base/math/transform.h).
+// 3. FacingOf turns it to face the ray, so that a two-sided surface shows the
+//    side that the ray came from.
 //
-// 1. FacingOf normalizes it. Embree's normal is not of unit length.
-// 2. The instance's transform at the ray's time carries it, by the
-//    transform's cofactor matrix (include/umbra/base/math/transform.h).
-// 3. FacingOf turns it to face the ray. So a two-sided surface shows the
-//    side the ray came from.
-//
-// A transform that mirrors turns a normal over in step 2. That does not
-// matter to a prototype, whose two sides look alike. It matters to a light,
-// which emits from one side. So render::backend::light::FacingOf turns the
-// normal back first, and tells the side met.
+// A transform that mirrors makes the normal of step 2 point to the other side
+// of the surface. That does not matter to a prototype, whose two sides look
+// alike. It matters to a light, which emits from one side. So for a light,
+// render::backend::light::FacingOf turns the normal back first, and tells which
+// side the ray met.
 template <typename Space>
 Facing FacingOf(RTCScene top, const RTCRayHit& ray_hit, const Ray& ray)
     [[clang::nonblocking]] {

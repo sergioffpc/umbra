@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a CPU device counts its copies of the prims a change set
-// gives (src/device/cpu/copies.h). The counts go into the figures of its
-// commit (include/umbra/contract/metric/commit_figures.h).
+// Tests of how a CPU device counts its copies of the prims that it receives
+// (src/device/cpu/copies.h). The counts go into the figures of its commit,
+// which a run reports (include/umbra/contract/metric/commit_figures.h).
 //
-// The copies live in arenas, one per group of members that an update
-// replaces together. An arena allocates chunks and hands out arrays from
-// them. Small arrays share a chunk. An array larger than a chunk gets one of
-// its own. The counts are right in three cases:
+// The copies of small arrays share larger pieces of memory, called chunks. An
+// array larger than a chunk gets one of its own. So the tests use a mesh whose
+// largest arrays are larger than any shared chunk, and check three things:
 //
-// - Every array a commit copies is in copied_bytes and in held_bytes,
-//   whatever its size;
-// - An update copies only the groups its flags name;
-// - A removed prototype's copies leave held_bytes.
+// - a commit counts every array that it copies, whatever its size, in
+//   copied_bytes and in held_bytes;
+// - an update copies only the groups of arrays that its flags name;
+// - the copies of a prototype that is removed leave held_bytes.
 
 #include <gtest/gtest.h>
 
