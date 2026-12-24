@@ -1,76 +1,84 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The shapes of the lights that have one: sphere, rect, disk and cylinder.
-// This file gives, in the light's own space, the box that bounds each shape
-// and where a ray first meets it. The code is single-source, so the CPU and
-// the GPU devices see the same shapes. It is on the hot path, and never
-// allocates (docs/adr/0003-no-allocations-on-the-hot-path.md). A device
-// registers each shape with its ray-tracing library as a user geometry.
-// BoundsOf gives the shape's box, and Intersect its hits
-// (src/device/cpu/trace.h, src/device/gpu/backend/pipeline.h).
+// The shapes of the lights that have one, and where a ray first meets each.
+// Camera rays see every light. A device gives its ray-tracing library the box
+// around each shape (BoundsOf), and the library asks Intersect about each ray
+// that enters the box (src/device/cpu/trace.h,
+// src/device/gpu/backend/pipeline.h).
 //
-// Camera rays see every light, so a ray can hit one. No light chooses the rays
-// that see it (include/umbra/contract/prim/light.h). UsdLux defines each shape
-// in the light's own space, in meters, centered on the origin:
+// The shapes. UsdLux defines four. Each is centered on the origin of light
+// space, the light's own frame (include/umbra/base/math/spaces.h), in meters:
 //
 // - a sphere of radius R;
-// - a rect of width W along X and height H along Y, in the XY plane;
-// - a disk of radius R in the XY plane;
-// - a cylinder of radius R and length ℓ along X, without caps.
+// - a rect of width W along X and height H along Y, in the plane z = 0;
+// - a disk of radius R in the plane z = 0;
+// - a cylinder of radius R and length ℓ along X: an open tube, without caps.
 //
-// A rect and a disk emit from their −Z side only. A sphere and a cylinder emit
-// from their whole surface. A point is a sphere shrunk to its center. A distant
-// light and a dome are infinitely far, and a portal emits nothing. None of
-// these has a shape that a ray meets.
+// A rect and a disk emit from their −Z side only, a sphere and a cylinder from
+// their whole outside. Rays meet no other light. A point is a sphere shrunk to
+// its center, a distant light and a dome are infinitely far, and a portal emits
+// nothing.
 //
-// Rays in the light's space. A device carries the ray into the light's space
-// by the inverse of the light's transform. There the ray is o + t·d, with o
-// its origin and d its direction. An affine map keeps ratios along a line. So
-// the hit at t in the light's space is the hit at the same t in the world, if
-// d is not renormalized (include/umbra/base/math/transform.h). That is why d
-// may have any length, and t is a base::math::RayParameter, not a distance
-// (include/umbra/base/math/ray.h). A unit direction in the world makes t a
-// distance in meters in the world, even through a scaled light.
+// The ray. A ray starts at o and goes along d. Its point at the parameter t is
+// o + t·d, so t counts lengths of d (include/umbra/base/math/ray.h, which also
+// says why d may have any length here). The hit is the smallest t, within the
+// ray's range from t_min to t_max, whose point lies on the shape.
 //
-// The sphere. The points of the ray at distance R from the center satisfy
-// |o + t·d|² = R². That is a quadratic in t:
+// The sphere. Let p be the point of the ray that is closest to the center, and
+// |p| its distance from the center:
 //
-//   a t² + 2 b t + c = 0,   a = d·d,  b = o·d,  c = o·o − R²
+//               near       p       far
+//   o ●───────────●────────●────────●──────────▶ d
+//                   ╲      │
+//                   R ╲    │ |p|
+//                       ╲  │
+//                         ╲● center
 //
-// Its quarter discriminant is Δ = b² − a c. The ray misses when Δ < 0, since
-// there is then no real root. Two precautions keep the roots accurate in float:
+// 1. When |p| is more than R, the ray passes the sphere by, and misses.
+// 2. Otherwise the line to p, half of the ray's way through the sphere, and a
+//    radius make a triangle with a right angle at p. By Pythagoras, the half
+//    way is √(R² − |p|²) long. For R = 1 m and |p| = 0.6 m, it is 0.8 m.
+// 3. The ray meets the sphere that far before p and that far after p. With p at
+//    t = 5 and d of length 1, it does at t = 4.2 and at t = 5.8.
+// 4. The hit is the nearer of the two within the range. It is the farther one
+//    when the ray starts inside the sphere, or when t_min is past the nearer.
 //
-// - Δ computed as b² − a c cancels catastrophically when the ray starts far
-//   from a small sphere. b² and a c are then large and nearly equal. Let
-//   p = o − (b / a) d, the point of the ray closest to the center. Then
-//   Δ = a (R² − |p|²), which involves only small terms.
-// - One of the two roots (−b ± √Δ) / a adds terms of opposite signs, and loses
-//   its digits to cancellation too. Let q = −b − sign(b) √Δ, a sum of two terms
-//   of the same sign. The roots are t₁ = c / q and t₂ = q / a, both accurate.
+// As an equation, |o + t·d|² = R². With the dot products a = d·d, b = o·d and
+// c = o·o − R² (include/umbra/base/math/direction.h), it is a quadratic in t:
 //
-// The hit is the nearer root within the ray's range [t_min, t_max]. The hit is
-// the farther root when the ray starts inside the sphere, or when t_min passes
-// the near side. The normal at the hit point x is x / R, outward. Computed as
-// o + t·d, x is the difference of two large terms when the ray starts far from
-// a small sphere. It can round to 0, which no normal is. So x = p ∓ h d, where
-// h² = (R² − |p|²) / a and the near root takes the minus. These two terms are
-// small and at right angles, so they cannot cancel.
+//   a t² + 2 b t + c = 0,   t = (−b ± √Δ) / a,   Δ = b² − a c
 //
-// The cylinder. Seen along its axis X, a cylinder is a circle in YZ. The
-// quadratic is the same, with the x of o and d set to 0. A root is a hit only
-// if the hit point has |x| ≤ ℓ/2. The cylinder is open, so a ray can pass an
-// end at the nearer root, and meet the inside at the farther one. The normal
-// is (0, y, z) / R, outward. A ray parallel to the axis never meets the side.
+// Keeping the digits. A float keeps about 7 digits. The difference of two large
+// numbers that are nearly equal keeps only their last digits, which rounding
+// has spoiled. For a sphere of 1 cm seen from 10 km, b² and a·c are both about
+// 10⁸ and differ by 10⁻⁴. The code avoids three such differences:
 //
-// The rect and the disk. A ray meets the plane z = 0 at t = −o_z / d_z. It
-// never meets the plane when d_z = 0. The point x = o + t·d is on the rect when
-// |x_x| ≤ W/2 and |x_y| ≤ H/2. It is on the disk when x_x² + x_y² ≤ R². The
-// normal is −Z whichever side the ray comes from. −Z is the side they emit
-// from, and emission is measured against it.
+// - Δ is computed as a (R² − |p|²), with p = o − (b / a) d. Near a small
+//   sphere, both terms are small.
+// - One of −b + √Δ and −b − √Δ subtracts. The code computes only the other one,
+//   q = −b − sign(b) √Δ. The two t are then c / q and q / a.
+// - The normal at a hit x points away from the center: it is x / R. Computed as
+//   o + t·d, x can round to 0, which has no direction. So x = p ∓ h d instead,
+//   with h² = (R² − |p|²) / a, and the minus for the nearer hit.
 //
-// Every boundary is included. A ray hits when it grazes a sphere or a cylinder
-// at its tangent, or meets a rect's edge or a disk's rim.
+// The cylinder. Seen along X, the tube is a circle. So the steps of the sphere
+// give the two t, with the x of o and of d set to 0. A hit counts only between
+// the ends, where |x| ≤ ℓ/2. A ray can enter through an open end, and meet the
+// inside at the farther t. The normal is (0, y, z) / R. A ray parallel to the
+// axis never meets the tube.
+//
+// The rect and the disk. The z of the ray's point is o_z + t·d_z. It is 0 at
+//
+//   t = −o_z / d_z
+//
+// A ray with d_z = 0 runs along the plane, and misses. The point there is on
+// the rect when |x| ≤ W/2 and |y| ≤ H/2, and on the disk when x² + y² ≤ R². The
+// normal is −Z, the side that emits, whichever side the ray comes from.
+//
+// Every boundary counts as a hit: a sphere or a tube that the ray only touches,
+// a rect's edge and a disk's rim. The code is single-source, and never
+// allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Sources:
 // - Eric Haines, Johannes Günther and Tomas Akenine-Möller, "Precision
@@ -112,10 +120,8 @@ enum class LightShapeKind : std::uint8_t {
   kCylinder,
 };
 
-// A light's shape, as plain data in float. A device holds it for its
-// single-source code, and a GPU's programs read it. A sphere, a disk and a
-// cylinder have a radius. A rect has a width along X and a height along Y. A
-// cylinder has a length along X. The sizes a shape does not have are 0.
+// A light's shape, as plain data in float, which a device holds and a GPU's
+// programs read. The sizes that a shape does not have are 0.
 struct LightShape {
   // Which shape it is, and so which of the sizes it reads.
   LightShapeKind kind = LightShapeKind::kSphere;
@@ -132,9 +138,8 @@ struct LightShape {
 static_assert(sizeof(LightShape) == 20);
 
 // Returns the shape that rays meet of a light with `shape`. Returns none for a
-// point, a distant light, a dome or a portal. A point is a sphere treated as
-// one, or of radius 0. Host code: a device converts its lights'
-// shapes as it commits them.
+// point, a distant light, a dome or a portal. Host code, which a device runs as
+// it commits its lights.
 [[nodiscard]] inline std::optional<LightShape> ShapeOf(
     const contract::prim::Light::Shape& shape) {
   namespace prim = contract::prim;
@@ -173,9 +178,8 @@ static_assert(sizeof(LightShape) == 20);
   return std::nullopt;
 }
 
-// A ray in a light's own space. Its direction need not be of unit length, so
-// where it meets a shape is its parameter t (include/umbra/base/math/ray.h). It
-// meets what lies from t_min to t_max, both included.
+// A ray in a light's own space. It meets what lies from t_min to t_max, both
+// included.
 struct ShapeRay {
   // o.
   base::math::Pointf<base::math::Light> origin;
@@ -260,8 +264,8 @@ UMBRA_HOST_DEVICE inline math::RayParameter<float> FirstInRange(
   return near_in != kNoHit ? near_in : InRange(far_t, ray);
 }
 
-// The two roots of a ray's quadratic against a sphere or a circle. Both are
-// kNoHit when the ray misses.
+// The two t at which a ray meets a sphere or a circle, the roots of its
+// quadratic. Both are kNoHit when the ray misses.
 struct Roots {
   // The nearer root, which may be negative, behind the ray's origin.
   math::RayParameter<float> near_t = kNoHit;
@@ -269,14 +273,11 @@ struct Roots {
   math::RayParameter<float> far_t = kNoHit;
 };
 
-// Returns the t, near first, at which a ray o + t·d meets the points at
-// `radius` from an axis or a center. The inputs are a = d·d (`dir_dir`),
-// b = o·d (`org_dir`), o·o (`org_org`) and |p|² (`closest_sq`). |p| is the
-// closest the ray comes to the axis or the center. The roots follow the file's
-// description: Δ = a (R² − |p|²), q = −b − sign(b) √Δ, t₁ = c / q and
-// t₂ = q / a. Both are kNoHit when the ray misses, when d is 0, or when R² is
-// 0. A shape of no radius has no surface to meet. Its normal there would be
-// the zero vector, which no normal is.
+// Returns the t, near first, at which a ray meets the points at `radius` from
+// an axis or a center. The inputs are a = d·d (`dir_dir`), b = o·d (`org_dir`),
+// o·o (`org_org`) and |p|² (`closest_sq`) of the file's description. The roots
+// are c / q and q / a. Both are kNoHit when the ray misses, when d is 0, or
+// when R² is 0: a shape of no radius has no surface to meet, and no normal.
 UMBRA_HOST_DEVICE inline Roots QuadricRoots(
     float dir_dir, float org_dir, float org_org, float closest_sq,
     quantity::Meters<float> radius) UMBRA_NONBLOCKING {
@@ -402,9 +403,8 @@ UMBRA_HOST_DEVICE inline bool IsBetweenEnds(
          std::fabs(At(ray, parameter).x()) <= 0.5F * length.Value();
 }
 
-// Returns where `ray` first meets the side of the cylinder `shape`, within its
-// range. That is the nearer root if it lies within the length, and else the
-// farther root.
+// Returns where `ray` first meets the cylinder `shape`, within its range: at
+// the nearer root if it lies between the ends, and else at the farther one.
 UMBRA_HOST_DEVICE inline ShapeHit IntersectCylinder(
     const ShapeRay& ray, const LightShape& shape) UMBRA_NONBLOCKING {
   // Across the axis, the cylinder is a circle in YZ: the ray seen along X.
@@ -454,9 +454,8 @@ UMBRA_HOST_DEVICE inline ShapeHit HitOf(const LightShape& shape,
 
 }  // namespace light_shapes_internal
 
-// Returns the tight box that bounds `shape`, in meters in the light's space.
-// The box of a rect or a disk is flat, 0 thick in Z. A device's acceleration
-// structure places the box in the world by the light's transform.
+// Returns the smallest box that holds `shape`, in the light's space. The box of
+// a rect or a disk is flat, 0 thick in Z.
 UMBRA_HOST_DEVICE [[nodiscard]] inline base::math::Boxf<base::math::Light>
 BoundsOf(const LightShape& shape) UMBRA_NONBLOCKING {
   // The farthest the shape reaches from its center, in meters. A point's

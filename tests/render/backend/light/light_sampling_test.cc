@@ -10,9 +10,9 @@
 //
 // - A rect that its transform stretches and tilts. The test computes where
 //   each direction meets the rect's plane from the geometry alone. The points
-//   there must be uniform over the rect, by the chi-square test of
-//   tests/render/backend/integrator/chi_square.h. The density must be the area
-//   that one steradian covers there.
+//   there must fall evenly over the rect, by the chi-square test of
+//   tests/render/backend/integrator/chi_square.h. The rect has 1 m², so the
+//   density must be the area that one steradian covers there.
 // - Two lights of different brightness. The density must hold the probability
 //   of each.
 // - A light seen edge on, one that its transform flattens, and one at the
@@ -27,8 +27,9 @@
 // - A point and a parallel distant light are deltas. Each sample holds the
 //   illuminance that arrives, over the probability of the choice. A spot
 //   lights only within its cone.
-// - A dome and a distant light of angle above 0 draw directions.
-//   DensityToward must give the density each was drawn with.
+// - A dome and a distant light of angle above 0 draw directions, since no point
+//   on them has a place. DensityToward must give the density each direction was
+//   drawn with.
 
 #include "umbra/render/backend/light/light_sampling.h"
 

@@ -1,132 +1,133 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The table of emitters that a device samples. An emitter is one instance of a
-// light. The table holds each emitter's light and the probability of choosing
-// it. This file owns the light that each kind of emitter sends, and its power.
+// The lights as a device samples them. This file owns what an emitter is, how
+// much light each kind of emitter sends, and what its power is.
 //
-// Host code makes the table. A device runs that code at each commit, and keeps
-// the table in its own memory
-// (docs/adr/0013-devices-render-from-their-own-memory.md). The hot path reads
-// the table and allocates nothing
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// An emitter is anything that emits light. The table here holds one emitter for
+// each instance of a light: a lamp that a scene shows ten times is ten
+// emitters. It holds no mesh that emits, since no device samples one. Host code
+// makes the table at each commit, in the device's own memory
+// (docs/adr/0013-devices-render-from-their-own-memory.md). The hot path only
+// reads it (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
-// Four kinds of emitter. Each lights the scene in its own way:
+// The four kinds:
 //
-// - A shape: a sphere, a rect, a disk or a cylinder. Rays meet it, and see its
-//   radiance.
-// - A point: a sphere light that UsdLux's treatAsPoint, or a radius of 0,
-//   shrinks to its center. No ray meets it.
-// - A distant light, infinitely far toward the light's +Z. It fills a small
-//   cone of directions, or one direction alone when its angle is 0.
-// - A dome: the environment, infinitely far in every direction.
+// - A shape is a sphere, a rect, a disk or a cylinder. Rays meet it and see it.
+// - A point is a sphere light shrunk to its center, by UsdLux's treatAsPoint or
+//   by a radius of 0. No ray meets it.
+// - A distant light is infinitely far, toward its own +Z, as the sun is. It
+//   fills a cone of directions, or one direction when its angle is 0.
+// - A dome is infinitely far all around, as the sky is.
 //
-// A distant light and a dome are the infinite emitters. A ray that leaves the
-// scene sees them (include/umbra/render/backend/light/infinite_lights.h).
+// The last two are the infinite emitters
+// (include/umbra/render/backend/light/infinite_lights.h).
 //
-// Radiance is how bright a light looks from one direction. UsdLux states it in
-// nits, and include/umbra/render/frontend/delegate/light.h explains its terms.
-// A shape sends this radiance along the direction ω:
+// The light of a shape. Radiance is how bright a light looks from one
+// direction. It is measured in nits
+// (include/umbra/render/frontend/delegate/light.h). The scene sets it by
+// several numbers, which multiply. A light of intensity 3, with 2 stops of
+// exposure and a tilt factor of ½, has 3 · 2² · ½ = 6 nits. The radiance along
+// the direction ω, at the wavelength λ, is
 //
 //   L(λ, ω) = I · 2ᴱ · τ · m / s · C(λ) · K(λ)   on its side, in its cone
 //   L(λ, ω) = 0                                  elsewhere
 //
-// The terms are these:
-//
-// - I is the light's intensity.
-// - E is its exposure. One more stop of exposure doubles the light.
-// - τ is the tilt factor of the emitter's instance
+// - I is the intensity. A white light of intensity 1 gives a pixel that sees it
+//   a luminance Y of 1.
+// - E is the exposure, in stops. Each stop doubles the light.
+// - τ is the tilt factor, for a lamp whose light depends on how it is mounted
 //   (include/umbra/contract/prim/light.h).
-// - m is the mean of the light's IES profile. An IES profile is a measured
-//   table of how a lamp spreads its light.
-// - s is the light's size when the light normalizes its power. Otherwise s is
-//   1. A shape's size is its area in the world.
-// - C is the spectrum of the light's color
+// - m is the mean of the IES profile, a measured table of how bright a lamp is
+//   in each direction, in candelas. It is 1 for a normalized profile, or
+//   without a profile.
+// - s is the size. A light of twice the area sends twice the light. A light
+//   that normalizes its power divides by its size, and sends as much at any
+//   size. A shape's s is its area in the world, in m². Without normalizing, s
+//   is 1.
+// - C is the spectrum of the color
 //   (include/umbra/render/backend/spectrum/uplift.h).
-// - K is the tint of the light's color temperature
+// - K is the tint of the color temperature
 //   (include/umbra/render/backend/spectrum/blackbody.h).
 //
-// So a white light of intensity 1 gives a Y of 1 to a pixel that sees it.
+// The side and the cone. A sphere and a cylinder emit outward. A rect and a
+// disk emit toward their own −Z only, and a transform carries that side along,
+// even one that mirrors. A cone leaves only the directions near −Z:
 //
-// The other kinds keep the same terms, and differ in what they send:
+//               no light on this side
+//        ━━━━━━━━━━━━━━━●━━━━━━━━━━━━━━━   a rect, from the side
+//                     ╱ │ ╲
+//        no light   ╱   │θ_c╲   no light
+//                 ╱     ▼     ╲
+//                      −Z
 //
-// - A dome sends the radiance L = I · 2ᴱ · τ · m · C · K from every direction.
-//   A dome ignores normalize, as UsdLux says.
-// - A distant light of half-angle θ > 0 sends a radiance L from each direction
-//   of its cone. Its size s is π sin²θ up to 90°, and (2 − sin²θ) π beyond.
-//   A surface that faces the light then receives I · 2ᴱ lux when normalized.
-// - A distant light of angle 0 sends an illuminance, in lux: I · 2ᴱ · τ · m · C
-//   · K on a surface that faces it. Its s is 1, normalized or not.
-// - A point sends an intensity, in candelas: the intensity of the sphere it
-//   stands for, J = L · π r², with r its radius in the world. Normalized, the
-//   sphere's L is divided by 4π r², so J = I · 2ᴱ · τ · m / 4, whatever r is.
+// The half-angle θ_c is measured in the world, so scaling a light does not open
+// its cone. A point emits on every side, and is a spot light with a cone.
+// Distant lights and domes have no cone.
 //
-// The side. A sphere and a cylinder emit outward. A rect and a disk emit toward
-// the light's own −Z. The light's transform carries that side along, whether
-// the transform mirrors or not. A point emits on every side.
+// The light of the other kinds. They use the same terms:
 //
-// The cone. A cone limits the light of a shape or a point to the directions
-// near −Z. The cone's angle is measured in the world, so scaling a light does
-// not open its cone. A point with a cone is a spot light. A distant light and a
-// dome have no cone.
+// - A dome sends L from every direction. It ignores normalize, as UsdLux says,
+//   so its s is 1.
+// - A distant light of half-angle θ > 0 sends L from each direction of its
+//   cone. Its s is π sin²θ up to 90°, and (2 − sin²θ) π beyond. Up to 90°, a
+//   surface that faces a normalized one receives I · 2ᴱ · τ · m lux.
+// - A distant light of angle 0 has no cone to spread over. It holds the light
+//   that lands on a surface facing it, in lux: the same product, with s = 1.
+// - A point has no area to be bright. It holds an intensity J, the light it
+//   sends each way, in candelas. From afar, a sphere of radius r looks like a
+//   disk of area π r², so J = L · π r². Normalized, L is divided by the
+//   sphere's area 4π r², and J = I · 2ᴱ · τ · m / 4, whatever r is.
 //
-// What an emitter leaves out. No emitter shapes its light by the directions of
-// its IES profile. The emitter spreads the profile's mean evenly, so the light
-// keeps its power. m is 1 for a normalized profile. Otherwise m is the mean
-// intensity in candelas. A rect and a dome do not read their texture either:
-// they emit their color everywhere. The render delegate warns of both
+// Left out. The light spreads an IES profile's mean evenly, and does not follow
+// the profile's directions. A rect and a dome emit their color everywhere, and
+// not their texture. The render delegate warns of both
 // (src/render/frontend/commit/commit_lights.h).
 //
-// Power. A shaded point is lit by one light at a time, chosen at random. The
-// image has the least noise when each light is chosen as often as its share of
-// the light that arrives. That share differs from point to point, and finding
-// it costs time. The share of the light sent out is close, and one number per
-// light holds it. That number is the power, Φ, in lumens. It is the light's
-// radiance added up over its surface and over the directions, ∫∫ L cos θ dω dA.
-// A shape's power is
+// Power. A lit point samples one light at a time, chosen at random. The image
+// has the least noise when each light is chosen as often as its share of the
+// light that arrives. That share differs from point to point, and is costly to
+// find. The share of the light sent out is close, and is one number per light.
+// All the light that an emitter sends out is its power Φ, in lumens. For a
+// shape, it is the luminance Y of the light before the tint K, times the area A
+// in the world, times a factor for the directions:
 //
 //   Φ = π · Y · A · f
 //
-// Y is the luminance of the emitter's light, inside the cone and before the
-// tint K. A is the area in the world. f is the part of the light that the cone
-// lets through:
+// The π adds up every direction in front of the surface. From the side, the
+// surface looks narrower, and sends less that way. That is why the sum is π,
+// and not the 2π steradians in front. f is the part that the cone lets through:
 //
-// - For a rect or a disk, f = sin² θ_c for a cone of half-angle θ_c up to 90°.
-//   f is 1 beyond 90°.
-// - For a sphere, f = (1 − cos θ_c) / 2, the cone's share of all directions. A
-//   cylinder and a point use the same f, the cylinder as an approximation.
+// - sin² θ_c for a rect or a disk, up to 90°, and 1 beyond;
+// - (1 − cos θ_c) / 2 for a sphere and a point: the cone's share of all
+//   directions. A cylinder uses it too, as an approximation.
 //
-// For example, a rect of 2 m² and 1 nit, without a cone, sends out 2π lumens.
+// For example, a rect of 2 m² and 1 nit without a cone sends 2π, or 6.3 lumens.
+// The other kinds have these powers:
 //
-// A point of intensity Y sends Φ = 4π · Y · f. An infinite emitter sends
-// infinite power, since it covers an infinite area. What reaches the scene is
-// finite: the light that crosses the disk of the sphere around the scene, of
-// radius R. So an infinite emitter counts this power:
+// - a point: 4π · J · f, as all directions are 4π steradians;
+// - a distant light: π R² · E, with E the lux on a surface that faces it. E is
+//   π Y sin²θ up to 90°, π Y beyond, and Y for an angle of 0;
+// - a dome: 4π R² · π Y. Each square meter of a sphere around the scene
+//   receives π Y lux.
 //
-// - a distant light: Φ = π R² · E, where E is the illuminance it gives a
-//   surface that faces it. E is π Y sin²θ up to 90°, and π Y beyond. It is Y
-//   for an angle of 0.
-// - a dome: Φ = 4π R² · π Y. Each piece of the scene's sphere receives π Y
-//   lux from the dome, and the sphere's area is 4π R².
+// An infinite emitter lights an infinite space, so only the light that reaches
+// the scene counts. R is the radius of the sphere around the scene. From the
+// front, that sphere is a disk of area π R², and its surface has 4π R².
 //
-// The power only sets how often a light is chosen. Any probability above 0
-// gives the same image in the end. A better probability gives less noise.
+// The power sets only how often a light is chosen. Any probability above 0
+// gives the same image in the end, with more noise or less. An emitter without
+// power is never chosen: it is black, its area is 0, its cone is closed, or it
+// is infinite and R is 0, in a scene with no surface. Rays still meet its
+// shape, and see black. When no emitter has power, there is none to choose.
 //
-// An emitter without power has the probability 0, and is never chosen. Its
-// color may be black, its intensity 0, its area 0 or its cone closed. Rays
-// still meet its shape, and see black. When no emitter has power, the table has
-// nothing to choose. A scene with nothing in it has R = 0. Its infinite
-// emitters have no power, and no surface to light either.
-//
-// Area in the world. A transform that scales evenly scales the area by one
-// factor. A transform that stretches a sphere makes an ellipsoid, whose area
-// has no simple formula. The factor for a small piece of surface depends only
-// on the piece's normal (base::math::AreaScale, in
-// include/umbra/base/math/transform.h). So umbra takes the mean factor at
-// kAreaPoints² points of a sphere or a cylinder. For a sphere stretched
-// threefold, the result is within 0.2% of the true area. A rect and a disk have
-// one normal, so one point gives their exact area. A light that changes size
-// while the shutter is open takes the mean of its areas at its motion samples.
+// Area in the world. A transform may stretch a light. How much it grows a small
+// piece of surface depends on the way the piece faces
+// (include/umbra/base/math/transform.h). A rect and a disk face one way, so one
+// factor is exact. For a sphere and a cylinder, umbra averages the factor over
+// kAreaPoints² points. A sphere stretched threefold is then within 0.2% of its
+// true area. A light that changes size as it moves takes the mean over its
+// motion samples.
 //
 // Sources:
 // - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering",
@@ -179,8 +180,8 @@ inline constexpr float kBrightest = 1e20F;
 // cosine, so no direction falls outside.
 inline constexpr float kNoCone = -2.0F;
 
-// Is the tag of a table's emitters, in the order of the table. Emitter 0 is
-// the first.
+// The tag that makes an index or a count one of emitters, in the order of the
+// table. Emitter 0 is the first.
 struct EmitterTag {
   using Rep = std::uint32_t;
 };
@@ -190,8 +191,8 @@ using EmitterIndex = base::quantity::Index<EmitterTag>;
 // How many emitters there are.
 using EmitterCount = base::quantity::Count<EmitterTag>;
 
-// Is the tag of a table's placements: each emitter's, one emitter's after
-// another's.
+// The tag that makes an index or a count one of placements. The table holds the
+// placements of one emitter after those of another.
 struct PlacementTag {
   using Rep = std::uint32_t;
 };

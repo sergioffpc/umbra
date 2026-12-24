@@ -1,37 +1,89 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Points drawn on the shape of a light, in the light's own space, with the
-// density they were drawn with. The code is single-source and on the hot path,
-// and never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md). This
-// file owns how umbra samples each shape of
-// include/umbra/render/backend/light/light_shapes.h.
+// Points drawn at random on the shape of a light. This file owns how umbra
+// draws a point on each shape of
+// include/umbra/render/backend/light/light_shapes.h so that every part of the
+// surface is equally likely.
 //
-// The points are uniform: every square meter of the surface is as likely as any
-// other. The density (include/umbra/render/backend/density/density.h) is then p
-// = 1/A per square meter, with A the area of the surface. For example, a disk
-// of 2 m² has a density of 0.5 per square meter.
+// Why draw points on a light. A lamp with a size lights a table from every
+// point of its surface. The renderer cannot add up all of them, so it picks
+// points at random, and averages what they give
+// (include/umbra/render/backend/light/light_sampling.h).
 //
-// Each shape maps the unit square onto its surface. The map must take equal
-// areas of the square to equal areas of the surface. Two uniform numbers u and
-// v then become a uniform point:
+// Uniform. The points fall evenly: every square centimeter of the surface is as
+// likely as any other. On a disk of 2 m², half of the points fall on any 1 m²
+// of it. How thickly the points fall is their density
+// (include/umbra/render/backend/density/density.h). It is the same everywhere:
 //
-// - A rect, W by H: (u, v) ↦ ((u − ½) W, (v − ½) H). It only scales the square.
-//   A = W H.
-// - A disk of radius R: the radius r = R √u and the angle φ = 2π v. A thin ring
-//   of radius r has the area 2π r dr, so an outer ring must be drawn more often
-//   than an inner one. The square root does that. A = π R².
-// - A sphere of radius R: the height z = (1 − 2u) R and the angle φ = 2π v
-//   around it. Two planes cut a band from a sphere, and the band's area depends
-//   only on the distance between the planes. That is Archimedes' hat-box
-//   theorem, and it makes a uniform height right. A = 4π R².
-// - A cylinder of radius R and length ℓ, without caps: x = (u − ½) ℓ along its
-//   axis and the angle φ = 2π v around it. Unrolled, the side is a rect.
-//   A = 2π R ℓ.
+//   p = 1 / A   per square meter, with A the area of the surface
 //
-// The cost of this choice. From outside a sphere, at least half of its points
-// face away and give no light. The estimate is still right. It is noisier than
-// one that draws only the part that a surface sees.
+// For the disk of 2 m², that is 0.5 per square meter.
+//
+// From two numbers to a point. The sampler gives two random numbers, u and v,
+// each from 0 to 1. Together they are a point of the unit square, and such
+// points fall evenly over the square (include/umbra/base/math/spaces.h). Each
+// shape has a map that takes the square onto its surface. The points stay even
+// if the map takes equal areas of the square to equal areas of the surface.
+//
+// The rect. The map stretches the square to W by H, and centers it:
+//
+//   x = (u − ½) W,   y = (v − ½) H,   A = W H
+//
+// The disk. v picks the angle around the center, and u the distance r from it.
+// The distance r = R u would be wrong. Half of the points would then fall
+// within half the radius, on a disk that has only ¼ of the area:
+//
+//        r = R u: crowded           r = R √u: even
+//          ▁▁▁▁▁▁▁                    ▁▁▁▁▁▁▁
+//        ╱    ·    ╲                ╱  ·   ·  ╲
+//       │   · : ·   │              │ ·   ·   · │
+//       │ · ·:●:· · │              │   ·   ·   │
+//       │   · : ·   │              │ ·   ·   · │
+//        ╲    ·    ╱                ╲  ·   ·  ╱
+//          ▔▔▔▔▔▔▔                    ▔▔▔▔▔▔▔
+//
+// The share u of the points belongs on the share u of the area. The disk of
+// radius r has that share when π r² = u π R², which gives r. For u = ½, r is
+// 0.71 R:
+//
+//   r = R √u,   φ = 2π v,   A = π R²
+//
+// Here φ is the angle, in radians, so 2π is a whole turn.
+//
+// The sphere. v picks the angle φ around the Z axis, and u the height z, evenly
+// from the top to the bottom. That is right because of a fact that Archimedes
+// found, the hat-box theorem. Cut a sphere into slices of equal thickness, and
+// every slice has the same area of surface:
+//
+//          ▁▁▁▁▁
+//       ╱         ╲      near the top: a short ring, but the surface leans,
+//     ╱─────────────╲    so its strip is wide
+//    │               │
+//    │───────────────│   near the middle: a long ring, but the surface is
+//    │               │   upright, so its strip is narrow
+//     ╲─────────────╱
+//       ╲ ▁▁▁▁▁ ╱
+//
+// The two effects cancel exactly. A slice of thickness T has the area 2π R T
+// wherever it is cut. On a sphere of radius 1 m, every slice of 0.1 m has
+// 0.63 m². So
+//
+//   z = (1 − 2u) R,   φ = 2π v,   A = 4π R²
+//
+// The cylinder. Cut along its length and unrolled, the tube is a rect, ℓ long
+// and 2π R wide. So u picks the place along the axis, and v the angle around
+// it:
+//
+//   x = (u − ½) ℓ,   φ = 2π v,   A = 2π R ℓ
+//
+// The cost of this choice. From outside a sphere, at least half of its surface
+// faces away. Points that fall there give no light. The average is still right,
+// but it is noisier than if every point fell on the part that is seen.
+//
+// Points are in light space, the light's own frame. The code is single-source
+// (include/umbra/base/core/single_source.h), and never allocates
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Sources:
 // - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering:
@@ -132,8 +184,9 @@ UMBRA_HOST_DEVICE inline ShapeSample Mapped(const LightShape& shape,
   const float sine = base::math::Sin(angle);
   switch (shape.kind) {
     case LightShapeKind::kSphere: {
-      // The radius of the ring at height z, √(1 − z²). It is written as
-      // 2 √(u (1 − u)), which stays accurate near the poles.
+      // On a sphere of radius 1, the points at height z = 1 − 2u form a ring of
+      // radius √(1 − z²). Written as 2 √(u (1 − u)), it keeps its digits near
+      // the top and the bottom, where z² is almost 1.
       const float ring = 2.0F * std::sqrt(across * (1.0F - across));
       return Outward({}, {ring * cosine, ring * sine, 1.0F - (2.0F * across)},
                      shape.radius);

@@ -1,9 +1,10 @@
 # light
 
-The `light` module holds the lights a device samples. A shape is a sphere, a
-rect, a disk or a cylinder. A point is a sphere shrunk to its center. A
-distant light and a dome are infinitely far. The module answers four
-questions about each light:
+The `light` module holds the lights of a scene, as a device uses them. There
+are four kinds. A shape is a sphere, a rect, a disk or a cylinder. A point is a
+sphere shrunk to its center. A distant light, such as the sun, and a dome, such
+as the sky, are treated as infinitely far. The module answers four questions
+about each light:
 
 1. Where does a ray meet the shape?
 2. How is a point drawn on the shape, or a direction toward the light, at
@@ -29,8 +30,9 @@ Public headers (`include/umbra/render/backend/light/`):
   `ShapeOf` makes it. `BoundsOf` is the box around the shape. `Intersect`
   finds where a `ShapeRay` first meets the shape: a `ShapeHit`, or `kNoHit`.
 - `shape_sampling.h`: `SampleShape` draws a point uniformly over a shape's
-  surface, with its normal and its density per square meter. `AreaOf` is the
-  surface's area. `HasArea` says whether a point can be drawn on it.
+  surface: every part is as likely as any other. It gives the point's normal,
+  and its density per square meter: how thickly such points fall. `AreaOf` is
+  the surface's area. `HasArea` says whether a point can be drawn on it.
   `NormalAt` is the normal of the side that emits, at a point of the surface.
 - `emitter.h`: `Emitter` is one instance of a light, of one `EmitterKind`, as
   the hot path reads it. `AddEmitters` and `FinishEmitters` make the
@@ -47,9 +49,11 @@ Public headers (`include/umbra/render/backend/light/`):
   ray toward it ends.
 - `light_sampling.h`: `SampleLight` chooses a light for a point, and draws a
   point on it or a direction toward it. It returns the light sent and the
-  density of its direction, with the choice included, or a delta. `DensityOf`
-  is that density for a point that a ray met on a light, and `DensityToward`
-  for a ray that left the scene toward an infinite emitter.
+  density of its direction, with the choice included. A light that lies in one
+  direction only has no density, and the sample holds a delta instead.
+  `DensityOf` is the density for a point that a ray met on a light.
+  `DensityToward` is the density for a ray that left the scene toward an
+  infinite emitter.
   `InfiniteEmissionOf` is what that ray sees. Multiple importance sampling
   weighs the ray by these densities.
 

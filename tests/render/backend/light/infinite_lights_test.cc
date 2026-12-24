@@ -5,11 +5,12 @@
 // include/umbra/render/backend/light/infinite_lights.h).
 //
 // - A distant light lies toward its own +Z, wherever its transform turns it.
-// - A distant light of half-angle 30° draws its directions uniformly over its
-//   cone, and a dome over the whole sphere, by the chi-square test of
-//   tests/render/backend/integrator/chi_square.h. Each chart is (cos θ, φ)
-//   about the axis, where a density per steradian is a density per unit of the
-//   chart's area.
+// - A distant light of half-angle 30° draws its directions evenly over its
+//   cone, and a dome over the whole sphere. The chi-square test of
+//   tests/render/backend/integrator/chi_square.h counts the directions that
+//   fall in each cell of a flat grid. The grid lays the directions out by the
+//   cosine of their angle to the axis, cos θ, and by the angle φ around it.
+//   Cells of equal area then hold equal solid angles.
 // - The density that InfiniteDensity gives is the one each direction was
 //   drawn with, and 0 outside the cone.
 // - A ray sees a distant light's radiance only within its cone, and a dome's
