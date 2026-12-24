@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Owners of Embree's scenes and geometries, and access to the process's
-// Embree device, which Initialize creates and embree.cc owns.
+// Owners of Embree's scenes and geometries, and access to the process's Embree
+// device, which Initialize creates and embree.cc owns.
 //
-// Embree counts references to its handles. An owner releases only its own
-// reference. See src/device/cpu/trace.h for the scenes the CPU device
-// builds.
+// An owner releases what it holds when it goes
+// (include/umbra/base/core/handle_owner.h). Embree counts how many references
+// there are to each of its objects, and frees an object when the last one goes.
+// An owner releases only its own reference. A geometry thus outlives its owner
+// for as long as a scene still uses it. See src/device/cpu/trace.h for the
+// scenes the CPU device builds.
 
 #pragma once
 

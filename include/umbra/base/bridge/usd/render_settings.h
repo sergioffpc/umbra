@@ -1,22 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Reads a stage's render settings through OpenUSD's UsdRender schema,
-// without Hydra, into umbra's plain types. A render node and a coordinator node
-// both read the RenderSettings prim of a render this way. The render node
-// reads it through its render delegate. The coordinator node has no render
-// index at all.
+// Reads what a stage asks a render for: which images, of what size, through
+// which camera. OpenUSD calls this the render settings, and stores them as
+// prims, described by its UsdRender schema.
 //
-// UsdRender describes a render on the stage. A RenderSettings prim names the
-// render's camera and its render products. Each render product is a
-// RenderProduct prim with its file, camera, framing and orderedVars. Each
-// ordered var is a RenderVar prim: one quantity per pixel. Render products
-// and render vars are explained in
-// include/umbra/contract/product/render_vars.h. The framing of an image is
-// explained in include/umbra/contract/product/image.h.
+// Who reads them. The coordinator node reads the render settings with this
+// file. It renders nothing, so it has no Hydra, OpenUSD's interface to
+// renderers. A render node finds the settings prim and the stage's time codes
+// with this file too. Its render delegate then reads the values through Hydra
+// (include/umbra/contract/product/settings_products.h). See
+// include/umbra/base/bridge/usd/stage.h for what a stage is.
 //
-// A render product inherits from the render settings each framing attribute
-// it does not author:
+// The prims. Three kinds of prim describe a render:
+//
+//   RenderSettings "final"           the render
+//     ├── RenderProduct "beauty"     one image file
+//     │     ├── RenderVar "color"    what each pixel of it holds
+//     │     └── RenderVar "depth"
+//     └── RenderProduct "aux"        another image file
+//           └── RenderVar "depth"
+//
+// - A RenderSettings prim names the render's camera and its render products.
+// - A RenderProduct prim is one image file. It has a file name, a camera, and a
+//   framing: the image's size, and how the camera's view fits it
+//   (include/umbra/contract/product/image.h).
+// - A RenderVar prim is one quantity that every pixel of the image holds, such
+//   as a color or a depth. include/umbra/contract/product/render_vars.h
+//   explains render products and render vars.
+//
+// Inheritance. Most images of a render share their size and their camera. So a
+// stage gives them once, on the render settings, and a render product takes
+// from there each one that it does not give itself. For example, when the
+// settings have a resolution of 640 × 480 and a camera, a product that only
+// gives a resolution of 320 × 240 has that resolution and the settings' camera.
+// A product inherits its camera this way, and these attributes:
 //
 // - resolution;
 // - pixelAspectRatio;
@@ -25,22 +43,24 @@
 // - disableMotionBlur;
 // - disableDepthOfField.
 //
-// A render product inherits its camera the same way. The render settings
-// give their own value, or the schema's fallback. This reader resolves the
-// inheritance as Hydra's render settings flattening does. Like Hydra, it
-// leaves out a product or var whose target is not a prim of its type.
-// Relationships are not animated in USD. So a stage has the same products
-// and vars at every time code, and only their attributes vary.
+// When the settings do not give an attribute either, it has the fallback that
+// the schema states. The result is the one that Hydra gives, so that a render
+// node and a coordinator node agree. Like Hydra, this reader leaves out a
+// product or a var whose target is not a prim of its type.
 //
-// The readers of these values decide what the values mean to a render
-// (docs/adr/0032-a-bridge-is-not-a-gateway.md). They decide:
+// Time. An attribute may change over time, so it is read at one time code. The
+// products and the vars themselves do not change, since OpenUSD does not
+// animate which prim names which.
+//
+// What the reader does not decide. It reads the values. What they mean to a
+// render is for its callers (docs/adr/0032-a-bridge-is-not-a-gateway.md):
 //
 // - which render vars umbra renders;
-// - the samples a product takes when none are authored;
-// - the name of the attribute that holds the samples;
+// - how many samples a pixel takes when the stage does not say;
+// - the name of the attribute that holds the number of samples;
 // - what to tell a person when a stage names no render settings.
 //
-// The value types live in include/umbra/base/bridge/usd/settings_prim.h. A
+// The value types are in include/umbra/base/bridge/usd/settings_prim.h. A
 // module built without OpenUSD's headers reads them through
 // include/umbra/base/bridge/usd/scene.h.
 

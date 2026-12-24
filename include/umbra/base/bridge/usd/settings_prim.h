@@ -2,10 +2,10 @@
 // Copyright The Umbra Authors
 //
 // The values that include/umbra/base/bridge/usd/render_settings.h reads of a
-// stage's RenderSettings prim, as umbra's plain types. No OpenUSD type is
-// among them. So a module built without exceptions and RTTI can read them
-// through include/umbra/base/bridge/usd/scene.h. That module cannot include
-// OpenUSD's headers. render_settings.h explains what the values mean.
+// stage's render settings, as umbra's plain types. That file explains what the
+// values mean. No OpenUSD type is among them, so a module that cannot include
+// OpenUSD's headers, since it is built without exceptions and RTTI, can still
+// use them. It reads them through include/umbra/base/bridge/usd/scene.h.
 
 #pragma once
 
@@ -49,22 +49,24 @@ struct AuthoredValue {
   T value{};
 };
 
-// Whether a camera integrates over its shutter interval. It is the prim's
+// Whether what moves during the exposure is blurred
+// (include/umbra/render/frontend/delegate/motion.h). It is the prim's
 // disableMotionBlur, inverted.
 enum class MotionBlur : std::uint8_t {
-  // The camera sees the scene over its shutter interval. This is the
+  // The camera sees the scene for as long as its shutter is open. This is the
   // fallback.
   kEnabled,
   // The camera sees one instant.
   kDisabled,
 };
 
-// Whether a camera renders its lens's depth of field. It is the prim's
+// Whether what lies out of focus is blurred
+// (include/umbra/render/backend/camera/camera_rays.h). It is the prim's
 // disableDepthOfField, inverted.
 enum class DepthOfField : std::uint8_t {
   // Points away from the focus distance blur. This is the fallback.
   kEnabled,
-  // The camera is a pinhole.
+  // The camera is a pinhole: everything is in focus.
   kDisabled,
 };
 
@@ -80,13 +82,14 @@ struct Framing {
   // ...), as authored, or the schema's fallback. How the policy fits the
   // camera's aperture is explained in include/umbra/contract/product/image.h.
   std::string aspect_ratio_conform_policy = "expandAperture";
-  // The part of the aperture that the image covers: xmin, ymin, xmax, ymax
-  // in the aperture's normalized device coordinates (NDC). The default is
-  // the whole aperture.
+  // The part of the camera's aperture that the image covers: its left, bottom,
+  // right and top edges (xmin, ymin, xmax, ymax), as fractions of the
+  // aperture's width and height (normalized device coordinates, NDC). The
+  // default is the whole aperture. See include/umbra/contract/product/image.h.
   std::array<float, 4> data_window_ndc{0.0F, 0.0F, 1.0F, 1.0F};
-  // Whether the shutter is integrated.
+  // Whether what moves is blurred.
   MotionBlur motion_blur = MotionBlur::kEnabled;
-  // Whether the lens's depth of field is rendered.
+  // Whether what is out of focus is blurred.
   DepthOfField depth_of_field = DepthOfField::kEnabled;
 };
 

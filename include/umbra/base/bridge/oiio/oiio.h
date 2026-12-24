@@ -1,39 +1,74 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge to OpenImageIO, which reads and writes umbra's images. It
-// writes the render products as OpenEXR files. It reads them back to
-// encode a movie of them. It also reads and writes a run's checkpoint.
-// OpenImageIO runs its loops on the oneTBB pool
-// (docs/adr/0001-onetbb-thread-pool.md), and OpenEXR's own thread pool is
-// off.
+// The bridge to OpenImageIO, the library that reads and writes umbra's image
+// files. This file owns how umbra writes a file so that a crash cannot spoil
+// it.
 //
-// OpenEXR stores scene-linear values as they are, unclamped. A channel holds
-// half (16-bit) or full (32-bit) floats. So a render product keeps the
-// radiance of its pixels, however bright. Radiance is the flux a ray carries
-// per unit projected area and solid angle, in W/(m²·sr); see
-// include/umbra/render/frontend/delegate/light.h. umbra's color values are
-// ACEScg; see include/umbra/base/bridge/ocio/ocio.h.
+// What umbra uses it for:
+// - writing the images of a render, its render products, as OpenEXR files;
+// - reading those files back, to encode a movie of them;
+// - writing and reading a run's checkpoint, the file from which a stopped
+//   render goes on (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md);
+// - digests of files and bytes, with OpenImageIO's SHA-1. A digest is a short
+//   number computed from a content, and tells whether two contents are the
+//   same. The stage identity compares the files of a scene and its color config
+//   by them (include/umbra/contract/provenance/stage_identity.h).
 //
-// An OpenEXR image has two windows:
+// What the bridge adds. It returns OpenImageIO's errors and exceptions as
+// errors. It has OpenImageIO run its loops on the oneTBB pool that all of umbra
+// shares (docs/adr/0001-onetbb-thread-pool.md), and turns off the pool that
+// OpenEXR would start beside it.
 //
-// - the display window: the whole image, from (0, 0) to the resolution;
-// - the data window: the region that holds pixels. It may be smaller than
-//   the display window, offset from it, or larger. See
-//   include/umbra/contract/product/image.h.
+// OpenEXR. OpenEXR is an image format for films. A common image file keeps a
+// number from 0 to 255 per color, so everything brighter than the brightest
+// white becomes that white. OpenEXR keeps floating-point numbers, of 16 or 32
+// bits. So a render product holds the light that each pixel received, however
+// bright, as linear values in ACEScg (include/umbra/base/bridge/ocio/ocio.h).
 //
-// OpenEXR keeps a file's channels sorted by name, whatever order they are
-// written in. So a file does not record the order of its layers.
-// OpenImageIO reads the layers back sorted by name. It reads a layer's R, G,
-// B and A in that order.
+// Channels and layers. A channel is one number per pixel, under a name. An
+// OpenEXR file may have any number of them. The part of the name before the
+// last dot is the layer: color.R, color.G and color.B are the channels of the
+// layer color. OpenEXR sorts the channels of a file by name, whatever order
+// they are written in. So a file does not record the order of its layers.
+// OpenImageIO reads the layers back sorted by name, and the channels R, G, B
+// and A of a layer in that order.
 //
-// A multipart OpenEXR file holds several such images, its parts. Each part
-// has a header of its own. A run's checkpoint is a multipart file
-// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+// Windows. An OpenEXR image has two rectangles, counted in pixels from the top
+// left:
 //
-// The bridge also digests bytes and files with OpenImageIO's SHA-1. A stage
-// identity takes a digest of its layers and of its color config
-// (include/umbra/contract/provenance/stage_identity.h).
+//   ┌──────────────────────────┐
+//   │ display window           │   the whole image, from (0, 0)
+//   │     ┌───────────┐        │   to the resolution
+//   │     │ data      │        │
+//   │     │ window    │        │   the pixels that the file holds
+//   │     └───────────┘        │
+//   └──────────────────────────┘
+//
+// The data window may be smaller than the display window, as here, or reach
+// beyond it. See include/umbra/contract/product/image.h.
+//
+// Parts. A multipart file holds several images, its parts, each with a header
+// and channels of its own. A checkpoint is one multipart file.
+//
+// Crash-safe writes. Writing a large file takes time, and the program or the
+// machine may stop halfway through. If umbra wrote over an existing file, the
+// old content would be gone and the new one incomplete. So umbra never writes
+// over a file. It writes a second file beside it, and renames that one over the
+// first only when it is whole:
+//
+//                     writing      whole        after the rename
+//   beauty.exr        old image    old image    new image
+//   beauty.exr.tmp    half of new  new image    (gone)
+//
+// A rename happens in one step. Whoever opens beauty.exr finds the whole old
+// file or the whole new one, and never half of either.
+//
+// The system keeps written bytes in memory for a while before they reach the
+// disk. If the machine loses power in that time, the file may have its new name
+// and not its content. A checkpoint may stand for hours of rendering. So its
+// writer, WriteMultipartExr, waits until the disk has the bytes, and only then
+// renames the file. WriteExr, which writes the render products, does not wait.
 
 #pragma once
 
@@ -66,8 +101,8 @@ namespace umbra::base::bridge::oiio {
 
 // The type of a channel in a file.
 enum class ChannelFormat : std::uint8_t {
-  // A 16-bit float: 11 bits of precision, and values up to 65504. It is
-  // enough for color.
+  // A 16-bit float. It keeps about 3 decimal digits (11 bits), and values up to
+  // 65504. It is enough for color.
   kHalf,
   // A 32-bit float, for values that need its precision or range, such as
   // depth and positions.
@@ -101,17 +136,19 @@ struct ExrImage {
   // Its layers, in the order their channels are handed to OpenEXR. OpenEXR
   // stores the channels sorted by name.
   std::span<const ExrLayer> layers;
-  // The worldToCamera and worldToNDC attributes: the camera that rendered
-  // the image. They map world space to camera space and to normalized device
-  // coordinates. Each is row-major, for row vectors; see
+  // The worldToCamera and worldToNDC attributes, which say where the camera
+  // that rendered the image stood. They take a point of the world to the space
+  // of the camera, and to its place on the image, in normalized device
+  // coordinates (include/umbra/base/math/spaces.h). Each is a 4 × 4 matrix, row
+  // after row, for points written as rows; see
   // include/umbra/base/math/transform.h.
   std::array<float, 16> world_to_camera{};
   std::array<float, 16> world_to_ndc{};
   // The width of a pixel over its height, as displayed.
   float pixel_aspect_ratio = 1.0F;
-  // Its chromaticities attribute, which says what its R, G and B mean. It
-  // holds the CIE x and y of the three primaries, then of the white. None
-  // writes no attribute.
+  // Its chromaticities attribute, which says what its R, G and B mean
+  // (include/umbra/base/bridge/ocio/ocio.h). It holds the CIE x and y of the
+  // three primaries, then of the white. None writes no attribute.
   std::optional<std::array<float, 8>> chromaticities;
   // Its software attribute: the program that wrote it.
   std::string_view software;
@@ -124,8 +161,8 @@ struct ExrImage {
   std::optional<quantity::Rational> frames_per_second;
 };
 
-// How WriteExr compresses a file's pixels, by OpenImageIO's name. ZIP is
-// lossless, and deflates 16 scanlines at a time.
+// How WriteExr compresses a file's pixels, by OpenImageIO's name. ZIP loses
+// nothing. It compresses 16 rows of pixels at a time.
 inline constexpr std::string_view kExrCompression = "zip";
 
 // What WriteExr wrote.
@@ -136,12 +173,12 @@ struct ExrWritten {
   std::uint64_t channels = 0;
 };
 
-// Writes `image`, its layers in order, compressed as kExrCompression says.
-// It creates the file's missing parent directories. It writes a temporary
-// file, the file's name with .tmp appended, then renames it over the file.
-// Fails with kInternal when a layer does not hold a value per channel per
-// pixel. Fails with kUnavailable when it cannot write, and then the file
-// stays as it was.
+// Writes `image`, its layers in order, compressed as kExrCompression says. It
+// creates the file's missing parent directories. It writes a temporary file,
+// the file's name with .tmp appended, then renames it over the file (see the
+// file's description). Fails with kInternal when a layer does not hold a value
+// per channel per pixel. Fails with kUnavailable when it cannot write, and then
+// the file stays as it was.
 [[nodiscard]] std::expected<ExrWritten, core::Error> WriteExr(
     const ExrImage& image);
 
@@ -206,15 +243,14 @@ struct ExrPart {
   std::span<const ExrAttribute> attributes;
 };
 
-// Writes `parts`, at least one, in order, as one OpenEXR file at `file`.
-// The file is OpenEXR whatever its name, compressed as kExrCompression
-// says. It creates the file's missing parent directories. It writes a
-// temporary file, the file's name with .tmp appended, and flushes it to the
-// disk. Then it renames the temporary file over `file`. So a crash leaves
-// either the old file or the new one whole. Fails with kInternal when no
-// part is given, or a layer does not hold a value per channel per pixel.
-// Fails with kUnavailable when it cannot write, and then the file stays as
-// it was.
+// Writes `parts`, at least one, in order, as one OpenEXR file at `file`. The
+// file is OpenEXR whatever its name, compressed as kExrCompression says. It
+// creates the file's missing parent directories. It writes a temporary file,
+// the file's name with .tmp appended, and flushes it to the disk. Then it
+// renames the temporary file over `file`. So even a machine that loses power
+// leaves either the old file or the new one whole. Fails with kInternal when no
+// part is given, or a layer does not hold a value per channel per pixel. Fails
+// with kUnavailable when it cannot write, and then the file stays as it was.
 [[nodiscard]] std::expected<ExrWritten, core::Error> WriteMultipartExr(
     std::string_view file, std::span<const ExrPart> parts);
 
@@ -255,9 +291,10 @@ struct ExrReadPart {
 [[nodiscard]] std::expected<std::vector<ExrReadPart>, core::Error>
 ReadMultipartExr(std::string_view file);
 
-// The SHA-1 digest of `bytes`, as 40 hex digits. SHA-1 is broken against a
-// forger, but not against chance. Two contents that differ by accident do
-// not share a digest.
+// The SHA-1 digest of `bytes`, as 40 hex digits. Two contents that differ by
+// accident do not share a digest. A person who sets out to make two contents
+// with the same SHA-1 can do so. So a digest finds a wrong copy, and not a
+// forged one.
 [[nodiscard]] std::string Sha1(std::span<const std::byte> bytes);
 
 // The SHA-1 digest of the file at `path`, as Sha1 gives it. It reads the

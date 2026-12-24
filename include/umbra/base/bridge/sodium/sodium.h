@@ -1,45 +1,69 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge to libsodium, the cryptography umbra does not write itself. A
-// coordinator node and a render node prove to each other that they hold the
-// same cluster token (include/umbra/network/transport/token.h). They prove it
-// with three tools from this bridge:
+// The bridge to libsodium, a library of cryptography. A small mistake in
+// cryptography can undo all of it without anyone noticing, so umbra writes none
+// of its own. This file owns what a message authentication code and a
+// comparison in constant time are.
+//
+// What umbra uses it for. A coordinator node and a render node prove to each
+// other that they hold the same cluster token
+// (include/umbra/network/transport/token.h explains that exchange). They need
+// four tools, and this bridge gives them on umbra's spans of bytes:
 // - a message authentication code;
-// - the comparison of two codes in constant time;
-// - random bytes.
+// - a comparison of two codes in constant time;
+// - random bytes;
+// - the wiping of a secret from memory.
 //
-// A message authentication code (MAC) is a short tag computed from a secret
-// key and a message. Whoever holds the key can compute the tag of any
-// message, and check a tag. Whoever does not hold the key can neither forge
-// a tag nor learn the key from the tags they see. HMAC builds a MAC from a
-// hash function H, here SHA-256:
+// Message authentication codes. The problem: one machine has to show another
+// that it knows a secret key. If it sent the key, anyone who reads the network
+// would learn it. So it sends something that only a holder of the key can
+// compute. A message authentication code (MAC) is a short tag, computed from
+// the key and a message:
 //
-//   HMAC(K, m) = H((K ⊕ opad) ‖ H((K ⊕ ipad) ‖ m))
+//   key ──────┐
+//             ├──▶ HMAC-SHA-256 ──▶ tag, 32 bytes
+//   message ──┘
 //
-// with K the key, m the message, ‖ concatenation, and opad and ipad two
-// fixed byte patterns. The key enters the hash twice. A plain H(K ‖ m)
-// lets anyone extend m and compute the new tag. HMAC's nesting prevents
-// that length extension. An HMAC-SHA-256 tag is 32 bytes.
+// The other machine holds the key too. It computes the tag of the same message
+// itself, and compares the two. If they are equal, the sender has the key. A
+// machine without the key can neither make the tag of a new message, nor learn
+// the key from the tags that it sees.
 //
-// A tag is checked by comparing it with the one computed. The comparison
-// takes the same time whatever the bytes. A comparison that stops at the
-// first differing byte leaks, by its timing, how many leading bytes of a
-// forged tag were right. A peer could then find a valid tag a byte at a
-// time.
+// How HMAC makes the tag. HMAC builds its tag with a hash function, here
+// SHA-256. A hash function turns any bytes into a digest of a fixed size, 32
+// bytes for SHA-256. The same bytes always give the same digest. Other bytes
+// give a digest that looks unrelated, and nobody knows a way back from a digest
+// to the bytes.
 //
-// The random bytes come from the operating system's cryptographically
-// secure generator: getrandom(2) on Linux. They never come from a seeded
-// generator such as std::mt19937. A peer that sees enough of such a
-// generator's output can predict the rest.
+// Hashing the key followed by the message would seem enough, but it leaves a
+// hole. SHA-256 reads its input block by block, and its digest is the state
+// that it is in after the last block. Whoever sees a tag knows that state. They
+// could go on from it, append bytes to the message, and get the tag of the
+// longer message without the key. HMAC closes the hole by hashing twice. It
+// hashes the key and the message, and then hashes the key and that digest. The
+// first digest, from which someone could go on, never leaves the function.
+//
+// Comparison in constant time. The natural way to compare two tags stops at the
+// first byte that differs. The time it takes then says how many bytes were
+// right. Someone without the key could send a guess, measure how long the
+// refusal takes, and try the 256 values of the first byte until the refusal
+// comes a little later. Then they would go on to the second byte. A tag of 32
+// bytes would fall after at most 32 × 256 = 8192 guesses. A comparison in
+// constant time reads every byte, even after one differs. It takes the same
+// time for every guess, and tells nothing.
+//
+// Random bytes. The exchange needs numbers that nobody can predict. A generator
+// such as std::mt19937 only looks random: whoever sees enough of its output can
+// compute the rest. The bytes here come from the operating system's secure
+// generator, getrandom(2) on Linux, whose output has no such weakness.
 //
 // Sources:
-// - H. Krawczyk, M. Bellare and R. Canetti, "HMAC: Keyed-Hashing for
-//   Message Authentication", RFC 2104, IETF, 1997,
+// - H. Krawczyk, M. Bellare and R. Canetti, "HMAC: Keyed-Hashing for Message
+//   Authentication", RFC 2104, IETF, 1997,
 //   https://www.rfc-editor.org/rfc/rfc2104. It gives the construction.
 // - National Institute of Standards and Technology, "Secure Hash Standard
-//   (SHS)", FIPS 180-4, 2015, doi:10.6028/NIST.FIPS.180-4. It gives
-//   SHA-256.
+//   (SHS)", FIPS 180-4, 2015, doi:10.6028/NIST.FIPS.180-4. It gives SHA-256.
 // - libsodium's documentation, https://doc.libsodium.org/, sections
 //   "HMAC-SHA-2", "Helpers" (sodium_memcmp) and "Generating random data".
 
@@ -77,8 +101,8 @@ using HmacSha256Tag = std::array<std::byte, kHmacSha256Bytes>;
     std::span<const std::byte> key,
     std::span<const std::span<const std::byte>> parts);
 
-// Whether `first` and `second` hold the same bytes. The comparison takes a
-// time that does not depend on the bytes.
+// Whether `first` and `second` hold the same bytes. The comparison reads every
+// byte, and takes a time that does not depend on them.
 [[nodiscard]] bool EqualsInConstantTime(
     std::span<const std::byte, kHmacSha256Bytes> first,
     std::span<const std::byte, kHmacSha256Bytes> second);
@@ -87,9 +111,10 @@ using HmacSha256Tag = std::array<std::byte, kHmacSha256Bytes>;
 // generator.
 void RandomBytes(std::span<std::byte> out);
 
-// Overwrites `bytes` with zeros, in a way the compiler does not remove. A
-// compiler may drop a plain store that nothing reads. Call it on a secret
-// before its memory is freed.
+// Overwrites `bytes` with zeros. Memory that is freed keeps its content until
+// something else is written there, so a secret must be wiped first. A plain
+// loop that writes zeros is not enough: nothing reads them, so the compiler may
+// remove the loop. It does not remove this call.
 void Wipe(std::span<std::byte> bytes);
 
 }  // namespace umbra::base::bridge::sodium

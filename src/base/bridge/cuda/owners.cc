@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the CUDA bridge allocates, fills and frees memory on a GPU, and
-// creates and destroys streams.
+// How the CUDA bridge allocates, fills and frees memory on a GPU, and creates
+// and destroys streams.
 //
 // 1. An allocation of 0 bytes makes an empty buffer, without a call to the
 //    runtime.
-// 2. A write or a copy checks its bounds on the host first. Then it queues
-//    an asynchronous copy on the stream.
-// 3. A release in a destructor cannot fail the caller, so it logs a
-//    warning. If formatting the warning throws, the release logs the
-//    exception's message instead.
+// 2. A write or a copy first checks that it fits the buffer. Then it queues the
+//    copy on the stream, and returns before the copy runs.
+// 3. A destructor has nobody to return a failure to, so it logs a warning. If
+//    making the text of the warning throws, it logs the exception's message
+//    instead.
 // 4. The buffers count their bytes per GPU:
-//    a. An allocation records the current GPU's ordinal in the buffer. It
-//       adds its bytes to that GPU's held bytes.
+//    a. An allocation records the current GPU's ordinal in the buffer. It adds
+//       its bytes to that GPU's held bytes.
 //    b. A free takes the bytes off, whether or not the runtime frees them.
 //    c. A write from the host adds its bytes to the GPU's uploaded bytes.
-//    d. The counts are relaxed atomics, which order nothing else.
+//    d. The counts are relaxed atomics. Several threads may add to one at once,
+//       and none is lost. They say nothing about the order of other work.
 
 #include "umbra/base/bridge/cuda/owners.h"
 

@@ -1,35 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge to mjansson/mdns that works on the network. It opens the
-// sockets that send and receive mDNS messages on the link, one per
-// interface. include/umbra/base/bridge/mdns/records.h owns the messages, and
-// what mDNS and DNS-SD are.
+// The bridge to mjansson/mdns that works on the network. It opens the sockets
+// through which umbra sends and hears mDNS messages, one per network interface.
+// include/umbra/base/bridge/mdns/records.h explains the messages, and what mDNS
+// is.
 //
-// mDNS runs on IPv4 multicast (RFC 6762, section 3). A machine joins the
-// group 224.0.0.251 on an interface. Every message sent to the group on
-// that link, port 5353, reaches every machine that joined the group there.
-// A multicast datagram leaves by one interface. So a machine on several
-// links has one socket per interface. Each socket joins the group on its
-// interface, and sends by it. Loopback carries no multicast, so no socket
-// opens on it.
+// One socket per interface. A machine may have several network interfaces, such
+// as a cable and a wireless card, each on a network of its own. A message to
+// the mDNS group leaves by one interface only. So a machine opens one socket on
+// each of them. The socket joins the group there, to hear its messages, and
+// sends by that interface:
 //
-// Port 5353 is shared. A machine that runs avahi-daemon already has a
-// socket on it. So each socket here has these options:
+//                 ┌── socket on eth0  ◀──▶ group on the network of eth0
+//   this machine ─┤
+//                 └── socket on wlan0 ◀──▶ group on the network of wlan0
 //
-// - SO_REUSEADDR and SO_REUSEPORT, set before it binds, so that the kernel
-//   delivers each multicast datagram to every socket on the port;
-// - IP_MULTICAST_ALL, cleared, so that the socket hears only the group on
-//   its own interface, not the groups other sockets joined;
-// - IP_MULTICAST_LOOP, so that the socket hears its own messages, as does
-//   every other program of the machine, avahi-browse included;
-// - an IP TTL of 255, which RFC 6762 (section 11) asks for, so that a
-//   receiver can tell the messages come from its own link.
+// The loopback interface, through which a machine talks to itself, carries no
+// multicast, so no socket opens on it.
+//
+// Sharing the port. All mDNS messages go to port 5353, and normally one program
+// alone may use a port. But other programs of the machine speak mDNS too, such
+// as avahi-daemon. So the port has to be shared, and each socket has these
+// options:
+//
+// - SO_REUSEADDR and SO_REUSEPORT let several sockets use the port. They are
+//   set before the socket takes it. The system then delivers each message of
+//   the group to every one of them.
+// - IP_MULTICAST_ALL is cleared, so that the socket hears only the group on its
+//   own interface. Otherwise it would hear the groups that other sockets joined
+//   too.
+// - IP_MULTICAST_LOOP is set, so that the messages that this machine sends also
+//   reach the machine's own sockets. Another program of the machine, such as
+//   avahi-browse, then hears umbra.
+// - The IP TTL is 255, as RFC 6762 (section 11) asks. Each router that passes a
+//   message on lowers this number by one. So a message that arrives with 255
+//   has crossed no router, and comes from the receiver's own network. This TTL
+//   is not the one of a DNS record.
 //
 // Sources:
 // - S. Cheshire, M. Krochmal, "Multicast DNS", RFC 6762, IETF, 2013,
-//   https://www.rfc-editor.org/rfc/rfc6762; the group and the port
-//   (section 3), the IP TTL of 255 (section 11).
+//   https://www.rfc-editor.org/rfc/rfc6762; the group and the port (section 3),
+//   the IP TTL of 255 (section 11).
 
 #pragma once
 

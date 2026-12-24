@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How Open Image Denoise is initialized for the process. Initialize logs
-// OIDN's version at debug, from the headers umbra was built with. OIDN
-// needs no global setup. umbra::coordinator::image creates each OIDN device on
-// demand.
+// How Open Image Denoise is set up for the process. OIDN needs no setup of its
+// own, so Initialize only logs OIDN's version at debug, from the headers umbra
+// was built with. umbra::coordinator::image creates each OIDN device when it
+// needs one.
 
 #include "umbra/base/bridge/oidn/oidn.h"
 

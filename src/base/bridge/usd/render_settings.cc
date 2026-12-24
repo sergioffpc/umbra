@@ -5,29 +5,36 @@
 // include/umbra/base/bridge/usd/render_settings.h says what they hold, and how
 // a render product inherits from its render settings.
 //
+// A prim names other prims through a relationship, such as `products`. A target
+// of a relationship may be another relationship. OpenUSD follows it to the
+// prims at its end, the forwarded targets.
+//
 // 1. The reader finds the settings prim at the path. The prim must be a
 //    RenderSettings.
-// 2. The reader reads the settings' framing attribute by attribute. Each
-//    unauthored attribute takes the schema's fallback. The settings' camera
-//    is the first forwarded target of their camera relationship.
-// 3. Each forwarded target of the settings' products that is a
-//    RenderProduct gives a product. Each framing attribute the product
-//    authors wins, else the settings' value applies. An attribute with only
-//    time samples counts as authored (HasAuthoredValue). The product's
-//    camera follows the same rule. These are the rules of usdImaging's
-//    render settings flattening, which Hydra hands the render delegate.
-// 4. Each forwarded target of a product's orderedVars that is a RenderVar
-//    gives a var.
+// 2. The reader reads the settings' framing attribute by attribute. An
+//    attribute that the prim does not author takes the schema's fallback. The
+//    settings' camera is the first forwarded target of their camera
+//    relationship.
+// 3. Each forwarded target of the settings' products that is a RenderProduct
+//    gives a product. Each framing attribute that the product authors wins,
+//    else the settings' value applies. An attribute with only time samples
+//    counts as authored (HasAuthoredValue). The product's camera follows the
+//    same rule. These are the rules by which usdImaging fills in the render
+//    settings that Hydra hands the render delegate.
+// 4. Each forwarded target of a product's orderedVars that is a RenderVar gives
+//    a var.
 // 5. The reader reads the samples per pixel, of the settings and of each
-//    product, from the attribute the caller names. It reads the VtValue the
-//    prim holds at the time code. An empty VtValue means unauthored.
+//    product, from the attribute the caller names. The attribute may hold a
+//    value of any type, so the reader takes it as a VtValue, OpenUSD's value of
+//    any type, and then looks at the type. An empty VtValue means unauthored.
 //
-// A RenderSettings prim chosen by name is found by a traversal of the stage.
-// The name must be its own: no other RenderSettings prim may have it.
+// A RenderSettings prim chosen by name is found by a walk over the stage. The
+// name must be its own: no other RenderSettings prim may have it.
 //
-// Every attribute is read at the given time code, or at the default time.
-// UsdRender's attributes are uniform, but a stage may still author time
-// samples for them. Hydra reads those samples at the frame too.
+// Every attribute is read at the given time code, or at the default time, the
+// value that an attribute has apart from its time samples. UsdRender declares
+// its attributes as unchanging, but a stage may still author time samples for
+// them. Hydra reads those samples at the frame too.
 
 #include "umbra/base/bridge/usd/render_settings.h"
 

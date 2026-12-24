@@ -1,81 +1,115 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge to mjansson/mdns that works on bytes. It encodes the messages
-// that probe for, announce and withdraw a DNS-SD service instance. It
-// encodes the query that looks for the instances of a service type. It
-// decodes any mDNS message into umbra's plain types. The caller chooses the
-// service type. An address, a port and a host's name cross the bridge as
-// umbra's types (include/umbra/base/identity/network.h). The bridge converts
-// them to the library's own inside: a sockaddr_in, a 16-bit integer and
-// text. Nothing here touches the network:
-// include/umbra/base/bridge/mdns/socket.h sends and receives the bytes. This
-// file owns umbra's account of mDNS and DNS-SD.
+// The bridge to mjansson/mdns, the library with which the machines of a cluster
+// find each other on a local network. This file works on the bytes of the
+// messages. include/umbra/base/bridge/mdns/socket.h sends and receives them.
+// This file owns what multicast DNS and DNS-SD are.
 //
-// DNS messages. A DNS message is a header, then questions, then resource
-// records in three sections:
+// What umbra uses it for. A render node has to connect to its coordinator node,
+// and nobody wants to type an address on every machine. So the coordinator node
+// announces itself on the network, and the render nodes ask for it
+// (include/umbra/network/discovery/cluster.h). The bridge knows nothing of
+// clusters. The caller names the kind of service, and gives what it announces.
 //
-// - a question is a name and a record type;
-// - the three sections are answers, authority and additional;
-// - a record is a name, a type, a class, a TTL in seconds and its data.
+// What the bridge adds. The library writes and reads names and records through
+// raw pointers, and checks little of what it is given. The bridge encodes whole
+// messages from umbra's plain types, and decodes any message into them. It
+// checks both ways, and returns an error when something is malformed. An
+// address, a port and the name of a host are umbra's own types
+// (include/umbra/base/identity/network.h).
 //
-// A name is a sequence of labels, each at most 63 bytes. This file writes a
-// name with a dot after each label: `render-01.local.`.
+// DNS. A computer is reached at an address, a number. People use names. DNS is
+// the system that turns a name into an address, or into something else that the
+// name stands for. Usually a program asks a server, which holds the names. The
+// question and the answer are messages of the same form:
+// - a question is a name and the type of what is asked for;
+// - an answer is a resource record: a name, a type, and the data that the name
+//   has. The type says what the data is. A record also carries its TTL, the
+//   seconds for which others may keep it before they ask again.
 //
-// Multicast DNS. Multicast DNS (RFC 6762) serves the names under `local.`
-// without a server. It carries DNS messages over UDP to the group
-// 224.0.0.251, port 5353, of the local link. Every machine that joins the
-// group hears every query. Each machine answers for the names it owns. Each
-// machine caches the records it hears, for their TTL. A query asks the
-// link. A response holds records, and goes to the group too.
+// A message has a header, its questions, and then records in three sections
+// (answers, authority and additional).
 //
-// A machine claims, announces and gives up a name in three steps:
+// A name is a row of labels, each at most 63 bytes. This file writes a dot
+// after each label: `render-01.local.`.
 //
-// 1. Probe (section 8.1). The machine asks for the name. It puts the
-//    records it means to give the name in the authority section. Any
-//    response with a record of that name means another machine owns it.
-// 2. Announce (section 8.3). Once the name is its own, the machine sends
-//    the records in an unsolicited response.
-// 3. Withdraw (section 10.1). The machine sends the same records at a TTL
-//    of 0, a goodbye. Every cache drops them at once.
+// Multicast DNS. A small network often has no such server. Multicast DNS (mDNS,
+// RFC 6762) does without one: it asks everybody. It uses multicast, a way to
+// send one message to a whole group of machines. Every machine that takes part
+// joins the group of address 224.0.0.251, port 5353, and the messages travel as
+// UDP datagrams (section 3). A message to the group reaches all of them, but
+// does not leave the local network, the link:
 //
-// Shared and unique records. Many machines answer with the records of a
-// shared name, such as the PTR records of a service type. One machine alone
-// owns a unique name. Its records set the cache-flush bit, the top bit of
-// the class. That bit tells caches to drop what other machines sent of the
-// name and type (section 10.2). The SRV and TXT records of an instance are
-// unique.
+//                                        ┌──▶ machine B
+//   machine A ──▶ group 224.0.0.251 ─────┼──▶ machine C
+//      "who has render-01.local.?"       └──▶ render-01, which answers,
+//                                             to the whole group too
 //
-// The host name is not the bridge's to claim. The machine's own responder,
-// such as avahi-daemon, may already own `<host>.local.`, with more
-// addresses than an instance gives. So the A records go without the
-// cache-flush bit, which would drop the responder's other addresses from
-// every cache. A goodbye leaves the A records alone.
+// Each machine answers for the names that it owns, all under `local.`. The
+// answer goes to the group too, so everyone hears it, and keeps it until its
+// TTL ends.
 //
-// The TTLs follow section 10. The records that name a host, here the SRV
-// and A records, live 120 s. The PTR and TXT records live 4500 s, or 75
-// minutes.
+// Owning a name. No server says who owns a name, so a machine claims it in
+// three steps:
+// 1. Probe (section 8.1). The machine asks the group for the name. It adds the
+//    records it means to give the name, in the authority section. If a machine
+//    answers with a record of that name, the name is taken.
+// 2. Announce (section 8.3). If nobody answers, the name is its own. It sends
+//    its records to the group, though nobody asked.
+// 3. Withdraw (section 10.1). When it stops, it sends the same records once
+//    more, with a TTL of 0. That is a goodbye. The others then forget the
+//    records, and do not keep them until the old TTL ends.
 //
-// DNS-SD. DNS-Based Service Discovery (RFC 6763) names services with these
-// records:
+// DNS-SD. A render node does not know the name of its coordinator node's
+// machine. It knows only what it looks for. DNS-Based Service Discovery
+// (DNS-SD, RFC 6763) finds a service by its kind. Each running service is an
+// instance of a service type, such as `_umbra._tcp.local.`. Four types of
+// record lead from the type to an address:
 //
-// - a service type, `_<service>._tcp.local.`, has a PTR record per
-//   instance, which points at the instance's name;
-// - an instance's name is `<instance>._<service>._tcp.local.`, and its
-//   first label tells the instance from the others of its type;
-// - an instance's name has an SRV record, which gives the service's port
-//   and the host that serves it, `<host>.local.`;
-// - an instance's name has a TXT record, which holds key=value strings;
-// - a host name has an A record per IPv4 address.
+//   _umbra._tcp.local.                       the service type
+//       │ PTR: an instance of it
+//       ▼
+//   render._umbra._tcp.local.                the instance named "render"
+//       │ SRV: its port and its host    TXT: its details
+//       ▼
+//   render-01.local.                         the host
+//       │ A: its IPv4 address
+//       ▼
+//   192.168.1.20
 //
-// A machine that asks for the PTR records of a service type learns every
-// instance on the link. The owner of an instance answers with all four
-// kinds of record. So one response tells where to connect.
+// - PTR lists the instances of a type, with one record per instance. The name
+//   of an instance is `<instance>._<service>._tcp.local.`, and its first label
+//   tells it from the others of its type.
+// - SRV gives the port of an instance, and the host that serves it.
+// - TXT gives details of an instance, as key=value strings.
+// - A gives an IPv4 address of a host.
 //
-// Checks. Every name and TXT string is checked before it is encoded:
+// A machine that asks for the PTR records of a type learns every instance on
+// the link. The owner of an instance answers with all four types of record, so
+// one answer says where to connect.
 //
-// - a label has 1 to 63 bytes and no dot, since the library splits names
-//   at dots, and a dot in a label would make two labels;
+// Shared and unique records. Many machines may each have a PTR record of one
+// service type, so that name is shared. The name of an instance is unique,
+// since one machine owns it. When the owner sends a new SRV or TXT record, it
+// replaces whatever others remember. The record says so with one bit, the
+// cache-flush bit, the top bit of the record's class (section 10.2). The class
+// is a field that otherwise always says Internet.
+//
+// The host's name is not the bridge's to claim. Another program of the machine,
+// such as avahi-daemon, may already own `<host>.local.`, with more addresses
+// than the instance gives. So the bridge sends A records without the
+// cache-flush bit, which would make every machine forget the other addresses. A
+// goodbye leaves the A records out.
+//
+// How long records live (section 10). A record that names a host, SRV or A,
+// lives 120 seconds, since a host may change its address. PTR and TXT records
+// live 4500 seconds, or 75 minutes.
+//
+// Checks. The bridge checks every name and every TXT string before it encodes
+// them:
+// - a label has 1 to 63 bytes and no dot, since the library splits names at
+//   dots, and a dot in a label would make two labels;
 // - a service type is such labels, each followed by a dot;
 // - a TXT key is printable US-ASCII without `=`;
 // - a TXT string has at most 255 bytes (RFC 6763, section 6).
@@ -83,16 +117,16 @@
 // Sources:
 // - S. Cheshire, M. Krochmal, "Multicast DNS", RFC 6762, IETF, 2013,
 //   https://www.rfc-editor.org/rfc/rfc6762. Used: probing (section 8.1),
-//   announcing (section 8.3) and TTLs (section 10). Also used: goodbyes
-//   (section 10.1), the cache-flush bit (section 10.2) and the size of a
-//   message (section 17).
+//   announcing (section 8.3) and TTLs (section 10). Also used: the group and
+//   the port (section 3), goodbyes (section 10.1), the cache-flush bit (section
+//   10.2) and the size of a message (section 17). The sections above are its
+//   own.
 // - S. Cheshire, M. Krochmal, "DNS-Based Service Discovery", RFC 6763, IETF,
-//   2013, https://www.rfc-editor.org/rfc/rfc6763. Used: instance names
-//   (section 4), TXT records (section 6), the records of a response
-//   (section 12).
-// - P. Mockapetris, "Domain Names - Implementation and Specification",
-//   RFC 1035, IETF, 1987, https://www.rfc-editor.org/rfc/rfc1035. Used: the
-//   format of a message (section 4) and of names (section 3.1).
+//   2013, https://www.rfc-editor.org/rfc/rfc6763. Used: instance names (section
+//   4), TXT records (section 6), the records of a response (section 12).
+// - P. Mockapetris, "Domain Names - Implementation and Specification", RFC
+//   1035, IETF, 1987, https://www.rfc-editor.org/rfc/rfc1035. Used: the format
+//   of a message (section 4) and of names (section 3.1).
 
 #pragma once
 

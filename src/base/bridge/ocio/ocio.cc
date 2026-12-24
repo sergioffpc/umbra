@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The OpenColorIO bridge: its logging, its config, and its conversions of
-// colors. Colors convert into ACEScg, and out of ACEScg through a view to an
-// OpenColorIO display. See include/umbra/base/bridge/ocio/ocio.h for color
-// spaces and their transforms.
+// How the OpenColorIO bridge logs, loads the config and converts colors. See
+// include/umbra/base/bridge/ocio/ocio.h for what a color space, a display and a
+// view are.
 //
-// How a color converts into ACEScg:
+// OpenColorIO converts with a processor: the steps from one color space to
+// another, worked out once and then applied to any number of colors.
+//
+// How colors convert into ACEScg:
 // 1. Check that the numbers are whole RGB triples.
 // 2. Find the source color space and ACEScg in the current config, by name or
 //    alias.
-// 3. Ask the config for the processor from one space to the other, and take
-//    its CPU form. The processor holds the decode, the matrices and the
-//    adaptation. The config builds it once and caches it.
-// 4. Apply the processor in place to the triples. They form an image one row
-//    high, with one pixel per triple.
+// 3. Ask the config for the processor from one space to the other, and take the
+//    form of it that runs on the CPU. It decodes the values, weighs them, and
+//    adapts the white. The config builds the processor once and keeps it.
+// 4. Apply the processor in place to the triples. OpenColorIO takes them as an
+//    image one row high, with one pixel per triple.
 //
-// A conversion to an OpenColorIO display takes steps 2 to 4. It finds ACEScg
-// and the display's view. Its processor runs from ACEScg through that view.
+// A conversion to a display takes steps 2 to 4. It finds ACEScg and the
+// display's view, and its processor runs from ACEScg through that view.
 
 #include "umbra/base/bridge/ocio/ocio.h"
 

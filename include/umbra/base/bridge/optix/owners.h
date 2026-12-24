@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Owners of OptiX's objects: a context, and the modules, program groups and
-// pipelines compiled on it. Each owner destroys what it holds when it is
-// destroyed. Part of the OptiX bridge
-// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md). See
-// src/device/gpu/backend/pipeline.h for what the objects are.
+// Owners of OptiX's objects. A context stands for one GPU in OptiX. The
+// modules, program groups and pipelines are what is compiled for it: the
+// programs that the GPU runs for a ray. src/device/gpu/backend/pipeline.h
+// explains them. An owner destroys what it holds when it goes
+// (include/umbra/base/core/handle_owner.h). Part of the OptiX bridge
+// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
 #pragma once
 

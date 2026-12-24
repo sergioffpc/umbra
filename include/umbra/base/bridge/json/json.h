@@ -1,47 +1,61 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge to nlohmann/json, which writes and reads JSON for umbra. A tree
-// of plain umbra values goes in, and one line of compact JSON comes out. A
-// JSON text goes in, and the same tree comes out. No exception reaches the
-// caller. This file owns umbra's JSON value.
+// The bridge to nlohmann/json, the library that writes and reads JSON for
+// umbra. JSON is a text format for data, which almost every language can read.
+// This file owns umbra's JSON value.
 //
-// JSON (RFC 8259) has six kinds of value:
+// What umbra uses it for. A render writes its stats report as JSON, and `umbra
+// stats` reads the report back with Parse
+// (docs/adr/0073-umbra-stats-shows-a-runs-report.md). A dry run prints its plan
+// as JSON.
+//
+// What the bridge adds. nlohmann/json throws exceptions, and has a value type
+// of its own. The bridge has a plain umbra type, Value, and returns every
+// failure as an error. Serialize turns a Value into one line of text. Parse
+// turns a text back into a Value.
+//
+// A JSON value (RFC 8259) is one of six kinds:
 // - null;
-// - true and false;
-// - numbers;
-// - strings;
-// - arrays, which are ordered lists of values;
-// - objects, which are lists of members, each a name and a value.
+// - true or false;
+// - a number;
+// - a string;
+// - an array, which is an ordered list of values;
+// - an object, which is a list of members, each a name and a value.
 //
-// A JSON text is UTF-8. A value here keeps the members of an object in the
-// order they were added. A line then reads in the order its writer chose.
-// A value also keeps integers apart from floating-point numbers. A count or
-// a size in bytes is then written as an integer, with every digit exact. It
-// is never written in an exponent form that a reader may round.
+// Arrays and objects hold values, which may be arrays and objects too. So a
+// value is a tree. This text is an object with three members, and the third
+// member holds an array:
 //
-// Compact JSON has no whitespace between tokens. A string escapes every
-// control character, the line feed included. So a value always serializes
-// to one line. One line is the unit of JSON Lines: every line of a file is
-// one JSON text that parses on its own.
+//   {"frame":12,"scene":"shot.usda","seconds":[19.7,20.1]}
 //
-// Strings are UTF-8, but text that reaches a report may not be. A file path
-// is any sequence of bytes but '/' and NUL. A device's model comes from its
-// driver. The bridge writes U+FFFD, the replacement character, in place of
-// a byte sequence that is not UTF-8. The line then stays valid JSON.
+// Order. The members of an object stay in the order in which they were added. A
+// person who reads the line finds them in the order that its writer chose.
+//
+// Numbers. JSON has one kind of number. A Value keeps integers apart from
+// floating-point numbers, because a double holds whole numbers exactly only up
+// to 2⁵³. A count or a size in bytes is an integer, and is written with every
+// digit exact. It is never written with an exponent, which a reader may round.
+//
+// One line. Compact JSON has no spaces and no line breaks between its parts. A
+// line break inside a string is written as the two characters \n. So a value
+// always fits on one line. That is the rule of JSON Lines, a file in which
+// every line is one JSON text that parses on its own.
+//
+// Text that is not UTF-8. A JSON text is UTF-8, but the text that umbra puts in
+// a report may not be. A file path is any sequence of bytes but '/' and NUL,
+// and the name of a GPU comes from its driver. The bridge writes U+FFFD, the
+// replacement character, in place of each sequence of bytes that is not UTF-8.
+// The line is then still valid JSON.
 //
 // Sources:
 // - T. Bray (ed.), "The JavaScript Object Notation (JSON) Data Interchange
-//   Format", RFC 8259, IETF, 2017, https://www.rfc-editor.org/rfc/rfc8259.
-//   It gives the grammar, and UTF-8 as the encoding of a JSON text
-//   (section 8.1).
-// - The Unicode Consortium, "The Unicode Standard", Version 16.0, 2024,
-//   section 3.9 (U+FFFD Substitution of Maximal Subparts). It gives the
-//   replacement of ill-formed UTF-8.
+//   Format", RFC 8259, IETF, 2017, https://www.rfc-editor.org/rfc/rfc8259. It
+//   gives the grammar, and UTF-8 as the encoding of a JSON text (section 8.1).
+// - The Unicode Consortium, "The Unicode Standard", Version 16.0, 2024, section
+//   3.9 (U+FFFD Substitution of Maximal Subparts). It gives the replacement of
+//   ill-formed UTF-8.
 // - "JSON Lines", https://jsonlines.org/. It gives one JSON text per line.
-//
-// `umbra stats` reads the stats report with Parse
-// (docs/adr/0073-umbra-stats-shows-a-runs-report.md).
 
 #pragma once
 
@@ -182,11 +196,12 @@ inline Value::Value(Object members) : data_(std::move(members)) {}
     const Value& value);
 
 // Parses `text`, one JSON text, into a value. An object keeps its members in
-// the text's order. An integer of the text is unsigned when it is not
-// negative, and signed otherwise. Any other number is a double. Fails with
-// kInvalidArgument, naming the line and column at fault, when `text` is not
-// one JSON text of valid UTF-8, or nests arrays and objects more than 64
-// levels deep. Fails with kUnavailable when memory runs out.
+// the text's order. An integer of the text is unsigned when it is not negative,
+// and signed otherwise. Any other number is a double, and so is an integer too
+// large for 64 bits. Fails with kInvalidArgument, naming the line and column at
+// fault, when `text` is not one JSON text of valid UTF-8. Fails with
+// kInvalidArgument too when it nests arrays and objects more than 64 levels
+// deep. Fails with kUnavailable when memory runs out.
 [[nodiscard]] std::expected<Value, core::Error> Parse(std::string_view text);
 
 // The value of the member `name` of `object`, or null when `object` is not

@@ -1,30 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The nlohmann/json bridge converts umbra's JSON value into nlohmann's and
-// dumps it. include/umbra/base/bridge/json/json.h explains values, compact
-// lines, and the replacement of bytes that are not UTF-8.
+// How the nlohmann/json bridge converts between umbra's JSON value and
+// nlohmann's, and between nlohmann's and text.
+// include/umbra/base/bridge/json/json.h explains values, compact lines, and the
+// replacement of bytes that are not UTF-8.
 //
 // A value serializes in three steps:
-// 1. Convert the tree, depth first, into nlohmann's ordered_json. Its
-//    objects keep their members in insertion order. nlohmann's plain json
-//    sorts them by name.
-// 2. Dump the tree with no indent, which writes no whitespace and no line
-//    break. Dump it with the replace error handler too. That handler writes
-//    U+FFFD for every maximal subpart of ill-formed UTF-8 instead of
-//    throwing.
-// 3. Catch what nlohmann may still throw, std::bad_alloc, as a
-//    core::Error.
+// 1. Convert the tree into nlohmann's ordered_json, each value after the values
+//    it holds. An ordered_json keeps the members of an object in the order they
+//    were added. nlohmann's plain json sorts them by name.
+// 2. Write the tree as text with no indent, so with no space and no line break.
+//    nlohmann's `replace` error handler writes U+FFFD for each piece of text
+//    that is not UTF-8, instead of throwing.
+// 3. Catch what nlohmann may still throw, std::bad_alloc, as a core::Error.
 //
 // A text parses in two steps:
-// 1. nlohmann parses it into an ordered_json, whose objects keep the text's
-//    order. A callback refuses a text nested deeper than kMaxDepth. It throws
-//    parse_error, naming the line and column at fault, on a text that is not
-//    JSON or not UTF-8.
-// 2. Convert the tree, depth first, into umbra's value. nlohmann keeps an
-//    integer that is not negative as unsigned, a negative one as signed,
-//    and any other number as a double. Each becomes the same kind of umbra
-//    value.
+// 1. nlohmann parses the text into an ordered_json, whose objects keep the
+//    text's order. It throws parse_error, naming the line and column at fault,
+//    on a text that is not JSON or not UTF-8. A callback of the bridge refuses
+//    a text nested deeper than kMaxDepth.
+// 2. Convert the tree into umbra's value. nlohmann keeps an integer that is not
+//    negative as unsigned, a negative one as signed, and any other number as a
+//    double. Each becomes the same kind of umbra value.
 
 #include "umbra/base/bridge/json/json.h"
 

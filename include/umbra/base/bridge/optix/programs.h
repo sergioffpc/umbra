@@ -1,23 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What umbra's OptiX programs read and write of a ray's parameter t and of
-// its time, typed (include/umbra/base/math/ray.h and
-// include/umbra/base/quantity/shutter_time.h). The functions trace a ray,
-// read the range of t the current ray is traced over, report an
-// intersection, and hold t in the 32 bits of a payload register. OptiX holds
-// t as a float. The ray parameter t counts lengths of the ray's direction,
-// whatever its length. OptiX takes a ray's time as a float too, the fraction
-// of the shutter.
-// Each function converts t once, beside the intrinsic that takes it. So no
-// program reads or writes the raw number
-// (docs/adr/0069-quantities-carry-their-unit.md). Part of the OptiX bridge
-// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
+// The functions through which umbra's programs on the GPU use OptiX. They trace
+// a ray, read how far the current ray reaches, and report where it meets a
+// shape. See src/device/gpu/backend/pipeline.h for the programs and how OptiX
+// runs them.
 //
-// GPU code, for nvcc only. Every function is inlined into the program that
-// calls it, as OptiX asks of the callers of its intrinsics. A function costs
-// nothing over its intrinsic. See src/device/gpu/backend/pipeline.h for the
-// programs and how OptiX runs them.
+// What the functions add. OptiX takes a place along a ray and a moment of the
+// shutter as bare floats, which are easy to mix up. umbra gives each a type: a
+// math::RayParameter for the place, t (include/umbra/base/math/ray.h), and a
+// quantity::ShutterFraction for the moment
+// (include/umbra/base/quantity/shutter_time.h). Each function here converts
+// once, beside the OptiX call that takes the float. So no program reads or
+// writes the raw number (docs/adr/0069-quantities-carry-their-unit.md).
+//
+// Payload registers. While OptiX traces a ray, it runs other programs of umbra.
+// They pass values to and from the program that asked for the trace in payload
+// registers, a few registers of 32 bits each. A register holds an unsigned
+// integer. PayloadOf and ParameterOf put the 32 bits of a t into one and take
+// them out again, unchanged.
+//
+// This is GPU code, which only nvcc compiles. Every function is inlined into
+// the program that calls it, as OptiX asks, so it costs nothing over the OptiX
+// call in it. Part of the OptiX bridge
+// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
 #pragma once
 

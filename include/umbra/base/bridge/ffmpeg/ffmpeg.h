@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge to FFmpeg, which encodes umbra's movies. libavcodec drives
-// libaom, the reference encoder of AV1, and libavformat writes the MP4
-// (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md). This header
-// sets FFmpeg up for the process. include/umbra/base/bridge/ffmpeg/movie.h says
-// what a movie is, and how the bridge writes one.
+// The bridge to FFmpeg, the libraries that encode umbra's movies.
+// include/umbra/base/bridge/ffmpeg/movie.h says what a movie is, and how the
+// bridge writes one. This file sets FFmpeg up for the process.
 //
-// FFmpeg is LGPL-2.1-or-later, the one copyleft library umbra links. umbra
-// links three of its shared libraries: libavcodec, libavformat and libavutil.
-// Their build leaves out the options that would make them GPL or
-// unredistributable. So a user may replace them with a build of their own.
+// What umbra uses. Two of FFmpeg's libraries do the work. libavcodec compresses
+// the pictures, with libaom, the reference encoder of the AV1 format.
+// libavformat puts the result in an MP4 file. Both stand on a third, libavutil
+// (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
+//
+// License. FFmpeg is LGPL-2.1-or-later, the one copyleft library umbra links.
+// umbra links the three as shared libraries, so a user may replace them with a
+// build of their own. Their build leaves out the options that would make them
+// GPL or unredistributable.
 
 #pragma once
 

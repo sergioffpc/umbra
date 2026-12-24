@@ -1,45 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The OpenImageIO bridge: its process settings, and the writing and reading
-// of OpenEXR files. The file has no theory of its own. What a render
-// product holds is in include/umbra/contract/product/render_vars.h.
+// How the OpenImageIO bridge writes and reads OpenEXR files.
+// include/umbra/base/bridge/oiio/oiio.h says what a layer, a window and a part
+// are, and include/umbra/contract/product/render_vars.h a render product.
+//
+// OpenImageIO takes the description of an image, its spec, and its pixels
+// interleaved: all the channels of the first pixel, then those of the second.
 //
 // How an OpenEXR file is written:
-// 1. Check that every layer holds one value per channel per pixel of the
-//    data window.
+// 1. Check that every layer holds one value per channel per pixel of the data
+//    window.
 // 2. Create the file's missing parent directories.
 // 3. Build its spec: the data and display windows, and the channels, named
-//    "<layer>.<channel>", with their formats. Add ZIP compression, the
-//    camera's matrices, the pixel aspect ratio and the chromaticities. Add
-//    the software, the frame and the frame rate.
-// 4. Interleave the layers into one array, every channel of a pixel
-//    together. Write it as floats into the temporary file, the file's name
-//    with .tmp appended. OpenImageIO stores each channel in its format.
+//    "<layer>.<channel>", with their formats. Add ZIP compression, the camera's
+//    matrices, the pixel aspect ratio and the chromaticities. Add the software,
+//    the frame and the frame rate.
+// 4. Interleave the layers into one array. Write it as floats into the
+//    temporary file, the file's name with .tmp appended. OpenImageIO stores
+//    each channel in its format.
 // 5. Rename the temporary file over the file, so the file is never half
 //    written. On any failure, remove the temporary file.
 //
-// WriteThenRename does steps 2 and 5 for every kind of file. It also names
-// the temporary file of step 4.
+// WriteThenRename does steps 2 and 5 for every kind of file. It also names the
+// temporary file of step 4.
 //
 // A multipart file is written the same way, with one spec per part. Every
 // channel is float. Each spec carries the part's name and attributes. The
 // temporary file opens with every part's spec, and each part is appended in
-// turn. Then fsync flushes it to the disk before the rename. So the rename
-// never puts in place a file the disk does not hold yet.
+// turn. Then fsync flushes it, so the disk holds the file before the rename.
 //
 // How the R, G and B of a layer are read:
-// 1. Open the file. Find the channels "<layer>.R", "<layer>.G" and
-//    "<layer>.B", in whatever order the file keeps them.
-// 2. Read the contiguous run of channels that holds all three, as floats.
-//    One pass over the file's compressed scanlines reads it.
-// 3. Pick R, G and B of each pixel out of that run.
+// 1. Open the file. Find the channels "<layer>.R", "<layer>.G" and "<layer>.B",
+//    in whatever order the file keeps them.
+// 2. Read, as floats, the channels from the first of the three to the last. One
+//    read decompresses the file's rows once.
+// 3. Pick R, G and B of each pixel out of that range.
 //
 // How a multipart file is read back:
-// 1. Open the file. Each part is a subimage. OpenImageIO seeks to each in
+// 1. Open the file. OpenImageIO calls each part a subimage, and goes to each in
 //    turn, until it finds none.
-// 2. Take each part's name, windows and channel names. Take the attributes
-//    of its header that are strings, integers, doubles or made of floats.
+// 2. Take each part's name, windows and channel names. Take the attributes of
+//    its header that are strings, integers, doubles or made of floats.
 // 3. Read every channel of the part as floats, interleaved as written.
 
 #include "umbra/base/bridge/oiio/oiio.h"

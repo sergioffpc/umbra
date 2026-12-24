@@ -7,32 +7,36 @@
 //
 // 1. access(2) checks that the file can be read. So a missing or unreadable
 //    file fails with the system's reason, which OpenUSD does not give.
-// 2. An error mark collects what OpenUSD posts while it finds or opens the
-//    root layer and composes the stage on it. The stage has every payload
-//    loaded or none, and no session layer. An exception from OpenUSD fails
-//    at once.
-// 3. A stage that does not open fails with the collected errors, joined.
-//    The mark is then cleared, so that the errors are not also logged.
+// 2. OpenUSD opens the root layer, and composes the stage on it, with every
+//    payload or with none, and no session layer. Meanwhile an error mark
+//    collects the errors that OpenUSD posts. An exception from OpenUSD fails at
+//    once.
+// 3. A stage that does not open fails with the collected errors, joined. The
+//    mark is then cleared, so that the errors are not also logged.
 //
-// UsedLayersOf lists the layers the stage used in the order OpenUSD gives
-// them. Each layer gives its real path when a regular file holds it, and its
-// exported text otherwise. The list leaves out the clip layers that OpenUSD
-// happens to have opened (see the header). Instead, UsedLayersOf walks the
-// composed prims and the instance prototypes. It reads each clip set
-// through UsdClipsAPI:
+// UsedLayersOf lists the layers in two parts. First come the layers that the
+// stage is composed from, in the order OpenUSD gives them. Each layer gives its
+// real path when a regular file holds it, and its text otherwise. This part
+// leaves out the clips that OpenUSD happens to have opened (see the header).
 //
-// 1. It takes the clip asset paths as OpenUSD resolves them for value
-//    resolution, with template clips expanded (ComputeClipAssetPaths). The
-//    manifest follows them.
-// 2. It lists each one once, by its resolved path. The digest reads it from
-//    its file, or from its text when it lies inside a package. A clip that
-//    does not resolve is named as authored and has no content. So a process
-//    that has the file differs from a process that does not.
+// Then come the clips. UsedLayersOf walks the prims of the stage, and the
+// prototypes, the prims that OpenUSD shares among instances. It reads each clip
+// set through UsdClipsAPI:
 //
-// No clip is opened for this, except a clip inside a package. Otherwise a
-// stage of thousands of clips parses each one, in every process, before the
-// run starts. A manifest that OpenUSD generates in memory, when none is
-// authored, is left out too. It is derived from the clips.
+// 1. It takes the paths of the clips as OpenUSD resolves them to read values. A
+//    clip set may give a template, one path with a frame number to fill in, and
+//    ComputeClipAssetPaths gives a path for each number. The manifest follows
+//    the clips.
+// 2. It lists each clip once, by its resolved path. The stage identity reads
+//    the clip from its file, or from its text when it lies inside a package, a
+//    file that holds other files. A clip that does not resolve is named as the
+//    stage names it, and has no content. So a process that has the file differs
+//    from a process that does not.
+//
+// No clip is opened for this, except a clip inside a package. Otherwise every
+// process would parse each clip of a stage of thousands before the run starts.
+// When a clip set has no manifest, OpenUSD generates one in memory. That one is
+// left out too, since it follows from the clips.
 
 #include "umbra/base/bridge/usd/stage.h"
 

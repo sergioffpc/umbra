@@ -1,126 +1,177 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The writer of a movie. A movie is one AV1 stream of HDR10 pictures in an
-// MP4 file. FFmpeg drives libaom to encode it
-// (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md). The caller
-// hands the bridge pictures already in the movie's signal, 10-bit Y′CbCr
-// 4:2:0, and the static metadata the caller measured. The bridge encodes and
-// muxes them, and decides nothing about how they look. This file owns what
-// AV1, the MP4 container, HDR10 and its static metadata are.
+// The writer of a movie, one MP4 file with one AV1 stream of HDR10 pictures.
+// This file owns how a movie is coded, the perceptual quantizer (PQ), HDR10 and
+// its metadata, and the MP4 file.
 //
-// AV1. A movie is a sequence of pictures shown at a frame rate. Neighboring
-// pictures are much alike, and so are neighboring blocks of one picture. A
-// codec stores what they share once. AV1 codes a picture in four steps:
+// What the bridge does. The caller hands the bridge pictures that are already
+// in the movie's signal, the numbers that a player expects, and some facts that
+// it measured about them. The bridge compresses the pictures with FFmpeg and
+// libaom, and packs them into the file
+// (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md). It decides
+// nothing about how they look. umbra::movie does, in
+// include/umbra/movie/encode.h and include/umbra/movie/hdr10.h.
+//
+// Why a movie is coded. A picture of 1920 × 1080 pixels, in the numbers
+// explained below, takes about 3.9 MB. At 24 pictures per second, that is 93 MB
+// for each second of the movie. But two pictures in a row are nearly the same,
+// and so are two neighboring parts of one picture. A codec is a way to store
+// only what is new. umbra's is AV1.
+//
+// How AV1 codes a picture. It takes four steps:
 // 1. It splits the picture into blocks.
-// 2. It predicts each block from blocks already decoded. Intra prediction
-//    uses the same picture. Inter prediction uses pictures before or after
-//    it, along motion vectors.
-// 3. It transforms the residual, the difference from the prediction, into
-//    frequencies.
-// 4. It quantizes each coefficient: it divides the coefficient by a step and
-//    rounds the result.
+// 2. It predicts each block from what the player has decoded by then. The
+//    prediction may continue the blocks beside it in the same picture (intra
+//    prediction). Or it may be a piece of another picture, earlier or later,
+//    moved by a distance that the file records, the motion vector (inter
+//    prediction).
+// 3. It subtracts the prediction from the block. What is left, the residual, is
+//    close to 0 wherever the prediction was good. It then turns the residual
+//    into frequencies: a few numbers for what changes slowly across the block,
+//    and the rest for its fine detail. Most of those are close to 0 too.
+// 4. It quantizes each number: it divides the number by a step and rounds the
+//    result. With a step of 10, 47 becomes 5 and 3 becomes 0. The player
+//    multiplies by the step, and gets 50 and 0. Small numbers and zeros take
+//    very little room.
 //
-// Quantization is the only step that loses quality. A larger step stores
-// fewer bits and gives a coarser picture. AV1's quantizer index, from 0 to
-// 255, picks the step. libaom's cq-level, from 0 to 63, maps onto that index.
-// In constant-quality mode the encoder keeps one index for every picture. It
-// spends on each picture as many bits as its content needs, and aims at no
-// bitrate. libaom's cpu-used sets how hard the encoder searches for good
-// predictions. Its value 0 gives the slowest search and the smallest file.
-// cpu-used changes the file's size and the encoding time, and barely the
-// quality. The coded stream is a sequence of OBUs (open bitstream units). Its
-// sequence header OBU carries the picture's size, bit depth, chroma
-// subsampling and color description.
+//   block ──▶ − prediction ──▶ frequencies ──▶ ÷ step, rounded ──▶ file
 //
-// The signal. Primaries, white points and transfer functions fix what an RGB
-// triple means. include/umbra/base/bridge/ocio/ocio.h explains them. A picture
-// is coded as Y′CbCr, not as RGB. Y′CbCr derives from nonlinear R′G′B′, whose
-// components have already passed through the transfer function below. Y′ is
-// the luma, and Cb and Cr are two color differences:
+// Constant quality. Rounding is the only step that loses anything. A larger
+// step gives a smaller file and a coarser picture. AV1 numbers its steps with a
+// quantizer index, from 0 to 255. libaom's own setting, cq-level, goes from 0
+// to 63 and maps onto that index. In constant-quality mode, which umbra uses,
+// the encoder keeps one index for every picture. A picture with much detail
+// then takes more bits than a plain one, and both look as good. The encoder
+// aims at no size.
+//
+// Speed. The better the predictions, the smaller the file. libaom's cpu-used
+// says how hard the encoder searches for good ones. Its value 0 gives the
+// slowest search and the smallest file. It changes the size of the file and the
+// time to encode, and barely the quality.
+//
+// Brightness and color apart. Primaries, white points and transfer functions
+// say which color three numbers mean (include/umbra/base/bridge/ocio/ocio.h). A
+// movie does not store a pixel's red, green and blue. It stores one brightness,
+// Y′, and two color differences, Cb and Cr: how much bluer, and how much
+// redder, the pixel is than its brightness alone. The mark in Y′ says that it
+// is computed from encoded values, and not from light itself.
+//
+// The split pays because the eye sees fine detail in brightness better than in
+// color. So the movie keeps a Y′ for every pixel, and one Cb and one Cr for
+// each block of 2 × 2 pixels. This is chroma subsampling, and its name here is
+// 4:2:0 (include/umbra/movie/hdr10.h). The width and the height of a picture
+// must therefore be even.
+//
+// Each number has 10 bits, so it is a code from 0 to 1023. A movie uses the
+// limited range, which leaves some codes free at both ends (the footroom and
+// the headroom):
+// - Y′ runs from 64 (black) to 940 (the brightest);
+// - Cb and Cr run from 64 to 960, and 512 is no color.
+//
+// The perceptual quantizer. A screen for movies shows light from a small
+// fraction of a cd/m² to a thousand or more. A cd/m² is the unit of how bright
+// a surface looks (luminance). A movie has only about a thousand codes to cover
+// all of it. If each code were 10 cd/m² above the last, a dark scene, all of it
+// below 10, would have one or two codes. The eye would see bands. At 1000
+// cd/m², the same step of 10 is one part in a hundred, and barely visible. The
+// eye notices a change by its share of the light that is there.
+//
+// The perceptual quantizer (PQ) is the curve that spaces the codes as the eye
+// does. It maps a luminance from 0 to 10000 cd/m² to a signal from 0 to 1:
+//
+//   luminance, cd/m²    0.1     1      10     100    1000   10000
+//   signal              0.06    0.15   0.30   0.51   0.75   1
+//
+// So half of the codes cover the light below 100 cd/m². With 10 bits, PQ covers
+// 0.0001 to 10000 cd/m² without visible bands. PQ also carries absolute light.
+// In most signals, 1 means the brightest that the screen can do. In PQ, 0.75
+// means 1000 cd/m² on every screen.
+//
+// HDR10. HDR10 is the common format of movies with a high dynamic range, which
+// means that they hold very dark and very bright light together. It is four
+// things: PQ, the primaries and the matrix of BT.2020, 10 bits per number, and
+// two pieces of metadata for the whole movie.
+//
+// Why the metadata. A movie may hold light of 1000 cd/m², and a screen may
+// reach only 600. The player then has to squeeze the light into what the screen
+// can show. To choose how, it has to know how far the movie reaches:
+// - The mastering display (SMPTE ST 2086) is the display that the movie was
+//   made for: the chromaticities of its three primaries and its white, and its
+//   least and greatest luminance, in cd/m². No pixel of the movie asks for more
+//   than that display could show.
+// - The content light levels (CTA-861.3) are measured on the movie itself, in
+//   cd/m². The light level of a pixel is the greatest of its linear R, G and B.
+//   MaxCLL is the light level of the brightest pixel of the movie. MaxFALL is
+//   the average light level of a picture, for the picture where it is greatest.
+//
+// The file also says how its numbers map to color, so that no player has to
+// guess. It does so with the codes of ITU-T H.273: primaries 9 (BT.2020),
+// transfer 16 (PQ), matrix 9 (BT.2020 non-constant luminance).
+//
+// MP4. The coded pictures need a file that says when to show each one. An MP4
+// file is a tree of boxes. Each box holds its size, a type of four letters, and
+// its content. These are the ones that matter here:
+//
+//   movie.mp4
+//     ├── mdat           the coded pictures, called samples
+//     └── moov           what they are
+//           └── track    how long each sample shows, so the frame rate
+//                 └── av01      the format of the samples, AV1
+//                       ├── av1C    the sequence header, described below
+//                       ├── colr    the H.273 codes and the range
+//                       ├── pasp    a pixel's width over its height
+//                       ├── mdcv    the mastering display
+//                       └── clli    the content light levels
+//
+// AV1's stream is a sequence of units named OBUs (open bitstream units). One of
+// them, the sequence header, says what holds for the whole movie: the size of a
+// picture, the bits per number, the chroma subsampling and the color codes. The
+// MP4 keeps it in av1C, so that a player can set itself up before it reads a
+// picture.
+//
+// The formulas. umbra::movie computes the signal with these. R′, G′ and B′ are
+// the encoded red, green and blue. For BT.2020, K_R = 0.2627 and K_B = 0.0593:
 //
 //   Y′ = K_R·R′ + (1 − K_R − K_B)·G′ + K_B·B′
 //   Cb = (B′ − Y′) / (2·(1 − K_B))
 //   Cr = (R′ − Y′) / (2·(1 − K_R))
 //
-// BT.2020's non-constant-luminance matrix has K_R = 0.2627 and K_B = 0.0593.
-// The eye resolves color far less finely than brightness. So 4:2:0 stores Cb
-// and Cr at half the width and half the height of Y′, one pair per 2 × 2 luma
-// samples. The picture's width and height must therefore be even. Each sample
-// has 10 bits, in limited range:
-// - Y′ runs from 64 (black) to 940 (peak);
-// - Cb and Cr run from 64 to 960, around 512 (no color difference);
-// - the codes outside these ranges are headroom and footroom.
-//
-// HDR10. A display's signal carries absolute light. SMPTE ST 2084's
-// perceptual quantizer (PQ) maps a luminance F_D in [0, 10000] cd/m² to a
-// signal E′ in [0, 1]. With Y = F_D / 10000:
+// PQ maps a luminance F, in cd/m², to the signal E′, with Y = F / 10000:
 //
 //   E′ = ((c₁ + c₂·Yᵐ¹) / (1 + c₃·Yᵐ¹))ᵐ²
 //
-// The constants are m₁ = 2610/16384, m₂ = 2523/4096 × 128, c₁ = 3424/4096,
-// c₂ = 2413/4096 × 32 and c₃ = 2392/4096 × 32. PQ's steps follow the eye's
-// contrast sensitivity. So 10 bits hold 0.0001 to 10000 cd/m² without
-// visible banding.
-//
-// HDR10 is four things: the PQ transfer, BT.2020's primaries and matrix, 10
-// bits per sample, and two pieces of static metadata. The static metadata
-// holds for the whole movie. It tells a player how far the content reaches.
-// The player then tone-maps the content onto a display that reaches less far.
-// - The mastering display (SMPTE ST 2086) is the color volume of the display
-//   the content was made for. It holds the display's three primaries and its
-//   white point, as CIE 1931 xy chromaticities. It also holds the display's
-//   least and greatest luminance, in cd/m². No pixel of the content lies
-//   outside that volume.
-// - The content light levels (CTA-861.3) are MaxCLL and MaxFALL, both in
-//   cd/m². A pixel's light level is the greatest of its linear R, G and B.
-//   MaxCLL is the light level of the movie's brightest pixel. MaxFALL is the
-//   greatest average light level of any one picture.
-//
-// The color description uses the codes of ITU-T H.273. AV1's sequence header
-// and MP4's colr box both use them: primaries 9 (BT.2020), transfer 16 (PQ),
-// matrix 9 (BT.2020 non-constant luminance).
-//
-// MP4. An MP4 file is a tree of boxes (the ISO base media file format). Each
-// box holds a size, a four-letter type and its content. The mdat box holds
-// the coded pictures, called samples. The moov box describes them. It holds a
-// track with the time scale and the duration of each sample, which give the
-// frame rate. The track's sample entry, av01 for AV1, holds five boxes:
-// - av1C: the sequence header OBU;
-// - colr: the H.273 codes and the range;
-// - pasp: the sample aspect ratio, the width of a pixel over its height;
-// - mdcv: the mastering display;
-// - clli: the content light levels.
+// Its constants are m₁ = 2610/16384, m₂ = 2523/4096 × 128, c₁ = 3424/4096, c₂ =
+// 2413/4096 × 32 and c₃ = 2392/4096 × 32. umbra::movie computes the way back,
+// from the signal to the luminance.
 //
 // Sources:
-// - P. de Rivaz, J. Haughton, "AV1 Bitstream & Decoding Process
-//   Specification", version 1.0.0 with Errata 1, Alliance for Open Media,
-//   2019, https://aomediacodec.github.io/av1-spec/av1-spec.pdf. Used: the
-//   OBUs (section 5.3), the color config of the sequence header (sections
-//   5.5.2 and 6.4.2), quantization (section 7.12).
-// - ISO/IEC 14496-12, "Information technology — Coding of audio-visual
-//   objects — Part 12: ISO base media file format", 2022. Used: boxes,
-//   tracks, sample entries, and the colr and pasp boxes.
-// - ISO/IEC 14496-14, "Information technology — Coding of audio-visual
-//   objects — Part 14: MP4 file format", 2020.
-// - Alliance for Open Media, "AV1 Codec ISO Media File Format Binding",
-//   version 1.2.0, 2019, https://aomediacodec.github.io/av1-isobmff/. Used:
-//   the av01 sample entry and the av1C box.
-// - SMPTE ST 2084:2014, "High Dynamic Range Electro-Optical Transfer
-//   Function of Mastering Reference Displays", DOI 10.5594/SMPTE.ST2084.2014.
-//   Used: the PQ curve and its constants (section 5).
+// - P. de Rivaz, J. Haughton, "AV1 Bitstream & Decoding Process Specification",
+//   version 1.0.0 with Errata 1, Alliance for Open Media, 2019,
+//   https://aomediacodec.github.io/av1-spec/av1-spec.pdf. Used: the OBUs
+//   (section 5.3), the color config of the sequence header (sections 5.5.2 and
+//   6.4.2), quantization (section 7.12).
+// - ISO/IEC 14496-12, "Information technology — Coding of audio-visual objects
+//   — Part 12: ISO base media file format", 2022. Used: boxes, tracks, sample
+//   entries, and the colr and pasp boxes.
+// - ISO/IEC 14496-14, "Information technology — Coding of audio-visual objects
+//   — Part 14: MP4 file format", 2020.
+// - Alliance for Open Media, "AV1 Codec ISO Media File Format Binding", version
+//   1.2.0, 2019, https://aomediacodec.github.io/av1-isobmff/. Used: the av01
+//   sample entry and the av1C box.
+// - SMPTE ST 2084:2014, "High Dynamic Range Electro-Optical Transfer Function
+//   of Mastering Reference Displays", DOI 10.5594/SMPTE.ST2084.2014. Used: the
+//   PQ curve and its constants (section 5).
 // - SMPTE ST 2086:2018, "Mastering Display Color Volume Metadata Supporting
-//   High Luminance and Wide Color Gamut Images",
-//   DOI 10.5594/SMPTE.ST2086.2018.
+//   High Luminance and Wide Color Gamut Images", DOI 10.5594/SMPTE.ST2086.2018.
 // - CTA-861.3-A, "HDR Static Metadata Extensions", Consumer Technology
 //   Association, 2016. Used: MaxCLL and MaxFALL.
 // - ITU-R BT.2020-2, "Parameter values for ultra-high definition television
-//   systems for production and international programme exchange", 2015.
-//   Used: the primaries and the non-constant-luminance matrix.
-// - ITU-R BT.2100-2, "Image parameter values for high dynamic range
-//   television for use in production and international programme
-//   exchange", 2018. Used: PQ in Y′CbCr and the 10-bit limited range
-//   (table 9).
+//   systems for production and international programme exchange", 2015. Used:
+//   the primaries and the non-constant-luminance matrix.
+// - ITU-R BT.2100-2, "Image parameter values for high dynamic range television
+//   for use in production and international programme exchange", 2018. Used: PQ
+//   in Y′CbCr and the 10-bit limited range (table 9).
 // - ITU-T H.273, "Coding-independent code points for video signal type
 //   identification", 2021. Used: the codes of the color description.
 
@@ -185,13 +236,14 @@ struct ColorDescription {
   ColorRange range = ColorRange::kLimited;
 };
 
-// A CIE 1931 xy chromaticity: the hue and saturation of a color, without
-// its luminance. Each coordinate lies in [0, 1]. It is no point of space, but
-// a plain pair, as the mastering display's metadata carries it.
+// A CIE 1931 xy chromaticity: which color a light is, without how bright it is
+// (include/umbra/base/colorimetry/colorimetry.h). Each coordinate lies in
+// [0, 1]. It is no point of space, but a plain pair, as the mastering display's
+// metadata carries it.
 struct Chromaticity {
-  // The share of the tristimulus X in X + Y + Z.
+  // The share of X in X + Y + Z, the three numbers of CIE XYZ.
   double x = 0.0;
-  // The share of the tristimulus Y in X + Y + Z.
+  // The share of Y in X + Y + Z.
   double y = 0.0;
 };
 

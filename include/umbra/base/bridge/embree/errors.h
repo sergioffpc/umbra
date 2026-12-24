@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Embree's errors as umbra's. A build that fails is kUnavailable, with
-// Embree's message. A build that runs out of memory is kResourceExhausted.
-// That error has the device that builds sit out the rest of the run
-// (include/umbra/device/pipeline/device.h).
+// Embree's errors as umbra's.
 //
-// Embree's calls return no status. Each call records its error on the Embree
-// device, per thread, where the error waits to be read. A build is a series
-// of such calls: new scene, geometries, commit. The build checks the error
-// once, at its end. See src/device/cpu/trace.h for what the CPU device
-// builds.
+// How Embree fails. A call to Embree does not say whether it failed. Embree
+// records the error on the Embree device, and it waits there until someone
+// reads it. Each thread has an error of its own. Building an acceleration
+// structure takes a series of calls: make a scene, attach the geometry, commit.
+// So the code makes them all, and checks once at the end. See
+// src/device/cpu/trace.h for what the CPU device builds.
+//
+// What the error becomes. A build that fails is kUnavailable, with Embree's
+// message. A build that runs out of memory is kResourceExhausted, because umbra
+// can go on without that device: it sits out the rest of the run
+// (include/umbra/device/pipeline/device.h).
 
 #pragma once
 

@@ -1,29 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Conversions between Embree's types and umbra's. They cover matrices, the
-// range of t a ray is traced over, the time a ray is cast at, the lanes of a
-// packet of rays, and the bounds and ray packets of a user geometry's
-// callbacks.
+// Conversions between Embree's types and umbra's. Embree holds a ray, a time
+// and a box as plain floats, and umbra gives each a type of its own. These
+// functions stand between the two, so no caller reads or writes the raw
+// numbers. They only change how a value is held, and compute nothing. The ones
+// that every ray calls are inline.
 //
-// The ray parameter t says where along a ray something lies. Embree holds it
-// as a float, in tnear and tfar. Both count lengths of the ray's direction,
-// whatever that length is. The functions here take and give umbra's type for
-// t, a math::RayParameter (include/umbra/base/math/ray.h). No caller thus reads
-// or writes the raw number. The functions that every ray calls are inline.
+// They convert:
+// - matrices, which say where an instance stands in the world;
+// - the range of a ray, which is where along it a hit counts. A place along a
+//   ray is its parameter t, a math::RayParameter
+//   (include/umbra/base/math/ray.h). Embree calls the two ends tnear and tfar;
+// - the time of a ray. A camera's shutter stays open for a while, and each ray
+//   is cast at one moment of it. Embree counts it from 0, when the shutter
+//   opens, to 1, when it closes, and moves the scene to that moment. umbra's
+//   type is a quantity::ShutterFraction
+//   (include/umbra/base/quantity/shutter_time.h);
+// - the lanes of a packet. Embree can trace several rays at once, as a packet.
+//   The place of one ray in it is a lane;
+// - the bounds and the packets of a user geometry.
 //
-// Embree takes the time of a ray as a float: 0 when the shutter opens, 1
-// when it closes. It interpolates the motion steps of what moves at that
-// time. The functions here take umbra's type for it, a
-// quantity::ShutterFraction (include/umbra/base/quantity/shutter_time.h).
-//
-// A user geometry is how the CPU device's shaped lights enter Embree's BVHs.
-// Embree asks the user geometry for its primitive's bounds. Embree then calls
-// it with packets of rays, in light space, the light's own frame. The CPU
-// device intersects them with the lights' analytic shapes. It converts the
-// shapes' rays and hits itself, in src/device/cpu/bvh.cc. See
-// src/device/cpu/trace.h for how a ray is traced. Every function here
-// converts a layout, and none computes.
+// User geometries. Embree finds hits on triangles by itself. A light may have
+// the shape of a sphere, which has no triangles. It enters Embree as a user
+// geometry, a shape that umbra tests itself. Embree asks umbra for a box around
+// the shape. When rays enter that box, Embree calls umbra with a packet of
+// them, in light space, the light's own space. The CPU device then finds the
+// hits, and converts the rays and hits of that test itself, in
+// src/device/cpu/bvh.cc. See src/device/cpu/trace.h for how a ray is traced.
 
 #pragma once
 
@@ -47,12 +51,12 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::bridge::embree {
 
-// `transform`'s matrix as the 16 floats of Embree's column-major matrix. The
-// floats are the same numbers in the same order, row by row. umbra's matrix M
-// acts on row vectors, as p·M. Embree's acts on column vectors, and its
-// matrix is the transpose Mᵀ, as Mᵀ·p. Mᵀ stored by columns is M stored by
-// rows. The numbers narrow to float, Embree's precision. See
-// include/umbra/base/math/transform.h.
+// `transform`'s matrix as the 16 floats that Embree takes. A transform is a
+// table of 4 × 4 numbers (see include/umbra/base/math/transform.h). umbra
+// writes a point as a row, and Embree as a column. So Embree's table is umbra's
+// with its rows and columns swapped. Embree also reads the numbers column by
+// column, and that swaps them back. The 16 numbers are therefore umbra's, row
+// by row, in the same order. They narrow to float, Embree's precision.
 template <typename From, typename To>
 [[nodiscard]] std::array<float, 16> EmbreeMatrix(
     const math::Transformd<From, To>& transform) {

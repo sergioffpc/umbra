@@ -2,20 +2,27 @@
 // Copyright The Umbra Authors
 //
 // Owners of what the CUDA runtime hands out: memory on a GPU, and streams.
-// Each owner frees what it holds when it is destroyed. So a failure halfway
-// through a commit leaks nothing on the GPU. Part of the CUDA bridge
-// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
+// include/umbra/base/bridge/cuda/runtime.h says what a stream is. An owner
+// frees what it holds when it goes (include/umbra/base/core/handle_owner.h). So
+// a failure halfway through a commit leaks nothing on the GPU.
 //
-// Every buffer counts its bytes, per GPU, as it is allocated, freed and
-// written from the host. A device on a GPU then reports the bytes it holds
-// and the bytes it uploaded without walking its buffers (see
-// include/umbra/contract/metric/commit_figures.h). Each buffer holds its
-// bytes in an account that its allocation names. So the device reports what
-// its bytes hold too. What each account means is the caller's to say.
+// Why the bytes are counted. A GPU has a fixed amount of memory, and people
+// want to know what fills it. A device reports the bytes that it holds, and the
+// bytes that it copied to the GPU
+// (include/umbra/contract/metric/commit_figures.h). Going through all the
+// buffers each time would be slow. So every buffer adds its bytes to a count
+// for its GPU as it is allocated, and takes them off as it is freed. A copy
+// from the CPU's memory adds to a second count.
 //
-// The bridge takes and returns its sizes as quantity::Bytes. It hands the
-// CUDA runtime a size_t of bytes, which is what cudaMalloc and cudaMemcpy
-// take (docs/adr/0069-quantities-carry-their-unit.md, rule 2).
+// Accounts. The device also reports what the bytes are for, such as geometry or
+// light. So the count of each GPU is split into accounts, and each buffer names
+// its account as it is allocated. What each account means is the caller's to
+// say.
+//
+// The bridge takes and returns its sizes as quantity::Bytes. It hands the CUDA
+// runtime a size_t of bytes, which is what cudaMalloc and cudaMemcpy take
+// (docs/adr/0069-quantities-carry-their-unit.md, rule 2). Part of the CUDA
+// bridge (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
 #pragma once
 

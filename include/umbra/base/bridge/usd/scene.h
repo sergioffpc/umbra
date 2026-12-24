@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A stage opened for a module built without exceptions and RTTI. Such a
-// module cannot include OpenUSD's headers. The coordinator node is that module.
-// It reads a stage's render settings and the layers the stage used, and
-// nothing else (docs/adr/0035-only-the-render-node-renders.md). OpenUSD's
-// handle stays inside the bridge. Only umbra's plain types cross it
-// (include/umbra/base/bridge/usd/settings_prim.h).
-// include/umbra/base/bridge/usd/stage.h opens the stage itself.
+// A stage opened for a module that cannot include OpenUSD's headers. Those
+// headers need exceptions and RTTI, and most of umbra is built without them.
+// The coordinator node is such a module. It reads a stage's render settings and
+// the layers the stage used, and nothing else
+// (docs/adr/0035-only-the-render-node-renders.md).
+//
+// A Scene holds OpenUSD's handle to the stage out of sight. What it gives are
+// umbra's plain types (include/umbra/base/bridge/usd/settings_prim.h). See
+// include/umbra/base/bridge/usd/stage.h for what a stage and its layers are.
 
 #pragma once
 
@@ -27,12 +29,14 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::bridge::usd {
 
-// One layer that a stage used, or names through value clips (UsedLayersOf,
-// include/umbra/base/bridge/usd/stage.h). The stage identity digests it
-// (include/umbra/contract/provenance/stage_identity.h). The digest reads the
-// file that holds the layer. When no regular file holds it, the digest reads
-// its text, as for an anonymous layer or a layer inside a package. A clip whose
-// asset path does not resolve has neither file nor text.
+// One layer that a stage used, or that it names through value clips
+// (UsedLayersOf, include/umbra/base/bridge/usd/stage.h). The stage identity
+// takes a digest of its content
+// (include/umbra/contract/provenance/stage_identity.h). The content comes from
+// the file that holds the layer. When no regular file holds it, the content is
+// its text. That is so for an anonymous layer, which exists only in memory, and
+// for a layer inside a package, a file that holds other files. A clip whose
+// path does not resolve has neither file nor text.
 struct UsedLayer {
   // The layer's path, or an anonymous layer's tag. For a clip, the resolved
   // path, or the asset path as authored when it does not resolve.

@@ -1,14 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The calls the GPU module makes into OptiX's host API. They compile
-// programs into a pipeline, launch the pipeline, and build acceleration
-// structures. Each call fails with OptiX's message. A call that succeeds
-// formats no message. The bridge logs at debug level the messages OptiX
-// writes while it compiles. Part of the OptiX bridge
-// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md). See
-// src/device/gpu/backend/pipeline.h for what a pipeline, a program group,
-// the SBT and an acceleration structure are.
+// The calls that the GPU module makes into OptiX from the CPU, the host. They
+// do three things:
+// - compile umbra's GPU programs, and link them into a pipeline;
+// - build acceleration structures, the trees of boxes in which a ray finds what
+//   it meets;
+// - launch the pipeline, which runs the programs on the GPU.
+//
+// src/device/gpu/backend/pipeline.h explains a pipeline, a program group and
+// the shader binding table (SBT), and
+// include/umbra/device/memory/accel_update.h acceleration structures.
+//
+// Each call fails with OptiX's message, and a call that succeeds formats no
+// message (include/umbra/base/core/lazy_format.h). OptiX also writes messages
+// while it compiles, and the bridge logs them at debug level. A launch and a
+// build are queued on a CUDA stream, and the host does not wait for them
+// (include/umbra/base/bridge/cuda/runtime.h). Part of the OptiX bridge
+// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
 #pragma once
 
