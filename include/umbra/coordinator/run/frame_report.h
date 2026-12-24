@@ -1,71 +1,72 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What the coordinator node reports of each frame once the frame is over: its
-// summary line, its object of the report (`stats.<frame>.json`) and its
-// hints (docs/adr/0023-phases-are-timed-and-reported.md). The coordinator node
-// alone writes them. It draws on two sources:
+// The report of a frame: what the coordinator node says of a frame once it is
+// over (docs/adr/0023-phases-are-timed-and-reported.md). This file owns who
+// measures what, when the report comes, and what it says.
 //
-// - what it measures itself: the films it folds and the products it writes;
-// - each render node's own figures (kFigures,
-//   include/umbra/network/protocol/render_node_figures.h).
+// The problem. A user wants to know why a frame took as long as it did, and
+// what to change. No process of the render knows that alone. Each render node
+// knows its own machine and devices
+// (include/umbra/network/protocol/render_node_figures.h). The coordinator node
+// knows what reached it and what it wrote.
 //
-// A frame is over when two things hold:
+// The solution. Each render node sends its raw figures of the frame, and draws
+// no conclusion. The coordinator node adds what it measured itself, and alone
+// writes three things:
 //
-// 1. Its products are written.
-// 2. Every render node that rendered it has sent its figures of it.
+// - a summary, in the log;
+// - an object with every figure, for programs to read, which goes into the file
+//   `stats.<frame>.json`;
+// - hints, each of which names a setting that slowed the frame down, and what
+//   to change (include/umbra/contract/metric/hints.h).
 //
-// A render node sends its figures of a frame as the next frame is announced,
-// or as the run ends. So a frame's report comes while the next frame
-// renders.
+// When the report comes. A frame is over once its products are written, and
+// every render node that rendered it has sent its figures. A render node sends
+// them when the next frame is announced, or when the run ends. So the report of
+// frame N comes while frame N+1 renders:
 //
-// A render node lost before it sends its figures has none. Its part of the
-// frame is what the coordinator node measured alone:
+//   passes of N folded ─┬─ denoise and write N ───────┐
+//                       │                             ├─▶ report of N
+//                       └─ kFrame N+1 ─▶ kFigures N ──┘
 //
-// - the passes folded from its films;
-// - the bytes it sent, and its rate;
-// - the passes that returned as it went, and why it went.
+// It comes once frame N+1 has rendered at the latest, with the figures that are
+// there by then. After the last frame, the coordinator node waits at most 5 s
+// for figures (kSilence, include/umbra/network/protocol/liveness.h).
 //
-// A render node that leaves cleanly sends its figures with its leave.
+// A render node that is lost sends no figures of the frame. Its part of the
+// report is what the coordinator node measured on its side: the passes in its
+// films, the bytes that it sent, its rate, the passes that came back, and why
+// it was lost. A render node that leaves because it was asked to sends its
+// figures as it leaves. One that leaves for a failure sends none.
 //
-//   frame N   ──── folds ───┐ kFrame N+1
-//   write N                 └─ denoise, write ─┐
-//   figures of N            ◄── kFigures ──    ├─► the report of N:
-//                                              ┘   summary, file, hints
+// The summary. Its first line says how many passes the frame has, how many
+// render nodes and devices rendered them, and how long that took. The lines
+// below it say:
 //
-// The summary is logged at info. Its first line names the frame's passes,
-// and the render nodes and devices that rendered the frame. Each of these
-// then follows on an indented line of its own:
-//
-// - the slowest sync and the slowest commit, each with its render node;
-// - the largest peak RSS of a render node;
+// - the slowest sync, and the slowest commit. The sync reads the frame from the
+//   scene, and the commit copies it into the devices
+//   (include/umbra/contract/metric/frame_statistics.h);
+// - the largest peak RSS of a render node, which is the most memory that a
+//   process held (include/umbra/contract/metric/peak_rss.h);
 // - the coordinator node's own peak RSS;
-// - the lost render nodes.
+// - the render nodes lost.
 //
-// The coordinator node evaluates the hints
-// (include/umbra/contract/metric/hints.h) as this table says:
+// The hints. Each rule looks at the figures of one thing:
 //
-//   once for              on                         hints
-//   the coordinator node  its own figures            memory-limit,
-//                                                    memory-stall, cpu-limit,
-//                                                    cpu-pressure, write-io,
-//                                                    checkpoint-io
-//   each render node      its figures and system     memory-limit,
-//                                                    memory-stall, cpu-limit,
-//                                                    cpu-pressure, load-io
-//   each device of a      its render time, and the   device-throttled
-//   render node           slowdowns its heartbeats
-//                         said
-//   each device of a      its passes, against those  device-share
-//   render node           of its render node's
-//                         fastest device
-//   each render node's    the connection, and the    network-buffer,
-//   connection            films the coordinator node retransmissions,
-//                         measured                   film-interval
-//   the frame             its passes                 too-few-passes
+//   about                       the hints
+//   the coordinator node's      memory-limit, memory-stall, cpu-limit,
+//   machine                     cpu-pressure, write-io, checkpoint-io
+//   each render node's machine  memory-limit, memory-stall, cpu-limit,
+//                               cpu-pressure, load-io
+//   each device                 device-throttled, device-share
+//   each connection             network-buffer, retransmissions,
+//                               film-interval
+//   the frame                   too-few-passes
 //
-// The film-interval hint draws only on what the coordinator node measured of
-// the render node's films (include/umbra/coordinator/run/film_interval.h).
+// All that are about a render node need its figures, except film-interval. That
+// one needs only what the coordinator node measured of its films
+// (include/umbra/coordinator/run/film_interval.h).
 
 #pragma once
 
@@ -95,11 +96,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::run {
 
-// The time one device of a render node ran slowed down over a frame, as
-// the render node's heartbeats said
-// (include/umbra/base/machine/live_devices.h). Each heartbeat that says the
-// device is slowed down counts the time since the render node's heartbeat
-// before.
+// For how long one device of a render node ran slowed down over a frame. The
+// heartbeats of the render node say, about once per second, whether the device
+// is slowed down right then (include/umbra/base/machine/live_devices.h). Each
+// one that says so counts the time since the heartbeat before.
 struct DeviceSlowdowns {
   // The device, by its name on its render node.
   std::string device;
@@ -109,52 +109,53 @@ struct DeviceSlowdowns {
   contract::metric::PhaseTime power{};
 };
 
-// What the coordinator node measured of one render node over one frame, from
-// its side of the connection.
+// What the coordinator node measured of one render node over one frame, on its
+// own side of the connection.
 struct NodeMeasures {
   // The passes folded from the render node's films of the frame, over every
   // product.
   base::quantity::PassTotal passes;
   // The render node's films of the frame that are folded.
   contract::film::PartialFilmCount films;
-  // The bytes received from the render node over the frame, the message
-  // headers included. Films make up most of them.
+  // The bytes received from the render node over the frame, with the headers of
+  // the messages. Most of them are films.
   base::quantity::Bytes received_bytes{0};
-  // The render node's rate over the frame, in passes per second. It is the
-  // passes of its folded films over the times they measured
-  // (include/umbra/coordinator/run/coordinator_node.h). None before a film
-  // measures one.
+  // The render node's rate over the frame, in passes per second: the passes of
+  // its films over the time that passed between them
+  // (src/coordinator/run/frame_measures.h). None before a film gives one.
   std::optional<double> rate;
-  // The passes the render node held that returned to render again: as it
-  // went, or as a GPU of it failed and lost them.
+  // The passes that came back from the render node, to be rendered again: when
+  // it was lost or left, or when a GPU of it failed.
   base::quantity::PassTotal passes_returned;
-  // The render node's film interval T: the mean T of the blocks handed to
-  // it over the frame. None when it was handed no block.
+  // The mean film interval T of the blocks that the render node got over the
+  // frame (include/umbra/coordinator/run/film_interval.h). None when it got no
+  // block.
   std::optional<std::chrono::duration<double>> film_interval;
-  // The mean cost of the render node's folded films over the frame. A
-  // film's cost runs from the coordinator node's grant until the film is
-  // folded whole. None when no film folded.
+  // The mean cost of the render node's films over the frame: the time from when
+  // the coordinator node let it send a film until the film was folded whole.
+  // None when no film folded.
   std::optional<std::chrono::duration<double>> film_cost;
-  // The part of film_cost spent folding the films. None when no film
-  // folded.
+  // The part of film_cost that went into folding. The rest went into receiving.
+  // None when no film folded.
   std::optional<std::chrono::duration<double>> folding_cost;
-  // The render node's T, with the values it was chosen from, when the
-  // longest T prevailed over the budget. Of the frame's blocks where it did,
-  // this is the one whose budget asked for the longest T. None when the
-  // longest T never prevailed.
+  // The render node's T when the rule asked for more than the longest T, with
+  // the values it was chosen from. When that happened more than once over the
+  // frame, it is the time when the rule asked for the most. None when it never
+  // happened.
   std::optional<FilmInterval> film_interval_held;
-  // The TCP segments sent to the render node over the frame, retransmitted
-  // ones included. 0 over a transport in memory.
+  // The TCP segments, the pieces that TCP cuts what it sends into, sent to the
+  // render node over the frame. The ones sent again count too. 0 over a
+  // transport in memory.
   base::quantity::SegmentCount segments_sent;
-  // The TCP segments retransmitted to the render node over the frame. 0 over
-  // a transport in memory.
+  // The TCP segments sent again to the render node over the frame, since they
+  // were lost on the way. 0 over a transport in memory.
   base::quantity::SegmentCount segments_retransmitted;
-  // The largest size the coordinator node's kernel lets the connection's
-  // receive buffer grow to. None over a transport in memory.
+  // The largest size to which the coordinator node's kernel lets the receive
+  // buffer of the connection grow. The buffer holds what has arrived and is not
+  // read yet. None over a transport in memory.
   std::optional<base::quantity::Bytes> receive_buffer_ceiling;
-  // The slowdowns of each device whose heartbeats say whether it is slowed
-  // down. The devices go in the order they first said so. A device that
-  // cannot tell has no entry.
+  // The slowdowns of each device that can tell whether it is slowed down, in
+  // the order in which they first told. A device that cannot tell has no entry.
   std::vector<DeviceSlowdowns> slowdowns;
 };
 
@@ -166,7 +167,7 @@ struct RenderNodeFrame {
   base::identity::HostName host;
   // The render node's devices, from its join.
   std::vector<network::protocol::NodeDevice> devices;
-  // The number of devices that the frame's render data fit, as the render
+  // How many devices had room in their memory for the frame, as the render
   // node's kCommitted says. None when it did not commit the frame.
   std::optional<std::uint32_t> fit;
   // What the coordinator node measured of the render node.
@@ -210,10 +211,11 @@ struct FrameReport {
   base::quantity::FrameIndex frame;
   // The frame's time code. None for the default time.
   std::optional<base::quantity::TimeCode> time_code;
-  // The frame's render, from the first kCommitted of the frame that the
-  // coordinator node received, from any render node, to its last folded
-  // film. What comes before the commit, such as a render node's start,
-  // counts in `time` alone. It is 0 when no render node committed the frame.
+  // The time of the frame's render. It runs from the first kCommitted of the
+  // frame to reach the coordinator node, from any render node, until every pass
+  // is folded. What comes before the commit, such as the start of a render
+  // node, counts only in `time`. It is 0 when no render node committed the
+  // frame.
   contract::metric::PhaseTime render{};
   // The frame's whole time on the coordinator node, from its announcement to
   // the end of its last write.
@@ -237,39 +239,40 @@ struct FrameReport {
   // The file system of the checkpoint's file. A local disk for a run that
   // writes no checkpoint.
   base::machine::FileSystem checkpoint_file_system;
-  // The number of frames in the run. The film-interval hint's remedy reads
-  // it.
+  // The number of frames in the run, for the remedy of the film-interval hint.
   base::quantity::FrameCount run_frames{1};
-  // The hints the frame's figures fire, as ReportHints returns them.
+  // The hints of the frame, as ReportHints gives them.
   std::vector<contract::metric::Hint> hints;
 };
 
-// The hints `report` fires, in the order of the file description's table:
+// The hints that `report` gives, in this order:
 //
-// 1. the coordinator node's hints;
-// 2. each render node's hints and its connection's, in the order the render
-//    nodes joined;
+// 1. those about the coordinator node;
+// 2. those about each render node, its devices and its connection, in the order
+//    in which the render nodes joined;
 // 3. too-few-passes.
 [[nodiscard]] std::vector<contract::metric::Hint> ReportHints(
     const FrameReport& report);
 
-// The summary line of `report`. See the file description.
+// The summary of `report`: its first line, and the indented lines below it. See
+// the file description.
 [[nodiscard]] std::string SummaryLine(const FrameReport& report);
 
-// The warning of the samples that the devices of `report` dropped as not
-// finite: their total, and the device that dropped the most. Empty when they
-// dropped none. A sample dropped comes from a fault in a shader or the
-// scene, which no setting of the run tunes. So it is a warning, not a hint:
+// The warning about the samples of `report` that were dropped: how many, and
+// which device dropped the most. Empty when none was. A device drops a sample
+// whose light is no finite number, since one such sample would spoil the mean
+// of its pixel. The cause is a fault in a shader or in the scene. No setting of
+// the run mends it, so this is a warning, and not a hint:
 //
 //   Frame 1001: 37 samples dropped as NaN or infinite (most on render node 2
 //   (render-02) cpu1)
 [[nodiscard]] std::optional<std::string> DroppedSamplesWarning(
     const FrameReport& report);
 
-// The entry of `node` in `render_nodes` of the report's object. It holds
-// every raw figure of the render node, device by device, and what the
-// coordinator node measured. A lost render node's entry holds `lost: true` and
-// what the coordinator node measured alone.
+// The entry of `node` in `render_nodes` of the report's object. It holds what
+// the coordinator node measured of the render node, and then every figure that
+// the render node sent, device by device. The entry of a lost render node holds
+// `lost: true` and the reason instead of figures.
 [[nodiscard]] base::bridge::json::Value RenderNodeOf(
     const RenderNodeFrame& node);
 

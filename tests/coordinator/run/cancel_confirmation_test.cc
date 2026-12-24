@@ -2,29 +2,31 @@
 // Copyright The Umbra Authors
 //
 // Tests how the coordinator node confirms a cancel
-// (include/umbra/coordinator/run/cancel_confirmation.h). The rule has three
-// parts:
+// (include/umbra/coordinator/run/cancel_confirmation.h).
+//
+// A cancel deletes the run's checkpoint, and with it perhaps hours of render. A
+// user may press Ctrl-C by mistake. So one Ctrl-C cancels nothing. The rule has
+// three parts:
 //
 // 1. A first Ctrl-C only asks. A second Ctrl-C within 5 s cancels the run.
 // 2. A Ctrl-C after those 5 s asks again.
 // 3. Once a run suspends or cancels, no signal changes how it stops.
 //
-// The first tests check the rule alone. RunControl takes the signals as
-// their handler does. CancelConfirmation reads them at times the test steps
-// by hand. A sink of the test's records takes the prompt, as the progress
-// notice.
+// The first tests check the rule alone. They give RunControl the signals, as
+// umbra's signal handler does. They call CancelConfirmation::Look with instants
+// of their own choice, so no test waits 5 s. They record every prompt it shows.
 //
-// The later tests check the coordinator node's own confirmation. The test plays
-// a render node by hand over an InMemoryNetwork
-// (tests/coordinator/run/fake_render_node.h). They show three cases:
+// The later tests check that a real coordinator node follows the rule. The test
+// plays a render node by hand (tests/coordinator/run/fake_render_node.h). They
+// show three cases:
 //
 // a. A first interrupt leaves the render going.
 // b. A second interrupt cancels the render.
-// c. An interrupt during a suspend leaves it a suspend. The last line says
-//    how to resume.
+// c. An interrupt during a suspend leaves it a suspend, and the log says how to
+//    resume.
 //
-// These tests record what the coordinator node logs and notices. So they can
-// wait for the prompt before they go on.
+// These tests also record the prompts and the log. So the test can wait for the
+// prompt before it sends the second interrupt.
 
 #include "umbra/coordinator/run/cancel_confirmation.h"
 
@@ -62,9 +64,10 @@ using ::umbra::coordinator::run::scripted::FakeRenderNode;
 using ::umbra::coordinator::run::scripted::Passes;
 using ::umbra::network::transport::MessageKind;
 using ::umbra::render::frontend::session::StageRender;
+// An instant of the clock that CancelConfirmation reads.
 using TimePoint = std::chrono::steady_clock::time_point;
 
-// The prompt of a pending cancel with 5 s to go, as written off a terminal.
+// The prompt of a pending cancel with 5 s to go.
 constexpr std::string_view kPrompt = "Ctrl-C again within 5 s to cancel";
 
 // Counts how often `notice` appears among `notices`.
@@ -73,7 +76,8 @@ std::size_t Occurrences(const std::vector<std::string>& notices,
   return static_cast<std::size_t>(std::ranges::count(notices, notice));
 }
 
-// The prompt counts down the seconds left, rounded up, and never says 0.
+// The prompt gives the seconds left, rounded up, and never says 0. With 2.1 s
+// left it says 3 s, and with none left it says 1 s.
 TEST(CancelPromptTest, CountsTheSecondsLeftUp) {
   EXPECT_EQ(CancelPrompt(seconds(5)), kPrompt);
   EXPECT_EQ(CancelPrompt(milliseconds(2100)),
@@ -83,10 +87,10 @@ TEST(CancelPromptTest, CountsTheSecondsLeftUp) {
   EXPECT_EQ(CancelPrompt(milliseconds(0)), "Ctrl-C again within 1 s to cancel");
 }
 
-// One interrupt cancels nothing. The cancel is pending for 5 s of the
-// clock, and its prompt is the notice. The notice is set again only when
-// its seconds change, however often the coordinator node looks. The notice is
-// cleared at the end.
+// One interrupt cancels nothing. The cancel is pending for 5 s of the clock,
+// and the progress notice shows its prompt. The coordinator node looks three
+// times, and the prompt has 5 s, then 4 s, then 1 s to go. Once the
+// confirmation is destroyed, the notice is empty again.
 TEST(CancelConfirmationTest, AFirstInterruptOnlyAsks) {
   RunControl control;
   const TimePoint start;
@@ -122,6 +126,7 @@ TEST(CancelConfirmationTest, ASecondInterruptWithinFiveSecondsCancels) {
 }
 
 // Two interrupts between two looks of the coordinator node confirm each other.
+// The first look already finds the run cancelled.
 TEST(CancelConfirmationTest, TwoInterruptsAtOnceCancel) {
   RunControl control;
   CancelConfirmation confirmation;
@@ -155,9 +160,9 @@ TEST(CancelConfirmationTest, ASecondInterruptAfterFiveSecondsAsksAgain) {
   EXPECT_EQ(Occurrences(shown.Notices(), kPrompt), 2U);
 }
 
-// The deadline comes first. The coordinator node may see a second interrupt
-// only after the 5 s have passed. That interrupt asks again, and does not
-// cancel.
+// The deadline comes before the interrupts. The coordinator node may see a
+// second interrupt only after the 5 s have passed. That interrupt asks again,
+// and does not cancel.
 TEST(CancelConfirmationTest, AnInterruptSeenAfterTheDeadlineAsksAgain) {
   RunControl control;
   CancelConfirmation confirmation;
@@ -227,6 +232,8 @@ void ExpectRenderingStopped(
   }));
 }
 
+// The tests of a coordinator node that takes interrupts. The suite initializes
+// StageRender once, before its first test.
 class CancelConfirmationRunTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
@@ -284,9 +291,9 @@ TEST_F(CancelConfirmationRunTest,
   ExpectRenderingStopped(shown, base::diagnostic::PhaseStop::kCancelled);
 }
 
-// An interrupt during a suspend changes nothing. The run suspends and
-// writes its checkpoint. The frame's line ends as suspended, not failed. The
-// last line says that the same command resumes the run.
+// An interrupt during a suspend changes nothing. The run suspends and writes
+// its checkpoint. The frame's line ends as suspended, not failed. No prompt
+// shows, and the log says that the same command resumes the run.
 TEST_F(CancelConfirmationRunTest, AnInterruptDuringASuspendLeavesASuspend) {
   auto stage = StageRender::Open(scripted::StageOf(64));
   ASSERT_TRUE(stage.has_value());

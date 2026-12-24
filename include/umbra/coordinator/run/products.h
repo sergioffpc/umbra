@@ -1,22 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render products of a frame, as the coordinator node writes them. The
-// coordinator node reads the RenderSettings prim without Hydra
-// (include/umbra/base/bridge/usd/render_settings.h). It holds no scene and no
-// render index, yet it folds each product film and writes the product's file.
+// The render products of a frame, as the coordinator node writes them: which
+// image files there are, how large, and what each pixel holds.
 //
-// The coordinator node converts each product by the product module's rules. The
-// render delegate commits a product by the same rules
-// (include/umbra/contract/product/settings_products.h). A product has a file, a
-// framing, a data window, samples per pixel and render vars.
+// The problem. The coordinator node writes the images, and folds what the
+// render nodes send for them
+// (include/umbra/coordinator/run/coordinator_node.h). So it has to know the
+// products exactly as the render nodes do. A render node reads them through
+// Hydra, OpenUSD's interface to renderers. The coordinator node has no Hydra.
 //
-// This file reads nothing that only the camera gives, since the coordinator
-// node has no camera model. The render nodes evaluate the cameras in their
-// sync. They send a product's worldToCamera, worldToNDC and file pixel aspect
-// ratio when they commit each frame (kCommitted,
-// include/umbra/network/protocol/protocol.h). Before that, the two transforms
-// are the identity, and the pixel aspect ratio is the product's own.
+// The solution. The coordinator node reads the RenderSettings prim, which
+// describes the products, without Hydra
+// (include/umbra/base/bridge/usd/render_settings.h). It gives what it read to
+// the same rules that the render nodes use
+// (include/umbra/contract/product/settings_products.h). So both sides end up
+// with the same products. Then the coordinator node works out where each file
+// goes.
+//
+// Three values are missing here, because only a camera model gives them, and
+// the coordinator node has none: the matrices worldToCamera and worldToNDC of a
+// product, and the pixel aspect ratio of its file. The render nodes send them
+// when they commit each frame (kCommitted,
+// include/umbra/network/protocol/protocol.h). Until then, the two matrices are
+// the identity, and the pixel aspect ratio is the product's own.
 
 #pragma once
 
@@ -35,7 +42,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::run {
 
-// Where the products of a frame are written, and which frame they hold.
+// Where the products of a frame are written, and of which frame they are.
 struct ProductPlace {
   // The scene's file, which names the implicit product's file.
   std::string_view scene;
@@ -47,13 +54,13 @@ struct ProductPlace {
   std::optional<base::quantity::TimeCode> time_code;
 };
 
-// The products of `settings` at the frame and place `place` gives.
-// contract::product::ProductsOf converts them. Then each relative file resolves
-// against the directory, and is prepared for writing.
+// The products of `settings`, at the frame and in the directory that `place`
+// gives. A relative file name is taken from that directory. Each file is
+// prepared for writing, so that a file that cannot be written is found before
+// anything renders.
 //
-// ProductsOf fails as contract::product::ProductsOf does. It also fails with
-// kInvalidArgument when a file is not .exr, and with kUnavailable when a
-// file cannot be written.
+// Fails as contract::product::ProductsOf does. Fails with kInvalidArgument when
+// a file is not .exr, and with kUnavailable when a file cannot be written.
 [[nodiscard]] std::expected<std::vector<contract::product::RenderProduct>,
                             base::core::Error>
 ProductsOf(const base::bridge::usd::SettingsPrim& settings,

@@ -1,33 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node writes its run's checkpoint. It writes from the
-// product films it holds, never from a render node. Three other files own
-// the rest:
+// When the coordinator node writes the checkpoints of a run, and on which
+// thread. A checkpoint is a file from which the run can go on after its process
+// has ended. Three other files own the rest:
 //
+// - why a run has checkpoints, and when it resumes from one:
+//   include/umbra/coordinator/run/coordinator_node.h;
 // - what a checkpoint holds: include/umbra/coordinator/checkpoint/checkpoint.h;
-// - the file: include/umbra/coordinator/checkpoint/checkpoint_file.h;
-// - when the coordinator node takes one:
-//   include/umbra/coordinator/run/coordinator_node.h.
+// - the file, and why a crash in the middle of a write leaves the last
+//   checkpoint whole: include/umbra/coordinator/checkpoint/checkpoint_file.h.
 //
-// The coordinator node's thread takes the checkpoint between two folds. It
-// copies each product film's current buffer, with the passes it holds, into the
-// checkpoint's frame. That copy of floats is short next to the fold of a film.
+// The problem. The coordinator node writes a checkpoint every 15 minutes, while
+// the run renders. The file of a large frame may take seconds to write. If the
+// coordinator node's thread wrote it, no render node would get an answer for
+// that long.
 //
-// Writing the compressed file may take seconds. So a periodic checkpoint is
-// written on a thread of its own, while the coordinator node goes on answering
-// its render nodes. Only one is written at a time, so two never write over
-// each other.
+// The solution. The coordinator node's thread only makes a copy in memory of
+// what the checkpoint needs: each product film, and which passes it holds. It
+// does so between two folds, so that the copy is whole. A thread of its own
+// then compresses the copy and writes the file, while the render goes on:
 //
-// A run may stop: it suspends, or no render node is left. Then its
-// checkpoint is written at once, on the coordinator node's thread. That write
-// first waits for any periodic checkpoint still being written.
+//   coordinator node   … folds │ copy │ folds …
+//   checkpoint thread                 │ compress, write │
 //
-// Each write is a phase (docs/adr/0023-phases-are-timed-and-reported.md). A
-// periodic write logs no line. It logs a warning when it takes more than 5%
-// of the interval. Each write also measures its IO, as a product's write
-// does (include/umbra/base/machine/io_wait.h). The frame's report takes the
-// writes that ended since the report before, for the checkpoint-io hint.
+// There is one such write at a time, so no two write over each other.
+//
+// When a run suspends, loses its last render node or cannot write a frame,
+// there is nothing left to go on with. So the coordinator node's thread writes
+// that checkpoint itself. It first waits for a periodic one that is still being
+// written.
+//
+// What it measures. Each write is a phase, with its time, its bytes and the
+// time that it waited on the disk
+// (docs/adr/0023-phases-are-timed-and-reported.md,
+// include/umbra/base/machine/io_wait.h). The report of the frame takes these
+// figures, for the checkpoint-io hint. A periodic checkpoint has no progress
+// line. When it takes more than 5% of the interval, which is 45 s of 15
+// minutes, a warning says that the disk is slow.
 
 #pragma once
 
@@ -84,8 +94,9 @@ class Checkpoints {
   [[nodiscard]] bool IsDue() const;
 
   // Writes `frame`, the frame in progress, as the periodic checkpoint, on a
-  // thread of its own. The next is due an interval from now. A failed write
-  // is logged as an error, and the last checkpoint stays as it was.
+  // thread of its own. The next one is due an interval from now. When the write
+  // fails, it logs an error, the last checkpoint stays as it was, and the run
+  // goes on.
   void WriteLater(checkpoint::CheckpointFrame frame);
 
   // Writes `frame` now, as a phase with the line "Writing checkpoint". It
@@ -103,9 +114,9 @@ class Checkpoints {
   // periodic checkpoint being written.
   [[nodiscard]] contract::metric::CheckpointStatistics Statistics();
 
-  // The writes that ended since the last call, in the order they ended. A
-  // periodic checkpoint still being written is not waited for. It comes at
-  // the next call.
+  // The writes that ended since the last call, in the order in which they
+  // ended. It does not wait for one still being written, which comes with the
+  // next call.
   [[nodiscard]] std::vector<contract::metric::CheckpointWriteStatistics>
   TakeWrites();
 

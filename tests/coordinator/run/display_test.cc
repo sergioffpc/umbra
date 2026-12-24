@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests what the coordinator node of a distributed render shows on the display
-// (include/umbra/coordinator/run/coordinator_node.h). The coordinator node
-// shows its own product film, read between two folds. It shows one product
-// frame at a time, in the products' order:
+// Tests what a coordinator node shows on the display while it renders
+// (include/umbra/coordinator/run/coordinator_node.h). The display is a window
+// that shows the products as they fill in
+// (include/umbra/coordinator/image/display.h).
 //
-// 1. Begin, as the product frame starts showing.
+// The coordinator node shows its own product film, and asks nothing of a render
+// node for it. It shows one product frame at a time, in the products' order:
+//
+// 1. Begin, as the product frame's turn comes. When partial films have folded
+//    before that, an Update shows them at once.
 // 2. Update, each time a partial film of the product frame folds.
 // 3. End, once the product film holds every pass.
 //
-// The test scripts the render node. The render node joins, commits the
-// frame, and sends partial films of constant means. The coordinator node folds
-// them, and the display asks nothing of it.
+// The test plays the render node, message by message. It joins, commits the
+// frame, and sends partial films whose floats are all one value. So the test
+// knows the mean that every update shows. A display that writes down each call
+// stands for the window.
 
 #include "umbra/coordinator/image/display.h"
 
@@ -123,14 +128,14 @@ def Scope "Render"
 }
 )";
 
-// The pixels of each product, and the floats of each product's var plane.
-// The beauty has 4 channels per pixel, and the aux has 1.
+// The pixels of each product, and the floats of each product's plane. The
+// beauty has 4 channels per pixel, and the aux has 1.
 constexpr std::uint64_t kPixels = 4 * 2;
 constexpr std::uint64_t kBeautyFloats = kPixels * 4;
 constexpr std::uint64_t kAuxFloats = kPixels;
 
-// A display that records each call. At each Update, it also records the
-// first value of the first var.
+// A display that records each call. At each Update, it also records the first
+// float of the first render var, as the display shows it.
 class RecordingDisplay final : public image::Display {
  public:
   void Begin(const contract::product::RenderProduct& product,
@@ -150,10 +155,15 @@ class RecordingDisplay final : public image::Display {
     vars_ = {};
   }
 
+  // The calls so far, in order. A Begin names its product's file.
   std::vector<std::string> calls;
+  // The first float shown at each Update, in order. −1 stands for a product
+  // with no pixels to show.
   std::vector<float> shown;
 
  private:
+  // The render vars of the product shown, as Begin gave them. Empty between End
+  // and the next Begin.
   std::span<const contract::product::RenderedVar> vars_;
 };
 
@@ -180,9 +190,9 @@ std::vector<std::byte> Expect(network::transport::Connection& connection,
   return {};
 }
 
-// Asks on `connection` for blocks of frame 0 until they hold `passes`
-// passes, of any product. A film then holds only passes its render node
-// holds.
+// Asks on `connection` for blocks of frame 0 until they hold `passes` passes,
+// of any product. The coordinator node accepts a partial film only when its
+// render node holds the passes in it, so the test takes them first.
 void TakePasses(network::transport::Connection& connection,
                 std::uint32_t passes) {
   std::uint32_t taken = 0;
@@ -225,6 +235,8 @@ void SendFilm(network::transport::Connection& connection,
                   .has_value());
 }
 
+// The tests of the display. The suite initializes StageRender once, before its
+// first test.
 class CoordinatorNodeDisplayTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
@@ -232,9 +244,10 @@ class CoordinatorNodeDisplayTest : public testing::Test {
   }
 };
 
-// The display shows each product film after each of its partial films
-// folds. The beauty folds two partial films and the aux one. The display
-// updates once for each, one product at a time.
+// The display shows a product film each time a partial film folds into it, one
+// product at a time. The beauty gets two partial films, and the aux gets one
+// between them. The display shows both of the beauty's first. The aux waits for
+// its turn, and then shows the partial film already folded.
 TEST_F(CoordinatorNodeDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
@@ -282,9 +295,9 @@ TEST_F(CoordinatorNodeDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
           .has_value());
 
   // The render node takes the beauty's 4 passes and the aux's 2. The beauty
-  // arrives in two partial films, of 1 pass at 1 and 3 passes at 3. Its mean
-  // goes from 1 to (1 + 3 × 3)/4 = 2.5. The aux arrives in one partial film,
-  // which folds while the beauty shows.
+  // arrives in two partial films: 1 pass of value 1, then 3 passes of value 3.
+  // Its mean goes from 1 to (1 + 3 × 3)/4 = 2.5. The aux arrives in one partial
+  // film, which folds while the beauty shows.
   const network::protocol::ProductFrame beauty = ProductFrameOf(0, 0);
   const network::protocol::ProductFrame aux = ProductFrameOf(0, 1);
   TakePasses(connection, 6);
@@ -301,8 +314,9 @@ TEST_F(CoordinatorNodeDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
   EXPECT_EQ(display.calls, (std::vector<std::string>{
                                "Begin beauty.exr", "Update", "Update", "End",
                                "Begin aux.exr", "Update", "End"}));
-  // The beauty shows the red channel of its XYZ in ACEScg. The aux shows
-  // its depth.
+  // The product film holds the beauty's color as XYZ, and the display shows it
+  // as ACEScg (include/umbra/base/colorimetry/colorimetry.h). So its first
+  // float is the red of that color. The aux shows its depth as it is.
   const auto red = [](float mean) {
     return std::get<0>(
         base::colorimetry::ToAcescg({.xyz = {mean, mean, mean}}).rgb);

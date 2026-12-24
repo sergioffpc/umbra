@@ -1,39 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests how a coordinator node
-// (include/umbra/coordinator/run/coordinator_node.h) survives the render nodes
-// it loses and the render nodes that leave. The test plays render nodes by hand
-// over an InMemoryNetwork, with a clock that the test steps
-// (tests/coordinator/run/fake_render_node.h). The tests check these properties:
+// Tests how a run survives the render nodes that it loses, and those that leave
+// (include/umbra/coordinator/run/coordinator_node.h).
 //
-// 1. A lost render node takes with it only the passes it holds. Those are
-//    the passes handed to it that no folded partial film holds.
-// 2. Those passes go to the next block asked for, before any new pass. The
-//    render node may be lost in the middle of a partial film, in the middle
-//    of a block, or between two partial films. Every pass folds exactly
-//    once, and the run ends on the other render nodes.
-// 3. A render node that leaves sends its partial films first. It returns
-//    only the passes that no partial film holds.
-// 4. A render node silent for 5 s is lost, joining or accepted. The
-//    coordinator node waits for a render node it hears, however long it goes
-//    without a partial film.
-// 5. A render node is lost, as if its connection closes, when its message
-//    does not decode, or its partial film does not fit or holds a pass it
-//    does not hold. The run goes on, and the other render nodes keep their
-//    passes.
-// 6. Once the last render node is gone, a run with a cluster waits for
-//    another. A run without a cluster fails.
-// 7. A render node whose device fails returns the passes the device lost,
-//    and stays in the run. Those passes go to the next block asked for. A
-//    render node that says it lost passes of the film it is sending is
-//    lost.
+// A machine of a cluster may crash, hang or be switched off during a render. A
+// pass that it was rendering must not go missing from the image, and must not
+// count twice. So the coordinator node remembers which render node holds each
+// pass (include/umbra/contract/pass/pass_ledger.h). When it loses a render
+// node, the passes that render node held return, and go to another.
+//
+// The test plays the render nodes by hand, over a network in memory, and moves
+// the clock itself (tests/coordinator/run/fake_render_node.h). The tests check
+// these properties:
+//
+// 1. A lost render node takes with it only the passes it holds. Those are the
+//    passes handed to it that no folded partial film holds.
+// 2. Those passes answer the next request, before any new pass. The render node
+//    may be lost in the middle of a partial film, in the middle of a block, or
+//    between two partial films. Every pass folds exactly once, and the other
+//    render nodes finish the run.
+// 3. A render node that leaves sends its partial films first. Only the passes
+//    that no partial film holds return.
+// 4. A render node silent for 5 s is lost, whether it is joining or accepted.
+//    The coordinator node waits for a render node it hears, however long it
+//    goes without a partial film.
+// 5. A render node at fault is lost, as if its connection closed. It is at
+//    fault when its message does not decode, when a chunk of its partial film
+//    ends in the middle of a pixel, or when its partial film holds a pass that
+//    was not handed to it. The run goes on, and the other render nodes keep
+//    their passes.
+// 6. Once the last render node is gone, a run with a cluster waits for another.
+//    A run without a cluster fails.
+// 7. A render node may lose one device and stay in the run. It returns the
+//    passes the device lost, and they answer the next request. A render node
+//    that says it lost passes of the partial film it is sending is at fault,
+//    and is lost.
 // 8. A render node that stops reading is lost once a send to it makes no
-//    progress for 5 s. The sends to the other render nodes go on meanwhile,
-//    and their heartbeats keep coming every second.
+//    progress for 5 s. Meanwhile, the other render nodes still get their
+//    messages, and a heartbeat every second.
 // 9. A render node that connects and reads nothing holds up no other render
-//    node. The run's send to it stalls on its own outbox, and the others
-//    join and render.
+//    node. Each has an outbox of its own (src/coordinator/run/member_outbox.h),
+//    so only the sends to it stall.
 
 #include <gtest/gtest.h>
 
@@ -72,6 +80,8 @@ using ::umbra::coordinator::run::scripted::Passes;
 using ::umbra::network::transport::MessageKind;
 using ::umbra::render::frontend::session::StageRender;
 
+// The tests of the losses. The suite initializes StageRender once, before its
+// first test.
 class LossesTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
@@ -79,15 +89,15 @@ class LossesTest : public testing::Test {
   }
 };
 
-// Has `node`, the only render node left, render the rest of frame 0. The
-// one product has `samples` passes, and `folded` of them are folded. The
-// render node repeats two steps until every pass is folded:
+// Has `node`, the only render node left, render the rest of frame 0. The one
+// product has `samples` passes, and `folded` of them are folded. The render
+// node repeats two steps until every pass is folded:
 //
 // 1. It asks for a block.
 // 2. It sends a partial film of the block.
 //
-// The coordinator node then tells the render node that no pass is left, and the
-// run ends. Returns the blocks the render node gets, in order.
+// Expects the coordinator node to say then that no pass is left, and to end the
+// run. Returns the blocks the render node got, in order.
 std::vector<Passes> RenderTheRest(FakeRenderNode& node, std::uint32_t samples,
                                   std::uint32_t folded) {
   std::vector<Passes> blocks;
@@ -115,11 +125,11 @@ void ExpectFoldedOnce(const RunFigures& figures, std::uint32_t samples) {
   EXPECT_EQ(figures.products.front().passes_folded.Value(), samples);
 }
 
-// A render node lost mid-film returns the partial film's passes. The
-// first of two render nodes is lost after the header of its partial film
-// arrives. The coordinator node discards the partial film. Every pass is handed
-// out, so the second render node's next request waits. The lost pass
-// answers it.
+// A render node lost in the middle of a partial film returns the passes of that
+// partial film. The first of two render nodes is lost after it sends the header
+// alone. The coordinator node discards what it received. By then every pass is
+// handed out, so the returned pass answers the second render node's next
+// request.
 TEST_F(LossesTest, ARenderNodeLostMidFilmReturnsTheFilmsPasses) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode lost(run, 1, 0, "render-01");
@@ -145,10 +155,10 @@ TEST_F(LossesTest, ARenderNodeLostMidFilmReturnsTheFilmsPasses) {
   EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
 }
 
-// A message that does not decode loses its render node. The first of two
-// render nodes holds a pass, and sends a kCommitted that does not decode.
-// The coordinator node loses it and closes its connection. Its pass answers the
-// second render node's next request, which completes the run.
+// A render node that sends a message that does not decode is lost. The first of
+// two render nodes holds a pass, and sends a kCommitted of one meaningless
+// byte. The coordinator node closes its connection. The pass it held answers
+// the second render node's next request, which completes the run.
 TEST_F(LossesTest, ARenderNodeThatSendsAMalformedMessageIsLost) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode malformed(run, 1, 0, "render-01");
@@ -176,11 +186,15 @@ TEST_F(LossesTest, ARenderNodeThatSendsAMalformedMessageIsLost) {
   EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
 }
 
-// A partial film that does not fit loses its render node. The first of two
-// render nodes sends the header of its partial film of a pass. Then it
-// sends a chunk of more floats than the partial film holds. The coordinator
-// node loses the render node and discards the partial film. The pass answers
-// the second render node's next request, which completes the run.
+// A render node that sends a chunk of a partial film that does not fit is lost.
+// The first of two render nodes sends the header of its partial film, then a
+// chunk of 17 floats.
+//
+// The whole partial film has 20 floats: a count for each of its 4 pixels, then
+// 4 channels for each. A chunk must end on a whole pixel. This one holds the 4
+// counts and 13 channels, so it ends in the middle of the last pixel. The
+// coordinator node loses the render node and discards the partial film. The
+// pass answers the second render node's next request, which completes the run.
 TEST_F(LossesTest, ARenderNodeThatSendsAChunkBeyondItsFilmIsLost) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode beyond(run, 1, 0, "render-01");
@@ -208,12 +222,12 @@ TEST_F(LossesTest, ARenderNodeThatSendsAChunkBeyondItsFilmIsLost) {
   EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
 }
 
-// A partial film of a pass its render node does not hold loses that render
-// node alone. The first of two render nodes holds pass 0, and the second
-// holds pass 1. The first sends the header of a partial film of pass 1.
-// The coordinator node refuses it, and loses the first render node. The second
-// render node's partial film of pass 1 folds. Pass 0 answers its next request,
-// which completes the run.
+// A render node that sends a pass it does not hold is lost, and no other is.
+// The first of two render nodes holds pass 0, and the second holds pass 1. The
+// first sends the header of a partial film of pass 1. If the coordinator node
+// took it, pass 1 would fold twice. It refuses it, and loses the first render
+// node. The second one's partial film of pass 1 folds. Pass 0 answers its next
+// request, which completes the run.
 TEST_F(LossesTest, ARenderNodeThatSendsAFilmOfPassesItDoesNotHoldIsLost) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode taker(run, 1, 0, "render-01");
@@ -230,8 +244,9 @@ TEST_F(LossesTest, ARenderNodeThatSendsAFilmOfPassesItDoesNotHoldIsLost) {
   other.SendFilm(0, 1, 2);
   const std::vector<Passes> blocks = RenderTheRest(other, 2, 1);
   EXPECT_EQ(blocks, (std::vector<Passes>{{0, 1}}));
-  // A coordinator node that folds the film waits for the first render node
-  // to fold pass 0. Its loss ends the run instead of the test's patience.
+  // A coordinator node that wrongly accepted the partial film would now wait
+  // for the first render node. Closing the connection makes the test fail then,
+  // rather than hang.
   taker.Vanish();
 
   const auto figures = run.Result();
@@ -243,12 +258,13 @@ TEST_F(LossesTest, ARenderNodeThatSendsAFilmOfPassesItDoesNotHoldIsLost) {
   EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
 }
 
-// A render node that says it lost passes of the film it is sending is lost
-// alone. Those passes fold with the film, so none of them returns to be
-// handed out again. The first of two render nodes sends the header of a
-// partial film of pass 0, then says a device lost pass 0. The coordinator
-// node loses it and discards the film. The second render node's partial
-// film of pass 1 folds. Pass 0 answers its next request.
+// A render node that says it lost passes of the partial film it is sending is
+// lost. The two contradict each other: those passes fold with the partial film,
+// and a lost pass would be rendered again and fold twice. The first of two
+// render nodes sends the header of a partial film of pass 0, then says a device
+// lost pass 0. The coordinator node loses it and discards the partial film. The
+// second render node's partial film of pass 1 folds, and pass 0 answers its
+// next request.
 TEST_F(LossesTest, ARenderNodeThatLosesPassesOfItsArrivingFilmIsLost) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode loser(run, 1, 0, "render-01");
@@ -266,8 +282,9 @@ TEST_F(LossesTest, ARenderNodeThatLosesPassesOfItsArrivingFilmIsLost) {
   other.SendFilm(0, 1, 2);
   const std::vector<Passes> blocks = RenderTheRest(other, 2, 1);
   EXPECT_EQ(blocks, (std::vector<Passes>{{0, 1}}));
-  // A coordinator node that keeps the film waits for its last chunk. The
-  // first render node's loss ends the run instead of the test's patience.
+  // A coordinator node that wrongly kept the partial film would now wait for
+  // its last chunk. Closing the connection makes the test fail then, rather
+  // than hang.
   loser.Vanish();
 
   const auto figures = run.Result();
@@ -279,10 +296,10 @@ TEST_F(LossesTest, ARenderNodeThatLosesPassesOfItsArrivingFilmIsLost) {
   EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
 }
 
-// A render node lost mid-block returns only the passes no partial film
-// holds. The first render node has 2 devices. It sends a partial film of
-// the first pass of its block of 2, then is lost. Only the second pass
-// returns.
+// A render node lost in the middle of a block returns only the passes no
+// partial film holds. The first render node has 2 devices, and gets a block of
+// 2 passes. It sends a partial film of the first pass, then is lost. Only the
+// second pass returns.
 TEST_F(LossesTest, ARenderNodeLostMidBlockReturnsThePassesItSentNoFilmOf) {
   CoordinatorNodeRun run(3, 1);
   FakeRenderNode lost(run, 2, 0, "render-01");
@@ -305,17 +322,16 @@ TEST_F(LossesTest, ARenderNodeLostMidBlockReturnsThePassesItSentNoFilmOf) {
   ExpectFoldedOnce(*figures, 3);
 }
 
-// A lost render node's entry holds only what the coordinator node measures. The
-// render node is lost mid-frame and sends no figures of the frame. Its
-// entry in the frame's report, and in stats.<frame>.json, says it is lost.
-// The entry holds these measures of the coordinator node:
+// A lost render node's entry in the frame's report holds only what the
+// coordinator node measured. The render node is lost mid-frame, so it sends no
+// figures of the frame. Its entry, and the JSON that stats.<frame>.json gets,
+// say that it is lost, and why. They also hold:
 //
 // - the passes folded from its partial films;
-// - the bytes it sends;
-// - the passes that return;
-// - why it is lost.
+// - the bytes received from it;
+// - the passes that returned.
 //
-// The other render node's entry carries the figures it sends as the run
+// The other render node's entry also holds the figures that it sends as the run
 // ends.
 TEST_F(LossesTest, ALostRenderNodesEntryHoldsTheCoordinatorNodesMeasuresOnly) {
   CoordinatorNodeRun run(3, 1);
@@ -370,10 +386,10 @@ TEST_F(LossesTest, ALostRenderNodesEntryHoldsTheCoordinatorNodesMeasuresOnly) {
       << *kept;
 }
 
-// A render node lost between partial films returns nothing. The first
-// render node sends a partial film of its whole block, then is lost. It
-// holds nothing, so nothing returns. The second render node renders the
-// rest.
+// A render node lost between two partial films returns nothing. The first
+// render node sends a partial film of its whole block, then is lost. It holds
+// no pass by then. The second render node renders the pass that was not handed
+// out yet.
 TEST_F(LossesTest, ARenderNodeLostBetweenFilmsReturnsNothing) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode lost(run, 1, 0, "render-01");
@@ -394,8 +410,9 @@ TEST_F(LossesTest, ARenderNodeLostBetweenFilmsReturnsNothing) {
   ExpectFoldedOnce(*figures, 2);
 }
 
-// A request that waits, with every pass handed out, gets the passes that a
-// lost render node returns.
+// The passes that a lost render node returns answer a request that already
+// waits. The first render node holds every pass of the frame. The second asks,
+// and gets no answer. Then the first is lost, and the second gets its 2 passes.
 TEST_F(LossesTest, PassesReturnedAnswerARequestThatWaits) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode lost(run, 2, 0, "render-01");
@@ -421,10 +438,9 @@ TEST_F(LossesTest, PassesReturnedAnswerARequestThatWaits) {
   ExpectFoldedOnce(*figures, 2);
 }
 
-// A render node that leaves returns only the passes no partial film holds.
-// The render node has 2 devices. It sends a partial film of the pass its
-// devices render, then leaves. The pass that no partial film holds returns,
-// and the other render node renders it.
+// A render node that leaves returns only the passes no partial film holds. The
+// render node holds a block of 2 passes. It sends a partial film of the first,
+// then leaves. The second pass returns, and the other render node renders it.
 TEST_F(LossesTest, ALeaveReturnsOnlyWhatNoFilmHolds) {
   CoordinatorNodeRun run(3, 1);
   FakeRenderNode leaving(run, 2, 0, "render-01");
@@ -451,10 +467,10 @@ TEST_F(LossesTest, ALeaveReturnsOnlyWhatNoFilmHolds) {
 }
 
 // A render node whose device fails returns the passes the device lost, and
-// renders on. The render node has 2 devices, and holds passes 0 and 1. It
-// sends a film of pass 0. Then the device of pass 1 fails, and the render
-// node returns pass 1. Pass 1 goes first in the render node's next block.
-// A loss of passes it does not hold returns nothing.
+// renders on. The render node has 2 devices, and holds passes 0 and 1. It sends
+// a partial film of pass 0. Then it says that a device lost both passes. Pass 0
+// is folded, and no longer the render node's, so only pass 1 returns. It comes
+// first in the render node's next block.
 TEST_F(LossesTest, ARenderNodeReturnsThePassesItsFailedDeviceLost) {
   CoordinatorNodeRun run(4, 1);
   FakeRenderNode node(run, 2, 0, "render-01");
@@ -479,8 +495,9 @@ TEST_F(LossesTest, ARenderNodeReturnsThePassesItsFailedDeviceLost) {
   EXPECT_EQ(stayed.measures.passes_returned.Value(), 1U);
 }
 
-// A render node whose device fails leaves with the error. The run survives
-// the error.
+// A render node that leaves because its device failed does not fail the run.
+// The run keeps the error it gave, and the other render node renders the pass
+// that returns.
 TEST_F(LossesTest, ARenderNodeLeavingForAFailedDeviceIsNoFailure) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode failing(run, 1, 0, "render-01");
@@ -503,11 +520,10 @@ TEST_F(LossesTest, ARenderNodeLeavingForAFailedDeviceIsNoFailure) {
             "left: it failed to render frame 0: cpu0: out of luck");
 }
 
-// The coordinator node waits for a render node it hears, however long it goes
-// without a partial film. The render node's first pass takes a minute, or
-// 60·T, with no rate yet. That loses the render node no more than a pass at
-// its rate does. Once its partial film folds, the run ends. A render node
-// is lost only when its devices fail or it is silent.
+// The coordinator node waits for a render node it hears, however long its first
+// pass takes. Here the pass takes a minute, or 60 times T. The render node
+// sends a heartbeat every second meanwhile, so it is never silent. Once its
+// partial film folds, the run ends.
 TEST_F(LossesTest, ARenderNodeHeardIsWaitedForHoweverLongItsFirstPass) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode slow(run, 1, 0, "render-01");
@@ -540,10 +556,12 @@ TEST_F(LossesTest, ARenderNodeHeardIsWaitedForHoweverLongItsFirstPass) {
 }
 
 // A joining render node silent for 5 s is lost, as an accepted one is. It
-// connects, beats once as it opens its stage, and then hangs. The accepted
-// render node's only device sits the frame out. While a render node joins,
-// the run waits for it, since its devices may fit the frame. Once the
-// joining render node is lost, no device fits, and the run fails.
+// connects, sends one heartbeat as it opens its stage, and then hangs.
+//
+// The run's end shows the loss. The only accepted render node has one device,
+// which does not fit the frame. The run could fail at once, but the joining
+// render node may have a device that fits. So the run waits for it. Once it is
+// lost, no device is left that could fit, and the run fails.
 TEST_F(LossesTest, AJoiningRenderNodeSilentFor5SecondsIsLost) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode hung(run, 1, 0, "render-02");
@@ -572,10 +590,10 @@ TEST_F(LossesTest, AJoiningRenderNodeSilentFor5SecondsIsLost) {
       << figures.error().message();
 }
 
-// Without a cluster, the render node the run counts on is lost when it hangs
-// as it joins, and the run fails. The render node's process still runs, so
-// the run's caller says it may still join. But its connection is closed, and
-// it cannot join any more.
+// A run without a cluster fails once the render node that it counts on hangs as
+// it joins, and is lost. The render node's process still runs, so the run's
+// caller goes on saying that it may join. But its connection is closed, and it
+// cannot join any more.
 TEST_F(LossesTest, ARunWithoutAClusterFailsOnceItsJoiningRenderNodeIsLost) {
   std::atomic<Awaited> outlook{Awaited::kMayJoin};
   CoordinatorNodeRun run(2, 1, Cluster::kNo, [&outlook](RunRequest& request) {
@@ -601,9 +619,9 @@ TEST_F(LossesTest, ARunWithoutAClusterFailsOnceItsJoiningRenderNodeIsLost) {
       << figures.error().message();
 }
 
-// Without a cluster, losing the last render node fails the run. The error
-// names the render node. Here the render node is silent for 5 s while it
-// holds a pass.
+// A run without a cluster fails once it loses its last render node. The error
+// names the render node, and says why it was lost. Here the render node holds a
+// pass, and sends nothing for more than 5 s.
 TEST_F(LossesTest, TheLastRenderNodeLostWithoutAClusterFailsTheRun) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode silent(run, 1, 0, "render-01");
@@ -622,8 +640,8 @@ TEST_F(LossesTest, TheLastRenderNodeLostWithoutAClusterFailsTheRun) {
       << figures.error().message();
 }
 
-// With a cluster, the run waits for a render node after it loses the last
-// one. The next render node to join renders the returned passes.
+// A run with a cluster waits for another render node once it loses its last
+// one. The next render node to join gets the passes that returned.
 TEST_F(LossesTest, TheLastRenderNodeLostWithAClusterTheRunWaitsForAnother) {
   CoordinatorNodeRun run(2, 1, Cluster::kYes);
   FakeRenderNode lost(run, 2, 0, "render-01");
@@ -644,7 +662,9 @@ TEST_F(LossesTest, TheLastRenderNodeLostWithAClusterTheRunWaitsForAnother) {
   ExpectFoldedOnce(*figures, 2);
 }
 
-// The coordinator node sends each render node a heartbeat every second.
+// The coordinator node sends a render node a heartbeat once a second of its
+// clock has passed. The render node hears from it so even when it has nothing
+// to say.
 TEST_F(LossesTest, TheCoordinatorNodeSendsAHeartbeatEverySecond) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode node(run, 1, 0, "render-01");
@@ -658,13 +678,14 @@ TEST_F(LossesTest, TheCoordinatorNodeSendsAHeartbeatEverySecond) {
 }
 
 // A send that stalls to one render node delays no message to another. The
-// second of two render nodes holds a pass, and then stops reading, while
-// its heartbeats still come. Its connection holds two heartbeats, and the
-// coordinator node's sends to it then stall. The first render node asks
-// for passes while every pass is handed out, and its request waits. Each
-// second of the clock, the first render node still receives a heartbeat.
-// After 5 s without progress, the coordinator node loses the second render
-// node, and the pass it held answers the first one's request.
+// second of two render nodes holds a pass. Then it stops reading, though its
+// own heartbeats still come. Its connection has room for two unread heartbeats,
+// and the next send to it stalls.
+//
+// The first render node asks for passes. Every pass is handed out, so its
+// request waits. At each second of the clock, it still receives its heartbeat.
+// Once a send to the second one has made no progress for 5 s, the coordinator
+// node loses it. The pass that it held then answers the first one's request.
 TEST_F(LossesTest, AStalledSendLosesOnlyItsRenderNode) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode other(run, 1, 0, "render-01");
@@ -713,13 +734,14 @@ TEST_F(LossesTest, AStalledSendLosesOnlyItsRenderNode) {
       << figures->render_nodes.at(1).gone;
 }
 
-// A joining render node that reads nothing holds up no other render node.
-// The first render node arrives with room for every message. The second
-// arrives with room for less than the run, and reads nothing, so the run's
-// send to it stalls. The first one then reads its run, and is accepted. It
-// renders the frame while the second's send still stalls. The run's caller says
-// a render node may still join, so the run waits for one while none is in
-// it.
+// A joining render node that reads nothing holds up no other render node. The
+// first render node connects with room forevery message. The second connects
+// with room for less than the run's message, and reads nothing. So the
+// coordinator node's send of the run to it stalls.
+//
+// The first one reads its run, is accepted, and renders the frame, while that
+// send still stalls. The run's caller says that a render node may still join,
+// so the run does not fail while none has.
 TEST_F(LossesTest, AJoiningRenderNodeThatReadsNothingHoldsUpNoOther) {
   std::atomic<Awaited> outlook{Awaited::kMayJoin};
   CoordinatorNodeRun run(2, 1, Cluster::kNo, [&outlook](RunRequest& request) {

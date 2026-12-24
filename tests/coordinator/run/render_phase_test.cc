@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests when a frame's render phase starts and ends
-// (FrameReport::render, include/umbra/coordinator/run/frame_report.h). The
-// test plays a render node by hand over an InMemoryNetwork
-// (tests/coordinator/run/fake_render_node.h). The render phase runs from
-// the first kCommitted of the frame that the coordinator node receives to
-// the frame's last partial film folded. What comes before the commit, such
-// as a render node's start, counts in the frame's time alone.
+// Tests when a frame's render phase starts and ends (FrameReport::render,
+// include/umbra/coordinator/run/frame_report.h).
+//
+// The render phase is the time from the first commit of the frame that the
+// coordinator node hears of (kCommitted) to the frame's last partial film
+// folded. A render node may take long to start its devices before that commit.
+// That start must not make the render look slow. So it counts in the frame's
+// time (FrameReport::time) and not in the render phase.
+//
+// The test plays a render node by hand
+// (tests/coordinator/run/fake_render_node.h). Both times are real time, and not
+// of the clock that the test moves.
 
 #include <gtest/gtest.h>
 
@@ -30,10 +35,12 @@ using ::umbra::coordinator::run::scripted::Passes;
 using ::umbra::network::transport::MessageKind;
 using ::umbra::render::frontend::session::StageRender;
 
-// How long the render node of the test takes to start, between the frame's
-// announcement and its commit.
+// How long the render node of the test takes to start, in real time, between
+// the frame's announcement and its commit.
 constexpr std::chrono::milliseconds kSlowStart{1000};
 
+// The tests of the render phase. The suite initializes StageRender once, before
+// its first test.
 class RenderPhaseTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
@@ -41,9 +48,10 @@ class RenderPhaseTest : public testing::Test {
   }
 };
 
-// A render node that takes kSlowStart to commit frame 0 counts in the
-// frame's time, and not in its render phase. The render node then renders
-// the frame's 2 passes, block by block.
+// The time a render node takes to commit counts in the frame's time, and not in
+// its render phase. The render node waits kSlowStart before it commits, then
+// renders the frame's 2 passes at once. So the frame's time is at least
+// kSlowStart, and the render phase is shorter.
 TEST_F(RenderPhaseTest, ARenderNodeSlowToCommitCountsNotInTheRenderPhase) {
   constexpr std::uint32_t kSamples = 2;
   CoordinatorNodeRun run(kSamples, 1);

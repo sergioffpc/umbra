@@ -1,34 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node hands out a frame's passes in blocks, and folds them
-// from the partial films that hold them. See frame_passes.h.
+// How the coordinator node hands out the passes of a frame, and folds the films
+// that bring them back. See src/coordinator/run/frame_passes.h.
 //
-// 1. Handing out a block. A render node asks for a block of the frame:
-//    a. The coordinator node answers with passes of the oldest product that has
-//       passes to hand out. Returned passes go first. BlockSize gives how
-//       many.
-//    b. When no product has passes to hand out, the request waits. The
-//       coordinator node serves it again when passes return, or when a product
-//       frame ends.
-// 2. Folding a film. A render node sends its passes back as a partial
-//    film. The coordinator node receives one film of a product at a time:
-//    a. A film waits until the product film is started and no other film
-//       of the product is granted. Then the coordinator node grants it.
-//    b. The film's header starts the fold, when the render node holds
-//       every pass it names. Each chunk that follows is added into the
-//       product film.
-//    c. After the last chunk, the render node no longer holds those
-//       passes. The coordinator node measures the render node's rate from the
-//       film, and grants the next film.
-//    d. When every pass of the product is folded, the product frame ends.
-//       The coordinator node sends every render node an empty block to say so.
-// 3. Losing a render node. A render node that is gone returns the passes
-//    it held:
-//    a. The coordinator node drops the film the render node was sending, and
-//       grants the next film.
-//    b. The coordinator node forgets the films and the block request of that
-//       render node that waited.
+// 1. A block request:
+//    a. Go through the products in order, and ask each ledger for as many
+//       passes as BlockSize says. Passes that came back go first.
+//    b. When no ledger has any, keep the request. Answer it again when passes
+//       come back, or when a product ends.
+// 2. A film, one at a time per product:
+//    a. When the render node has one ready, grant it once the product film is
+//       free and no other film is granted.
+//    b. When its header comes, check that the render node holds every pass that
+//       it names. So no pass can count twice.
+//    c. Fold each chunk as it comes.
+//    d. After the last chunk, note the passes as folded, measure the render
+//       node, and grant the next film.
+//    e. When every pass of the product is folded, end the product.
+// 3. A render node that is gone:
+//    a. Take its passes back, product by product.
+//    b. Drop the film that it was sending, and grant the next one.
+//    c. Forget its films and its request that waited.
 
 #include "frame_passes.h"
 

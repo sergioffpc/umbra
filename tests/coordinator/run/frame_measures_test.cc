@@ -2,16 +2,21 @@
 // Copyright The Umbra Authors
 //
 // Tests what the coordinator node measures of each render node over a frame
-// (src/coordinator/run/frame_measures.h), through the frame's report. The test
-// plays a render node by hand over an InMemoryNetwork, with a clock that
-// the test steps (tests/coordinator/run/fake_render_node.h).
+// (src/coordinator/run/frame_measures.h). The tests read it in the frame's
+// report. They cover the time that each device ran slowed down.
 //
-// The heartbeats of a render node say, for each device, whether its clocks
-// are slowed down and why. The coordinator node counts the time since the
-// heartbeat before for each device a heartbeat says is slowed down. The
-// test sends a film after each heartbeat it times. The coordinator node grants
-// the film only once it has read the heartbeat before it, so the clock
-// does not move under the heartbeat.
+// A device that gets too hot, or reaches its power limit, slows itself down
+// (include/umbra/base/machine/live_devices.h). Each heartbeat of a render node
+// says whether each of its devices is slowed down now, and why. A heartbeat
+// says nothing of how long that lasted. So the coordinator node counts the
+// whole time since the heartbeat before. For the first heartbeat, it counts
+// from when the render node started to take part in the frame.
+//
+// The test plays a render node by hand, and moves the clock itself
+// (tests/coordinator/run/fake_render_node.h). After each heartbeat it sends a
+// message that the coordinator node answers, and waits for the answer. The
+// coordinator node reads the messages in order. So once it answers, it has read
+// the heartbeat, and the test may move the clock again.
 
 #include <gtest/gtest.h>
 
@@ -36,6 +41,8 @@ using ::umbra::coordinator::run::scripted::FakeRenderNode;
 using ::umbra::network::transport::MessageKind;
 using ::umbra::render::frontend::session::StageRender;
 
+// The tests of what a frame measures. The suite initializes StageRender once,
+// before its first test.
 class FrameMeasuresTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
@@ -43,8 +50,8 @@ class FrameMeasuresTest : public testing::Test {
   }
 };
 
-// Returns the live figures of a device slowed down by `slowdown`, or of one
-// that cannot tell, for none.
+// Returns the live figures of a device that `slowdown` slows down. With none,
+// the device cannot tell whether it is slowed down.
 base::machine::LiveFigures SlowedBy(
     std::optional<base::machine::Slowdown> slowdown) {
   return {.waited = std::nullopt,
@@ -56,10 +63,15 @@ base::machine::LiveFigures SlowedBy(
           .others = std::nullopt};
 }
 
-// A device slowed down counts, for its reason, the time since the
-// heartbeat before. The render node's one device is too hot for the 3 s
-// before its first heartbeat, then not slowed down for 2 s, then at its
-// power cap for 4 s.
+// Each heartbeat counts the time since the heartbeat before, for the reason it
+// gives. The render node has one device:
+//
+// 1. It is too hot at the first heartbeat, after 3 s.
+// 2. It is not slowed down at the second, 2 s later.
+// 3. It is at its power limit at the third, 4 s later.
+//
+// So the report counts 3 s of heat and 4 s of power, and leaves the 2 s between
+// them out.
 TEST_F(FrameMeasuresTest, ASlowedDownDeviceCountsTheTimeSinceTheBeatBefore) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode node(run, 1);
@@ -93,7 +105,8 @@ TEST_F(FrameMeasuresTest, ASlowedDownDeviceCountsTheTimeSinceTheBeatBefore) {
 }
 
 // A device whose heartbeats cannot say whether it is slowed down has no
-// slowdowns, so its report says null rather than 0.
+// slowdowns in the measures. An entry of 0 s would say that it was never slowed
+// down.
 TEST_F(FrameMeasuresTest, ADeviceThatCannotTellHasNoSlowdowns) {
   CoordinatorNodeRun run(1, 1);
   FakeRenderNode node(run, 1);

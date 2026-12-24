@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a product frame's state is made, checkpointed and resumed. See
-// product_frame_state.h.
+// How the state of a product frame is made, goes into a checkpoint and comes
+// back from one. See src/coordinator/run/product_frame_state.h.
 //
-// 1. Layout. A product film begins with its count plane, which holds each
-//    pixel's count of samples. One plane follows per render buffer that a
-//    device renders (contract::product::LayoutOf), in slot order. The buffers
-//    of the denoise have no plane. The host makes them once the frame is whole.
-// 2. Checkpoint. A checkpoint copies the count plane and each var's plane
-//    of the current buffer. It names each plane as the render delegate's
-//    checkpoint does. The name is the render var's, or the name Hydra
-//    gives an input of the denoise. A product frame whose product film has
-//    not started keeps the checkpoint it resumes from.
-// 3. Resume. A resume checks the checkpoint's product against the scene's:
-//    its file, samples per pixel, data window and planes. It checks what
-//    each plane holds too, so a plane of RGB never merges into one of XYZ.
-//    Then the ledger hands out only the passes the checkpoint lacks. The
-//    film starts as the checkpoint's counts and means, each in its plane.
+// 1. The layout. The film starts with its count plane, which says how many
+//    samples each pixel holds. One plane follows for each render buffer that a
+//    device renders, in the order of the slots. The denoised images have none,
+//    since the coordinator node makes them once the frame is whole.
+// 2. Into a checkpoint. The count plane and each other plane of the current
+//    buffer are copied, each with its name. A product frame that has not
+//    started may itself come from a checkpoint. Then what that one holds of it
+//    is copied over.
+// 3. Out of a checkpoint. The product of the checkpoint is compared with the
+//    scene's: its file, its samples per pixel, the size of its data window, and
+//    its planes. What the numbers of a plane mean is compared too. A plane of
+//    light in RGB must not mix with one in CIE XYZ. Then the ledger starts with
+//    the passes of the checkpoint folded, and the film with its counts and
+//    means.
 
 #include "product_frame_state.h"
 
@@ -129,10 +129,10 @@ std::vector<SlotPlane> PlanesOf(const ProductFrameState& product_frame) {
   return planes;
 }
 
-// The name a checkpoint gives the var of the `slot`th render buffer of
-// `product_frame`'s product. The render delegate's checkpoint gives the same
-// name. It is the render var's name, or the name Hydra gives an input of the
-// denoise that no render var holds.
+// The name that a checkpoint gives the plane of the `slot`th render buffer of
+// `product_frame`'s product. It is the name of the render var. An image that
+// only the denoise needs belongs to no render var, and takes the name that
+// Hydra gives it.
 std::string CheckpointVarName(const ProductFrameState& product_frame,
                               std::size_t slot) {
   return slot < product_frame.product.vars.size()

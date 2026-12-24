@@ -1,26 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node shows a product frame on the display
-// (include/umbra/coordinator/image/display.h). It shows its own product film,
-// never a render node's film.
+// How the coordinator node shows a product frame on the display, the viewer in
+// which a user watches the image render
+// (include/umbra/coordinator/image/display.h).
 //
-// The product film holds two buffers that swap at the end of each fold
-// (include/umbra/contract/film/product_film.h). So the display cannot view it
-// directly. Instead, between two folds, the coordinator node copies the current
-// buffer into pixels the display owns:
+// The problem. The image so far is in the product film, but the viewer cannot
+// read it there. The film has two buffers, which trade places at the end of
+// each fold (include/umbra/contract/film/product_film.h). So the memory that
+// the viewer reads would change under it. And the film holds light as CIE XYZ,
+// while the display shows ACEScg, two ways to write a color in three numbers
+// (include/umbra/coordinator/image/film_color.h).
 //
-// - one buffer per render var of the product;
-// - light converted to ACEScg on the way
-//   (include/umbra/coordinator/image/film_color.h).
+// The solution. After each film folded, the coordinator node copies the image
+// into pixels that belong to the display, one buffer per render var. It
+// converts the light on the way. The viewer reads those pixels until the next
+// copy. Each render node sends a film of the product at most about every T
+// (include/umbra/coordinator/run/film_interval.h), so there are few copies.
 //
-// The display shows those pixels until the next copy. The coordinator node
-// copies once per folded film. That is at most one copy every film interval T
-// per render node. Each copy is small next to the fold itself.
-//
-// The denoised color has no plane in the film. So it shows nothing on the
-// coordinator node's display. The product frame has left the display by the
-// time the frame is denoised.
+// The denoised color shows nothing here. It is made only once the frame is
+// whole, and the product frame has left the display by then.
 
 #pragma once
 
@@ -44,9 +43,10 @@ namespace umbra::coordinator::run {
 // Begin, and the destructor calls its End.
 class FilmDisplay {
  public:
-  // Shows `product` on `display`. The film's `layout` holds a plane for each
-  // of `slots` that a device renders, in order. The product's render vars
-  // are the first slots. All four arguments outlive the FilmDisplay.
+  // Shows `product` on `display`. `slots` are the render buffers of the
+  // product. Its render vars are the first ones. `layout` says where the film
+  // holds each slot that a device renders. All four arguments outlive the
+  // FilmDisplay.
   FilmDisplay(image::Display& display UMBRA_LIFETIME_CAPTURE_BY_THIS,
               const contract::product::RenderProduct& product
                   UMBRA_LIFETIME_CAPTURE_BY_THIS,
@@ -59,9 +59,8 @@ class FilmDisplay {
   // Ends the display of the product frame.
   ~FilmDisplay();
 
-  // Copies `film`, the product frame's folded film, into the display's
-  // pixels. `film` has the layout's size. Then the display shows the whole
-  // data window.
+  // Copies `film`, the current buffer of the product film, into the display's
+  // pixels. Then the display shows the whole data window.
   void Show(std::span<const float> film);
 
  private:

@@ -2,23 +2,28 @@
 // Copyright The Umbra Authors
 //
 // Tests the cluster map (include/umbra/coordinator/run/cluster_map.h). The
-// first tests build frames' reports by hand, and check these properties:
+// cluster map is the table that the coordinator node logs at the end of a run.
+// It says how many of the render's passes each render node rendered, and each
+// device inside it.
+//
+// The first tests build the reports of the frames by hand, so they know every
+// number of the map in advance. They check these properties:
 //
 // 1. The render nodes' percentages of the render's passes add up to 100%.
-// 2. The percentages of each render node's devices add up to the render
-//    node's own.
+// 2. The percentages of each render node's devices add up to the render node's
+//    own.
 // 3. A render node lost mid-frame keeps the passes folded from its partial
 //    films. The map splits them between its devices as its earlier figures
 //    split them.
-// 4. The rates, the waits, the means and the frames a device sits out are
+// 4. The rates, the waits, the mean times and the frames a device sits out are
 //    right.
-// 5. The map's lines show each render node and its devices.
+// 5. The map's lines show each render node, with its devices under it.
 //
 // The later tests run a coordinator node against render nodes the test plays by
 // hand (tests/coordinator/run/fake_render_node.h). They check two properties:
 //
-// a. A render node lost mid-frame keeps in the map the passes folded from
-//    its partial films.
+// a. A render node lost mid-frame keeps in the map the passes folded from its
+//    partial films.
 // b. The coordinator node logs the map once, after the last frame's summary
 //    line.
 
@@ -69,9 +74,8 @@ using ::umbra::coordinator::run::scripted::Passes;
 using ::umbra::network::transport::MessageKind;
 using ::umbra::render::frontend::session::StageRender;
 
-// What one device does in a frame. The fields hold its passes, its time
-// rendering the frame's one product, and its waits within that time, all
-// in seconds but the passes.
+// What one device does in a frame of one product: the passes it renders, the
+// time it takes, and the part of that time it waits. Both times are in seconds.
 struct Did {
   std::uint32_t passes = 0;
   double seconds = 0.0;
@@ -136,8 +140,8 @@ FrameReport FrameOf(std::uint32_t frame, base::quantity::TimeCode time_code,
   return report;
 }
 
-// Returns the whole hundredths of `share`. The map holds its shares of
-// the passes in whole hundredths.
+// Returns `share` as a whole number of hundredths, which is how the map rounds
+// its shares of the passes. A share of 0.34 gives 34.
 std::uint64_t WholeHundredthsOf(Fraction share) {
   return static_cast<std::uint64_t>(std::lround(
       static_cast<double>(share.Value()) * base::quantity::kHundredths));
@@ -153,8 +157,9 @@ std::uint64_t SumOf(const Rows& rows, Share share) {
                          });
 }
 
-// The render nodes' percentages add up to 100%. Three render nodes of a
-// pass each get 34%, 33% and 33%, not 33% three times.
+// The render nodes' percentages add up to 100%. Three render nodes render one
+// pass each. Each has a third of the passes, and 33% three times would make
+// 99%. So they get 34%, 33% and 33%.
 TEST(ClusterMapTest, TheRenderNodesPercentagesAddUpTo100) {
   const std::vector<FrameReport> frames{
       FrameOf(0, base::quantity::TimeCode(1001.0), 10.0,
@@ -172,10 +177,10 @@ TEST(ClusterMapTest, TheRenderNodesPercentagesAddUpTo100) {
             100U);
 }
 
-// Each render node's devices' percentages add up to the render node's own.
-// A render node renders 75% of the passes. Its three devices render 4, 1
-// and 1 of its 6 passes. They get 50%, 13% and 12% of the render, which add
-// up to 75%.
+// The percentages of a render node's devices add up to the render node's own. A
+// render node renders 6 of the 8 passes, or 75%. Its three devices render 4, 1
+// and 1 of them, which is 50%, 12.5% and 12.5% of the render. They get 50%, 13%
+// and 12%, which add up to 75%.
 TEST(ClusterMapTest, EachRenderNodesDevicesPercentagesAddUpToItsOwn) {
   const std::vector<FrameReport> frames{
       FrameOf(0, base::quantity::TimeCode(1001.0), 10.0,
@@ -201,11 +206,11 @@ TEST(ClusterMapTest, EachRenderNodesDevicesPercentagesAddUpToItsOwn) {
   }
 }
 
-// A render node lost mid-frame keeps the passes folded from its partial
-// films. Render node 1 renders 6 and 2 passes of frame 1001 on its two
-// devices. Then it is lost in frame 1002, with 4 passes folded and no
-// figures. Its 12 passes split 9 and 3, as its figures of frame 1001
-// split them.
+// A render node lost mid-frame keeps the passes folded from its partial films.
+// In frame 1001, render node 1 renders 6 passes on one device and 2 on the
+// other. In frame 1002 it is lost, with 4 passes folded and no figures. So
+// nothing says which device rendered those 4. The map splits all 12 passes as
+// the figures of frame 1001 do, 6 to 2. That gives 9 and 3.
 TEST(ClusterMapTest, ARenderNodeLostMidFrameKeepsThePassesFoldedFromItsFilms) {
   RenderNodeFrame lost = NodeOf(1, "render-01", {{}, {}});
   lost.figures.reset();
@@ -240,16 +245,18 @@ TEST(ClusterMapTest, ARenderNodeLostMidFrameKeepsThePassesFoldedFromItsFilms) {
             WholeHundredthsOf(node.share));
 }
 
-// Rates and waits are over the time each device and render node takes
-// part. Render node 1 has one device, over two frames:
+// Rates and waits are over the time each device and render node takes part.
+// Render node 1 has one device, over two frames:
 //
-// 1. In the first frame, the device takes part for 11 s. It waits 1 s
-//    within the product and 2 s after it.
-// 2. In the second frame, the device waits 1 s of 13 s.
+// 1. In the first frame, the device takes part for 11 s: 9 s on the product,
+//    and 2 s of waiting after it. It also waits 1 s of the 9 s.
+// 2. In the second frame, the device takes part for 13 s, and waits 1 s of
+//    them.
 //
-// So the device waits 4 s of the 24 s it takes part in, and so does its
-// render node. Both render 30 passes in those 24 s, at 1.25 passes a
-// second.
+// So the device waits 4 s of the 24 s it takes part in, which is 17%, and so
+// does its render node. Both render 30 passes in those 24 s, at 1.25 passes per
+// second. The sync and the commit are means over the two frames. The memory
+// figures are the largest of the two.
 TEST(ClusterMapTest, RatesAndWaitsAreOverTheTimeEachTookPart) {
   RenderNodeFrame first =
       NodeOf(1, "render-01", {{.passes = 10, .seconds = 9.0, .waiting = 1.0}},
@@ -308,8 +315,9 @@ TEST(ClusterMapTest, NamesTheFramesInWhichADeviceSatOut) {
                 base::quantity::TimeCode(1002.0)}));
 }
 
-// The map's lines start with a heading. Then each render node has a
-// heading, with its figures and its devices under it.
+// The map's lines start with a heading. Then each render node has a heading,
+// with its figures and its devices under it. The heading of a render node lost
+// says so.
 TEST(ClusterMapTest, ItsLinesShowEachRenderNodeAndItsDevicesUnderIt) {
   RenderNodeFrame lost =
       NodeOf(2, "render-02", {{.passes = 1, .seconds = 10.0}});
@@ -340,7 +348,8 @@ TEST(ClusterMapTest, ItsLinesShowEachRenderNodeAndItsDevicesUnderIt) {
   EXPECT_EQ(text.back(), '\n') << text;
 }
 
-// Runs a coordinator node against render nodes played by hand.
+// The tests of the map of a coordinator node's run. The suite initializes
+// StageRender once, before its first test.
 class ClusterMapRunTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
@@ -349,13 +358,12 @@ class ClusterMapRunTest : public testing::Test {
 };
 
 // A render node lost mid-frame keeps in the map the passes of its partial
-// films. Render node 1 has 2 devices. It sends a partial film of 1 pass of
-// its block of 2, then is lost mid-frame. Render node 2 renders the other 2
-// passes.
+// films. Render node 1 has 2 devices, and gets a block of 2 passes. It sends a
+// partial film of 1 of them, then is lost. Render node 2 renders the other 2
+// passes of the frame.
 //
-// The map keeps render node 1's folded pass, and its 33%. The map does not
-// split that pass between the devices. Render node 1 sent no figures of
-// them.
+// The map gives render node 1 its folded pass, or 33% of the 3 passes. It still
+// lists both devices of render node 1, which sent no figures of them.
 TEST_F(ClusterMapRunTest, ARenderNodeLostMidFrameKeepsThePassesOfItsFilms) {
   CoordinatorNodeRun run(3, 1);
   FakeRenderNode lost(run, 2, 0, "render-01");
@@ -392,7 +400,7 @@ TEST_F(ClusterMapRunTest, ARenderNodeLostMidFrameKeepsThePassesOfItsFilms) {
   EXPECT_EQ(stayed.share, FromHundredths(67));
 }
 
-// The coordinator node logs the map once, at info, after the frame's summary.
+// The coordinator node logs the map once, after the frame's summary line.
 TEST_F(ClusterMapRunTest, TheMapIsLoggedOnceAfterTheSummary) {
   const base::diagnostic::testing::LogCapture capture;
   CoordinatorNodeRun run(2, 1);

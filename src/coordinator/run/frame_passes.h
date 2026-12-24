@@ -1,24 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The sample passes of one frame of a run. This file follows each pass from
-// the block that hands it out to the partial film that folds it. The
-// frame's rounds, which act on the messages, are in frame_run.h. What the
-// coordinator node measures of each render node is in frame_measures.h.
+// The passes of one frame on the coordinator node: from the block that hands a
+// pass out until the film that brings it back is folded.
+// include/umbra/coordinator/run/coordinator_node.h explains blocks, films and
+// losses. This file does the work.
 //
-// A block is a range of passes that the coordinator node hands one render node
-// at once (include/umbra/coordinator/run/coordinator_node.h). The coordinator
-// node answers a block request from the oldest product that has passes to hand
-// out. Returned passes go first. The render node's rate on the product and
-// its film interval T size the block
-// (include/umbra/coordinator/run/film_interval.h).
+// What this file answers, by the message that asks:
 //
-// The coordinator node grants one partial film per product at a time
-// (include/umbra/contract/film/product_film.h). It grants none until the
-// write of the frame before has freed the product film (frame_write.h). A
-// granted film folds chunk by chunk as it arrives. A render node that is
-// lost, or that leaves, returns the passes it held. One whose GPU fails
-// returns the passes the GPU lost.
+//   the render node sends      the coordinator node
+//   kBlockRequest              hands out a block, or keeps the request
+//   kFilmReady                 grants the film, or lets it wait
+//   kFilmHeader, kFilmChunk    folds the film
+//   kPassesLost                takes back the passes that a GPU lost
+//   kHeartbeat                 counts the finished passes in the progress
+//
+// What waits, and for what:
+//
+// - A block request waits when the frame has no pass to hand out. It is
+//   answered when passes come back. If none do, the request is dropped with the
+//   frame, and the render node asks anew in the next one.
+// - A film waits in two cases. Another film of the product may be arriving,
+//   since one arrives at a time (include/umbra/contract/film/product_film.h).
+//   Or the write of the frame before still reads from the product film
+//   (frame_write.h).
+//
+// A render node that is gone waits for nothing. Its passes come back, its film
+// that was arriving is dropped, and its requests are forgotten.
+//
+// A message that makes no sense is a fault: it does not decode, or names a pass
+// that the render node does not hold. The functions below return it, and
+// frame_run.h then loses the render node, and not the run. frame_measures.h
+// measures the render nodes as their films fold.
 
 #pragma once
 
@@ -52,9 +65,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::run {
 
-// What was wrong with a message of an accepted render node, as the reason
-// its loss gives. A fault loses that render node, not the run. See Losses
-// and leaving in include/umbra/coordinator/run/coordinator_node.h.
+// What was wrong with a message of an accepted render node. It becomes the
+// reason for which the render node is lost.
 using Fault = std::string;
 
 // The passes of one frame of the run, as the coordinator node hands them out
@@ -94,154 +106,130 @@ class FramePasses {
         display_(display),
         measures_(&measures) {}
 
-  // Starts each product whose product film the write of the frame before
-  // has freed. Then answers the films that waited for those product films.
-  // Fails with kInternal for a product the reservation did not count.
-  // Fails as ProductFilm::Start does for a frame larger than the
-  // reservation.
+  // Starts each product whose product film is free of the write of the frame
+  // before. Then answers the films that waited for it. Fails with kInternal
+  // when no product film was reserved for a product, or when the frame is
+  // larger than what was reserved.
   [[nodiscard]] std::expected<void, base::core::Error> StartFree();
 
-  // Returns every pass that `member`, now gone, held of each product frame.
-  // The coordinator node also:
-  // - drops the film `member` was sending, if any, and grants the next
-  //   film that waits;
-  // - takes the passes `member` had not sent off the progress;
-  // - forgets the films and the block request of `member` that waited.
-  // Gives the number of passes returned.
+  // Takes back every pass that `member` holds, since it is gone. Also:
+  // - drops the film that it was sending, and grants the next one that waits;
+  // - takes its finished passes that are in no film folded off the progress;
+  // - forgets its films and its request that waited.
+  // Returns the number of passes taken back.
   [[nodiscard]] base::quantity::PassTotal ReturnHeld(const Member& member);
 
-  // Handles a loss of `member`: a device of it failed, and lost passes of
-  // a product frame (kPassesLost). The passes of them `member` holds return,
-  // and serve the requests that wait. Those it had finished come off the
-  // progress. A loss of another frame returns nothing. Gives the number of
-  // passes returned. Fails when the message does not decode, or names a
-  // pass of the film arriving from `member`.
+  // Handles kPassesLost: a GPU of `member` failed, and lost passes. Those that
+  // `member` holds come back, and go to the requests that wait. Those that the
+  // GPU had finished come off the progress. Passes of another frame are
+  // ignored. Returns the number of passes taken back. Fails when the message
+  // does not decode, or names a pass of the film that is arriving from
+  // `member`, which is not lost.
   [[nodiscard]] std::expected<base::quantity::PassTotal, Fault> ReturnLost(
       const Member& member, std::span<const std::byte> payload);
 
-  // Answers `member`'s block request: see Serve. A request of another frame
-  // gets no answer here, and waits for its own frame. Fails when the
-  // request does not decode.
+  // Answers the block request of `member` (Serve). A request for another frame
+  // gets no answer. Fails when the request does not decode.
   [[nodiscard]] std::expected<void, Fault> Answer(
       Member& member, std::span<const std::byte> payload);
 
-  // Serves the block requests that waited, in the order they came. A
-  // request that still gets no block waits again.
+  // Answers the block requests that waited, in the order in which they came.
+  // One that still gets no block waits on.
   void AnswerWaitingRequests();
 
-  // Handles a film ready of `member`: a partial film of a product frame is
-  // due.
-  // - When the product film is started, the coordinator node grants the film at
-  //   once, or after the films before it have folded.
-  // - When the write of the frame before still holds the product film, the
-  //   film waits for it.
-  // Fails when the message does not decode, or names no product of this
-  // frame.
+  // Handles kFilmReady: `member` has a film to send. Grants it, or lets it
+  // wait, as the file's description says. Fails when the message does not
+  // decode, or names no product of this frame.
   [[nodiscard]] std::expected<void, Fault> Authorize(
       Member& member, std::span<const std::byte> payload);
 
-  // Begins a partial film of `member` from its header. Fails when the
-  // header does not decode, or when the film was not granted. Fails too
-  // when the film holds a pass that `member` does not hold, or does not fit
-  // its product.
+  // Handles kFilmHeader: a film of `member` starts to arrive. Fails when the
+  // header does not decode, when the film was not granted, when it names a pass
+  // that `member` does not hold, or when it does not fit its product.
   [[nodiscard]] std::expected<void, Fault> Begin(
       const Member& member, std::span<const std::byte> payload);
 
-  // Folds the next chunk of a partial film of `member`. Once the film is
-  // whole, measures the render node's rate from it. Then grants the next
-  // film of the product, if one waits. Fails when the chunk does not
-  // decode, or does not fold: no film was granted, or the chunk runs past
-  // the end of its film.
+  // Handles kFilmChunk: folds the next piece of the film of `member`. After the
+  // last piece, the film is folded whole (Folded). Fails when the chunk does
+  // not decode, when no film of `member` is arriving, or when the chunk goes
+  // past the end of the film.
   [[nodiscard]] std::expected<void, Fault> Take(
       Member& member, std::span<const std::byte> payload);
 
-  // Handles a heartbeat of `member`. The heartbeat says how many passes the
-  // render node has finished of each product frame. Those passes count into
-  // the progress. A heartbeat of another frame counts nothing. Fails when
-  // the heartbeat does not decode.
+  // Handles kHeartbeat: counts the passes that `member` has finished into the
+  // progress, and measures which of its devices run slowed down. A heartbeat
+  // about another frame counts for neither. The live figures of the devices go
+  // on the process's board in any case, for the progress's device lines
+  // (include/umbra/base/machine/live_devices.h). Fails when the heartbeat does
+  // not decode.
   [[nodiscard]] std::expected<void, Fault> Hear(
       const Member& member, std::span<const std::byte> payload);
 
-  // Moves the display and the progress lines on to the oldest product frame
-  // not yet whole. First ends the line of each whole product frame before
-  // it. Then shows the line of that product frame, and its film once a pass
-  // of it is folded.
+  // Moves the display and the progress line on to the first product frame that
+  // is not whole. Ends the line of each whole one before it.
   void Advance();
 
   // Whether the run has been asked to stop: to suspend, or to cancel.
   [[nodiscard]] bool IsStopping() const;
 
-  // Drops the block requests that waited. The run calls it as it starts
-  // suspending.
+  // Forgets the block requests that wait, as the run starts to suspend.
   void DropWaitingRequests() { waiting_requests_.clear(); }
 
  private:
-  // Loads the checkpoint's film into `product_frame`, whose product film has
-  // just started, when `product_frame` resumes from a checkpoint. The display
-  // shows that film when `product_frame` is the product frame shown. Ends the
-  // product frame when the checkpoint holds every pass of it. Fails with
-  // kInternal when the checkpoint's film does not fit.
+  // Loads the film of the checkpoint into `product_frame`, whose product film
+  // has just started, when it goes on from a checkpoint. Shows it, when it is
+  // that product frame's turn on the display. Ends the product when the
+  // checkpoint holds every pass of it. Fails with kInternal when the film does
+  // not fit.
   [[nodiscard]] std::expected<void, base::core::Error> Resumed(
       ProductFrameState& product_frame);
 
-  // Answers the films ready that waited for their product films to start.
-  // A film whose product film has still not started waits on.
+  // Answers the films that waited for the write of the frame before. One whose
+  // product film is still not free waits on.
   void AnswerWaiting();
 
   // Answers a block request of `member`:
-  // 1. The coordinator node tells `member` of each product that ended without
-  //    `member` hearing of it (TellEnded).
-  // 2. It hands `member` a block of the oldest product with passes to hand
-  //    out. Returned passes go first, as many as BlockSize gives.
-  // 3. When no product has passes to hand out, the request waits. Passes
-  //    that a lost or leaving render node returns serve it, or the next
-  //    frame does.
-  // A product whose passes are all handed out, but not all folded, holds up
-  // no request. The render node's devices move on to the next product. They
-  // come back to it if passes of it return. A run asked to stop answers no
-  // request from the moment it is asked.
+  // 1. Tells it which products have ended, if it does not know (TellEnded).
+  // 2. Hands it a block of the first product that has passes to hand out.
+  // 3. When no product has any, keeps the request.
+  // A product whose passes are all handed out, and not all folded, holds nobody
+  // up. The devices go on to the next product, and come back if passes of this
+  // one come back. When the run is asked to stop, no request is answered.
   void Serve(Member& member);
 
-  // Tells `member` of each ended product of the frame that it was not told
-  // of. This happens when `member` joined after the end went to every
-  // render node.
+  // Tells `member` of each product that has ended without its knowing. That
+  // happens when it joined, or began the frame, after the empty block went out.
   void TellEnded(Member& member);
 
-  // Hands `member` a block of the oldest product with passes to hand out.
-  // Gives that product frame's state, or null when no product has passes.
+  // Hands `member` a block of the first product with passes to hand out.
+  // Returns that product frame, or null when there is none.
   ProductFrameState* UMBRA_NULLABLE HandBlock(Member& member);
 
-  // Tells `member` that `product_frame`'s product frame has no pass left. The
-  // message is an empty block of the product. It ends the render node's
-  // feed of that product.
+  // Sends `member` an empty block of `product_frame`'s product, which ends the
+  // product on the render node.
   void SendEnd(Member& member, const ProductFrameState& product_frame);
 
-  // The number of passes `member` renders in one film interval T at its
-  // rate on `product_frame`'s product:
+  // How many passes a block of `product_frame`'s product holds for `member`: as
+  // many as it renders in one film interval T at its rate r.
   //
   //   passes = max(1, ⌊r · T⌋)
   //
-  // with r the rate in passes per second and T in seconds. A render node of
-  // 8 passes/s with T = 4 s gets blocks of 32 passes. Without a rate, the
-  // block holds one pass per device that fits the frame, as the render
-  // node's kCommitted says. Before kCommitted, it holds one pass per device.
-  // The ledger cuts the block to the passes left.
+  // ⌊ ⌋ rounds down. For example, 8 passes per second with T = 4 s give 32.
+  // Without a rate, the block holds one pass for each device with room for the
+  // frame, or for each device when the render node has not committed the frame.
+  // The ledger gives fewer when fewer are left.
   [[nodiscard]] base::quantity::PassCount BlockSize(
       const Member& member, const ProductFrameState& product_frame) const;
 
-  // Sends `member` the block `passes` of `product_frame`'s product frame, with
-  // the render node's T. The frame's measures of `member` count that T. The
-  // first block of the product frame starts the measure of the render
-  // node's rate.
+  // Sends `member` the block `passes` of `product_frame`'s product, with the
+  // render node's T. The rate of the first film counts from the first block.
   void Hand(Member& member, ProductFrameState& product_frame,
             contract::film::PassBatch passes);
 
-  // Ends `product_frame`'s product frame, every pass of which is folded, so no
-  // pass can come back. The coordinator node sends every render node an empty
-  // block of the product, which ends that product alone. Then it serves the
-  // requests that waited. A render node that has not committed the frame yet
-  // may drop that block, since its feeds have not begun. Serve tells it again
-  // when it asks.
+  // Ends `product_frame`'s product, of which every pass is folded. Sends every
+  // render node an empty block of it, and answers the requests that wait. A
+  // render node that has not committed the frame has no feed for the product
+  // yet, and may drop the block. So Serve tells it again when it asks.
   void End(ProductFrameState& product_frame);
 
   // The state of the product frame `product`. Fails when `product` is not
@@ -249,38 +237,36 @@ class FramePasses {
   [[nodiscard]] std::expected<ProductFrameState*, Fault> ProductFrameOf(
       network::protocol::ProductFrame product) const;
 
-  // Handles `member`'s film of `product`, which is ready, and whose product
-  // film is started. Grants the film now, or once the films before it have
-  // folded.
+  // Grants the film of `product` that `member` has ready, or lets it wait
+  // behind the films before it. The product film is free.
   void Ready(Member& member, network::protocol::ProductFrame product);
 
-  // Lets `member` send its film of `product` (kFilmSend). The film's cost
-  // is timed from now.
+  // Lets `member` send its film of `product` (kFilmSend). The cost of the film
+  // counts from now.
   void Grant(Member& member, network::protocol::ProductFrame product);
 
   // Grants the next film of `product_frame`'s product, if one waits and none is
   // granted.
   void GrantNext(const ProductFrameState& product_frame);
 
-  // Handles a film of `product` from `member`, which has folded whole into
-  // `into`. The product film held `before` passes before this film. In
-  // order:
-  // 1. The ledger takes the film's passes from `member`: they are folded.
-  // 2. The coordinator node measures the render node's rate and the film's
-  //    cost.
-  // 3. It counts the film into the progress and the display.
-  // 4. It grants the next film of the product, if one waits.
-  // 5. It ends the product frame once every pass of it is folded.
+  // Handles a film of `product` from `member` that has folded whole into
+  // `into`. The product film held `before` passes before it:
+  // 1. The ledger notes that the passes are folded, and `member` no longer
+  //    holds them.
+  // 2. The rate of `member` and the cost of the film are measured.
+  // 3. The progress and the display move on.
+  // 4. The next film that waits is granted.
+  // 5. The product ends when every pass of it is folded.
   void Folded(Member& member, ProductFrameState& into,
               network::protocol::ProductFrame product,
               base::quantity::PassCount before);
 
-  // Shows `product_frame`'s progress line, and its film on the display, if any,
-  // with the passes folded so far.
+  // Shows the progress line of `product_frame`, and its image on the display,
+  // if there is one.
   void StartShowing(const ProductFrameState& product_frame);
 
-  // A film ready whose product film the write of the frame before still
-  // held: the render node that sent it, by its id, and its product frame.
+  // A film that waits for the write of the frame before: the render node that
+  // has it, and its product frame.
   struct WaitingFilm {
     base::identity::RenderNodeId sender = base::identity::kNoRenderNode;
     network::protocol::ProductFrame product;
@@ -296,14 +282,15 @@ class FramePasses {
   checkpoint::RunControl* UMBRA_NULLABLE control_;
   image::Display* UMBRA_NULLABLE display_;
   FrameMeasures* measures_;
-  // The films ready whose product films the write of the frame before
-  // still held, in the order they came.
+  // The films that wait for the write of the frame before, in the order in
+  // which they came.
   std::vector<WaitingFilm> waiting_;
   // The render nodes whose block request waits, by their ids, in the order
   // they asked.
   std::vector<base::identity::RenderNodeId> waiting_requests_;
-  // The pairs (render node id, product index) where the render node heard
-  // of the product's end after its feeds of the frame had begun.
+  // Which render nodes know of which products' ends, as pairs of the render
+  // node's number and the product's index. A render node counts only when it
+  // had committed the frame as it was told.
   std::set<
       std::pair<base::identity::RenderNodeId, base::quantity::ProductIndex>>
       told_ended_;

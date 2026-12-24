@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node denoises and writes a frame. See frame_write.h.
+// How the coordinator node denoises and writes the products of a frame. See
+// src/coordinator/run/frame_write.h. For each product:
 //
-// 1. Buffers. A product frame's render buffers are views where they can be:
-//    a. A buffer that a device renders views its plane of the folded film,
-//       with no copy.
-//    b. A plane of light is the exception. Its ACEScg goes into a buffer of
-//       its own (include/umbra/coordinator/image/film_color.h). The film stays
-//       CIE XYZ, since a checkpoint needs it when the write fails.
-//    c. Each denoised buffer is a buffer of its own. The denoise writes the
-//       first, and the others copy it, since every denoised var holds the
-//       same image.
-// 2. Denoiser. The write creates the denoiser on the host's CPU the first
-//    time a product needs it, and keeps it for the run. The write's thread
-//    is its only user.
-// 3. Writing. The write denoises each product, as a phase of its own, then
-//    writes it. It measures the time and IO of the write. Then it frees the
-//    product film, so the next frame can start on it.
+// 1. Find the pixels of each render buffer of the product:
+//    a. A buffer that a device rendered is a plane of the product film. It is
+//       read where it lies.
+//    b. A plane of light is converted from CIE XYZ to ACEScg, into memory of
+//       its own (include/umbra/coordinator/image/film_color.h). The film itself
+//       stays as it is, since a checkpoint needs it if the write fails.
+//    c. A denoised buffer has memory of its own.
+// 2. If the product has a denoised var, denoise the color, with the help of the
+//    albedo and the normals. All denoised vars hold the same image, so it is
+//    made once and copied to the others.
+// 3. Write the file, and measure its time and its IO.
+// 4. Free the product film.
 
 #include "frame_write.h"
 
@@ -73,17 +71,14 @@ bool HasDenoisedVar(const ProductFrameState& product_frame) {
       });
 }
 
-// The pixels of each render buffer of a product frame, for its denoise and
-// its file. A slot that a device renders views its plane of the folded
-// film, or a converted copy. A denoised slot has a buffer of its own.
+// The pixels of each render buffer of a product, for its denoise and its file.
 struct FrameBuffers {
   // One per slot, in slot order.
   std::vector<std::span<const float>> pixels;
-  // The storage of the denoised slots, in order. The first holds the
-  // denoise's output, and the others copy it.
+  // The memory of the denoised buffers, in the order of the slots. The denoiser
+  // writes the first, and the others get a copy.
   std::vector<std::vector<float>> denoised;
-  // The storage of the slots whose film holds light: their light in
-  // ACEScg.
+  // The memory of the planes of light, in ACEScg.
   std::vector<std::vector<float>> converted;
 };
 
@@ -142,10 +137,9 @@ void CopyDenoised(FrameBuffers& buffers) {
   }
 }
 
-// Denoises `product_frame`'s color into its denoised buffers with `denoiser`.
-// The product must have denoised buffers. The denoise is a phase of its own,
-// "Denoising <file>". It denoises one image once, and every denoised var
-// holds that image. Gives the denoise's figures.
+// Denoises the color of `product_frame` with `denoiser`, into the denoised
+// buffers of `buffers`. There is at least one. It is a phase of its own,
+// "Denoising <file>". Returns its figures.
 std::expected<contract::metric::DenoiseStatistics, Error> DenoiseFilm(
     const ProductFrameState& product_frame, FrameBuffers& buffers,
     image::Denoiser& denoiser) {
@@ -188,9 +182,9 @@ std::expected<contract::metric::DenoiseStatistics, Error> DenoiseFilm(
   };
 }
 
-// Writes `product_frame`'s product from `buffers`, as a product of the frame at
-// `time_code`. The stage counts `time_codes_per_second`. Gives the write's
-// figures, with the time and IO measured over it.
+// Writes the file of `product_frame`'s product from `buffers`. The file records
+// `time_code`, the time code of the frame, and `time_codes_per_second`, those
+// of the stage. Returns the figures of the write, with its time and its IO.
 std::expected<contract::metric::WriteStatistics, Error> Write(
     const ProductFrameState& product_frame, const FrameBuffers& buffers,
     std::optional<base::quantity::TimeCode> time_code,
@@ -228,10 +222,9 @@ std::expected<contract::metric::WriteStatistics, Error> Write(
   return statistics;
 }
 
-// Finishes `product_frame`'s product, folded whole. Denoises it with `denoiser`
-// if the product asks for it. Then writes it as a product of the frame at
-// `time_code`, of a stage that counts `time_codes_per_second`. Gives the
-// product's report.
+// Denoises the product of `product_frame` with `denoiser`, if it asks for it,
+// and writes its file. The file records `time_code` and
+// `time_codes_per_second`. Returns the report of the product.
 std::expected<ProductReport, Error> Finish(
     ProductFrameState& product_frame,
     std::optional<base::quantity::TimeCode> time_code,

@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a frame of a run goes, round by round, until it ends. See
-// frame_run.h.
+// How a frame goes, round by round. src/coordinator/run/frame_run.h says what a
+// round is.
 //
-// 1. Starting a round. Each round:
-//    a. does what the run does between two rounds (Settle);
-//    b. moves the display and the progress lines on to the oldest product
-//       frame not yet whole;
-//    c. starts each product film that the write of the frame before has
-//       freed, and answers the films that waited for it.
-// 2. Ending or acting. The round ends the frame in three cases:
-//    a. every product holds every pass;
-//    b. the run is asked to stop;
-//    c. the render node the run counts on is gone.
-//    Otherwise the round writes the periodic checkpoint when it is due,
-//    once the frame before is written whole. Then it acts on the next
-//    event among the render nodes.
-// 3. Failing. When every render node in the run has committed the frame
-//    with no device that fits, the run fails, naming the frame.
+// 1. Do what is due:
+//    a. report the frame before, if it is over. If its write failed, the frame
+//       ends with that error;
+//    b. move the display and the progress line on to the first product frame
+//       that is not whole;
+//    c. start the product films that the write of the frame before has freed,
+//       and answer the films that waited for them.
+// 2. End the frame if one of these holds:
+//    a. every pass of every product is folded;
+//    b. a cancel is confirmed, or the run suspends and no render node is left
+//       in it;
+//    c. the render node that a run without a cluster counts on never comes.
+// 3. Write the periodic checkpoint if it is due.
+// 4. Take the next event from the render nodes, and act on it. If that leaves a
+//    run without a cluster with no render node, end the frame.
+// 5. Fail if no device of any render node has room for the frame.
 
 #include "frame_run.h"
 

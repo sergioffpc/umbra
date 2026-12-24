@@ -1,28 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node's sends to one render node leave on a thread of
-// their own. src/coordinator/run/member_outbox.h says why.
+// How the messages to one render node leave on a thread of their own.
+// src/coordinator/run/member_outbox.h says why.
 //
-// 1. A post queues the message under the lock, and wakes the outbox's
-//    thread. The poster never touches the connection.
-// 2. The outbox's thread takes the messages one at a time, in order, and
-//    sends each outside the lock. While it sends, the message counts as
-//    due to go out.
-// 3. A send that fails keeps its reason, unless one is kept already, and
-//    closes the connection. The coordinator node's thread then finds the
-//    connection closed, and gives the render node as lost with that reason.
-//    Each message posted after fails at once, on the closed connection.
-// 4. Watch looks at how many bytes the connection has written
-//    (ProgressWatch, include/umbra/network/protocol/liveness.h). Something
-//    may have been due for kSilence with no byte written. Watch then keeps
-//    that reason first, and closes the connection. The send under way
-//    fails, and keeps no reason of its own.
-// 5. AwaitSent waits until the outbox's thread has taken every message
-//    posted, and ended its send. A failed send counts as ended.
-//    HasSent says the same without waiting.
-// 6. As the outbox is destroyed, its thread ends the send under way, drops
-//    what is left, and stops.
+// 1. Post puts the message in the queue under the lock, and wakes the outbox's
+//    thread.
+// 2. The outbox's thread takes the messages one at a time. It sends without the
+//    lock, so that Post never waits for a send.
+// 3. When a send fails, the outbox keeps the reason and closes the connection.
+//    The coordinator node's thread finds the connection closed, and gives the
+//    render node as lost for that reason. The messages posted after that fail
+//    too.
+// 4. Watch asks the connection how many bytes it has written. When something
+//    has been due for more than kSilence with no byte written, Watch keeps that
+//    reason first, and then closes the connection. The send under way then
+//    fails. Its own reason is not kept, since there is one already.
+// 5. AwaitSent waits until the queue is empty and no send is under way. A send
+//    that failed counts as done.
+// 6. The destructor lets the send under way end. The messages still in the
+//    queue are dropped.
 
 #include "member_outbox.h"
 

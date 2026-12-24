@@ -1,22 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What the coordinator node measures of each render node over one frame. The
-// measures serve two ends:
-// - they size the render node's blocks, and choose its film interval T
+// What the coordinator node measures of each render node over one frame. It
+// needs the measures for two things:
+//
+// - the size of the blocks, and the film interval T
 //   (include/umbra/coordinator/run/film_interval.h);
-// - they make the render node's entry in the frame's report
-//   (RenderNodeFrame, include/umbra/coordinator/run/frame_report.h).
+// - the render node's part of the frame's report
+//   (include/umbra/coordinator/run/frame_report.h).
 //
-// The coordinator node measures four things of each render node:
-// - its rate on each product, from its films folded whole;
-// - the cost of its films to the coordinator node, from which T is chosen;
-// - what crossed its connection;
-// - the time each of its devices ran slowed down, from its heartbeats.
+// It measures four things:
 //
-// A render node's measures run from the frame's start, or from its join,
-// until it goes or the frame ends. frame_run.h runs the frame's rounds, and
-// frame_passes.h its passes.
+// 1. The rate: how many passes per second the render node renders of a product.
+//    It comes from the films. Say that a film with 32 passes is folded 4 s
+//    after the one before. The rate is 32 / 4 = 8 passes per second. For the
+//    first film, the time counts from the first block.
+// 2. The cost of each film to the coordinator node, from which T is chosen.
+// 3. What crossed the connection: the bytes received, and the pieces of data
+//    that TCP had to send again.
+// 4. For how long each device ran slowed down, by heat or by its power limit.
+//    The heartbeats say it.
+//
+// A render node is measured from the start of the frame, or from when it
+// joined, until the frame ends or the render node is gone. frame_run.h runs the
+// frame, and frame_passes.h hands out its passes.
 
 #pragma once
 
@@ -45,18 +52,17 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::run {
 
-// The rate of each render node on each product, in passes per second. The
-// key is the render node's id and the product's index in the order of the
-// render settings. Rates carry from frame to frame. So a product frame
-// starts from the rate of the same product in the frame before.
+// The rate of each render node on each product, in passes per second, by the
+// number of the render node and the index of the product. The rates stay from
+// frame to frame, so a product frame starts from the rate of the frame before.
 using Rates = std::map<
     std::pair<base::identity::RenderNodeId, base::quantity::ProductIndex>,
     double>;
 
-// What sizes the render nodes' blocks: their rates, and the clock that
-// times their films. Each render node has its own T (Member).
+// What sizes the blocks: the rates, and the clock that times the films. T is in
+// each Member.
 struct Pace {
-  // Carried from frame to frame.
+  // See Rates.
   Rates rates;
   // The coordinator node's clock. Outlives the run.
   const network::protocol::Clock* clock;
@@ -81,18 +87,17 @@ class FrameMeasures {
 
   // What the coordinator node measures of one render node over the frame.
   struct Taking {
-    // The connection's received bytes and link figures when the frame
-    // started for the render node.
+    // What the connection had received and sent when the measures started.
     base::quantity::Bytes received{0};
     std::optional<network::transport::LinkFigures> link;
-    // The measures so far, and the passes and the time that the rate is
-    // measured over.
+    // The measures so far, and the passes and the time from which the rate over
+    // the frame comes.
     NodeMeasures measures;
     base::quantity::PassTotal rated_passes;
     std::chrono::duration<double> rated{};
-    // The T of each block handed to the render node, summed, and the number
-    // of those blocks. Then the costs of its films folded and of their
-    // folds, summed, and the number of those films.
+    // Sums, for the means of the report: the T of the blocks handed to the
+    // render node, with the number of blocks; the costs of its films, and the
+    // part of them spent folding, with the number of films.
     std::chrono::duration<double> intervals{};
     std::uint64_t blocks = 0;
     std::chrono::duration<double> film_costs{};
@@ -101,8 +106,8 @@ class FrameMeasures {
     // When the render node's heartbeat before was heard, or when its
     // measures started.
     std::chrono::steady_clock::time_point heard;
-    // Whether the render node is still measured. Once it is gone: whether
-    // it was lost or left, and why.
+    // Whether the render node is still measured. When it is gone: whether it
+    // was lost or left, and why.
     Open open = Open::kYes;
     Loss loss = Loss::kLost;
     std::string gone;
@@ -127,44 +132,32 @@ class FrameMeasures {
   // started.
   [[nodiscard]] Taking& TakingOf(const Member& member);
 
-  // Counts `interval`, the T of a block handed out, into `taking`. The T
-  // adds to the render node's mean T. A held T counts too, as NoteHeld
-  // says.
+  // Counts `interval`, the T of a block just handed out, into `taking`, for the
+  // mean T of the report. Notes it too when it is held (NoteHeld).
   static void CountInterval(Taking& taking, const FilmInterval& interval);
 
-  // Measures `member`'s rate on `product_frame`'s product from the film that
-  // has just folded whole, which holds the passes of `film.arriving`. The rate
-  // is those passes over the time since the render node's last film, or
-  // its first block:
-  //
-  //   r = passes / elapsed
-  //
-  // A film of 32 passes, 4 s after the last one, gives r = 8 passes/s. A
-  // film that took no time measures nothing.
+  // Measures the rate of `member` on the product of `product_frame`, from the
+  // film that has just folded whole and that holds the passes of
+  // `product_frame.arriving`. A film without passes, or after no time, measures
+  // nothing.
   void Measure(const Member& member, ProductFrameState& product_frame);
 
-  // Measures what `member`'s film of `product_frame`'s product, just folded
-  // whole, cost the coordinator node. The cost is the time from the film's
-  // grant until now. Of that time, the film's folds took `film.folding`. Adds
-  // the cost to the render node's film costs and to the frame's measures of it.
-  // Then chooses T again.
+  // Measures what the film of `member` that has just folded whole cost: the
+  // time since it was granted, of which `product_frame.folding` went into
+  // folding. Then chooses T again.
   void Cost(Member& member, const ProductFrameState& product_frame);
 
-  // Counts the slowdowns that a heartbeat of `member` of the frame says.
-  // `devices` holds the live figures of its devices, in their order at the
-  // join. A device slowed down counts the time since the heartbeat before,
-  // for its reason. The first heartbeat counts from the measures' start.
+  // Counts what a heartbeat of `member` says of its devices. `devices` holds
+  // their live figures, in the order of the join. A device that is slowed down
+  // counts the whole time since the heartbeat before, for the reason that it
+  // gives. The first heartbeat counts from the start of the measures.
   void Heard(const Member& member,
              std::span<const base::machine::LiveFigures> devices);
 
-  // Chooses T again for each render node in the run whose films have a
-  // cost (include/umbra/coordinator/run/film_interval.h). The choice counts the
-  // render nodes in the run now. The coordinator node calls it as a film
-  // changes a render node's cost. It calls it too as a render node joins or
-  // leaves, which changes their number. The coordinator node logs each T that
-  // changes at debug, and the render node's next block carries it. A held T
-  // counts into the frame's measures at once, so the hint fires even when no
-  // block follows.
+  // Chooses T again for each render node in the run that has sent a film
+  // (include/umbra/coordinator/run/film_interval.h). It is called when a film
+  // changes a cost, and when a render node joins or is gone. Logs each T that
+  // changes, at debug. The next block of the render node carries its new T.
   void Retime();
 
   // The render nodes that took part in the frame, in the order they
@@ -173,16 +166,15 @@ class FrameMeasures {
   [[nodiscard]] std::vector<RenderNodeFrame> Result();
 
  private:
-  // Keeps `interval` as the frame's held T of `taking`'s render node. A T is
-  // held when the budget asks for more than the longest T, and the longest
-  // prevails. The kept T is the held one whose budget asked the most. It
-  // gives the figures of the film-interval hint (frame_report.h). It counts
-  // whether a block carries it or the frame ends first.
+  // Notes `interval` when T is held: the rule asks for more than the longest T,
+  // and gets the longest. Of all the times in the frame, the one that asked for
+  // the most stays. The film-interval hint is made from it
+  // (include/umbra/coordinator/run/frame_report.h).
   static void NoteHeld(Taking& taking, const FilmInterval& interval);
 
-  // Logs at debug that `member`'s T is now `chosen`'s. The line gives the
-  // cost and the number of render nodes that T was chosen from. For a held
-  // T, it gives what the budget asked for too.
+  // Logs at debug the new T of `member`, with the cost and the number of render
+  // nodes that it was chosen from. For a held T, it also gives what the rule
+  // asked for.
   static void LogInterval(const Member& member, const FilmInterval& chosen);
 
   base::quantity::FrameIndex frame_;

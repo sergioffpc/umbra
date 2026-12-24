@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A device's render of a frame, as the frame's report holds it. See
-// src/coordinator/run/device_report.h. Each figure is written as the
-// render node sent it, and the samples dropped and the rays are summed
-// over the device's products.
+// How the entry of a device in the report is written. See
+// src/coordinator/run/device_report.h. Each figure is written as the render
+// node sent it. A mean time over no batch is null. The samples dropped and the
+// rays are added up over the products of the device.
 
 #include "device_report.h"
 
