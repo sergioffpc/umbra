@@ -1,36 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests FramePipeline, which renders every product of a frame on every
-// device at once. Frames render one after another
-// (docs/adr/0036-frames-render-one-after-another.md). Each device moves to
-// the next product as soon as it finds no pass left in its own.
+// Tests of FramePipeline, which renders every product of a frame on every
+// device at once (include/umbra/device/pipeline/frame_render.h). Each device
+// goes on to the next product as soon as it finds no pass left in its own. So
+// the devices spread over the products, and the tests check that nothing is
+// lost or counted twice on the way.
 //
-// The pipeline is correct when its merge is. Every pass of every product
-// reaches the product's films exactly once, whichever device renders it.
-// So the image is the mean of every sample, as with every device on one
-// product. The tests check these properties too:
+// The main property is that every pass of every product reaches the product's
+// films exactly once, whichever device renders it. So each image is the mean of
+// all its samples, as if every device had stayed on one product. The other
+// properties:
 //
-// 1. A device moves on while another device still renders the product
-//    before. So the tail of a product leaves no device idle.
+// 1. A device goes on while another device still renders the product before. So
+//    the tail of a product leaves no device idle.
 // 2. The products finish in their order.
 // 3. The host can wait for every device's commit of the frame.
 // 4. A device that the frame does not fit sits the frame out.
 // 5. A frame is added only once the frame before is finished.
-// 6. A device that fails halts the render. The pipeline starts no product
-//    that no device has started.
-// 7. A GPU that fails as it renders sits out the rest of the run instead,
-//    while another device is left. Its passes go back to its feed, and the
-//    other devices render them.
+// 6. A device that fails halts the render. The pipeline starts no product that
+//    no device has started.
+// 7. A GPU that fails as it renders sits out the rest of the run instead, while
+//    another device is left. Its passes go back to its feed, and the other
+//    devices render them.
 // 8. The process's wait sampler runs its thread while the pipeline lives.
 //
-// The devices here render no image. Pass s of a product writes s into the
-// film's one value. So a film holds the mean of the pass numbers it
-// rendered. A product of n passes, each merged once, has this mean:
+// How a test sees which passes were merged. The devices here render no image.
+// Pass s of a product writes the number s into the film's one value. So a film
+// holds the mean of the pass numbers that its device rendered. When each of the
+// passes 0 to n − 1 is merged once, the merged value is the mean of those
+// numbers. For 7 passes, it is (0 + 1 + 2 + 3 + 4 + 5 + 6) / 7 = 3. For n
+// passes:
 //
 //   (0 + 1 + … + (n − 1)) / n = (n − 1) / 2
 //
-// For example, a product of 7 passes merges to 3.
+// A missing or doubled pass usually moves that mean. The tests also compare the
+// ranges of the passes merged, and their number, which catch any such pass.
+//
+// A test that needs the threads in one order makes a device wait for a Signal
+// inside its render or its commit.
+//
+// A range of passes is written [first, end), where `end` is the pass after the
+// last.
 
 #include "umbra/device/pipeline/frame_render.h"
 
@@ -143,12 +154,13 @@ contract::film::FilmLayout OnePixel() {
   return layout;
 }
 
-// A device that renders each pass s as the value s, into a film of one
-// value. It renders in batches of its own size. It calls a hook after each
-// batch. It fails the product whose frame parameters are `fails`, if any.
-// It may also fail as it renders, as a GPU does, after a number of batches
-// of a product. It then tells its counter every pass it took, since it
-// writes its film only after its last batch.
+// A device that renders each pass s as the value s, into a film of one value.
+// It renders in batches of a fixed size. It can call a hook as each render
+// starts, and after each batch. It can fail in two ways:
+// - before it takes a pass, on the product given to Fail;
+// - as it renders, as a GPU does, after the number of batches given to
+//   FailAfter. It then tells its counter every pass it took, since it writes
+//   its film only after its last batch.
 class PassDevice final : public Device {
  public:
   PassDevice(std::string name, std::uint32_t batch)
@@ -229,10 +241,11 @@ class PassDevice final : public Device {
   void Fail(const contract::product::FrameParameters& frame) {
     fails_ = &frame;
   }
-  // Fails as it renders, as a GPU does: each render fails after `batches`
-  // batches of the product, with `failure`. With `sits_out`, the device
-  // can sit out the rest of the run then.
+  // Whether the device can sit out the rest of the run when its render fails
+  // (Device::CanSitOut).
   enum class SitsOut : std::uint8_t { kNo, kYes };
+  // Fails as it renders, as a GPU does: each render fails with `failure` after
+  // `batches` batches of the product. `sits_out` says what CanSitOut returns.
   void FailAfter(std::uint32_t batches, SitsOut sits_out,
                  ErrorCode failure = ErrorCode::kUnavailable) {
     fails_after_ = batches;
@@ -833,7 +846,7 @@ PassCount PassesOf(const contract::film::HostFilm& film) {
 // A GPU that fails as it renders sits out the rest of the run, and its
 // passes go back to its feed. The other device renders them, and every
 // pass merges exactly once:
-// 1. In frame 0, gpu0 renders passes 0 to 4. It fails on 4 to 8, and loses
+// 1. In frame 0, gpu0 renders passes [0, 4). It fails on [4, 8), and loses
 //    both batches with its film. Its feed had heard of the first.
 // 2. cpu0 waits for the loss before it renders. It then renders the 24
 //    passes left and the 8 lost.
@@ -947,8 +960,8 @@ TEST(FramePipelineTest, AGpuOutOfMemoryAsItRendersHaltsTheRender) {
 
 // A GPU that fails as it renders, with no other device left in the run,
 // halts the render. So its render node leaves the run. cpu0 sits out from
-// frame 0 on, the frames too large for it. gpu0 renders frame 0's 4 passes
-// in one batch, then fails on its second batch of frame 1.
+// frame 0 on, because the frames are too large for it. gpu0 renders frame 0's
+// 4 passes in one batch, then fails on its second batch of frame 1.
 TEST(FramePipelineTest, AGpuThatFailsWithNoOtherDeviceLeftHaltsTheRender) {
   PassDevice cpu0("cpu0", 2);
   PassDevice gpu0("gpu0", 4);
@@ -1151,9 +1164,10 @@ TEST(FramePipelineTest,
   EXPECT_EQ(second.error().message(), "device gpu0: no memory left");
 }
 
-// A frame with no product finishes only once every device commits it.
-// Every device still commits the frame, for the next frame's change set.
-// The test holds cpu0's commit, and Finish waits until it is released.
+// A frame with no product finishes only once every device commits it. The
+// devices still have to commit it: the next frame's change set holds only what
+// changed since. The test holds cpu0's commit, and Finish waits until it is
+// released.
 TEST(FramePipelineTest, AFrameWithNoProductIsFinishedOnceEveryDeviceCommitted) {
   PassDevice cpu0("cpu0", 1);
   PassDevice gpu0("gpu0", 1);
@@ -1180,10 +1194,10 @@ TEST(FramePipelineTest, AFrameWithNoProductIsFinishedOnceEveryDeviceCommitted) {
             (std::vector<std::string>{"gpu0", "cpu0"}));
 }
 
-// A frame added before the frame before it is finished ends the process.
-// No device holds two frames, only because the caller adds a frame after
-// the one before finishes. Any other order is a fault of the caller. The
-// pipeline ends the process rather than let a device run a frame ahead.
+// Adding a frame while another is not finished ends the process. No device may
+// hold two frames, and the order in which the caller adds them is what ensures
+// it. So a frame added too early is a bug of the caller's. The pipeline ends
+// the process rather than let a device run a frame ahead.
 TEST(FramePipelineDeathTest, AFrameAddedBeforeTheOneBeforeIsFinishedAborts) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   const std::array<Device*, 0> devices{};

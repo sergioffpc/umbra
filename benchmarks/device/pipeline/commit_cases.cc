@@ -1,8 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The acceleration structure cases that every device runs.
+// The commit cases that every device runs.
 // benchmarks/device/pipeline/commit_cases.h says what each measures, and why.
+//
+// 1. RegisterCommitCases registers each case at each size of the suite that
+//    runs.
+// 2. A case of a step builds its scene once, and three change sets from it: the
+//    first adds the scene, the second moves its points, and the third moves
+//    them again.
+// 3. Each iteration makes a device, and commits every change set before the
+//    step's, untimed. Then it times the commit of the step's own change set.
+// 4. The iteration reads the figures of that commit, and fails the case when
+//    the device did not build, rebuild or refit as the step says.
+// 5. The copy case has one change set, of many prototypes. Its time is the copy
+//    time that the device itself measured.
 
 #include "device/pipeline/commit_cases.h"
 

@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of OnEachDevice, which drives every device from a host thread of
-// its own during a commit and a render. OnEachDevice is correct when three
-// properties hold:
-// 1. Every device runs the work exactly once. So no device misses a commit
-//    or renders twice.
+// Tests of OnEachDevice, which drives every device from a host thread of its
+// own (include/umbra/device/pipeline/device_threads.h). OnEachDevice is right
+// when three properties hold:
+//
+// 1. Every device runs the work exactly once. So no device misses a commit or
+//    renders twice.
 // 2. Each device runs on its own thread, apart from the caller's. So the
-//    devices work at the same time.
-// 3. A failure is reported deterministically: the first in the devices'
-//    order, naming its device. It does not cut short the other devices,
-//    whose commits finish before the render stops.
+//    devices can work at the same time.
+// 3. When devices fail, the error is that of the first in the devices' order,
+//    and names it. So the same failures always give the same error, whichever
+//    thread ends first. A failure does not cut short the other devices.
+//
+// The devices here render nothing. Each records the thread that its commit runs
+// on.
 
 #include "umbra/device/pipeline/device_threads.h"
 

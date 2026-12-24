@@ -4,14 +4,15 @@
 // How OnEachDevice runs work on every device.
 //
 // 1. OnEachDevice starts one std::jthread per device. Each thread:
-//    a. configures its floating point, and takes the name "device-<n>", with
-//       n the device's index;
-//    b. runs the work, and writes the result into the device's slot of a
-//       vector sized beforehand. So no thread touches another's result.
-// 2. OnEachDevice joins every thread before it reads any result. A device
-//    that fails does not cut short the others.
-// 3. OnEachDevice reads the results in the devices' order. It returns the
-//    first error, with its device's name.
+//    a. sets itself up, and takes the name "device-<n>", with n the device's
+//       position, from 0;
+//    b. runs the work, and writes the result into the device's slot of a vector
+//       that has its full size already. Each thread writes a slot of its own,
+//       so the threads need no lock.
+// 2. OnEachDevice joins every thread before it reads any result. A device that
+//    fails does not cut short the others.
+// 3. OnEachDevice reads the results in the devices' order. It returns the first
+//    error, with its device's name.
 
 #include "umbra/device/pipeline/device_threads.h"
 
@@ -30,9 +31,9 @@ namespace umbra::device::pipeline {
 
 namespace {
 
-// Runs `work` on each device of `devices`, each on a host thread of its
-// own whose floating point is configured first. Returns the results in the
-// devices' order, once all are done.
+// Runs `work` on each device of `devices`, each on a host thread of its own
+// that is set up first. Returns the results in the devices' order, once all are
+// done.
 std::vector<std::expected<void, base::core::Error>> RunOnThreads(
     std::span<Device* const> devices, const DeviceWork& work) {
   std::vector<std::expected<void, base::core::Error>> results(devices.size());

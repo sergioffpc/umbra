@@ -1,63 +1,81 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The devices render the frames here, one at a time. Each device moves on to
-// the next product on its own (include/umbra/device/pipeline/frame_render.h).
+// How the frame pipeline runs its threads and halts a render.
+// include/umbra/device/pipeline/frame_render.h says what the pipeline is for.
 //
-// 1. One host thread runs per device (OnEachDevice). A thread that
-//    the pipeline starts runs them, so the calling thread is free to add and
-//    finish the frames. Each device's thread waits for the next frame added.
-//    a. Unless the render is halted, the device commits the frame
-//       (ProductEvents::Commit).
-//    b. The device counts itself committed, with its entry: what it does in
-//       the frame. It renders the products, leaves them unstarted, or does
-//       nothing in a frame with no product.
+// Three kinds of thread work here:
+//
+//   thread           what it does
+//   device-<n>       drives one device through every frame
+//   frames           starts the threads of the devices, and waits for them
+//   calling thread   adds the frames, and finishes them
+//
+// The thread "frames" is there because OnEachDevice returns only once every
+// device is done. If the calling thread called it, no thread would be left to
+// add the frames.
+//
+// 1. Each device's thread waits for the next frame, and takes these steps on
+//    it:
+//    a. The device commits the frame (ProductEvents::Commit), unless the render
+//       is halted.
+//    b. The device counts itself committed, with its entry: what it does in the
+//       frame. It renders the products, leaves them unstarted, or does nothing
+//       in a frame with no product.
 //    c. It leaves them unstarted when the render is halted or its commit
 //       failed. It does so too when the device ran out of memory, at this
-//       commit or an earlier one (kResourceExhausted). The device then sits
-//       the frame out, and halts nothing.
-//    d. It enters the frame, takes its entry, and does it. It counts its
-//       commit before it renders, so the host waits on the commit alone.
-// 2. Before each product, a device checks whether the frame is halted or the
-//    product's counter stopped. If so, it leaves the product unstarted.
-//    Otherwise the first device to reach the product tells the events that it
-//    starts, under the product's std::call_once. Every other device waits
-//    for that call before it renders. The device renders, reads the clock,
-//    and leaves the product.
-//    a. A product's render may return with its feed not over
-//       (contract::pass::PassCounter::IsOver). On a render node, the feed then
-//       gave nothing for now while another feed held passes. The device keeps
-//       such a product to go back to, in order, and does not leave it.
-//    b. After every product, the device goes back (GoBack). It leaves those
-//       now over. It renders the first that holds passes, or else waits in
-//       the first. It goes on until none is left.
+//       commit or an earlier one (kResourceExhausted). The device then sits the
+//       frame out, and halts nothing.
+//    d. It enters the frame, takes its entry, and does it. The count of step b
+//       comes before the render, so a caller that waits for the commits waits
+//       for nothing else.
+// 2. A device renders the products in order:
+//    a. It checks whether the frame is halted, or the product's counter
+//       stopped. If so, it leaves the product unstarted.
+//    b. The first device to reach the product tells the events that it starts,
+//       under the product's std::call_once. Every other device waits for that
+//       call before it renders.
+//    c. The device renders until its counter gives it no pass. If the product
+//       is over, the device leaves it.
+//    d. If the product is not over (contract::pass::PassCounter::IsOver), its
+//       feed has no pass for now. The device does not leave it. It keeps it on
+//       a list, to go back to.
+//    e. After the last product, the device goes back to the list (GoBack). It
+//       leaves the products that are over by now. It renders the first that
+//       holds passes, or else waits in the first. It goes on until the list is
+//       empty.
 // 3. A device leaves a product under the frame's lock. It counts one device
-//    fewer on the product, and wakes the calling thread under the lock. That
-//    thread may destroy the frame as soon as the last device has left. The
-//    last device to leave reads the clock as the product's end.
+//    fewer on the product, and wakes the calling thread before it lets go of
+//    the lock. That thread may destroy the frame as soon as the last device has
+//    left, so nothing of the frame may be touched after the lock. The time at
+//    which the last device leaves is the product's end.
 // 4. A device that fails keeps its first error, then halts the render:
 //    a. It marks the frame halted, so no device starts another product.
 //    b. It stops the counter of every product not finished, so every device
-//       finishes the batch it renders.
+//       finishes the batch it renders and takes no other.
 //    c. It leaves its product failed, and every later product unstarted.
-//    Every frame added later is halted as it is added.
-// 5. A device that can sit out does so instead, under the schedule's lock,
-//    while its product's passes go back and another device is in the run
-//    (Schedule::Fail). Its device lost its passes as its render failed.
-//    a. It counts itself out of the run, and warns why.
-//    b. It leaves its product and every later one, as rendered, and halts
-//       nothing. The other devices render the passes that go back.
-//    c. At every later frame, it tells the events that it sits out, in place
-//       of its commit, and leaves the frame's products unstarted.
-//    A device that runs out of memory at a commit counts out of the run
-//    too. So the last device in the run halts the render as it fails.
+//    d. Every frame added later is halted as it is added.
+// 5. A device that can sit out does so instead (Schedule::Fail). Its render
+//    told the counter the passes it lost before it failed, so they go back.
+//    a. It checks that another device is left in the run, and counts itself
+//       out. Both are one step under the schedule's lock. So when the last two
+//       GPUs fail at once, the second finds no other device, and halts the
+//       render. A device that ran out of memory at a commit has counted itself
+//       out too.
+//    b. It warns why it sits out.
+//    c. It leaves its product and every later one, and halts nothing. It leaves
+//       its product as rendered, not as failed, because the other devices
+//       render the passes that go back.
+//    d. At every later frame, it tells the events that it sits out, in place of
+//       its commit, and leaves the frame's products unstarted.
 // 6. The calling thread finishes the frame's products in order. For each:
 //    a. It waits until the product has started or every device has left it.
 //    b. It tells the events that the product is the oldest, if it started.
 //    c. It waits until every device has left the product.
 //    d. It tells the events that the product is finished, and how it ended.
-//    Then it waits until every device has entered the frame, the last touch
-//    of a frame with no product. It forgets the frame, which no device reads.
+// 7. The calling thread waits until every device has entered the frame. That is
+//    the last thing a device does with a frame that has no product. Then the
+//    calling thread destroys the frame.
 
 #include "umbra/device/pipeline/frame_render.h"
 
@@ -144,8 +162,10 @@ class FramePipeline::Schedule {
   enum class Standing : std::uint8_t {
     // The device commits and renders each frame.
     kInRun,
-    // The device ran out of memory at a commit. The events still have it
-    // commit each frame, and it sits each out.
+    // The device ran out of memory at a commit. It still calls
+    // ProductEvents::Commit for each frame, whose answer says whether the
+    // device sits the frame out too. It does not count as a device left in the
+    // run.
     kOutOfMemory,
     // The device failed as it rendered. It sits out every later frame
     // without a commit (ProductEvents::SitsOut).
@@ -157,7 +177,7 @@ class FramePipeline::Schedule {
   [[nodiscard]] FrameSchedule* UMBRA_NULLABLE AwaitFrame(std::uint64_t number)
       UMBRA_EXCLUDES(mutex_);
   // Has `device`, the `index`th, commit `frame` unless the render is halted.
-  // Then it counts the commit.
+  // Then it counts the commit, whether the device committed or not.
   void CommitTo(FrameSchedule& frame, DeviceIndex index, Device& device)
       UMBRA_EXCLUDES(mutex_);
   // Has `device`, the `index`th, enter `frame` once its commit is counted.
@@ -251,7 +271,7 @@ void FramePipeline::Schedule::CommitTo(FrameSchedule& frame, DeviceIndex index,
 
 void FramePipeline::Schedule::RenderIn(FrameSchedule& frame, DeviceIndex index,
                                        Device& device) {
-  // Read before the entry. A frame with no product may be gone after it.
+  // Read before the entry. A frame with no product may be destroyed after it.
   const bool has_products = frame.HasProducts();
   const FrameSchedule::Entry entry = frame.Enter(index);
   if (!has_products) {
@@ -271,9 +291,9 @@ void FramePipeline::Schedule::RenderIn(FrameSchedule& frame, DeviceIndex index,
 FrameSchedule* UMBRA_NULLABLE
 FramePipeline::Schedule::AwaitFrame(std::uint64_t number) {
   const std::scoped_lock lock(mutex_);
-  // A frame is forgotten only once every device has entered it. The asking
-  // device has not entered frame `number`. So once frame `number` is added,
-  // it is the frame added.
+  // The calling thread destroys a frame only once every device has entered it.
+  // The device that asks here has not entered frame `number`. So once frame
+  // `number` is added, `frame_` is that frame.
   while (number >= added_count_ && state_ == State::kOpen) {
     added_.wait(mutex_);
   }
@@ -309,7 +329,8 @@ void FramePipeline::Schedule::AwaitCommitted() {
     const std::scoped_lock lock(mutex_);
     frame = frame_.get();
   }
-  // Only the calling thread, which waits here, forgets a frame.
+  // Only the calling thread destroys a frame, and it waits here. So the frame
+  // lives without the lock.
   if (frame != nullptr) {
     frame->AwaitCommitted();
   }
@@ -398,7 +419,8 @@ Failure FramePipeline::Schedule::Fail(DeviceIndex index, const Device& device,
 
 void FramePipeline::Schedule::Halt() {
   halted_.store(true, std::memory_order_release);
-  // Halt under the lock, so the frame is not forgotten while it halts.
+  // Halt under the lock, so the calling thread does not destroy the frame
+  // while it halts.
   const std::scoped_lock lock(mutex_);
   if (frame_ != nullptr) {
     frame_->Halt();

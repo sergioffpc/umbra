@@ -1,49 +1,95 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The interface every device implements
-// (docs/adr/0013-devices-render-from-their-own-memory.md). This file owns
-// the theory of devices and frames. Other files hold the details:
-// - include/umbra/contract/metric/device_kind.h: the kinds of device, and the
-//   name each device goes by;
-// - include/umbra/contract/product/frame_parameters.h: what a device renders
-//   each render product with;
-// - include/umbra/contract/pass/pass_counter.h: the sample passes a device
-//   renders, and the counter it takes them from;
-// - include/umbra/contract/film/host_film.h: the film a device hands the host.
+// What a device is, and the interface that every device implements
+// (docs/adr/0013-devices-render-from-their-own-memory.md). This file owns what
+// a device is.
 //
-// A device is what a render runs on: the cores of one NUMA node, or one GPU.
-// Reading memory across sockets, or over the PCIe bus, is slower than
-// reading local memory. A path tracer reads its geometry and textures at
-// random, billions of times per frame. So every device renders as if it were a
-// machine of its own. While it renders, its hot path reads only its own
-// memory. That memory holds its own copy of the render data, built from what
-// the commit gave it. A machine with two NUMA nodes and a GPU holds the
-// render data three times, once in each device's memory.
+// What renders. A machine has several parts that can compute an image: its
+// processors, and its GPUs. umbra uses them all at once. Each part that umbra
+// hands work to is a device. There are two kinds
+// (docs/adr/0004-render-devices.md):
 //
-// A render goes through two phases each frame:
-// 1. The commit. The render delegate hands every device the change set: the
-//    prims added, updated and removed since the last commit (see
-//    include/umbra/contract/prim/change_set.h). Each device copies the change
-//    set into its own memory. It builds or updates its render data from the
-//    copy (see include/umbra/device/memory/accel_update.h).
-// 2. The render. Each device renders the frame's render products in order.
-//    For each product it receives the frame parameters: the shutter, the
-//    camera, the image, the samples per pixel and the render vars to fill.
+// - A CPU device is the cores of one NUMA node: a group of cores with memory
+//   wired straight to them (include/umbra/base/machine/cpu_topology.h).
+// - A GPU device is one GPU. A GPU is a processor of its own, with thousands of
+//   threads and its own memory. The PCIe bus joins it to the rest of the
+//   machine.
 //
-// Products render one after another, and frames one after another
-// (docs/adr/0036-frames-render-one-after-another.md; see
-// include/umbra/device/pipeline/frame_render.h).
+// The problem. A renderer spends most of its time reading memory. It follows
+// rays of light through the scene, and each ray reads the scene at places that
+// nobody can guess beforehand. That is billions of reads per frame. A device
+// reads its own memory fast. It reads another part's memory slowly, because the
+// data crosses the link between NUMA nodes, or the PCIe bus. With one copy of
+// the scene for the whole machine, all devices but one would pay that price on
+// nearly every read.
 //
-// The devices that render a product share its sample passes. A sample pass
-// is one sample of every pixel. The devices take the passes in batches from
-// one shared counter. The counter balances the load without measuring
-// anything (see include/umbra/contract/pass/pass_counter.h). Each device film
-// holds the running mean of the samples its device rendered. The host merges
-// the device films into the mean of all the samples, each pixel weighted by its
-// counts (see include/umbra/contract/film/host_film.h). On a render node, the
-// merge makes the partial films that the render node sends its coordinator node
-// (include/umbra/contract/pass/product_passes.h).
+// The solution. Every device renders as if it were a machine of its own. It
+// holds its own copy of the render data, which is what it renders from: the
+// shapes, the materials, the lights, and the structures that find what a ray
+// meets. A machine with two NUMA nodes and one GPU holds the render data three
+// times:
+//
+//          cpu0                  cpu1                  gpu0
+//   ┌────────────────┐    ┌────────────────┐    ┌────────────────┐
+//   │     cores      │    │     cores      │    │  GPU threads   │
+//   │       ↕        │    │       ↕        │    │       ↕        │
+//   │  render data   │    │  render data   │    │  render data   │
+//   │  device film   │    │  device film   │    │  device film   │
+//   └────────────────┘    └────────────────┘    └────────────────┘
+//     node 0's memory       node 1's memory       the GPU's memory
+//
+// The copies cost memory, and save the slow reads. On its hot path, the code
+// that repeats for every sample (include/umbra/base/core/single_source.h), a
+// device reads only its own memory. The device film is where the device keeps
+// the image that it computes (include/umbra/contract/film/host_film.h).
+//
+// What a device does for each frame. A frame is one moment of the scene, such
+// as one image of an animation. Rendering it takes two phases:
+//
+// 1. The commit brings the device's copy up to date. The host is the part of
+//    umbra that runs outside the devices. It gives every device the same change
+//    set: the prims, or objects of the scene, that were added, updated or
+//    removed since the last commit (include/umbra/contract/prim/change_set.h).
+//    The device copies what the change set holds into its own memory. Then it
+//    builds or updates its render data from that copy
+//    (include/umbra/device/memory/accel_update.h).
+// 2. The render computes the frame's render products, one after another. A
+//    render product is one image file
+//    (include/umbra/contract/product/render_vars.h). For each one, the device
+//    gets the frame parameters. They say when the shutter is open, which camera
+//    looks, how large the image is, how many samples each pixel takes, and
+//    which quantities to write
+//    (include/umbra/contract/product/frame_parameters.h).
+//
+// How devices share a product. A pixel's color is the mean of many samples. A
+// sample pass is one sample of every pixel. The devices split the passes, not
+// the image. Each device takes a few passes, a batch, from a counter that they
+// all share. It renders them, then comes back for more. A device twice as fast
+// comes back twice as often, so the work balances by itself
+// (include/umbra/contract/pass/pass_counter.h).
+//
+// Each device film holds the mean of the samples that its device rendered. The
+// host then merges the device films into one image, and weighs each pixel by
+// its number of samples. Say cpu0 rendered 1 pass, and its value of a pixel is
+// 4. gpu0 rendered 3 passes, and the mean of their values is 0. The merged
+// value is the mean of all 4 samples (include/umbra/contract/film/host_film.h):
+//
+//   (1·4 + 3·0) / 4 = 1
+//
+// On a render node, the merged films are the partial films that it sends to its
+// coordinator node (include/umbra/contract/pass/product_passes.h).
+//
+// Who implements a device. Each kind of device has a device backend: the code
+// that traces the rays on its hardware, and decides how to lay out and order
+// the work there
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md). The
+// backends are src/device/cpu/ and src/device/gpu/. The mathematics of light is
+// the same code for both, in src/render/backend/.
+//
+// What takes the devices through the frames is the frame pipeline
+// (include/umbra/device/pipeline/frame_render.h). The name of a device, such as
+// "cpu0", comes from include/umbra/contract/metric/device_kind.h.
 
 #pragma once
 
@@ -67,11 +113,15 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device::pipeline {
 
 // A device: what a render runs on. It renders from its own memory only.
-// The render calls Commit, then Render for each render product of the
-// frame, in order. Then it does the same for the next frame. It never makes
-// two calls at once on one device. Every device commits and renders at the
-// same time, on a host thread of its own. Two devices do not always render
-// the same product at once.
+//
+// The frame pipeline calls Commit, then Render for each render product of the
+// frame, in order. It may call Render again on a product that gets more passes
+// later (include/umbra/device/pipeline/frame_render.h). Then it does the same
+// for the next frame.
+//
+// Each device has a host thread of its own, which makes all of these calls. So
+// Commit and Render never run at once on one device. The devices do work at the
+// same time as each other, and two of them may be on different products.
 class Device {
  public:
   Device() = default;
@@ -91,10 +141,11 @@ class Device {
   // prims removed. It reads `changes` only during the call.
   //
   // Fails with kResourceExhausted when the device runs out of memory as it
-  // commits. That is no error of the render. The device may then hold a
-  // part of the frame's render data, which no later change set can
-  // complete. So the device sits out the rest of the run: it is given no
-  // change set and no pass again
+  // commits. The render goes on without the device, so this is no error of
+  // the render. The device stopped halfway, and may hold only a part of the
+  // frame's render data. A later change set gives only what changed since, so
+  // it can never complete the part that is missing. So the device sits out the
+  // rest of the run: it gets no change set and no pass again
   // (docs/adr/0036-frames-render-one-after-another.md). The device may drop
   // what it holds then, and the CPU device does. Whatever it keeps goes when
   // it is destroyed.
@@ -112,8 +163,8 @@ class Device {
   // Renders the render product that `frame` describes, from what the device
   // committed
   // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md):
-  // 1. It takes batches of passes from `passes` until none is left. Other
-  //    devices take the other passes at the same time.
+  // 1. It takes batches of passes from `passes` until `passes` gives it none.
+  //    Other devices take the other passes at the same time.
   // 2. It renders each batch into its device film, as a running mean over
   //    the passes it renders.
   // 3. It writes its film into `film`, each pixel's count included, with
@@ -121,9 +172,9 @@ class Device {
   //    also does so after the batch it is rendering, whenever `frame`'s copy
   //    request asks.
   //
-  // A device that takes no pass leaves `film` with none. When `batches`
-  // records, each batch goes into it, as PassCounter::ForEachBatch records
-  // it.
+  // A device that takes no pass leaves `film` as it was. `batches` counts the
+  // batches, the passes and the waits, as PassCounter::ForEachBatch records
+  // them. It also keeps each batch when it has room for records.
   //
   // Fails with the cause when the device cannot render. Before it fails, it
   // tells `passes` the passes it lost: those it took that no film in `film`

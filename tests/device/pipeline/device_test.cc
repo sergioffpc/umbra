@@ -1,41 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the shared parts of the devices: the batch log, the pass counter,
-// the merge of films and the hand-off of each device film. See
-// include/umbra/device/pipeline/device.h,
-// include/umbra/contract/pass/pass_counter.h and
-// include/umbra/contract/film/host_film.h. Each part is right when it has these
+// Tests of what the devices of a render share: the counter that they take
+// passes from, the log of each device's batches, the hand-off of each device's
+// film to the host, and the merge of those films
+// (include/umbra/device/pipeline/device.h). The owner files are
+// include/umbra/contract/pass/pass_counter.h,
+// include/umbra/contract/pass/batch_log.h and
+// include/umbra/contract/film/host_film.h.
+//
+// An image is right when every sample pass counts in it exactly once. A pass
+// that is missing leaves the pixels with fewer samples than asked for. A pass
+// that counts twice weighs its samples too much. So most tests number the
+// passes, and follow each number from the counter to the merged film. The
 // properties:
 //
-// - The batch log counts every batch, pass and wait of its device, even when
-//   it keeps no batch. A render node reports these figures for every device.
-// - The pass counter balances the devices only if it hands out every pass
-//   exactly once, in batches, whatever the batch size.
-// - A product renders exactly its samples per pixel only if the counter cuts
-//   the last batch there. The render stops at the first batch that fails.
-// - The merge gives each value the mean of the films' means, weighted by
-//   their counts of its pixel. That is the mean of every sample of the pixel.
-//   Each count is the sum of the films' counts.
-// - The merge leaves out a device that rendered nothing. It takes the films
-//   in a fixed order, so the same counts give the same bits.
-// - A take while the devices render reads the copies of their device films.
-//   The pass ranges a take gives are exactly the passes its means average.
-// - A hand-off's memory follows the pass ranges its device film gains. It
-//   never follows the samples per pixel asked for, which may be more than a
-//   machine holds. The hand-off answers each copy request once.
-// - A device that fails loses exactly the passes it took that no film of
-//   the host holds. Its feed hands those passes out again.
-// - On a render node, the devices swap and zero. Each partial film taken
-//   while they render holds the mean of exactly the passes of its ranges.
-//   Folding them all, in the order they come, gives the count-weighted mean
-//   of every pass. Each pass is in one partial film only.
-// - A resumed run takes a product up from its checkpoint
-//   (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). Every pass then
-//   reaches the merge exactly once: the passes the checkpoint's film holds,
-//   and those the devices render after. So the merged image is the mean of
-//   every sample, as in a run that never stopped, up to the merge's
-//   rounding.
+// - Counter. It hands out every pass exactly once, whatever the size of the
+//   batches, and cuts the last batch at the product's samples per pixel. The
+//   render stops at the first batch that fails.
+// - Batch log. It counts every batch, pass and wait of its device, even when it
+//   keeps no record of the batches. A render node reports these figures for
+//   every device.
+// - Merge. Each pixel gets the mean of the films' means, weighted by their
+//   counts of that pixel, which is the mean of all its samples. Each count is
+//   the sum of the films' counts. A device that rendered nothing is left out.
+//   The films merge in a fixed order, so the same films give the same bits.
+// - Merge while the devices render. It reads the copies of the device films,
+//   and the pass ranges that it gives are exactly the passes that its means
+//   average.
+// - Hand-off. It answers each copy request once. Its memory follows the pass
+//   ranges that the device film gains, never the samples per pixel asked for,
+//   which may be more than a machine holds.
+// - Failure. A device that fails loses exactly the passes it took that no film
+//   of the host holds. Its feed hands those passes out again.
+// - Partial films. On a render node, a device hands its film over whole, and
+//   starts again at zero passes. Each partial film taken while the devices
+//   render holds the mean of exactly the passes of its ranges, and each pass is
+//   in one partial film only. Folding them all, in the order they come, gives
+//   the mean of every pass.
+// - Resumed run. It takes a product up from its checkpoint
+//   (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). Every pass reaches
+//   the merge exactly once: those that the checkpoint's film holds, and those
+//   that the devices render after. So the merged image is that of a run that
+//   never stopped, up to rounding.
+//
+// The tests write a range of passes as [first, end), where `end` is the pass
+// after the last: [0, 4) is passes 0, 1, 2 and 3.
 
 #include "umbra/device/pipeline/device.h"
 
@@ -146,10 +156,11 @@ class WaitingFeed final : public contract::pass::PassFeed {
   PassIndex next_;
 };
 
-// A log that keeps no batch still counts the batches, the passes its device
+// A log that keeps no record still counts the batches, the passes its device
 // rendered and the time it waited for its feed. A render node reports these
-// for every device, traced or not. The case is 6 passes in batches of 2, with
-// a wait before the second and third batch.
+// for every device, whether or not the render keeps a trace of the batches.
+// The case is 6 passes in batches of 2, with a wait before the second and
+// third batch.
 TEST(BatchLogTest, CountsThePassesAndTheWaitsForTheFeedWithoutRecording) {
   constexpr std::chrono::milliseconds kWait{20};
   WaitingFeed feed(6, kWait);
@@ -173,9 +184,10 @@ TEST(BatchLogTest, CountsThePassesAndTheWaitsForTheFeedWithoutRecording) {
   EXPECT_TRUE(unrecorded.records().empty());
 }
 
-// The device's clock counts a wait while it lasts. The feed waits 600 ms
-// before the second batch; a read 300 ms into that wait already counts at
-// least 200 ms of it, and the wait ends counted whole.
+// The device's clock counts a wait while it lasts, so the live progress sees
+// it before it ends. The feed waits 600 ms before the second batch. A read
+// 300 ms into that wait already counts at least 200 ms of it. Once the wait
+// ends, the clock has counted it whole, and counts no more.
 TEST(BatchLogTest, TheDevicesClockCountsTheWaitInProgress) {
   constexpr std::chrono::milliseconds kWait{600};
   WaitingFeed feed(4, kWait);
@@ -608,10 +620,16 @@ std::expected<void, base::core::Error> CopyFails(std::span<float> /*into*/) {
 }
 
 // A device that fails loses the passes since its last hand-over, and the
-// batch it was rendering. On a render node, the device renders passes 0 to
-// 4, hands its film over after passes 4 to 8, renders 8 to 10, then fails
-// on 10 to 12. It loses passes 8 to 12. Its feed counted 8 to 10 as
-// finished, and not the batch it failed.
+// batch it was rendering. The case is a device on a render node:
+//
+//   passes      what happens                      after the failure
+//   [0, 4)      rendered                          the host has them
+//   [4, 8)      rendered, then a hand-over        the host has them
+//   [8, 10)     rendered                          lost, counted finished
+//   [10, 12)    the device fails on them          lost, not finished
+//
+// The feed had counted [8, 10) as finished. So the loss says how many of its
+// passes that is: 2.
 TEST(FilmHandOffTest, LosesThePassesSinceItsLastHandOverAndTheBatchItFailed) {
   contract::product::CopyRequest copies;
   Unscheduled schedule;
@@ -638,9 +656,10 @@ TEST(FilmHandOffTest, LosesThePassesSinceItsLastHandOverAndTheBatchItFailed) {
 }
 
 // A hand-over that fails loses the passes of the film it would have handed
-// over, the batch just rendered among them. The device renders passes 0 to
-// 4, then 4 to 6, after which its hand-over fails. Its feed counted 0 to 4
-// as finished: the failure came before the feed heard of 4 to 6.
+// over, the batch just rendered among them. The device renders passes [0, 4),
+// then [4, 6), after which its hand-over fails. It loses [0, 6). Its feed
+// counted only [0, 4) as finished: the failure came before the feed heard of
+// [4, 6).
 TEST(FilmHandOffTest, AFailedHandOverLosesTheFilmItWouldHaveHandedOver) {
   contract::product::CopyRequest copies;
   Unscheduled schedule;
@@ -665,8 +684,8 @@ TEST(FilmHandOffTest, AFailedHandOverLosesTheFilmItWouldHaveHandedOver) {
 
 // Off a render node, a device copies its film and keeps its passes. The
 // passes of the copy the host holds are not lost. The device renders passes
-// 0 to 4, copies its film after 4 to 8, then fails on 8 to 12. It loses 8 to
-// 12 alone.
+// [0, 4), copies its film after [4, 8), then fails on [8, 12). It loses
+// [8, 12) alone.
 TEST(FilmHandOffTest, KeepsThePassesOfTheCopyTheHostHolds) {
   contract::product::CopyRequest copies;
   contract::product::FrameParameters frame;
@@ -812,7 +831,7 @@ TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
   EXPECT_EQ(all, (contract::film::PassRanges{Passes(0, kPasses)}));
 }
 
-// Tells the devices of a test when a partial film is due. It calls `ask`
+// Says when a partial film is due, to the devices of a test. It calls `ask`
 // after every `every`th batch of any device. After a device hands its
 // device film over, it calls `take` to take the partial film at once.
 class EveryFewBatches final : public contract::product::FilmSchedule {
@@ -850,9 +869,10 @@ double MeanOf(const contract::film::PassRanges& ranges, std::size_t value) {
 }
 
 // Partial films fold to the mean of every pass, weighted by their counts. Two
-// devices of a render node render a product, and swap and zero. A partial
-// film is asked for every 7 batches, as a render node asks every T. It is
-// taken once a device hands its device film over. The case checks that:
+// devices of a render node render a product. Each hands its device film over
+// whole, and starts again at zero passes. The test asks for a partial film
+// every 7 batches, where a render node asks at regular times. It takes the
+// partial film once a device hands its device film over. The case checks that:
 //
 // - each partial film holds the mean of SampleOf over exactly its passes;
 // - the coordinator node's fold of them all, in the order they come, holds
@@ -1004,9 +1024,9 @@ TEST(FilmHandOffTest, CopiesOncePerRequestItAnswers) {
   EXPECT_EQ(copied, 1);
 }
 
-// A resumed counter takes the passes after those its checkpoint holds. A
-// product of 10 passes whose checkpoint holds the first 6 takes the other 4,
-// from pass 6.
+// A resumed counter hands out the passes after those its checkpoint holds. In
+// a product of 10 passes whose checkpoint holds the first 6, it hands out the
+// other 4, from pass 6.
 TEST(ResumedPassCounterTest, TakesThePassesAfterAHeldStart) {
   contract::pass::PassCounter passes(
       SampleCount(10), contract::film::PassRanges{Passes(0, 6)}, nullptr);
@@ -1015,9 +1035,11 @@ TEST(ResumedPassCounterTest, TakesThePassesAfterAHeldStart) {
   EXPECT_EQ(passes.taken(), PassCount(10));
 }
 
-// A resumed counter takes the gaps between held ranges in batches that never
-// span a held pass. A crash's checkpoint leaves such gaps. Once the gaps are
-// taken, every pass reads as taken.
+// A resumed counter hands out the gaps between the ranges its checkpoint holds,
+// in batches that never span a held pass. A checkpoint written before a crash
+// leaves such gaps: the batches that were on their way. The case holds [0, 4)
+// and [8, 12) of 16 passes, and takes batches of 3. Once the gaps are taken,
+// every pass reads as taken.
 TEST(ResumedPassCounterTest, TakesTheGapsWithoutSpanningAHeldPass) {
   contract::pass::PassCounter passes(
       SampleCount(16), contract::film::PassRanges{Passes(0, 4), Passes(8, 12)},
@@ -1028,7 +1050,7 @@ TEST(ResumedPassCounterTest, TakesTheGapsWithoutSpanningAHeldPass) {
 }
 
 // A product that its checkpoint holds whole renders no pass. The counter
-// takes nothing.
+// hands out nothing.
 TEST(ResumedPassCounterTest, TakesNothingWhenEveryPassIsHeld) {
   contract::pass::PassCounter passes(
       SampleCount(8), contract::film::PassRanges{Passes(0, 8)}, nullptr);
@@ -1128,8 +1150,7 @@ void WriteHeld(contract::film::HostFilm& film, const std::vector<float>& means,
 //
 // 1. Two devices render the passes the checkpoint does not hold, and count
 //    each pass into `tally`.
-// 2. The merge takes their films with the checkpoint's, as the render pass
-//    does.
+// 2. The merge takes their films with the checkpoint's film, as one more film.
 //
 // Returns the merged means, and adds the passes merged to `merged`.
 std::vector<float> Resume(const std::vector<float>& means,
