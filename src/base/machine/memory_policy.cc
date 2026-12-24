@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file sets a thread's NUMA memory policy through the get_mempolicy(2)
-// and set_mempolicy(2) system calls. It calls them directly, not through
-// libnuma. Why a device binds its memory to its node is in
+// Sets the memory policy of a thread, and finds the node of a page, through
+// the system calls get_mempolicy(2) and set_mempolicy(2). It calls them
+// directly, not through the library libnuma. What a memory policy is, and why
+// a device binds its threads to its node, is in
 // include/umbra/base/machine/memory_policy.h.
+//
+// The kernel takes a set of nodes as a mask: an array of bits, one per node,
+// where bit n is 1 when node n is in the set.
 //
 // 1. BindThreadMemory checks that the node fits the mask. It reads the
 //    thread's policy. Then it sets MPOL_BIND with a mask of that one node's

@@ -176,6 +176,8 @@ SampledWaits AwaitCaught(const WaitSampler& sampler, microseconds enough) {
   return sampler.Read().value_or(SampledWaits());
 }
 
+// The shortest interval among the open spans holds. The cases have no span,
+// one of each kind, and both kinds at once.
 TEST(SamplingInterval, IsTheShortestOfTheOpenSpans) {
   EXPECT_EQ(SamplingInterval(SpanCount(0), SpanCount(0)), std::nullopt);
   EXPECT_EQ(SamplingInterval(SpanCount(1), SpanCount(0)), milliseconds(10));
@@ -183,6 +185,8 @@ TEST(SamplingInterval, IsTheShortestOfTheOpenSpans) {
   EXPECT_EQ(SamplingInterval(SpanCount(2), SpanCount(3)), milliseconds(10));
 }
 
+// A thread asleep in a read of a file on virtiofs counts toward the disk, and
+// not toward the network. The case has that one thread.
 TEST(WaitSampler, CountsAThreadAsleepInAReadOnVirtiofsTowardTheDisk) {
   const FakeProcess process;
   OpenAFileOfEachMount(process);

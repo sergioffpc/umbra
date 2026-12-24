@@ -29,8 +29,9 @@ namespace umbra::base::machine {
 namespace {
 
 // A node's meminfo as the kernel writes it, shortened. Of its 12288 kB
-// used, 6144 kB is the page cache and 2048 kB the reclaimable slab. The
-// page cache holds 512 kB of shared memory, which only swap frees.
+// used, 6144 kB is the page cache, and 2048 kB is the reclaimable slab, memory
+// of the kernel's own that it can drop. The page cache holds 512 kB of shared
+// memory, which the kernel cannot drop.
 constexpr std::string_view kMeminfo =
     "Node 0 MemTotal:       16384 kB\n"
     "Node 0 MemFree:         4096 kB\n"
@@ -63,6 +64,7 @@ TEST(ParseNodeMeminfoTest, HasNoUsedMemoryWithoutEveryField) {
   }
 }
 
+// A text with the total alone gives the total, and no used memory.
 TEST(ParseNodeMeminfoTest, LeavesOutWhatTheTextLacks) {
   const NodeMemory memory = ParseNodeMeminfo("Node 0 MemTotal: 8 kB\n");
 

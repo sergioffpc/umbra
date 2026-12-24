@@ -1,47 +1,78 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file reads the figures of the machine that a run's hints read
-// (docs/adr/0025-a-run-ends-with-measured-hints.md). The figures are the
-// state of the system that explains a figure of the run. They come from
-// the system itself. A hint needs both. A frame that ran slowly is no hint.
-// A frame that ran slowly while the container's CPU limit throttled it is.
+// Reads what the system did to umbra while a frame rendered: whether it ran out
+// of the memory or the processor time that it is allowed. This file owns what
+// CPU throttling is, and what memory reclaim is.
 //
-// Most figures come from umbra's cgroup v2 (src/base/machine/cgroup.h). In a
-// container, that cgroup is the container's. So its limits are the ones
-// `podman run --memory` and `--cpus` set:
+// The problem. A frame rendered slowly. That alone is no help to the user. "The
+// container's CPU limit held umbra back for a third of the frame" is. umbra
+// ends a run with hints of this kind
+// (docs/adr/0025-a-run-ends-with-measured-hints.md), and each needs two
+// figures: one of the run, and one of the system that explains it. This file
+// gives the second.
 //
-// - The memory limit, memory.max, and how often the cgroup reached it: the
-//   `max` count of memory.events. At the limit, the kernel reclaims the
-//   cgroup's pages. A page umbra reads again then comes back from the disk.
-//   That is a major page fault, which getrusage counts.
-// - The memory pressure, memory.pressure's `some` total. It is the wall
-//   time during which a task of the cgroup waited for memory. Reclaim and
-//   faults on reclaimed pages count.
-// - The CPU pressure, cpu.pressure's `some` total. It is the wall time
-//   during which a task of the cgroup was ready to run and had no CPU.
-// - The CPU time the cgroup's threads ran: cpu.stat's `usage_usec`. Over
-//   the frame's time, it is the CPUs umbra used.
-// - The CPU limit, cpu.max, as "quota period". The cgroup may run for
-//   `quota` µs of CPU time in each `period` µs of wall time. So it has
-//   quota / period CPUs. "max" is no limit. Once the quota of a period is
-//   spent, every thread of the cgroup waits for the next period. The
-//   `throttled_usec` of cpu.stat counts that wait.
-// - The CPUs umbra may run on, its affinity (sched_getaffinity). A
-//   container's --cpuset-cpus narrows it, and --cpus does not.
+// The limits are those of umbra's cgroup, the group of processes that Linux
+// limits together (src/base/machine/cgroup.h). In a container it is the
+// container's, so the limits are those that `podman run --memory` and `--cpus`
+// set. Outside a container it is the user's session, and other programs of the
+// session count too. The names in parentheses below are the files of the
+// cgroup.
 //
-// The live progress reads the same files
-// (include/umbra/base/machine/machine_sample.h). In a container, they are the
-// container's. Outside one, the cgroup is the user's session, so other
-// processes of the session count too.
+// CPU throttling. A CPU limit of 2.5 CPUs does not reserve two and a half
+// processors. The kernel gives the cgroup a quota of processor time to spend in
+// each period, such as 250 ms in each 100 ms (cpu.max). Every thread that runs
+// spends from the same quota. When the quota is spent, the kernel stops all the
+// threads of the cgroup until the next period starts. This is CPU throttling.
+// With 10 threads, each running on a processor of its own, the 250 ms last
+// 25 ms of each period:
 //
-// The file system a file is on is in include/umbra/base/machine/file_system.h.
+//   │ period 1, 100 ms   │ period 2, 100 ms   │
+//   │█████░░░░░░░░░░░░░░░│█████░░░░░░░░░░░░░░░│
+//    run  all wait         run  all wait
+//    25   75 ms            25   75 ms
 //
-// A meter reads the counters as a frame starts. Read() gives their growth
-// since then, and the limits as they are at the read. Each read opens and
-// parses a few small files. So a meter belongs where a frame is timed. It
-// never runs on a device's thread or the render's hot path
+// The time that threads were held back is the throttled time (`throttled_usec`
+// of cpu.stat). With the quota q and the period p, the limit is
+//
+//   CPUs = q / p
+//
+// Memory reclaim. A cgroup may also have a memory limit (memory.max). When its
+// processes ask for more, the kernel does not refuse at once. It takes back
+// pages that the cgroup holds and that it can get again, such as pages of files
+// that were read. This is memory reclaim. The program goes on, but it pays
+// later. When it needs such a page again, the page has to come back from the
+// disk, which is a major page fault (include/umbra/base/machine/io_wait.h). A
+// render short of memory may spend its time on pages that go and come back. So
+// three figures tell of it:
+//
+// - how many times the cgroup reached its limit (the `max` count of
+//   memory.events);
+// - how long at least one thread waited for memory (memory.pressure). It is a
+//   time of pressure stall information, PSI, which
+//   include/umbra/base/machine/io_wait.h explains;
+// - umbra's major page faults, from getrusage.
+//
+// Whether the processors were shared. Three more figures tell whether umbra had
+// the processors to itself:
+//
+// - The CPUs umbra may run on, its affinity (sched_getaffinity). The option
+//   --cpuset-cpus of a container narrows them. --cpus does not: it sets the
+//   quota.
+// - The processor time that the threads of the cgroup spent (`usage_usec` of
+//   cpu.stat). Divided by the frame's time, it is the number of CPUs in use.
+//   30 s of processor time in a frame of 10 s is 3 CPUs.
+// - How long at least one thread was ready to run and had no processor
+//   (cpu.pressure).
+//
+// When to read. A meter reads the counters as a frame starts. Read() gives how
+// much each grew since then, and the limits as they are at that moment. Each
+// read opens and parses a few small files. So a meter belongs where a frame is
+// timed. It never runs on a device's thread or the render's hot path
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
+//
+// The live progress reads the same files, through
+// include/umbra/base/machine/machine_sample.h.
 //
 //   const SystemMeter system;
 //   ... the frame ...
@@ -95,7 +126,8 @@ struct SystemFigures {
   // period of 100 ms. None when the cgroup has no limit or the limit
   // cannot be read.
   std::optional<double> cpu_limit;
-  // The wall time during which that limit held umbra's threads back.
+  // The time that limit held the cgroup's threads back, as the kernel
+  // counts it. 0 when it cannot be read.
   std::chrono::duration<double> throttled{0};
   // The CPUs umbra may run on, or 0 when they cannot be read.
   CpuCount cpus;

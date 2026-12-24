@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file reads the machine's CPU topology from the text files of sysfs
-// and procfs, with no library. On amd64 the vector ISA comes from CPUID,
-// through the compiler's builtins. On arm64 it is NEON. NUMA, and why a
-// renderer works per node, are in include/umbra/base/machine/cpu_topology.h.
+// Reads the NUMA nodes, cores and caches of the machine. What they are, and
+// why a renderer works per node, is in
+// include/umbra/base/machine/cpu_topology.h.
+//
+// Linux describes the hardware in small text files: sysfs, under /sys, holds
+// one value per file, and procfs, under /proc, holds longer texts. This file
+// reads them with no library. The vector instructions are the exception. On
+// amd64 the processor itself says which it has, through its instruction
+// CPUID. On arm64 they are always NEON.
 //
 // 1. Find the nodes with CPUs: each sys/devices/system/node/nodeN and its
 //    cpulist. With no node, take one node 0 with every online CPU. A node

@@ -1,43 +1,86 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file reads the CPUs of the machine from Linux's sysfs. It gives one
-// entry per NUMA node with CPUs. Each entry holds the model, the cores and
-// threads, the memory attached to the node, and the caches. The entry groups
-// the cores by their cache sizes. A render device on the CPU is one NUMA node
-// (docs/adr/0004-render-devices.md). `umbra devices` shows what this file
-// reads.
+// Reads the processors of the machine: the groups their cores form, the memory
+// that each group has beside it, and the caches of the cores. This file owns
+// what a NUMA node is, and what a shared cache is. `umbra devices` shows what
+// the file reads.
 //
-// A NUMA (non-uniform memory access) machine splits its memory among nodes.
-// A node is a group of cores with the memory controllers and DRAM attached
-// to it. A node is a socket, or part of one when the firmware divides a
-// socket into several nodes. Every core can read every node's memory. A read
-// from the core's own node is local. A read from another node crosses the
-// interconnect between the nodes. That read takes longer. It also shares the
-// interconnect's bandwidth with every other remote read. The kernel gives
-// the relative cost of each pair of nodes as a distance. The distance is 10
-// for a node's own memory, and more for every other node's. Between sockets
-// it is about twice as much.
+// NUMA nodes. The cores of a processor compute, and the data they compute with
+// lies in memory chips. A machine with many cores is not built as one block of
+// cores and one block of memory. It is built as several groups, and each group
+// has some cores and some memory wired straight to them. Such a group is a NUMA
+// node. NUMA stands for non-uniform memory access: how long a read takes
+// depends on which node's memory it reads.
 //
-// Memory latency bounds ray tracing more than arithmetic does. A ray walks
-// down a bounding volume hierarchy, tests triangles and shades from texels.
-// These reads are scattered, and no prefetcher predicts them. Each is a
-// cache miss that waits on DRAM. Suppose a renderer left its render data on
-// one node. Every core of the other nodes would then pay the remote latency
-// on most of its misses. So umbra makes each node a device of its own:
+//        node 0                           node 1
+//   ┌──────────────┐                 ┌──────────────┐
+//   │    cores     │  interconnect   │    cores     │
+//   │      │       ├─────────────────┤      │       │
+//   │    memory    │                 │    memory    │
+//   └──────────────┘                 └──────────────┘
+//
+// A program does not see the split. Every core can read every address. But a
+// read is one of two kinds:
+//
+// - A local read stays inside the core's own node.
+// - A remote read is of another node's memory. It crosses the interconnect, the
+//   link between the nodes. So it takes longer, and it shares the link with
+//   every other remote read of the machine.
+//
+// Linux gives the cost of each pair of nodes as a number, the distance. It is
+// 10 from a node to its own memory, and more to any other node's: about 20
+// between two sockets. A socket is the place of one processor chip on the
+// machine's board. A node is a whole socket, or a part of one when the
+// machine's firmware divides a socket into several nodes.
+//
+// Why it matters to a renderer. A renderer spends more time waiting for memory
+// than computing. To find what a ray of light hits, a core reads a few boxes
+// that enclose parts of the scene, then smaller boxes inside them, then
+// triangles, then colors. Each read is somewhere else in memory, and no one can
+// guess where before the read before it is done. So most reads wait for the
+// memory chips. If the whole scene lay in node 0, the cores of every other node
+// would pay the remote price on most of their reads.
+//
+// So umbra makes each node a render device of its own
+// (docs/adr/0004-render-devices.md):
+//
 // - the device's threads run on the node's cores;
-// - the device holds its own copy of the render data, allocated and first
-//   touched on the node;
+// - the device has its own copy of the render data, which lies in the node's
+//   memory;
 // - while the device renders, it reads only that copy
 //   (docs/adr/0013-devices-render-from-their-own-memory.md).
-// The kernel places each page: see include/umbra/base/machine/memory_policy.h.
 //
-// The cores of one node differ too. A core runs one or more hardware
-// threads, which share its caches. This is simultaneous multithreading
-// (SMT). A group of cores shares a last-level cache: a die, or a core
-// complex. A hybrid CPU mixes cores whose caches differ. The caches and the
-// widest vector ISA of the cores tell how fast a node renders. So this file
-// reads them, and the device shows them.
+// include/umbra/base/machine/memory_policy.h says how a piece of memory comes
+// to lie on a chosen node.
+//
+// Shared caches. A cache is a small and fast memory close to a core. It keeps
+// copies of what the core read last, so that a second read of the same data
+// does not wait for the memory chips. There are several levels. Level 1 (L1) is
+// the smallest, the fastest and the nearest to the core. Each further level is
+// larger and slower. Some caches serve one core, and some are shared:
+//
+// - One core may run two threads at once. They are its hardware threads, and
+//   they share all of its caches. The technique is simultaneous multithreading
+//   (SMT). Linux calls each hardware thread a CPU, and so does this file.
+// - A group of cores shares the last level.
+//
+// For example, 4 cores of 2 hardware threads each, which share one L3:
+//
+//   CPUs    0 1     2 3     4 5     6 7
+//          core 0  core 1  core 2  core 3
+//   L1, L2 [    ]  [    ]  [    ]  [    ]    one per core
+//   L3     [                            ]    one for the 4 cores
+//
+// Threads that share a cache also share its room, so the size of a cache says
+// little without the number of cores that use it. This file reads both. Some
+// processors also mix two kinds of core, fast ones (P-cores) and economical
+// ones (E-cores), with caches of different sizes. So the file groups the cores
+// of a node by their cache sizes.
+//
+// It also gives the widest vector instructions of the processor. A vector
+// instruction does the same operation on several numbers at once, each number
+// in a lane of its own. More lanes mean more rays per instruction.
 
 #pragma once
 

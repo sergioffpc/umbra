@@ -8,8 +8,9 @@
 // matters, are in include/umbra/base/machine/cpu_topology.h.
 //
 // Tests ReadCpuNodes on a sysfs and procfs tree of the test's own:
-// - the model comes from the model name line, or on arm64 from the
-//   implementer and part numbers;
+// - the model comes from the model name line. An arm64 processor has none, and
+//   its model comes from two numbers of its ID register, MIDR_EL1: the
+//   implementer, who made the core, and the part, which core it is;
 // - a cache whose size sysfs omits has size 0, unknown;
 // - a node directory that cannot be read fails the read. The read neither
 //   throws nor reports fewer nodes than the machine has.
