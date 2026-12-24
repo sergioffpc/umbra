@@ -2,38 +2,72 @@
 // Copyright The Umbra Authors
 //
 // One connection between a coordinator node and a render node. It carries
-// messages in both directions, each framed by its length and its kind
-// (include/umbra/network/transport/frame.h). A subclass moves the stream of
-// bytes under it: a TCP socket
-// (include/umbra/network/transport/tcp_transport.h), or memory in the tests
-// (tests/network/transport/in_memory_transport.h). This file writes the
-// framing, the locks and the figures once, so every transport frames alike.
+// messages in both directions, and measures what crosses. This file owns the
+// figures of a connection, and what a segment sent again tells about a network.
+// What a connection is, is in include/umbra/network/transport/transport.h.
 //
-// Figures. Each connection counts what crosses it, so that a slow link
-// shows. It counts:
+// What it adds to a stream. A connection moves bytes, and the rest of umbra
+// sends messages. A Connection stands between the two:
 //
-// - the messages and bytes sent and received;
-// - the time Send spends writing, waiting for room in the socket's buffer
-//   included;
-// - the time Receive spends reading a message, from its first byte to its
-//   last;
-// - the time a send stalls on a full socket buffer, waiting for room.
+// - It puts each message in a frame, which says what the message is and where
+//   it ends (include/umbra/network/transport/frame.h).
+// - It lets several threads send. They take turns, one whole message at a time.
+//   Without the turns, the bytes of two messages would mix.
+// - It counts.
 //
-// The time Receive waits for a message to begin is idle, not transfer, and
-// is not counted. The counts are relaxed atomics. Any thread reads them at
-// any time. They cost a few additions and two reads of the clock per
-// message.
+// A subclass moves the bytes: over TCP between processes
+// (include/umbra/network/transport/tcp_transport.h), or in memory in the tests
+// (tests/network/transport/in_memory_transport.h). Everything above the bytes
+// is written once, here, so both do it alike.
 //
-// The process also sums the bytes and the stalls of all its connections
-// (ProcessLinkFigures). The live progress shows them as the cluster link
-// (docs/adr/0074-the-progress-shows-the-machines-io.md).
+// The figures. When a cluster renders slowly, the network may be the reason.
+// The figures of a connection show it:
 //
-// The connection counts each byte sent as it leaves, in the middle of a
-// message too. So a blocked send shows whether it still moves. A send
-// whose count stands still has a peer that reads nothing.
+// - the messages and the bytes, sent and received;
+// - the time that Send spends on its messages;
+// - the time that Receive spends on a message, from its first byte to its last.
+//   The time before the first byte does not count. Then nobody is sending, and
+//   the connection is idle, not slow;
+// - the time that Send stalls.
 //
-// A transport with a link under it also gives the link's state, as its
-// kernel keeps it. A run's hints read that state once per phase
+// What a stall is. A send does not put bytes on the network itself. It copies
+// them into a buffer of the operating system, which sends them from there. When
+// the network or the peer is slower than the sender, the buffer fills. The send
+// then waits until some bytes have gone. That wait is a stall. The figure grows
+// while a send waits, and not only at the end.
+//
+// The bytes sent also count as they go, in the middle of a message too. So a
+// long send tells whether it moves. If the count of its bytes stands still, the
+// peer reads nothing, or nothing gets through to it.
+//
+// Any thread may read the figures at any time. Each is an atomic of its own,
+// so counting takes no lock. A message costs a few additions and a few reads of
+// the clock. umbra also adds up the bytes and the stalls of all the connections
+// of the process (ProcessLinkFigures). The live progress shows those sums as
+// the cluster link (docs/adr/0074-the-progress-shows-the-machines-io.md).
+//
+// The link. Over TCP, the operating system knows more about the network than
+// umbra can see. It cuts the stream into segments, and sends each as a packet.
+// The other machine answers with an acknowledgement, which says which bytes
+// have arrived. The operating system keeps two figures that matter here:
+//
+// - The round trip is the time from sending a segment to its acknowledgement.
+//   A question that crosses the network waits about that long for its answer,
+//   or longer.
+// - The segments sent again. When the acknowledgement of a segment does not
+//   come in time, TCP takes the segment for lost, and sends it again:
+//
+//     sender     1 ──▶      2 ──▶ lost     (no answer)     2 ──▶
+//     receiver       ◀── has 1                                 ◀── has 2
+//                ───────────────────── time ─────────────────────────▶
+//
+//   A healthy network sends almost none again. When it sends many again, a
+//   cable or a switch loses or damages packets. Or the machines send packets
+//   larger than some part of the way can carry. The largest that a part can
+//   carry is called its MTU.
+//
+// umbra reads these figures for each frame, and its hints at the end of a run
+// point at a network that loses segments
 // (docs/adr/0025-a-run-ends-with-measured-hints.md).
 
 #pragma once
@@ -84,7 +118,8 @@ struct Received {
   std::span<const std::byte> payload;
 };
 
-// Is the tag of the messages a connection sends or receives.
+// The tag that makes a MessageCount a type of its own
+// (include/umbra/base/quantity/index.h).
 struct Message {
   using Rep = std::uint64_t;
 };
@@ -135,24 +170,22 @@ struct ProcessLinkFigures {
 // safe from any thread.
 [[nodiscard]] ProcessLinkFigures ReadProcessLinkFigures();
 
-// The state of the link under a connection. The kernel keeps it for the
-// socket (TCP_INFO, tcp(7)), and limits the socket's buffers. TCP sends a
-// stream as segments. It retransmits a segment, sends it again, when the
-// segment's acknowledgement does not come back in time. A healthy link
-// retransmits almost none. A share of retransmitted segments means a link
-// that drops or corrupts them, or a path whose MTU is smaller than its ends
-// believe.
+// The state of the link under a connection, as Linux keeps it for the socket
+// (TCP_INFO, tcp(7)). The file's description says what a segment is, and what
+// many segments sent again mean.
 struct LinkFigures {
-  // The segments sent since the connection opened, retransmissions
-  // included.
+  // The segments sent since the connection opened. One sent again counts
+  // again.
   base::quantity::SegmentCount segments_sent;
   // The segments sent again.
   base::quantity::SegmentCount segments_retransmitted;
-  // The kernel's smoothed round trip.
+  // The round trip, as a smoothed average of the kernel's measures
+  // (include/umbra/contract/pass/batch_size.h says what that is).
   std::chrono::microseconds round_trip{0};
   // The largest that a connection's send buffer may grow on this machine,
-  // under the kernel's limits. include/umbra/network/transport/
-  // tcp_transport.h says which limits. None when they cannot be read.
+  // under the kernel's limits
+  // (include/umbra/network/transport/tcp_transport.h). None when they cannot
+  // be read.
   std::optional<base::quantity::Bytes> send_buffer_ceiling;
   // The largest that a connection's receive buffer may grow, as for
   // send_buffer_ceiling.
@@ -202,8 +235,8 @@ class Connection {
   [[nodiscard]] ConnectionFigures figures() const;
 
   // The state of the link now, read from any thread. It costs a few system
-  // calls, so a caller reads it once per phase. None for a transport with
-  // no link, such as the one in memory.
+  // calls, so a caller reads it a few times per frame, and not per message.
+  // None for a transport with no link, such as the one in memory.
   [[nodiscard]] virtual std::optional<LinkFigures> link() const;
 
  protected:

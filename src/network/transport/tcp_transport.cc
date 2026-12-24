@@ -3,27 +3,28 @@
 //
 // How a coordinator node accepts its render nodes over TCP, and how a render
 // node connects to its coordinator node.
-// include/umbra/network/transport/transport.h owns the handshake.
+// include/umbra/network/transport/transport.h explains the handshake.
 //
-// The coordinator node listens at the address it is given. When that address
-// is one of the machine's own, other than the loopback's, the coordinator node
-// listens on the loopback too.
+// Where the coordinator node listens. It listens at the address that it is
+// given. If that is one address of the machine, and not the loopback, it also
+// listens on the loopback. So a render node on the same machine always reaches
+// it there.
 //
 // The coordinator node's Accept:
-// 1. Poll the listening sockets until the deadline. Accept a connection on
-//    the first socket that has one waiting.
-// 2. Read the connection's hello. The coordinator node warns about a refused
-//    connection and closes it, and the wait goes on.
-// 3. Set keepalive, TCP_NODELAY and the buffers on the connection. Send the
-//    welcome with the next render node's id.
-// 4. Send the challenge of the cluster token, then check its answer
+// 1. Wait until one of the listening sockets has a connection, or until the
+//    time is up. Take the connection from the first socket that has one.
+// 2. Read the hello. If the hello is refused, warn, close the connection, and
+//    go back to waiting. A failure in a later step does the same.
+// 3. Set keepalive, TCP_NODELAY and the buffers. Send the welcome, with the id
+//    of the next render node.
+// 4. Send the challenge of the cluster token, and check the answer
 //    (include/umbra/network/transport/token.h). Return the render node's Link.
 //
 // The render node's Connect:
 // 1. Open a socket, and set keepalive, TCP_NODELAY and the buffers.
 // 2. Connect to the coordinator node.
-// 3. Send the hello, and wait for the welcome, which gives the render
-//    node's id.
+// 3. Send the hello, and wait for the welcome, which gives the render node its
+//    id.
 // 4. Answer the challenge, and check the verdict.
 
 #include "umbra/network/transport/tcp_transport.h"

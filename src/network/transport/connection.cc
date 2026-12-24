@@ -1,33 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a Connection frames messages over the stream its subclass moves, and
-// counts them. See include/umbra/network/transport/connection.h.
+// How a Connection sends and receives whole messages over the stream of bytes
+// that its subclass moves, and how it counts them. What it counts, and why, is
+// in include/umbra/network/transport/connection.h.
 //
 // Send:
-// 1. Check the kind and the payload's length against MaxPayload.
-// 2. Under the send lock, write the header and then each part. Flush only
-//    after the last part, so a small message leaves in one TCP segment.
-// 3. Write each part with one WriteSome call after another. Count the bytes
-//    as each call writes them. A send blocked on a peer that reads nothing
-//    then shows as a count that stands still.
-// 4. Count the time from the first write to the end of the last. Count the
-//    message once it is sent whole.
-// 5. On a failed write, close the connection. The stream then holds part of
-//    a message, which no reader can follow.
+// 1. Check the kind, and check the payload's length against the kind's
+//    MaxPayload.
+// 2. Take the send lock, so that no other message mixes with this one. Write
+//    the header, and then each part of the payload. Say with each piece whether
+//    more follows. TCP can then send a small message in one packet, and not the
+//    header alone first.
+// 3. One WriteSome may take only some of the bytes. So call it again until none
+//    is left, and count the bytes of each call at once. When a send waits for a
+//    peer that reads nothing, its count stands still, and others can see it.
+// 4. Count the time from the first write to the end of the last, even when a
+//    write fails. Count the message only when it is sent whole.
+// 5. If a write fails, close the connection. The stream then ends with part of
+//    a message. The peer would take what comes next for the rest of it.
 //
 // Receive:
-// 1. Under the receive lock, forget the message the last Receive returned.
-// 2. Read what arrives into the FrameReader's space. Stop when the message
-//    is whole, the stream ends or the deadline passes. A message keeps what
-//    arrived of it across calls that time out.
-// 3. Count the time from the first bytes of the message that this call
-//    reads, to the call's end. When the message began in an earlier call,
-//    count from this call's start.
+// 1. Take the receive lock. Forget the message that the last Receive returned.
+// 2. Read what arrives into the space that the FrameReader gives. Stop when the
+//    message is whole, the stream ends or the time is up. When the time is up,
+//    the part that has arrived stays, and the next Receive goes on from it.
+// 3. Count the time from the first bytes of the message to the end of this
+//    call. If an earlier call read the first bytes, count from the start of
+//    this one.
 // 4. On an error, close the connection.
 //
-// Every count of bytes, and every stall, is added twice: to the
-// connection's own figures, and to the process's sums.
+// Each count of bytes and each stall is added twice: to the figures of the
+// connection, and to the sums of the process.
 
 #include "umbra/network/transport/connection.h"
 

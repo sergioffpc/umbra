@@ -1,33 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the handshake's messages are written, read and checked.
+// How the messages of the handshake are laid out in bytes, read and checked.
 //
-// 1. A greeting's payload is the magic "UMBR", then the role and the
-//    render node's id, then the build. The role and the id are each a
-//    little-endian 32-bit number. The build is its version and its commit.
-//    Each is a little-endian 32-bit length, then that many bytes of
-//    printable ASCII. A hello's host follows the commit, laid out the same
-//    way. A greeting that names no host ends at the commit
-//    (docs/adr/0077-a-hello-names-the-render-nodes-host.md).
-// 2. The reader checks a greeting in this order:
-//    a. The magic comes first. A peer that is not umbra is refused before
-//       its bytes are read as a greeting.
-//    b. Each length must be within its limit: kMaxBuildFieldBytes for a
-//       string of the build, and 1 to kMaxHostBytes for the host. The
-//       reader checks it before it reads the bytes the length counts.
-//    c. Each byte of a string must be printable. A peer's build and its
-//       host then reach the log as text.
-//    d. No byte may follow the host, or the commit of a greeting without
-//       one.
-// 3. The end then compares the peer's build with its own. Two builds refuse
-//    each other, and the error names both. The role and the id come
-//    after, since only the same build sends them.
-// 4. The challenge, the answer and the verdict of the cluster token each
-//    have a fixed size. Each is a little-endian 32-bit field, then a nonce,
-//    a proof, or both. The reader refuses a payload of another size, or a
-//    field out of its range. src/network/transport/authentication.cc checks the
-//    proofs.
+// 1. A greeting is a few numbers and strings, one after the other. Each number
+//    takes 4 bytes, the lowest first. Each string is its length, as such a
+//    number, and then its bytes. This is the hello of the build "1.2" at commit
+//    "abc", from the host "render-01"
+//    (docs/adr/0077-a-hello-names-the-render-nodes-host.md):
+//
+//      55 4d 42 52                             the magic, "UMBR"
+//      01 00 00 00                             the role, 1
+//      00 00 00 00                             the render node's id, 0
+//      03 00 00 00  31 2e 32                   the version, "1.2"
+//      03 00 00 00  61 62 63                   the commit, "abc"
+//      09 00 00 00  72 65 6e 64 65 72 2d 30 31 the host, "render-01"
+//
+//    A greeting that names no host, such as a welcome, ends at the commit.
+// 2. The bytes come from a peer that may be anything. So the reader checks a
+//    greeting in this order:
+//    a. The magic must be there. A peer that is not umbra is refused here.
+//    b. Each length must be within its limit: kMaxBuildFieldBytes for a string
+//       of the build, and 1 to kMaxHostBytes for the host. The reader checks
+//       the length before it reads the bytes that the length counts.
+//    c. Each byte of a string must be a printable character. The build and the
+//       host of a peer go to the log, so they must be text.
+//    d. No byte may follow the host, or the commit of a greeting without one.
+// 3. The end then compares the peer's build with its own. If the two differ, it
+//    refuses the peer, and the error names both. Only after that does it look
+//    at the role and the id.
+// 4. The challenge, the answer and the verdict of the cluster token each have a
+//    fixed size. Each is a number, and then a nonce, a proof or both. The
+//    reader refuses a payload of another size, or a number that means nothing.
+//    src/network/transport/authentication.cc checks the proofs.
 
 #include "handshake.h"
 

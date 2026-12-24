@@ -1,81 +1,92 @@
 # transport
 
-The `transport` module is the transport between a coordinator node and its
-render nodes. It holds three things:
+How a coordinator node and its render nodes talk over a network. The
+coordinator node is the process that directs a render. The render nodes are
+other processes, often on other machines, that do the work. Each render node
+opens one connection to its coordinator node, and every message between the two
+crosses it
+([ADR 0037](../../../docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)).
 
-- the one connection that a render node opens to its coordinator node;
-- the framing of every message on that connection;
-- the handshake that opens the connection.
+## From a connection to a message
 
-The handshake refuses a peer of another build of umbra. The protocol has no
-version of its own, so the build is all that the two ends compare. Then each
-end proves that it holds the cluster token.
+1. The coordinator node listens at an address and a port (`TcpListener`). A
+   render node connects to it (`TcpDialer`). TCP gives the two a stream of
+   bytes in each direction, whole and in order.
+2. The handshake tells each end who is at the other. The render node sends a
+   hello, and the coordinator node answers with a welcome. Both hold the build
+   of umbra that sends them. Two different builds refuse each other
+   ([ADR 0031](../../../docs/adr/0031-a-cluster-runs-one-build-of-umbra.md)).
+3. Each end proves that it holds the cluster token, the secret of the cluster's
+   machines, without sending it
+   ([ADR 0038](../../../docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)).
+4. Each end gets a `Link`: the connection, the render node's id and host, and
+   the address of the other end.
+5. From then on, either end sends messages through the `Connection`. Each
+   message crosses in a frame, with a header that says how long the message is
+   and what kind it is.
 
-The transport runs over TCP between machines. The tests also run it in
-memory, in one process, with no network. That transport in memory is a test
-double that lives with the tests, in
-`tests/network/transport/in_memory_transport.h`. The tests of `transport`,
-`protocol`, `service` and `run` link it as
-`umbra_network_transport_test_support`, and so does the connection
-benchmark.
+What the messages after the handshake say is not decided here, but in
+`network/protocol`.
 
-The module depends on `core`, `quantity`, `identity` and `diagnostic`. It
-depends on `bridge::sodium` too, for the token's HMAC-SHA-256 and its
-random nonces. An endpoint's address and port are `identity`'s
-(`include/umbra/base/identity/network.h`). The build that a greeting
-carries is `core`'s `Build` (`include/umbra/base/core/build.h`).
+The token proves that the other end belongs, as the connection opens. The
+messages after that are not encrypted, and carry no proof of who sent them. A
+cluster on a network that others can reach runs inside a private network or a
+VPN.
 
-The decisions behind it:
+## The module
 
-- `docs/adr/0022-remote-devices-are-reached-over-tcp.md`
-- `docs/adr/0024-workers-find-their-coordinator-by-mdns.md`
-- `docs/adr/0031-a-cluster-runs-one-build-of-umbra.md`
-- `docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`
-- `docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md`
-- `docs/adr/0057-the-protocol-has-no-version-of-its-own.md`
-- `docs/adr/0077-a-hello-names-the-render-nodes-host.md`
+The module depends on `core`, `quantity`, `identity` and `diagnostic`. It also
+depends on `bridge::sodium`, for the tags that prove the token and for random
+bytes.
 
-## Public headers
+Public headers (`include/umbra/network/transport/`):
 
-In `include/umbra/network/transport/`:
+- `transport.h`: `Endpoint`, the address and port of a process, `Link`, and
+  `Listener`, the coordinator node's end of any transport. This file owns what
+  a connection is, and the handshake.
+- `frame.h`: the header of a message, and `FrameReader`, which puts messages
+  together again from the stream. This file owns message framing, and the order
+  of a number's bytes.
+- `message.h`: the kinds of message, and the largest payload of each. The
+  receiver checks the length before it makes room for the message. The file
+  also gives the sizes of the handshake's messages.
+- `connection.h`: `Connection`, which sends and receives whole messages from any
+  thread, and counts what crosses. Over TCP, it also gives the state of the
+  link: the segments sent and those sent again, the round trip, and how far the
+  buffers may grow. This file owns those figures.
+- `token.h`: `ClusterToken`, checked as it is read and wiped after use. This
+  file owns the challenge and response, and says what the token does not
+  protect.
+- `tcp_transport.h`: `TcpListener` and `TcpDialer`, over TCP on IPv4. This file
+  owns how umbra sets up TCP: small messages that leave at once, buffers that
+  hold enough bytes in flight, and keepalive.
 
-- `message.h`: the kinds of message, and the largest payload of each. A
-  receiver checks the payload's length before it reads the payload. The file
-  also gives the largest greeting, and the longest string of its build. It
-  gives the sizes of the token's nonces, proofs and messages too.
-- `frame.h`: the frame of a message, little-endian. The frame's header holds
-  the payload's length and the message's kind. The file also holds the reader
-  that rebuilds messages from a stream of bytes.
-- `connection.h`: a render node's one connection. It sends and receives
-  framed messages, from any thread. It counts the messages, bytes and time
-  that cross it. It counts the bytes sent as each byte leaves, so a send
-  blocked on a peer that reads nothing shows. Over TCP, the connection also
-  gives the state of its link:
-  - the segments sent, and those sent again;
-  - the round trip;
-  - how far this machine lets a connection's buffers grow.
-- `transport.h`: the handshake, and `Endpoint`, the address and port of a
-  machine. It also declares a render node's `Link` of one connection, and
-  the interface of the coordinator node's end, `Listener`.
-- `token.h`: the cluster token. It says how the token's text is checked and
-  its bytes wiped. It owns the challenge and response with which both ends
-  prove that they hold the token.
-- `tcp_transport.h`: the transport over TCP on IPv4. The coordinator node's
-  end is `TcpListener`, and the render node's end is `TcpDialer`. Their
-  connections set `TCP_NODELAY` and keepalive. Their socket buffers are
-  sized for the bandwidth times the round trip, for the films.
+Private headers (`src/network/transport/`):
 
-## Private headers
+- `handshake.h`: sends, reads and checks the messages of the handshake. It uses
+  no cryptography, so the fuzz target of these messages needs none.
+- `authentication.h`: each end's steps of the token's exchange, which make and
+  check the proofs.
+- `tcp_connection.h`: a `Connection` over a socket, and the options of the
+  socket.
+- `bytes.h`: numbers as bytes, and back.
 
-In `src/network/transport/`:
+## Tests
 
-- `handshake.h`: the greetings, and the token's challenge, answer and
-  verdict, which both transports exchange. A hello names the render node's
-  host after its build. A welcome ends at the build, the layout that every
-  build reads. It reads and writes them with no
-  cryptography, so the fuzz target needs none.
-- `authentication.h`: each end's steps of the token's exchange. It computes
-  and checks the proofs.
-- `tcp_connection.h`: a connection over a socket, and the socket options of
-  a render node's connection.
-- `bytes.h`: the protocol's little-endian integers.
+The tests also run the transport in memory, in one process and with no network
+(`tests/network/transport/in_memory_transport.h`). umbra itself never runs over
+it. The tests of `transport`, `protocol`, `service` and `run` link it as
+`umbra_network_transport_test_support`, and so does the connection benchmark.
+
+## Decisions
+
+The other decisions behind the module:
+
+- [ADR 0022](../../../docs/adr/0022-remote-devices-are-reached-over-tcp.md):
+  other machines are reached over TCP.
+- [ADR 0024](../../../docs/adr/0024-workers-find-their-coordinator-by-mdns.md):
+  how a render node finds its coordinator node.
+- [ADR 0057](../../../docs/adr/0057-the-protocol-has-no-version-of-its-own.md):
+  the messages have no version. The build is all that two ends compare.
+- [ADR 0077](../../../docs/adr/0077-a-hello-names-the-render-nodes-host.md): a
+  hello names the render node's host.
