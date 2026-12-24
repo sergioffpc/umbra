@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A Connection over a TCP socket, and the socket calls that open one. This
-// file also sets the socket options of a render node's connection:
-// keepalive, TCP_NODELAY and the buffers.
-// include/umbra/network/transport/tcp_transport.h explains these options.
+// A Connection over a TCP socket, and the calls to the operating system that
+// open one. A socket is one end of a connection, as a program holds it. This
+// file also sets the options of a render node's connection: keepalive,
+// TCP_NODELAY and the size of the buffers.
+// include/umbra/network/transport/tcp_transport.h explains them.
 
 #pragma once
 

@@ -1,27 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How each end proves it holds the cluster token, and checks the other
-// end's proof. include/umbra/network/transport/token.h owns the exchange.
+// How each end makes its proof that it holds the cluster token, and checks the
+// proof of the other. include/umbra/network/transport/token.h explains the
+// exchange, and why each part of a proof is there.
 //
-// 1. Each proof is an HMAC-SHA-256 tag keyed by the token. The tag covers
-//    a label that names the proving end, then the other end's nonce, then
-//    this end's nonce. The render node also adds the payload of its hello.
-//    With Nc the coordinator node's nonce and Nr the render node's, the two
-//    proofs cover these bytes:
+// 1. A proof is an HMAC-SHA-256 tag, with the token as its key
+//    (include/umbra/base/bridge/sodium/sodium.h). With Nc the coordinator
+//    node's nonce, Nr the render node's, and ‖ for bytes one after the other,
+//    the two proofs are the tags of these bytes:
 //
 //      render node:       "umbra render node proof" ‖ Nc ‖ Nr ‖ hello
 //      coordinator node:  "umbra coordinator proof" ‖ Nr ‖ Nc
 //
-//    Every field after the label has a fixed size, except the hello, which
-//    comes last. So no two messages are the same bytes.
-// 2. An end checks a proof by computing the expected one. It compares the
+//    The hello is the payload of the render node's greeting. The parts have no
+//    separator between them, and need none. Each label and each nonce has a
+//    fixed size, and the hello comes last. So the same bytes cannot be cut into
+//    parts in a second way.
+// 2. To check a proof, an end computes the right one itself. It compares the
 //    two in constant time (base::bridge::sodium::EqualsInConstantTime).
-// 3. The ends compare the TokenHeld fields before any proof. Both ends
-//    refuse a token on one end alone. The coordinator node's verdict says why.
-// 4. When neither end holds a token, both still draw and send nonces, and
-//    the proofs are all zeros. The exchange keeps its shape, and proves
-//    nothing.
+// 3. Before any proof, each end compares whether the two hold a token. If only
+//    one does, both refuse, and the verdict of the coordinator node says why.
+// 4. When neither holds one, both draw and send their nonces all the same, and
+//    the proofs are all zeros. The messages keep one shape, and prove nothing.
 
 #include "authentication.h"
 

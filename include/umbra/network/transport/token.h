@@ -1,74 +1,104 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The cluster token: the secret that every machine of a cluster holds. With
+// The cluster token: a secret text that every machine of a cluster holds. With
 // it, a coordinator node and a render node prove to each other that both belong
 // to the cluster, as their connection opens
-// (docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md).
-// This file owns the token's challenge and response. The greetings before
-// them are in include/umbra/network/transport/transport.h.
+// (docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md). This
+// file owns that proof, called challenge and response.
 //
-// Why a challenge. The cluster token itself never crosses the network. A
-// peer that sent it would hand it to whoever reads the network. Instead,
-// each end proves that it holds the token. The proof is an HMAC-SHA-256
-// tag (include/umbra/base/bridge/sodium/sodium.h), keyed by the token. It
-// covers a message that the other end chose: a nonce, random bytes drawn for
-// this one connection.
+// The problem. A coordinator node waits for render nodes on a network. Any
+// machine that can reach it can open a connection. A stranger could take work,
+// and send back wrong pixels that end up in the image. Or a stranger could play
+// the coordinator node, and have a render node open a scene that the stranger
+// names. So each end must know that the other belongs to the cluster.
 //
-// Without the token, no one can compute the tag of a nonce. A tag seen on
-// an earlier connection proves nothing on this one, whose nonce is new. So
-// replaying an old answer fails. A nonce of 256 bits from the system's
-// secure random generator is never drawn twice.
+// A shared secret. The operator gives all the machines of the cluster the same
+// token. An end that knows the token belongs. But it cannot send the token to
+// show that it knows it: whoever reads the network would then know it too. So
+// the token itself never crosses the network. What crosses is a tag that only
+// a holder of the token can compute.
 //
-// The exchange, after the welcome (kChallenge, kAnswer and kVerdict in
-// include/umbra/network/transport/message.h):
+// The tag. A message authentication code makes a tag of 32 bytes from a key and
+// a message (include/umbra/base/bridge/sodium/sodium.h explains it). The key
+// here is the token. The other end holds the same token, computes the tag of
+// the same message, and compares the two. Nobody can make the right tag of a
+// new message without the token, and the tag does not give the token away.
+//
+// Why a challenge. If the message were always the same, the tag would be too. A
+// stranger could record it on one connection, and send it on the next. This is
+// a replay. So the other end chooses part of the message. It draws 32 random
+// bytes for this one connection, a nonce, and asks for the tag of them. That is
+// the challenge, and the tag is the response. A recorded tag is the tag of an
+// old nonce, and is wrong for the new one. A nonce of 32 bytes has 2²⁵⁶
+// possible values, so in practice the same one is never drawn twice.
+//
+// The exchange. Each end challenges the other, after the hello and the welcome
+// (include/umbra/network/transport/transport.h). Nc is the coordinator node's
+// nonce, Nr is the render node's, and ‖ puts bytes one after the other:
 //
 //   render node                              coordinator node
-//                                    ◄────   challenge: has a token, Nc
-//   answer: has a token, Nr,         ────►   checks the proof, in constant
-//     HMAC(token, "umbra render node             time
-//          proof" ‖ Nc ‖ Nr ‖ hello)
-//                                    ◄────   verdict: accepted,
-//   checks the proof, in constant              HMAC(token, "umbra coordinator
-//   time                                            proof" ‖ Nr ‖ Nc);
+//                                    ◀────   challenge: has a token, Nc
+//   answer: has a token, Nr,         ────▶   checks the tag
+//     tag("umbra render node proof"
+//         ‖ Nc ‖ Nr ‖ hello)
+//                                    ◀────   verdict: accepted,
+//   checks the tag                             tag("umbra coordinator proof"
+//                                                  ‖ Nr ‖ Nc);
 //                                              or refused, and why
 //
-// Nc is the coordinator node's nonce, and Nr the render node's. The render
-// node's proof covers its hello, the identity it sent. So the render node
-// vouches for the build it claimed. The coordinator node proves itself too,
-// over the render node's nonce. So a render node never renders for a
-// coordinator node that lacks the token. The two proofs begin with different
-// labels, so neither proof is ever the other. A peer cannot reflect a
-// coordinator node's proof back at it as a render node's.
+// Both ends compare the tags in constant time. So the time that a refusal takes
+// tells a stranger nothing about how much of a guess was right.
 //
-// Both ends say whether they hold a token:
+// What each tag covers. Every part of the message is there for a reason:
 //
-// - Two ends without a token connect, and the cluster is open to any
-//   machine that reaches it.
-// - An end with a token refuses an end without one, and the other way
-//   round. Each end names why.
+// - The other end's nonce makes the tag new for this connection.
+// - The label, the text in quotes, says which end made the tag. So a tag that
+//   one end makes is never right as the other's. A stranger gains nothing by
+//   sending an end's own tag back to it.
+// - The hello holds the build and the host that the render node claims. If
+//   someone changes the hello on its way, the tag is wrong. The coordinator
+//   node's tag does not cover its welcome.
 //
-// A render node may find its coordinator node's token missing, or present when
-// its own is not. The render node still sends its answer, so that the
-// coordinator node's warning names why too. Then the render node fails.
+// The coordinator node proves itself too. So a render node with a token never
+// renders for a coordinator node that lacks it.
 //
-// What the token does not do. The token authenticates the two ends when
-// the connection opens. It neither encrypts nor authenticates the messages
-// after that, since the films are hundreds of megabytes per frame. A peer
-// that can change the traffic in flight can relay a handshake, then alter
-// what follows it. A cluster on a network that it does not trust runs
-// inside a private network or a VPN. That network gives the
-// confidentiality that the token does not.
+// A token on one end only. Each end first says whether it holds a token:
+//
+// - Both hold one: they prove it to each other, as above.
+// - Neither does: they connect. The cluster is open to any machine that reaches
+//   it.
+// - Only one does: they refuse each other, and each end names the reason. The
+//   render node sends its answer even then, so that the coordinator node can
+//   name it too.
+//
+// What the token does not do.
+//
+// - It hides nothing. The messages after the handshake are not encrypted, so
+//   whoever can read the network can read them.
+// - It proves who is there only as the connection opens. The later messages
+//   carry no tag, since the films are hundreds of megabytes per frame. Someone
+//   who can change the traffic between two true machines can let their
+//   handshake pass, and then change what follows.
+// - It does not tell the machines of a cluster apart, since they all hold the
+//   same one.
+// - It is only as strong as its text. Someone who records an exchange has the
+//   nonces and the tag, and can try one guess after another on a machine of
+//   their own. A long random token cannot be found that way, and a word can.
+//   umbra checks the length of a token, and not that it is random.
+//
+// So a cluster whose network carries strangers runs inside a private network or
+// a VPN, which encrypts what crosses. The token does not replace it.
 //
 // Sources:
-// - A. J. Menezes, P. C. van Oorschot and S. A. Vanstone, "Handbook of
-//   Applied Cryptography", CRC Press, 1996, section 10.3.1 (challenge-
-//   response by symmetric-key techniques, with nonces) and 10.3.1(iii)
-//   (mutual authentication with a keyed one-way function);
-//   https://cacr.uwaterloo.ca/hac/.
-// - H. Krawczyk, M. Bellare and R. Canetti, "HMAC: Keyed-Hashing for
-//   Message Authentication", RFC 2104, IETF, 1997,
-//   https://www.rfc-editor.org/rfc/rfc2104; the tag each end computes.
+// - A. J. Menezes, P. C. van Oorschot and S. A. Vanstone, "Handbook of Applied
+//   Cryptography", CRC Press, 1996, https://cacr.uwaterloo.ca/hac/; section
+//   10.3.1, nonces, and section 10.3.2(ii), challenge and response with a keyed
+//   one-way function. The exchange follows its protocol SKID3. It covers a
+//   label where SKID3 covers the name of an end, and adds the hello.
+// - H. Krawczyk, M. Bellare and R. Canetti, "HMAC: Keyed-Hashing for Message
+//   Authentication", RFC 2104, IETF, 1997,
+//   https://www.rfc-editor.org/rfc/rfc2104; the tag that each end computes.
 
 #pragma once
 
@@ -86,8 +116,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::network::transport {
 
-// The fewest characters of a token. A token shorter than 16 characters is
-// too short to trust as unguessable. For scale, 128 random bits take 32
+// The fewest characters of a token. A shorter one is too easy to find by
+// trying every text of its length. 16 is a floor, and not a good length: a
+// token of 128 random bits, which nobody can find that way, takes 32
 // hexadecimal digits, or 22 characters of base64.
 inline constexpr std::size_t kMinTokenBytes = 16;
 

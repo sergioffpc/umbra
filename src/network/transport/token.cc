@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a cluster token is read from its text and kept. The reader checks
-// the text character by character. An error then names what is wrong
-// without echoing the token. The token's bytes are wiped
-// (base::bridge::sodium::Wipe) before their memory is freed or reused. The
-// challenge-response that the token keys is in
-// include/umbra/network/transport/token.h.
+// How a cluster token is read from its text, and wiped after its use.
+// include/umbra/network/transport/token.h explains what the token is for.
+//
+// The reader checks the length of the text, and then each character. An error
+// says what is wrong and at which position, and never shows the token, since
+// errors reach the terminal and the logs. Before the memory of a token is freed
+// or used again, its bytes are overwritten (base::bridge::sodium::Wipe). Freed
+// memory would otherwise keep the secret.
 
 #include "umbra/network/transport/token.h"
 

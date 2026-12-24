@@ -13,8 +13,9 @@
 //   sustains. BM_Throughput measures it as bytes_per_second.
 // - Small messages, such as a block request and its block, wait for their
 //   answer. The round trip bounds them: the time from a send to the peer's
-//   reply. BM_RoundTrip measures it as p50_us and p99_us. These are the
-//   median and the 99th percentile of its iterations, in microseconds.
+//   reply. BM_RoundTrip measures it as p50_us and p99_us, in microseconds. Half
+//   of the round trips take no longer than p50_us, the median. Of every 100,
+//   99 take no longer than p99_us, the 99th percentile.
 //
 // A large round trip times both: two transfers back to back.
 //

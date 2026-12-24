@@ -1,29 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The messages that a coordinator node and its render nodes exchange
-// (docs/adr/0022-remote-devices-are-reached-over-tcp.md). This file owns
-// the kind of every message, and the largest payload each kind may carry.
+// The kinds of message that a coordinator node and its render nodes exchange,
+// and how large each may be. This file owns both.
 //
-// The protocol has no version of its own. Every machine of a cluster runs
-// one build of umbra
-// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md). The greetings carry
-// the build, and refuse a peer of another build. So both ends of a
-// connection that gets past the greetings run the same code. A change to
-// the kinds, their numbers or their payloads needs only a new build
+// Why a message has a kind. A message arrives as a run of bytes. The same bytes
+// could be a request for work or a piece of an image. So each message carries a
+// number, its kind, that says what it is and so how to read it. The kind and
+// the length go before the message, in the frame's header
+// (include/umbra/network/transport/frame.h).
+//
+// Why a kind has a limit. The receiver has to make room for a message before it
+// can read it. The header tells it how much. But the peer writes the header,
+// and the peer may be broken, or not umbra at all. A web browser sends text.
+// The first 8 characters of its request, "GET / HT", read as a length, claim
+// about 6 billion gigabytes. So each kind has a largest payload (MaxPayload).
+// The receiver checks the kind and the length before it allocates anything, and
+// refuses an unknown kind, or a length over the limit.
+//
+// No version. Every machine of a cluster runs the same build of umbra
+// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md). The first two messages,
+// the hello and the welcome, carry the build, and two different builds refuse
+// each other (include/umbra/network/transport/transport.h). So two ends that
+// get past them have the same kinds, with the same numbers and payloads. A
+// change to any of those needs only a new build
 // (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
 //
-// A few things stay the same in every build: the frame's header, the
-// numbers of kHello and kWelcome, and the greeting's layout. So two builds
-// can read each other's greeting, and refuse each other. The host at a
-// hello's end is the one field a build may lack
-// (docs/adr/0077-a-hello-names-the-render-nodes-host.md).
+// A few things stay the same in every build, so that two builds can read each
+// other's hello and welcome, and refuse each other:
 //
-// Every message is framed by its length and its kind
-// (include/umbra/network/transport/frame.h). A receiver reads the kind and the
-// length before the payload. So it refuses an unknown kind, or a length beyond
-// the kind's largest, before it allocates anything. A peer that is not umbra,
-// or is broken, cannot make it allocate gigabytes.
+// - the header of a frame;
+// - the numbers of kHello and kWelcome;
+// - the layout of the two, except for the host at the end of a hello, which a
+//   build may lack (docs/adr/0077-a-hello-names-the-render-nodes-host.md).
 //
 // A new kind is one enumerator here, and one case each in MaxPayload and
 // MessageKindName. The compiler rejects a switch that misses a kind.
@@ -72,13 +81,14 @@ inline constexpr std::uint64_t kMaxHostBytes = 255;
 inline constexpr std::uint64_t kMaxGreetingBytes =
     12 + (2 * (4 + kMaxBuildFieldBytes)) + (4 + kMaxHostBytes);
 
-// The bytes of a nonce of the token's challenge and of its answer: 256 bits
-// from the system's random generator (include/umbra/network/transport/token.h).
-// 128 bits already make two of a cluster's connections never draw the same
-// nonce.
+// The bytes of a nonce of the token's challenge and of its answer. A nonce is
+// 256 random bits, drawn for one connection
+// (include/umbra/network/transport/token.h). Half as many would be enough for
+// no two connections of a cluster to draw the same one.
 inline constexpr std::uint64_t kNonceBytes = 32;
 
-// The bytes of a proof of the cluster token: an HMAC-SHA-256 tag.
+// The bytes of a proof of the cluster token: an HMAC-SHA-256 tag
+// (include/umbra/base/bridge/sodium/sodium.h).
 inline constexpr std::uint64_t kProofBytes = 32;
 
 // The bytes of a challenge's payload: whether the coordinator node holds a
@@ -112,8 +122,8 @@ enum class MessageKind : std::uint32_t {
   // refused, so a frame of zeros is refused too.
   kNone = 0,
   // The first message of a connection, from the render node that opened
-  // it. It says who the render node is, on which host, and what the
-  // connection is for. A greeting, of at most kMaxGreetingBytes.
+  // it. It says what the connection is for, the render node's build and its
+  // host. A greeting, of at most kMaxGreetingBytes.
   kHello = 1,
   // The coordinator node's answer to a hello: its own build, and the render
   // node's id. A greeting, of at most kMaxGreetingBytes. When the builds

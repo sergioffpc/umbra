@@ -35,9 +35,9 @@
 //
 // A close in memory is gentler than a TCP close. The end that closes drops
 // the bytes it has not read. Its peer still receives every byte that the end
-// sent. Over TCP, an end that closes with bytes unread sends a reset. The
-// reset may drop bytes still on their way to the peer. Without SetRoom, a
-// Send in memory never waits for room.
+// sent. Over TCP, an end that closes with bytes unread sends a reset, which
+// ends the connection at once. The reset may drop bytes still on their way to
+// the peer. Without SetRoom, a Send in memory never waits for room.
 
 #pragma once
 
