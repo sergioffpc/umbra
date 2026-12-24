@@ -1,100 +1,132 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The table of render vars, one row a source. The render delegate and the
-// coordinator node read it. A row gives the var's AOV name, the source a device
-// renders for it, its channels, what a film holds of it, and whether the
-// denoise reads it. This file also gives the image a render product renders.
+// What the image files of a render hold. This file owns what a render product,
+// a render var, a channel, alpha and a light path expression are. It also holds
+// the table of render vars.
 //
-// Render products and render vars. A render writes render products. A render
-// product is an image file, an OpenEXR file in umbra. Each product holds
-// render vars. A render var is one quantity per pixel of the product's data
-// window. A var is a layer of the file, named after the var. The var "color"
-// gives the channels color.R, color.G, color.B and color.A.
+// Render products. A render product is one image file that a render writes. In
+// umbra it is an OpenEXR file. A render may write several, such as one for each
+// of two cameras.
 //
-// The stage authors them with the UsdRender schema:
-// - A RenderSettings prim names its products, the RenderProduct prims.
-// - A RenderProduct prim gives its file, camera, resolution and data window.
-//   It lists its vars, the RenderVar prims, in orderedVars.
-// - A RenderVar prim says where its quantity comes from, in two attributes:
-//   sourceType and sourceName. umbra reads the source types raw, lpe and
-//   primvar.
+// The problem. A color is not all that people need of an image. Someone may
+// want to add fog to it later, and fog is thicker over things that are far
+// away. The color alone does not say how far away anything is. The renderer
+// knows, since it has followed rays to every surface seen.
 //
-// The source types differ in what sourceName holds:
-// - raw: sourceName names a quantity the renderer knows, such as "color" or
-//   "depth".
-// - lpe: sourceName is a light path expression. This is a regular expression
-//   over the events of a light path: C the camera, R a reflection, D a
-//   diffuse reflection, L a light. "C<RD>L" matches the light that reaches
-//   the camera after exactly one diffuse reflection.
-// - primvar: sourceName names a primvar, a value the mesh carries over its
-//   surface. An example is "st", the texture coordinates. The var's dataType
-//   gives its number of channels.
+// Render vars. So a render product may hold more than one image of the same
+// view. Each is a render var: one quantity, such as the color or the distance,
+// with a value for every pixel. All vars of a product cover the same pixels:
 //
-// Channels. A channel is one number per pixel, under a name. A pixel holds a
-// list of channels, not one color. A photograph holds three, R, G and B, and
-// often A, its alpha. An OpenEXR file holds as many channels as it is given,
-// each named. A var takes the channels its quantity needs:
-// - color: four, R, G, B and the alpha A;
-// - albedo: three, R, G and B;
-// - normal: three, X, Y and Z;
-// - depth: one, Z.
+//   beauty.0012.exr, a render product
+//     ├── color     how much light reaches each pixel
+//     ├── depth     how far away the surface seen is
+//     └── normal    which way that surface faces
 //
-// A product with those four vars holds eleven channels per pixel. Its file
-// sorts them by name, albedo.R to normal.Z, whatever the order of the vars
-// (see include/umbra/base/bridge/oiio/oiio.h).
+// Channels. A value may take more than one number. A color takes three, one
+// each for red, green and blue. A channel is one such number per pixel, under
+// a name of its own. In the file, the channels of a var form a layer, and carry
+// the var's name (include/umbra/coordinator/image/channels.h). A product of
+// four vars holds, for example:
 //
-// The channels beyond the color let a product serve more than display:
-// - The denoiser removes the color's noise better given the albedo and the
-//   normal. They tell it a true edge or texture from noise (see
-//   include/umbra/coordinator/image/denoiser.h).
-// - A compositor adds fog or depth of field from the depth. It relights a
-//   little from the normal. Neither needs a new render.
-// - A wrong normal or albedo shows a bug that the color hides.
+//   var       channels                              how many
+//   color     color.R, color.G, color.B, color.A    4
+//   albedo    albedo.R, albedo.G, albedo.B          3
+//   normal    normal.X, normal.Y, normal.Z          3
+//   depth     depth.Z                               1
 //
-// A var's channels live in a render buffer, which holds 1 to 4 float32
-// channels per pixel (see
-// include/umbra/render/frontend/delegate/render_pass.h). A var whose quantity
-// has more components is left out. The file stores each channel as a 16-bit
-// half or a 32-bit float (see ChannelType in
+// Together they are 11 channels, so 11 numbers per pixel. The file sorts them
+// by name, whatever the order of the vars
+// (include/umbra/base/bridge/oiio/oiio.h). It stores each as a 16-bit or a
+// 32-bit float (ChannelType in
 // include/umbra/contract/product/render_product.h).
-// include/umbra/coordinator/image/channels.h names the channels.
 //
-// What each quantity is. Every value is per pixel: the mean of the pixel's
-// samples, placed by the pixel filter (see
-// include/umbra/render/backend/pixel/pixel_filter.h). Every quantity but the
-// color is taken at the first hit, the first surface each camera ray hits.
-// - color: the radiance L that reaches the camera through the pixel, and its
-//   alpha. Radiance is the flux a ray carries per unit projected area and
-//   per unit solid angle (see include/umbra/render/frontend/delegate/light.h).
-//   It is in W/(m²·sr), per channel of the reference color space, ACEScg. The
-//   alpha is the pixel's coverage, in [0, 1]. A film holds the color in CIE
-//   XYZ. The color becomes ACEScg once the film is folded (see
-//   include/umbra/coordinator/image/film_color.h). The color is the direct
-//   light (include/umbra/render/backend/integrator/direct_light.h).
-// - denoised: the denoised color, with the color's alpha. The denoiser
-//   computes it from the color, the albedo and the normal once the whole
-//   image is rendered (see include/umbra/coordinator/image/denoiser.h). No
-//   device renders it.
-// - depth: the distance along the camera ray to the first hit, in meters.
-// - normal: the shading normal of the first hit, in world space. It is a
-//   unit vector whose components are in [-1, 1].
-// - albedo: the diffuse reflectance of the first hit, per channel, in
-//   [0, 1]. It is the fraction of the light that a perfectly diffuse surface
-//   of the hit's material would reflect.
-// - lpe and primvar: umbra reads their expression or primvar's name. No
-//   device renders them, so their render buffers stay at 0.
+// The quantities. A pixel takes many samples, and each follows one ray from the
+// camera. The value of a var is the mean over the pixel's samples
+// (include/umbra/render/backend/pixel/accumulation.h). The pixel filter says
+// where around the pixel's center the samples lie
+// (include/umbra/render/backend/pixel/pixel_filter.h). All but the color
+// describe the first hit: the first surface that the camera's ray meets.
 //
-// The albedo and the normal are the denoise's auxiliary features. A product
-// with a denoised var renders them, whether or not it has vars of them (see
-// include/umbra/contract/product/buffer_layout.h).
+// - color: the light that reaches the camera through the pixel, and the alpha.
+//   The light is a radiance, in nits, as the camera's exposure scales it
+//   (include/umbra/render/frontend/delegate/light.h). It holds the direct
+//   light, and the light that comes by way of other surfaces
+//   (include/umbra/render/backend/integrator/indirect_light.h). The file has it
+//   in ACEScg (include/umbra/base/colorimetry/colorimetry.h).
+// - depth: the distance to the first hit along the ray, in meters. When any of
+//   the pixel's rays meets nothing, the depth is infinite.
+// - normal: the direction that the first hit faces, in world space, on the side
+//   that the ray comes from. It is the normal of the shape itself, the
+//   geometric normal. Each component is within [−1, 1]. The mean of several
+//   normals is shorter than 1 where they differ. A ray that meets nothing
+//   counts as 0.
+// - albedo: the share of the light that the first hit sends back, for red,
+//   green and blue. umbra takes the material's base color
+//   (include/umbra/render/backend/material/base_color.h). A ray that meets
+//   nothing counts as 0.
+// - denoised: the color without its noise, the grain of a render with few
+//   samples. No device renders it. The coordinator node, the process that
+//   directs the render, computes it once the image is whole, from the color,
+//   the albedo and the normal (include/umbra/coordinator/image/denoiser.h). It
+//   keeps the color's alpha.
+// - lpe and primvar: see below. No device renders them, so their pixels stay 0.
 //
-// AOVs. Hydra calls what a render pass writes per pixel an AOV, an arbitrary
-// output variable. Hydra binds each AOV to a render buffer by its name.
-// umbra's render vars are those AOVs on the Hydra side. The render task binds
-// each var's render buffer under the AOV name of the var's source. That name
-// is the `name` of the source's row in kRenderVars. It is also the sourceName
-// of the source's raw var.
+// What they are for. The depth lets a compositor, who joins images into one
+// picture, add fog or blur without a new render. The normal lets them change
+// the light a little. The albedo and the normal tell the denoiser an edge or a
+// texture from noise. And a wrong normal shows a mistake that the color hides.
+//
+// Alpha. Alpha is the share of a pixel that is covered by what the camera sees,
+// from 0 to 1. A pixel half filled by the edge of a wall, with nothing behind,
+// has an alpha of 0.5. A compositor who puts a picture behind the image lets
+// half of it show through there. umbra takes every pixel as covered whole. Its
+// alpha is 1 everywhere, also where the rays meet nothing
+// (include/umbra/render/backend/integrator/pixel_sums.h).
+//
+// How a scene asks for them. The scene names its products and vars in prims,
+// the objects that OpenUSD builds a scene from
+// (include/umbra/base/bridge/usd/render_settings.h). A RenderVar prim says
+// where its quantity comes from in two attributes, sourceType and sourceName:
+//
+//   sourceType   sourceName              example
+//   raw          a quantity by its name  "depth"
+//   lpe          a light path expression "C<RD>L"
+//   primvar      the name of a primvar   "st"
+//
+// Light path expressions. Light reaches the camera along many paths: straight
+// from a lamp, or by way of a wall. A light path expression picks some of them.
+// It is a pattern for text, a regular expression, over what happens along a
+// path. The path is read from the camera to the light:
+//
+// - C is the camera, and L is a light.
+// - <RD> is a meeting with a surface. R says that the surface reflects the
+//   light. D says that the reflection is diffuse, which spreads the light to
+//   all sides, as chalk does.
+//
+// So C<RD>L picks the light that one diffuse reflection sends to the camera.
+// C<RD><RD>L picks the light that two of them pass on. An lpe var asks for the
+// light of those paths alone. umbra keeps the var and its expression, and
+// leaves the pixels at 0
+// (docs/adr/0046-light-path-expressions-run-as-umbras-own-tables.md).
+//
+// Primvars. A primvar is a named value that a mesh carries over its surface,
+// such as "st", which places an image on it
+// (include/umbra/render/frontend/delegate/mesh.h). The var's dataType says how
+// many numbers the value has.
+//
+// The table. Several parts of umbra have to agree on what a var is. The render
+// node, the process that renders, makes a plane of memory for it. The
+// coordinator node merges the planes that the render nodes send. If one took
+// the normal for three channels and the other for four, every pixel after the
+// first would be read from the wrong place. So both read kRenderVars, a table
+// with one row per source.
+//
+// Names in Hydra. Hydra is OpenUSD's interface to renderers. It calls such a
+// quantity an AOV, an arbitrary output variable, and binds each AOV to the
+// memory it is rendered into by its name. That memory is a render buffer
+// (include/umbra/render/frontend/delegate/render_pass.h). A row's `name` is
+// both the AOV's name and the sourceName of a raw var.
 
 #pragma once
 
@@ -143,21 +175,21 @@ struct RenderVarTraits {
   std::string_view name;
   // How the stage gives the source's vars.
   RenderVarKind kind = RenderVarKind::kRaw;
-  // The source a device renders for it. It is none when no device renders
-  // the source.
+  // What a device renders for it, or none when no device renders the source.
   std::optional<VarSource> rendered;
   // The var's channels. It is 0 for a primvar var, whose channels are the
   // components of its dataType.
   base::quantity::ChannelCount channels;
-  // What the var's plane of a film holds. The color, which measures light,
-  // holds CIE XYZ (kXyz). Every other source holds its own channels.
+  // What the var's plane of a film holds. The color measures light, so it
+  // holds CIE XYZ (kXyz). Every other source holds its own channels
+  // (include/umbra/contract/product/film_value.h).
   FilmValue film = FilmValue::kAsShown;
   // Whether the denoise of a denoised var reads it.
   DenoiseRole denoise = DenoiseRole::kNone;
-  // How the var's plane of a film folds with another film's. Every source
-  // of this table folds as running means. A var of ranked entries, such as
-  // Cryptomatte's, folds by key (see FoldKind in
-  // include/umbra/contract/product/image.h).
+  // How the var's plane of a film folds, that is, merges with the same plane
+  // of another film (see FoldKind in
+  // include/umbra/contract/product/image.h). Every source of this table folds
+  // as running means.
   FoldKind fold = FoldKind::kMean;
 };
 
@@ -256,23 +288,25 @@ static_assert(IsInSourceOrder());
 }
 
 // The most channels a render buffer holds. A var whose quantity has more
-// components has no buffer to render into.
+// has no buffer to render into, and umbra leaves it out.
 inline constexpr base::quantity::ChannelCount kMaxChannels(4);
 
 // Returns the source of a var of `source_type` whose source name is
-// `source_name`. The source type is "raw", "lpe", "primvar" or
-// "intrinsic". An lpe or primvar var has its source, with the name
-// unchecked. A raw var has one only when umbra knows its name. An
-// intrinsic var has none, since UsdRender leaves intrinsic vars
-// unimplemented.
+// `source_name`. The source type decides:
+// - "lpe" and "primvar" have a source of their own. The function does not
+//   check the name;
+// - "raw" has a source only when umbra knows the name;
+// - "intrinsic" has none, since UsdRender says that it is unimplemented. Nor
+//   has any other type.
 [[nodiscard]] std::optional<RenderVarSource> SourceOf(
     std::string_view source_type, std::string_view source_name);
 
-// Returns the components of a value of USD's `data_type`:
-// - a vector type: its trailing count (color3f, float2, texCoord2h);
+// Returns how many numbers a value of USD's `data_type` holds:
+// - a vector type: the count at the end of its name (3 for color3f, 2 for
+//   float2 and texCoord2h);
 // - an N×N matrix: N² (matrix2d, matrix4d, frame4d);
 // - a quaternion: 4;
-// - a scalar (float, half, int), or a trailing count outside 1 to 4: 1.
+// - a single number (float, half, int), or a count outside 1 to 4: 1.
 [[nodiscard]] std::uint32_t ComponentsOf(std::string_view data_type);
 
 // Returns the channels of a var of `source` whose dataType is `data_type`.

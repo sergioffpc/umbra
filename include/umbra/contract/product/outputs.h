@@ -1,11 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The files of the render products. This file names them, with the frame
-// expanded, and resolves them against the render's directory. It also checks
-// that umbra can write them before the render starts. So a render never
-// spends its time on an image it cannot save. A render product is one image
-// file that holds render vars; see
+// The names of the image files that a render writes, and the check that they
+// can be written.
+//
+// Names. A run renders many frames, and each frame writes its own files. If
+// frame 13 had the same file name as frame 12, its image would replace that of
+// frame 12. So a file's name holds the frame's number. The scene writes the
+// name with a token, such as beauty.$F4.exr, and umbra puts the number in the
+// token's place: beauty.0012.exr. When the scene asks for no product by name,
+// umbra names the file after the scene. The zeros in front keep the files in
+// order when a program sorts them by name: 0009 comes before 0012, but 12 would
+// come before 9. The number comes from the frame's time code, its place on the
+// scene's timeline (include/umbra/base/quantity/time_code.h).
+//
+// The check. A frame may take hours. If its directory cannot be written, nobody
+// should learn it only at the end. So the coordinator node, which writes the
+// files, checks each one before the render starts.
+//
+// A render product is one image file; see
 // include/umbra/contract/product/render_vars.h.
 
 #pragma once
@@ -23,25 +36,27 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::product {
 
-// `product_name` with its frame tokens expanded for the frame at
-// `time_code`, none for the default time:
+// `product_name` with its frame tokens replaced by the number of the frame at
+// `time_code`. For the time code 12.5:
 //
-// - $FF becomes the time code as given ("12", "12.5");
-// - $F becomes its whole part ("12");
-// - $F4 becomes that part zero-padded to 4 digits ("0012").
+// - $FF gives the time code as it is, "12.5";
+// - $F gives its whole part, "12";
+// - $F4 gives that part with zeros in front, to 4 digits, "0012".
 //
-// At the default time the tokens expand to time code 0.
+// `time_code` is none at the default time, that of a scene without animation.
+// The tokens then give the time code 0.
 [[nodiscard]] std::string ExpandFrame(
     std::string_view product_name,
     std::optional<base::quantity::TimeCode> time_code);
 
-// The number that the files of the frame at `time_code` carry. It is the
-// time code's whole part zero-padded to 4 digits, with its fraction, if any,
-// kept ("0012", "0012.5"). The implicit product's file and the stats report
-// of a frame both carry it.
+// The number in the names of the files that umbra names itself, for the frame
+// at `time_code`: the implicit product's image and the stats report. It is the
+// time code's whole part with zeros in front, to 4 digits, and its fraction, if
+// any ("0012", "0012.5").
 [[nodiscard]] std::string FrameNumber(base::quantity::TimeCode time_code);
 
-// The file of the implicit product of settings without products. It is
+// The file of the implicit product, the one image of settings that name no
+// product (include/umbra/contract/product/settings_products.h). It is
 // "<scene-stem>.<frame>.exr", with <frame> the FrameNumber of `time_code`
 // ("scene.0012.exr", "scene.0012.5.exr"). At the default time it is
 // "<scene-stem>.exr".
@@ -54,11 +69,10 @@ namespace umbra::contract::product {
 [[nodiscard]] std::string InDirectory(std::string_view directory,
                                       std::string_view file);
 
-// Checks that umbra can write `file`, an EXR file. The extension must be
-// .exr. PrepareOutput creates the missing directories, then checks that the
-// file can be created or overwritten. Fails with kInvalidArgument for
-// another extension, and with kUnavailable when the file cannot be
-// written.
+// Checks that umbra can write `file`, an EXR file, and creates the directories
+// it lacks. It writes no file. Fails with kInvalidArgument when the extension
+// is not .exr, and with kUnavailable when the file could not be created or
+// overwritten.
 [[nodiscard]] std::expected<void, base::core::Error> PrepareOutput(
     std::string_view file);
 

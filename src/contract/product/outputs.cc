@@ -3,9 +3,9 @@
 //
 // How the files of the render products are named and checked.
 //
-// 1. ExpandFrame scans the name once, left to right. It matches the longest
-//    token first: $FF, then $F4, then $F. So $FF is never read as $F
-//    followed by an F.
+// 1. ExpandFrame goes through the name once, left to right. At each character,
+//    it looks for the longest token first: $FF, then $F4, then $F. So $FF is
+//    never read as $F followed by an F.
 // 2. FrameNumber, for ImplicitProductFile, pads the time code's whole part
 //    to 4 digits. It keeps the fraction as the shortest decimal text of the
 //    time code gives it.
