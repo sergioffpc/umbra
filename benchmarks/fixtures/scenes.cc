@@ -3,27 +3,30 @@
 //
 // How the synthetic scenes of benchmarks/fixtures/scenes.h are built.
 //
-// 1. A cloud builds each triangle in three steps:
+// 1. A cloud makes one equilateral triangle of the cloud's edge, flat in the XY
+//    plane, around the origin. Then, for each triangle of the cloud:
 //    a. It draws a center uniformly in [-1, 1]³.
-//    b. It draws three Euler angles uniformly in [0, 2π).
-//    c. It turns an equilateral triangle of the cloud's edge by those
-//       angles, and moves it to the center. The triangle is made in the XY
-//       plane around the origin.
-//    Each triangle's three points are its own: the mesh shares no point
-//    between triangles.
-// 2. An instanced cloud builds one cloud. It lays the instances on a cubic
-//    grid over [-1, 1]³, of k = ⌈∛instances⌉ cells per side. Each instance
-//    is placed in three steps:
-//    a. It is scaled by s = (2 / k) / (2·√3). The cloud reaches about √3
-//       from its center, so the scaled cloud, turned any way, stays within
-//       its cell.
-//    b. It is turned by random Euler angles.
-//    c. It is moved to its cell's center.
-//    With row vectors, the object-to-world transform reads in that order:
-//    scale · rotation · translation (include/umbra/base/math/transform.h).
-// 3. The Scene constructor gives each triangle its own source face. It
-//    places the prototype once per transform. It writes the change set that
-//    adds the prototype, the light and the camera.
+//    b. It draws three angles uniformly in [0, 2π), one for a turn around each
+//       axis (Euler angles).
+//    c. It turns the triangle by those angles, and moves it to the center.
+//    No two triangles share a point, so a cloud of n triangles has 3n points.
+// 2. An instanced cloud builds one cloud. It cuts the cube [-1, 1]³ into
+//    k × k × k equal cells, with k = ⌈∛instances⌉, the least that gives each
+//    instance a cell. Each instance is then placed in three steps:
+//    a. It is scaled to its cell. The corners of the cloud's cube lie √3 from
+//       its center, and a turn may bring a corner anywhere on the sphere of
+//       that radius. That sphere has to fit a cell, which reaches 1/k from its
+//       center. So the scale is s = (1/k) / √3. A triangle whose center lies
+//       near a corner may still stick out a little.
+//    b. It is turned by three random angles.
+//    c. It is moved to the center of its cell.
+//    umbra writes a point as a row, so the object-to-world transform reads from
+//    left to right in that order: scale · rotation · translation
+//    (include/umbra/base/math/transform.h).
+// 3. The Scene constructor makes the prototype, and places it once per
+//    transform. Each triangle is a source face of its own: a face of the mesh
+//    as the scene file would hold it. The constructor then writes the change
+//    set that adds the prototype, the light and the camera.
 
 #include "fixtures/scenes.h"
 
@@ -49,7 +52,7 @@ namespace {
 
 // The camera's distance from the origin along +Z.
 constexpr base::quantity::Meters<double> kCameraDistance(3.0);
-// A 35 mm lens over a 36 × 24 mm film: about 54° across.
+// A 35 mm lens over a 36 × 24 mm film. The view is about 54° wide.
 constexpr base::quantity::Meters<double> kFocalLength(0.035);
 constexpr base::quantity::Meters<double> kFilmWidth(0.036);
 constexpr base::quantity::Meters<double> kFilmHeight(0.024);
@@ -83,7 +86,7 @@ CloudMesh(std::uint32_t count, std::uint64_t seed) {
   base::math::Random48 random(seed);
   const double edge = 2.0 / std::cbrt(static_cast<double>(count));
   // The corners of an equilateral triangle of that edge around the origin,
-  // counterclockwise seen from +Z. Its circumradius is edge / √3.
+  // counterclockwise seen from +Z. Each corner lies edge / √3 from the origin.
   const double radius = edge / std::sqrt(3.0);
   std::array<base::math::Vectord<base::math::Object>, 3> corners;
   for (std::size_t corner = 0; corner < corners.size(); ++corner) {

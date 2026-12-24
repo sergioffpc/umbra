@@ -1,43 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Reads, writes and compares reference images. reference_image.h explains
-// the bound and the reference image's file.
+// How reference images are read, written and compared. reference_image.h
+// explains the tolerance and the file.
 //
 // How a render is compared with its reference image:
 //
-// 1. The channels match by name. Every channel of the reference image must
-//    be in the render, and every channel of the render in the reference
-//    image. OpenEXR keeps a file's channels sorted by name, so their order
-//    says nothing.
+// 1. The channels match by name. Every channel of the reference image must be
+//    in the render, and every channel of the render in the reference image.
+//    OpenEXR keeps a file's channels sorted by name, so their order says
+//    nothing.
 // 2. The resolutions must be the same, and then the data windows.
 // 3. Each value of each pixel is compared under the tolerance:
 //    a. A pixel fails when any of its values fails.
 //    b. A pixel differs when any of its values is not equal.
-//    c. The greatest |r − e| is kept, with its pixel and channel.
+//    c. The greatest |r − e| is kept, with its pixel and channel. It may lie
+//       in a pixel that passes: a bright pixel may move further than a dim one.
 //
-// The comparison does not use OpenImageIO's ImageBufAlgo::compare, for two
-// reasons:
+// Why not OpenImageIO's own comparison. OpenImageIO, the library that reads and
+// writes the files, has one, ImageBufAlgo::compare. It answers another
+// question:
 //
-// - It fails a value only when the error exceeds both thresholds. Its
-//   relative threshold is relative to the mean of the two values. The bound
-//   here sums the two tolerances, relative to the reference image alone.
-// - Its greatest error need not be at a failing pixel.
+// - It fails a value only when the error is above both of its thresholds, the
+//   absolute and the relative. The bound here is the sum of the two.
+// - Its relative threshold is a share of the mean of the two values. The bound
+//   here takes a share of the reference image's value alone.
 //
 // How a reference image is written:
 //
-// 1. The spec holds the data window, the display window, the channels with
-//    their formats, ZIP compression, and a fixed date. OpenImageIO stamps
-//    the current date on a file that has none.
-// 2. Every pixel follows, as floats. OpenImageIO stores each channel in its
-//    own format.
+// 1. The header holds the two windows, the channels with their formats, ZIP
+//    compression, and an empty date. Without a date of its own, a file gets the
+//    current one from OpenImageIO.
+// 2. Every pixel follows, as floats. OpenImageIO stores each channel in its own
+//    format.
 //
-// OpenImageIO reads and writes on the calling thread alone. Its own thread
-// pool hands each task to a worker through a spin lock in
-// libOpenImageIO_Util. That library is not instrumented. So under the tsan
-// preset, ThreadSanitizer does not see the handoff, and reports the task's
-// promise as a race. A test reads or writes an image only a few times, so
-// one thread costs nothing that matters.
+// One thread. OpenImageIO reads and writes here on the calling thread alone.
+// Its own threads would hand their work over through a lock inside a library
+// that is not built with ThreadSanitizer. ThreadSanitizer, the tool that looks
+// for errors between threads, does not see that lock, and would report an error
+// where there is none. A test reads or writes an image only a few times, so one
+// thread costs nothing that matters.
 
 #include "reference_image.h"
 
@@ -60,8 +62,8 @@
 namespace umbra::references {
 namespace {
 
-// The date a reference image carries: an empty one, so that two writes do
-// not differ. OpenImageIO writes the current date into a file that has none.
+// The date that a reference image carries: an empty one, so that two writes do
+// not differ (see the top of this file).
 constexpr const char* kFixedDate = "";
 
 // Returns the index of the channel `name` among `channels`. It returns the

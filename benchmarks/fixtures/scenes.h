@@ -1,33 +1,58 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The synthetic scenes that the benchmarks commit and render. Each scene is
-// a change set (include/umbra/contract/prim/change_set.h), with the arrays its
-// views point into. The change set adds one prototype, one light and one
-// camera to a device that holds nothing. Each scene stands for a kind of
-// real scene:
-// - The plane: two triangles that fill the view. It measures a render's
-//   fixed costs, with almost no geometry to build or trace through.
-// - The cloud: triangles scattered through a cube, at random orientations.
-//   Each triangle is about the size of the gaps between them. It stands for
-//   a dense mesh, such as foliage or a scanned model. Its BVH is deep. A
-//   ray passes through several triangles' bounds before it hits one.
-// - The instanced cloud: one cloud placed many times on a grid. Each
-//   instance is turned and scaled at random. It stands for a scene of
-//   instanced assets, such as a forest or a crowd. Its TLAS holds the
-//   instances.
+// The synthetic scenes that the benchmarks commit and render. A commit brings a
+// scene to a device, which then renders it.
 //
-// The camera stands at 3 m on +Z and looks down -Z at the origin. It has a
-// 35 mm lens and a 36 × 24 mm film. It sees about 3 m across at the plane
-// z = 0. The cloud lies within [-1, 1] m on every axis and fills most of
-// the view. A rect light of 1 m² hangs 1 m behind the camera. The light
-// shines past the camera onto the scene, so every hit samples a light and
-// casts a shadow ray. Nothing has a material, so every triangle shows the
-// fallback material (include/umbra/render/backend/material/base_color.h).
+// The problem. A scene from a film would show what a render really costs. But
+// such scenes are large, few may be shared, and each mixes many costs in one
+// number. The solution is three small made-up scenes. Each stands for one kind
+// of real scene, and keeps one cost apart:
 //
-// The randomness comes from a seeded base::math::Random48. The same seed gives
-// the same scene on every machine and build, so two runs time the same
+// - The plane: two triangles that fill the view. There is almost nothing to
+//   build, and almost nothing to search. So it shows what a render costs
+//   whatever the scene.
+// - The cloud: many triangles scattered through a cube, each turned at random.
+//   It stands for dense geometry, such as foliage or a scanned model. A device
+//   finds what a ray hits by going down a tree of boxes, a BVH
+//   (include/umbra/device/memory/accel_update.h). Here the tree is deep, and
+//   the ray enters the boxes of several triangles before it hits one.
+// - The instanced cloud: one small cloud, placed many times on a grid, each
+//   placement turned at random. It stands for copies of one object, such as the
+//   trees of a forest or the people of a crowd. The device holds the triangles
+//   once, and a second tree, the TLAS, over the placements.
+//
+// The view. Every scene has the same camera and the same light. Seen from the
+// side, with distances in meters along z:
+//
+//   z      -1     0     1           3     4
+//           ┌───────────┐
+//           │   cloud   │  ◀─────── ◉     ▌
+//           └───────────┘        camera  light
+//
+// The camera has a 35 mm lens and a 36 × 24 mm film. At z = 0, it sees about 3
+// m across. The plane lies there, and is 4 m wide. The centers of the cloud's
+// triangles lie within [-1, 1] m on every axis, so the cloud fills most of the
+// view.
+//
+// The light is a square of 1 m², 1 m behind the camera, and shines the same way
+// as the camera looks. The camera is no object, so it blocks nothing. A surface
+// that a ray hits, and that faces the light, costs one more ray: the shadow
+// ray, which finds out whether something blocks the light
+// (include/umbra/render/backend/integrator/direct_light.h). So a benchmark
+// counts that cost too. No triangle has a material. Each shows the fallback
+// material, a gray (include/umbra/render/backend/material/base_color.h).
+//
+// The same work every time. The random places and turns come from a seeded
+// base::math::Random48. The same seed gives the same scene on every machine and
+// in every build (include/umbra/base/math/random.h). So two runs time the same
 // work.
+//
+// A scene reaches a device as a change set, the list of what is new
+// (include/umbra/contract/prim/change_set.h). Here it adds one prototype, one
+// light and one camera to a device that holds nothing. A prototype is a mesh
+// that the device holds once, and an instance is one placement of it
+// (include/umbra/render/frontend/delegate/instancer.h).
 
 #pragma once
 
@@ -49,11 +74,10 @@ namespace umbra::fixtures {
 // The seed of a scene when the case names none.
 inline constexpr std::uint64_t kDefaultSeed = 1;
 
-// A synthetic scene. It owns everything that its change set's views point
-// into. A Scene cannot be copied or moved, since its change set points into
-// its own members. The functions below return it by guaranteed copy
-// elision. `const fixtures::Scene scene = fixtures::Cloud(100'000);` thus
-// builds the scene in place.
+// A synthetic scene. It owns everything that its change set points into. That
+// includes its own members, so a Scene cannot be copied or moved. The functions
+// below return it by guaranteed copy elision, which builds it in place: `const
+// fixtures::Scene scene = fixtures::Cloud(100'000);`.
 class Scene {
  public:
   Scene(const Scene&) = delete;
@@ -77,8 +101,8 @@ class Scene {
     return points_;
   }
 
-  // The triangles of the prototype, counted once. A device builds its BLAS
-  // over them.
+  // The triangles of the prototype, counted once. A device builds one tree of
+  // boxes over them, the prototype's BLAS.
   [[nodiscard]] std::uint64_t prototype_triangles() const {
     return triangles_.size();
   }
@@ -97,8 +121,9 @@ class Scene {
                          std::uint64_t seed);
 
   // The scene of a mesh of `points` and `triangles`, with the light and the
-  // camera. `sidedness` says which sides of the triangles are seen. Each of
-  // `placements`, an object-to-world transform, places the mesh once.
+  // camera. `sidedness` is the prototype's: whether the mesh says that it is
+  // seen from both sides. Each of `placements`, an object-to-world transform,
+  // places the mesh once.
   Scene(
       std::vector<contract::prim::Float3> points,
       std::vector<contract::prim::Triangle> triangles,
@@ -146,16 +171,21 @@ class Scene {
 // the view.
 [[nodiscard]] Scene Plane();
 
-// A cloud of `triangles` triangles scattered through the cube [-1, 1]³ m,
-// seen from both sides. Each triangle has a random orientation. Its edge is
-// about the mean gap between triangles, 2 / ∛triangles m. The cloud is thus
-// as opaque at every size.
+// A cloud of `triangles` triangles, each turned at random, with their centers
+// scattered through the cube [-1, 1]³ m. The mesh is double-sided.
+//
+// The edge of a triangle is 2 / ∛`triangles` m, about the distance from one
+// triangle to the next. A cloud of more triangles thus has smaller ones, closer
+// together. At every size, a ray along the view goes about six edge lengths
+// into the cloud before it hits a triangle. A million triangles have edges of 2
+// cm.
 [[nodiscard]] Scene Cloud(std::uint32_t triangles,
                           std::uint64_t seed = kDefaultSeed);
 
-// A cloud of `triangles_per_instance` triangles, placed `instances` times.
-// Each instance takes one cell of a cubic grid over [-1, 1]³ m. Each
-// instance is turned at random and scaled to its cell.
+// A cloud of `triangles_per_instance` triangles, placed `instances` times. A
+// cubic grid cuts the cube [-1, 1]³ m into cells. Each instance has a cell of
+// its own. It is turned at random, and scaled to fit the cell. All have the
+// same scale.
 [[nodiscard]] Scene Instanced(std::uint32_t instances,
                               std::uint32_t triangles_per_instance,
                               std::uint64_t seed = kDefaultSeed);

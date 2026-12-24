@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The films of the merge benchmarks (benchmarks/fixtures/films.h).
+// How the films of the merge benchmarks are made and copied. See
+// benchmarks/fixtures/films.h.
 //
-// 1. FilmLayoutOf lays out the count plane, w·h floats. The vars' planes
-//    follow one after another, each w·h·c floats for c channels.
-// 2. Affordable reads MemAvailable from /proc/meminfo. That is the memory
-//    the kernel can hand out without swapping, with the page cache it may
-//    drop.
-// 3. CopyRate times whole passes of a plain copy over the films, with the
-//    steady clock. It keeps the median pass.
+// 1. FilmLayoutOf lays out one film as one array of floats. The counts come
+//    first, one float for each of the w·h pixels. The planes of the vars
+//    follow, one after another. A var of c channels takes w·h·c floats.
+// 2. Affordable reads MemAvailable from /proc/meminfo. That is the memory that
+//    Linux can hand out without swapping. It includes the copies of files that
+//    Linux keeps in memory and may drop.
+// 3. CopyRate times the copy of all the films, again and again, and keeps the
+//    median time.
 
 #include "fixtures/films.h"
 
@@ -50,9 +52,9 @@ constexpr std::array<contract::film::FilmPlane, 4> kFourVars = {{
      .source = contract::product::VarSource::kNormal},
 }};
 
-// The least time over which CopyRate repeats its passes.
+// The least time for which CopyRate repeats the copy of the films.
 constexpr std::chrono::duration<double> kCopyTime{0.2};
-// The fewest passes that CopyRate takes its median of.
+// The fewest copies that CopyRate takes its median of.
 constexpr std::size_t kCopyPasses = 3;
 
 }  // namespace

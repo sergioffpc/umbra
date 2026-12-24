@@ -3,40 +3,64 @@
 //
 // The reference image, and how a render is compared with it. The reference
 // tests (reference_test.cc) and the program that writes the reference images
-// (write_references.cc) share this support.
+// (write_references.cc) share this code.
 //
-// A reference image is an OpenEXR file that the repository keeps beside its
-// scene: tests/references/<scene>.exr beside <scene>.usda. The release build
-// of umbra renders it on the CPU device, and review accepts it.
+// The problem. A change to umbra may move the picture without anyone noticing.
+// A test of one property of a render, such as its brightness, does not see what
+// else moved.
 //
-// A later render of the scene matches its reference image when every value
-// of every pixel matches, within a tolerance. A pixel fails when any of its
-// channels breaks this bound:
+// The solution. The repository keeps a picture of each reference scene that
+// someone looked at and accepted: its reference image. It is an OpenEXR file,
+// tests/references/<scene>.exr, beside the scene, <scene>.usda. The release
+// build of umbra renders it on the CPU device, and review accepts it. A test
+// renders the scene again, and compares each value of each pixel with the
+// reference image.
+//
+// Why a tolerance. Two correct renders of a scene are not equal to the last
+// digit. Another CPU or another build rounds some results differently. So a
+// value may differ a little. The question is how much:
+//
+// - A fixed amount does not suit every pixel. A bright pixel has larger
+//   numbers, and so larger rounding errors.
+// - A share of the value does not either. Near zero, a share of the value is
+//   next to nothing.
+//
+// So the comparison allows both, added up: a fixed amount, the absolute
+// tolerance, and a share of the reference image's value, the relative
+// tolerance. The more light a pixel has, the more it may move:
+//
+//   allowed difference
+//     ▲
+//     │              ╱
+//     │          ╱
+//     │      ╱          a share of the value, on top
+//     │  ╱
+//     ├───────────────
+//     │                 the fixed amount, for every value
+//     └───────────────▶ value in the reference image
+//
+// For example, allow 0.25 plus half of the value. Where the reference image
+// holds 4, a render may differ by up to 0.25 + 0.5 · 4 = 2.25. A pixel fails
+// when any of its channels differs by more, and the render fails when any pixel
+// does. With r the rendered value, e the reference image's, a the absolute
+// tolerance and ρ the relative one, a value fails when
 //
 //   |r − e| > a + ρ·|e|
 //
-// Here r is the rendered value and e is the reference image's value. The
-// absolute tolerance a and the relative tolerance ρ are unitless, as the
-// values are. The render fails when any pixel fails. For example, with
-// a = 0.25 and ρ = 0.5, a value e = 4 may move by up to 2.25.
+// None of them has a unit, as the values have none.
 //
-// Each term covers its own range of values:
+// Before any pixel is compared, the two images must have the same channels, by
+// name, the same resolution and the same data window. The data window is the
+// rectangle of pixels that the file holds
+// (include/umbra/contract/product/image.h). Otherwise they are not pictures of
+// the same thing, and no count of pixels says how they differ.
 //
-// - The absolute term covers values near zero, where a relative bound
-//   shrinks to nothing.
-// - The relative term covers bright values, whose float spacing grows with
-//   them.
-//
-// Before any pixel is compared, the two images must agree in three things:
-// their channels by name, their resolution (display window) and their data
-// window. Otherwise they are not the same image, and no count of pixels
-// says how they differ.
-//
-// The same image always writes the same bytes as a reference image. The
-// file holds its windows, its channels with their formats, and its pixels,
-// with lossless ZIP compression. It holds no attribute that changes from one
-// run or one release to the next, such as the date or the software's
-// version.
+// The file. The same image always writes the same bytes. So writing the
+// reference images again, with nothing changed, changes no file in the
+// repository. The file holds its windows, its channels with their formats, and
+// its pixels, compressed with ZIP, which loses nothing. It holds nothing that
+// changes from one run or release to the next, such as the date or the
+// software's version.
 
 #pragma once
 
@@ -65,50 +89,54 @@ struct Tolerance {
   float relative = 0.0F;
 };
 
-// The tolerance of deterministic output. The same samples of the same scene
-// give the same values, up to the rounding of float arithmetic. Each of these
-// rounds the last bits its own way:
+// The tolerance of the reference tests. The same samples of the same scene give
+// the same values, up to rounding. Two things change the rounding:
 //
-// - Another architecture or preset contracts multiplications and additions
-//   differently, and calls another math library.
-// - Another CPU has Embree run other kernels, AVX2 or AVX-512.
+// - Another architecture or preset may do a multiplication and an addition as
+//   one operation, rounded once instead of twice, and calls another math
+//   library.
+// - On another CPU, Embree, the library that finds what a ray hits, runs other
+//   code: for AVX2 or for AVX-512.
 //
-// The ray parameter t of a hit is where rounding matters most. It places the
-// lit point. The cosines and the distance to the light follow from that
-// point. So the last bit of t moves the light of a whole pixel.
+// Rounding matters most in the distance t that a ray travels to its hit. It
+// places the point that is lit. The angles at that point and its distance to
+// the light follow from it. So the last bit of t changes the light of a whole
+// pixel.
 //
-// A measurement on the Cornell box sets the tolerance. The measurement moves
-// every t that Embree reports by a few ulps, up or down at random. Then it
-// compares the image with its reference image.
+// The tolerance comes from a measurement on the Cornell box. The measurement
+// moves every t that Embree reports by a few ulps, up or down at random. An ulp
+// is the gap from one float to the next. Then it compares the image with its
+// reference image.
 //
-// The absolute tolerance covers the dim pixels. With direct light alone, the
-// greatest error is about 2·10⁻⁶ per ulp of t. No sample changes surface or
-// shadow. The absolute tolerance, 2·10⁻⁵, is eight times the error of one
-// ulp, rounded up.
+// The absolute tolerance is for the dim pixels. With direct light alone, the
+// greatest error is about 2·10⁻⁶ per ulp of t, and no sample changes surface or
+// shadow. The absolute tolerance is eight times the error of one ulp, 1.6·10⁻⁵,
+// rounded up to 2·10⁻⁵.
 //
-// The relative tolerance covers the bright pixels. A path that bounces carries
-// the rounding of each vertex to every vertex after it. So a pixel's error
-// grows with its light. The table gives the least relative tolerance that the
-// moved image needs, on top of the absolute one:
+// The relative tolerance is for the bright pixels. A path of light that goes
+// from surface to surface carries the rounding of each hit on to every hit
+// after it. So a pixel's error grows with its light. The table gives the least
+// relative tolerance that the moved image needs, on top of the absolute one:
 //
 //   ulps of t             1          4          8
 //   relative tolerance    7.2·10⁻⁵   3.5·10⁻⁴   7.0·10⁻⁴
 //
-// The relative tolerance, 6·10⁻⁴, is eight times that of one ulp, rounded up.
+// The relative tolerance is eight times that of one ulp, 5.76·10⁻⁴, rounded up
+// to 6·10⁻⁴.
 //
-// A change of what is rendered stays far above both tolerances. The Cornell
-// box takes one sample per pixel. A sample that lands on another surface, or
-// gains or loses its shadow, moves its pixel by about the pixel's whole value.
+// A real change of the picture is far above both. The Cornell box takes one
+// sample per pixel. When that sample lands on another surface, or gains or
+// loses its shadow, the pixel changes by about its whole value.
 inline constexpr Tolerance kDeterministic{.absolute = 2e-5F, .relative = 6e-4F};
 
 // An image as an OpenEXR file holds it: its windows, its channels, and its
 // pixels as floats.
 struct Image {
-  // The display window's width and height in pixels, from (0, 0). It is the
-  // render's resolution.
+  // The width and height of the whole picture, in pixels: the render's
+  // resolution. OpenEXR calls it the display window. It starts at (0, 0).
   std::array<int, 2> resolution{};
-  // The data window: the pixels the file holds. The origin is its top-left
-  // pixel, in the display window's coordinates. The size is its width and
+  // The data window: the rectangle of pixels that the file holds. The origin is
+  // its top-left pixel, counted from the picture's. The size is its width and
   // height, in pixels.
   std::array<int, 2> data_origin{};
   std::array<int, 2> data_size{};
@@ -141,8 +169,8 @@ struct Verdict {
   // when a value is finite in one image and not in the other. It is also
   // infinite when the two values are different non-finite values.
   double greatest_error = 0.0;
-  // Where the greatest error is: the pixel, in the display window's
-  // coordinates, and the channel's name.
+  // Where the greatest error is: the pixel, counted from the picture's top
+  // left, and the channel's name.
   std::array<int, 2> greatest_at{};
   std::string greatest_channel;
 

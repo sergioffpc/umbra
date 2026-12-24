@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests how a render is compared with its reference image
-// (reference_image.h), on small images made in memory. The tests check three
-// properties:
+// Tests of how a render is compared with its reference image
+// (reference_image.h), on small images made in memory. The reference tests are
+// only as good as this comparison: one that passed everything would never find
+// a change. The tests check three things:
 //
-// 1. The per-pixel bound |r − e| ≤ a + ρ·|e| holds at its edge, and fails
-//    just past it, in any channel.
+// 1. A value that differs by exactly what the tolerance allows passes, and one
+//    that differs by more fails, in any channel.
 // 2. Two images with other channels, resolutions or data windows are not
 //    compared pixel by pixel. The verdict says why.
-// 3. A reference image written twice gives the same bytes. So a rewrite of
-//    the reference images of an unchanged commit changes no file.
+// 3. A reference image that is written twice gives the same bytes. So writing
+//    the reference images again, with nothing changed, changes no file.
 
 #include "reference_image.h"
 
@@ -31,7 +32,8 @@
 namespace umbra::references {
 namespace {
 
-// A tolerance of round numbers, so that each bound in the tests is exact.
+// A tolerance of numbers that a float holds exactly, so that each bound in the
+// tests is exact: a value e may differ by up to 0.25 + 0.5·|e|.
 constexpr Tolerance kTolerance{.absolute = 0.25F, .relative = 0.5F};
 
 // Returns a 2 × 2 image of channels color.R and color.G. Its data window is
@@ -63,8 +65,8 @@ TEST(CompareTest, TheSameImagePassesWithNoDifference) {
   EXPECT_EQ(verdict.greatest_error, 0.0);
 }
 
-// A value exactly at its bound a + ρ·|e| passes, though its pixel counts as
-// differing. The case moves one value by exactly its bound.
+// A value that differs by exactly what the tolerance allows passes, though its
+// pixel counts as differing. The case moves one value by exactly its bound.
 TEST(CompareTest, AValueAtItsBoundPasses) {
   Image rendered = TwoByTwo();
   // The value e = 4 is at pixel (1, 0), channel G. Its bound is
@@ -110,8 +112,9 @@ TEST(CompareTest, AValueNearZeroIsBoundByTheAbsoluteTolerance) {
   EXPECT_TRUE(Compare(rendered, reference, kTolerance).Passed());
 }
 
-// A NaN fails unless the reference image has a NaN there too. A NaN against
-// a number gives an infinite error. A NaN against a NaN is no difference.
+// A NaN, the result of a computation that has no answer, fails unless the
+// reference image has a NaN there too. A NaN against a number gives an infinite
+// error. A NaN against a NaN is no difference.
 TEST(CompareTest, ANaNFailsUnlessTheReferenceHasOne) {
   Image rendered = TwoByTwo();
   rendered.pixels[2] = std::numeric_limits<float>::quiet_NaN();
