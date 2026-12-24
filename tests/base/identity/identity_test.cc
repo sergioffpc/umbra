@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests the identities of include/umbra/base/identity/identity.h.
+// Tests the identities of include/umbra/base/identity/identity.h, the numbers
+// that only name a thing.
 //
-// At compile time, the tests check that an identity is neither another
-// kind's identity nor a raw number, and that each has the width its
-// boundary holds. At run time, they check that an identity is written as
-// its number.
+// At compile time, the tests check that an identity is neither another kind's
+// identity nor a raw number. They also check that each has the width of the
+// number it comes from, in a network message, in sysfs or in the CUDA runtime.
+// At run time, they check that an identity is written as its number.
 
 #include "umbra/base/identity/identity.h"
 
