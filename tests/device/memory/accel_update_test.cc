@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the decision to keep, refit or rebuild a prototype's
-// acceleration structure at an update
-// (include/umbra/device/memory/accel_update.h). A refit is sound only when the
-// tree's leaves still match the triangles and their points. It is cheap only
-// while the boxes stay tight.
+// Tests of the decision to keep, refit or rebuild a prototype's acceleration
+// structure when the prototype changes. The structure is a tree of boxes around
+// the prototype's triangles. A refit resizes the boxes, and a rebuild sorts the
+// triangles into boxes afresh (include/umbra/device/memory/accel_update.h).
 //
-// Each test takes one reason in the decision's order, and checks its
-// answer. The decision refits exactly when all of these hold:
+// A wrong decision has a price either way. A refit after the triangles changed
+// leaves boxes around triangles that are gone, and the image is wrong. A
+// rebuild where a refit would do costs time. So a device refits exactly when
+// all of these hold:
 //
-// - The structure can be refitted.
-// - The triangles are unchanged.
+// - The points changed, and the triangles did not.
+// - The structure was built to be refitted.
 // - The number of motion samples and of points is unchanged.
 // - Fewer than kMaxRefits refits came before.
 //
-// So no device refits a tree that a refit cannot follow. No device lets its
-// bounds loosen without end.
+// The tests of PlanAccelUpdate break one of these at a time, and check the
+// answer. One test breaks none.
 
 #include "umbra/device/memory/accel_update.h"
 
@@ -66,8 +67,8 @@ TEST(AccelPointsOfTest, CountsNothingWithoutPoints) {
   EXPECT_EQ(AccelPointsOf(contract::prim::Prototype{}), AccelPoints{});
 }
 
-// An update that moves no point keeps the structure. A primvar changes no
-// box, so the device touches no structure.
+// An update that moves no point keeps the structure. The update here changes a
+// primvar, a value given on the surface, and no box depends on it.
 TEST(PlanAccelUpdateTest, KeepsItWhenNeitherTopologyNorPointsChange) {
   EXPECT_EQ(PlanAccelUpdate(RefittableAfter(RefitCount()),
                             contract::prim::ChangeFlags::kPrimvars, kPoints),
@@ -130,8 +131,8 @@ TEST(PlanAccelUpdateTest, RebuildsItWhenThePointCountChanges) {
       AccelUpdate::kRebuildPoints);
 }
 
-// The bounds loosen with each refit, so their loss is bounded. After
-// kMaxRefits refits in a row, the device rebuilds.
+// The number of refits in a row has a limit, since the boxes may become looser
+// with each. After kMaxRefits refits, the device rebuilds.
 TEST(PlanAccelUpdateTest, RebuildsItAfterMaxRefits) {
   EXPECT_EQ(PlanAccelUpdate(RefittableAfter(kMaxRefits),
                             contract::prim::ChangeFlags::kPoints, kPoints),

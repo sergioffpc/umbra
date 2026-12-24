@@ -1,41 +1,71 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a device holds of the prims committed to it, by id, and how the ids
-// of a change set apply to it
-// (docs/adr/0013-devices-render-from-their-own-memory.md). This file owns
-// how a change set's ids apply to what a device holds.
-// include/umbra/contract/prim/change_set.h holds the change set, and says why
-// prims are named by dense ids.
+// The table in which a device keeps the prims it was given, by id, and how a
+// commit changes what the table holds. This file owns how the ids of a change
+// set apply.
 //
-// Every device applies a change set's ids by the same rules. The CPU and GPU
-// devices word the status they return as
-// include/umbra/device/memory/held_prims.h does. This file is header-only,
-// since the GPU module links no umbra module and uses it too.
+// The problem. A prim is one thing of the scene, such as a mesh, a light or a
+// camera. Each device keeps a copy of every prim in its own memory
+// (docs/adr/0013-devices-render-from-their-own-memory.md). Between two frames,
+// a few prims change. The render delegate, the part of umbra that reads the
+// scene, then hands every device a change set: the prims added, updated and
+// removed (include/umbra/contract/prim/change_set.h). A device has to find each
+// of them among those it holds. If it changed the wrong one, it would render a
+// wrong image, and nothing would say so.
 //
-// A device keeps the prims of each kind in a table indexed by id. Ids are
-// dense, so the table is a vector of slots, one per id below the kind's
-// count. It finds a prim in O(1), with no hashing. Each slot owns its value
-// through a pointer of its own. Growing the table moves the pointers, and
-// never the values. A device may thus keep the address of what it holds
-// across commits, until the id is removed.
+// Names that are numbers. The change set names a prim by an id: a whole number
+// from 0 up, counted apart for each kind of prim. The id of a prim that is gone
+// is free, and a later prim may take it. So the ids stay small, and a table
+// with one slot per id has few empty slots. To find prim 2, a device looks in
+// slot 2, with no search.
 //
-// The ids of a change set apply in an order that makes the reuse of ids
-// sound:
+// The table. Each slot is empty, or points to a value of its own, which is what
+// the device keeps of the prim:
 //
-// 1. Removals first. A removed id is freed, and the device drops what it
-//    built from the prim.
-// 2. Updates next. Each update names an id still held after the removals,
-//    and each id once. An update thus never lands on a prim just removed.
-//    Nor does it apply twice, in an order that nobody chose.
-// 3. Additions last. Each addition names a free id. A fresh value is made
-//    in each slot, for the device to fill.
+//   id        0       1       2       3
+//          ┌─────┬───────┬───────┬───────┐
+//   slots  │  ●  │ empty │   ●   │   ●   │
+//          └──┼──┴───────┴───┼───┴───┼───┘
+//             ▼              ▼       ▼
+//          value of       value of  value of
+//          prim 0         prim 2    prim 3
 //
-// An id that breaks these rules means that the render delegate and the
-// device disagree on what the device holds. The device would then render the
-// wrong prim. The first such id is returned as an IdError, and the device
-// fails its commit with it. The CPU and GPU devices word it alike
-// (include/umbra/device/memory/held_prims.h).
+// When the table grows, the slots may move in memory, but the values do not. So
+// a value keeps its address until its id is removed, and others may hold that
+// address. The CPU device relies on it: Embree, the library that traces its
+// rays, reads the shape of a light where the table keeps it
+// (src/device/cpu/held.h).
+//
+// The order. ApplyIds applies a change set to a table in three steps:
+//
+// 1. The removals. Each id removed must be held. Its value goes, and the id is
+//    free.
+// 2. The updates. Each id updated must still be held, and may come only once.
+//    Two updates of one prim would leave open which of them counts.
+// 3. The additions. Each id added must be free. Its slot gets a new value, for
+//    the device to fill.
+//
+// The removals come first, so that one change set may remove a prim and give
+// its id to another. For example, a table holds ids 0 and 1:
+//
+//   step                  ids held after it
+//   (before)              0, 1
+//   1. remove 0           1
+//   2. update 1           1
+//   3. add 0 and 2        0, 1, 2       0 now names another prim
+//
+// Had the additions come first, id 0 would not have been free.
+//
+// When an id does not fit. An id that breaks a rule means that the render
+// delegate and the device disagree on which prims the device holds. ApplyIds
+// then stops, and returns the id and the rule it breaks, as an IdError. The
+// device fails its commit with it. include/umbra/device/memory/held_prims.h
+// words the message.
+//
+// Every device uses this file. It is header-only, since the part of umbra that
+// runs the GPUs is a library of its own, and links no other module of umbra
+// (src/device/gpu/README.md).
 
 #pragma once
 
@@ -90,10 +120,10 @@ struct IdError {
 // ids apply, and the first IdError when they do not.
 using IdStatus = std::expected<void, IdError>;
 
-// The prims of one kind that a device holds, by id. The table holds a value
-// of T for each held id, among the ids it has room for (Reserve). A value
-// stays at the same address until its id is removed. What the table does
-// with the other ids does not move it.
+// The prims of one kind that a device holds, by id. The table has a slot for
+// each id below its size, which Reserve sets. A slot is empty, or holds a
+// value of T. A value stays at the same address until its id is removed,
+// whatever happens to the other ids.
 template <typename T, typename Id>
 class IdTable {
  public:
@@ -186,8 +216,10 @@ class IdTable {
 
   // Makes room for the ids below `count` only, when the table holds none of
   // the others. Otherwise it keeps what it holds, and fails with
-  // kHeldOutOfRange and the first such id. It follows a kind's id count when
-  // the count drops.
+  // kHeldOutOfRange and the first such id. It never adds room. The change set
+  // check calls it after ApplyIds, to find a prim that is held although the
+  // kind's id count says that it is gone
+  // (include/umbra/device/validation/change_set_check.h).
   [[nodiscard]] IdStatus Shrink(contract::prim::IdCount<Id> count) {
     for (std::size_t index = count.Value(); index < slots_.size(); ++index) {
       if (slots_.at(index) != nullptr) {
