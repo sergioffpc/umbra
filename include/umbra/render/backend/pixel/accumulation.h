@@ -2,36 +2,61 @@
 // Copyright The Umbra Authors
 //
 // Accumulation: how a device takes the samples of a pixel into its device
-// film. A batch of a pixel's samples gives a value to each render var. The
-// device takes those values into the film's planes. The code is
-// single-source, runs on the hot path and never allocates
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// film. The device film is the device's own memory of the image it renders. It
+// holds, for each pixel, the mean of the samples the device has rendered so far
+// (include/umbra/contract/film/film_layout.h).
 //
-// The film layout says where the planes lie in the film. The layout's file
-// also owns the running mean that each pixel holds
-// (include/umbra/contract/film/film_layout.h). The host's merge and the
-// coordinator node's fold read that file too. This file holds what only a
-// device renders with.
+// The problem. A pixel needs many samples, and a device renders them a few at a
+// time, in batches. An image also holds more than colors. A render var is one
+// quantity that the image holds for each pixel, such as the color, or the
+// distance to the surface seen. Each var has its own part of the film, called a
+// plane. So after each batch, a device has to bring every plane up to date. The
+// planes also have to agree on how many samples they average.
 //
-// A device accumulates a pixel in three steps:
+// The solution. A device takes a batch into a pixel in three steps:
 //
-// 1. The integrator renders the pixel over a batch of sample passes. It
-//    sums the pixel's samples in registers. It drops a sample that is not
-//    finite, and keeps the other m
+// 1. The integrator renders the pixel's samples of the batch, and sums them. It
+//    drops a sample that is not finite, and keeps the other m
 //    (include/umbra/render/backend/integrator/pixel_sums.h).
-// 2. The integrator hands the mean of the m over as a PixelValue. A PixelValue
-//    holds one value per quantity a render var can hold
+// 2. The integrator divides the sums by m. The result is a PixelValue: the
+//    mean of the batch, for each quantity that a var can hold
 //    (include/umbra/contract/product/image.h).
-// 3. AccumulatePixel takes the PixelValue into every plane of the film at
-//    once. Each plane takes the channels its var holds. Each update is the
-//    running mean's (UpdateMean), weighted by the pixel's own count. So a
-//    pixel's planes and its count always agree
-//    (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+// 3. AccumulatePixel takes the PixelValue into every plane of the film at once,
+//    and adds m to the pixel's count:
 //
-// A NaN, once taken in, stays in a pixel's mean for good. So does an
-// infinity, except the depth of a ray that meets nothing. So the integrator
-// drops such a sample before it sums it, and AccumulatePixel expects finite
-// values, apart from such a depth.
+//   the batch                    the pixel, in the film
+//     color and alpha  ───────▶    color plane
+//     depth            ───────▶    depth plane
+//     normal           ───────▶    normal plane
+//     albedo           ───────▶    albedo plane
+//     m samples kept   ───────▶    count plane
+//
+// The film holds only the planes of the vars that the image asks for.
+//
+// The running mean. A plane holds a mean, not a sum, and UpdateMean moves the
+// mean toward each new batch
+// (include/umbra/contract/film/film_layout.h). The more samples the pixel
+// already holds, the less a batch moves it. For example, a pixel holds 3
+// samples of mean depth 2 m. A batch of 1 sample of 6 m makes it 4 samples, and
+// moves the mean a quarter of the way from 2 to 6, to 3 m.
+//
+// Each pixel is weighed by its own count, since a pixel that dropped samples
+// holds fewer than its neighbors. All planes of a pixel share that count, and
+// are updated together, so they always agree
+// (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+//
+// Values that are not finite. A NaN is the result of a calculation without an
+// answer, such as 0/0. Any sum with a NaN in it is a NaN, so one such sample
+// would spoil its pixel for good. An infinity stays in a mean in the same way.
+// So the integrator drops such a sample, and AccumulatePixel expects finite
+// values. The depth is the one exception. A ray that meets nothing has an
+// infinite depth, and that is a true answer.
+//
+// The host's merge of the films and the coordinator node also use the film's
+// layout and the running mean, so those lie with the film. This file holds what
+// only a device renders with. The code is single-source
+// (include/umbra/base/core/single_source.h), runs on the hot path and never
+// allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
 #pragma once
 
@@ -61,22 +86,24 @@ namespace umbra::render::backend::pixel {
 // The values of a pixel over a batch. Each value is the mean of the batch's
 // samples (include/umbra/render/backend/integrator/pixel_sums.h).
 struct PixelValue {
-  // The mean of what the observer sees of the samples' light. A sample whose
-  // ray meets nothing counts as 0.
+  // The mean of the samples' light, as the observer, a standard eye, sees it
+  // (include/umbra/render/backend/spectrum/observer.h).
   base::colorimetry::Xyz color;
-  // The coverage of that light.
+  // The share of the pixel that is covered by what the camera sees, from 0 to
+  // 1 (include/umbra/contract/product/render_vars.h).
   float alpha = 0.0F;
-  // The mean of the base colors of the samples' first hits: the albedo that
-  // the denoiser reads. A sample whose ray meets nothing counts as black.
+  // The albedo that the denoiser reads. It is the mean of the base colors of
+  // the surfaces that the samples meet first. A sample whose ray meets nothing
+  // counts as black.
   base::colorimetry::Color albedo;
   // The mean distance to the first hit, along the ray. It is infinite when
   // any sample's ray meets nothing.
   base::quantity::Meters<float> depth{0.0F};
-  // The sum of the hits' geometric normals over the number of samples. Each
-  // normal faces its ray. The mean of normals is a vector, and no normal: it
-  // is not renormalized (include/umbra/base/math/values.h). So it is shorter
-  // than 1 where the normals differ or some rays miss, and 0 where all rays
-  // miss.
+  // The mean of the geometric normals of the surfaces that the samples meet
+  // first. Each normal faces its ray, and a ray that meets nothing adds 0. The
+  // mean is not brought back to length 1, so it is a vector and not a normal
+  // (include/umbra/base/math/values.h). It is shorter than 1 where the normals
+  // differ or some rays meet nothing, and 0 where all of them do.
   base::math::Vectorf<base::math::World> normal;
 };
 
@@ -133,11 +160,12 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
 }
 
 // `value` as a camera of exposure scale `exposure_scale` records it. The
-// exposure scales the light that reaches the film, and nothing else. So it
-// scales the color, the one quantity of a PixelValue that holds light. The
-// alpha, the albedo, the depth and the normal describe the scene, and stay
-// as they are. Every var of light then scales alike, so light vars that
-// split the color still sum to it.
+// exposure says how much the camera brightens the light that reaches the film
+// (include/umbra/render/frontend/delegate/light.h). It changes nothing else. So
+// the function scales the color, the one quantity of a PixelValue that holds
+// light. The alpha, the albedo, the depth and the normal describe the scene,
+// and stay as they are. Every var of light then scales alike, so light vars
+// that split the color still sum to it.
 //
 // The scale is finite and positive. The render delegate gives 1 for a
 // camera whose exposure is not
@@ -205,8 +233,9 @@ SamplesBefore(const contract::film::PassCounts& counts,
              : contract::film::SamplesOf(count);
 }
 
-// The weights of a pixel's update, from its `own` counts. A pixel of no
-// sample at all takes the value whole, as one of 1 would.
+// The counts that weigh a pixel's update, from its `own` counts. A pixel with
+// no sample at all, before or in the batch, takes the value whole, as the first
+// batch of 1 sample would be taken.
 UMBRA_HOST_DEVICE [[nodiscard]] inline contract::film::PassCounts WeightsOf(
     const contract::film::PassCounts& own) UMBRA_NONBLOCKING {
   return own.before + own.batch == base::quantity::SampleCount()
@@ -241,12 +270,16 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::span<float> PixelFloats(
 // channels drops a color's alpha, and a depth plane of two channels holds 0
 // in its second.
 //
-// `counts.before` is the passes that the whole film holds before the batch.
-// `counts.batch` is m, the batch's samples of the pixel that the integrator
-// kept. The pixel's own n is its count, or 0 when the film holds no pass.
-// The pixel's count becomes n + m, at most kMostSamplesCounted. A pixel of
-// n + m = 0 takes the value, the zeros of no sample, so that it holds nothing
-// of an earlier product.
+// The two counts of `counts` differ in what they count:
+// - `counts.before` is the passes that the whole film holds before the batch;
+// - `counts.batch` is m, the batch's samples of this pixel that the integrator
+//   kept.
+//
+// The pixel's own n, the samples it holds before the batch, is its count in the
+// film. When the film holds no pass, n is 0, whatever the film's memory holds
+// from an earlier product. The pixel's count becomes n + m, at most
+// kMostSamplesCounted. A pixel of n + m = 0 takes the value as it is, so that
+// it too holds nothing of an earlier product.
 //
 // Preconditions:
 // - `value` is finite, except a depth of +∞;
