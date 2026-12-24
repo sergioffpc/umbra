@@ -1,28 +1,57 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The live figures of a NUMA node, which its CPU device shows under a
-// render phase (include/umbra/base/machine/live_devices.h):
+// Reads how one NUMA node does while its device renders: how full its memory
+// is, and whether heat slows its cores. This file owns what thermal throttling
+// is, and what counts as used memory. A NUMA node is a group of cores with
+// memory of its own (include/umbra/base/machine/cpu_topology.h). The live
+// progress shows the figures on the line of the node's CPU device
+// (include/umbra/base/machine/live_devices.h).
 //
-// - Its memory: the node's memory that only swap or the OOM killer frees,
-//   over its MemTotal, from the node's own meminfo,
-//   sys/devices/system/node/node<N>/meminfo. It comes close to the memory
-//   the machine's line counts for umbra's cgroup
-//   (include/umbra/base/machine/machine_sample.h), for the whole node, kernel
-//   memory included. The kernel's MemUsed would count the page cache, which
-//   climbs toward the total on any host that has read files. So the used
-//   memory is MemTotal - MemFree - (FilePages - Shmem) - SReclaimable.
-//   FilePages is the page cache, and holds the shared memory, which only
-//   swap frees. SReclaimable is the slab the kernel frees under pressure,
-//   such as its caches of file names and inodes.
-// - Its slowdown: "thermal" when the node's cores were held back by heat
-//   since the last read. Each core counts these events in
-//   sys/devices/system/cpu/cpu<K>/thermal_throttle/core_throttle_count. Only
-//   x86 has them; elsewhere the slowdown is unknown.
+// Used memory. How much of the memory is in use sounds like the total minus
+// what is free. On Linux that figure is misleading. The kernel fills free
+// memory with copies of files that were read, the page cache
+// (include/umbra/base/machine/io_wait.h). On a machine that has read many
+// files, almost nothing is free, though the kernel would give the copies up as
+// soon as a program asked for memory. So this file leaves out what the kernel
+// can drop, and counts what it cannot. As long as a program holds that memory,
+// the kernel can free it in only two ways:
 //
-// The parsers take text, so that tests give them text made by hand. A
-// NodeMeter reads the files of a sysfs tree: "/" on a running system, or a
-// test's own.
+// - with swap, it moves the memory out to a disk, if the machine is set up for
+//   it;
+// - with the OOM (out of memory) killer, it ends the program.
+//
+// The kernel describes a node's memory in its meminfo file,
+// sys/devices/system/node/node<N>/meminfo. Four of its fields say what to leave
+// out of the total, MemTotal:
+//
+// - MemFree is the memory nobody uses.
+// - FilePages is the page cache.
+// - Shmem is memory that programs share. The kernel counts it inside FilePages,
+//   but cannot drop it, so it is put back.
+// - SReclaimable is memory of the kernel's own that it can drop, such as its
+//   lists of file names.
+//
+//   used = MemTotal − MemFree − (FilePages − Shmem) − SReclaimable
+//
+// With 16384 kB in total, 4096 free, 6144 of page cache of which 512 are
+// shared, and 2048 that the kernel can drop, the used memory is 4608 kB. The
+// machine's memory line counts almost the same, but only for umbra's cgroup and
+// without the kernel's own memory
+// (include/umbra/base/machine/machine_sample.h).
+//
+// Thermal throttling. A core that computes gives off heat. When it gets too
+// hot, the processor protects itself: it slows the core down until it cools.
+// This is thermal throttling. The render goes on and nothing fails, but it
+// takes longer, so the progress has to show it. Each core counts how many times
+// this happened, in
+// sys/devices/system/cpu/cpu<K>/thermal_throttle/core_throttle_count. If the
+// sum over the node's cores grew since the last read, heat held the node back
+// in between, and its slowdown is "thermal". Only x86 processors have this
+// counter. Elsewhere the slowdown is unknown.
+//
+// The parsers take text, so that tests give them text made by hand. A NodeMeter
+// reads the files of a sysfs tree: "/" on a running system, or a test's own.
 
 #pragma once
 
@@ -44,8 +73,8 @@ namespace umbra::base::machine {
 
 // A NUMA node's memory, as its meminfo gives it.
 struct NodeMemory {
-  // The memory only swap or the OOM killer frees, and MemTotal. Each is
-  // none when the text lacks a field it needs.
+  // The used memory, by the formula of the file's description, and
+  // MemTotal. Each is none when the text lacks a field it needs.
   std::optional<quantity::Bytes> used;
   std::optional<quantity::Bytes> total;
 };

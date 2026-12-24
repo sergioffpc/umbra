@@ -1,76 +1,92 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file samples the counters of the machine that the live progress
-// shows under a phase's line
-// (docs/adr/0074-the-progress-shows-the-machines-io.md). A bottleneck shows
-// as a resource whose work waits: a disk that is busy, a network mount
-// that is slow, a CPU quota spent, memory being reclaimed. A throughput or
-// a CPU's use alone does not show it. The time spent waiting does.
+// Reads the counters that show, while umbra renders, what the machine waits
+// for. This file owns how the growth of a counter becomes a rate or a share.
+// The live progress draws the figures under the line of the phase in progress
+// (docs/adr/0074-the-progress-shows-the-machines-io.md).
 //
-// A sample holds cumulative counters, read at one instant. The progress
-// keeps the samples of the last second, and shows the growth between the
-// first and the last as rates and shares of the wall time. Every counter
-// is the machine's, or its cgroup's, not umbra's alone. So a bottleneck
-// that another process causes shows too.
+// Counter growth. The kernel does not say "the disk reads 150 MB/s". It says
+// how many bytes the disk has read since the machine started, and that number
+// only rises. One reading of it says nothing of now. Two readings do: their
+// difference is what happened between them. Divided by the time between them,
+// it is a rate. When the counter is itself a time, it is a share:
 //
-// The sample holds the counters of each source. The progress shows two
-// resources: the disk, and the network, whose sources are the network
-// mounts and umbra's connections.
+//   read at              10.0 s       11.0 s      difference in 1 s
+//   bytes read        5,000 MB     5,150 MB       150 MB/s
+//   time blocked        2.00 s       2.18 s       0.18 s, or 18%
 //
-// - The disk: the machine's local block devices. /proc/diskstats counts
-//   the sectors each block device read and wrote, 512 bytes each. Only whole
-//   devices count, the ones /sys/block lists that are not virtual. A
-//   partition's sectors count in its disk too. A loop or device-mapper device
-//   reads and writes through a disk that counts its sectors already. The time
-//   blocked is the `some` total of the cgroup's io.pressure (PSI): the wall
-//   time during which a task of the cgroup waited for IO. PSI misses a wait
-//   on a virtiofs mount. The process's wait sampler counts the time a
-//   thread of umbra's process waited on one
-//   (include/umbra/base/machine/wait_sampler.h). The sample holds it beside
-//   the PSI total. The sampled waits of the render nodes of the same
-//   machine, which their heartbeats carry, come apart
-//   (include/umbra/base/machine/live_waits.h). The progress shows the
-//   largest share of them all.
-// - Network mounts: the network file systems, read through
-//   include/umbra/base/machine/network_mounts.h.
-//   - NFS. /proc/self/mountstats gives, for each NFS mount, the bytes read
-//     from and written to the server, and the time the server took on each
-//     READ and WRITE: their execute time, summed over the requests. Requests
-//     overlap, so the time may exceed the wall time.
-//   - SMB. /proc/fs/cifs/Stats gives the bytes of each share, when the
-//     kernel has the cifs module. SMB has no time waited.
-//   - Other network file systems have no counters, and count for nothing.
-//   - The wait sampler counts the time a thread of umbra's process waited
-//     on a FUSE network mount, such as sshfs.
-// - umbra's connections: the bytes over its own connections, and the time
-//   a send waited for room in a socket's buffer. The transport module counts
-//   them (include/umbra/network/transport/connection.h). The app adds them to
-//   the sample, since base depends on no other group.
+// So a sample is the value of every counter at one instant. The progress takes
+// a sample every 100 ms, keeps those of the last second, and shows the growth
+// from the first to the last.
 //
-// The CPU and the memory come from umbra's cgroup v2. In a container, the
-// cgroup is the container's:
+// Waiting, not traffic. What holds a render back is a bottleneck: the one part
+// that all the others wait for. A rate does not show it. 150 MB/s may be all
+// that a disk can do, or all that umbra asked for. The time spent waiting does
+// show it. So for each resource, the sample holds a time spent waiting beside
+// the traffic. Most counters are of the whole machine, or of all of umbra's
+// cgroup. So a bottleneck that another program causes shows too.
 //
-// - The CPU time the cgroup's threads ran: cpu.stat's `usage_usec`. Over
-//   the CPUs umbra may use, it is how busy umbra keeps them. Those CPUs are
-//   the lesser of the quota of cpu.max and the CPUs of umbra's affinity.
-// - The time the quota held the cgroup's threads: cpu.stat's
-//   `throttled_usec`. It counts only under a quota.
-// - The time a thread was ready to run and had no CPU: the `some` total of
-//   cpu.pressure.
-// - The memory only swap or the OOM killer frees: `anon` plus `shmem` of
-//   memory.stat. The page cache is left out, since the kernel drops it as
-//   needed. Its limit is memory.max, or the machine's MemTotal of
-//   /proc/meminfo without one.
-// - The time a task waited for memory: the `some` total of memory.pressure.
+// The disk. This is the traffic of the disks of the machine:
 //
-// A counter whose source is missing is absent, never 0: a machine without
-// cgroup v2 or PSI, without NFS, or without the cifs module.
+// - /proc/diskstats counts, for each block device, the sectors of 512 bytes it
+//   read and wrote. A block device is a disk, or something that behaves as one.
+//   Only whole disks count, or bytes would count twice. A partition is a part
+//   of a disk that counts already. A virtual device, such as a loop device,
+//   reads and writes through a real disk. The whole disks are the entries of
+//   /sys/block that are not virtual.
+// - The time blocked is the `some` total of io.pressure, the pressure stall
+//   information (PSI) of umbra's cgroup. It is how long at least one thread
+//   waited for IO (include/umbra/base/machine/io_wait.h).
+// - PSI misses a wait on a virtiofs mount. umbra's own wait sampler counts
+//   those (include/umbra/base/machine/wait_sampler.h).
 //
-// Each parser takes the text of its file, so that a test gives it a
-// fixture. A sample reads a few small files. So it belongs on the
-// progress's own thread, never on a device's thread or the render's hot
-// path (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// The network mounts. These are the file servers that the machine reads and
+// writes:
+//
+// - NFS and SMB have counters of their bytes, and NFS of the time its requests
+//   took (include/umbra/base/machine/network_mounts.h). Requests overlap and
+//   each counts its own time, so the total may grow by more than 1 s per
+//   second. SMB has no such time.
+// - A wait on a FUSE network mount, such as sshfs, comes from the wait sampler.
+// - Other network file systems have no counters, and count for nothing.
+//
+// umbra's connections. The bytes that umbra's own processes send each other,
+// and the time a send waited for room to leave. The transport module counts
+// them (include/umbra/network/transport/connection.h). The app adds them to the
+// sample, because `base` depends on no other group of modules.
+//
+// The render nodes of the same machine are other processes, and sample their
+// own waits. Those arrive with their heartbeats
+// (include/umbra/base/machine/live_waits.h). For each resource, the progress
+// shows the largest share that any source gives. The sources overlap, so it
+// does not add them.
+//
+// The processors and the memory. These are the figures of umbra's cgroup, the
+// group of processes that Linux limits together (src/base/machine/cgroup.h).
+// include/umbra/base/machine/system_figures.h explains the limits:
+//
+// - The processor time spent: `usage_usec` of cpu.stat. Compared with the CPUs
+//   that umbra may use, it says how busy umbra keeps them. Those CPUs are the
+//   lesser of the quota of cpu.max and the CPUs of umbra's affinity.
+// - The time that the quota held threads back: `throttled_usec` of cpu.stat. It
+//   counts only under a quota.
+// - The time a thread was ready to run and had no processor: cpu.pressure.
+// - The memory in use that the kernel cannot drop: `anon` plus `shmem` of
+//   memory.stat, what programs allocated and what they share. The page cache is
+//   left out, for the reason that include/umbra/base/machine/node_figures.h
+//   gives.
+// - The limit of the memory: memory.max, or without one the machine's MemTotal
+//   of /proc/meminfo.
+// - The time a thread waited for memory: memory.pressure.
+//
+// A counter that the machine does not have is absent, never 0. A machine may
+// have no cgroup v2, no PSI, no NFS, or no kernel module for SMB.
+//
+// Each parser takes the text of its file, so that a test gives it a text of its
+// own. A sample reads a few small files. So it belongs on the progress's own
+// thread, never on a device's thread or the render's hot path
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 //   const MachineSampler sampler;
 //   const MachineSample sample = sampler.Sample();
@@ -141,7 +157,7 @@ struct BlockBytes {
     std::string_view text);
 
 // Returns `anon` plus `shmem` in `text`, the text of memory.stat: the
-// memory only swap or the OOM killer frees. It returns none without
+// memory in use that the kernel cannot drop. It returns none without
 // `anon`.
 [[nodiscard]] std::optional<quantity::Bytes> ParseHeldMemory(
     std::string_view text);
@@ -177,7 +193,7 @@ struct CpuCounters {
 
 // The cgroup's memory. Each is absent when its source is.
 struct MemoryCounters {
-  // The memory only swap or the OOM killer frees, now.
+  // The memory in use now that the kernel cannot drop.
   std::optional<quantity::Bytes> held;
   // The cgroup's limit, or the machine's memory without one.
   std::optional<quantity::Bytes> limit;

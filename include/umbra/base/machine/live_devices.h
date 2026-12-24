@@ -1,34 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What each render device says of itself while it renders, as the live
-// progress shows it under a render phase
-// (docs/adr/0074-the-progress-shows-the-machines-io.md). A device that
-// waits for passes, or one whose clocks slow down from heat or a power cap,
-// shows nothing else while the render runs.
+// Holds what each render device says of itself while it renders. The live
+// progress draws a line per device from it
+// (docs/adr/0074-the-progress-shows-the-machines-io.md).
 //
-// The figures, each absent when the device cannot read it:
+// The problem. A device may stand still because no work reaches it. Another may
+// run slower than it could, because it is too hot or draws too much power. The
+// image still comes out right, only later, so nothing would tell the user while
+// the render runs. The figures here tell.
 //
-// - The time the device waited for passes, summed over every product it
-//   rendered, the wait in progress included. A render node's device waits
-//   for the coordinator node's blocks.
-//   The share of the last second it waited is the growth of this sum over
-//   that second.
-// - Its memory in use and its total: the NUMA node's RAM for a CPU device,
-//   the VRAM for a GPU device.
-// - Why its clocks are slowed down, if they are.
-// - A GPU's load over the last second: the share of the time a kernel ran,
-//   the share it ran slowed by its power or thermal limit, and the share
-//   that other processes took. The machine's GPU line shows their means
-//   over the machine's GPUs. The device lines leave them out: a GPU busy
-//   near 100% is the design, and says nothing of one device.
+// The figures. Each is absent when the device cannot read it:
 //
-// The board holds the figures last heard of every render node's devices.
-// A render node posts its own at each heartbeat. The coordinator node posts
-// each render node's as the heartbeat arrives, and forgets a render node that
-// is gone. The app reads the board to draw the device lines. Core only holds
-// the figures; the app presents them (docs/adr/0061-core-reports-
-// diagnostics-the-app-presents-them.md).
+// - The time the device waited for work, since it was made. The work is sample
+//   passes: one pass is one sample of every pixel
+//   (include/umbra/contract/pass/pass_counter.h). A render node's device waits
+//   for the passes that the coordinator node hands out. The sum includes the
+//   wait in progress. How much it grew in the last second is the share of that
+//   second that the device waited
+//   (include/umbra/base/machine/machine_sample.h).
+// - The memory in use, and how much there is. For a CPU device, it is the
+//   memory of its NUMA node (include/umbra/base/machine/node_figures.h). For a
+//   GPU, it is the GPU's own memory, the VRAM.
+// - Why the device runs slower than it could, if it does.
+// - For a GPU, three shares of the last second: the time it was computing, the
+//   time it was computing but slowed by its power or heat limit, and the time
+//   that other processes took. The machine's GPU line shows their means over
+//   the machine's GPUs. The device lines leave them out, because a GPU that is
+//   busy near 100% is as it should be, and says nothing of one device.
+//
+// The board. The devices may be on several machines, and one process draws the
+// progress: the coordinator node, which hands out the work. So the figures are
+// collected in one place, the board. Every render node sends the coordinator
+// node a heartbeat each second, a small message that says it is alive
+// (include/umbra/network/protocol/liveness.h), and the figures of its devices
+// travel with it:
+//
+//   render node 1 ─┐ heartbeats
+//                  ├────────────▶ board ────▶ progress lines
+//   render node 2 ─┘
+//
+// The coordinator node posts each heartbeat's figures on its board, and takes a
+// render node off when that render node is gone. A render node also posts its
+// own devices on the board of its own process, at each heartbeat. The board
+// keeps the figures last heard. The app reads them and decides how they look.
+// This module only holds them
+// (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md).
 
 #pragma once
 

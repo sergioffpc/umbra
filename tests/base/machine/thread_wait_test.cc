@@ -69,6 +69,8 @@ constexpr std::string_view kMountInfo =
     "460 618 0:70 / /mnt/scenes rw - nfs4 fileserver:/scenes rw,vers=4.2\n"
     "464 618 0:74 / /mnt/odd rw - fuse.unknown odd rw\n";
 
+// The state is the letter after the thread's name. A name may hold spaces and
+// parentheses, so the last parenthesis of the text ends it.
 TEST(ParseThreadState, ReadsTheStateAfterANameWithSpacesAndParentheses) {
   EXPECT_EQ(ParseThreadState(kAsleepStat), 'S');
   EXPECT_EQ(ParseThreadState(kUninterruptibleStat), 'D');
@@ -83,6 +85,8 @@ TEST(ParseThreadState, GivesNoneForATextWithoutAState) {
   EXPECT_EQ(ParseThreadState("412 tbb-worker-3 S 1"), std::nullopt);
 }
 
+// The first field is the call's number, in decimal, and the second its first
+// argument, in hexadecimal. The case is pread64, 17, on descriptor 7.
 TEST(ParseThreadSyscall, ReadsTheNumberAndTheFirstArgument) {
   const std::optional<ThreadSyscall> syscall =
       ParseThreadSyscall(kPread64OfSeven);
@@ -148,6 +152,8 @@ constexpr std::array<NumberedSyscall, 14> kArm64FileSyscalls{{
     {.name = "pwritev2", .number = 287},
 }};
 
+// Every read, write and sync is a file system call under its x86-64 number.
+// The case goes through Linux's own table.
 TEST(IsFileSyscall, HoldsTheReadsWritesAndSyncsOfX64) {
   for (const NumberedSyscall& syscall : kX64FileSyscalls) {
     EXPECT_TRUE(
@@ -156,6 +162,8 @@ TEST(IsFileSyscall, HoldsTheReadsWritesAndSyncsOfX64) {
   }
 }
 
+// Every read, write and sync is a file system call under its arm64 number. The
+// case goes through Linux's own table.
 TEST(IsFileSyscall, HoldsTheReadsWritesAndSyncsOfArm64) {
   for (const NumberedSyscall& syscall : kArm64FileSyscalls) {
     EXPECT_TRUE(
@@ -186,6 +194,9 @@ TEST(IsFileSyscall, TakesNoNumberOfTheOtherArchitecture) {
   EXPECT_FALSE(IsFileSyscall(Architecture::kArm64, SyscallNumber{17}));
 }
 
+// A thread asleep in a file system call waits on the call's first argument.
+// The cases are a sleep that a signal can end, `S`, and one that it cannot,
+// `D`.
 TEST(WaitedDescriptor, IsTheDescriptorOfAThreadAsleepInAFileSyscall) {
   EXPECT_EQ(WaitedDescriptor({.stat = kAsleepStat, .syscall = kPread64OfSeven},
                              Architecture::kX64),
@@ -238,12 +249,15 @@ TEST(WaitedDescriptor, IsNoneForAnArgumentThatIsNoDescriptor) {
             std::nullopt);
 }
 
+// A virtiofs mount is a directory on the host's disk.
 TEST(WaitResourceOf, CountsVirtiofsTowardTheDisk) {
   EXPECT_EQ(
       WaitResourceOf({.kind = FileSystemKind::kOtherMount, .type = "virtiofs"}),
       WaitResource::kDisk);
 }
 
+// A FUSE file system known to reach a server waits on the network. The cases
+// are sshfs and s3fs.
 TEST(WaitResourceOf, CountsAFuseNetworkMountTowardTheNetwork) {
   EXPECT_EQ(WaitResourceOf(
                 {.kind = FileSystemKind::kNetworkMount, .type = "fuse.sshfs"}),

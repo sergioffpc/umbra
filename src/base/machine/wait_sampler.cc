@@ -7,8 +7,9 @@
 // One sample, of the process at a directory of /proc:
 // 1. List the threads: the entries of `task` whose name is a number. Skip
 //    the sampler's own thread.
-// 2. Read each thread's `syscall`. Most threads run, or sleep in futex.
-//    Their sample ends here, after one read.
+// 2. Read each thread's `syscall`. Most threads run, or sleep in futex, the
+//    system call in which a thread waits for another one. Their sample ends
+//    here, after one read.
 // 3. For a thread in a file system call, read its `stat` too, and decide
 //    whether it waits on a file descriptor (WaitedDescriptor).
 // 4. Read the link of the descriptor under `fd`. Read `mountinfo`, once a

@@ -1,44 +1,57 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file samples where the threads of umbra's process wait, to count
-// the time they wait on a FUSE mount
+// Measures how long umbra's threads wait on files that a server outside the
+// kernel serves. This file owns what the wait sampler is
 // (docs/adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md).
-// The pressure stall information of include/umbra/base/machine/io_wait.h
-// misses most of that time. include/umbra/base/machine/thread_wait.h says
-// why, and what one sample of a thread says.
 //
-// Sampling. A counter of the kernel grows by itself, and is read twice. No
-// counter holds a wait on a FUSE server. So a thread of the sampler's own
-// looks at every other thread of the process, again and again. Each look
-// is a sample. A sample that catches a thread waiting on a resource counts
-// the time to the next sample toward that resource: one interval at most.
-// Over many samples, the counted time nears the time waited. Its resolution
-// is one interval.
+// The problem. A thread that reads a file of a FUSE or virtiofs mount sleeps
+// until a server answers. The kernel's own measure of IO waits misses most of
+// that time (include/umbra/base/machine/thread_wait.h says why). So no counter
+// holds it, and umbra has to find it out by looking.
 //
-// A sample counts its time once for a resource, however many threads wait
-// on it. So the time is a wall time, as PSI's `some` total is: the
-// time during which at least one thread waited. The two then compare.
+// Sampling. One more thread of umbra, the sampler's own, looks at all the
+// others at regular intervals. Each look is a sample. At one instant, Linux can
+// say whether a thread is asleep in a read, and of which file. If the sampler
+// finds a thread waiting, it takes it that the wait lasts until the next look,
+// and counts one interval. Here a look comes every 10 ms, and each column is
+// 2 ms:
 //
-// When it samples. The sampler's thread runs only while a span is open,
-// and stops when the last one closes:
+//   the thread waits      ░░░░░░░░░░░░░     ░░░
+//   the sampler looks  │    │    │    │    │    │
+//   it counts, in ms   0   10   10   10    0    0
 //
-//   an IO meter measures a phase        every 10 ms
-//   the devices render                  every 100 ms
+// The thread waited 26 ms and then 6 ms, 32 ms in all, and the sampler counts
+// 30. It counted a little too much for the first wait, and missed the second.
+// One sample may be wrong by up to one interval. Over many samples, the errors
+// in both directions even out, and the count comes close to the time waited.
 //
-// The phases an IO meter measures are loading the stage, writing a product
-// and writing a checkpoint. A CPU device reads the tiles of its textures
+// A time of the clock. A sample counts one interval for a resource, however
+// many threads wait on it. So the result is the time during which at least one
+// thread waited. That is what the kernel's measure gives too, the `some` total
+// of pressure stall information (include/umbra/base/machine/io_wait.h). So the
+// two can be compared.
+//
+// When it samples. Looking costs a little, so the sampler's thread runs only
+// while something needs the figure. Whoever needs it opens a span, and closes
+// it at the end:
+//
+//   what opens the span                 a sample every
+//   an IO meter that measures a phase   10 ms
+//   the devices, while they render      100 ms
+//
+// The phases are loading the stage, writing a product and writing a checkpoint.
+// The devices need one because a CPU device reads the tiles of its textures
 // from their files while it renders
-// (docs/adr/0013-devices-render-from-their-own-memory.md). With spans of
-// both kinds open, the shorter interval holds. The sampler runs whether or
-// not a terminal shows the progress.
+// (docs/adr/0013-devices-render-from-their-own-memory.md). With spans of both
+// kinds open, the sampler looks every 10 ms. With none open, its thread does
+// not exist. All this is the same whether or not a terminal shows the progress.
 //
-// The cost. A sample reads one small file for each thread, and three more
-// for a thread asleep in a file system call. It runs on the sampler's own
-// thread, off the render's hot path
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). It takes no lock that
-// a device's thread takes. A span opens and closes where a phase is timed,
-// never on a device's thread while it renders.
+// The cost. A sample reads one small file for each thread, and three more for a
+// thread asleep in a file system call. The sampler does so on its own thread,
+// off the render's hot path (docs/adr/0003-no-allocations-on-the-hot-path.md),
+// and takes no lock that a device's thread takes. A span opens and closes where
+// a phase is timed, never on a device's thread while it renders.
 //
 //   const WaitSampler::Span sampling(ProcessWaitSampler(),
 //                                    SamplingPace::kPhase);

@@ -1,30 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file finds and reads the files of umbra's cgroup v2. Two readers
-// share it: the IO figures of a phase (include/umbra/base/machine/io_wait.h),
-// and the system figures a run's hints read
-// (include/umbra/base/machine/system_figures.h).
+// Finds and reads the files in which Linux describes umbra's cgroup. This file
+// owns what a cgroup is.
 //
-// A cgroup is a group of processes whose resources the kernel accounts and
-// may limit together. A container is one. The cgroup's files lie under
-// /sys/fs/cgroup. They hold:
-// - its limits: memory.max, cpu.max;
-// - its counters: memory.events, cpu.stat;
-// - its pressure stall information, PSI: io.pressure, memory.pressure,
-//   cpu.pressure.
-// A PSI file's `some` line gives a total in µs. The total is the wall time
-// during which at least one of the cgroup's tasks waited on that resource:
+// Cgroups. Many programs share one machine, and one of them could take all the
+// memory or all the processors. So Linux puts processes in groups. It counts
+// what each group uses, and can set a limit on it. Such a group is a control
+// group, or cgroup. The limit is on the group's sum: with a limit of 8 GiB, two
+// processes of the group may use 4 GiB each, or one of them 7 and the other 1.
+// A container is a cgroup, together with a view of the system of its own.
+// Outside a container, a user's session is one.
+//
+// This matters to umbra because the machine may have 64 processors and 256 GiB,
+// and umbra's cgroup be allowed 8 of them and 16 GiB. What holds umbra back is
+// then the cgroup's limits, and its figures are the ones to read.
+//
+// The files. Linux shows the cgroups as directories under /sys/fs/cgroup, one
+// per cgroup, and a cgroup's figures as small text files in its directory:
+//
+// - its limits: memory.max and cpu.max
+//   (include/umbra/base/machine/system_figures.h explains them);
+// - its counters: cpu.stat, memory.stat and memory.events;
+// - the time its processes stood still for want of IO, memory or a processor:
+//   io.pressure, memory.pressure and cpu.pressure. This is pressure stall
+//   information, PSI (include/umbra/base/machine/io_wait.h).
+//
+// There are two versions of cgroups in Linux. umbra reads version 2. On a
+// system with only version 1, the figures are absent.
+//
+// A counter file holds one key and its value per line: "max 37",
+// "throttled_usec 1204". A pressure file holds two lines:
 //
 //   some avg10=0.00 avg60=0.00 avg300=0.00 total=756202
 //   full avg10=0.00 avg60=0.00 avg300=0.00 total=736243
 //
-// A counter file holds one key and its value per line: "max 37",
-// "throttled_usec 1204". Each read opens and parses one small file. So a
-// read belongs where a phase or a frame is timed. It never runs on a
-// device's thread or the render's hot path
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). Linux documents every
-// file in Documentation/admin-guide/cgroup-v2.rst.
+// `some` is about the time when at least one thread of the cgroup waited, and
+// `full` about the time when all of them did. `total` is that time in µs. umbra
+// reads the total of `some`.
+//
+// Each read opens and parses one small file. So a read belongs where a phase or
+// a frame is timed, or on a thread of its own. It never runs on a device's
+// thread or the render's hot path
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+//
+// Other files of the module also read files of /proc through FileText().
+//
+// Source:
+// - The Linux kernel documentation, "Control Group v2",
+//   Documentation/admin-guide/cgroup-v2.rst; the format of every file.
 
 #pragma once
 

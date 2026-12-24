@@ -47,6 +47,8 @@ void ExpectFileSystem(std::string_view path, FileSystemKind kind,
   EXPECT_EQ(file_system.type, type) << path;
 }
 
+// A file system on a block device is a local disk. So are one in memory, a
+// container's root and zfs, though their source is not under /dev.
 TEST(ParseFileSystemTest, DisksAndMemoryFileSystemsAreLocalDisks) {
   ExpectFileSystem("/data/scene.usd", FileSystemKind::kLocalDisk, "ext4");
   ExpectFileSystem("/workspaces/run/beauty.exr", FileSystemKind::kLocalDisk,
@@ -66,6 +68,9 @@ TEST(ParseFileSystemTest, NetworkFileSystemsAreNetworkMounts) {
                    "fuse.sshfs");
 }
 
+// virtiofs, and a FUSE file system that umbra does not know to reach a server,
+// are other mounts. The last case is a FUSE file system on a block device: its
+// program still stands between umbra and the disk.
 TEST(ParseFileSystemTest, FuseAndVirtiofsAreOtherMounts) {
   ExpectFileSystem("/workspaces/umbra/scene.usd", FileSystemKind::kOtherMount,
                    "virtiofs");
@@ -89,6 +94,8 @@ TEST(ParseFileSystemTest, TheLongestMountPointOfWholeNamesHoldsThePath) {
                    "xfs");
 }
 
+// A mount point with a space holds the files below it. The kernel writes the
+// space as \040, and the path has a real one.
 TEST(ParseFileSystemTest, AnEscapedSpaceInAMountPointIsDecoded) {
   ExpectFileSystem("/mnt/my scenes/a.usd", FileSystemKind::kNetworkMount,
                    "nfs");
@@ -105,6 +112,8 @@ TEST(ParseFileSystemTest, TheLastMountAtAPointHoldsThePath) {
   EXPECT_EQ(file_system.type, "nfs");
 }
 
+// Without a mount that holds the path, the file system is a local disk of
+// unknown type. The cases are an empty text, and a line of another form.
 TEST(ParseFileSystemTest, WithoutAMountThePathIsOnALocalDisk) {
   for (const std::string_view text :
        {std::string_view(), std::string_view("not a mountinfo line\n")}) {

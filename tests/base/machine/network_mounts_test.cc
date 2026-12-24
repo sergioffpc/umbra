@@ -63,6 +63,9 @@ constexpr std::string_view kCifsStats =
     "SMBs: 12 since 2026-12-18 10:00:00 UTC\n"
     "Bytes read: 512  Bytes written: 4194304\n";
 
+// The bytes of a mount are its fifth and sixth counters, what crossed the
+// network. The case has a mount of type nfs and one of type nfs4, among local
+// ones.
 TEST(ParseNfsMountStatsTest, ReadsTheServerBytesOfEachNfsMount) {
   const NetworkMountBytes mounts = ParseNfsMountStats(kMountStats);
   ASSERT_EQ(mounts.size(), 2U);
@@ -72,6 +75,8 @@ TEST(ParseNfsMountStatsTest, ReadsTheServerBytesOfEachNfsMount) {
   EXPECT_EQ(mounts.at("fileserver:/textures").written.Value(), 8U);
 }
 
+// A text with no NFS mount gives no mount. The cases are an empty text and one
+// with local mounts alone.
 TEST(ParseNfsMountStatsTest, HasNoMountWithoutAnNfsMount) {
   EXPECT_TRUE(ParseNfsMountStats("").empty());
   EXPECT_TRUE(
@@ -91,6 +96,8 @@ TEST(ParseNfsMountStatsTest, CountsAnExportMountedTwiceOnce) {
   EXPECT_EQ(mounts.at("fileserver:/scenes").read.Value(), 300U);
 }
 
+// Each share has the bytes of its own block. The second share is disconnected,
+// and its name ends before that word.
 TEST(ParseCifsStatsTest, ReadsTheBytesOfEachShare) {
   const NetworkMountBytes shares = ParseCifsStats(kCifsStats);
   ASSERT_EQ(shares.size(), 2U);
@@ -112,6 +119,8 @@ TEST(ParseCifsStatsTest, SumsTheSessionsOfAShare) {
   EXPECT_EQ(shares.at("\\\\fileserver\\scenes").written.Value(), 4U);
 }
 
+// A text with no share gives none. The cases are an empty text, and the header
+// that the kernel writes when nothing is mounted.
 TEST(ParseCifsStatsTest, HasNoShareWithoutOne) {
   EXPECT_TRUE(ParseCifsStats("").empty());
   EXPECT_TRUE(ParseCifsStats("Resources in use\nCIFS Session: 0\n").empty());
@@ -185,11 +194,14 @@ constexpr std::string_view kRequests =
     "\t        READ: 1 1 0 0 0 0 0 2\n"
     "\t       WRITE: 1 1 0 0 0 0 0 3\n";
 
+// The time is the eighth counter of the READ and WRITE lines, in ms, over both
+// NFS mounts. The other requests do not count.
 TEST(ParseNfsExecuteTimeTest, SumsTheExecuteTimeOfReadsAndWrites) {
   EXPECT_EQ(ParseNfsExecuteTime(kRequests),
             std::chrono::milliseconds(150 + 40 + 2 + 3));
 }
 
+// Without an NFS mount, there is no time, rather than 0.
 TEST(ParseNfsExecuteTimeTest, IsNoneWithoutAnNfsMount) {
   EXPECT_FALSE(
       ParseNfsExecuteTime("device /dev/vda4 mounted on / with fstype xfs\n"
@@ -197,6 +209,7 @@ TEST(ParseNfsExecuteTimeTest, IsNoneWithoutAnNfsMount) {
           .has_value());
 }
 
+// The same export mounted twice shares its counters, so its time counts once.
 TEST(ParseNfsExecuteTimeTest, CountsAnExportMountedTwiceOnce) {
   const std::string twice =
       "device server:/b mounted on /mnt/b with fstype nfs statvers=1.1\n"

@@ -1,33 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file tells what kind of file system a file is on. The IO hints
-// (include/umbra/contract/metric/hints.h) read it to explain a phase blocked on
-// IO. A file system is one of three kinds:
+// Tells what kind of storage a file is on: a disk of this machine, a server
+// across a network, or something else. This file owns what the kind of a file
+// system is.
 //
-// - A local disk: a file system on a block device, such as ext4 or xfs.
-//   Its reads and writes reach the block layer, which getrusage counts
-//   (include/umbra/base/machine/io_wait.h). A memory file system, tmpfs or
-//   ramfs, overlay, a container's root, and zfs count as local disks too.
-// - A network mount: NFS, SMB, Ceph, Lustre or 9p, or a FUSE file system
-//   that reaches a server, such as sshfs or s3fs. It runs at the speed of
-//   the link, and of a server other machines share.
-// - An other mount: virtiofs, which shares a host's directory with a
-//   virtual machine, any other FUSE file system, and any file system with
-//   no block device behind it. Its reads and writes never reach the block
-//   layer, and what is behind it is unknown.
+// The problem. When umbra spends most of a phase waiting for a file, it gives
+// the user a hint of what to do (include/umbra/contract/metric/hints.h). The
+// right advice depends on where the file is. A slow disk calls for a faster
+// disk. A slow server calls for a copy of the scene on a local disk. The path
+// does not tell: /mnt/scenes/a.usd may be on either.
 //
-// The kernel lists the mounts of umbra's mount namespace in
+// Mounts. A file system is what turns a store of bytes into files with names.
+// Linux joins all the file systems into one tree of directories. Each one is
+// mounted: it is attached at a directory, its mount point, and every path below
+// that directory belongs to it. For example:
+//
+//   mount point        type       holds the file
+//   /                  overlay    /usr/bin/umbra
+//   /mnt/scenes        nfs4       /mnt/scenes/a.usd
+//
+// /mnt/scenes/a.usd is below both mount points. The longest one wins, since it
+// is the nearest above the file.
+//
+// The kinds. There are three:
+//
+// - A local disk: a file system on a block device, which is Linux's name for a
+//   disk, such as ext4 or xfs. getrusage counts its reads and writes
+//   (include/umbra/base/machine/io_wait.h). A few others count as local disks
+//   too: tmpfs and ramfs, which keep files in memory, overlay, which is a
+//   container's root, and zfs.
+// - A network mount: the files are on a server that other machines share. It is
+//   as fast as the link and the server allow. These are NFS, SMB, Ceph, Lustre
+//   and 9p, and the FUSE file systems that reach a server, such as sshfs and
+//   s3fs. A program outside the kernel serves a FUSE file system
+//   (include/umbra/base/machine/thread_wait.h).
+// - An other mount: any other file system with no block device that umbra knows
+//   of. One is virtiofs, which shows a virtual machine a directory of its host.
+//   Another is any FUSE file system that is not in the list above, even one
+//   whose program reads a disk of this machine. getrusage does not count their
+//   reads and writes, and what is behind them is unknown.
+//
+// The kind also tells which waits umbra can measure, and how
+// (include/umbra/base/machine/thread_wait.h).
+//
+// Where it is read. The kernel lists the mounts that umbra sees in
 // /proc/self/mountinfo, one per line:
 //
 //   457 456 0:40 /src /workspaces/umbra rw,relatime - virtiofs a2a0 rw
 //
-// The fifth field is the mount point. The field after `-` is the type, a
-// FUSE file system's with its subtype (`fuse.sshfs`), then the source. A
-// source under /dev is a block device. The mount that holds a file is the
-// one whose mount point is the longest prefix of the file's real path. The
-// kernel writes a space, a tab, a newline and a backslash of a mount point
-// as octal escapes: `\040`, `\011`, `\012` and `\134`.
+// - The fifth field is the mount point.
+// - The field after `-` is the type. A FUSE file system's type names the
+//   program too: `fuse.sshfs`.
+// - The next field is the source. A source under /dev is a block device.
+//
+// Fields are separated by spaces. So where a mount point itself holds a space,
+// a tab, a newline or a backslash, the kernel writes its code in octal: `\040`,
+// `\011`, `\012` or `\134`.
 //
 //   const FileSystem file_system = FileSystemOf(scene);
 

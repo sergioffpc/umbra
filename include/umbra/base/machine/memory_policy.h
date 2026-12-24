@@ -1,26 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file sets a thread's NUMA memory policy and finds the node a page
-// lies on. The memory policy tells the kernel where to place the pages the
-// thread touches first. A CPU device keeps its memory on its node through
-// it (docs/adr/0013-devices-render-from-their-own-memory.md).
+// Chooses the NUMA node on which a thread's memory lies, and tells on which
+// node a piece of memory lies. This file owns what first touch is.
 //
-// On a NUMA machine, a core reads its own node's memory faster than another
-// node's. So a CPU device renders from memory on its node. NUMA nodes are
-// described in include/umbra/base/machine/cpu_topology.h.
+// The problem. The memory of a large machine is split among NUMA nodes, and a
+// core reads its own node's memory faster than another node's
+// (include/umbra/base/machine/cpu_topology.h). So a CPU device wants all the
+// data it renders from on its own node
+// (docs/adr/0013-devices-render-from-their-own-memory.md). But `new` and
+// `malloc` have no parameter for a node.
 //
-// Linux gives a virtual page its physical memory when a thread first
-// touches the page, not when it is allocated. The thread's memory policy
-// chooses the node:
-// - The default policy chooses the node of the core the thread runs on, if
-//   that node has memory free.
-// - A thread bound to a node (MPOL_BIND) takes its pages from that node
-//   only, wherever it runs.
-// A device's threads bind themselves to the device's node. They stay bound
-// while they build and render the device's data. So the memory they
-// allocate and touch lies on that node. A page stays where it was placed.
-// Binding changes where new pages go, not where old pages lie.
+// First touch. Linux handles memory in pages, blocks of one fixed size, such as
+// 4 KiB. When a program allocates memory, it gets a range of addresses, and
+// there is no memory behind the new ones yet. The first time a thread reads or
+// writes an address of a page, the kernel stops the thread for a moment, finds
+// a free page in the memory chips, and puts it behind that address. That first
+// access is the first touch. So the node of a page is decided when the page is
+// first touched, and by the thread that touches it. The thread that allocated
+// it has no say:
+//
+//   1. A thread on node 0 allocates 4 pages:   -   -   -   -
+//   2. A thread on node 1 writes the first 2:  1   1   -   -
+//   3. A thread on node 0 writes the others:   1   1   0   0
+//
+// The number is the node that a page lies on, and `-` is a page with no memory
+// behind it.
+//
+// Memory policy. Which node the kernel takes the page from depends on the
+// memory policy of the thread that touches it:
+//
+// - The default policy takes it from the node of the core that the thread runs
+//   on, if that node has memory free. Otherwise it takes it from another node,
+//   and says nothing.
+// - A thread bound to a node (the policy MPOL_BIND) takes its pages from that
+//   node alone, wherever the thread runs.
+//
+// What a device does. Each thread that works for a CPU device binds itself to
+// the device's node when it joins the device, and gets its earlier policy back
+// when it leaves (src/device/cpu/arena.h). In between, it builds the device's
+// data and renders from it. So the pages that the device touches first lie on
+// its node.
+//
+// What binding does not do. A page stays where it was placed. Binding a thread
+// decides where its new pages go, and moves none of the old ones. An allocator
+// may also hand out memory that was freed before, whose pages are already
+// placed.
 
 #pragma once
 

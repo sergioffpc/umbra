@@ -18,8 +18,9 @@
 // 5. A sample also reads the time the process's wait sampler has caught
 //    (include/umbra/base/machine/wait_sampler.h). The meter's span keeps the
 //    sampler sampling from before the first sample to after the last.
-// 6. Read() takes a second sample from the same file and subtracts. A
-//    counter never falls. So a fall can only be a misread, and gives 0.
+// 6. Read() takes a second sample, with the same io.pressure file, and
+//    subtracts the first. A counter never falls. So a fall can only be a
+//    misread, and gives 0.
 
 #include "umbra/base/machine/io_wait.h"
 
