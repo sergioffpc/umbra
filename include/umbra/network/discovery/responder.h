@@ -1,83 +1,129 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The coordinator node's half of discovery, as a state machine. It claims the
-// name of the cluster on the link, announces it, and answers the queries for
-// it. So every render node of the cluster finds the coordinator node. The state
-// machine sends nothing itself. It says which message is due and when, and
-// takes the messages that the coordinator node hears. So a test drives it
-// without a network or a clock. Announcer
-// (include/umbra/network/discovery/announcer.h) drives it over the sockets of
-// include/umbra/base/bridge/mdns/socket.h. What a cluster is, and how a render
-// node finds it, is in include/umbra/network/discovery/cluster.h.
+// The coordinator node's half of discovery: how it claims the name of its
+// cluster on the network, announces it, and answers the render nodes that ask
+// for it. This file owns the claim. What a cluster is, and discovery as a
+// whole, is in include/umbra/network/discovery/cluster.h. What mDNS, its
+// records and its probes are is in include/umbra/base/bridge/mdns/records.h.
+//
+// The problem. A cluster has one coordinator node. Two that announced one name
+// would split its render nodes between them. But no server keeps a list of the
+// names in use, so a coordinator node has to find out by itself.
+//
+// The solution. The coordinator node asks everyone on the link, the local
+// network, whether the name is in use. Only when nobody answers does it
+// announce the name as its own. From then on it answers whoever asks for the
+// name. So the next machine that wants the name learns that it is taken.
+//
+// Responder is the state machine that does so. It sends nothing itself. Poll
+// says which message is due, and Receive takes each message heard. So a test
+// drives it without a network or a clock. Announcer
+// (include/umbra/network/discovery/announcer.h) drives it over the sockets.
 //
 // The claim moves through four states:
 //
 //   kProbing ──► kAnnouncing ──► kAnnounced
 //      │
-//      └──► kConflict
+//      └──► kConflict: someone else has the name
 //
-// Probing (RFC 6762, section 8.1). Before a machine announces a name, it asks
-// the link whether anyone owns the name:
+// With nobody else on the link, the messages go out at these times, where t is
+// a random time from 0 to 250 ms:
 //
-// 1. The machine waits a random 0 to 250 ms. So machines powered on together
-//    do not probe in step.
-// 2. It sends three probes, 250 ms apart. Each probe is a query for the name,
-//    with the proposed records in its authority section.
-// 3. It waits 250 ms after the last probe.
+//   0      t       t+250    t+500    t+750 ms            t+1750 ms
+//   ├──────┼─────────┼────────┼────────┼───────────────────┼─────►
+//   start  probe     probe    probe    announcement        announcement
+//   └─────────── kProbing ────────────┘└─ kAnnouncing ─────┘└ kAnnounced
 //
-// A response that holds a record of the name, from anyone, means the name is
-// taken. A goodbye, at a TTL of 0, does not count. The coordinator node then
-// refuses to start, and names the machine that answered. It does not take
-// another name (docs/adr/0024-workers-find-their-coordinator-by-mdns.md). A
-// failed coordinator node answers no probe. So a new coordinator node takes the
-// name at once, whatever the caches still hold.
+// Probing (RFC 6762, section 8.1). A probe is a query for the name. It also
+// holds the records that the machine means to give the name:
 //
-// Simultaneous probes (section 8.2). Two machines that probe for one name at
-// the same time each hear the other's probe. A probe is a query, not a
-// response, so neither machine sees a conflict. They break the tie by their
-// proposed records:
+// 1. The coordinator node waits the random time t. So machines powered on
+//    together do not all probe at the same moment.
+// 2. It sends three probes, 250 ms apart, since the network may lose one.
+// 3. It waits 250 ms more, for an answer to the last one.
 //
-// 1. Each side sorts its records by class, type and data.
-// 2. The two sides compare their records as sequences of unsigned bytes.
-// 3. The machine whose records are lexicographically later wins and goes on.
-// 4. The other machine waits one second and probes again. By then the winner
-//    has announced. So the second probe draws an answer, and the loser
-//    refuses to start.
+// The name is taken when, in all that time, any machine sends a response that
+// holds a record of the name. A goodbye does not count: its records have a TTL
+// of 0, and give the name up. When the name is taken, the coordinator node
+// refuses to start, and says which machine has it. It takes no other name,
+// since the render nodes look for this one
+// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 //
-// A probe whose records equal the coordinator node's own is its own probe. The
-// system loops it back (IP_MULTICAST_LOOP), and the responder ignores it.
+// A coordinator node that crashed answers no probe. So a new one can take the
+// name at once, even while other machines still remember the old announcement.
+//
+// Simultaneous probes (section 8.2). Two machines may probe for one name at the
+// same moment. Each hears the other's probe, but a probe is a question and not
+// an answer. So neither would see that the name is wanted twice. They break the
+// tie by comparing the records in the two probes, which both machines can see:
+//
+// 1. Each machine sorts the records of each probe by type. TXT, type 16, comes
+//    before SRV, type 33.
+// 2. It compares the two lists byte by byte, up to the first byte that differs.
+//    The larger byte wins. Both machines compare the same bytes, so they agree
+//    on the winner without another message.
+// 3. The winner goes on probing. The loser waits one second, then starts its
+//    three probes again. By then the winner has the name, and answers them. So
+//    the loser refuses to start.
+//
+// For example, two machines both called render-01, of one build, probe with
+// ports 41234 and 41235. The TXT records are equal. The SRV data starts with
+// four zero bytes, the record's priority and weight, and then has the port in
+// two bytes. 41234 is 161 · 256 + 18:
+//
+//   port 41234:   0 0 0 0   161 18   render-01.local.
+//   port 41235:   0 0 0 0   161 19   render-01.local.
+//                                ▲
+//                                the first byte that differs: 41235 wins
+//
+// A probe whose records all equal the coordinator node's own is no tie. The
+// coordinator node hears its own messages, since the system hands them back to
+// it (include/umbra/base/bridge/mdns/socket.h). The responder ignores them.
 //
 // Announcing (section 8.3). Once the name is its own, the coordinator node
-// sends its records unsolicited twice, one second apart. So every cache on the
-// link learns them, even when one message is lost.
+// sends its records to everyone, though nobody asked. It does so twice, one
+// second apart, in case the network loses one. The render nodes that already
+// run learn of the coordinator node this way.
 //
-// Answering (section 6). The coordinator node then answers every query for its
-// records with the announcement:
+// Answering (section 6). A render node that starts later asks. The coordinator
+// node answers with the same announcement:
 //
-// - A question for the instance name gets an answer at once. Only the
-//   coordinator node owns the instance's SRV and TXT records.
-// - A question for the PTR records of the service type gets an answer after a
-//   random 20 to 120 ms. Many machines answer it, and the delay keeps their
-//   answers apart.
-// - The coordinator node answers at most once per second (section 6.2). It
-//   answers a probe as often as every 250 ms, to defend its name quickly.
-// - The coordinator node does not answer a query that lists its PTR record with
-//   at least half its TTL left. The asker knows that record already. This is
-//   known-answer suppression (section 7.1).
+// - Most questions ask for the service type, `_umbra._tcp.local.`: which
+//   coordinator nodes are there? Those of several clusters may all answer. So
+//   each waits a random 20 to 120 ms first, to keep the answers apart.
+// - A question may ask for the instance, `render._umbra._tcp.local.`. Only one
+//   machine owns that name, so it answers at once.
+// - A question may list the answers that the asker already knows, each with the
+//   TTL that it has left. When the coordinator node's PTR record is among them,
+//   with at least half of its TTL left, no answer is due. This is known-answer
+//   suppression (section 7.1).
 //
-// Conflicts after announcing (section 9). Another machine may respond with
-// records of the name that differ from the coordinator node's. The responder
-// reports each such machine once, for a warning. The coordinator node then
-// announces again, as soon as the 250 ms rate allows. The cache-flush bit of
-// its SRV and TXT records makes every cache drop the rival's records.
+// One announcement answers everyone, since the whole link hears it. So the
+// coordinator node answers at most once per second, however many ask. A probe
+// is the exception: it is answered up to every 250 ms. The machine that probes
+// has to hear the answer before its own probing ends, or it would take the name
+// too.
+//
+// Conflicts after announcing (section 9). Two machines may still end up with
+// one name, when neither could hear the other as it probed. Each then hears the
+// other announce the name with other records. RFC 6762 has a machine go back to
+// probing then, and give the name up if it loses. The responder departs from
+// that, and keeps the name:
+//
+// 1. It reports the other machine, a Rival, for a warning.
+// 2. It announces its own records once more, as soon as 250 ms have passed
+//    since its last announcement. A render node goes by the announcement that
+//    it heard last (include/umbra/network/discovery/browser.h).
+// 3. It leaves later announcements of the same rival alone. Otherwise two
+//    coordinator nodes would answer each other without end.
 //
 // Sources:
 // - S. Cheshire, M. Krochmal, "Multicast DNS", RFC 6762, IETF, 2013,
-//   https://www.rfc-editor.org/rfc/rfc6762. The sections used: responding
-//   (6), its rate (6.2), known-answer suppression (7.1), probing (8.1), the
-//   tie-break of simultaneous probes (8.2), announcing (8.3), and conflicts
-//   after announcing (9).
+//   https://www.rfc-editor.org/rfc/rfc6762. The sections used: probing (8.1),
+//   the tie-break of simultaneous probes (8.2), announcing (8.3), responding
+//   and its rate (6), known-answer suppression (7.1), and conflicts after
+//   announcing (9).
 
 #pragma once
 
@@ -157,9 +203,9 @@ class Responder {
   using AnnouncementCount = base::quantity::Count<Announcement>;
 
   // Claims `instance`, whose name is the cluster's, starting at `now`.
-  // `seed` draws the random delays. A test fixes the seed so that the delays
-  // repeat. The responder never compares `instance`'s addresses, and they
-  // may be empty. Each socket announces its own address.
+  // `seed` starts the random delays, so a test that fixes it gets the same
+  // delays each time. `instance`'s addresses may be empty: the responder does
+  // not read them, since each socket announces its own.
   Responder(base::bridge::mdns::Instance instance, std::uint64_t seed,
             Clock::time_point now);
 
@@ -189,30 +235,34 @@ class Responder {
   //   kConflict.
   // - While probing, a rival's probe that wins the tie-break restarts
   //   probing one second later.
-  // - Once announced, a query for the instance or the service type
-  //   schedules an answer.
+  // - Once the name is the coordinator node's, a query for the instance or
+  //   the service type schedules an answer.
   //
-  // Returns a rival, for a warning, in two cases. One is the machine that
-  // answered a probe, which conflict() then holds. The other is a machine
-  // that announces the name after the coordinator node, the first time the
-  // responder hears it.
+  // Returns a rival, for a warning, in two cases:
+  //
+  // - a machine holds the name that the coordinator node probes for.
+  //   conflict() then holds that machine too;
+  // - a machine announces the name although the coordinator node has it. The
+  //   responder returns each such machine once, the first time it hears it.
   [[nodiscard]] std::optional<Rival> Receive(
       const base::bridge::mdns::Message& message,
       base::identity::Ipv4Address source, Clock::time_point now);
 
  private:
-  // Takes a response. It is a conflict while probing, and a rival once
-  // announced.
+  // Takes a response. One that holds a record of the name is a conflict while
+  // probing. Later, it is a rival's when its records are not the coordinator
+  // node's own.
   std::optional<Rival> ReceiveResponse(
       const base::bridge::mdns::Message& message,
       base::identity::Ipv4Address source, Clock::time_point now);
   // Takes a query. While probing, it breaks the tie with a rival's probe.
-  // Once announced, it schedules the answer that the query is owed.
+  // Later, it schedules the answer, if the query asks for one.
   void ReceiveQuery(const base::bridge::mdns::Message& message,
                     Clock::time_point now);
   // Schedules the announcement as an answer. The answer goes no earlier
-  // than `earliest`, and no earlier than `interval` after the last message
-  // sent.
+  // than `earliest`, and no earlier than `interval` after the last
+  // announcement. When an answer is already scheduled, the earlier of the two
+  // times counts, and one announcement serves both.
   void ScheduleAnswer(Clock::time_point earliest, Clock::duration interval);
   // Returns the next due message once probing is over. It is the next
   // unsolicited announcement, or an answer.
@@ -227,7 +277,7 @@ class Responder {
   // `<cluster>._umbra._tcp.local.`, the name of every record and question
   // of the instance.
   std::string instance_name_;
-  // The draws of the random delays.
+  // Draws the random delays.
   std::mt19937_64 random_;
   // Where the coordinator node stands in claiming its name.
   ResponderState state_ = ResponderState::kProbing;

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests the responder, the coordinator node's half of discovery
-// (include/umbra/network/discovery/responder.h). The responder is a state
-// machine. It claims the name of a cluster on the link, announces the name and
-// answers the queries for it.
+// Tests how a coordinator node claims the name of its cluster on the network,
+// announces it, and answers the queries for it. The code under test is the
+// responder, a state machine
+// (include/umbra/network/discovery/responder.h explains the claim).
 //
-// The responder takes the time and the messages that it hears as
-// arguments. So each test plays the link:
+// The responder takes the time and the messages that it hears as arguments. So
+// each test plays the part of the link, the local network with its other
+// machines:
 //
 // 1. The test builds messages with the bridge's encoders
 //    (include/umbra/base/bridge/mdns/records.h).
@@ -25,7 +26,7 @@
 // - An answer to a shared question waits 20 to 120 ms (section 6).
 // - An answer to a unique question goes at once (section 6).
 // - Two answers go at least a second apart, or 250 ms apart in defense
-//   against a probe (section 6.2).
+//   against a probe (section 6).
 // - A query that already knows the answer gets none (section 7.1).
 //
 // ADR 0024 decides that a coordinator node whose name is taken refuses to
@@ -292,8 +293,8 @@ TEST(ResponderTest, AGoodbyeDoesNotTakeTheName) {
 //
 // 1. Sorted by type, the TXT record (16) comes before the SRV record (33).
 // 2. The TXT records are equal, so the SRV data decides.
-// 3. After a priority and a weight of 0, the next bytes of the SRV data are
-//    the port, big-endian.
+// 3. After a priority and a weight of 0, the next two bytes of the SRV data
+//    are the port, its high byte first.
 //
 // A rival on port 41235 is later than the coordinator node's 41234, and wins.
 // The coordinator node waits a second, then sends its three probes again.
@@ -381,7 +382,7 @@ TEST(ResponderTest, AnswersAnInstanceQueryAtOnce) {
 }
 
 // The responder multicasts a record no more than once per second
-// (section 6.2). A query comes 300 ms after an announcement. The responder
+// (section 6). A query comes 300 ms after an announcement. The responder
 // answers it a second after the announcement, not before.
 TEST(ResponderTest, AnswersNoMoreThanOnceASecond) {
   Announced announced = Announce(7);
@@ -400,7 +401,7 @@ TEST(ResponderTest, AnswersNoMoreThanOnceASecond) {
 }
 
 // The responder answers a probe of its own name within 250 ms, not a
-// second (section 6.2). The prober must hear the answer before its own
+// second (section 6). The prober must hear the answer before its own
 // probing ends. Otherwise the prober takes the name too.
 TEST(ResponderTest, DefendsItsNameAgainstAProbeWithinAQuarterSecond) {
   Announced announced = Announce(7);
@@ -484,8 +485,8 @@ TEST(ResponderTest, IgnoresItsOwnAnnouncement) {
 // this way:
 //
 // 1. The coordinator node reports the rival once, for a warning.
-// 2. The coordinator node announces again at once. The cache-flush bit of its
-//    records makes every cache drop the rival's records.
+// 2. The coordinator node announces again at once. So the render nodes hear
+//    it last, and go by its records rather than the rival's.
 // 3. The coordinator node does not answer later announcements of the same
 //    rival. Otherwise two coordinator nodes would announce at each other
 //    without end.

@@ -1,78 +1,100 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render node's half of discovery, as a state machine. It looks for the
-// coordinator node of its cluster among the instances of `_umbra._tcp` on the
-// link. It keeps what it learns of the coordinator node for as long as the
-// coordinator node's records live. It says when to connect to the coordinator
-// node, and backs off while connecting fails. The state machine sends nothing
-// itself. It says when a query is due, and takes the time and the messages that
-// the render node hears. So a test drives it without a network or a clock.
-// Finder (include/umbra/network/discovery/finder.h) drives it over the sockets
-// of include/umbra/base/bridge/mdns/socket.h. What a cluster is, and the
-// coordinator node's half, are in include/umbra/network/discovery/cluster.h.
+// The render node's half of discovery: how it looks for the coordinator node of
+// its cluster, how long it believes what it hears, and when it tries to
+// connect. This file owns the search and the backoff. What a cluster is, and
+// discovery as a whole, is in include/umbra/network/discovery/cluster.h. What
+// mDNS, its records and their TTL are is in
+// include/umbra/base/bridge/mdns/records.h.
 //
-// Querying (RFC 6762, section 5.2). A render node asks the link for the PTR
-// records of `_umbra._tcp.local.`:
+// The problem. A render node starts with the name of its cluster, and no
+// address. Its coordinator node may not run yet. It may end its run, crash, or
+// come back on another port. The render node serves one coordinator node after
+// another, so it has to notice each of these. It also must not flood the
+// network with questions, nor a machine with connections.
 //
-// 1. The first query goes 20 to 120 ms after the render node starts. The
-//    random delay keeps render nodes started together from asking in step.
-// 2. The next queries go after 1 s, 2 s, 4 s and so on, up to once per hour.
+// The solution. Browser is a state machine that keeps what the render node
+// knows of one coordinator node, its cluster's. It sends nothing itself. It
+// says when a query is due and when to connect, and takes the time and the
+// messages heard. So a test drives it without a network or a clock. Finder
+// (include/umbra/network/discovery/finder.h) drives it over the sockets.
+//
+// Asking (RFC 6762, section 5.2). The query asks everyone on the link, the
+// local network, for the coordinator nodes of every cluster: the PTR records of
+// `_umbra._tcp.local.`.
+//
+// 1. The first query goes 20 to 120 ms after the render node starts. The wait
+//    is random, so render nodes started together do not all ask at the same
+//    moment.
+// 2. The next queries go 1 s later, then 2 s, 4 s and so on after that. Each
+//    wait is twice the one before, up to one hour.
 //
 // Queries can be that rare because a coordinator node that starts later
-// announces itself unsolicited. The render node hears it without asking. Every
-// response on the link reaches every machine, whoever asked.
+// announces itself, though nobody asked. Every answer goes to the whole link
+// too. So the render node also learns from the answers to other machines.
 //
-// The coordinator node. A response with records of
-// `<cluster>._umbra._tcp.local.` describes the cluster's coordinator node:
+// Finding. The render node reads the records of one instance,
+// `<cluster>._umbra._tcp.local.`, and ignores those of other clusters:
 //
-// - The SRV record gives the port and the host.
-// - The response's source is the address to connect to.
-// - The TXT record says nothing that the render node reads.
+// - The SRV record gives the coordinator node's port and host.
+// - The address to connect to is the one that the message came from. It is the
+//   coordinator node's address on the network that both machines share.
+// - The TXT record is for people. The render node does not read it.
 //
-// The render node keeps these for the SRV record's TTL. It asks again at 80%,
-// 85%, 90% and 95% of the TTL, as section 5.2 asks. So a coordinator node that
-// is still there answers before its records expire.
+// Host and port together say which coordinator node it is:
 //
-// The render node forgets the coordinator node in two cases. One is the
-// coordinator node's goodbye, a record of the instance at a TTL of 0
-// (section 10.1). The other is the TTL running out. A goodbye from another
-// machine changes nothing.
+// - The same host and port, from any address, is the coordinator node that the
+//   render node knows. A machine with two network interfaces may be heard from
+//   two addresses. The render node keeps the first.
+// - Another host or port is a new coordinator node, which takes the place of
+//   the old one.
 //
-// A response whose SRV record names another host or port is another
-// coordinator node. The cluster has a new coordinator node, which takes the
-// place of the old one. A response heard from another address of the same
-// coordinator node, on a second interface of the link, changes nothing. The
-// render node still reaches the coordinator node at the first address.
+// Forgetting. A coordinator node that ends its run sends a goodbye, its records
+// with a TTL of 0 (section 10.1). The render node then forgets it at once. A
+// goodbye that names another host or port changes nothing.
 //
-// The build. The records do not say which build of umbra a coordinator node is.
-// A render node tries every coordinator node of its cluster. The handshake
-// tells builds apart (include/umbra/network/transport/transport.h,
-// docs/adr/0057-the-protocol-has-no-version-of-its-own.md). A coordinator node
-// that refuses the render node at the handshake would refuse it on every try.
-// So the render node does not try that coordinator node again while it is
-// known. The render node warns of it once. The render node tries afresh a
-// coordinator node that withdraws or expires, or a new one that takes its
-// place.
+// One that crashes sends no goodbye. So the render node believes an SRV record
+// only for its TTL, 120 s, counted from when it last heard one. It asks again
+// at 80%, 85%, 90% and 95% of that time (section 5.2). A coordinator node that
+// still runs answers, and the count starts again (not drawn to scale):
 //
-// Connecting. A coordinator node is ready to be connected to as soon as the
-// render node finds it. The render node's tries go as follows:
+//   0 s                              96   102  108  114  120 s
+//   ├────────────────────────────────┼────┼────┼────┼────┤
+//   record heard                     ask  ask  ask  ask  forget
 //
-// - After a failed try, the render node waits before it tries the same
-//   coordinator node again. The wait is 1 s, then 2 s, 4 s and so on, up to
-//   30 s. The render node listens for announcements meanwhile.
-// - A new coordinator node is ready at once, and the wait goes back to 1 s.
-// - A render node that joins its coordinator node holds it. The browser offers
-//   no other coordinator node until the render node leaves, or the coordinator
-//   node is forgotten.
-// - A render node that leaves waits 1 s before it tries the coordinator node
-//   again. That is time enough to hear the goodbye of a coordinator node that
-//   ended its run.
+// Backoff. Finding a coordinator node does not mean that it answers. It may
+// have crashed within the last 120 s, or be slow. A render node that tried
+// again without a pause would load it for nothing. One that always waited long
+// would join late. With backoff, the first waits are short, and each is twice
+// the one before. The render node waits 1 s after the first failed try, then
+// 2 s, 4 s, 8 s and 16 s, and 30 s from then on:
+//
+//   0 1   3       7               15                              31 s
+//   ┼─┼───┼───────┼───────────────┼───────────────────────────────┼─────►
+//   try again at each mark, and then every 30 s
+//
+// The drawing leaves out the time that each try itself takes. A new coordinator
+// node is tried at once, and its waits start from 1 s.
+//
+// Refusal. A failed try may go well the next time. A refusal does not: a
+// coordinator node of another build, or with another cluster token, refuses
+// every time (include/umbra/network/transport/transport.h,
+// docs/adr/0057-the-protocol-has-no-version-of-its-own.md). So the browser does
+// not offer it again while the render node knows it. Once the browser forgets
+// it, or another takes its place, the next one found is tried afresh.
+//
+// Joining and leaving. The browser does not offer a coordinator node that the
+// render node has joined. After the render node leaves it, the browser waits
+// 1 s before it offers it again. A coordinator node that ended its run says
+// goodbye in that time, and the render node does not try it in vain.
 //
 // Sources:
 // - S. Cheshire, M. Krochmal, "Multicast DNS", RFC 6762, IETF, 2013,
 //   https://www.rfc-editor.org/rfc/rfc6762; continuous querying and the
-//   refresh of a cache (section 5.2), goodbyes (section 10.1).
+//   refresh of a record (section 5.2), goodbyes (section 10.1). The section
+//   delays each refresh by a random share of the TTL, up to 2%. The browser
+//   adds none.
 // - S. Cheshire, M. Krochmal, "DNS-Based Service Discovery", RFC 6763, IETF,
 //   2013, https://www.rfc-editor.org/rfc/rfc6763; browsing for the
 //   instances of a service type (section 4).
@@ -126,8 +148,8 @@ class Browser {
   using RefreshCount = base::quantity::Count<RefreshQuery>;
 
   // Looks for the coordinator node of `cluster`, starting at `now`. `seed`
-  // draws the random delays. A test fixes the seed so that the delays
-  // repeat.
+  // starts the random wait before the first query, so a test that fixes it
+  // gets the same wait each time.
   Browser(const ClusterName& cluster, std::uint64_t seed,
           Clock::time_point now);
 
@@ -214,8 +236,7 @@ class Browser {
                                  base::identity::Ipv4Address source) const;
   // Forgets the coordinator node known, the render node's hold on it, and its
   // refusal. Returns that coordinator node, or none when no coordinator node
-  // was known. The browser reported every known coordinator node as found when
-  // it became known.
+  // was known.
   std::optional<CoordinatorNode> Forget();
   // When the next refresh query of the coordinator node's records is due.
   // time_point::max() when none is due.
@@ -227,12 +248,13 @@ class Browser {
   // `<cluster>._umbra._tcp.local.`, the name of every record that the
   // browser looks for.
   std::string instance_name_;
-  // The draws of the random delays.
+  // Draws the random wait before the first query.
   std::mt19937_64 random_;
-  // When the next continuous query is due.
+  // When the next query is due, of those that look for new coordinator nodes.
+  // The refresh queries of a known one are apart: see RefreshDue.
   Clock::time_point next_query_;
-  // The time between the last continuous query and the next. It starts at
-  // 1 s and doubles up to an hour.
+  // The wait after the query due at next_query_. It starts at 1 s and doubles
+  // up to an hour.
   Clock::duration query_interval_;
   // What the render node knows of the coordinator node, once it hears of one.
   std::optional<Known> known_;

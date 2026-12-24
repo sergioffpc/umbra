@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests whether an address found by mDNS is this machine's own
-// (include/umbra/base/bridge/mdns/socket.h). A render node that finds its
-// coordinator node at one of its own addresses connects over the loopback
-// instead.
+// Tests whether umbra knows this machine's own addresses from those of other
+// machines (include/umbra/base/bridge/mdns/socket.h). A render node may find
+// its coordinator node at one of its own machine's addresses. It then connects
+// over the loopback, the address 127.0.0.1 through which a machine talks to
+// itself.
 //
-// The loopback's address belongs to every machine. An address of
-// TEST-NET-1 belongs to none, because TEST-NET-1 is kept for documentation
-// (J. Arkko, M. Cotton and L. Vegoda, "IPv4 Address Blocks Reserved for
-// Documentation", RFC 5737, IETF, 2010,
+// A test cannot know the addresses of the machine that it runs on. So the tests
+// take one address that every machine has, the loopback's, and one that none
+// has. TEST-NET-1, the addresses that start with 192.0.2, is kept for documents
+// to use in examples (J. Arkko, M. Cotton and L. Vegoda, "IPv4 Address Blocks
+// Reserved for Documentation", RFC 5737, IETF, 2010,
 // https://www.rfc-editor.org/rfc/rfc5737).
 
 #include <gtest/gtest.h>
