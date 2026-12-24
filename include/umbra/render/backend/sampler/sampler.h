@@ -1,128 +1,217 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The sampler every device draws its samples from. It is OpenQMC's PmjBnSampler
-// behind one alias: progressive multi-jittered (0,2) sequences, with blue noise
-// between pixels. Each device initializes the sampler's tables once, in its own
-// memory (docs/adr/0013-devices-render-from-their-own-memory.md). Drawing a
-// sample is single-source, and neither allocates nor locks
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns Monte Carlo
-// estimation, importance sampling, stratification and quasi-Monte Carlo points.
+// The sampler hands out the random-looking numbers that a render is made of.
+// Every device draws its numbers from it. Each number is in [0, 1): 0 can come
+// out, 1 cannot. The renderer turns the numbers into choices, such as where in
+// the pixel to look, or which light to ask.
 //
-// Monte Carlo estimation. A pixel's value is an integral. It integrates the
-// radiance that reaches the film over the pixel filter's footprint, the lens
-// and the shutter. Once light is transported, it also integrates over every
-// path light can take. Radiance is the flux a ray carries per unit of projected
-// area and of solid angle, in W/(m²·sr) (see
-// include/umbra/render/frontend/delegate/light.h).
+// This file owns five ideas, and explains each from zero:
 //
-// Such an integral has no closed form, so the renderer estimates it from random
-// samples. Write the integral I = ∫_Ω g(x) dx, over a domain Ω of d dimensions.
-// The renderer draws N samples X₁ … X_N with a density p over Ω: how likely
-// each point is to be drawn (include/umbra/render/backend/density/density.h
-// owns densities). A density is never negative, and ∫_Ω p(x) dx = 1. Its unit
-// is one over the measure of Ω: per pixel² for the filter, per m² for a lens,
-// per second for a shutter. The estimate is
+// 1. Monte Carlo estimation: averaging random tries to find an answer.
+// 2. Importance sampling: trying more often where the answer is large.
+// 3. Stratification: spreading the tries, so that none are wasted.
+// 4. Quasi-Monte Carlo points: points placed to be spread out.
+// 5. Blue noise: arranging the leftover error so that the eye minds it less.
+//
+// The problem. A pixel is a small square, not a dot. Light reaches it from many
+// directions, through every point of the lens, for as long as the shutter is
+// open. The pixel's color is the average of all that light, with more weight
+// near the pixel's center. There are infinitely many rays of light to average,
+// so nobody can add them all up.
+//
+// Monte Carlo estimation. The answer is to ask a few rays, and average what
+// they say. A poll does the same: it asks 1000 people, not the whole country.
+// One ray's answer is one sample. A few samples give a rough color, which shows
+// as grain, called noise. More samples give a better color.
+//
+// In mathematics, "add up infinitely many values" is an integral. Write it
+// I = ∫_Ω g(x) dx, where:
+//
+// - x is one choice, such as one point of the lens;
+// - Ω is the domain: the set of all the choices;
+// - d is the number of dimensions of Ω: how many numbers one choice takes;
+// - g(x) is the value found at x. Here it is the radiance that x brings, times
+//   its weight in the pixel. Radiance is the light a ray carries, in W/(m²·sr)
+//   (see include/umbra/render/frontend/delegate/light.h).
+//
+// The renderer draws N random choices, X₁ to X_N. The density p(x) says how
+// likely each choice is to be drawn (see
+// include/umbra/render/backend/density/density.h). It is never negative, and
+// ∫_Ω p(x) dx = 1. Its unit is one over the unit of Ω: per pixel² for the
+// filter, per m² for a lens, per second for a shutter. The estimate of I is
 //
 //   ⟨I⟩ = (1/N) Σᵢ g(Xᵢ) / p(Xᵢ)
 //
-// The estimator is unbiased: its expected value is I, as long as p > 0 wherever
-// g ≠ 0. With independent samples, its variance is V[g(X)/p(X)] / N. So its
-// error, the standard deviation, falls as 1/√N, whatever d is. Four times the
-// samples halve the noise: 16 samples per pixel are half as noisy as 4.
+// In words: divide each value by how likely it was, then take the average. The
+// division is what makes it fair. A choice drawn twice as often counts half as
+// much each time.
 //
-// Importance sampling chooses p close in shape to g. Then g/p varies little,
-// and the variance is small. The pixel filter does so exactly (see
+// An example, small enough to check by hand. Take g(x) = x², for x from 0 to 1.
+// The exact answer is 1/3, or 0.333. Draw x evenly, so p = 1. Say the four
+// draws are 0.1, 0.4, 0.6 and 0.9:
+//
+//   (0.01 + 0.16 + 0.36 + 0.81) / 4 = 0.335
+//
+// Four tries come close to the answer.
+//
+// The estimate is unbiased: it is sometimes too high and sometimes too low, but
+// right on average. That holds as long as p > 0 wherever g ≠ 0. A choice that
+// matters must have a chance to be drawn.
+//
+// The typical size of the mistake is the error, or standard deviation. The
+// variance is the error squared. With independent samples, the variance is
+// V[g(X)/p(X)] / N, so the error shrinks as 1/√N, whatever d is. Four times the
+// samples halve the noise:
+//
+//   samples per pixel    1     4     16     64
+//   noise                1    1/2    1/4    1/8
+//
+// Importance sampling. Some choices matter more than others. It pays to draw
+// them more often: p should have about the same shape as g. Then g/p is nearly
+// the same for every sample, and the noise is small.
+//
+// In the example, large x matter most. Draw x with the density p(x) = 3x². Then
+// every sample gives x² / 3x² = 1/3, the exact answer. A perfect p like this is
+// rare, but a close one already helps. The pixel filter has a perfect one (see
 // include/umbra/render/backend/pixel/pixel_filter.h).
 //
-// Every sample starts as a uniform point in [0, 1)ᵈ. A mapping, such as the
-// inverse of a cumulative distribution, turns that point into a sample of p.
-// How the uniform points are chosen sets the error:
+// Where the points come from. The sampler does not know about lenses or lights.
+// It only gives points in [0, 1)ᵈ: d numbers, each in [0, 1). For d = 2, that
+// is a point in a square of side 1. Other code maps the point to a real choice,
+// such as a point on a round lens. The mapping gives the choice its density p.
 //
-// - Independent random points clump and leave gaps. Their error is O(1/√N).
-// - Stratified points split [0, 1)ᵈ into N cells of equal volume, and put one
-//   point at a random place in each cell. This is jittering. The points do not
-//   clump, and the variance is lower for every integrand, much lower for a
-//   smooth one.
-// - Quasi-Monte Carlo points have a low discrepancy: every box anchored at the
-//   origin holds a fraction of the points close to its volume. Their error
-//   falls almost as 1/N, as O((log N)ᵈ / N), against 1/√N for random points.
-//   The Koksma-Hlawka inequality gives this bound: the error of their mean is
-//   at most the integrand's variation times the discrepancy.
+// Some sets of points are better than others. There are three kinds:
 //
-// Randomizing quasi-Monte Carlo points, by scrambling or by shifting them,
-// makes the estimator unbiased. A different randomization per pixel makes the
-// pixels' errors independent of one another, rather than one pattern repeated
-// in every pixel. The blue-noise tables decide how those errors spread across
-// the image (below).
+// - Independent random points. Each ignores the others, as dice do. So they
+//   clump in some places and leave holes in others. Their error shrinks as
+//   1/√N.
+// - Stratified points. Cut [0, 1)ᵈ into N cells of equal volume, and put one
+//   point at a random place in each cell. This is jittering. No cell is empty,
+//   and none is crowded. The variance is never higher than with independent
+//   points. It is much lower when g is smooth.
+// - Quasi-Monte Carlo points. They are placed on purpose to be spread out. Take
+//   any box with one corner at the origin. A box with a quarter of the volume
+//   holds about a quarter of the points. The largest miss, over all such boxes,
+//   is the discrepancy, and here it is low.
 //
-// (0, 2)-sequences. Their points are stratified in many grids at once. A
-// (0, 2)-sequence in base 2 is a sequence of points in [0, 1)². Every prefix of
-// 2ᵏ points is a (0, k, 2)-net, and so is every following block of 2ᵏ points.
-// In a (0, k, 2)-net, each elementary interval holds exactly one point. The
-// elementary intervals are these rectangles, each of area 2⁻ᵏ:
+// Quasi-Monte Carlo points have the smallest error of the three. It shrinks as
+// O((log N)ᵈ / N), which is almost 1/N. The Koksma-Hlawka inequality proves it:
+// the error is at most the variation of g times the discrepancy. The variation
+// says how much g goes up and down.
+//
+// Points placed on purpose have one flaw: they are the same every time. Every
+// pixel would make the same mistake, and the mistakes would show as a pattern.
+// So the sampler randomizes the points, by scrambling them in a way that keeps
+// them spread out. The estimate is then unbiased. Each pixel has a scrambling
+// of its own, so the mistakes do not line up.
+//
+// (0, 2)-sequences. A chessboard with one point per square is spread out. But
+// all the points of one row could still sit at nearly the same height. A
+// (0, 2)-sequence avoids that: it is spread out in many grids at once. Here are
+// 4 points, the same ones three times, under three grids:
+//
+//   4 columns         2 × 2 squares     4 rows
+//   ┌──┬──┬──┬──┐     ┌─────┬─────┐     ┌───────────┐
+//   │  │● │  │  │     │   ● │     │     │   ●       │
+//   │  │  │  │  │     │     │     │     ├───────────┤
+//   │  │  │  │● │     │     │   ● │     │         ● │
+//   │  │  │  │  │     ├─────┼─────┤     ├───────────┤
+//   │● │  │  │  │     │●    │     │     │●          │
+//   │  │  │  │  │     │     │     │     ├───────────┤
+//   │  │  │● │  │     │     │●    │     │      ●    │
+//   └──┴──┴──┴──┘     └─────┴─────┘     └───────────┘
+//
+// Every cell of every grid holds exactly one point. With 16 points, the same is
+// true of five grids: 16 × 1, 8 × 2, 4 × 4, 2 × 8 and 1 × 16.
+//
+// The exact rule is for 2ᵏ points. The cells are called elementary intervals,
+// and each has the area 2⁻ᵏ:
 //
 //   [a/2ʲ, (a+1)/2ʲ) × [b/2ᵏ⁻ʲ, (b+1)/2ᵏ⁻ʲ), for every j from 0 to k
 //
-// So the points are stratified in several grids at once:
+// Here j picks the grid, and a and b pick the cell in it. A set of 2ᵏ points
+// with exactly one in each cell is a (0, k, 2)-net. In a (0, 2)-sequence in
+// base 2, the first 2ᵏ points are such a net, for every k. So is each block of
+// 2ᵏ points after them.
 //
-// - in 1D on each axis, where 2ᵏ rows and 2ᵏ columns hold one point each, as
-//   n-rooks;
-// - in a square grid, when k is even;
-// - in every rectangular grid in between.
+// PMJ02. The sampler's points are a progressive multi-jittered (0, 2) sequence,
+// or PMJ02. Each word of the name says one thing:
 //
-// For example, 16 points (k = 4) fill each cell of a 16 × 1, 8 × 2, 4 × 4,
-// 2 × 8 and 1 × 16 grid exactly once.
+// - jittered: each point sits at a random place inside its cell;
+// - multi: that holds in many grids at once, as in the drawing;
+// - progressive: points are added one at a time, each into a cell that is still
+//   empty. The points so far are always close to well spread, even when their
+//   number is not a power of 2.
 //
-// A progressive multi-jittered (0, 2) sequence, PMJ02, builds such a sequence
-// by jittering. Each new point lands at a random place in an elementary
-// interval that is still empty. So the points are random within their strata. A
-// prefix of any length, not only a power of 2, stays close to stratified. A
-// render can therefore stop after any number of samples per pixel and still
-// have a good set.
+// So a render can stop after any number of samples per pixel, and the samples
+// it has are still a good set.
 //
-// OpenQMC precomputes one PMJ02 pattern of 4 dimensions, for 2¹⁶ sample
-// indices. The pattern's first pair of dimensions is a (0, 2)-sequence. Its
-// second pair is another (0, 2)-sequence, shuffled against the first. The
-// stochastic method of Helmer et al. generates the pattern. A pixel's samples
-// beyond 2¹⁶ repeat it.
+// The tables. umbra does not write its own sampler. It uses PmjBnSampler, from
+// the library OpenQMC. OpenQMC computes one PMJ02 pattern ahead of time, with
+// the stochastic method of Helmer et al. The pattern is a table of 2¹⁶ = 65536
+// points, of 4 dimensions each. Dimensions 1 and 2 are one (0, 2)-sequence.
+// Dimensions 3 and 4 are another, shuffled against the first. After 65536
+// samples, a pixel starts the pattern again.
 //
-// A draw looks up the pattern at a shuffled index, and scrambles the point by
-// XOR with a key. The scrambling randomizes the points and keeps their
-// stratification. drawSample turns the 32-bit integers into floats in [0, 1).
+// A draw takes three steps:
 //
-// A sample needs several quantities: the filter offset, the lens point, the
-// time, the wavelength, the light and the point on that light. Each quantity
-// draws in a domain of its own.
-// newDomain opens a domain with a key of its own (SampleDomain). It hashes the
-// sampler's state into a new key and shuffle. So each quantity draws its first
-// dimensions from an independent, well-stratified pattern, rather than from the
-// higher dimensions of one long point.
+// 1. It shuffles the sample's index, and reads that point of the pattern.
+// 2. It scrambles the point: it XORs the bits with a key. The point moves, but
+//    the set stays spread out.
+// 3. It turns the 32-bit integers into floats in [0, 1). drawSample does so.
 //
-// Blue noise. The blue-noise tables make the image's error look finer. Each
-// pixel's points are a randomized PMJ02 sequence, so each pixel converges as
-// fast as the sequence allows. If neighboring pixels had independent
-// randomizations, their errors would be white noise. White noise has as much
-// energy at low spatial frequencies as at high ones, and reads as blotches.
+// Each device fills its tables once, in its own memory
+// (docs/adr/0013-devices-render-from-their-own-memory.md). After that, a draw
+// only reads them. The same code draws on the CPU and on the GPU. It neither
+// allocates nor locks (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
-// The blue-noise variant takes each pixel's key and index rank from two
-// 256 × 256 tables. The tables tile the image, and shift per domain. An offline
-// optimization, after Belcour and Heitz, makes neighboring pixels' errors
-// anticorrelated. The error between pixels is then blue noise, with its energy
-// at high frequencies only. Blue noise lowers no pixel's error, but it looks
-// finer. A spatial filter, such as the denoiser (see
-// include/umbra/coordinator/image/denoiser.h), also removes more of it.
+// Domains. One sample makes several choices: a place in the pixel, a point of
+// the lens, a time, a wavelength, a light, and a point on that light. Using the
+// same numbers twice would tie two choices together. For example, rays from the
+// left of the lens would always see the start of the shutter.
 //
-// Frames. A frame's number seeds its points, so that the errors of two frames
-// are independent. If every frame's pixels drew the same points, every frame
-// would repeat one error. That noise stands still on the screen while the scene
-// moves under it, and averaging frames does not lower it. So OpenQMC hashes the
-// frame's number into the randomization every domain starts from.
+// So each choice has a domain of its own (SampleDomain). newDomain opens one.
+// It hashes the sampler's state into a new key and a new shuffle. The choice
+// then uses the first dimensions of a fresh, well-spread pattern. The other way
+// would be one long point with a dimension per choice. Its later dimensions are
+// less well spread.
 //
-// OpenQMC hashes the sum of the frame's number and the block's number. A block
-// is 2¹⁶ consecutive sample indices. So block b of frame f draws the points of
-// block 0 of frame f + b. Consecutive frames share whole blocks of points only
-// beyond 2¹⁶ samples per pixel.
+// Blue noise. Some error always remains, and pixels end up a little too bright
+// or too dark. What matters then is where those pixels are. Here 1 is too
+// bright, and 0 is too dark:
+//
+//   white noise           blue noise
+//   1 1 1 0 0 0 1 0       1 0 1 0 0 1 0 1
+//   1 1 0 0 0 0 1 1       0 1 0 1 1 0 1 0
+//   0 1 0 0 1 1 1 0       1 0 1 0 1 0 0 1
+//   1 0 0 1 1 1 0 0       0 1 0 1 0 1 1 0
+//
+// Both have as many 1s as 0s. In white noise, equal pixels clump by chance, and
+// the eye sees blotches. In blue noise, a bright pixel tends to sit beside a
+// dark one, and the eye sees fine, even grain. White noise has energy at every
+// spatial frequency, low and high. Blue noise has it at high frequencies only.
+//
+// Independent scramblings would give white noise. So the sampler reads each
+// pixel's key and index rank from two tables of 256 × 256 entries. An offline
+// optimization, after Belcour and Heitz, chose the entries so that neighbors
+// err in opposite directions. The tables repeat across the image, like tiles on
+// a floor, and shift for each domain.
+//
+// Blue noise makes no pixel more exact. It only looks better. Blurring also
+// removes it more easily, since a bright pixel and its dark neighbor cancel. So
+// it helps the denoiser too (see
+// include/umbra/coordinator/image/denoiser.h).
+//
+// Frames. Each frame of a movie draws different points. With the same points,
+// each frame would have the same grain in the same place. The movie would look
+// as if filmed through a dirty window. Averaging frames would not remove the
+// grain either. So OpenQMC hashes the frame's number into the scrambling.
+//
+// Beyond 65536 samples per pixel, frames do share points. Call 65536
+// consecutive samples a block. OpenQMC hashes the sum of the frame's number and
+// the block's number. So block b of frame f draws the points of block 0 of
+// frame f + b. For example, block 1 of frame 7 is block 0 of frame 8.
 //
 // Sources:
 // - Per Christensen, Andrew Kensler and Charlie Kilpatrick, "Progressive
@@ -157,16 +246,22 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::backend::sampler {
 
-// The sampler of one sample of one pixel. A Sampler is made from the pixel's
-// column and row, the frame's number, the sample's index within the pixel
-// (from 0 up) and the device's cache. SamplerNumber gives the frame's number
-// and the index. A Sampler is a few words of state, cheap to make and to copy.
-// The sample draws each of its quantities in a domain of its own.
+// The source of the numbers of one sample of one pixel. The same inputs always
+// give the same numbers. A Sampler is made from:
+// - the pixel's column and row;
+// - the frame's number, from SamplerNumber;
+// - the sample's index within the pixel, from 0 up, from SamplerNumber too;
+// - the device's cache, which InitializeSamplerCache fills.
+//
+// A Sampler is a few words of state, cheap to make and to copy. Each choice of
+// the sample draws in a domain of its own (SampleDomain).
 using Sampler = oqmc::PmjBnSampler;
 
-// `index`, a frame's or a pass's, as the int a Sampler takes for its frame
-// and for its index. That int must not be negative. The index is widened
-// before the check, so that no number narrows before it.
+// Turns `index`, a frame's or a pass's, into the plain int a Sampler takes. A
+// pass is one sample of every pixel, so its index is the sample's index. The
+// int must not be negative, so an index too large for an int is a bug, and the
+// function asserts it. The index is widened to 64 bits before the check. A
+// number cut short first could pass the check by mistake.
 template <base::quantity::Numbered Tag>
 UMBRA_HOST_DEVICE [[nodiscard]] int SamplerNumber(
     base::quantity::Index<Tag> index) UMBRA_NONBLOCKING {
@@ -179,44 +274,62 @@ UMBRA_HOST_DEVICE [[nodiscard]] int SamplerNumber(
   return static_cast<int>(number);
 }
 
-// The size, in bytes, of a sampler's cache: 1.5 MiB in all. The PMJ02 pattern
-// takes 1 MiB: 2¹⁶ indices of 4 dimensions of 32 bits. The two blue-noise
-// tables take 0.5 MiB: 256 × 256 32-bit entries each.
+// The size of the cache, in bytes. The cache is the memory that holds the
+// tables, 1.5 MiB in all:
+// - the PMJ02 pattern takes 1 MiB: 65536 points × 4 dimensions × 4 bytes;
+// - the two blue-noise tables take 0.5 MiB: 2 × 256 × 256 entries × 4 bytes.
 inline constexpr std::size_t kSamplerCacheSize = Sampler::cacheSize;
 
-// Initializes `cache` in the memory of the device that draws from it. The cache
-// is at least kSamplerCacheSize bytes, aligned for std::uint32_t. The function
-// generates the PMJ02 pattern and copies the blue-noise tables. It is host
-// code, run once per device before the device renders. It neither allocates nor
-// fails. From then on the cache is read-only, so every thread may share it.
+// Fills `cache` with the tables: it generates the PMJ02 pattern, and copies the
+// blue-noise tables. Call it once per device, before the device renders. A
+// Sampler made from an unfilled cache draws garbage.
+//
+// The cache lies in the memory of the device that draws from it. It is at least
+// kSamplerCacheSize bytes, aligned for std::uint32_t. The function is host
+// code, and neither allocates nor fails. Once filled, the cache is only read,
+// so every thread may share it.
 inline void InitializeSamplerCache(std::span<std::byte> cache) {
   UMBRA_EXPECTS(cache.size() >= kSamplerCacheSize,
                 "a device allocates its cache at the size this header gives");
   Sampler::initialiseCache(cache.data());
 }
 
-// The domains of a path's samples. Each domain is a key that newDomain hashes,
-// and gives its quantity a pattern independent of the other quantities'.
+// The choices a path makes, one domain each. A path is the way light takes from
+// a light to the camera, followed backwards. It bounces from surface to
+// surface, and each point where it bounces is a vertex. newDomain hashes the
+// enumerator, so each choice draws numbers unrelated to the others'.
+//
+// The dimensions are how many numbers the choice takes. A place on a surface
+// takes two, as x and y do. A time takes one.
 enum class SampleDomain : std::uint8_t {
-  // Two dimensions: the offset from the pixel's center.
+  // Two dimensions: where in the pixel to look, as an offset from its center.
   kPixelFilter,
-  // Two dimensions: the point of the lens a ray leaves from.
+  // Two dimensions: the point of the lens the ray leaves from. Many such points
+  // together blur what is out of focus.
   kLens,
-  // One dimension: the time within the shutter.
+  // One dimension: the moment, while the shutter is open, at which the ray sees
+  // the scene. Many such moments together blur what moves.
   kTime,
-  // One dimension: the hero wavelength, as a fraction of the visible range.
+  // One dimension: the hero wavelength, as a fraction of the visible range. A
+  // path carries four wavelengths, and the hero is the one it draws. See
+  // include/umbra/render/backend/spectrum/wavelengths.h.
   kWavelength,
-  // One dimension: the light a vertex of the path is lit by.
+  // One dimension: which light the vertex asks for light.
   kLightChoice,
   // Two dimensions: the point on that light.
   kLightPoint,
-  // Two dimensions: the direction the BSDF draws for the path to go on in.
+  // Two dimensions: the direction in which the path goes on. The surface's BSDF
+  // draws it. The BSDF says how much light the surface sends each way: a mirror
+  // sends it one way, chalk sends it every way.
   kBsdfDirection,
-  // One dimension: whether the path goes on, by Russian roulette.
+  // One dimension: whether the path goes on or stops, by Russian roulette. A
+  // path that carries little light is likely to stop, which saves work. See
+  // include/umbra/render/backend/integrator/path_throughput.h.
   kRoulette,
-  // No dimension: the key of the next vertex's domains. Each vertex opens it
-  // from the last, so a vertex's numbers depend on its pixel, its pass and its
-  // bounce.
+  // No dimension: it draws nothing, and only leads to the next vertex. Each
+  // vertex opens this domain from the last vertex's, and opens its own choices
+  // inside it. So the second bounce does not reuse the numbers of the first. A
+  // vertex's numbers depend on its pixel, its pass and its bounce.
   kNextVertex,
 };
 
