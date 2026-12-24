@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a commit gives the materials to the devices, in the change set. It
-// counts the prototypes that read each material, and warns about the
-// materials. include/umbra/render/frontend/delegate/material.h explains what a
-// material network is.
+// How a commit gives the materials to the devices, in the change set. It counts
+// the prototypes that read each material, and warns about the materials.
+// include/umbra/render/frontend/delegate/material.h explains what a material
+// network is.
 //
 // 1. Hold each material prim that synced by its path. The material is its
-//    network, or a fallback material made for it when it does not
-//    translate. Its textures replace those it read, and it is added or
-//    updated.
-// 2. As each prototype commits, it reads the materials of its keys.
-//    umbra's two materials are made and added on their first read. Every
-//    read counts.
-// 3. Once the geometry has committed, remove each material that no
-//    prototype reads, if its prim is gone or it is one of umbra's. Release
-//    its textures.
+//    network, or a fallback material made for it when it does not translate.
+//    Its textures replace those it read before, and it is added or updated.
+// 2. As each prototype commits, it reads the materials of its keys. umbra's two
+//    materials are made and added on their first read. Every read counts.
+// 3. Once the geometry has committed, remove each material that no prototype
+//    reads, if its prim is gone or it is one of umbra's. Release its textures.
 
 #include "commit_materials.h"
 
@@ -204,8 +201,9 @@ std::vector<contract::prim::MaterialId> Materials::Read(
   std::vector<contract::prim::MaterialId> ids;
   ids.reserve(keys.size());
   for (const std::string& key : keys) {
-    // Only umbra's two materials can be missing. CommitPrims committed every
-    // material prim.
+    // One of umbra's two materials is missing until its first read. So is
+    // the material of a prim whose translation is an error. That error stops
+    // the render, so the fallback material it gets here is never rendered.
     HeldMaterial* held = ledger_->materials.Find(key);
     if (held == nullptr) {
       held =

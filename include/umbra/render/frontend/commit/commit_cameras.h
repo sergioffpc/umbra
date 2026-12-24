@@ -1,19 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The cameras a commit gives the devices. They are the cameras the render
-// settings and their products see through, and no other camera of the
-// stage.
+// The cameras that a commit gives the devices: those that the frame's images
+// are seen through.
 //
-// A camera's host copy holds its transform at each motion sample within
-// the frame's shutter
-// (include/umbra/render/frontend/delegate/motion_samples.h). So the commit
-// places a camera again when it syncs. It also places the camera again when the
-// shutter changes, even though nothing on the camera did. The devices build
-// their camera model from the host copy
-// (include/umbra/render/backend/camera/camera_rays.h).
+// A scene may hold many cameras, and a render looks through one or a few. The
+// render settings name a camera, and so does each render product, which is one
+// image file (include/umbra/contract/product/render_vars.h). The devices get
+// those cameras, and no other camera of the scene.
 //
-// A camera whose exposure scale is ignored has a warning of its own, which
+// Placing a camera. A camera may move while its shutter is open, which blurs
+// the image (include/umbra/render/frontend/delegate/motion.h). The shutter is
+// the interval from the moment it opens to the moment it closes. So a camera's
+// host copy holds its transform, which says where it stands and where it looks,
+// at several moments spread evenly over the shutter. Those are its motion
+// samples (include/umbra/render/frontend/delegate/motion_samples.h), and a
+// camera that stands still has one. Working them out is called placing the
+// camera. The commit places a camera again in two cases:
+//
+// - the camera synced, so something about it changed;
+// - the shutter changed. The camera is the same, but the moments to sample are
+//   others.
+//
+// The devices build their camera model, which says how rays leave the camera,
+// from the host copy (include/umbra/render/backend/camera/camera_rays.h).
+//
+// Exposure. A camera's exposure scale multiplies the brightness of the image. A
+// scale that is not above 0, or not finite, cannot be used, and the camera
+// renders at a scale of 1. Each such camera has a warning of its own, which
 // names it. A render has few cameras, so one line each stays readable.
 
 #pragma once

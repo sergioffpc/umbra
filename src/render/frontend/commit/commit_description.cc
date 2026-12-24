@@ -5,15 +5,15 @@
 // src/render/frontend/commit/commit_description.h says what it describes, and
 // when.
 //
-// 1. Name the settings, their camera, and each product with its render
-//    vars.
-// 2. Over the prototypes added, count their triangles, their instances and
-//    the names of their primvars.
+// 1. Name the settings, their camera, and each product with its render vars.
+// 2. Over the prototypes added, count their triangles, their instances and the
+//    names of their primvars. A primvar is a named value that a mesh carries
+//    over its surface (include/umbra/contract/prim/primvar.h).
 // 3. Count the materials added by kind, and the files of the textures they
 //    read. Count the prototypes whose own material is the display color
 //    material.
 // 4. Count the lights added by shape, one per instance, the most first.
-// 5. Count what moves:
+// 5. Count what moves while the shutter is open:
 //    - a prototype with more than one array of points;
 //    - an instance with more than one transform;
 //    - the most motion samples of any of them, cameras included.

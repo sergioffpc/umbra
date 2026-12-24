@@ -1,13 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The warnings of the commits. Each warning reports the prims of one kind
-// at fault, by their count and the first. Each warning is logged once.
+// The warnings of the commits. This file owns how umbra warns of many prims at
+// once: it counts them, and says it once.
 //
-// A stage of a million prims can have thousands at fault for the same
-// reason. One line per reason, with how many and which first, keeps the log
-// readable. A render of many frames commits once per frame. So the ledger
-// keeps every warning logged, and a later commit logs only what is new.
+// The problem. A scene of a million prims can have thousands with the same
+// fault. A line for each would bury every other message. A render of many
+// frames also commits once per frame, so each of those lines would come again
+// and again.
+//
+// The solution has two parts.
+//
+// Tallies. Each kind of fault has a tally. While the commit goes through the
+// prims, the tally counts those with the fault, and remembers the first. At the
+// end, the commit writes one line per tally. It says how many prims have the
+// fault, and names one to begin looking at:
+//
+//   warning: usd: 3 prims change topology within the shutter, rendered
+//   without motion blur (first /World/fluid)
+//
+// Once per render. The ledger keeps the text of every warning logged. A warning
+// whose text is already there is not logged again. So a fault that stays the
+// same over a hundred frames gives one line. If a later frame finds 4 prims
+// where there were 3, its text differs, and it gives a line of its own.
 
 #pragma once
 
@@ -30,8 +45,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::frontend::commit {
 
-// The warnings of the commits, each logged once. A commit that finds the
-// same prims at fault as an earlier commit does not log them again.
+// Logs the warnings of one commit, except those that an earlier commit of the
+// render logged word for word.
 class Warnings {
  public:
   // Records what it logs into the ledger's set `logged`, which outlives the
@@ -88,8 +103,14 @@ class Tally {
   std::string detail_;
 };
 
-// The prims whose motion sampling changed, for the warnings that report
-// them.
+// The prims whose motion is not rendered as the scene gives it, for the
+// warnings that report them. A prim that moves while the shutter is open has
+// motion samples, its place or its points at several moments
+// (include/umbra/render/frontend/delegate/motion_samples.h). Two kinds of
+// prim lose some of that:
+// - a prim whose topology changes within the shutter, so that the triangles
+//   of one moment do not match those of another. It renders without blur;
+// - a prim with more samples than umbra takes. It gets fewer, spread evenly.
 class MotionTallies {
  public:
   // Counts the prim at `path` by what resampling did with its motion. A

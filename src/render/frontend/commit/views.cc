@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The change set builder turns host copies into views here. Each member of a
-// host copy becomes a span or string_view of the same storage. Each list of
-// nested host types becomes an array of views that the builder keeps.
-// include/umbra/render/frontend/scene/host_copy.h says what a host copy is, and
-// why devices get views of it.
+// How the change set builder turns host copies into views. Each array or string
+// of a host copy becomes a span or string_view of the same storage. Each list
+// of nested host types becomes an array of views that the builder keeps.
+// include/umbra/render/frontend/commit/views.h says why, with a drawing.
 //
 // 1. A numeric array or a string becomes a span or string_view of it. That
 //    copies nothing, because HostBuffer's storage already has the devices'
@@ -15,12 +14,11 @@
 //    points, and lists of strings. The vector moves into the builder's kept
 //    arrays. Moving a vector keeps its storage where it is. So the span taken
 //    of it stays valid as more are kept.
-// 3. A texture becomes the id that the held textures give it. An index of
-//    the host copy (size_t) becomes a uint32_t index. An IES profile becomes
-//    its spans.
+// 3. A texture becomes the id that the held textures give it. An IES profile
+//    becomes its spans. A plain value, such as a number or an id, is copied.
 // 4. An updated prototype gives only the groups of members that its change
-//    flags name (scene::kMeshMembers). The others stay empty spans, which the
-//    device reads as "keep what you hold".
+//    flags name (scene::kMeshMembers). The others stay empty spans, and the
+//    flags tell the device to keep what it holds of them.
 // 5. Build gathers the lists into one contract::prim::ChangeSet of spans over
 //    them.
 
@@ -47,9 +45,11 @@
 namespace umbra::render::frontend::commit {
 namespace {
 
-// The view of the IES profile `profile`, if any. Its TILT data stays on the
-// host. The commit has already turned that data into each instance's tilt
-// factor (include/umbra/render/frontend/ies/ies_tilt.h).
+// The view of the IES profile `profile`, if any. Its TILT data, which says
+// how a lamp's output depends on the angle it is mounted at, stays on the
+// host. The light has already turned that data into each instance's tilt
+// factor, as it was placed
+// (include/umbra/render/frontend/ies/ies_tilt.h).
 std::optional<contract::prim::IesProfile> IesProfileOf(
     const std::optional<scene::IesProfile>& profile UMBRA_LIFETIMEBOUND) {
   if (!profile.has_value()) {

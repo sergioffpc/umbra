@@ -7,15 +7,16 @@
 // include/umbra/contract/product/settings_products.h holds the rules that
 // convert the settings into products.
 //
-// 1. Describe the synced settings prim to the product module, which
-//    converts it into products. Each product's file is its productName,
-//    with the frame expanded. The file names the product in the render's
-//    lines. The coordinator node writes the file, on its own machine.
+// 1. Describe the synced settings prim to the product module, which converts it
+//    into products. Each product's file is its productName, with the frame's
+//    number put in. The file names the product in the render's lines. The
+//    coordinator node writes the file, on its own machine.
 // 2. Tally the render vars the conversion left out. Also tally the lpe and
 //    primvar vars it kept, which every device renders as 0.
-// 3. Index each product's camera, so that the devices hold it. The
-//    implicit product sees through the settings' camera.
-// 4. From the camera's transforms at the frame, give the product its
+// 3. Index each product's camera, so that the devices hold it. Settings that
+//    name no product have an implicit one, which sees through the settings'
+//    camera.
+// 4. From the camera's transform at the frame, give the product its
 //    worldToCamera and worldToNDC, and its file's pixel aspect ratio.
 
 #include "umbra/render/frontend/commit/commit_products.h"
@@ -84,16 +85,17 @@ void ReportVars(const Tally& vars, std::string_view what,
 
 // Gives `product` its file's pixel aspect ratio and the transforms of its
 // camera at the frame, `at_frame`. Fails with kInvalidArgument, naming
-// `owner`, when the camera's transform is singular. A singular transform
-// has a determinant that is 0 or not finite. It has no inverse to be the
-// product's worldToCamera.
+// `owner`, when the camera's transform is singular. The transform takes
+// points from the camera to the world, and worldToCamera undoes it. The
+// determinant is the factor by which a transform scales volumes. When it is
+// 0, the transform flattens the scene, and nothing can undo that. A
+// determinant that is not finite is refused too.
 std::expected<void, Error> PlaceCamera(delegate::RenderProduct& product,
                                        const scene::Camera& at_frame,
                                        std::string_view owner) {
   const base::math::Transformd<base::math::Camera, base::math::World>&
       camera_to_world = at_frame.camera_to_world.at(0);
-  // A transform with no inverse maps the scene onto a plane or a point. No
-  // world-to-camera transform exists to record.
+  // Without an inverse, there is no world-to-camera transform to record.
   const double determinant = base::math::Determinant(camera_to_world);
   if (!std::isfinite(determinant) || determinant == 0.0) {
     return std::unexpected(

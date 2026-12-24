@@ -5,16 +5,17 @@
 // src/render/frontend/commit/commit_geometry.h says what a prototype is, and
 // when a mesh is one.
 //
-// 1. Tally the mesh. An invalid mesh counts as invalid. A placed mesh
-//    counts its motion, and its mesh light issues when its emission
-//    changed.
+// 1. Tally the mesh for the warnings. An invalid mesh counts as invalid. A
+//    placed mesh counts its motion. It also counts the issues of its light when
+//    it is a mesh light, a mesh that emits light, and its emission changed.
 // 2. Remove a mesh that is not placed, if the ledger holds it.
-// 3. A placed mesh the ledger does not hold takes an id. The commit gives
-//    it its materials and adds it whole.
+// 3. A placed mesh the ledger does not hold takes an id. The commit gives it
+//    its materials and adds it whole.
 // 4. A placed mesh the ledger holds is updated with its change flags. Its
 //    materials are given again when kMaterials is among the flags. With no
 //    flag, nothing changes.
-// 5. After every mesh, remove the prototypes whose mesh was destroyed.
+// 5. After every mesh, remove the prototypes whose mesh was destroyed. Such a
+//    mesh is not among the prims, so steps 1 to 4 never see it.
 
 #include "commit_geometry.h"
 

@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a commit gives the lights to the devices, in the change set, and
-// warns about them. include/umbra/render/frontend/delegate/light.h explains a
-// light's emission and shaping. Here a light is only added, updated or removed.
+// How a commit gives the lights to the devices, in the change set, and warns
+// about them. include/umbra/render/frontend/delegate/light.h explains a light's
+// emission and shaping. Here a light is only added, updated or removed.
 //
-// 1. Commit every light that targets no portals. Then commit the dome
-//    lights that do. A dome light needs the ids that its portals hold once
-//    committed.
-// 2. Count each light:
+// 1. Commit every light that targets no portals, the portals among them. Then
+//    commit the dome lights that do target portals. By then each portal has its
+//    id.
+// 2. For each light, first tally it for the warnings:
 //    a. an unsupported type;
-//    b. a portal that no dome light guides;
-//    c. its motion outcome;
-//    d. if it synced since the last commit: its notes, what the devices
-//       leave out of its light, and its fatal error.
-// 3. Remove from the ledger a light that is not committed: hidden, without
-//    an instance, or a portal that no dome light guides. Release its
-//    textures and record its removal.
+//    b. a placed portal that no placed dome light targets;
+//    c. what resampling did with its motion;
+//    d. if it synced since the last commit: its notes, what the devices leave
+//       out of its light, and the error that stops the render, if it has one.
+// 3. Remove from the ledger a light that is not committed: hidden, without an
+//    instance, or a portal that no dome light targets. Release its textures and
+//    record its removal.
 // 4. Hold a light that synced:
 //    a. A dome light gets its portals' ids.
 //    b. The textures the light reads replace those it read before.
@@ -62,8 +62,9 @@ std::vector<scene::Texture> TexturesOf(const scene::Light& light) {
   return {std::move(*texture)};
 }
 
-// Why the devices do not sample the light of a shape, by its size. The
-// reason is empty when the devices sample it.
+// Why the devices do not sample the light of a shape. A shape emits from its
+// surface, so a shape of no size emits nothing. The reason is empty when the
+// devices sample the light.
 struct NotSampled {
   // The reason, or empty when the devices sample the light.
   using Reason = std::string_view;
