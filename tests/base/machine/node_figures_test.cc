@@ -3,7 +3,8 @@
 //
 // Checks a NUMA node's live figures
 // (include/umbra/base/machine/node_figures.h):
-// - the memory, from the node's meminfo, in kB;
+// - the memory, from the node's meminfo, in kB: the page cache and the
+//   reclaimable slab left out, the shared memory kept;
 // - the slowdown, from the growth of its cores' throttle counts between two
 //   reads;
 // - each figure absent when its files are.
@@ -27,17 +28,39 @@
 namespace umbra::base::machine {
 namespace {
 
-// A node's meminfo as the kernel writes it, shortened.
+// A node's meminfo as the kernel writes it, shortened. Of its 12288 kB
+// used, 6144 kB is the page cache and 2048 kB the reclaimable slab. The
+// page cache holds 512 kB of shared memory, which only swap frees.
 constexpr std::string_view kMeminfo =
     "Node 0 MemTotal:       16384 kB\n"
     "Node 0 MemFree:         4096 kB\n"
-    "Node 0 MemUsed:        12288 kB\n";
+    "Node 0 MemUsed:        12288 kB\n"
+    "Node 0 FilePages:       6144 kB\n"
+    "Node 0 Shmem:            512 kB\n"
+    "Node 0 KReclaimable:    2048 kB\n"
+    "Node 0 SReclaimable:    2048 kB\n"
+    "Node 0 ShmemHugePages:     0 kB\n";
 
-TEST(ParseNodeMeminfoTest, ReadsTheUsedAndTotalMemoryInKibibytes) {
+// 16384 - 4096 - (6144 - 512) - 2048 = 4608 kB.
+TEST(ParseNodeMeminfoTest, LeavesOutThePageCacheAndTheReclaimableSlab) {
   const NodeMemory memory = ParseNodeMeminfo(kMeminfo);
 
-  EXPECT_EQ(memory.used, quantity::kKiB * 12288);
+  EXPECT_EQ(memory.used, quantity::kKiB * 4608);
   EXPECT_EQ(memory.total, quantity::kKiB * 16384);
+}
+
+// Each field the figure needs, left out in turn, takes the figure with it.
+TEST(ParseNodeMeminfoTest, HasNoUsedMemoryWithoutEveryField) {
+  for (const std::string_view field :
+       {"MemFree:", "FilePages:", "Shmem:", "SReclaimable:"}) {
+    std::string text(kMeminfo);
+    text.replace(text.find(field), field.size(), "Missing:");
+
+    const NodeMemory memory = ParseNodeMeminfo(text);
+
+    EXPECT_EQ(memory.used, std::nullopt) << field;
+    EXPECT_EQ(memory.total, quantity::kKiB * 16384) << field;
+  }
 }
 
 TEST(ParseNodeMeminfoTest, LeavesOutWhatTheTextLacks) {
@@ -45,6 +68,19 @@ TEST(ParseNodeMeminfoTest, LeavesOutWhatTheTextLacks) {
 
   EXPECT_EQ(memory.used, std::nullopt);
   EXPECT_EQ(memory.total, quantity::kKiB * 8);
+}
+
+// The kernel updates each field on its own, so the fields of one read may
+// disagree. A sum past the total gives 0 used, never a wrapped size.
+TEST(ParseNodeMeminfoTest, IsZeroWhenTheFreeAndReclaimablePassTheTotal) {
+  const NodeMemory memory = ParseNodeMeminfo(
+      "Node 0 MemTotal:  1000 kB\n"
+      "Node 0 MemFree:    600 kB\n"
+      "Node 0 FilePages:  500 kB\n"
+      "Node 0 Shmem:        0 kB\n"
+      "Node 0 SReclaimable: 0 kB\n");
+
+  EXPECT_EQ(memory.used, quantity::kKiB * 0);
 }
 
 // The slowdown is thermal only when the count grew since the read before.
@@ -100,7 +136,7 @@ TEST(NodeMeterTest, ReadsTheNodesMemoryAndItsCoresSlowdown) {
 
   const LiveFigures first = meter.Read();
   EXPECT_EQ(first.waited, std::nullopt);
-  EXPECT_EQ(first.memory_used, quantity::kKiB * 12288);
+  EXPECT_EQ(first.memory_used, quantity::kKiB * 4608);
   EXPECT_EQ(first.memory_total, quantity::kKiB * 16384);
   EXPECT_EQ(first.slowdown, Slowdown::kNone);
 

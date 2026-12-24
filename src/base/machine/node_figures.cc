@@ -64,19 +64,35 @@ std::optional<std::uint64_t> ValueAfter(std::string_view text,
   return value;
 }
 
-// The size of a meminfo value in kB.
-std::optional<quantity::Bytes> KibibytesAfter(std::string_view text,
-                                              std::string_view key) {
-  return ValueAfter(text, key).transform(
-      [](std::uint64_t kibibytes) { return quantity::kKiB * kibibytes; });
+// The size of a meminfo value, which counts kB.
+quantity::Bytes FromKibibytes(std::uint64_t kibibytes) {
+  return quantity::kKiB * kibibytes;
+}
+
+// The node's used memory in kB, as the header defines it, out of `total`.
+// None when a field is missing. The kernel updates each field on its own,
+// so a sum past the total gives 0.
+std::optional<std::uint64_t> UsedKibibytes(std::string_view text,
+                                           std::optional<std::uint64_t> total) {
+  const std::optional<std::uint64_t> free = ValueAfter(text, "MemFree:");
+  const std::optional<std::uint64_t> cache = ValueAfter(text, "FilePages:");
+  const std::optional<std::uint64_t> shared = ValueAfter(text, "Shmem:");
+  const std::optional<std::uint64_t> slab = ValueAfter(text, "SReclaimable:");
+  if (!total || !free || !cache || !shared || !slab) {
+    return std::nullopt;
+  }
+  const std::uint64_t dropped =
+      *free + (*cache - std::min(*shared, *cache)) + *slab;
+  return *total - std::min(dropped, *total);
 }
 
 }  // namespace
 
 NodeMemory ParseNodeMeminfo(std::string_view text) {
+  const std::optional<std::uint64_t> total = ValueAfter(text, "MemTotal:");
   return {
-      .used = KibibytesAfter(text, "MemUsed:"),
-      .total = KibibytesAfter(text, "MemTotal:"),
+      .used = UsedKibibytes(text, total).transform(FromKibibytes),
+      .total = total.transform(FromKibibytes),
   };
 }
 
