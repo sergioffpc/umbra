@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The functions of the host copies that are not plain data. They give the
-// number of values of a primvar, and the bytes a host copy holds.
-// include/umbra/render/frontend/scene/host_copy.h explains host copies.
+// The functions of the host copies: how many values a primvar has, and how many
+// bytes a host copy holds. include/umbra/render/frontend/scene/host_copy.h
+// explains host copies. The byte counts say what fills the host's memory as a
+// commit starts.
 //
-// 1. A primvar counts the numbers it holds, floats or integers alike. It
-//    divides them by the components of a value. A primvar of no components
-//    holds no values.
-// 2. The bytes of an array are those of its elements. The size counts, not
-//    the capacity: what the array holds, not what its allocation reserves.
-//    The bytes of a string are its characters.
-// 3. Each count goes to the kind that HostCopyStatistics names it under.
+// 1. A primvar's count is the numbers it holds, floats or integers alike,
+//    divided by the components of a value. With 12 floats and 3 components
+//    per value, it has 4 values. A primvar of no components has none.
+// 2. The bytes of an array are those of its elements. The size counts, not the
+//    capacity: what the array holds, not what its allocation reserves. The
+//    bytes of a string are its characters.
+// 3. Each count goes to the kind that HostCopyStatistics names it under
+//    (include/umbra/contract/metric/frame_statistics.h). A mesh's points go to
+//    `points`, and its triangles to `indices`.
+// 4. A light, a camera and a material's nodes also count their own structs. A
+//    mesh and a placement count only their numeric arrays.
 
 #include "umbra/render/frontend/scene/host_copy.h"
 
@@ -52,8 +57,8 @@ Bytes BytesOf(const Texture& texture) {
   return TextBytes(texture.file) + TextBytes(texture.color_space);
 }
 
-// The bytes that a parameter's value holds outside the Parameter, for a
-// type held inline. There are none.
+// The bytes that a parameter's value holds outside the Parameter, for a type
+// such as float, which the Parameter itself holds. There are none.
 template <typename T>
 Bytes HeapBytesOf(const T& /*value*/) {
   return {};
