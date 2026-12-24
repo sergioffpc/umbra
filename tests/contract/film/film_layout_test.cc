@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the film's layout (see include/umbra/contract/film/film_layout.h):
-// its planes, the indexing of its pixels, and the running mean its pixels hold.
+// Tests of the film's layout and of its running mean
+// (include/umbra/contract/film/film_layout.h).
 //
-// The layout is right when three things hold:
+// A film is one array of floats, which several parts of umbra read. They find
+// the same numbers only if the layout is right:
+//
 // - the count plane, one float per pixel, starts the film;
-// - every var's plane starts where the one before ends, and takes w·h·c
-//   floats with its var's fold kind;
-// - a pixel's index counts row by row from the data window's top left,
-//   overscan included.
-// Then a plane and its render buffer hold a pixel at the same index. No
-// layout is made for a var of ranked entries, which nothing folds. No
-// layout is made for more samples than a count holds. The running mean is
-// right when it is the mean of every sample taken in. That holds whether
-// the samples come in one batch or in several.
+// - every var's plane starts where the one before ends, and takes w·h·c floats,
+//   for w·h pixels of c channels;
+// - a pixel's index counts row by row from the data window's top left, even
+//   where the window starts at negative coordinates.
+//
+// No layout is made for a product that a film cannot hold: too many vars, a var
+// of ranked entries, or more samples than a count holds.
+//
+// The running mean is right when it equals the mean of every sample taken in,
+// whether the samples come in one batch or in several.
 
 #include "umbra/contract/film/film_layout.h"
 

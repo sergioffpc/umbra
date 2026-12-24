@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the carry pairs a product frame that ends with the next frame of its
-// product. See include/umbra/contract/film/film_carry.h.
+// How the film carry finds the films that take the memory of a finished product
+// frame. See include/umbra/contract/film/film_carry.h.
 //
-// 1. Begin records the films as the product's latest, and has them reuse
-//    the memory waiting, device by device. Memory for more devices than the
-//    films is freed.
-// 2. End takes the films' memory. A product whose latest films are these
-//    films has no later product frame yet: its memory waits, or is freed
-//    when Keep left the product out. Otherwise the latest films reuse it.
-// 3. Keep frees the memory waiting for the products it leaves out.
+// For each product, the carry keeps two things: the films of the latest product
+// frame to begin, and the memory that waits for the next one.
+//
+// 1. Begin records its films as the latest. They take the memory that waits,
+//    device by device. Memory for more devices than there are films is freed.
+// 2. End takes the memory out of its films. Then it looks at the latest films:
+//    a. If they are other films, a later product frame has begun. Those films
+//       take the memory.
+//    b. If they are its own films, no later one has begun. The memory waits,
+//       unless Keep said that the next frame lacks the product. Then it is
+//       freed.
+// 3. Keep frees the memory that waits for the products beyond its number.
 
 #include "umbra/contract/film/film_carry.h"
 

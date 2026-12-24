@@ -1,36 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a product's partial films fold into its product film, a double
-// buffer. include/umbra/contract/film/product_film.h explains why the fold is
-// the mean of the films weighted by their counts. It also explains why the
-// fold is double-buffered.
+// How the chunks of partial films fold into the product film's two buffers.
+// include/umbra/contract/film/product_film.h explains the fold and the buffers.
 //
-// 1. Reserve allocates the films whole, and zeroes them. So their pages
-//    belong to the process before the run starts. Reserve fails before any
-//    allocation when a size is beyond what a vector can hold, or beyond the
-//    machine's memory. The coordinator node is built without exceptions. So it
-//    cannot catch an allocation the system refuses, and that refusal would
-//    end it.
-// 2. Start zeroes the current buffer's count plane. A frame starts with no
-//    sample in any pixel, whatever the frame before left there.
-// 3. A chunk's bytes lie in a received message, at whatever alignment the
-//    message header left them. So the coordinator node copies the floats out,
-//    into a buffer reused from chunk to chunk, before it reads them. A
-//    chunk must end on a pixel of the plane it ends in. The chunk before
-//    ended on a pixel too, so this chunk starts on one.
-// 4. A chunk folds its floats into the second buffer, at the offset the
-//    chunks before it reached:
+// 1. Reserve allocates both buffers and writes zeros into them, so the
+//    operating system gives the process all their memory before the run starts.
+//    It first checks that the size fits a vector and the machine's memory. The
+//    coordinator node is built without exceptions, so an allocation that fails
+//    would end it. The check returns an error instead, for a size that cannot
+//    fit.
+// 2. Start zeroes the count plane of the current buffer. So a frame starts with
+//    no sample in any pixel, whatever the frame before left there.
+// 3. Fold copies the floats out of a chunk's bytes before it reads them. The
+//    bytes lie in a received message, where a float may start at an address
+//    that is not aligned for one, and C++ may not read it there. The copy goes
+//    into a buffer that all chunks reuse. A chunk must end at the end of a
+//    pixel. The chunk before did too, so this one starts at the start of a
+//    pixel.
+// 4. The chunk folds into the second buffer, from the float where the chunk
+//    before ended:
 //    a. The chunk is cut into one segment per plane it crosses.
 //    b. A segment of the count plane writes each pixel's n + m.
-//    c. A segment of a render var's plane folds its pixels as the plane's
-//       fold kind says (FoldPixels). n comes from the current buffer,
-//       and m is the second buffer's count less n. The difference is exact,
-//       since counts are whole numbers of at most 2²⁴.
-// 5. The film's last float swaps the two films. It adds the film's passes
-//    to the folded passes. Begin checked that none of them is folded
-//    already. The code asserts it too, since a pass folded twice would
-//    weigh its samples twice.
+//    c. A segment of a var's plane folds as the plane's fold kind says
+//       (FoldPixels). n is the current buffer's count, and m the second
+//       buffer's count less n. The difference is exact, since counts are whole
+//       numbers of at most 2²⁴.
+// 5. The film's last float swaps the two buffers, and adds the film's passes to
+//    the folded ones. Begin checked that none of them was folded already. The
+//    code asserts it too, since a pass folded twice would count its samples
+//    twice.
 
 #include "umbra/contract/film/product_film.h"
 

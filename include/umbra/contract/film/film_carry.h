@@ -1,34 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node carries its host films' memory from a product frame to
-// the next frame of the same product. Why it does is in
-// include/umbra/contract/film/host_film.h, "From frame to frame".
+// The film carry: how a render node gives the memory of a finished frame's
+// films to the next frame. A render node is a machine that renders. This file
+// owns the film carry.
 //
-// A render node syncs one frame ahead
-// (docs/adr/0036-frames-render-one-after-another.md). So the next frame's
-// product frame usually begins while the frame before still renders. Its
-// films are made then, with no memory. The frame before's films give theirs
-// up only once that product frame is done with them: every device has left
-// it, and its last partial film is sent. FilmCarry pairs the two:
+// The problem. A render node keeps a HostFilm for each device and render
+// product, which is an image file (include/umbra/contract/film/host_film.h). It
+// may take hundreds of megabytes, and getting that much new memory is slow. The
+// next frame usually needs films of the same size, so it could use the same
+// memory. But the two frames overlap. While frame N still renders, the render
+// node already prepares frame N+1
+// (docs/adr/0036-frames-render-one-after-another.md). The films of N+1 are made
+// before the films of N are done.
 //
-// 1. Begin: a product frame begins. Its films take the memory that the
-//    product's frame before left, if that frame ended already. They become
-//    the product's films.
-// 2. End: a product frame ends. Its films give their memory up.
-//    a. When a later product frame of the product has begun, its films
-//       take the memory, film by film in the devices' order.
-//    b. When none has, the memory waits for the next Begin of the product.
-//    c. When the next frame has no such product (Keep), the memory is
-//       freed.
-// 3. Keep: a frame begins, with its number of products. The memory waiting
-//    for a product beyond them is freed.
+// The solution. The films of N+1 start with no memory. When frame N is done
+// with its films, the FilmCarry moves their memory over. A frame is done with
+// the films of a product once every device has left the product, and its last
+// partial film is sent:
 //
-// A film that a device has handed over to before it is given the memory
-// keeps its own (HostFilm::Reuse). So the carry never holds two films'
-// memory for one device and product, and a render node's peak memory does
-// not change. The first frame of a product finds no memory, and allocates
-// its films.
+//   frame N      renders ───────────────▶ last film sent
+//                                               │ memory
+//   frame N+1          begins, no memory ───────┴─▶ renders
+//
+// The memory goes from one product to the same product of the next frame, and
+// from each device to the same device. The carry has three calls:
+//
+// 1. Keep: a frame is about to begin, and has a number of products. Memory that
+//    waits for a product beyond them is freed, since no later film would take
+//    it.
+// 2. Begin: a product of the frame begins, with its films. If memory waits for
+//    that product, the films take it.
+// 3. End: a product of a frame is done, and its films give their memory up.
+//    a. If the next frame has begun the product, its films take the memory.
+//    b. If not, the memory waits for the next Begin.
+//    c. If the next frame has no such product, the memory is freed.
+//
+// A device may hand its film over before the memory arrives. The HostFilm then
+// got memory of its own, and keeps it, and the memory that arrives is freed
+// (HostFilm::Reuse). So no film ever holds the memory of two. The first frame
+// finds no memory waiting, and its films get new memory.
 
 #pragma once
 
@@ -46,21 +57,21 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::film {
 
-// The host films' memory of a render node's products, carried from each
-// product frame to the next frame of the product. It is thread-safe. The
-// render node's session calls it from one thread, as it prepares and
-// finishes the products.
+// Carries the memory of the host films from each product frame to the next
+// frame of the product. A product frame is one product of one frame. The class
+// is thread-safe. The render node's session calls it from one thread, as it
+// prepares and finishes the products.
 class FilmCarry {
  public:
   // Begins a product frame of `product`, whose films are `films`, one per
-  // device in the devices' order. They take the memory the product's frame
-  // before left, if any. `films` outlive End of the same product frame.
+  // device in the devices' order. They take the memory that waits for the
+  // product, if any. `films` outlive End of the same product frame.
   void Begin(base::quantity::ProductIndex product, std::span<HostFilm> films)
       UMBRA_EXCLUDES(mutex_);
 
   // Ends the product frame of `product` whose films are `films`, given to
-  // Begin. Its films give their memory up, as the file description says.
-  // The caller calls it once nothing writes or reads the films any more.
+  // Begin. Its films give their memory up. The caller calls it once nothing
+  // writes or reads the films any more.
   void End(base::quantity::ProductIndex product, std::span<HostFilm> films)
       UMBRA_EXCLUDES(mutex_);
 

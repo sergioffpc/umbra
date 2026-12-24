@@ -1,31 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The fold of two films of one product, pixel by pixel, and the merge of
-// the device films into render buffers. The theory is in
-// include/umbra/contract/film/host_film.h.
+// How two films of one product are folded, and how the host films are merged
+// into render buffers. include/umbra/contract/film/host_film.h explains why.
 //
-// 1. FoldPixels dispatches on the plane's fold kind.
-//    a. A plane of means folds value by value with the running mean of
-//       include/umbra/contract/film/film_layout.h. Each pixel's c values are
-//       weighted by the pixel's counts, n and m, read once per pixel.
+// 1. FoldPixels folds one plane, as its fold kind says.
+//    a. In a plane of means, each value folds alone, with the running mean of
+//       include/umbra/contract/film/film_layout.h. The counts n and m of a
+//       pixel are read once for all its channels.
 //    b. A plane of ranked entries is left alone. No film holds one.
-// 2. FoldFilm folds every var plane first, then sums the counts. The planes
-//    read the counts the two films held before the fold. So the counts must
-//    not change before the last plane has folded.
-// 3. TakeFilms folds the films into the render buffers one after another,
-//    in the devices' order, as FoldFilm does. The first film is copied as it
-//    is, counts included. The result is the count-weighted mean of the
-//    films, pixel by pixel.
-// 4. TakeFilms reads the passes of each film with its means, under the
-//    film's lock. It empties the film under the same lock. So the ranges
-//    merged are exactly the passes the merged means average.
+// 2. FoldFilm folds every var plane first, and adds up the counts last. The
+//    planes need the counts from before the fold, so those must not change
+//    until the last plane has folded.
+// 3. TakeFilms folds the films into the render buffers one after another, in
+//    the devices' order. It copies the first film as it is, counts included.
+// 4. TakeFilms reads a film's means and its passes, and empties the film, all
+//    under one hold of the film's lock. So the ranges it gives are exactly the
+//    passes that the merged means average.
 // 5. Release moves the film's two vectors out, and clears its passes. Reuse
-//    moves them in only when both vectors are empty and the film holds no
-//    pass. A refused storage is freed as Reuse returns, after the lock.
-// 6. Every call that changes a film's ranges stores their passes in the
-//    film's atomic count before it releases the lock. So once the lock is
-//    free, the count is the passes of the ranges.
+//    moves vectors in only when the film has no memory and holds no pass.
+//    Memory that is refused is freed as Reuse returns, after the lock.
+// 6. Every call that changes a film's ranges also stores how many passes they
+//    are in an atomic, before it releases the lock. passes() reads only that.
 
 #include "umbra/contract/film/host_film.h"
 
