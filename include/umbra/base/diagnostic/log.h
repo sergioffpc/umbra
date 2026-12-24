@@ -1,23 +1,57 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// umbra's log: the messages the libraries report. Each message has a level
-// and a component, and goes through the sink installed at run time. Core
-// reports what happens, and the app presents it
-// (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md). What
-// the user sees is in docs/adr/0002-cli-diagnostics-on-stderr.md.
+// umbra's log: the messages in which umbra's libraries say what happens. This
+// file owns what the log's filter and its sink are.
 //
-// The filter. A filter (LogFilter) holds, for each component, the least
-// severe level it enables.
+// The problem. A library of umbra notices things that a person may want to
+// know, such as an input that it ignores. But the library cannot tell who is
+// there to read them. A user wants a few lines on the terminal. A developer
+// who looks for a mistake wants every detail, but only of one part of umbra. A
+// test wants to check that a message was logged. And a message that nobody
+// wants still has a cost: putting its text together allocates memory and takes
+// time.
 //
-// The sink. A message whose level is enabled reaches the sink as it was
-// logged. It carries no prefix, and comes with its level, component and
-// source line. The app's sink formats it for the user.
+// The solution. The library hands every message to the log, and says two
+// things about it:
 //
-// The cost. The UMBRA_LOG_* macros format their message only when its
-// level is enabled. With no sink installed, no level is enabled. That is
-// the case for a library used without the app, or in a test. Then nothing
-// is formatted, and nothing is written.
+// - its level: how severe it is, from a fatal error down to a trace of each
+//   call (LogLevel);
+// - its component: which part of umbra, or which library, it comes from
+//   (LogComponent).
+//
+// The log then takes two steps. The filter decides whether anybody wants the
+// message. The sink receives the messages that somebody wants:
+//
+//   message ──▶ filter ─┬─ enabled ───▶ its text is formatted ──▶ sink
+//                       └─ disabled ──▶ nothing more happens
+//
+// The filter. The filter (LogFilter) holds one level for each component, the
+// component's threshold. The threshold is the least severe level that the
+// component still shows. For example, the GPU module is at debug, and every
+// other component is at info. A debug message of the GPU module is then
+// enabled. A debug message of the denoiser is disabled, because debug is less
+// severe than info. A warning is enabled from both.
+//
+// The sink. The sink (LogSink) is an object that receives each enabled message,
+// with its level, its component and the source line that logged it. The message
+// arrives as it was logged, with no prefix. The sink decides what a person
+// sees. umbra's libraries have no sink of their own. The program that uses them
+// installs one as it starts:
+//
+// - the umbra command installs a sink that adds a prefix such as
+//   "debug: gpu: ", and writes on stderr or to a file
+//   (apps/umbra/log_output.h). docs/adr/0002-cli-diagnostics-on-stderr.md
+//   says what the user sees;
+// - a test installs a sink that keeps the messages, to look at them later.
+//
+// docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md gives the
+// reasons for this split. When no sink is installed, every level of every
+// component is disabled.
+//
+// The cost. The UMBRA_LOG_* macros ask the filter first. They format the
+// message only when its level is enabled. So a disabled message costs the
+// question, and no more.
 
 #pragma once
 
@@ -34,8 +68,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::diagnostic {
 
-// The level of a message, from the most to the least severe. A threshold
-// enables its own level and the more severe ones.
+// The level of a message: how severe it is, from the most to the least
+// severe. A threshold enables its own level and the more severe ones.
 enum class LogLevel : std::uint8_t {
   // An error that umbra gives up on, before it exits.
   kFatal,
@@ -95,8 +129,8 @@ inline constexpr std::size_t kLogComponentCount = 13;
 // Whether trace messages exist in this build. Only debug builds have them.
 [[nodiscard]] bool IsTraceCompiled();
 
-// The threshold of every component. A threshold is the least severe level
-// that the component enables.
+// The threshold of every component: the least severe level that the
+// component enables. See The filter, at the top of this file.
 class LogFilter {
  public:
   // Every component at `threshold`.
@@ -118,16 +152,17 @@ class LogFilter {
 // Where a message comes from: a source file, relative to the repository,
 // and a line in it.
 struct LogOrigin {
-  // The source file ("src/device/gpu/module.cc"). The build maps the
-  // repository's path away. The view outlives the call that takes it, as
-  // std::source_location's string literal does.
+  // The source file ("src/device/gpu/module.cc"). The build removes the
+  // path of the repository from its front. The text outlives the call that
+  // takes the view, as std::source_location's string literal does.
   std::string_view file;
   // The line, counted from 1. Zero when unknown.
   std::uint32_t line = 0;
 };
 
-// Where the messages of enabled levels go. The sink is installed at run
-// time (SetLogSink). It is the app's presentation, or a test's record.
+// Receives the enabled messages, and decides what becomes of them. The
+// program installs its sink with SetLogSink. See The sink, at the top of this
+// file.
 class LogSink {
  public:
   LogSink() = default;
@@ -154,9 +189,9 @@ void SetLogFilter(const LogFilter& filter);
 void SetLogSink(LogSink* UMBRA_NULLABLE sink);
 
 // Whether a message of `level` from `component` is enabled. It is enabled
-// when a sink is installed and the filter enables the level. The check is
-// two relaxed loads and a comparison. So a caller may ask before it makes
-// a costly message.
+// when a sink is installed and the filter enables the level. The check only
+// reads two atomics, relaxed, and compares two levels. So a caller may ask
+// before it gathers what a costly message needs.
 [[nodiscard]] bool IsLogEnabled(LogComponent component, LogLevel level);
 
 // Hands `message` and `origin` to the sink when its level is enabled. The
@@ -178,7 +213,8 @@ inline void Log(
 
 // Logs a std::format message at a level, from a component. The macro takes
 // the names of their enumerators: UMBRA_LOG_INFO(kGpu, "{} GPUs", count).
-// When the level is disabled, the arguments are not evaluated.
+// When the level is disabled, the arguments are not evaluated, so an argument
+// must not do work that the program needs.
 // NOLINTBEGIN(cppcoreguidelines-macro-usage): a function would format its
 // arguments even when the level is disabled.
 #define UMBRA_LOG_AT(level, component, ...)                      \
@@ -202,8 +238,8 @@ inline void Log(
 #define UMBRA_LOG_DEBUG(component, ...) \
   UMBRA_LOG_AT(kDebug, component, __VA_ARGS__)
 
-// Trace messages are type-checked in every build. They exist only in debug
-// builds.
+// Trace messages exist only in debug builds. A release build still checks
+// their types, so a mistake in one fails every build, but it never logs them.
 #ifdef NDEBUG
 #define UMBRA_LOG_TRACE(component, ...) \
   (false ? UMBRA_LOG_AT(kTrace, component, __VA_ARGS__) : void())

@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The sinks that tests install to see what the libraries report.
-// LogCapture records the messages they log. ProgressCapture records the
-// events of their phases and notices. Without a sink installed, diagnostic
-// writes nothing (include/umbra/base/diagnostic/log.h,
+// The sinks that tests install to see what umbra's libraries report. A library
+// hands its messages and its progress to a sink, and writes nothing itself
+// (include/umbra/base/diagnostic/log.h,
 // include/umbra/base/diagnostic/progress.h). So a test that checks what a
-// library said installs one of these sinks for its duration. It does not read
-// stderr.
+// library said does not read stderr. It installs one of these sinks for as long
+// as it runs:
+//
+// - LogCapture keeps the messages that the libraries log;
+// - ProgressCapture keeps the events of their phases, and their notices;
+// - LogToStderr writes the messages on stderr, for a test whose child process
+//   has to say why it ends.
 
 #pragma once
 
@@ -87,9 +91,12 @@ class LogCapture final : public LogSink {
 
 // Writes on stderr every message logged during its life, one write each,
 // with no prefix. It uses the thresholds that `filter` sets. Once
-// destroyed, it puts back the default thresholds and no sink. It serves a
-// death test, whose child must say why it ends where the parent can read
-// it.
+// destroyed, it puts back the default thresholds and no sink.
+//
+// It serves a death test: a test that runs code in a child process, and
+// expects the child to end. The parent cannot see the child's memory, but it
+// reads the child's stderr. So the messages that say why the child ends go
+// there.
 class LogToStderr final : public LogSink {
  public:
   // Writes every component at info.

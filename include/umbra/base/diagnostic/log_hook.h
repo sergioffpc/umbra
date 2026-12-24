@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A log that goes through a function handed over at run time. It is
-// header-only. The GPU module links no umbra module. So the GPU module, and
-// the bridges linked into it, log through umbra's diagnostics this way.
+// A log for code that cannot call umbra's log itself.
+//
+// The problem. The GPU module is a library of its own, which umbra loads as it
+// runs. It links no module of umbra, and neither do the bridges to CUDA and
+// OptiX inside it. So they cannot call the functions of
+// include/umbra/base/diagnostic/log.h. They still have messages to log, such as
+// what the OptiX compiler writes.
+//
+// The solution. umbra hands the module a pointer to a function that logs, and
+// the least severe level that is shown. A LogHook keeps both. The module logs
+// through its hook, and the function passes the message to umbra's log. The
+// hook knows the level, so the module does not make a message that nobody
+// wants.
+//
+// The file is header-only, because the module can link nothing of umbra.
 
 #pragma once
 
@@ -58,8 +70,7 @@ class LogHook {
  private:
   // The function that messages go through. Null logs nothing.
   std::atomic<LogFunction> log_{nullptr};
-  // The least severe level shown. Until Set, only errors and fatal errors
-  // show.
+  // The least severe level shown. It matters only once Set gives a function.
   std::atomic<LogLevel> threshold_{LogLevel::kError};
 };
 

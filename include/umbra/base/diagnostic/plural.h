@@ -2,8 +2,9 @@
 // Copyright The Umbra Authors
 //
 // The word that follows a count in the messages umbra logs. A message says
-// "1 mesh" and "3 meshes", never "3 mesh(es)". Commit warnings, sync
-// descriptions, hints and the coordinator node's reports use it.
+// "1 mesh" and "3 meshes", never "3 mesh(es)". The code that writes a message
+// knows both words, and learns the count only as it runs. Plural picks the word
+// that fits the count.
 
 #pragma once
 

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// umbra's log: the names of levels and components, the filter, and the
-// process-wide state that every log call reads. What reaches the sink is
-// in include/umbra/base/diagnostic/log.h.
+// umbra's log: the names of levels and components, the filter, and the state
+// that every log call of the process reads.
+// include/umbra/base/diagnostic/log.h explains the filter and the sink.
 //
-// 1. SetLogFilter stores every component's threshold in a relaxed atomic.
-//    SetLogSink stores the sink in an atomic, with release. Every log call
-//    reads them without a lock.
-// 2. IsLogEnabled checks that a sink is installed. Then it checks the level
-//    against the component's threshold.
-// 3. LogAt hands an enabled message to the sink, with no prefix.
+// 1. SetLogFilter copies the threshold of every component into an atomic.
+//    SetLogSink stores the sink in another. So a log call reads them without a
+//    lock, from any thread.
+// 2. IsLogEnabled checks that a sink is installed. Then it compares the
+//    message's level with the threshold of its component.
+// 3. LogAt asks IsLogEnabled, and hands an enabled message to the sink as it
+//    is.
 
 #include "umbra/base/diagnostic/log.h"
 
@@ -36,9 +37,13 @@ constexpr std::size_t Index(LogComponent component) {
 }
 
 // The thresholds and the sink that every log call reads. Only SetLogFilter
-// and SetLogSink write them, at startup. The thresholds order nothing, so
-// they are relaxed. SetLogSink publishes the sink with release. LogAt reads
-// it with acquire before the call, so the call sees the sink whole.
+// and SetLogSink write them, at startup.
+//
+// The sink is an object that one thread makes and other threads call. So
+// SetLogSink stores the pointer with release, and LogAt loads it with acquire:
+// a thread that sees the pointer also sees the whole object behind it. A
+// threshold is a value on its own, with nothing behind it, so relaxed is
+// enough.
 struct LoggingState {
   // The least severe level enabled from each component. Info until
   // SetLogFilter.

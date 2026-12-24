@@ -1,11 +1,14 @@
 # diagnostic
 
-The `diagnostic` module reports what umbra does: the messages of the log,
-and the progress of each phase of its work. It reports to the sinks
-installed at run time, and presents nothing itself. `apps/umbra` installs
-the sinks, and decides how the user sees each report
-(`docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md`). The
-module also formats the numbers and the plurals that the reports show.
+The `diagnostic` module is how umbra's libraries say what they do. They log
+messages, and they report the progress of each phase of their work. The
+module also writes the numbers and the plurals that those reports show.
+
+The module shows nothing itself. It hands each report to a sink, an object
+that the program installs as it starts. `apps/umbra` installs the sinks that
+write on the terminal, and decides how the user sees each report
+(`docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md`). Without
+a sink, nothing is shown.
 
 The module depends on `core` and `quantity`. Every module that logs or times
 a phase depends on it.
@@ -13,30 +16,22 @@ a phase depends on it.
 Public headers (`include/umbra/base/diagnostic/`):
 
 - Reports:
-  - `log.h`: the messages the libraries log. Each message has a level and
-    a component, and a threshold for each component filters it. The
-    `UMBRA_LOG_*` macros format a message only when its level is enabled.
-    Each enabled message goes to the sink installed at run time, and
-    nowhere without one.
-  - `log_hook.h`: a log through a function handed over at run time, with
-    the threshold it applies. It is header-only. The GPU module and the
-    bridges linked into it link no umbra module, so they log through this
-    hook.
-  - `progress.h`: the progress of each phase of umbra's work
-    (`docs/adr/0023-phases-are-timed-and-reported.md`). Any thread counts
-    it without allocating or locking. Each phase measures its time once,
-    and reports it with its sizes when it finishes. A size is a count, or
-    a size in bytes. The phase reports its
-    begin and end to the sink installed at run time, and the sink reads
-    its counters meanwhile. Without a sink, the phase only times itself. A
-    notice that must stay in view, such as a cancel's countdown, goes to
-    the same sink.
+  - `log.h`: the log. Each message has a level and a component. A filter
+    decides which messages are wanted, and the sink receives those. The
+    `UMBRA_LOG_*` macros format a message only when it is wanted.
+  - `log_hook.h`: a log for the GPU module and the bridges linked into it.
+    They link no module of umbra, so umbra hands them a function to log
+    through. It is header-only.
+  - `progress.h`: the phases of umbra's work, how any thread counts their
+    progress without allocating or locking, and the one time that umbra
+    measures for each (`docs/adr/0023-phases-are-timed-and-reported.md`). It
+    also holds the notices that must stay in view, such as the countdown of a
+    cancel.
 - Formatting, host-only:
-  - `number_format.h`: the durations, rates and counts umbra shows on
-    stderr. The output is the same in every locale. A size in bytes writes
-    itself (`include/umbra/base/quantity/quantity_format.h`). From a minute
-    on, `quantity` writes a duration.
-  - `plural.h`: the words of a count in the logged messages: "1 mesh",
+  - `number_format.h`: the text of a duration, a rate and a count. It is the
+    same in every locale. A size in bytes writes itself
+    (`include/umbra/base/quantity/quantity_format.h`).
+  - `plural.h`: the word that follows a count in a message: "1 mesh",
     "3 meshes".
 
 The tests are in `tests/base/diagnostic/`. `diagnostics_capture.h`, beside

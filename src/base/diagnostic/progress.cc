@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A phase's counters, its time and its reports to the sink. What a phase
-// reports, and when, is in include/umbra/base/diagnostic/progress.h.
+// A phase's counters, its time and its reports to the sink.
+// include/umbra/base/diagnostic/progress.h explains what a phase is, and what
+// it reports when.
 //
-// 1. The constructor reads the clock and the installed sink. The phase
-//    keeps that sink to its end. The constructor reports that the phase
-//    began, unless the phase reports nothing or begins at ShowLine.
-// 2. Add, SetTotal and Remove touch only the relaxed counters. The sink
-//    reads them at its own pace.
-// 3. Finish reads the clock first, so the time excludes the sink's work.
-//    Then it reports the time. Fail reports the failure, and Stop the
-//    reason the phase stopped. Each one ends the phase, once.
+// 1. The constructor reads the installed sink and the clock. The phase keeps
+//    that sink to its end, even if another is installed meanwhile. The
+//    constructor then reports that the phase began, unless the phase reports
+//    nothing or waits for ShowLine.
+// 2. Add, Remove and SetTotal, in the header, change only the relaxed counters.
+//    The sink reads the counters at its own pace.
+// 3. Finish reads the clock before it calls the sink. So the phase's time
+//    leaves out what the sink does with the report.
+// 4. Finish, Fail and Stop each end the phase. The first of them reports to the
+//    sink. Any later one finds the phase ended, and reports nothing.
 
 #include "umbra/base/diagnostic/progress.h"
 
