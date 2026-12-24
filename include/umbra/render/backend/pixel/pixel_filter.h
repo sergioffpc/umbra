@@ -1,100 +1,179 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The pixel filter: where in a pixel each camera sample lands. Every device
-// samples its camera rays with it. A pixel's value is then the image
-// filtered by a Blackman-Harris window, not by a box. These functions are
-// single-source, and never allocate
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// The pixel filter: where around a pixel's center each of its samples lands.
+// Every device places its camera rays with it. This file owns what a pixel
+// filter is, and how samples are drawn from one.
 //
-// Reconstruction. A pixel's value is a weighted average of the light around
-// the pixel's center. The radiance L that reaches the film is a continuous
-// image. Radiance is the flux a ray carries per unit projected area and
-// solid angle, in W/(m²·sr) (include/umbra/render/frontend/delegate/light.h). A
-// pixel holds one value of that image. Taking L at the pixel's center alone
-// aliases. Detail finer than the pixel grid comes back as false patterns and
-// jagged edges. So the pixel's value I averages L around the center c, weighted
-// by the filter f:
+// The problem. A pixel holds one color, but the light that reaches the film
+// changes inside the pixel. Suppose each pixel took the light at its center
+// alone. Two things go wrong:
+//
+// - A slanted edge comes out as stairs. Each pixel is wholly on one side of the
+//   edge or wholly on the other.
+// - Fine detail comes out as a pattern that is not there. Take stripes that
+//   repeat every 1.1 pixels. From one pixel center to the next, the stripes
+//   move on by 0.1 of a pixel. After 11 pixels they are back where they
+//   started. The image shows wide stripes that repeat every 11 pixels.
+//
+// Such false detail is called aliasing. A pixel needs an average of the light
+// around its center instead.
+//
+// The filter. The pixel filter says how much the light at each place counts in
+// that average. The light at the center counts the most, with a weight of 1.
+// The weight falls smoothly to almost 0 at 0.75 pixels to either side:
+//
+//   weight
+//   1 ▲                  ▁▄▆███▆▄▁
+//     │                ▂▆█████████▆▂
+//     │              ▃▇█████████████▇▃
+//     │           ▁▄▇█████████████████▇▄▁
+//   0 │     ▁▁▂▃▅▇███████████████████████▇▅▃▂▁▁
+//     └┬──────┬──────────────┬──────────────┬──────┬─▶ offset, in pixels
+//    −0.75  −0.5             0             0.5   0.75
+//              ◀── the pixel's own square ──▶
+//
+// The filter is 1.5 pixels wide and a pixel is 1 wide, so the averages of
+// neighboring pixels overlap and blend. At a quarter of a pixel from the
+// center, the weight is 0.52. At the edge of the pixel it is 0.056.
+//
+// Written as a formula, the pixel's value I is the light L, weighted by the
+// filter f around the pixel's center c, over the sum of the weights:
 //
 //   I = ∫ f(x − c) L(x) dx / ∫ f(x) dx
 //
-// Here x is a point of the film, and x and c are in pixels. The filter f is
-// unitless, and falls to 0 a little way from the center. Three filters
-// compare:
+// Here x is a point of the film. Both x and c are in pixels, and f has no unit.
+// The sign ∫ is a sum over many small pieces of the film
+// (include/umbra/render/backend/sampler/sampler.h). L is a radiance, the light
+// that one ray carries (include/umbra/render/frontend/delegate/light.h).
 //
-// - A box filter is 1 inside the pixel and 0 outside. It keeps much of the
-//   detail that the grid cannot hold.
-// - The sinc is the ideal low-pass filter. It is infinitely wide, and has
-//   negative lobes.
-// - A window is a smooth bump of finite width. It is a compromise between
-//   the two.
+// Why this shape. Three kinds of filter compare:
 //
-// umbra's filter is the four-term Blackman-Harris window. Its spectrum leaks
-// very little beyond its main lobe. It is 1.5 pixels wide, so the footprints
-// of neighboring pixels overlap and blend.
+// - A box weighs everything inside the pixel by 1 and everything outside by 0.
+//   Its sharp edges let through much of the detail that is too fine for the
+//   pixels.
+// - A sinc is a wave that dies out slowly on both sides. It removes exactly
+//   that detail, but it never ends, and some of its weights are negative.
+// - A window is a smooth bump that ends. It is a compromise between the two.
 //
-// The filter is separable: f(x, y) = w(x)·w(y). Along one axis, w is a sum
-// of cosines of s, the position across the width from 0 to 1:
+// umbra's filter is a window, the four-term Blackman-Harris window. It lets
+// almost nothing through of a pattern that repeats every 3/8 of a pixel or
+// finer: less than a ten-thousandth, where a box lets through up to about a
+// tenth. In signal processing, one says that the window's spectrum leaks very
+// little beyond its main lobe.
 //
+// The formula of the window. Along one axis, the window is a sum of cosines.
+// Let s say how far across the filter a place lies, from 0 at the left end to 1
+// at the right end. The center is s = 1/2. With x the offset from the center
+// and W = 1.5 the width, both in pixels:
+//
+//   s = x / W + 1/2
 //   w(s) = a₀ − a₁ cos(2πs) + a₂ cos(4πs) − a₃ cos(6πs)
-//   s = x / W + 1/2 ∈ [0, 1]
 //
-// Here x is the offset from the center, in pixels, and W = 1.5 pixels is
-// the width. The coefficients are a₀ = 0.35875, a₁ = 0.48829,
-// a₂ = 0.14128 and a₃ = 0.01168. The window is 1 at the center (s = 1/2).
-// It is about 6·10⁻⁵ at its edges, and never negative. Its integral
-// ∫₀¹ w(s) ds is a₀, because every cosine integrates to 0 over whole
-// periods.
+// The coefficients are a₀ = 0.35875, a₁ = 0.48829, a₂ = 0.14128 and
+// a₃ = 0.01168. The window is 1 at the center, about 6·10⁻⁵ at its ends, and
+// never negative. Its average across the width, ∫₀¹ w(s) ds, is a₀. Each cosine
+// goes through whole waves there, so its average is 0.
 //
-// Filter importance sampling. Each sample counts for its own pixel alone,
-// with a weight of 1. Splatting would instead weight each sample into every
-// pixel within the filter's reach. Here each sample's offset from its
-// pixel's center is drawn with a density proportional to the filter. That
-// density is the filter normalized, p(x) = f(x) / ∫ f. The Monte Carlo
-// estimator of I (include/umbra/render/backend/sampler/sampler.h) then
-// simplifies:
+// In two dimensions, the weight is the product of the weights along the two
+// axes: f(x, y) = w(x)·w(y), each taken at the s of its offset. A filter that
+// splits into such a product is called separable. A quarter of a pixel to the
+// right and a quarter up, the weight is 0.52 × 0.52 = 0.27.
+//
+// Filter importance sampling. There are two ways to give near light more
+// weight. One is to spread the samples evenly, and to multiply each by its
+// weight. The other is to draw more samples where the weight is larger, and to
+// count them all alike. Take a place of weight 1 where the light is 3, and a
+// place of weight ½ where it is 6:
+//
+//   one sample at each, weighted       (1·3 + ½·6) / (1 + ½) = 4
+//   two at the first, one at the other (3 + 3 + 6) / 3       = 4
+//
+// umbra takes the second way, which is called filter importance sampling. Each
+// sample belongs to one pixel, and counts for that pixel alone with a weight
+// of 1. So a pixel's value is the plain mean of its samples. This lets the
+// devices of a render share a pixel. Each renders some of its samples, and the
+// films merge knowing only how many samples each one holds
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). The other
+// way, called splatting, adds each sample to every pixel within the filter's
+// reach.
+//
+// How thickly the samples fall at a place is their density
+// (include/umbra/render/backend/density/density.h). Here the density is the
+// filter divided by its sum, p(x) = f(x) / ∫ f. An estimate divides each sample
+// by its density (include/umbra/render/backend/sampler/sampler.h). With Xᵢ the
+// place of sample i, measured from the center, and N samples, the filter then
+// cancels out:
 //
 //   (1/N) Σᵢ f(Xᵢ) L(Xᵢ) / (p(Xᵢ) ∫ f) = (1/N) Σᵢ L(Xᵢ)
 //
-// So a pixel's value is the plain mean of its samples. Devices render the
-// passes of a pixel's samples independently. Their films merge with the
-// passes' counts as the only weights
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
-// A weight of 1 needs p ≥ 0, so the filter must be non-negative.
-// Blackman-Harris is. A filter with negative lobes, such as
-// Mitchell-Netravali, cannot be sampled this way.
+// The number of samples at a place cannot be negative, and so neither can the
+// filter. Blackman-Harris never is. A filter with some negative weights, such
+// as Mitchell-Netravali, cannot be sampled this way.
 //
-// Inversion. Along one axis, the density per pixel is
-// p(x) = w(x/W + 1/2) / (a₀ W) for |x| ≤ W/2, and 0 beyond. Its cumulative
-// distribution C, in terms of s, rises from C(0) = 0 to C(1) = 1:
+// Drawing one sample. The sampler gives a random number u from 0 to 1, a
+// uniform: every value is as likely as any other. It has to become an offset
+// that lands near the center more often than far from it. The cumulative
+// distribution C does this. C(s) is the share of all samples that land to the
+// left of s:
+//
+//   share, C(s)
+//   1 ▲                            ▁▃▄▅▆▆▇▇█████████
+//     │                        ▁▃▅▇█████████████████
+//     │                     ▂▄▆█████████████████████
+//     │                 ▁▃▅▇████████████████████████
+//   0 │         ▁▁▂▂▃▄▅▇████████████████████████████
+//     └┬──────────┬──────────┬──────────┬──────────┬─▶ s
+//      0         ¼          ½          ¾          1
+//
+// Take u as a share, and find the s where C(s) = u. That s is C⁻¹(u), and the
+// offset is x = W (C⁻¹(u) − 1/2). C is steep in the middle, where the weight is
+// large. So many values of u lead to places near the center, and few to places
+// near the ends:
+//
+//   u                   0.1    0.25   0.4    0.5   0.6    0.75   0.9
+//   offset, in pixels  −0.27  −0.14  −0.05   0     0.05   0.14   0.27
+//
+// This is inversion (include/umbra/render/backend/density/discrete_choice.h),
+// for a choice among all the places across the filter. In formulas, the density
+// along one axis, per pixel, is p(x) = w(x/W + 1/2) / (a₀ W) within the filter,
+// and 0 beyond. Adding up the window from 0 to s gives
 //
 //   C(s) = [a₀ s − a₁/(2π) sin(2πs) + a₂/(4π) sin(4πs)
 //           − a₃/(6π) sin(6πs)] / a₀
 //
-// A uniform u in [0, 1) maps to the offset x = W (C⁻¹(u) − 1/2). That offset
-// is distributed with p. For example, u = 1/2 gives s = 1/2, and the offset
-// 0 at the pixel's center. C has no closed-form inverse, so
-// SamplePixelFilter solves C(s) = u numerically.
+// The filter is separable, so each axis is drawn on its own, from its own u.
 //
-// Near s = 0, the terms of C's closed form cancel to a value thousands of
-// times smaller than themselves. Float would round that value to a few
-// digits. So there C comes from its Taylor series about 0 instead. The roots
-// of neighboring uniforms then stay in order.
-// include/umbra/render/backend/pixel/pixel_filter_cumulative.h computes C,
-// and states its error.
+// Solving C(s) = u. No formula gives s from u, so the code comes nearer to it
+// step by step, with Newton's method. Stand at some s. C(s) − u says how far
+// off the share is. The slope C'(s) says how much the share grows per unit of
+// s. Dividing the first by the second says how far to move:
 //
-// Every camera ray solves C(s) = u twice, once per axis, so the solver is
-// kept cheap:
+//   share
+//     ▲                      ╱ a line as steep as C at s
+//     │                    ● C(s)
+//     │                  ╱ ·
+//   u ┼ · · · · · · · ·╱   ·
+//     │              ╱ ·   ·
+//     └────────────────┴───┴──────▶ s
+//                    next  s
 //
-// - It starts close to the root, from a table of C⁻¹ that the compiler
-//   computes. The table holds 257 roots over u in [0, 1/2], and the solver
-//   interpolates linearly between them.
-// - Each of its Newton steps needs C and its slope C'. From s = 1/4, both
-//   come from one sine and one cosine of 2πs, by the multiple-angle
-//   identities. Below, both come from series, with no sine or cosine.
+// Take u = 0.25, and start from s = 0.45. The steps lead to 0.4070, then to
+// 0.40395, then to 0.40393, which is the answer to five digits. Close to the
+// answer, each step roughly doubles the number of right digits.
 //
-// The filter is separable, so each axis is sampled on its own, from its own
-// uniform.
+// Every camera ray solves C(s) = u twice, once per axis. So the code keeps the
+// work small:
+//
+// - It starts close to the answer, from a table of C⁻¹ that the compiler
+//   computes. The table holds 257 answers, for u from 0 to 1/2. The code
+//   interpolates between the two nearest
+//   (include/umbra/base/math/values.h).
+// - It computes C and C' cheaply, and precisely even near s = 0, as
+//   include/umbra/render/backend/pixel/pixel_filter_cumulative.h explains.
+//
+// The functions are single-source (include/umbra/base/core/single_source.h),
+// and never allocate (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Sources:
 // - Fredric J. Harris, "On the Use of Windows for Harmonic Analysis with
@@ -137,15 +216,17 @@ namespace pixel_filter_internal {
 // u in [0, 1/2]. Each is 1/512 of u wide. The table holds C⁻¹ at their 257
 // ends, the nodes uᵢ = i / 512.
 inline constexpr int kStartIntervals = 256;
-// The number of terms of the series in double that the table's roots
-// solve. The first term left out, of s⁶⁵, is under 10⁻³⁰ up to s = 1/2.
+// The number of terms of the series that the table's roots are solved with, in
+// double (include/umbra/render/backend/pixel/pixel_filter_cumulative.h explains
+// the series). The first term left out, of s⁶⁵, is under 10⁻³⁰ up to s = 1/2.
 inline constexpr std::size_t kStartSeriesTerms = 32;
 
-// The root s of C(s) = `uniform`, in double, at most 1/2. The root lies
-// at or above `low`. The function runs Newton's method on C's series
-// (`series`), within the bracket [`low`, 1/2]. A step that would leave
-// the bracket bisects it instead. The function stops on the root itself,
-// once a step moves s by less than 10⁻¹⁵, or after 64 steps.
+// The root s of C(s) = `uniform`, in double: the s where C is `uniform`. The
+// root lies between `low` and 1/2. The function runs Newton's method on C's
+// series (`series`), within the bracket [`low`, 1/2]. InverseCumulative says
+// what the bracket is for. A Newton step that would leave the bracket goes to
+// its middle instead. The function stops on the root itself, once a step moves
+// s by less than 10⁻¹⁵, or after 64 steps.
 constexpr double SeriesInverse(
     const CumulativeSeries<double, kStartSeriesTerms>& series, double uniform,
     double low) {
@@ -204,12 +285,14 @@ UMBRA_CONSTANT_TABLE constexpr std::array<float, kStartIntervals + 1>
 static_assert(kStartTable.front() == 0.0F && kStartTable.back() == 0.5F);
 static_assert(std::ranges::is_sorted(kStartTable));
 
-// Where InverseCumulative starts for `uniform`, at most 1/2: C⁻¹(u) linear
-// between the two nodes of kStartTable around u. For example, u = 1/1024
+// Where InverseCumulative starts for `uniform`, at most 1/2. The start is
+// interpolated on a straight line between the two nodes of kStartTable around
+// u. For example, u = 1/1024 lies halfway between the first two nodes. So it
 // starts halfway between C⁻¹(0) = 0 and C⁻¹(1/512) ≈ 0.125.
 //
-// The start lies within 0.056 of the root in the first interval, where C⁻¹
-// rises as the cube root of u. Beyond it, the start lies within 1.7·10⁻³.
+// The start lies within 0.056 of the root in the first interval. There C⁻¹
+// rises as the cube root of u, steeply at first, and a straight line follows it
+// badly. Beyond that interval, the start lies within 1.7·10⁻³ of the root.
 // From there the solver evaluates C 1.7 times on average, and 12 times at
 // most, over 2²² uniforms spread evenly across [0, 1).
 UMBRA_HOST_DEVICE inline float Start(float uniform) UMBRA_NONBLOCKING {
@@ -250,23 +333,26 @@ UMBRA_HOST_DEVICE inline float NextIterate(float across, float newton,
   return 0.5F * (low + high);
 }
 
-// The root s of C(s) = `uniform`: C⁻¹(u). The uniform is at most 1/2,
-// where C is close to 0 and resolved finely.
+// The root s of C(s) = `uniform`: the s where C is u, or C⁻¹(u). The uniform is
+// at most 1/2. SamplePixelFilter says why.
 //
-// The function runs Newton's method kept within a bracket:
+// Newton's method alone may go astray. Near the ends of the filter, C is almost
+// flat, so C' is almost 0, and a division by it gives a huge step. For
+// u = 0.01, a step from s = 0.05 goes to s = 2.04, past the end of the filter.
+// The root is at 0.187. So the function also keeps a bracket: two numbers, low
+// and high, with the root between them.
 //
-// 1. It starts close to the root, from the table of C⁻¹ (Start).
-// 2. Each Newton step is s ← s − (C(s) − u) / C'(s), with
-//    C'(s) = w(s) / a₀. Cumulative gives C and C' together. The steps
-//    converge quadratically near the root.
-// 3. The bracket [low, high] always holds the root, since C increases. It
-//    starts as [0, 1], and shrinks at every step.
-// 4. A Newton step that would leave the bracket becomes bisection
-//    (NextIterate). Bisection keeps the iteration safe near the edges. There
-//    w is close to 0, and a Newton step would overshoot.
-//
-// The function stops on the root itself, once a step moves s by less than
-// kSolverTolerance, or after 32 steps.
+// 1. It starts close to the root, from the table of C⁻¹ (Start). The bracket
+//    is [0, 1], the whole filter.
+// 2. It computes C and C' at s together (Cumulative). C'(s) is w(s) / a₀.
+// 3. It moves one end of the bracket to s. C always increases. So if C(s) is
+//    above u, the root lies to the left, and s becomes high. Otherwise s
+//    becomes low.
+// 4. It takes the Newton step, s ← s − (C(s) − u) / C'(s). If that leaves the
+//    bracket, it goes to the middle of the bracket instead. This is bisection.
+//    It is slower, but it always halves the bracket (NextIterate).
+// 5. It repeats steps 2 to 4. It stops on the root itself, once a step moves s
+//    by less than kSolverTolerance, or after 32 steps.
 UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
     UMBRA_NONBLOCKING {
   constexpr int kIterations = 32;
@@ -306,18 +392,21 @@ UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
 
 }  // namespace pixel_filter_internal
 
-// The offset along one axis, in pixels, within the filter's width, for a
-// uniform `uniform` from 0 to 1. A fraction u of the distribution lies below
-// the offset. The offset inverts the cumulative distribution:
-// x = W (C⁻¹(u) − 1/2). So the offset is distributed with the density p(x)
-// above.
+// The offset along one axis of a sample whose uniform is `uniform`, from 0 to
+// 1. The offset is in pixels from the center, from −0.75 to 0.75. A share u of
+// all samples lands to the left of it: x = W (C⁻¹(u) − 1/2). So the samples
+// fall with the density p(x) of the file's description.
 //
-// The window is symmetric about its center, so C(1 − s) = 1 − C(s). A
-// uniform above 1/2 gives the mirror of the offset of 1 − u. Float
-// subtracts 1 − u exactly there. So the function solves C⁻¹ only where C is
-// close to 0. Near 1, C rounds to ulps of 1, as coarse as the uniforms
-// themselves. Where the window is flat, the root would move by several of
-// those ulps. Neighboring uniforms could then land out of order.
+// The function solves C⁻¹ only for uniforms up to 1/2. The filter is the same
+// on both sides of its center, so C(1 − s) = 1 − C(s). A uniform above 1/2
+// gives the offset of 1 − u, with its sign turned. For example, 0.9 gives 0.27,
+// because 0.1 gives −0.27.
+//
+// Rounding is the reason. A float tells numbers near 0 apart far more finely
+// than numbers near 1. Near u = 1, C would round as coarsely as the uniforms
+// themselves. C is almost flat there, so a small error in C moves the root a
+// long way. A larger uniform could then land to the left of a smaller one.
+// Near u = 0, C is fine enough, and float computes 1 − u exactly.
 //
 // The offset lies within 1.2·10⁻⁷ pixels of the exact root. A larger
 // uniform's offset lies at most 1.2·10⁻⁷ pixels left of a smaller one's.
@@ -341,8 +430,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
 }
 
 // The offset from a pixel's center, in raster space, of a sample whose
-// uniforms are `uniform`. The filter is separable, so each axis is sampled
-// on its own.
+// uniforms are `uniform`. The filter is separable, so each axis is drawn on
+// its own, from its own uniform.
 UMBRA_HOST_DEVICE [[nodiscard]] inline base::math::Vector2f<base::math::Raster>
 SamplePixelFilter(const base::math::Point2f<base::math::UnitSquare>& uniform)
     UMBRA_NONBLOCKING {

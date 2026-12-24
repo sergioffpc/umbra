@@ -2,17 +2,17 @@
 // Copyright The Umbra Authors
 //
 // Tests of how a device takes a pixel's samples into its device film
-// (include/umbra/render/backend/pixel/accumulation.h). A pixel's value is right
-// when two things hold:
+// (include/umbra/render/backend/pixel/accumulation.h). The film is right when
+// each of its pixels holds the mean of the samples taken into it, and their
+// number. So the tests check that:
+//
 // - each plane takes the channels its var holds, and 0 beyond them;
 // - a later batch enters by the running mean, weighted by the pixel's own
 //   count, not by the passes of the whole film;
-// - a batch counts the samples the pixel kept, which may be none.
-//
-// A depth may be infinite. A debug build aborts on any other value that is
-// not finite.
-//
-// A camera's exposure scales the color, and no other value.
+// - a batch counts the samples the pixel kept, which may be none;
+// - a depth may be infinite, and a debug build aborts on any other value that
+//   is not finite;
+// - a camera's exposure scales the color, and no other value.
 
 #include "umbra/render/backend/pixel/accumulation.h"
 
@@ -128,8 +128,8 @@ TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
   EXPECT_EQ(film, (std::vector<float>{8.0F, 3.0F}));
 }
 
-// The film takes the depth +∞ of a ray that meets nothing as any other
-// value. The mean becomes infinite, and stays infinite after a finite batch.
+// The film takes the infinite depth of a ray that meets nothing. The mean
+// becomes infinite, and stays infinite after a finite batch.
 TEST(AccumulatePixelTest, TakesTheInfiniteDepthOfARayThatMeetsNothing) {
   const std::array vars = {VarOf(contract::product::VarSource::kDepth, 1)};
   const contract::film::FilmLayout layout =
@@ -196,7 +196,7 @@ TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
 
 // A pixel that kept none of its batch's samples counts none. In a film that
 // holds passes, it keeps what it holds. In a film that holds none, it takes
-// the zeros of no sample, so that nothing of an earlier product is left.
+// the depth 0 of no sample, so that nothing of an earlier product is left.
 TEST(AccumulatePixelTest, TakesNothingFromAPixelThatKeptNoSample) {
   const std::array vars = {VarOf(contract::product::VarSource::kDepth, 1)};
   const contract::film::FilmLayout layout =

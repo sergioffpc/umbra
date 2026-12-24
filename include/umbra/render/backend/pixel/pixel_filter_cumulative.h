@@ -2,23 +2,50 @@
 // Copyright The Umbra Authors
 //
 // The pixel filter's cumulative distribution C along one axis, and its slope
-// C'. The solver of include/umbra/render/backend/pixel/pixel_filter.h takes
-// both at each of its Newton steps, and that file holds the theory: the
-// Blackman-Harris window w, and why the filter is sampled by C⁻¹. Here s
-// runs from 0 to 1 across the filter's width, and C' = w / a₀. This file
-// computes C and C' as cheaply as float allows, within the bounds it states.
-// The code is single-source, and never allocates
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// C'. C(s) is the share of a pixel's samples that land to the left of s, where
+// s runs from 0 to 1 across the filter. The slope C'(s) says how fast that
+// share grows at s. It is w(s) / a₀, with w the filter's window.
+// include/umbra/render/backend/pixel/pixel_filter.h explains the filter, and
+// solves C(s) = u with both numbers. This file computes them, cheaply and
+// within the errors it states.
 //
-// C has a closed form, a sum of three sines of s, and w a sum of three
-// cosines. Near s = 0, the closed form's terms cancel, and float loses C's
-// relative precision. So C has two forms:
+// The problem. C has a formula, its closed form (ClosedForm). It adds and
+// subtracts four terms. Near s = 0 the terms are large, and what is left of
+// them is tiny. At s = 0.01, before the division by a₀, they are
 //
-// - below s = 1/4, a Taylor series about 0, whose terms hardly cancel;
-// - from s = 1/4, the closed form, from one sine and one cosine of 2πs.
+//   0.0035875 − 0.0048797 + 0.0014091 − 0.0001161 = 0.0000008
 //
-// The multiple-angle identities give the harmonics of 4πs and 6πs from those
-// of 2πs. A Newton step then calls the math library twice, not six times.
+// A float holds about seven digits of each number. The first digits of the
+// four terms cancel each other, and only the last few digits are left to make
+// the result. Those are the digits that rounding spoils. So C comes out with a
+// few right digits instead of seven. This is called cancellation. Two uniforms
+// that are neighbors could then lead to offsets in the wrong order.
+//
+// The solution. C is computed in one of two ways:
+//
+// - below s = 1/4, from a series, whose terms hardly cancel;
+// - from s = 1/4, from the closed form, where C is large enough.
+//
+// Taylor series. A Taylor series writes a curve as a sum of powers: a number
+// times s, plus another times s³, and so on. The sum has no end, but close to
+// s = 0 each higher power is so small that a few terms are enough. The numbers
+// are always the same, so the compiler computes them. For C at s = 0.1:
+//
+//   C(s) = d₀ s      + d₁ s³     + d₂ s⁵     + the rest
+//        = 0.0000167 + 0.0005189 + 0.0002991 − 0.0000009 = 0.0008338
+//
+// The large terms have the same sign, so they add up and do not cancel. The
+// code sums twelve terms.
+//
+// Fewer sines and cosines. The closed form needs the sines of 2πs, 4πs and
+// 6πs, and the slope needs their cosines. Each one costs a call into the math
+// library. But 4πs and 6πs are two and three times 2πs. The multiple-angle
+// identities give the sine and the cosine of twice and three times an angle
+// from those of the angle. So a Newton step calls the library twice, not six
+// times.
+//
+// The code is single-source (include/umbra/base/core/single_source.h), and
+// never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Source:
 // - Fredric J. Harris, "On the Use of Windows for Harmonic Analysis with
@@ -43,8 +70,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::render::backend::pixel::pixel_filter_internal {
 
 // The coefficients a₀ to a₃ of the four-term Blackman-Harris window. They
-// sum to 1, the window's value at its center. a₀ is also the window's
-// integral over its width, s from 0 to 1.
+// sum to 1, the window's value at its center. a₀ is also the window's average
+// over its width, s from 0 to 1.
 inline constexpr float kA0 = 0.35875F;
 // See kA0.
 inline constexpr float kA1 = 0.48829F;
@@ -55,9 +82,10 @@ inline constexpr float kA3 = 0.01168F;
 // 2π. The window's cosines have periods of 1, 1/2 and 1/3 in s.
 inline constexpr float kTwoPi = 2.0F * std::numbers::pi_v<float>;
 
-// The cosines and sines of the window's three harmonics at one s: of 2πs,
-// 4πs and 6πs. The window w sums the cosines, and the cumulative C sums the
-// sines. Each lies within [−1, 1].
+// The cosines and sines of the window's three harmonics at one s. The
+// harmonics are the waves that go once, twice and three times up and down
+// across the filter: the angles 2πs, 4πs and 6πs. The window w sums the
+// cosines, and the cumulative C sums the sines. Each lies within [−1, 1].
 struct Harmonics {
   // cos(2πs).
   float cos_1 = 0.0F;
@@ -121,24 +149,24 @@ UMBRA_HOST_DEVICE inline float ClosedForm(
 // Where Cumulative hands over from its series about s = 0 to the closed
 // form. That is s = 1/4, an offset of 3/8 of a pixel left of the center.
 inline constexpr float kSeriesEnd = 0.25F;
-// The number of terms of that series, d₀ to d₁₁. The first term left out,
-// of s²⁵, is at most 2.2·10⁻¹⁰ of C below s = 1/4. That is far under
-// float's rounding.
+// The number of terms of that series, with the numbers d₀ to d₁₁. The first
+// term left out, of s²⁵, is at most 2.2·10⁻¹⁰ of C below s = 1/4. That is far
+// under float's rounding.
 inline constexpr std::size_t kSeriesTerms = 12;
 
 // C(s) and its slope C'(s) at one s. Each Newton step of InverseCumulative
 // takes the two together.
 template <typename T>
 struct CumulativeValue {
-  // C(s), the fraction of the distribution below s, within [0, 1].
+  // C(s), the share of the samples that land to the left of s, within [0, 1].
   T value{};
   // C'(s) = w(s) / a₀, the density per unit of s. It lies between
   // w(0) / a₀ ≈ 1.7·10⁻⁴ at the edges and 1 / a₀ ≈ 2.8 at the center.
   T slope{};
 };
 
-// One term of the Taylor series of C and of C' about s = 0, the term of
-// one k.
+// One term of the Taylor series of C and of C' about s = 0: what multiplies a
+// power of s in each. Term k holds s²ᵏ⁺¹ in C and s²ᵏ in C'.
 template <typename T>
 struct SeriesTerm {
   // dₖ, of the series C(s) = Σₖ dₖ s²ᵏ⁺¹.
@@ -155,18 +183,23 @@ using CumulativeSeries = std::array<SeriesTerm<T>, Terms>;
 // The terms of the series of C and C' about s = 0, in double, lowest k
 // first, for k from 0 to `Terms` − 1.
 //
-// Each cosine has the series cos(x) = Σₖ (−1)ᵏ x²ᵏ / (2k)!. Put x = 2πms
-// for the term of period 1/m. Then w(s) = Σₖ cₖ s²ᵏ, with
+// The window is a sum of cosines, and a cosine has a known series:
+//
+//   cos(x) = 1 − x²/2 + x⁴/24 − … = Σₖ (−1)ᵏ x²ᵏ / (2k)!
+//
+// Put 2πs, 4πs and 6πs in the place of x, and add up what multiplies each power
+// of s. That gives the window's own series, w(s) = Σₖ cₖ s²ᵏ, with
 //
 //   c₀ = a₀ − a₁ + a₂ − a₃ = w(0)
 //   cₖ = (−1)ᵏ (2π)²ᵏ / (2k)! · (−a₁ + 4ᵏ a₂ − 9ᵏ a₃)   for k ≥ 1
 //
-// C' is w / a₀, so its coefficients are cₖ / a₀. Integrating term by term
-// from 0 gives C's, dₖ = cₖ / ((2k + 1) a₀).
+// The slope C' is w / a₀, so its coefficients are cₖ / a₀. C adds up its slope
+// from 0 to s. A slope of s²ᵏ adds up to s²ᵏ⁺¹ / (2k + 1). So C's coefficients
+// are dₖ = cₖ / ((2k + 1) a₀).
 //
-// The function computes the coefficients in double, from the float
-// coefficients of the closed form. So w(0) ≈ 6·10⁻⁵ does not keep the
-// rounding of the four coefficients that cancel to it.
+// The four coefficients cancel to c₀ ≈ 6·10⁻⁵, so the function computes in
+// double, where the rounding of that sum is too small to matter. It starts from
+// the same float coefficients as the closed form, so that both compute one C.
 template <std::size_t Terms>
 constexpr CumulativeSeries<double, Terms> DoubleSeries() {
   const auto a_0 = static_cast<double>(kA0);
@@ -212,7 +245,10 @@ constexpr CumulativeSeries<T, Terms> CumulativeSeriesOf() {
 }
 
 // C(s) and C'(s) at s = `across`, from the terms of `series`. The function
-// sums both series by Horner's rule in s².
+// sums both series by Horner's rule. It starts from the highest term, and
+// again and again multiplies by s² and adds the next term. For three terms and
+// x = s², d₀ + d₁ x + d₂ x² is (d₂ x + d₁) x + d₀. No power is computed on its
+// own.
 template <typename T, std::size_t Terms>
 UMBRA_HOST_DEVICE constexpr CumulativeValue<T> SumSeries(
     const CumulativeSeries<T, Terms>& series, T across) UMBRA_NONBLOCKING {
@@ -226,24 +262,24 @@ UMBRA_HOST_DEVICE constexpr CumulativeValue<T> SumSeries(
   return sum;
 }
 
-// The fraction C(s) of the window's integral from 0 to s = `across`, and
-// its slope C'(s) = w(s) / a₀. C is the filter's cumulative distribution
-// along one axis. It rises from 0 at s = 0 to 1 at s = 1. C always
-// increases, since its slope is positive.
+// C(s) and its slope C'(s) = w(s) / a₀, at s = `across`. C is the filter's
+// cumulative distribution along one axis, the share of the samples that land to
+// the left of s. It rises from 0 at s = 0 to 1 at s = 1. It always increases,
+// since its slope is positive.
 //
-// The closed form (ClosedForm) is a sum of terms of about 0.1. Near s = 0,
-// those terms cancel to a value thousands of times smaller. C grows there
-// only as fast as the window, from w(0) ≈ 6·10⁻⁵. The sum keeps the terms'
-// absolute rounding, a few times 10⁻⁸. So the sum loses C's relative
-// precision where C is small. The root of C(s) = u then moves by a₀/w(s)
-// times that rounding. That is up to 1.5·10⁻⁵ of a pixel, enough to put
-// neighboring uniforms out of order.
+// The closed form (ClosedForm) is precise only where C is large. Its terms
+// reach about 0.1, and rounding them leaves an error of a few times 10⁻⁸ in
+// their sum. That error is small next to 0.1, but not next to C near s = 0,
+// where the terms cancel to a value thousands of times smaller. C is almost
+// flat there, so an error in C moves the root of C(s) = u by a₀/w(s) times as
+// much. That is up to 1.5·10⁻⁵ of a pixel, enough to put neighboring uniforms
+// out of order.
 //
 // So below s = 1/4, C and C' come from their Taylor series instead
-// (DoubleSeries). The magnitudes of C's terms sum to less than 1.2
-// times C, so the terms hardly cancel. Measured over every float below
-// 1/4, the series lies within 3.2·10⁻⁷ of C, relative to C. Its
-// truncation lies within 2.2·10⁻¹⁰. The series takes no sine or cosine.
+// (DoubleSeries). Without their signs, C's terms sum to less than 1.2 times C,
+// so the terms hardly cancel. Measured over every float below 1/4, the series
+// lies within 3.2·10⁻⁷ of C, relative to C. The terms left out add at most
+// 2.2·10⁻¹⁰ to that. The series takes no sine or cosine.
 //
 // From s = 1/4, where C ≈ 0.035, C and C' come from the closed form and
 // the window, both from the one sine and cosine of HarmonicsAt. Measured
