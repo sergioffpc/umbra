@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests a render node's heartbeats
+// Tests the heartbeats of a render node
 // (include/umbra/network/service/render_node.h). Every second of its clock, a
-// render node sends its coordinator node a heartbeat. The heartbeat says how
-// many passes the devices have finished of each product of the current frame.
-// The counts are cumulative. So the coordinator node's progress moves between
-// two partial films.
+// render node tells the coordinator node that it is alive. Once it is ready, it
+// also tells how many passes its devices have finished of each product of the
+// frame, counted from the frame's start. So the coordinator node's progress
+// moves between two partial films.
 //
-// The test scripts the coordinator node. The render node's stage renders
-// nothing. Its one device takes the passes of the first product from its
-// feed, batch by batch, as a device's loop does.
+// The test plays the coordinator node. The render node's stage renders nothing.
+// Its one device takes the passes of the first product from its feed, batch by
+// batch, as a device's loop does.
 
 #include <gtest/gtest.h>
 

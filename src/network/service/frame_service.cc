@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node serves a run's frames, and sends its heartbeat.
-// src/network/service/frame_service.h says what the service is. Within the
-// render node's run, it takes steps 2, 3, 7 and 8 of
+// How a render node serves the frames of a run, and sends its heartbeat.
+// src/network/service/frame_service.h says what the service is, and what its
+// threads do. Within the render node's run, it takes steps 2, 3, 7 and 8 of
 // src/network/service/render_node.cc.
 //
-// The service runs on two threads:
-// 1. The calling thread receives one message at a time, within kPoll, and
-//    acts on it at once. A block or a grant goes to the feeds. A frame
-//    announced goes to the frame's thread, under the service's lock.
-// 2. The frame's thread goes through the frames announced. It says how
-//    they have gone through the service's state. The calling thread reads
-//    that state after each receive, and ends the run once the frames are
-//    done.
+// How the calling thread and the frame's thread work together:
+//
+// 1. The calling thread waits at most kPoll for one message, and acts on it at
+//    once. It adds each frame announced to a list, under the service's lock,
+//    and wakes the frame's thread.
+// 2. The frame's thread takes the frames from the list in order. When the
+//    frames are done with, because the render node leaves or because one
+//    failed, it says so in the service's state.
+// 3. The calling thread reads that state after each receive, and then ends the
+//    run.
 
 #include "frame_service.h"
 

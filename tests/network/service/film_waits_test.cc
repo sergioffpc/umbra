@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests how a render node counts its devices' waits against its films' sends
-// (src/network/service/film_waits.h). Only the part of a wait that a film
-// spent going out counts. A device that waits with no pass at hand adds to
-// the film wait. A device that stepped aside adds to the aside wait.
+// Tests how the render node counts the devices' waits that overlap a film going
+// out (src/network/service/film_waits.h). Only the overlap counts. The wait of
+// a device with no pass at hand counts into the film wait. The wait of a device
+// that stepped aside counts into the aside wait. The test gives every instant
+// itself, so it knows each overlap to the millisecond.
 
 #include "film_waits.h"
 

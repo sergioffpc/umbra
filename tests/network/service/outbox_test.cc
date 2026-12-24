@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests what a render node sends on its one connection
-// (src/network/service/outbox.h). A partial film goes out as its header and
-// chunks. Small messages, such as heartbeats and block requests, may be posted
-// while the film goes out. They go out between two of its chunks, not
-// behind the whole film. What is posted goes out on the outbox's own
-// thread. So a device that posts a block request between two batches never
-// waits on a send.
+// Tests the outbox, through which a render node sends its messages
+// (src/network/service/outbox.h). It checks two properties:
+//
+// - A post never waits for the network. The outbox's own thread sends what is
+//   posted, in order. So a device that asks for passes between two batches goes
+//   on at once.
+// - No small message waits for a whole film. A film goes as a header and
+//   chunks, and what is posted meanwhile goes between two of them.
 
 #include "outbox.h"
 

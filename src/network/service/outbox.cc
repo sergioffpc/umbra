@@ -1,23 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node's sends interleave on its connection.
-// src/network/service/outbox.h says what they are. It also says why small
-// messages go out between a film's chunks, on a thread of their own.
+// How the small messages and the films of a render node take turns on its
+// connection. src/network/service/outbox.h says why they do.
 //
-// 1. A post queues the message under the lock, counts it, and wakes the
-//    outbox's thread. The poster never touches the connection.
-// 2. The outbox's thread takes the messages one at a time, in order. It
-//    sends each outside the lock, and counts it sent. One thread sends them
-//    all, so they leave in the order they were posted.
-// 3. Before each of a film's messages, the film's thread waits:
-//    a. It waits until the messages sent reach those posted by then. So
-//       what was posted before goes first.
-//    b. What is posted meanwhile waits for the film's next message. So a
-//       steady stream of posts cannot hold a film back.
-//    c. The connection serializes whole messages. A post may go out while
-//       the film's message is sent, but never in the middle of one.
-// 4. As the outbox is destroyed, its thread sends what is left, then stops.
+// Two numbers keep the order: how many messages have been posted, and how many
+// of those have been sent. One lock guards both, and the queue.
+//
+// 1. A post adds the message to the queue, counts it as posted, and wakes the
+//    outbox's thread. The thread that posts never touches the connection.
+// 2. The outbox's thread takes the first message of the queue. It sends it
+//    without the lock, so that others can post meanwhile. Then it counts it as
+//    sent, even if the send failed. One thread sends them all, so they leave in
+//    the order they were posted.
+// 3. The films' thread sends a film's messages one by one. Before each, it
+//    reads the posted count, and waits until the sent count has reached it:
+//    a. So all that was posted before goes first.
+//    b. The number it waits for stays the same while it waits. What is posted
+//       meanwhile raises the posted count alone, and waits for the film's next
+//       message. So a steady stream of posts cannot hold a film back.
+//    c. The connection sends whole messages, one at a time. A post may be sent
+//       just before or after a message of the film, and never in the middle of
+//       one.
+// 4. As the outbox is destroyed, its thread sends what is left in the queue,
+//    then stops.
 
 #include "outbox.h"
 

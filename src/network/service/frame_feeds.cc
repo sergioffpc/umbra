@@ -4,32 +4,50 @@
 // How a render node's feeds ask for passes and send their partial films.
 // src/network/service/frame_feeds.h says what the feeds are. Within the render
 // node's run, they take steps 4 to 6 of src/network/service/render_node.cc, and
-// the film wait and aside wait of step 8.
+// count the film wait and the aside wait of step 8.
 //
-// Three rules keep the devices from waiting on a send or on each other:
-// 1. One lock guards all the feeds' state. A device's take holds it only to
-//    read and update that state. A request for passes or a kFilmReady is
-//    posted to the Outbox once the lock is released. The films' thread
-//    sends a film with the lock released. Under the lock, the feeds count
-//    the passes handed over without any film's lock
-//    (PartialFilms::HandedOver). So no thread holds the feeds' lock while it
-//    waits for a device's hand-over.
+// The way of a partial film. Each product frame has at most one film on its
+// way. Due says where it stands:
+//
+//             a device handed over,       the coordinator
+//             and a film is wanted        node grants it
+//       kNo ───────────────────▶ kAsked ───────────────▶ kGranted
+//        ▲                         ▲                         │
+//        │ otherwise               │ the next film is        │ the films'
+//        │                         │ wanted, and has passes  │ thread takes it
+//        └─────────────────────────┴─────── kSending ◀───────┘
+//
+// A film is wanted when T has passed and the devices were asked for their
+// films, or when a device waits for passes. Both marks are cleared as a film is
+// taken. At the end of a product, what is left goes as its last film, wanted or
+// not.
+//
+// Three rules keep the devices from waiting for a send, and lose no film:
+//
+// 1. Nobody waits for the network or for a film with the feeds' lock held. One
+//    lock guards all that the feeds know, and every device needs it before and
+//    after each batch. So:
+//    a. A thread posts a request or a kFilmReady once it has let go of the
+//       lock.
+//    b. The films' thread merges and sends a film without the lock.
+//    c. To learn how many passes the devices have handed over, a thread reads a
+//       count that takes no film's lock (PartialFilms::HandedOver).
 // 2. A product frame keeps its partial films until its last film is out.
-//    Finished waits for the film in flight, if any. A frame begins only once
+//    Finished waits for the film on its way, if any. A frame begins only once
 //    every product of the frame before has finished.
-// 3. A count of the passes handed over may miss a hand-over in progress on
-//    another device. It never holds passes a take has taken. So:
-//    a. No film is lost. Each device, once its hand-over returns, counts on
-//       its own thread under the lock (ReadyIfHandedOver, HandedOverWaiting).
-//       When it finds a film due already, that film's take comes after the
-//       hand-over and takes its passes. When it finds a film being sent, the
-//       films' thread counts after it, under the lock, as that film is out.
-//    b. No film is said due for passes already sent. A film is said due
-//       only while none is due. A take runs only while its film is due. It
-//       empties the films before the films' thread, under the lock, says
-//       that film is out.
-//    c. Finished counts once every device has returned, with no hand-over
-//       in progress. So its count is exact.
+// 3. The count of rule 1c may be a moment old. It may miss passes that a device
+//    is handing over right now. It never holds passes that a film has already
+//    taken. So:
+//    a. No film is lost. Each device looks at the count itself, under the lock,
+//       once its own hand-over is done (ReadyIfHandedOver, HandedOverWaiting).
+//       If a film is due already, that film is taken later, and holds the
+//       device's passes. If a film is being sent, the films' thread looks at
+//       the count again once that film is out.
+//    b. No film is said to be ready for passes that are already sent. A film is
+//       said to be ready only when none is on its way. And the films' thread
+//       empties the films before it says, under the lock, that a film is out.
+//    c. Finished looks once every device has left the product. No hand-over is
+//       in progress then, so its count is exact.
 
 #include "frame_feeds.h"
 

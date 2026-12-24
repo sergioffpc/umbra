@@ -2,31 +2,31 @@
 // Copyright The Umbra Authors
 //
 // Tests a render node's service (include/umbra/network/service/render_node.h):
-// when the render node asks for passes, and when it sends its partial films.
-// The test plays the coordinator node by hand, over a connection in memory. The
-// test steps the clock.
+// when the render node asks for passes, when it sends its partial films, and
+// how it joins and leaves a run. The test plays the coordinator node by hand,
+// over a connection in memory, and steps the clock.
 //
-// The render node asks for passes while the passes at hand are fewer than
-// its devices that fit the frame. The passes at hand are those received and
-// not yet taken by a device. The render node keeps one request outstanding
-// at most. So the test counts the requests as it hands out blocks and as the
-// device takes passes.
+// Asking for passes. The render node asks while the passes at hand, received
+// and not yet taken by a device, are fewer than its devices that fit the frame.
+// It has one request on its way at most. So the test counts the requests as it
+// hands out blocks and as the device takes passes.
 //
-// A partial film is due once both hold:
+// Partial films. A partial film is due once both hold:
 //
-// - T has passed since the last partial film, where T comes from the last
-//   block received;
+// - T has passed since the last partial film, where T comes from the last block
+//   received;
 // - a pass has finished since.
 //
-// The partial film goes once the coordinator node grants it. Here the
-// coordinator node grants it at once. The stage's device renders each pass in a
-// fixed time of the stepped clock. It waits for each partial film to go, as
-// a device slower than the network would. So the test knows the passes of
-// every partial film in advance.
+// It is due sooner when a device waits for passes, or when the product ends.
+// The render node sends it once the coordinator node grants it, and the
+// coordinator node played here grants it at once. The stage's device renders
+// each pass in a fixed time of the stepped clock. In most tests, it then waits
+// for the partial film to go, as a device slower than the network would. So the
+// test knows in advance which passes each partial film holds.
 //
-// A partial film holds whole passes only, made by swap and zero. The
-// samples differ from pass to pass. So a partial film holds whole passes
-// when its means are exactly the mean of its passes' samples.
+// Whole passes. Each sample differs from pass to pass. So if a film's means are
+// exactly the means of its passes' samples, the film holds those passes, whole,
+// and nothing else.
 
 #include "umbra/network/service/render_node.h"
 

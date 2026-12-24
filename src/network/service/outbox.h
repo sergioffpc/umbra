@@ -1,29 +1,56 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The outbox sends what a render node sends its coordinator node, on its one
-// connection. There are two sizes of message:
+// The outbox: a queue of messages, and one thread that sends them. A render
+// node sends its messages to the coordinator node through it. This file owns
+// what an outbox is, and why small messages go between the pieces of a large
+// one.
 //
-// - small messages: block requests, heartbeats, commits and film requests;
-// - partial films, which are large.
+// The problem of waiting. To send a message, a thread hands its bytes to the
+// operating system. The system keeps them in a buffer until the network has
+// carried them. When the buffer is full, the thread has to wait for room. On a
+// slow network that takes long, and when the other end stops reading, there may
+// never be room. A device asks for more passes between two batches, on its own
+// thread (include/umbra/contract/film/host_film.h). If that thread waited for
+// the network, the device would render nothing.
 //
-// A film goes out one message at a time: its header, then its chunks
-// (include/umbra/network/protocol/protocol.h). Small messages posted meanwhile
-// go out between two of its chunks. So no small message waits behind a whole
-// film. A block request that waited for a film would leave the render node's
-// devices without passes. A heartbeat that waited would make the
-// coordinator node take a render node that is sending for one it has lost.
+// The solution. A thread that has something to say posts it: it puts the
+// message in the queue, and goes on at once. The outbox's own thread takes the
+// messages out in order, and sends them. If the network stalls, only that
+// thread waits.
 //
-//   film:     header   chunk 1          chunk 2   chunk 3
-//   posted:           ▲ request ▲ beat
-//   sent:     header   request beat chunk 1  chunk 2   chunk 3
+// The problem of size. A render node sends two sizes of message over its one
+// connection:
 //
-// The small messages go out on the outbox's own thread, never on the
-// thread that posts them. A device posts its block requests from its own
-// thread, between two batches (include/umbra/contract/film/host_film.h). A post
-// that sent there would hold the device until the connection accepts the
-// message. A stalled connection would then stall the device. So a post only
-// queues the message, and a device waits on no send.
+// - Small ones: requests for passes, heartbeats, commits, and requests to send
+//   a film.
+// - Partial films, the pixels that its devices rendered. A film of 48 bytes per
+//   pixel has 398 MB at 4K. A network of 1 Gbit/s carries it in 3.2 s.
+//
+// If a film were one message, a small message behind it would wait those 3.2 s.
+// The devices would run out of passes, since the request for more is stuck. And
+// the coordinator node hears a message only once it is whole. On a network that
+// needs longer than kSilence for the film, it would hear nothing for that long,
+// and hold the render node lost (include/umbra/network/protocol/liveness.h).
+//
+// The solution. A film goes as a header and many chunks, each a message of at
+// most 256 KiB (include/umbra/network/protocol/protocol.h). At 1 Gbit/s, one
+// chunk takes 2 ms. Before each of the film's messages, all that was posted by
+// then goes first. Here a request and a heartbeat are posted while chunk 1
+// goes:
+//
+//   time     ───────────────────────────────────────────────────▶
+//   posted              request  beat
+//                          ▼      ▼
+//   sent     │ header │ chunk 1     │ request │ beat │ chunk 2 │ …
+//
+// So a small message waits for one chunk, not for the film. And a film always
+// moves on: what is posted after a chunk's turn has come waits for the next
+// one.
+//
+// The films are sent by a thread of their own, the films' thread of
+// src/network/service/frame_feeds.h. It may wait for the network, as no device
+// waits for it.
 
 #pragma once
 
@@ -46,9 +73,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::network::service {
 
 // A render node's sends on its connection: one film at a time, with small
-// messages between the film's chunks. Post is thread-safe and sends nothing
-// itself. A thread of the outbox's own sends what is posted, in order. One
-// other thread sends the films.
+// messages between the film's messages. Any thread may Post. One thread alone
+// sends the films.
 class Outbox {
  public:
   // Sends on `connection`, which outlives the outbox. Starts now the
@@ -61,22 +87,22 @@ class Outbox {
   Outbox& operator=(const Outbox&) = delete;
   Outbox(Outbox&&) = delete;
   Outbox& operator=(Outbox&&) = delete;
-  // Sends what is still posted, then stops the outbox's thread. A posted
-  // message goes out, unless the connection fails, which fails the send at
-  // once. A send stalled on a connection that nobody closes stalls the
-  // destructor too. So the connection is closed, or its peer reads, before
-  // the outbox goes.
+  // Sends what is still posted, then stops the outbox's thread. If the
+  // connection has failed, each send fails at once. If the connection is open
+  // and its peer reads nothing, the last send may never end, and the destructor
+  // waits with it. So before the outbox goes, the connection is closed, or its
+  // peer reads.
   ~Outbox() UMBRA_EXCLUDES(mutex_);
 
-  // A message to send. It sends itself on the connection it is given, and
-  // fails as Connection::Send does.
+  // A message to send: a function that sends it on the connection it is given.
+  // It fails as Connection::Send does.
   using Message = std::function<std::expected<void, base::core::Error>(
       transport::Connection&)>;
 
-  // Has the outbox's thread send `message`, and returns at once. The
-  // message goes after those posted before it, and before the next message
-  // of a film going out. A failed send is the connection's failure, which
-  // the receiving thread finds. The outbox logs it at debug only.
+  // Has the outbox's thread send `message`, and returns at once. The message
+  // goes after those posted before it, and before the next message of a film
+  // going out. If the send fails, the connection has failed. The thread that
+  // receives finds that out, so the outbox only logs it, at debug.
   void Post(Message message) UMBRA_EXCLUDES(mutex_);
 
   // Sends `film` whole, and returns once all its messages are sent. Each

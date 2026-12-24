@@ -1,19 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The service of a run's frames on a render node, once the render node has
-// joined:
-// - The calling thread receives the coordinator node's messages and hands them
-//   on. The blocks go to the frame's feeds (src/network/service/frame_feeds.h).
-// - The frames announced go to a thread of its own, the frame's thread. It
-//   syncs, commits and finishes each frame on the stage. It syncs the next
-//   frame while one renders
-//   (docs/adr/0036-frames-render-one-after-another.md). It posts a frame's
-//   figures once the frame is over.
-// - The heartbeat says the render node is alive.
-// src/network/service/render_node.cc holds the run they serve and its steps.
-// include/umbra/network/service/render_node.h holds what the render node
-// exchanges with the coordinator node.
+// The service of a run's frames on a render node, from the moment the
+// coordinator node accepts the render node to the end of its run.
+// src/network/service/render_node.cc has the steps of the whole run.
+// include/umbra/network/service/render_node.h says what the render node and the
+// coordinator node tell each other.
+//
+// The problem. A render node has to do several things at once. The sync, the
+// commit and the render of a frame take long. Meanwhile the coordinator node
+// sends more blocks and grants films, and the devices need the blocks soon. The
+// coordinator node also has to hear that the render node is alive.
+//
+// The solution. Three threads, each with one job:
+//
+// - The calling thread receives the coordinator node's messages, and hands them
+//   on at once. The blocks and the grants of films go to the frame's feeds
+//   (src/network/service/frame_feeds.h). The frames announced go to the frame's
+//   thread.
+// - The frame's thread takes the frames one after another. It syncs, commits
+//   and finishes each on the stage, and syncs the next while one renders
+//   (docs/adr/0036-frames-render-one-after-another.md). Once a frame is over,
+//   it posts the frame's figures.
+// - The heartbeat's thread sends a heartbeat every second. It starts earlier
+//   than the other two jobs, with the run.
 
 #pragma once
 
@@ -50,26 +60,28 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::network::service {
 
-// How long a Receive waits before the render node looks at its run again,
-// as it joins or serves its frames.
+// How long one Receive waits for a message. Between two of them, the calling
+// thread sees whether the render node is to leave, and whether the coordinator
+// node is silent. The heartbeat's thread looks at its clock as often.
 inline constexpr std::chrono::milliseconds kPoll{250};
 
 // How the frames have gone so far:
 // - kRendering: they still render;
-// - kLeft: the render node left the run cleanly, its films sent;
-// - kFailed: the frames failed. The render node has said kBye, unless
-//   the failure was a frame announced out of order.
+// - kLeft: the render node left the run as it was asked to, its films sent;
+// - kFailed: the frames failed. The render node has said why (kBye), unless the
+//   failure was a frame announced out of order.
 enum class FrameState : std::uint8_t { kRendering, kLeft, kFailed };
 
-// What a heartbeat tells, each outliving the beat: how far `feeds` are, and
-// the live figures of the devices of `stage`, which render for `node` on
+// What the heartbeats tell of, all of which outlives them: how far `feeds` are,
+// and the live figures of the devices of `stage`, which render for `node` on
 // `host`.
 struct BeatSources {
   // The feeds of the frames, which say how far each product frame is.
   const FrameFeeds* feeds;
-  // Held while a heartbeat is built and posted, and while kReady is posted
-  // and the stage stored. The outbox sends in the order of posting. So every
-  // heartbeat before kReady holds nothing of the stage, and none after it.
+  // Guards `stage`. One hold covers building a heartbeat and posting it.
+  // Another covers posting kReady and setting `stage`. The outbox sends in the
+  // order of the posts. So the heartbeats sent before kReady hold nothing of
+  // the stage, and those sent after it do.
   mutable std::mutex ready;
   // Null until the render node is ready (kReady). A heartbeat then holds
   // nothing of a frame, a pass or a device.
@@ -90,9 +102,8 @@ struct BeatSources {
 void Beat(const std::stop_token& stop, Outbox& outbox,
           const BeatSources& sources, const protocol::Clock& clock);
 
-// The frames of a run on the render node. The calling thread receives the
-// coordinator node's messages. It hands the blocks to the feeds, and the frames
-// announced to the frame's thread. That thread goes through the frames on
+// The frames of a run on the render node, as the file's description says: the
+// calling thread receives, and the frame's thread goes through the frames on
 // the stage, one synced ahead.
 class FrameService {
  public:
@@ -133,27 +144,29 @@ class FrameService {
   // and closes the connection. A message heard restarts the silence.
   [[nodiscard]] bool IsSilent(transport::ReceiveStatus status);
 
-  // Waits for the coordinator node to close the connection, once the render
-  // node has left and posted its leave. The run then ends as `left`. The
-  // coordinator node closes once it has read the leave. A close from this end
-  // could drop the leave. After kSilence, this end closes and gives `left`.
+  // Has the coordinator node close the connection, once the render node has
+  // posted its kBye. The coordinator node closes it once it has read the kBye.
+  // If this end closed first, the kBye could be lost on the way. Gives none
+  // while the wait goes on. After kSilence, this end closes, and the run ends
+  // as `left`.
   [[nodiscard]] std::optional<RunEnd> AwaitClose(RunEnd left);
 
   // Waits for the coordinator node to close the connection, once the run has
   // ended and the last frame's figures are posted. The coordinator node closes
-  // once it has read them. A close from this end could drop them. After
-  // kSilence, this end closes.
+  // it once it has read them. If this end closed first, they could be lost on
+  // the way. After kSilence, this end closes.
   void AwaitCoordinatorNodeClose();
 
   // How the run ends, once the frame's thread has left it. Gives none
   // while the frames render.
   [[nodiscard]] std::optional<RunEnd> Left() const;
 
-  // Has the render node leave the run cleanly for `reason`, once only:
-  // 1. Its feeds hand out no more passes.
-  // 2. Its devices finish their batches.
+  // Has the render node leave the run for `reason`, as it was asked to. Only
+  // the first call counts:
+  // 1. The feeds hand out no more passes.
+  // 2. The devices finish their batches.
   // 3. The films of what they rendered go.
-  // 4. The frame's thread then says the render node leaves (kBye).
+  // 4. The frame's thread then says that the render node leaves (kBye).
   void StartLeaving(std::string reason) UMBRA_EXCLUDES(mutex_);
 
   // Acts on a message of `kind` whose payload is `payload`. Gives how the
@@ -258,13 +271,12 @@ class FrameService {
   void SayLeaving(std::optional<protocol::RenderNodeFigures> figures)
       UMBRA_EXCLUDES(mutex_);
 
-  // Sends `bye` through the outbox, after what the outbox holds. The
-  // state says the render node has left before the leave is posted. The
-  // coordinator node closes the connection once it reads the leave. The calling
-  // thread then finds the connection closed. It must take that close for
-  // the end of a leave, not for a lost coordinator node. Its kSilence wait for
-  // the close thus starts as the leave is posted, not as it is sent. An
-  // outbox that takes longer than kSilence to send it is stalled already.
+  // Sends `bye` through the outbox, after what the outbox holds. The caller
+  // first sets the state to say that the render node has left. The coordinator
+  // node closes the connection as it reads `bye`, and the calling thread must
+  // take that for the end of a leave, not for a lost coordinator node. So the
+  // calling thread's wait of kSilence for the close starts about when `bye` is
+  // posted, not when it is sent.
   void PostLeave(protocol::NodeBye bye);
 
   // Records that the frames failed, as `message` says. Logs the message

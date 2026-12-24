@@ -2,17 +2,19 @@
 // Copyright The Umbra Authors
 //
 // Tests how a render node goes through the frames of a run
-// (include/umbra/network/service/render_node.h). The test scripts the
-// coordinator node message by message over an InMemoryNetwork. The render
-// node's stage renders nothing, and records what the render node asks of it.
+// (include/umbra/network/service/render_node.h). The test plays the coordinator
+// node, message by message, over a network in memory. The render node's stage
+// renders nothing, and writes down what the render node asks of it.
 //
-// A render node syncs frame N+1 on its host while its devices render frame
-// N. It commits frame N+1 on its devices only once the coordinator node
-// announces N+1. The coordinator node announces N+1 once every pass of N is
-// folded. So the render of one frame hides the sync of the next, and no
-// device ever holds two frames. Before it commits a frame, the render node
-// checks the announced products against its own evaluation of the
-// settings.
+// A render node syncs frame N+1 on its host while its devices render frame N.
+// So the devices never wait for a sync. It commits frame N+1 only once the
+// coordinator node announces it, which it does once it holds every pass of N.
+// So no device ever holds two frames. The order of the lines that the stage
+// wrote down shows both.
+//
+// Before it commits a frame, the render node checks that the announced products
+// are those that its own sync found. Otherwise the passes of one image would go
+// into another.
 
 #include <gtest/gtest.h>
 
