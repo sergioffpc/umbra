@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The out-of-line members of include/umbra/device/pipeline/device.h and
-// include/umbra/contract/prim/primvar.h. They are the defaults of a Device's
-// optional members, its live figures, and the count of a primvar's values.
+// The out-of-line members of include/umbra/device/pipeline/device.h: the
+// defaults of a Device's optional members, and its live figures.
 
 #include "umbra/device/pipeline/device.h"
 

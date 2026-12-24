@@ -4,6 +4,11 @@
 // How one frame's schedule moves its devices through its products
 // (src/device/pipeline/frame_schedule.h). Steps 2, 3, 4 and 6 of
 // src/device/pipeline/frame_render.cc run here.
+//
+// One mutex guards every slot, and one condition variable tells that something
+// changed. A thread that waits looks again at what it waits for each time it
+// wakes. That is enough, since a slot changes a few times per product, never
+// within a batch.
 
 #include "frame_schedule.h"
 
@@ -129,7 +134,9 @@ void FrameSchedule::LeaveSlot(Slot& slot, const ProductRender& render,
     return;
   }
   slot.returned = now;
-  // A counter stopped after every pass was taken leaves the product whole.
+  // A counter stopped after every pass was taken leaves the product whole. A
+  // counter with a feed counts no pass as taken, so its product then counts as
+  // stopped, whole or not.
   if (slot.stage == Stage::kStarted) {
     slot.end = render.passes->IsStopped() &&
                        render.passes->taken() < render.passes->count()

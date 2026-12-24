@@ -1,91 +1,106 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render throughput cases measure how many samples per second a device
-// renders, alone or with others. Every kind of device runs them. A case times
-// Device::Render of one render product over a PassCounter. A device alone
-// takes every pass, and renders on the case's thread. Several devices take
-// the passes from one counter, each on a host thread of its own, as a render
-// node's devices do (include/umbra/device/pipeline/device_threads.h).
-// include/umbra/device/pipeline/device.h owns devices and products.
-// include/umbra/contract/pass/pass_counter.h owns sample passes.
+// The render throughput cases: how many samples per second a device renders,
+// alone or with others. Every kind of device runs them.
 //
-// A sample is one camera ray traced for one pixel. Samples per second is the
-// rate at which a frame's noise falls. A pixel's error shrinks as 1/√n with
-// its n samples. A frame of w·h pixels at s samples per pixel takes this long:
+// A sample is one path of light, traced from the camera for one pixel. A
+// pixel's value is the mean of its samples, and the more samples, the less
+// noise is left in it: four times the samples halve the error, which shrinks as
+// 1/√n with n samples. So samples per second say how fast an image gets clean.
+// An image w pixels wide and h high, at s samples per pixel, takes this long:
 //
 //   w·h·s / rate seconds
 //
-// The scene is committed once, before any case times it. It stays committed
-// while the cases render it. Only the call to Render is timed, from the
-// first device's start to the last device's return. That time holds every
-// batch the devices take from the counter, their renders, and their copies
-// of the film to the host. It is what a frame's render phase costs a render
-// node, beyond the merge.
+// For example, 512 × 512 pixels at 16 samples per pixel are 4.2 million
+// samples. At 100 million samples per second, they take 42 ms.
+//
+// What is timed. A case renders one render product (Device::Render). The
+// devices take its sample passes from one PassCounter
+// (include/umbra/contract/pass/pass_counter.h). A device alone takes every
+// pass, on the case's thread. Several devices share the passes, each on a host
+// thread of its own, as the devices of a render node do
+// (include/umbra/device/pipeline/device_threads.h). The time runs from the
+// first device's start to the last device's return. It holds the batches that
+// the devices take, their renders, and the copies of their films to the host.
+// It is what rendering a product costs a render node, beyond the merge of the
+// films. The scene is committed once, before any case times it.
 //
 // The cases cross four arguments:
 //
-// - scene: plane or cloud. The plane is two triangles, and every ray hits.
-//   It measures the overhead of a pass with almost no traversal. The cloud is
-//   kCloudTriangles triangles that fill the view, so each ray descends a deep
-//   BVH.
-// - window: the pixels each pass renders, enough to fill the device. 512 is a
+// - scene: plane or cloud. The plane is two triangles that fill the view, so
+//   every ray from the camera hits one at once. It measures what a pass costs
+//   besides finding what the rays hit. The cloud is kCloudTriangles triangles
+//   that fill the view. There, each ray goes down many levels of the device's
+//   tree of boxes (include/umbra/device/memory/accel_update.h).
+// - window: the pixels of each pass, enough to keep the device busy. 512 is a
 //   512 × 512 preview. 1080 is a 1920 × 1080 frame, in the full suite only.
 //   2160 is a 3840 × 2160 frame, 4K. Only cases that one kind of device adds
 //   for itself use it.
-// - passes: the batches the device takes. 16 is a preview's samples per
-//   pixel. 256 is a final frame's, in the full suite only.
-// - vars: the floats each sample writes. 1 is color alone. 4 is color,
-//   albedo, normal and depth, the inputs of a denoiser.
+// - passes: the samples per pixel, which the devices take in batches. 16 is a
+//   preview's count. 256 is a final frame's, in the full suite only.
+// - vars: how many quantities each sample writes. 1 is the color alone. 4 is
+//   the color, the albedo (the share of light that a surface reflects), the
+//   normal (the direction it faces) and the depth, which are the inputs of a
+//   denoiser.
 //
 // Each case reports these figures beside the time:
 //
 // - samples: the samples per second, w·h·s over the time;
-// - rays: the rays per second the devices traced, of every kind;
-// - camera_rays, bounce_rays and shadow_rays: the rays per second of each
-//   kind (include/umbra/contract/pass/ray_counts.h);
+// - rays: the rays per second that the devices traced, of every kind;
+// - camera_rays, bounce_rays and shadow_rays: the rays per second of each kind
+//   (include/umbra/contract/pass/ray_counts.h);
 // - passes: the samples per pixel, s;
-// - batches: the batches the devices took, summed, in one render;
+// - batches: the batches of one render, summed over the devices;
 // - allocs_per_batch: the allocations of one render over its batches;
 // - occupancy: the share of the render's time that the devices spent on
-//   batches, their batches' time summed over D devices times the render's
-//   time;
-// - waiting: the seconds of a render that a device spent outside its
-//   batches, the mean over the devices.
+//   batches;
+// - waiting: the seconds per render that a device spent outside its batches,
+//   the mean over the devices.
 //
-// The rays tell how deep the paths go, which the samples hide
-// (include/umbra/contract/pass/ray_counts.h). The rays are counted in the
-// one render that counts the batches and the allocations.
+// The rays tell how many surfaces the paths visit, which the samples hide: a
+// slower sample may come from longer paths, or from a slower device. The rays,
+// the batches and the allocations are counted in one render of their own, not
+// in the timed ones.
 //
-// A device waits as the product starts and ends on it: it prepares the
-// product, and copies its film to the host. Beside several devices, it
-// also waits for the last batches of the others, once the counter has no
-// pass left. That wait is the product's tail
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+// Occupancy and waiting. A device is outside its batches as the product starts,
+// while it prepares the product, and as it ends, while it copies its film to
+// the host. Beside other devices, it also waits for their last batches once no
+// pass is left. That wait is the product's tail
+// (include/umbra/contract/pass/batch_size.h). For example, with █ on a batch
+// and · outside one:
 //
-// A case of several devices also reports each device's figures, under its
-// name:
+//   cpu0  ██████████   10 of 10 ms
+//   gpu0  ███████···    7 of 10 ms
+//
+// The occupancy is the devices' time on batches, summed, over the D devices
+// times the render's time: (10 + 7) / (2 × 10) = 0.85. The waiting is the mean
+// of 0 and 3 ms, 1.5 ms.
+//
+// A case of several devices also reports each device's figures, under its name:
 //
 // - <device>_share: the share of the passes that the device rendered;
-// - <device>_waiting: the seconds of a render it spent outside its batches.
+// - <device>_waiting: the seconds per render that it spent outside its batches.
 //
-// The shares show whether a device pays for itself beside the others
-// (the device-share hint, include/umbra/contract/metric/hints.h). Google
-// Benchmark's allocs_per_iter counts each render's allocations, the host
+// The shares show whether a device pays for itself beside the others (the
+// device-share hint, include/umbra/contract/metric/hints.h).
+//
+// The allocs_per_batch figure is there to be read, not to pass or fail. A
+// render may allocate as it starts and ends, and between batches, but never
+// inside one (docs/adr/0003-no-allocations-on-the-hot-path.md). With more
+// passes, a render has more batches, and what it allocates at its start and end
+// is spread over more of them. So the figure should fall. A figure that holds
+// as the passes grow points at the loop over the batches. Google Benchmark's
+// own allocs_per_iter counts the allocations of each render, those of the host
 // threads of several devices included.
 //
-// The allocs_per_batch figure is informative. A render may allocate as it
-// starts and ends, between batches, but never inside one
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). The batches grow with
-// the passes from 16 to 256. A figure that holds as they grow points at the
-// loop over the batches.
+// The warm-up. A device's first render also compiles or loads what the device
+// renders with, such as OptiX's pipeline on a GPU. So every case renders for
+// 1 s before its first timed render, on top of Google Benchmark's warm-up.
 //
-// A device's first render JIT-compiles or loads what it renders with. OptiX,
-// for example, compiles its pipeline. So every case renders for 1 s before
-// its first timed render, on top of Google Benchmark's warm-up. The context
-// records the integrator (benchmarks/main.cc), which says what a sample
-// computes. A series timed with one integrator is never compared with a
-// series timed with another.
+// The integrator, the code that says what a sample computes, is recorded with
+// the results (benchmarks/main.cc). Times of two different integrators are
+// never compared.
 
 #pragma once
 
@@ -112,7 +127,8 @@ enum class RenderedScene : std::uint8_t {
 };
 
 // The triangles of the cloud. A million is the size of a modest production
-// asset, and its BVH is deeper than the caches hold.
+// asset. Its tree of boxes does not fit in the caches, the small fast memories
+// beside the cores.
 inline constexpr std::uint32_t kCloudTriangles = 1'000'000;
 
 // Builds `scene` and commits it to `device`, which holds nothing. The scene

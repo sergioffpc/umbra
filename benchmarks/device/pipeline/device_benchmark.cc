@@ -1,29 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Benchmarks of two things that every device of a render shares. One is the
-// merge of their films (TakeFilms, include/umbra/contract/film/host_film.h).
-// The other is the counter they take their passes from (PassCounter,
+// Benchmarks of two things that the devices of a render share: the merge of
+// their films (TakeFilms, include/umbra/contract/film/host_film.h), and the
+// counter that they take their passes from (PassCounter,
 // include/umbra/contract/pass/pass_counter.h).
 //
-// The merge folds the film of each device into the render buffers. The render
-// pass runs it at the end of every product, over every device that rendered
-// the product. With a display, it also runs it for every update it shows.
-// The merge is a running mean, weighted by the passes of each film. It stands
-// between the last batch and the written image. Its cost grows with the
-// window, the vars and the devices, never with the scene. On a large film,
-// the merge is the part of a frame that more devices make longer.
+// The merge. Each device averages its own samples in a film of its own. The
+// merge folds the films of all the devices into one, a mean weighted by each
+// film's samples. A render node runs it for every partial film that it sends
+// its coordinator node (include/umbra/contract/pass/product_passes.h). Its cost
+// grows with the pixels, the render vars and the devices, never with the scene.
+// So on a large film, the merge is the part of a frame that more devices make
+// longer.
 //
-// BM_TakeFilms merges K films (benchmarks/fixtures/films.h). Each film has a
-// window of 1080p, 4K or 8K, and holds 1 or 4 vars. Each film is the mean of
-// 16 passes, taken in 4 batches between the other devices' batches. That is
-// what a device film holds when K devices share a product. With ranges, the
-// merge also gathers the passes the merged films hold, as the render pass
-// does for a checkpoint. Without ranges, it does not, as for a display.
+// BM_TakeFilms merges K films (benchmarks/fixtures/films.h):
 //
-// The timed loop reads memory that is already mapped. The films are written,
-// and the render buffers allocated and touched, before the loop. A take
-// empties each film it merges of its passes, and leaves its means. So each
+// - Each film has a window of 1080p, 4K or 8K, and holds 1 or 4 vars.
+// - Each film is the mean of 16 passes, taken in 4 batches between the other
+//   devices' batches. That is what a device film holds when K devices share a
+//   product.
+// - With ranges, the merge also gathers which passes the merged films hold, as
+//   a render node does for a partial film. Without ranges, it only counts them.
+//
+// The timed loop reads memory that is already in use: the films are written,
+// and the buffers they merge into are filled, before the loop. A take empties
+// each film it merges of its passes, and leaves its means in memory. So each
 // iteration first hands every film its passes back, untimed. The hand-back
 // copies no byte (HostFilm::Write with nothing to write). The take then reads
 // the same means again.
@@ -32,54 +34,58 @@
 //
 // - the time per merge;
 // - the bytes of films read per second;
-// - that rate's share of a memcpy of the same films into the same buffers,
-//   the roofline.
+// - that rate as a share of the roofline, the rate of a plain copy of the same
+//   films into the same buffers (benchmarks/fixtures/films.h).
 //
-// The quick suite merges K of 1, 2 and 4 films at 1080p, without ranges.
-// These are the merges of an everyday render. The full suite adds K of 1, 2,
-// 8 and 64 at 4K and 8K, with and without ranges (bench::FullSuite). A case
-// whose films and render buffers do not fit in half the available memory is
-// skipped with a message.
+// The quick suite merges K of 1, 2 and 4 films at 1080p, without ranges. The
+// full suite adds K of 1, 2, 8 and 64 at 4K and 8K, with and without ranges
+// (bench::FullSuite). A case whose films and buffers do not fit in half the
+// available memory is skipped with a message.
 //
-// The tail of a product is the time at its end when some devices wait
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). The
-// devices of a render take batches of passes from one counter until none is
-// left. A faster device comes back for more, so the devices end close
-// together, but not at once. Once the counter is exhausted, the devices that
-// hold the last batches still render them. Every other device waits. The
-// more devices share a product, and the fewer passes it has, the larger the
-// tail's share of its time. A device that finds no pass at all waits
-// throughout. That happens in a cluster of more devices than the product has
-// passes. The devices that wait move on to the next product
-// (include/umbra/device/pipeline/frame_render.h), which fills the time. A
-// frame's last product has no next product, so its tail stays.
+// The tail. The devices of a render take batches of passes from one counter
+// until none is left. A faster device comes back for more, so the devices end
+// close together, but not at once. The devices that find no pass left wait for
+// the others' last batches. That time is the product's tail
+// (include/umbra/contract/pass/batch_size.h). For example, the last batches of
+// three devices, with █ on a batch and · waiting:
 //
-// BM_PassTail simulates D devices, a thread each. Their speeds spread evenly
-// from 1 to 4 times the slowest's. They take batches through
-// PassCounter::ForEachBatch. A device "renders" a batch by sleeping for its
-// passes' time: 1 ms or 20 ms per pass on the slowest device.
+//   device 0  ██████████
+//   device 1  ███████···
+//   device 2  ████████··
+//                    ▲ no pass is left
 //
-// The batches are either fixed, 4 passes each, or adaptive. Adaptive batches
-// are sized as a render's devices size theirs
-// (include/umbra/contract/pass/batch_size.h). The two are read side by side,
-// case by case, to tell what the rule costs or gains at the tail.
+// The more devices share a product, and the fewer passes it has, the larger the
+// tail's share of its time. With more devices than passes, some device finds no
+// pass at all, and waits throughout. In a render, the devices that wait go on
+// to the next product (include/umbra/device/pipeline/frame_render.h), which
+// fills the time. A frame's last product has no next one, so its tail stays.
 //
-// Each device records its batches in a BatchLog, as a render does. The case
-// reports the occupancy, the time the devices spent on batches over the time
-// they could have spent:
+// BM_PassTail measures the tail with D simulated devices, a thread each. Their
+// speeds spread evenly from 1 to 4 times the slowest's. With 4 devices, they
+// are 1, 2, 3 and 4 times. The devices take batches through
+// PassCounter::ForEachBatch, the loop of a real render. A device "renders" a
+// batch by sleeping for the time of its passes: 1 ms or 20 ms per pass on the
+// slowest device.
+//
+// The batches are either fixed, 4 passes each, or adaptive, sized as the
+// devices of a render size theirs (include/umbra/contract/pass/batch_size.h).
+// Read the two side by side, case by case, to tell what the rule costs or gains
+// at the tail.
+//
+// The case reports the occupancy, the share of their time that the D devices
+// spent on batches. The wall time runs from the first device's start to the
+// last one's end:
 //
 //   occupancy = busy time / (D × wall time)
 //
-// The wall time runs from the first device's start to the last one's end. An
-// occupancy of 1 is a product without a tail. A slower or busier machine
-// stretches both times alike. The threads sleep rather than need a core
-// each. So the occupancy stays stable on a CI runner, where the time per
+// An occupancy of 1 is a product without a tail. A slower or busier machine
+// stretches both times alike, and threads that sleep do not need a core each.
+// So the occupancy stays stable on a shared CI runner, where the time per
 // product does not.
 //
-// The quick suite has 2, 4 and 16 devices, on products of 16 and 256 passes
-// of 1 ms. The full suite adds 64 devices, products of 1024 passes, and
-// passes of 20 ms. A batch of the target's 100 ms holds only a few passes of
-// 20 ms.
+// The quick suite has 2, 4 and 16 devices, on products of 16 and 256 passes of
+// 1 ms. The full suite adds 64 devices, products of 1024 passes, and passes of
+// 20 ms. A batch aims to last 100 ms, so it holds only a few passes of 20 ms.
 
 #include <benchmark/benchmark.h>
 
