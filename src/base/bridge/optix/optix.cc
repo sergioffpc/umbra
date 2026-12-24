@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// OptiX's function table, which optixInit fills from the driver's OptiX
-// runtime. Every call into OptiX's host API goes through the table.
+// How the bridge loads OptiX. Every call into OptiX's host API goes through a
+// table of functions, which optixInit fills from the driver's OptiX runtime.
 //
 // 1. This file defines the table, once for the bridge.
-// 2. Initialize calls optixInit once, in a function-local static. It turns
-//    the result into a message that says what to fix.
+// 2. Initialize calls optixInit once, in a function-local static. It turns the
+//    result into a message that says what to fix.
 
 #include "umbra/base/bridge/optix/optix.h"
 

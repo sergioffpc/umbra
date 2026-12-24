@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The OpenVDB bridge initializes the library.
-// include/umbra/base/bridge/openvdb/openvdb.h summarizes sparse volumes.
+// How the OpenVDB bridge sets the library up.
+// include/umbra/base/bridge/openvdb/openvdb.h says what a sparse volume is.
 //
-// OpenVDB is initialized in two steps:
-// 1. Call initialize. It registers the grid, metadata and
-//    transform types that files are read with. Turn what it throws into an
-//    error.
+// 1. Call OpenVDB's initialize. It registers the types of grid, metadata and
+//    transform that a file may hold, so that OpenVDB can read them. Turn what
+//    it throws into an error.
 // 2. Log the library's version.
 
 #include "umbra/base/bridge/openvdb/openvdb.h"

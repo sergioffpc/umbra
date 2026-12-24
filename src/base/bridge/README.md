@@ -1,11 +1,50 @@
 # bridge
 
-`bridge` holds the bridges to third-party libraries. A bridge makes one
-dependency ergonomic for umbra. It is not the only way to reach the
-dependency. `docs/adr/0032-a-bridge-is-not-a-gateway.md` decides who may
-call a dependency, and when a bridge exists. A bridge holds nothing of how
-umbra renders. The algorithms, the policies and the choice of device belong
-to the modules (`docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md`).
+umbra uses libraries that other people write: one reads scenes, one traces
+rays, one encodes movies. Such a library is a dependency. Each has habits of
+its own. One throws exceptions, one prints its errors, one hands out objects
+that the caller must remember to release. umbra does none of these.
+
+A bridge is the code that makes one dependency comfortable to use from umbra.
+It does four things, where the dependency calls for them:
+
+- it sets the library up, once, when umbra starts;
+- it returns the library's errors and exceptions as umbra's errors;
+- it sends the library's messages to umbra's log;
+- it owns what the library hands out, and releases it.
+
+For example, OpenImageIO may throw while it writes an image. A module calls
+`WriteExr` of the OpenImageIO bridge instead, and gets a `std::expected` that
+holds either success or an error.
+
+A bridge is not the only way to reach the dependency. A module may also call
+the dependency directly. `docs/adr/0032-a-bridge-is-not-a-gateway.md` decides
+who may, and when a bridge exists. A bridge holds nothing of how umbra
+renders. The algorithms, the policies and the choice of device belong to the
+modules (`docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md`).
+
+This page lists the bridges, by what umbra uses them for:
+
+| Dependency | What it is | Bridge |
+|---|---|---|
+| OpenUSD | reads scenes | `usd` |
+| OpenSubdiv | computes smooth surfaces from coarse meshes | `opensubdiv` |
+| OpenVDB | stores volumes, such as smoke | `openvdb` |
+| Embree | traces rays on a CPU | `embree` |
+| CUDA | gives work and memory on an NVIDIA GPU | `cuda` |
+| OptiX | traces rays on an NVIDIA GPU | `optix` |
+| OSL | is a language for shaders, and runs them | `osl` |
+| OpenColorIO | converts colors | `ocio` |
+| OpenImageIO | reads and writes image files | `oiio` |
+| Open Image Denoise | removes noise from images | `oidn` |
+| FFmpeg | encodes movies | `ffmpeg` |
+| nlohmann/json | reads and writes JSON | `json` |
+| mjansson/mdns | finds other machines on the local network | `mdns` |
+| libsodium | does cryptography | `sodium` |
+
+Each bridge has one header that explains its dependency: the one named after
+it, except `runtime.h` for CUDA, `records.h` for mjansson/mdns and `movie.h`
+for what FFmpeg makes.
 
 Each bridge is the module `umbra::base::bridge::<dependency>`. Its sources are
 in `src/base/bridge/<dependency>/`, and its public headers in
@@ -42,8 +81,10 @@ The OpenUSD bridge, `umbra::base::bridge::usd`, has four parts:
 - `scene.h` gives the same reads to the coordinator node, which is built
   without exceptions and RTTI. The stage's handle stays inside the bridge.
 
-A render node and a coordinator node both read render settings this way. The
-render delegate reads the scene through OpenUSD's and Hydra's own API.
+The coordinator node reads the values of the render settings this way. A
+render node takes the settings' path and the time codes from here, and its
+render delegate reads the values through Hydra. The render delegate reads the
+scene through OpenUSD's and Hydra's own API.
 
 The OpenSubdiv bridge, `umbra::base::bridge::opensubdiv`, routes OpenSubdiv's
 errors and warnings into the log, and logs its version (`opensubdiv.h`). The
@@ -70,8 +111,8 @@ The Embree bridge, `umbra::base::bridge::embree`, has five parts:
 - `nonblocking.h` declares again, as nonblocking, the functions that the CPU
   device's hot path calls.
 
-The CPU device, `umbra::device::cpu` (`src/device/cpu/`), builds its BVHs with
-these parts. It traces its rays through Embree's API. It converts the rays and
+The CPU device, `umbra::device::cpu` (`src/device/cpu/`), builds its BVHs, the
+trees of boxes through which a ray finds what it hits, with these parts. It traces its rays through Embree's API. It converts the rays and
 the hits of the light shapes itself (`src/device/cpu/bvh.cc`). The bridge
 depends on `core`, `diagnostic`, `math` and `quantity` alone, and names no
 rendering module.
@@ -194,14 +235,15 @@ members in order. The bridge converts it into nlohmann's, and serializes
 the tree to one line of compact JSON. It replaces bytes that are not UTF-8
 with U+FFFD, and never throws on them. It parses a JSON text back into the
 same tree, and keeps integers apart from doubles. A size is written as its
-whole number of bytes. A text that is not JSON
-fails with nlohmann's message. nlohmann/json is header-only, so the bridge
-is compiled into umbra and links no library. `apps/umbra` writes the stats
+whole number of bytes. A text that is not JSON fails with nlohmann's message.
+nlohmann/json is header-only, so the bridge is compiled into umbra and links
+no library. `apps/umbra` writes the stats
 report with it, and `umbra stats` reads it back
 (`docs/adr/0073-umbra-stats-shows-a-runs-report.md`).
 
 The mjansson/mdns bridge, `umbra::base::bridge::mdns`, speaks multicast DNS
-and DNS-SD for one service instance. The caller names the service type, and
+and DNS-SD for one service instance. With these two protocols, machines of a
+local network find each other's services without a server. The caller names the service type, and
 `umbra::network::discovery` names umbra's. The bridge has two parts:
 
 - `records.h` works on bytes. It encodes the query, the probe, the
@@ -225,7 +267,8 @@ cluster over the bridge's sockets, which `apps/umbra` opens.
 The libsodium bridge, `umbra::base::bridge::sodium`, gives umbra the
 cryptography it does not write itself (`sodium.h`):
 
-- HMAC-SHA-256 over a message in parts;
+- HMAC-SHA-256 over a message in parts, a tag that only a holder of the key
+  can compute;
 - the comparison of two tags in constant time;
 - random bytes from the system's secure generator;
 - the wiping of a secret.
@@ -242,8 +285,10 @@ it (`include/umbra/network/transport/token.h`).
 - Bridges and those four modules are the only targets with default
   visibility in Release. A library's classes live in its shared objects.
   Those objects hold subclasses outside umbra's LTO unit, and the type_info
-  that RTTI compares. So LTO must not devirtualize their calls, and umbra
-  must not keep its own copy of their type_info.
+  that RTTI compares. LTO, link-time optimization, optimizes all of umbra as
+  one unit. So LTO must not devirtualize their calls, which means that it must
+  not replace a virtual call by a call of the one subclass it can see. And
+  umbra must not keep its own copy of their type_info.
 - A bridge's public headers (`include/umbra/base/bridge/<dependency>/`) expose
   only umbra types, and include none of the library's headers. A caller then
   never sees the library's types or exceptions. These headers are the

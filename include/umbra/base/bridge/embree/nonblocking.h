@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The entry points of Embree that the CPU device's hot path calls, declared
-// again as nonblocking. The hot path is what a device repeats for every
-// sample. Nothing on the hot path allocates or blocks
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// The functions of Embree that the CPU device calls for every ray, declared
+// again as nonblocking. A nonblocking function never makes its thread wait: it
+// takes no lock and allocates no memory. Everything on the hot path is
+// nonblocking (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// include/umbra/base/core/single_source.h explains both ideas.
 //
-// These entry points are compiled in Embree's library, so clang cannot infer
-// what they do. This header is where umbra trusts them, each for the reason
-// it gives. The RealtimeSanitizer checks that trust at run time, inside
-// Embree too.
+// Why declare them again. clang checks that a nonblocking function calls only
+// nonblocking ones. It reads the code of a function to see what it does. But
+// these are already compiled, in Embree's library, so clang cannot see inside
+// them. This header is where umbra says that it trusts them, each for the
+// reason it gives. The RealtimeSanitizer, in a test build, checks that trust as
+// the program runs, inside Embree too.
 //
 // Include this header after Embree's headers, in every file whose hot path
 // calls them. See src/device/cpu/trace.h for how a ray is traced.

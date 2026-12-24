@@ -1,40 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The mjansson/mdns bridge that works on bytes. It encodes a service
-// instance into mDNS messages with the library's writers of names and
-// records. It decodes messages with the library's parsers of names and
-// records. include/umbra/base/bridge/mdns/records.h explains the messages and
-// their records.
+// How the mjansson/mdns bridge encodes and decodes messages.
+// include/umbra/base/bridge/mdns/records.h explains the messages and their
+// records. The library writes and reads the names and the records, and the
+// bridge checks them and puts the message together.
 //
 // How a message is encoded:
 //
 // 1. Check every label and TXT string. The library checks neither, so the
-//    bridge checks them first, and the library never writes a malformed
-//    name.
+//    bridge checks them first, and the library never writes a malformed name.
 // 2. Write the header: a query id of 0, the flags, and the count of each
 //    section. RFC 6762 (section 18.1) asks for an id of 0 in multicast.
-// 3. Write the questions, then the records, in order. The library keeps a
-//    table of the names already written (RFC 1035, section 4.1.4). It
-//    writes the labels a later name shares with an earlier one as a
-//    pointer of 2 bytes to the earlier labels.
+// 3. Write the questions, then the records, in order. Many of the names end
+//    alike, so DNS compresses them (RFC 1035, section 4.1.4). The library
+//    remembers where it wrote each name. When a later name ends with labels
+//    already written, it writes a pointer of 2 bytes to them instead.
 // 4. Write the TXT strings of an instance as one record, since the library
 //    joins every TXT entry it is handed into one record. The library writes
-//    every entry as key=value. So the bridge itself writes the TXT record
-//    of one empty string, for an instance with no strings.
+//    every entry as key=value. So the bridge itself writes the TXT record of
+//    one empty string, for an instance with no strings.
 //
 // A null position from the library means the message outgrew its buffer of
 // kMaxMessageSize bytes. The encoding then ends with an error.
 //
 // How a message is decoded:
 //
-// 1. Read the header's flags and counts, big-endian.
-// 2. Read each question's name with the library, which follows the
-//    compression pointers. Then read the question's type, and skip its
-//    class.
-// 3. Read each record's name, then its type, TTL and data length, and skip
-//    its class. Read the data with the library's parser of that type. Skip
-//    a record of another type by its length.
+// 1. Read the header's flags and counts. Every number in a message is
+//    big-endian: its most significant byte comes first.
+// 2. Read each question's name with the library, which follows the compression
+//    pointers. Then read the question's type, and skip its class.
+// 3. Read each record's name, then its type, TTL and data length, and skip its
+//    class. Read the data with the library's parser of that type. Skip a record
+//    of another type by its length.
 //
 // The library reads a malformed name as far as it can. So the bridge first
 // checks, with the library's skip, that the name ends inside the message.

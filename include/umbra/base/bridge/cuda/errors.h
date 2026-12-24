@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The CUDA runtime's errors as umbra's errors, and the log of what the
-// bridge cannot return. The bridge is linked into the GPU module, which
-// links no umbra module. So the bridge's errors are messages, as the
-// module's are. The bridge logs through the function the module hands it
-// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
+// The CUDA runtime's errors as umbra's, and the log of what the bridge cannot
+// return. include/umbra/base/bridge/cuda/runtime.h says what CUDA is.
+//
+// Why the errors are text. Elsewhere in umbra a failure is a core::Error
+// (include/umbra/base/core/error.h). This bridge is linked into the GPU module,
+// a library that umbra loads as it runs, and which links no umbra module. So
+// the bridge's errors are messages, as the module's are. For the same reason
+// the bridge cannot call umbra's log. The GPU module hands it the function to
+// log through (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
 #pragma once
 
