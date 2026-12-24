@@ -1,31 +1,78 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The stage identity: what makes two processes render the same scene. It
-// holds a digest of each layer of the stage, and of the color configuration
-// that the stage's colors convert through. This file owns the stage
-// identity. A checkpoint records it
-// (include/umbra/coordinator/checkpoint/checkpoint_file.h). A coordinator node
-// compares it with each render node's before it accepts the render node
-// (include/umbra/coordinator/run/coordinator_node.h).
+// The stage identity: what a process of umbra says of the scene it opened, so
+// that another process can tell whether it opened the same one. This file owns
+// what a stage identity is, what it covers, and how two of them are compared.
 //
-// Layers. A stage is composed from its layers: the root file and every file
-// it brings in. Its value clips' layers and manifests are among them. Each
-// process reads them from its machine's own file system. So two processes
-// that open one path may read different files. A render node's copy of a
-// texture's layer may be a day older, for example. The two processes then
-// render different scenes, and a film of passes from both is an image of
-// neither. So each layer is named by its identifier and digested by the
-// SHA-1 of its bytes. No two contents have the same SHA-1 by accident
-// (base::bridge::oiio::Sha1). Two stages are the same only when they used the
-// same layers, each with the same digest.
+// The problem. umbra may render one image on several machines. One process,
+// the coordinator node, leads the render. The others, the render nodes, compute
+// samples of the image, and the coordinator node averages them all
+// (include/umbra/coordinator/run/coordinator_node.h). The scene does not travel
+// between them. The coordinator node sends only the scene's path, and each
+// render node opens that path on its own machine. The same path may lead to
+// different files. One machine may hold a copy of the chair's file that is a
+// day old, for example. That machine then renders yesterday's chair, the others
+// render today's, and the average shows neither. No step fails, so nobody would
+// know why the image is wrong.
 //
-// Color configuration. Colors depend on the configuration besides the stage.
-// Every color converts into ACEScg through the process's OpenColorIO config
-// (include/umbra/base/bridge/ocio/ocio.h), which $OCIO names. So two processes
-// of different configs give one stage different colors. The configuration is
-// digested by the SHA-1 of its text, as OpenColorIO writes it. For people,
-// it is named by where it was read from.
+// The solution. Each process describes the scene that it read in a few short
+// texts, its stage identity. A render node sends its identity to the
+// coordinator node before it renders anything. The coordinator node compares
+// it with its own. If they differ, it refuses the render node, and says what
+// differs.
+//
+// Digests. The files of a scene may be large, so the identity does not hold
+// their contents. It holds a digest of each: a short text of fixed length,
+// computed from all the bytes of the content. The same bytes always give the
+// same digest. Two contents that differ, even in one character, do not get the
+// same digest by accident. umbra uses the digest called SHA-1, which has 40
+// hexadecimal digits. For example, a file of the one line "#usda 1.0" and a
+// file of the one line "#usda 1.1" give:
+//
+//   #usda 1.0   244b076bdc191855409308325e18138688b6b513
+//   #usda 1.1   41bf818409ce28331c3f83df4e9d4fcf135fcae7
+//
+// So two processes compare 40 digits instead of a whole file. A digest finds a
+// wrong copy, and not a forged one (Sha1 in
+// include/umbra/base/bridge/oiio/oiio.h).
+//
+// Layers. A scene is a stage, which OpenUSD combines from many files, its
+// layers (include/umbra/base/bridge/usd/stage.h). A change in any of them may
+// change the image. So the identity holds the digest of every layer, beside the
+// layer's identifier, which is most often its path. The layers of the stage's
+// value clips and their manifests count too, whether or not OpenUSD has opened
+// them yet.
+//
+// Color configuration. The same layers can still give two images. The colors of
+// a scene may be written in several color spaces, and umbra converts them all
+// to one, ACEScg. The OpenColorIO config of the process says how to convert
+// them. It is the file that the environment variable $OCIO names, or a config
+// built into OpenColorIO (include/umbra/base/bridge/ocio/ocio.h). Two processes
+// with different configs may give one scene different colors. So the identity
+// also holds the digest of the config's text. Beside the digest is where the
+// config was read from, for people to read.
+//
+// Comparison. Two identities are the same when they have the same layers, each
+// with the same digest, and the same digest of the config. For example, with
+// the digests cut to four digits:
+//
+//   layer or config     coordinator node   render node
+//   /shots/a.usda       aaaa               aaaa          same
+//   /assets/ball.usda   bbbb               dddd          differs
+//   the config          cccc               cccc          same
+//
+// The coordinator node refuses this render node, because of the ball.
+//
+// What it does not cover. The identity knows nothing of a file that is neither
+// a layer nor the config. The image file of a texture is one. Another is a
+// file that the config names, such as a table of colors. When such a file
+// differs between two machines, their identities are still the same.
+//
+// Checkpoints. A checkpoint is the file from which a stopped render goes on. It
+// records the digests of the layers, and not the color configuration. A render
+// goes on from it only while the layers are the same
+// (include/umbra/coordinator/checkpoint/checkpoint_file.h).
 
 #pragma once
 
@@ -42,79 +89,86 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::provenance {
 
-// A layer of the stage, as a digest reads it.
+// A layer of the stage, and where its content is: what DigestLayers reads.
 struct LayerSource {
   // The layer's identifier: its path, or an anonymous layer's tag.
   std::string identifier;
-  // The file that holds the layer. It is empty when no regular file does, as
-  // for an anonymous layer or one inside a package.
+  // The path of the file that holds the layer. It is empty when the layer has
+  // no file of its own. An anonymous layer exists only in memory, and a layer
+  // inside a package shares the package's file.
   std::string file;
-  // The layer's text, when no file holds it; empty otherwise.
+  // The layer's content as text, when `file` is empty. It is empty too when the
+  // layer cannot be found, as for a value clip whose file is missing.
   std::string text;
 
   friend bool operator==(const LayerSource&, const LayerSource&) = default;
 };
 
-// A digest of one layer of the stage.
+// The digest of one layer of the stage, with the layer's name.
 struct LayerDigest {
   // The layer's identifier: its path, or an anonymous layer's tag.
   std::string identifier;
-  // The SHA-1 of the layer's contents, in hex. It is of the file's bytes,
-  // or of the text when no file backs the layer.
+  // The SHA-1 of the layer's content, in 40 hexadecimal digits: of the bytes
+  // of its file, or of its text when it has no file.
   std::string sha1;
 
   friend bool operator==(const LayerDigest&, const LayerDigest&) = default;
 };
 
-// The digests of `layers`, each of its layer's file or text. Fails when a
-// file cannot be read.
+// Returns the digest of each of `layers`, in their order. It reads every file
+// whole. Fails with kUnavailable when a file cannot be read.
 [[nodiscard]] std::expected<std::vector<LayerDigest>, base::core::Error>
 DigestLayers(std::span<const LayerSource> layers);
 
-// The color configuration of a process, as the file description says.
+// The OpenColorIO config that a process converts colors with, by its digest.
 struct ColorConfig {
-  // Where the configuration was read from: the value of $OCIO, or the
-  // built-in config's URI when $OCIO is unset.
+  // Where the config was read from: the value of $OCIO, or
+  // "ocio://cg-config-latest", OpenColorIO's built-in config, when $OCIO is
+  // unset or empty. It is for people. IdentityDifference does not compare it,
+  // since two machines may keep the same config at two paths.
   std::string source;
-  // The SHA-1 of the configuration's text, in hex.
+  // The SHA-1 of the config's text, as OpenColorIO writes it, in 40 hexadecimal
+  // digits.
   std::string sha1;
 
   friend bool operator==(const ColorConfig&, const ColorConfig&) = default;
 };
 
-// The color configuration of this process. Fails with kUnavailable when
+// Returns the color configuration of this process. Fails with kUnavailable when
 // OpenColorIO cannot load or write it.
 [[nodiscard]] std::expected<ColorConfig, base::core::Error> ThisColorConfig();
 
-// The stage identity, as the file description says.
+// The scene that one process opened: its layers and its color configuration,
+// by their digests. Use IdentityDifference to tell whether two processes opened
+// the same scene. The operator == is stricter: it also compares the order of
+// the layers, and the source of the color configuration.
 struct StageIdentity {
-  // A digest of each layer that the stage used or names through value
-  // clips, in the order that base::bridge::usd::UsedLayersOf gives them.
+  // The digest of each layer that the stage uses or names through value clips,
+  // in the order that base::bridge::usd::UsedLayersOf gives them.
   std::vector<LayerDigest> layers;
-  // The configuration that the stage's colors convert through.
+  // The config that the process converts the stage's colors with.
   ColorConfig color_config;
 
   friend bool operator==(const StageIdentity&, const StageIdentity&) = default;
 };
 
-// The identity of the stage of `layers` in this process: the layers'
-// digests, and this process's color configuration. Fails as DigestLayers
-// and ThisColorConfig do.
+// Returns the identity of the stage made of `layers`, in this process: the
+// digests of the layers, and this process's color configuration. Fails as
+// DigestLayers and ThisColorConfig do.
 [[nodiscard]] std::expected<StageIdentity, base::core::Error> IdentityOf(
     std::span<const LayerSource> layers);
 
-// What differs between `expected`, the coordinator node's identity, and
-// `other`, a render node's. Both ends warn with it. It names the first
-// difference found, in this order:
+// Returns what differs between `expected`, the coordinator node's identity, and
+// `other`, a render node's, or nothing when they are the same. The coordinator
+// node and the refused render node both show the text to the user, as a
+// warning. It names one difference, the first in this order:
+// 1. a layer of `expected` that `other` lacks, or has with another digest;
+// 2. a layer of `other` that `expected` lacks;
+// 3. the color configurations, with the source of each.
 //
-// 1. a layer of `expected` that `other` lacks or digests differently, the
-//    first by identifier;
-// 2. a layer of `other` that `expected` lacks, the first by identifier;
-// 3. the color configurations, with both sides' sources.
-//
-// None when the identities are the same. The order of the layers counts for
-// nothing. A stage's composition decides the scene, not the order in which
-// the stage lists its layers.
+// Among several layers, the first is the first by identifier, in the order of
+// their bytes. The order in which the two identities list their layers does not
+// matter, because the names and the contents of the layers decide the scene.
 [[nodiscard]] std::optional<std::string> IdentityDifference(
     const StageIdentity& expected, const StageIdentity& other);
 
