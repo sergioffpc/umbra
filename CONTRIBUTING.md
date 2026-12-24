@@ -1096,8 +1096,7 @@ Review checks these rules; no tool does.
 
 umbra's C++ teaches the rendering theory it implements
 (docs/adr/0020-code-teaches-rendering-theory.md, revised by
-docs/adr/0072-comments-and-documents-are-plain-and-say-what-is.md and
-docs/adr/0083-prose-teaches-with-pictures-first.md). Review
+docs/adr/0072-comments-and-documents-are-plain-and-say-what-is.md). Review
 checks these rules; the `lint-cpp` job checks only that every file has a
 description block. How to write the prose is in [Writing](#writing).
 
@@ -1106,8 +1105,8 @@ description block. How to write the prose is in [Writing](#writing).
   Pythagoras. They do not know calculus, probability densities, vectors or
   coordinate spaces. They know nothing of computer graphics, and nothing of
   umbra's design. Comments teach the theory (the mathematics, the physics
-  of light, the algorithms) and the design, with pictures first (rule 4 of
-  [Writing](#writing)). They never teach the language: `std::expected`,
+  of light, the algorithms) and the design, in plain words first (rule 4
+  of [Writing](#writing)). They never teach the language: `std::expected`,
   attributes and move semantics are not explained.
 - **Scope.** The C++ in `src/`, `include/`, `apps/`, `tests/` and
   `benchmarks/`. Python, CMake, shell, Docker and YAML follow their own
@@ -1116,9 +1115,9 @@ description block. How to write the prose is in [Writing](#writing).
   theory of what it implements; there is no separate theory document.
 - **Owner file.** A concept several files share (the camera model, the
   units of light, the color spaces, ...) has one owner file, usually where
-  it is implemented, which explains it in full, with its canonical analogy
-  (rule 6 of [Writing](#writing)). Every other file summarizes it in one or
-  two sentences, with the same analogy, and points at the owner by path
+  it is implemented, which explains it in full (rule 6 of
+  [Writing](#writing)). Every other file summarizes it in one or two
+  sentences, and points at the owner by path
   (`See include/umbra/render/backend/camera/camera_rays.h.`).
 - **Header and source.** The `.h` says *what and why*: the theory, the
   module's role in a render, and the contract of every public class,
@@ -1184,7 +1183,7 @@ description block. How to write the prose is in [Writing](#writing).
   full in their owner file. Another file defines such a term in one sentence
   where it first uses it, with a pointer to the owner. `GLOSSARY.md` holds
   umbra's domain, what the acronyms of umbra's documents and code stand for,
-  and the canonical analogy of each concept, in one line.
+  and what each concept is, in a sentence or two, with its owner file.
 - **Names.** Code names follow `GLOSSARY.md` too, and so do test names.
   A name never uses a term of an `_Avoid:_` list. A pull request that only
   rewrites prose renames nothing. When it finds a name against the
@@ -1195,8 +1194,8 @@ description block. How to write the prose is in [Writing](#writing).
   1. *What it is*: one or two sentences on the file's role in a render.
   2. *Theory*: the full concept if the file owns it, otherwise the summary
      and the pointer. It follows rule 4 of [Writing](#writing): the
-     analogy, the concept in plain words, then the formulas, in Unicode,
-     every symbol defined with its units.
+     concept in plain words, then the formulas, in Unicode, every symbol
+     defined with its units.
   3. *How* (`.cc` only): the algorithm in numbered steps.
   4. *Sources*: the citations, when there are any.
 
@@ -1227,13 +1226,12 @@ A file description that teaches, in a header that owns its concept:
 // pixel each sample lands, so that the pixel's value is the image filtered
 // by a Blackman-Harris window rather than a box. ...
 //
-// Reconstruction. Picture the film as a sheet of graph paper laid over a
-// sharp photograph. Each square of the paper is a pixel, and holds one
-// color, yet the photograph changes color inside the square. A pixel that
-// averages only its own square draws slanted edges as stairs. So each
-// pixel looks a little past its square, as a soft brush paints a little
-// past the line. It counts the colors near its center more than those at
-// its edge:
+// Reconstruction. A pixel is a small square of the film, and holds one
+// color. But the light that reaches the film changes color inside that
+// square. A pixel that averages only its own square draws slanted edges as
+// stairs. So each pixel also takes in a little of the light just outside
+// its square. It counts the light near its center more than the light far
+// from it:
 //
 //   weight
 //     ▲      ▄█▄
@@ -1272,29 +1270,25 @@ double focus_distance = 0.0;
 ### Writing
 
 Every comment and document is plain, easy to read and in the present tense,
-and teaches with pictures first
-(docs/adr/0072-comments-and-documents-are-plain-and-say-what-is.md and
-docs/adr/0083-prose-teaches-with-pictures-first.md). These rules cover C++ comments, Python comments and docstrings, and
-Markdown. They write for the reader of [Documentation](#documentation):
-someone who knows modern C++ and school mathematics, and nothing of
-graphics or of umbra's design.
+and explains each concept in plain words before its formula
+(docs/adr/0072-comments-and-documents-are-plain-and-say-what-is.md). These
+rules cover C++ comments, Python comments and docstrings, and Markdown. They
+write for the reader of [Documentation](#documentation): someone who knows
+modern C++ and school mathematics, and nothing of graphics or of umbra's
+design.
 
 1. **Present tense.** Say what the code is. History lives in git,
    `CHANGELOG.md` and the ADRs. Plans live in issues and `ROADMAP.md`.
    State a limit as a fact: "Volumes are not rendered.", not "not yet".
    Code names no issue numbers.
 2. **Easy to read.** A reader who knows nothing of graphics understands each
-   paragraph on the first read. Explain the idea with something familiar
-   before you name it. Let sentences be as long as the idea needs, and vary
-   their length. Split a sentence when it makes the reader go back, not when
-   it reaches a count.
+   paragraph on the first read. Explain the idea before you name it. Let
+   sentences be as long as the idea needs, and vary their length. Split a
+   sentence when it makes the reader go back, not when it reaches a count.
 3. **Answer first.** The first sentence says what the thing is or does.
-4. **Picture first, formula last.** Explain a concept in this order:
-   1. an analogy the reader can see: a scene from everyday life that
-      behaves as the concept does, such as darts thrown at a board, water
-      poured into cups, or a torch shone through a window;
-   2. the concept in plain words, tied to the analogy and to what the code
-      does;
+4. **Plain words first, formula last.** Explain a concept in this order:
+   1. what it is, and what problem it solves, in plain words;
+   2. how it works, one step at a time, tied to what the code does;
    3. the formula, only when the code computes it, in a block of its own.
       It lets a reader match a line of code to the mathematics. The
       explanation never depends on it;
@@ -1305,21 +1299,15 @@ graphics or of umbra's design.
    new idea at a time, and use it before the next one arrives. Never write
    "obviously", "simply", "just" or "it is easy to see": what is plain to
    the writer is the step the reader is missing.
-
-   An analogy is required where a comment explains a concept: a mechanism,
-   an algorithm or a design decision. A file's description and the owner
-   of a concept always have one. A comment that only says what a member
-   holds or returns stays direct, without an analogy.
 5. **Name the subject, in the active voice.** "The coordinator node sends the
    block." Not "the block is let go". Repeat the noun rather than chain "it"
    and "its".
-6. **One picture per concept.** Each concept has one canonical analogy.
-   The owner file defines the concept in full, with that analogy, and
-   `GLOSSARY.md` gives the analogy in one line. Other files define the
-   concept in one sentence, reuse the same analogy, and point at the owner.
+6. **One owner per concept.** The owner file defines the concept in full.
+   `GLOSSARY.md` defines it in a sentence or two, and names the owner. Other
+   files define it in one sentence, and point at the owner.
 7. **Draw what has a shape.** A concept with a shape in space, in time or
    in a distribution gets a small drawing in plain text next to its
-   analogy: a grid of samples, a ray striking a surface, a timeline of
+   explanation: a grid of samples, a ray striking a surface, a timeline of
    passes. Use numbered steps and tables for sequences and comparisons,
    and diagrams for state machines. A drawing may use box-drawing and
    block characters. It fits on a screen without scrolling, and never
@@ -1405,9 +1393,7 @@ say what the code used to do.
 **Exemptions.**
 
 - ADRs, `CHANGELOG.md` and `ROADMAP.md` record the past or plan the
-  future. Rule 1 does not bind them. Rules 2 to 8 do. The ADRs written
-  before docs/adr/0083-prose-teaches-with-pictures-first.md stay as they
-  are, since they are records.
+  future. Rule 1 does not bind them. Rules 2 to 8 do.
 - `third_party/` is out of scope.
 - `CODE_OF_CONDUCT.md` is out of scope. It is the Contributor Covenant's
   text.
@@ -1426,8 +1412,7 @@ say what the code used to do.
 | `python3 -m forge lint --only comment-only --since origin/develop` | Compares the branch with its merge base. Any change to code fails it: a C++ file's tokens, or a Python file's syntax tree without its docstrings. So does a change to any file but Markdown. | Yes |
 
 A pull request that only rewrites prose runs the comment-only guard. Its
-description lists each concept it explains, with its analogy and its
-drawing.
+description lists each concept it explains, with its drawing if it has one.
 
 Review judges whether prose is easy to read, with one question: does a
 newcomer understand each concept on the first read, without the formula?

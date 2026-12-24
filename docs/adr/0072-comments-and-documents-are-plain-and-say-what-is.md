@@ -1,9 +1,5 @@
 # Comments and documents are plain, and say what is
 
-Revised by docs/adr/0083-prose-teaches-with-pictures-first.md. The
-reader, rules 2, 4 and 7, and the readability report below are replaced
-there.
-
 This decision revises docs/adr/0020-code-teaches-rendering-theory.md. ADR
 0020 says what to document and where. This one says how to write it, for
 whom, and in which tense. It covers every comment and every document: C++
@@ -129,3 +125,19 @@ history.
 
 The research notes of `docs/research/` were removed. `docs/reviews/` is the
 one dated record left out of the writing rules' scope.
+
+### Amended: prose is judged by how easily it reads
+
+A word count measures length, not clarity, and writing to it chops sentences.
+So prose has no length target, and the readability report is gone. Review asks
+whether a newcomer understands each concept on the first read, without the
+formula. The reader also knows school mathematics, and no calculus,
+probability densities, vectors or coordinate spaces.
+
+Three rules change with it, as `CONTRIBUTING.md` states them:
+
+- rule 2 is **Easy to read**: a sentence is as long as the idea needs;
+- rule 4 is **Plain words first, formula last**: every step is written out,
+  and the formula comes only when the code computes it;
+- rule 7 is **Draw what has a shape**: a concept with a shape gets a small
+  drawing in plain text.

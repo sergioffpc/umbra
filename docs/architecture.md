@@ -66,7 +66,7 @@ alone (see the README's [Status](../README.md#status)).
 | 2 | Throughput on all the hardware | Every CPU NUMA node and GPU renders the same frame at once. Each renders from its own memory, so no device waits on another's memory ([0004](adr/0004-render-devices.md), [0013](adr/0013-devices-render-from-their-own-memory.md)). |
 | 3 | A predictable hot path | Rendering never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)). |
 | 4 | Safety | C++ gets as many safety guarantees as it allows: memory, lifetime, thread, nullability and conversion safety. The compiler, the analyzers and CI enforce them. |
-| 5 | Teachability | The code teaches the rendering theory it implements, in plain, present-tense prose that explains each concept with a picture before its formula ([0020](adr/0020-code-teaches-rendering-theory.md), [0072](adr/0072-comments-and-documents-are-plain-and-say-what-is.md), [0083](adr/0083-prose-teaches-with-pictures-first.md)). Its reader knows C++ and school mathematics, and nothing of graphics. |
+| 5 | Teachability | The code teaches the rendering theory it implements, in plain, present-tense prose that explains each concept before its formula ([0020](adr/0020-code-teaches-rendering-theory.md), [0072](adr/0072-comments-and-documents-are-plain-and-say-what-is.md)). Its reader knows C++ and school mathematics, and nothing of graphics. |
 
 ## 2. Constraints
 
@@ -2590,7 +2590,6 @@ implements. Each shared concept has one owner file the others point at
 ([0020](adr/0020-code-teaches-rendering-theory.md); see
 [CONTRIBUTING.md](../CONTRIBUTING.md#documentation)). Every comment and
 document is plain and in the present tense. That means prose a newcomer
-understands on the first read, the answer first, and a picture before the
-formula ([0072](adr/0072-comments-and-documents-are-plain-and-say-what-is.md),
-[0083](adr/0083-prose-teaches-with-pictures-first.md); see
+understands on the first read, the answer first, and plain words before the
+formula ([0072](adr/0072-comments-and-documents-are-plain-and-say-what-is.md); see
 [Writing](../CONTRIBUTING.md#writing)).
