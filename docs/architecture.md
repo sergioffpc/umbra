@@ -1,11 +1,12 @@
 # Umbra architecture
 
-This document says how umbra works and how it is built. It follows the
-sections of [arc42](https://arc42.org/) that umbra has content of its own
-for: 1 to 8. [docs/adr/](adr/) records the decisions behind it, and its
-terms are those of [GLOSSARY.md](../GLOSSARY.md). Each module's README
-holds the module's detail. The C++ file that owns a piece of rendering
-theory teaches it ([0020](adr/0020-code-teaches-rendering-theory.md)).
+This document says how umbra works and how it is built. It is for a developer
+who knows modern C++, and has never met rendering or umbra. It follows
+sections 1 to 8 of [arc42](https://arc42.org/), a template for documents of
+this kind. It gives the whole picture, and points at the files that hold the
+detail: each module's README, the C++ file that owns a concept, and
+[docs/adr/](adr/), which records the decisions and their reasons.
+[GLOSSARY.md](../GLOSSARY.md) defines every term.
 
 ## Contents
 
@@ -50,114 +51,289 @@ theory teaches it ([0020](adr/0020-code-teaches-rendering-theory.md)).
 
 ## 1. Introduction and goals
 
-umbra is a command-line path tracer for USD scenes. It opens a USD stage
-and reads it through Hydra. It renders the render products that the
-stage's `UsdRender` settings describe. Every CPU NUMA node of the machine
-renders them at once. umbra writes each product as an OpenEXR file, and
-may denoise its color. It can show the frames in tev as they render. It
-renders the light that bounces from surface to surface, on the CPU devices
-alone (see the README's [Status](../README.md#status)).
+umbra makes images from the description of a 3D scene. It runs from the
+command line, as `umbra render scene.usda`. A few words name what goes in,
+what comes out, and what does the work:
+
+- **Stage.** A scene is written in USD, the format of the OpenUSD library, in
+  one or more files. Once OpenUSD has opened them, the scene is a stage: a
+  tree of objects, called prims.
+- **Hydra** is the part of OpenUSD that hands a stage to a renderer, prim by
+  prim. umbra reads the geometry, the lights and the materials through it.
+- **Render product.** The render settings, prims of the stage too, say which
+  images to make. Each image file is a render product. It holds one or more
+  render vars: quantities with a value for each pixel, such as the color or
+  the depth.
+- **Sample.** For each pixel, umbra follows many random paths of light between
+  the camera and the lights, from surface to surface. This is path tracing.
+  Each path is one sample, and the pixel is the mean of its samples.
+- **Sample pass.** One sample of every pixel of a product is a sample pass, or
+  a pass. umbra shares out the work in passes.
+- **Device.** A device is a part of the machine that renders: the cores of one
+  NUMA node, or one NVIDIA GPU. A NUMA node is a group of CPU cores with
+  memory of its own beside it.
+
+From a stage to an image, umbra takes these steps:
+
+1. It reads the stage's render settings, and so knows the products to render.
+2. It reads the stage through Hydra, and gives every device a copy of what it
+   needs.
+3. All the devices render the same product at once. Each takes some of its
+   passes.
+4. umbra averages what the devices rendered. It can show the image in tev, an
+   image viewer, as the samples add up.
+5. It removes the noise that is left, when the product asks for a denoised
+   color, and writes the product as an OpenEXR file.
+
+The README's [Status](../README.md#status) lists the lights and the materials
+that umbra renders.
 
 ### Quality goals
 
+A quality goal says what umbra puts first when two good things compete. The
+first goal of the table weighs the most:
+
 | Priority | Goal | What it means |
 | --- | --- | --- |
-| 1 | Physical realism | Lights are physical. umbra ignores controls with no physical meaning, with a warning ([0010](adr/0010-lights-are-physical.md)). Lights honor their light and shadow linking ([0041](adr/0041-lights-link-and-prims-choose-their-rays.md)). Linking is decided and not built: every light lights everything, and umbra ignores linking with a warning. umbra converts every color to one reference color space, ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)). |
+| 1 | Physical realism | Light behaves as real light does. umbra ignores controls that no real lamp has, with a warning ([0010](adr/0010-lights-are-physical.md)). Every light lights everything. A stage may link a light to some prims only, and [0041](adr/0041-lights-link-and-prims-choose-their-rays.md) decides that umbra honors it. umbra does not build this: it ignores the link, with a warning. |
 | 2 | Throughput on all the hardware | Every CPU NUMA node and GPU renders the same frame at once. Each renders from its own memory, so no device waits on another's memory ([0004](adr/0004-render-devices.md), [0013](adr/0013-devices-render-from-their-own-memory.md)). |
-| 3 | A predictable hot path | Rendering never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)). |
+| 3 | A predictable hot path | The hot path is the code that a device repeats for every sample. It never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)). |
 | 4 | Safety | C++ gets as many safety guarantees as it allows: memory, lifetime, thread, nullability and conversion safety. The compiler, the analyzers and CI enforce them. |
-| 5 | Teachability | The code teaches the rendering theory it implements, in plain, present-tense prose that explains each concept before its formula ([0020](adr/0020-code-teaches-rendering-theory.md), [0072](adr/0072-comments-and-documents-are-plain-and-say-what-is.md)). Its reader knows C++ and school mathematics, and nothing of graphics. |
+| 5 | Teachability | The code teaches the rendering theory that it implements. Its prose is plain, and explains each concept before its formula ([0020](adr/0020-code-teaches-rendering-theory.md), [0072](adr/0072-comments-and-documents-are-plain-and-say-what-is.md)). Its reader knows C++ and school mathematics, and nothing of graphics. |
 
 ## 2. Constraints
 
+A constraint is a choice that every part of umbra has to live with:
+
 | Constraint | Why |
 | --- | --- |
-| Linux on x86-64, at `x86-64-v3` (AVX2, FMA, BMI2) | The platform built, tested and released. |
-| Linux on arm64, at Armv8.2-A with FP16, DotProd and RCPC (`-march=armv8.2-a+fp16+dotprod+rcpc`, the Neoverse N1's features, generic tuning) | umbra and its dependency layers build natively there. That serves Podman on Apple silicon and arm64 servers ([0029](adr/0029-linux-arm64-is-a-native-target.md), [0060](adr/0060-linux-arm64-is-built-for-armv8-2-a.md)). |
-| An NVIDIA GPU of compute capability `sm_120` or newer, with a driver of R590 or newer, is optional, on x86-64 and arm64 | The GPU device runs on CUDA and OptiX 9.1, built for both architectures ([0062](adr/0062-gpu-devices-on-both-architectures.md)). Apple silicon has no GPU device. macOS has no NVIDIA driver, and Podman's virtual machine passes no GPU through. |
-| Scenes enter only through Hydra | umbra has no scene format of its own ([0012](adr/0012-umbra-is-a-hydra-renderer.md)). |
+| Linux on x86-64, at `x86-64-v3` (AVX2, FMA, BMI2) | umbra is built, tested and released for it. |
+| Linux on arm64, at Armv8.2-A with FP16, DotProd and RCPC (`-march=armv8.2-a+fp16+dotprod+rcpc`, the features of the Neoverse N1, with generic tuning) | umbra and its dependencies build natively there. That serves Podman on Apple silicon and arm64 servers ([0029](adr/0029-linux-arm64-is-a-native-target.md), [0060](adr/0060-linux-arm64-is-built-for-armv8-2-a.md)). |
+| An NVIDIA GPU is optional, on x86-64 and arm64. It has the compute capability `sm_120` or newer, and a driver of R590 or newer. | The GPU device runs on CUDA and OptiX 9.1, NVIDIA's libraries for computing and for tracing rays ([0062](adr/0062-gpu-devices-on-both-architectures.md)). Apple silicon has no GPU device: macOS has no NVIDIA driver, and Podman's virtual machine passes no GPU through. |
+| Scenes enter only through OpenUSD, and prims only through Hydra | umbra has no scene format of its own ([0012](adr/0012-umbra-is-a-hydra-renderer.md)). |
 | An LLVM-only toolchain: clang, libc++, compiler-rt, libunwind, lld | No binary depends on a GCC runtime. nvcc compiles device code only, with clang as its host compiler. |
-| C++23, without exceptions or RTTI outside the bridges and the render delegate | Errors are values (`std::expected`). The bridges wrap the libraries that need exceptions ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)). |
-| Third-party code from pinned release tags, under permissive licenses, but FFmpeg's LGPL | Dependencies are submodules built from source. The NVIDIA stack is a pinned prebuilt download. FFmpeg is the one copyleft exception, under LGPL-2.1-or-later. It is built without its GPL and nonfree parts. umbra links it as shared libraries, which a user may replace. Its source ships in the release ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). |
-| A release is one container image | It ships umbra with the libraries umbra is tested with ([0005](adr/0005-releases-are-a-chiseled-image.md)). |
+| C++23, without exceptions or RTTI | Errors are values (`std::expected`). The bridges, which wrap the libraries that throw, are built with both. So are `delegate`, `ies`, `commit` and `session` of the render frontend, which stand on OpenUSD ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)). |
+| Third-party code from pinned release tags, under permissive licenses | Dependencies are submodules, built from source. The NVIDIA stack is a pinned prebuilt download. FFmpeg is the one copyleft exception, under LGPL-2.1-or-later. It is built without its GPL and nonfree parts. umbra links it as shared libraries, which a user may replace, and its source ships in the release ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). |
+| A release is one container image of umbra | It ships umbra with the libraries that umbra is tested with ([0005](adr/0005-releases-are-a-chiseled-image.md)). |
 
 ## 3. Context and scope
 
+The drawing shows umbra as one box, with everything that it exchanges data
+with:
+
 ```text
-                     command line, UMBRA_LOG
-         user  ─────────────────────────────────►  ┌──────────────┐
-               ◄─────────────────────────────────  │              │
-                  stderr: devices, progress,       │              │
-                  warnings, errors                 │              │
-                                                   │    umbra     │
-  USD stage (.usda, .usdc, .usdz,  ──────────────► │              │ ──► OpenEXR files,
-  with its layers, .abc files,      read through   │              │     one per render
-  textures, IES profiles,           Hydra          │              │     product and frame
-  .oso shaders)                                    │              │
-                                                   │              │ ──► MP4 movies, one
-                                                   │              │     per product (encode)
-  $OCIO config (optional)  ──────────────────────► │              │ ──► tev (optional):
-                                                   │              │     images over TCP
-  other machines of its    ◄──── mDNS, TCP ──────► │              │
-  cluster (--cluster)                              └──────┬───────┘
-                                                          │
-                                         renders on       │
-                          ┌───────────────────────────────┼─────────────┐
-                          ▼                               ▼             ▼
-                   CPU NUMA node 0   …  CPU NUMA node N   GPU 0   …   GPU M
-                   (cpu0)               (cpuN)            (gpu0)      (gpuM)
-                                                          through the NVIDIA
-                                                          driver's CUDA and OptiX
+                                                 ┌─────────┐
+ the user  ── command line, UMBRA_LOG ─────────▶ │         │
+           ◀─ stderr: devices, progress, ─────── │         │
+              warnings, errors                   │         │
+           ◀─ stdout: results ────────────────── │         │
+                                                 │         │
+ USD stage ── .usda, .usdc, .usdz, with its ───▶ │  umbra  │ ──▶ OpenEXR files,
+              layers, .abc files, IES profiles   │         │     one per product
+                                                 │         │     and frame
+ $OCIO     ── how to convert colors ───────────▶ │         │ ──▶ MP4 movies
+ (optional)                                      │         │     (umbra encode)
+                                                 │         │ ──▶ tev (optional),
+ other     ◀─ mDNS, TCP ───────────────────────▶ │         │     images over TCP
+ machines     (--cluster)                        └────┬────┘
+                                                      │ renders on
+                 ┌──────────────────┬─────────────────┼────────────────┐
+                 ▼                  ▼                 ▼                ▼
+          CPU NUMA node 0  …  CPU NUMA node N       GPU 0      …     GPU M
+          (cpu0)              (cpuN)                (gpu0)           (gpuM)
+                                                    through the driver's CUDA
+                                                    and OptiX
 ```
 
 | Neighbor | What crosses |
 | --- | --- |
-| User | In: the command and its options. Out, on stderr: the devices a render runs on, its progress, warnings and errors ([0002](adr/0002-cli-diagnostics-on-stderr.md)). Out: the exit status. |
-| USD stage | The prims Hydra syncs: meshes, lights, cameras, materials, instancers, render settings, products and vars. Its layers are USD files or Alembic archives (`.abc`, Ogawa only). OpenUSD's usdAbc file format plugin reads an Alembic archive as prims. umbra builds that plugin against the Alembic submodule. |
-| OpenColorIO config | The color spaces that colors convert from. Without `$OCIO`, umbra uses OpenColorIO's built-in `ocio://cg-config-latest`. |
-| OpenEXR files | One file for each render product of each frame, with one layer per render var. Each file records its frame and the stage's frame rate (`frame`, `framesPerSecond`). `umbra encode` reads them back. |
-| MP4 movies | One movie for each product, made by `umbra encode`. It joins the frames of the runs of one scene and settings. It is HDR10 AV1. Its rate comes from the frames' `framesPerSecond` and spacing ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). |
-| tev | Each product's whole image, over tev's TCP protocol. umbra sends it again each time a partial film folds into it. |
-| Other machines of a cluster | With `--cluster`, multicast DNS on the local network carries the search ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)). The coordinator node sends probes for its cluster's name, its announcement, answers and its goodbye. A render node sends queries for the coordinator node. Each render node has one TCP connection to the coordinator node ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)). It carries the proofs of the cluster token, but never the token ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)). It carries the run, and the render node's join with the identity of the stage it opened. It carries the frames and the blocks of sample passes. Partial films come back over it in chunks, then the render node's figures and its leave. Heartbeats go both ways. No scene crosses it. |
-| CPUs and GPUs | The devices: one per NUMA node, one per usable GPU. |
+| User | In: the command and its options. Out, on stderr: the devices that a render runs on, its progress, warnings and errors ([0002](adr/0002-cli-diagnostics-on-stderr.md)). Out, on stdout: results, such as the list of `umbra devices`. Out: the exit status. |
+| USD stage | The prims that Hydra syncs: meshes, lights, cameras, materials, instancers, and the render settings, products and vars. A stage's layers are the files that it is made of: USD files, or Alembic archives (`.abc`, Ogawa only). OpenUSD's usdAbc plugin reads an archive as prims, and umbra builds that plugin against the Alembic submodule. A material may name texture files and `.oso` shaders. They cross as file paths, and no device reads them. |
+| OpenColorIO config | How to convert each color space that the stage's colors are in. Without `$OCIO`, umbra uses OpenColorIO's built-in `ocio://cg-config-latest`. |
+| OpenEXR files | One file for each render product of each frame, with one layer per render var. Each file records its time code and how many time codes pass in a second (`frame`, `framesPerSecond`). `umbra encode` reads the files back. |
+| MP4 movies | One HDR10 AV1 movie for each product, made by `umbra encode`. It joins the frames of the runs of one scene and settings. Its rate comes from `framesPerSecond` and the distance between the frames ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). |
+| tev | The whole image of the product that renders, over tev's TCP protocol. umbra sends it again each time that new samples join it. |
+| Other machines of a cluster | How they find each other, and the work of a render (see below). |
+| CPUs and GPUs | The devices: one per NUMA node, and one per usable GPU. |
+
+**The other machines of a cluster.** Several machines may share the passes of
+each frame. Together they are a cluster, and a name, given with `--cluster`,
+identifies it. One process directs the render, the coordinator node. The
+others render, the render nodes. Two kinds of traffic join them:
+
+- **Multicast DNS**, on the local network, by which a render node finds the
+  coordinator node ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)).
+  The coordinator node asks whether its cluster's name is free, announces it,
+  answers queries for it, and says goodbye. A render node sends queries.
+- **One TCP connection** from each render node to the coordinator node
+  ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)). It
+  carries, in this order:
+  1. the proofs that each end holds the cluster token, the secret of the
+     cluster, but never the token itself
+     ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md));
+  2. to the render node, the run: the scene's path, the settings and the
+     frames. No scene crosses. The render node opens the stage itself, and
+     answers with an identity of what it opened;
+  3. to the render node, each frame and the passes to render;
+  4. back from it, the pixels that it rendered, then its figures of the frame,
+     and its goodbye when it leaves.
+
+  Heartbeats go both ways meanwhile. By them, each end knows that the other is
+  still there.
 
 Out of scope: an interactive viewport, a scene format or editor of umbra's
 own, and other operating systems or GPU vendors.
 
 ## 4. Solution strategy
 
+Each row gives a decision that shapes umbra, and how umbra realizes it. The
+decisions with more to say have a paragraph after the tables.
+
+How a scene reaches the devices:
+
 | Decision | How umbra realizes it |
 | --- | --- |
-| umbra is a Hydra renderer ([0012](adr/0012-umbra-is-a-hydra-renderer.md)) | Its render delegate syncs the stage's prims into host copies. umbra has no scene of its own. |
-| Devices are CPU NUMA nodes and GPUs, each rendering from its own memory ([0004](adr/0004-render-devices.md), [0013](adr/0013-devices-render-from-their-own-memory.md)) | At each commit the render delegate hands every device a change set. Each device builds its own render data from it, in its own memory. |
-| The hot path never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)) | Allocation happens at the commit. Render functions are `[[clang::nonblocking]]`. Clang and RealtimeSanitizer check them. |
-| A frame renders in sample passes taken from one counter ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)), and frames one after another ([0036](adr/0036-frames-render-one-after-another.md)) | Devices of any speed share the work of a product without a scheduler. A display shows the whole image as its samples accumulate. |
-| Films count samples per pixel, and each var folds by its kind ([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)) | Every film, partial film and checkpoint starts with a count plane. The count plane holds each pixel's samples, the weight of every fold and merge of the pixel. Each var of `render`'s layout says how it folds: as running means or as ranked entries. Every fold dispatches on that kind. A partial film's chunks end on a pixel, so no fold splits a pixel's floats. |
-| The path tracer is a wavefront of single-source stages ([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)) | Every device runs the path tracer. At each vertex of a path, it chooses a light by its power and draws a direction from the BSDF. MIS weighs the two. Russian roulette ends the path. Path queues in the device's memory join the wavefront stages. What each wavefront stage computes for a path is written once, for clang and nvcc. Only intersection (Embree, OptiX) and OSL shading differ per device backend. A ray that leaves the scene sees the dome lights and the distant lights. OSL shading is decided and not built. |
-| CPU and GPU devices run their own execution strategy, and share the math ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)) | A CPU device cuts each batch into tiles. One thread renders a tile. The thread carries the tile's paths through the wavefront stages in a buffer that stays in its caches. A batch lasts about 100 ms on every device. Its number of passes follows the time per sample the device measures, kept for the whole run. Near a product's end, a device's share of the passes follows its rate. A slower device takes no more passes than it finishes before the others finish the rest, which may be none ([0078](adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md)). A GPU device runs a wavefront over paths of a fixed capacity, 2²⁰, allocated at its first render. Each stage is an OptiX launch on its stream, and the host waits once per batch, asleep. Each wave folds its samples into the film, one thread per pixel. `BM_Render` measures the CPU alone, the GPU alone and both, in samples and rays per second, and the `device-share` hint says when a device does not pay for itself. A GPU device that fails as it renders sits the rest of the run out, and its lost passes go back. |
-| Densities are typed by their measure ([0068](adr/0068-densities-are-typed-by-their-measure.md)) | A density is per unit solid angle, area or wavelength. It carries its measure and its space in `density`'s types. So MIS compares only densities of one measure, and a delta is no density. The light sampling and the BSDF's sampling return densities. The light's density includes the probability of the chosen light. MIS weighs the two at each vertex. Densities never multiply along a path. Their ratios to the hero's density, which have no unit, do. |
-| Quantities carry their unit ([0069](adr/0069-quantities-carry-their-unit.md)) | A value with a unit or an identity is a type: `quantity::Quantity`, `Index`, `Count`, `Fraction`, or an `enum class` identity. Its `std::formatter` writes it with its unit. A raw number stands only as a local, at a dependency's or a format's boundary, or where it has no dimension. The modules use the types for angles and lengths. Render data and the devices hold `Radians` and `Meters`. The render delegate converts degrees and the stage's units as it reads them. A ray's `t` is a `math::RayParameter`. Light is typed too. An emission holds `Nits`, `Stops` and `Kelvins`, an IES profile holds `Candelas`, and a display's luminance is in `Nits`. `ToLinearScale` alone turns stops into a factor. A color outside a bridge is a `colorimetry::Color`. The bridges of Embree and OptiX take and return typed values. A run's frames, products, passes and samples, and a render node's devices, are `Index`es and `Count`s of their tags. So are a prim kind's ids, a mesh's points and faces, a primvar's components, a material's nodes and a prim's instances. The stage's scale is a `MetersPerUnit`, which the render delegate alone applies. Dicing measures a length on screen in `Pixels`. A render node, a NUMA node and a CUDA ordinal are identities, of `identity`. The clang-query rule `umbra-unit-identity` fails on a raw integer named for one, in the modules that hold them. A machine's address, port and name are types of `identity` too. A cluster's name, a build and an exact ratio are types. So are the AV1 encoder's quality and speed. Time is typed too. A duration of the host is a `std::chrono` duration, and crosses the wire as nanoseconds. A ray's time is a `ShutterFraction`, a shutter's a `FrameOffset`, and a USD time code a `TimeCode`. The clang-query rules `umbra-unit-*` warn of a raw number named for a unit or a role. `umbra-raw-arithmetic` fails on every raw member or parameter of a public header but those its query file lists, each with its reason. |
-| Subdivision surfaces are diced in the sync ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | Devices only ever receive triangles. |
+| umbra is a Hydra renderer ([0012](adr/0012-umbra-is-a-hydra-renderer.md)) | Hydra calls a part of umbra, the render delegate, for each prim of the stage. The render delegate converts the prim into umbra's own types: a host copy. |
+| Devices are CPU NUMA nodes and GPUs, each rendering from its own memory ([0004](adr/0004-render-devices.md), [0013](adr/0013-devices-render-from-their-own-memory.md)) | For each frame, a commit hands every device the same change set: the prims added, updated and removed. Each device copies what it needs, and builds its own render data from it. |
+| The hot path never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)) | A device allocates at the commit and at its first render. The functions that render are `[[clang::nonblocking]]`, which clang and RealtimeSanitizer check. |
+| Subdivision surfaces are diced in the sync ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | A smooth surface is cut into triangles by its size on screen, before any device sees it. So devices only ever receive triangles. |
 | Materials cross as neutral networks ([0008](adr/0008-materials-cross-as-neutral-networks.md)) | A material reaches the devices as nodes, parameters and connections, with no type of OpenUSD, MaterialX or OSL. |
-| Colors are converted to ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)) | OpenColorIO converts every color as the scene syncs. It converts from the color space the color was authored in. |
-| Lights are physical ([0010](adr/0010-lights-are-physical.md)), and honor their linking ([0041](adr/0041-lights-link-and-prims-choose-their-rays.md)) | umbra ignores artistic controls, with a warning. Linking is decided and not built. umbra ignores it, with a warning. |
-| oneTBB is the one thread pool ([0001](adr/0001-onetbb-thread-pool.md)) | The CPU devices, the libraries that thread (OpenImageIO, Open Image Denoise) and umbra share it. |
+| Colors are converted to ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)) | OpenColorIO converts every color as the scene syncs, from the color space that the color was authored in. |
+| Lights are physical ([0010](adr/0010-lights-are-physical.md)) | umbra ignores artistic controls, with a warning. It ignores light and shadow linking too, though [0041](adr/0041-lights-link-and-prims-choose-their-rays.md) decides to honor it. |
+
+How the devices render:
+
+| Decision | How umbra realizes it |
+| --- | --- |
+| A frame renders in sample passes taken from one counter ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)), and frames render one after another ([0036](adr/0036-frames-render-one-after-another.md)) | Each device takes the next few passes, a batch, when it is done with the last ones. So devices of any speed share a product without a scheduler. A display shows the whole image early, and its noise fades as the passes add up. |
+| The path tracer is a wavefront of single-source stages ([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)) | A device takes many paths at once through one step, a wavefront stage, before the next step. What a stage computes for a path is written once, for clang and nvcc (**The path tracer**, below). |
+| CPU and GPU devices run their own execution strategy, and share the math ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)) | Each device backend lays out, queues and schedules its paths in the way that suits its hardware (**Two execution strategies**, below). |
+| Densities are typed by their measure ([0068](adr/0068-densities-are-typed-by-their-measure.md)) | A density says how likely a random sample is to fall around a place, per steradian, per square meter or per nanometer. The type of a density says which. So comparing two densities of different measures does not compile (`include/umbra/render/backend/density/density.h`). |
+| Films count samples per pixel, and each var folds by its kind ([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)) | A film holds the mean of each pixel's samples. Every film starts with a plane of counts: how many samples each pixel's mean holds. The counts weigh the pixels when two films join (**Films**, below). |
+| oneTBB is the one thread pool ([0001](adr/0001-onetbb-thread-pool.md)) | The CPU devices, the sync, OpenImageIO and Open Image Denoise share it. |
+
+How a run is directed:
+
+| Decision | How umbra realizes it |
+| --- | --- |
+| Only the render node renders ([0035](adr/0035-only-the-render-node-renders.md)), reached over one TCP connection ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)) | `umbra render` is the coordinator node. It reads the render settings without Hydra, hands out passes, and joins what comes back. It has no devices, and closes the stage before the run begins. The render nodes are the one that `umbra render` forks and those of its cluster. Each opens the stage itself, and renders on its own devices. |
+| A cluster runs one build of umbra ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)), and the protocol has no version of its own ([0057](adr/0057-the-protocol-has-no-version-of-its-own.md)) | Two builds may compute a pass differently. So the handshake compares the builds, and refuses another. A change to the protocol takes nothing but a new build. A few formats are read by other builds or programs, and are kept still ([Formats that outlive a build](#formats-that-outlive-a-build)). |
+| The coordinator node chooses each render node's T ([0040](adr/0040-the-coordinator-chooses-each-render-nodes-t.md)) | T, the film interval, is how often a render node sends what it rendered. The coordinator node takes the shortest T, from 1 s to 60 s, with which the films of all the render nodes cost at most a tenth of its time. Every block of passes carries T (**The film interval, T**, in [Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). |
+| Render nodes and coordinator nodes prove a shared cluster token ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)) | With a token, each end proves that it holds it, by challenge and response, through libsodium's HMAC-SHA-256. It does so before any run crosses, and never sends the token. The messages are not encrypted: the network has to keep them private. |
+| Render nodes find their coordinator node by mDNS ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)) | The coordinator node announces its cluster as a DNS-SD service, once it knows that the name is free. A render node browses for it. umbra speaks mDNS itself, with no daemon. |
+| A run directory's contents decide what a run does ([0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)) | A missing or empty run directory renders from the start. One with a checkpoint resumes. umbra refuses one that holds other files, and says to remove it. The coordinator node writes the checkpoint every 15 minutes, and a stats report for each frame. `--root` is the only option about the run directory. |
+
+How umbra is written and shipped:
+
+| Decision | How umbra realizes it |
+| --- | --- |
+| Quantities carry their unit ([0069](adr/0069-quantities-carry-their-unit.md)) | A length, a count or an identity is a type, not a bare number (**Typed quantities**, below). |
+| Imath is the math framework ([0019](adr/0019-imath-is-the-math-framework.md)), under umbra's math types, which carry their space ([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md), [0067](adr/0067-the-rest-of-imath-carries-its-space.md)) | One set of point, vector and transform types serves from the render delegate to the GPU kernels ([Math](#math)). |
 | A bridge makes a dependency ergonomic, and is not a gateway to it ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md), [0032](adr/0032-a-bridge-is-not-a-gateway.md)) | Any module may call a dependency directly. It goes through the dependency's bridge where the bridge offers what it needs. |
-| Imath is the math framework ([0019](adr/0019-imath-is-the-math-framework.md)), under umbra's math types, which carry their space ([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md), [0067](adr/0067-the-rest-of-imath-carries-its-space.md)) | One set of point, vector and transform types serves from the render delegate to the GPU kernels. Each type carries its coordinate space and forwards to Imath's. Gf stays at the Hydra boundary. |
-| Diagnostic signals are handled in-process ([0033](adr/0033-diagnostic-signals-are-handled-in-process.md), [0034](adr/0034-stack-reports-name-their-functions.md)) | SIGUSR1 writes every thread's stack, and umbra carries on. SIGQUIT writes the stacks, and umbra dies. Every blocking call retries on `EINTR`. The handler names every frame of a stack with its function. |
-| Releases are a chiseled image ([0005](adr/0005-releases-are-a-chiseled-image.md)) | No shell and no package manager. The image holds only what umbra loads. |
-| Only the render node renders ([0035](adr/0035-only-the-render-node-renders.md)), reached over one TCP connection ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)) | A render's coordinator node reads the render settings without Hydra. It hands out passes and folds films, with no scene and no devices. The render nodes are the one `umbra render` forks and those of its cluster. Each render node opens the stage itself, and syncs and commits it on its own devices. It renders the passes it is handed. |
-| A cluster runs one build of umbra ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)), and the protocol has no version of its own ([0057](adr/0057-the-protocol-has-no-version-of-its-own.md)) | Two builds may compute a sample pass differently. So every machine of a cluster runs the same build, and the handshake compares builds alone. A change to the protocol takes nothing but a new build. The few formats that another build or program reads are listed and kept still ([Formats that outlive a build](#formats-that-outlive-a-build)). |
-| The coordinator node chooses each render node's T ([0040](adr/0040-the-coordinator-chooses-each-render-nodes-t.md)) | Each render node sends its partial films every T. T is the shortest interval that keeps the films of every render node within a tenth of the coordinator node's time. It runs from 1 s to 60 s, and every block carries it (**The film interval, T**, in [Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). |
-| Render nodes and coordinator nodes prove a shared cluster token ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)) | With a token, each end of a connection proves that it holds the token, by challenge and response. It does so through libsodium's HMAC-SHA-256, before any run crosses. The token never crosses the network. Confidentiality stays the network's. |
-| Render nodes find their coordinator node by mDNS ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md), revised by [0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md) and [0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)) | The coordinator node probes that its cluster's name is free. Then it announces the cluster as a DNS-SD service. A render node browses for it. umbra speaks mDNS itself, with no daemon. |
-| A run directory's contents decide what a run does ([0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)) | `umbra render` has no option for its run directory beyond `--root`. From a missing or empty run directory, it renders from the start. From one that holds a checkpoint, it resumes. It refuses one that holds other files, and says to remove the directory. umbra always writes the checkpoint, every 15 minutes, and each frame's stats report. |
-| Movies are encoded by FFmpeg with libaom ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md), [0030](adr/0030-a-run-writes-into-its-own-directory.md)) | `umbra encode` reads and joins the frames of every completed run directory of a scene and settings. It finds them through the stage's render settings. It encodes each product's frames into one HDR10 AV1 MP4, in two passes. The frames go through OpenColorIO's ACES 2.0 HDR view. |
-| `umbra stats` shows a run's report ([0073](adr/0073-umbra-stats-shows-a-runs-report.md), [0080](adr/0080-umbra-stats-draws-a-runs-frames.md), [0081](adr/0081-umbra-stats-takes-the-scene.md)) | The render's end stays short, and names the command for its scene. `umbra stats` takes the scene as `umbra encode` does, joins the stats files of every run of its settings, and lays out their figures one per line. Several frames show how their times spread, with a sparkline of each, and the runs not completed. `--compare`, `--compare-render-settings` and `--compare-root` compare them with a base's, frame by frame. `bridge::json` parses them. |
+| Diagnostic signals are handled in-process ([0033](adr/0033-diagnostic-signals-are-handled-in-process.md), [0034](adr/0034-stack-reports-name-their-functions.md)) | SIGUSR1 writes the stack of every thread, and umbra carries on. SIGQUIT writes them, and umbra dies ([Errors and diagnostics](#errors-and-diagnostics)). |
+| Releases are a chiseled image ([0005](adr/0005-releases-are-a-chiseled-image.md)) | The image holds only what umbra loads, with no shell and no package manager. |
+| Movies are encoded by FFmpeg with libaom ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md), [0030](adr/0030-a-run-writes-into-its-own-directory.md)) | `umbra encode` finds the completed runs of a scene and settings, and joins their frames. It encodes each product into one MP4 movie, in two passes: one measures the light, and one encodes. |
+| `umbra stats` shows a run's report ([0073](adr/0073-umbra-stats-shows-a-runs-report.md), [0080](adr/0080-umbra-stats-draws-a-runs-frames.md), [0081](adr/0081-umbra-stats-takes-the-scene.md)) | A render ends with a short summary, and names the command that shows the rest. `umbra stats` takes the scene as `umbra encode` does. It joins the stats files of every run, lays out their figures one per line, and can compare them with those of other runs. |
+
+**The path tracer.** The problem: no path can visit every light and every
+surface, so each path draws its way at random. At each surface that a path
+meets, the device does this:
+
+1. It chooses one light, a brighter one more often, and draws a point on it. A
+   shadow ray tests whether the surface sees that point.
+2. It draws the direction in which the path goes on, by the surface's BSDF:
+   the function that says how much light goes from one direction to another.
+3. Both steps may find the same light. Multiple importance sampling, MIS,
+   gives each find a weight, so that the light counts once in all.
+4. Russian roulette may end the path here, at random. The less light the path
+   can still carry, the likelier that is.
+
+A ray that meets nothing sees the dome lights and the distant lights, which
+are infinitely far away. Two steps differ between the kinds of device. One is
+intersection, which finds what a ray meets: Embree does it on a CPU, and OptiX
+on a GPU. The other is OSL shading, which [0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)
+decides and umbra does not build. Every surface is matte.
+[src/render/backend/integrator/README.md](../src/render/backend/integrator/README.md)
+follows one path from start to end.
+
+**Two execution strategies.** The two kinds of hardware are fast in different
+ways:
+
+| | A CPU device | A GPU device |
+| --- | --- | --- |
+| What is slow | Reading memory outside a core's caches | Threads of one group that do different things |
+| How the paths are cut | The batch is cut into tiles, small squares of pixels. One thread takes a tile through every pass of the batch. | The batch is cut into waves of at most 2²⁰ paths |
+| Where the paths lie | In a buffer of each thread, small enough for its caches | In arrays of a fixed size, allocated at the first render |
+| What runs a stage | The thread that has the tile | One OptiX launch, over all the paths that wait for the stage |
+| Owner | `src/device/cpu/render.h`, `src/device/cpu/paths.h` | `src/device/gpu/backend/paths.h` |
+
+Both share out the passes by the same rules (`include/umbra/contract/pass/`):
+
+- A batch lasts about 100 ms on every device. Each device sizes it from the
+  time per sample that it measures, and keeps that measure for the whole run.
+- Near the end of a product, a device takes at most its share of the passes
+  left, by its speed. A slow device takes none when the faster ones finish the
+  rest sooner than it could
+  ([0078](adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md)).
+- A GPU that fails as it renders sits out the rest of the run, while another
+  device is left. The passes that it lost go back to be rendered.
+
+The `device-share` hint says when a device renders too little to be worth its
+place. `BM_Render` measures the CPU alone, the GPU alone, and the two together
+([benchmarks/README.md](../benchmarks/README.md)).
+
+**Films.** A product's samples are rendered in many places, and have to become
+one image. So means travel, and join by weight. Say that one film holds the
+mean 0.5 of 8 samples of a pixel, and another the mean 0.7 of 8 more. The two
+join into 0.6, of 16 samples. Three things keep this right:
+
+- Every film, partial film and checkpoint holds the count of each pixel's
+  samples, which is the weight.
+- Each var has a fold kind, which says how its plane of the film joins another.
+  Every var that umbra renders is a running mean: each number joins on its
+  own. The other kind, ranked entries, is a list per pixel that joins by
+  name. No film holds it.
+- A film crosses the network in chunks, and each chunk ends on a pixel. So no
+  fold splits the numbers of one pixel.
+
+`include/umbra/contract/film/film_layout.h` explains the layout of a film.
+
+**Typed quantities.** The problem: a function that takes a `float` takes
+meters, centimeters and degrees alike, and the image comes out wrong with no
+error. So a value with a unit or an identity has a type of its own, and a
+mix-up does not compile:
+
+| What the value is | Its type | Examples |
+| --- | --- | --- |
+| A quantity with a unit | `quantity::Quantity` | `Meters`, `Radians`, `Bytes`, `Nits`, `Kelvins`, `Stops` |
+| A place in a sequence, or how many there are | `quantity::Index`, `quantity::Count` | a frame, a pass, a product, a device, a prim's id, a mesh's points |
+| A share of a whole | `quantity::Fraction` | the share of a render that a device waited |
+| An exact ratio | `quantity::Rational` | a frame rate of 24000/1001 |
+| A time | a `std::chrono` duration, `ShutterFraction`, `FrameOffset`, `TimeCode` | a time limit, a ray's instant in the shutter, the shutter's opening, a place on the stage's timeline |
+| A name or a number that only identifies | an `enum class`, or a type of `identity` | a render node's id, a NUMA node, a port, a host's name |
+| A color | `colorimetry::Color` | the color of a light |
+
+Three rules go with the types:
+
+- A raw number stands only as a local, at a boundary, or where a value has no
+  dimension. A boundary is a dependency, a file format or the wire.
+- The values are converted once, where they enter. The render delegate turns
+  the stage's units and degrees into meters and radians. A bridge takes and
+  gives typed values.
+- The clang-query rules `umbra-unit-*` and `umbra-raw-arithmetic` find raw
+  numbers where a type belongs.
+  [CONTRIBUTING.md](../CONTRIBUTING.md#integers-conversions-and-booleans) says
+  where each one fails the build and where it warns.
+
+[src/base/quantity/README.md](../src/base/quantity/README.md) lists the types.
 
 ## 5. Building block view
 
 ### Level 1: the executable and its modules
+
+umbra is one executable. A process of it takes one of two roles. A render node
+renders. A coordinator node directs a render, and writes the images. The
+drawing shows which modules each role runs, and what both stand on:
 
 ```text
 the USD stage, through Hydra                 the stage's render settings
@@ -206,60 +382,75 @@ the USD stage, through Hydra                 the stage's render settings
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-A directory of `src/` is a group of modules, and `movie` is a module of its
-own. A module's directory, namespace and CMake target are one name:
-`src/render/backend/sampler`, `umbra::render::backend::sampler` and
+**Modules and groups.** A module is a directory of code with one
+responsibility. A directory of `src/` is a group of modules, and `movie` is a
+module of its own. A module's directory, namespace and CMake target are one
+name: `src/render/backend/sampler`, `umbra::render::backend::sampler` and
 `umbra_render_backend_sampler`. `include/umbra/`, `tests/` and `benchmarks/`
 mirror the tree ([0075](adr/0075-modules-are-grouped-by-component.md)).
 
-A render node runs `network`, `render` and `device`. The coordinator node
-runs `network` and `coordinator`. Both run `contract` and `base`.
-`apps/umbra` is both: `umbra render` forks its render node and is the
+**The two roles.** A render node runs `network`, `render` and `device`. The
+coordinator node runs `network` and `coordinator`. Both run `contract` and
+`base`. `apps/umbra` is both: `umbra render` forks its render node and is the
 coordinator node of its run, and `umbra join` is a render node.
 
-`contract` holds two kinds of agreement. The two processes agree on
-`product`, `film`, `pass`, `metric` and `provenance`. Inside a render node,
-the render frontend, the render backend and the devices agree on `prim`:
-the render data and the change sets.
+**What `contract` holds.** Two parts that work together have to mean the same
+by the same data. `contract` holds two kinds of agreement:
 
-Backend names two things. The render backend is the group `render/backend`:
-the single-source rendering code. A device backend is the code of one kind
-of device, the module `cpu` or `gpu`.
+- the two processes agree on `product`, `film`, `pass`, `metric` and
+  `provenance`;
+- inside a render node, the render frontend, the render backend and the devices
+  agree on `prim`: the render data and the change sets.
 
-The groups are layers. A group includes only the groups under it:
+**Two backends.** The word names two things. The render backend is the group
+`render/backend`: the rendering code that is written once for CPUs and GPUs. A
+device backend is the code of one kind of device, the module `cpu` or `gpu`.
+
+**Who may use whom.** If any module could use any other, nobody could read,
+test or change one without the rest. So the groups are layers. An arrow leads
+from a group to the one it stands on, and a group may use every group along
+its arrows:
 
 ```text
 render/frontend
-device               coordinator
-render/backend       network
-contract
-base
+       │
+       ▼
+    device         coordinator
+       │                │
+       ▼                ▼
+render/backend       network      movie
+       │                │           │
+       └───────┬────────┘           │
+               ▼                    │
+           contract                 │
+               │                    │
+               └──────▶ base ◀──────┘
 ```
 
-`render/frontend` stands on `device`, and `device` on `render/backend`.
-`coordinator` stands on `network`. All stand on `contract` and `base`.
-`network` and `coordinator` include nothing of `render` or `device`. `movie`
+`network` and `coordinator` use nothing of `render` or `device`. `movie`
 stands on `base` alone.
 
-Each module is a static CMake library. It sees its own headers and those
-of the modules it depends on. The graph between the modules is acyclic. A
-module links its dependencies publicly, since its public headers include
-theirs. So it also sees the headers of their dependencies: `delegate` sees
-`bridge::json`'s through `metric`. What a module may include is its own
-headers and those of the modules it depends on directly. The GPU module,
-`libumbra-gpu.so`, is loaded at run time. It links `bridge::cuda` and
-`bridge::optix`, and no other module. It sees the headers of the modules in
-its `HEADERS`, and compiles sources of some of them. Each of those modules
-is an edge of the graph, as a link is.
-`forge lint --only modules` (`forge/modules.py`) checks the graph against
-these rules:
+Each module is a static CMake library, or an interface library when it has
+headers alone. The graph between the modules has no cycle. A module links its
+dependencies publicly, since its public headers include theirs. So the
+compiler also shows it the headers of their dependencies: `delegate` sees
+those of `bridge::json` through `metric`. But a module may include only its own
+headers and those of the modules that it depends on directly.
 
-- A module reaches its own group and the groups under it, and no other
-  ([0075](adr/0075-modules-are-grouped-by-component.md)).
+The GPU module, `libumbra-gpu.so`, is loaded as umbra runs. It links
+`bridge::cuda` and `bridge::optix`, and no other module. It sees the headers of
+the modules in its `HEADERS`, and compiles some of their sources into itself.
+Each of those modules is an edge of the graph, as a link is.
+
+`forge lint --only modules` ([forge/modules.py](../forge/modules.py)) checks
+the graph against these rules:
+
+- A module reaches its own group and the groups that it stands on, and no
+  other ([0075](adr/0075-modules-are-grouped-by-component.md)).
 - Hydra lies in the render frontend alone. `delegate` links it, and so do
   `commit` and `session`, which stand on `delegate`. `ies`, `scene` and
   `subdivision` reach none.
-- OpenUSD lies under the render frontend, `bridge::usd` and `run`
+- OpenUSD lies in the render frontend, in `bridge::usd` and in `run`
   ([0019](adr/0019-imath-is-the-math-framework.md)). `run` reads the stage's
   render settings through that bridge, and reaches no Hydra
   ([0035](adr/0035-only-the-render-node-renders.md)). `contract`, `network`,
@@ -269,74 +460,147 @@ these rules:
   ([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)).
 - What a device's code reads of `contract` reaches no bridge: `film`,
   `pass`, `prim` and `product`. Neither do `validation` and `memory`.
-  `metric` reaches `bridge::json`, which writes the report's figures. So
-  `pipeline`, `cpu` and `gpu`, which return a commit's figures, reach it
-  through `metric`.
+  `metric` is the exception. It reaches `bridge::json`, which writes the
+  report's figures. So `pipeline`, `cpu` and `gpu`, which return a commit's
+  figures, reach that bridge through `metric`.
 - No bridge reaches Hydra.
-- A module of `base` other than a bridge reaches no bridge. `math` is
-  header-only, an interface library that compiles nothing of its own. It
-  depends on Imath, `core` and `quantity` alone
+- A module of `base` other than a bridge reaches no bridge. `math` depends on
+  Imath, `core` and `quantity` alone
   ([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)).
-- A bridge depends on modules of `base` alone. `bridge::embree` depends on
-  `math`, whose typed values it converts.
+- A bridge depends on modules of `base` alone. `bridge::embree` and
+  `bridge::optix` depend on `math`, whose typed values they convert.
 - The render frontend and `network` do not depend on each other.
-  `apps/umbra` wires them. Its `node_stage.h` makes a session of the render
-  delegate the `NodeStage` that `service` renders through.
+  `apps/umbra` joins them (`apps/umbra/node_stage.h`).
+- Only tests and benchmarks reach code that exists for the tests.
 
-The lint fails on an edge that breaks any of these rules, and on a cycle.
-It fails on an include, in a module's files, of a module that is neither
-its own nor one it depends on directly. A module reached only through
-another fails too: the build loses its headers when the other drops it.
-It also fails on a rule that names no target of the graph: such a rule
-holds of nothing.
+The lint fails on an edge that breaks a rule, and on a cycle. It fails in two
+more cases:
+
+- A module includes a header of a module that it reaches only through another.
+  The build would lose the header when the other drops it.
+- A rule names no target of the graph. Such a rule matches nothing, and so
+  protects nothing.
+
+**The program, `apps/umbra`.** The modules do the work, and `apps/umbra` puts
+them together. It parses the command line, runs the command, and shows the
+user what happens. [apps/umbra/README.md](../apps/umbra/README.md) is its
+manual. Each command has its own file in `apps/umbra/commands/`:
+
+| Command | What it does with the modules |
+| --- | --- |
+| `umbra render` | It finds the run directory with `directory`, and has `run` direct the render. It forks the render node of its machine. With `--cluster`, it announces its cluster through `discovery`. It turns the stop signals into a suspend or a cancel, and the end of the run into an exit status ([A render](#a-render), [Suspending, cancelling and checkpoints](#suspending-cancelling-and-checkpoints)). |
+| `umbra join` | It searches for the coordinator node of its cluster through `discovery`, and renders its run through `service` ([A distributed render](#a-distributed-render)). |
+| `umbra encode` | It finds the completed run directories of a scene and settings with `directory`, gathers each product's frames, and has `movie` encode them ([Encoding a movie](#encoding-a-movie)). |
+| `umbra stats` | It finds every run directory of a scene and settings, those not completed included, and shows their figures ([apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures)). |
+| `umbra devices`, `version`, `help`, `completion` | They list the devices, the version, the help, and the completion script of bash. The help and the script are written from the tables that the parser reads (`program.h`). |
+
+Three things in the app belong to no module:
+
+- **The stage of a render node.** `service` serves a coordinator node, and
+  needs a stage to render. `session` renders a stage, and knows no network.
+  `node_stage.h` shows a session to `service` as the `NodeStage` that it asks
+  for. So neither module depends on the other.
+- **The setup of the process.** `main.cc` configures the main thread, the log
+  and the progress. It installs the handlers of the diagnostic signals, and
+  checks the environment, before a command does any work.
+- **The presentation.** The libraries report messages and progress to sinks,
+  and the app's sinks write them
+  ([0061](adr/0061-core-reports-diagnostics-the-app-presents-them.md)):
+  - `log_output.h` writes the log's lines, on stderr or where `UMBRA_LOG` says;
+  - `progress_output.h` shows a line for each phase of the work, drawn in
+    place on a terminal, and written every 10% elsewhere;
+  - `machine_lines.h` shows under it, on a terminal, what may hold the render
+    back: the CPU, the memory, the GPUs, the disk, the network, and how long
+    each device waits for passes
+    ([0074](adr/0074-the-progress-shows-the-machines-io.md));
+  - `stderr_output.h` is the one writer behind them, so that a log line never
+    lands in the middle of the progress;
+  - `tev.h` shows the products in tev;
+  - `stats_report.h` writes each frame's stats file.
+
+The app's tests run the executable end to end (`tests/end_to_end/`). They
+compare its images of small scenes with reference images that the repository
+keeps (`tests/references/`). They check the presentation and `umbra stats`
+(`tests/umbra/`), and the check of the CPU on the features of other CPUs than
+the host's (`tests/cpu_check/`).
+
+**The farm manager, `apps/penumbra`.** A cluster makes one frame ready sooner.
+A render farm renders many frames at once, each on one host. penumbra manages
+such a farm: it splits a render into tasks, hands them to hosts, and follows
+them ([0054](adr/0054-penumbra-is-umbras-render-farm-manager.md)). It is a
+Python project beside `apps/umbra`, released and versioned with umbra. It
+builds none of umbra's C++, and CMake does not configure it.
+`requirements.txt` pins its dependencies by hash, and its tests are its own
+(`apps/penumbra/tests/`). The command `penumbra` has three parts:
+
+| Part | What it does | Where |
+| --- | --- | --- |
+| `penumbra engine` | One process per farm. It holds the queue, the hosts and the history of every invocation, in an SQL database that Alembic migrates as the engine starts. It keeps what each invocation prints in a file of its own. It serves the farm as JSON over HTTP ([The farm's engine](#the-farms-engine)). | `penumbra/engine/` |
+| `penumbra agent` | One on every host. It asks the engine for tasks, and runs each as a container of umbra's release image, through podman's REST API ([0079](adr/0079-the-agent-drives-podman-through-its-rest-api.md), [A host's agent](#a-hosts-agent)). | `penumbra/agent/` |
+| `penumbra render`, `status`, `log`, `stop`, `host` | The user's commands. `render` checks a job, resolves its image to a digest, runs `umbra render --dry-run` in that image, and splits the frames into tasks. It reads each task's run directory, and queues the tasks that did not complete ([0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). | `penumbra/commands/` |
+
+The engine's API has a public part and one for the agents alone, which is
+internal to a release. The user's commands use the public part, through
+`penumbra/client.py`. So a script can do through the API whatever the command
+line does. Three things follow from this design:
+
+- Every call of `/api/v1` needs the farm token (`penumbra/token.py`).
+- The Pydantic models of `penumbra/models.py` are the contract between the
+  engine and its callers. The engine describes the public part in OpenAPI, at
+  `/openapi.json` and `/docs`.
+- A job reaches the engine resolved. The engine does not open the scene or
+  read the run directories again: whoever submits the job has done so.
+
+[apps/penumbra/README.md](../apps/penumbra/README.md) is the manual.
+
+**The modules.** The README of each module says what it depends on, and lists
+its headers. In the order of the drawing:
 
 | Block | Responsibility | Detail |
 | --- | --- | --- |
-| `apps/umbra` | Parses the command line, and runs each command. `umbra render` forks the render node of its machine, and is the coordinator node of its run. It reads the scene's render settings, and has `directory` find and classify the run directory. With `--cluster`, it announces its cluster. It has `run` run the render. It shows each product in tev (`tev.h`), and writes each frame's stats report (`stats_report.h`). It turns the stop signals into the run's suspend or cancel. It turns how the run ended into its exit status ([A render](#a-render), [Suspending, cancelling and checkpoints](#suspending-cancelling-and-checkpoints)). `umbra join` is a render node of a cluster. It searches for its cluster's coordinator node, and renders that coordinator node's run on its own devices through `service`'s render node. Its stage is a session of the render delegate, seen as the render node's `NodeStage` (`node_stage.h`). The app holds that view, so that neither module depends on the other ([A distributed render](#a-distributed-render)). `umbra encode` has `directory` find the completed run directories of a scene and settings. It gathers each product's frames from them. It has `movie` encode them beside the run directories ([Encoding a movie](#encoding-a-movie)). `umbra stats` reads the scene's render settings as `umbra encode` does, and has `directory` list every run directory of them, the runs not completed and the default time's included. It joins their stats files, refuses a frame two runs hold, and lays out their figures one per line, or joins them into one JSON object (`stats_files.h`, `stats_view.h`). Several frames show the spread of their times, and their sparkline (`stats_spread.h`). With a base, of `--compare`, `--compare-render-settings` or `--compare-root`, it compares them with the base's runs, joined alike (`stats_compare.h`). Both share how a file's fields are read and formatted (`stats_fields.h`), and how a run's IO is summed (`stats_io.h`). A render ends with a line that names `umbra stats` on its scene, with the `--render-settings` and `--root` it was given. `main.cc` sets up the process before any command runs. It configures the main thread as every thread is configured, and has oneTBB's pool threads named. `umbra render` names them in each of its processes, after its fork. `main.cc` installs the diagnostic signals. The fatal signals write the crash report (`crash_report.h`). SIGUSR1 and SIGQUIT write the thread stacks (`thread_stacks.h`). Both share how a stack is walked and written (`stack_trace.h`). Then `main.cc` parses the command line (`command_line.h`) and hands it to the command. Each command has its own file in `apps/umbra/commands/`, with its options, its help and its run. One set of tables (`program.h`) writes the help and the bash completion (`bash_completion.h`) that `umbra completion bash` prints. The app presents the diagnostics that the libraries report through `diagnostic` ([0061](adr/0061-core-reports-diagnostics-the-app-presents-them.md)). Its sinks format the log's lines, and write them on stderr or in the files `UMBRA_LOG` names (`log_output.h`). They draw each phase's progress line, in place on a terminal and every 10% elsewhere (`progress_output.h`). A notice, such as a cancel's countdown, ends the progress line. On a terminal, lines under the progress line show the CPU and memory of umbra's cgroup, the machine's GPU devices by the figures their render node's heartbeat carries, and the machine's IO: its disk and its network, the mounts' and the connections' traffic summed, by rate and share of time blocked, over the last second ([0074](adr/0074-the-progress-shows-the-machines-io.md)). A resource's share blocked is the largest of the cgroup's pressure, the process's own sampled waits, and those of each render node of the machine, which its heartbeats carry (`node_shares.h`, [0077](adr/0077-a-hello-names-the-render-nodes-host.md)). So `umbra render` shows the waits of the render node it forks. The phase's timer thread samples the machine through `machine` and the process's connections through `transport`, and computes the line (`machine_lines.h`). Under a render phase, a line for each render device shows its share of time waiting for passes, its memory and its slowdown, at most 8 lines, from the board in `machine` ([0074](adr/0074-the-progress-shows-the-machines-io.md)). A figure of waiting that holds the render back is drawn in reverse video, with hysteresis from one redraw to the next (`figure_marks.h`). One writer keeps the log lines above the progress line and the lines below it (`stderr_output.h`). `main.cc` installs the sinks first thing, then again from `-q` and `UMBRA_LOG`. The app's tests run the executable end to end (`tests/end_to_end/`). They compare its images of small scenes with reference images the repository keeps (`tests/references/`). They check the presentation against its sinks, and `umbra stats` against stats files they write (`tests/umbra/`). They check the CPU check on the features of CPUs other than the host's (`tests/cpu_check/`). | `apps/umbra/main.cc`, `apps/umbra/commands/` |
-| `apps/penumbra` | penumbra, umbra's render farm manager ([0054](adr/0054-penumbra-is-umbras-render-farm-manager.md)). It is a Python project beside `apps/umbra`, released and versioned with umbra. It builds none of umbra's C++, and CMake does not configure it. Its package, `penumbra`, is the `penumbra` command. `penumbra/cli.py` parses its commands as subcommands. `requirements.txt` pins its dependencies by hash. Its tests are its own (`apps/penumbra/tests/`). `penumbra engine` (`penumbra/engine/`) is the process that holds the queue, the hosts and the history of every invocation ([0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)). Its state is in an SQL database, through SQLAlchemy Core (`schema.py`). The database is SQLite by default, or any database SQLAlchemy reaches by URL. Alembic migrates its schema at start-up (`database.py`, `migrations/`). `farm.py` holds what the engine does with that state, with no HTTP ([The farm's engine](#the-farms-engine)). It holds the queue, first in, first out by job then by frame, and one task per host. It holds what each exit status does to a task, and losses, quarantine, stops and retention. `output.py` keeps each invocation's output in its own file, never in the database. `api.py` serves the farm as JSON over HTTP with FastAPI. Every call needs the farm token (`penumbra/token.py`). The API has a public part, for the command line and any client. It has an agents' part, internal to a release. Its Pydantic models (`penumbra/models.py`) are the contract between the engine and its callers. The configuration is a TOML file (`penumbra/config.py`). It refuses a loss L not longer than the fencing F, a heartbeat period H and the grace period together. The public part of the API is the engine's interface to its clients ([0054](adr/0054-penumbra-is-umbras-render-farm-manager.md)). It serves the farm's image and mounts, and jobs, submitted resolved and never checked again. It serves their tasks, invocations and output, the output streamed as it comes. It serves stops and hosts. Each refusal is one JSON shape, with a message a person can read. The engine serves an OpenAPI description (`/openapi.json`, and its page `/docs`). It lists the public calls and leaves out the agents'. `penumbra/client.py` is a client of the public part alone, and the command line uses it. So a pipeline's scripts can do through the API whatever the command line does. `penumbra agent` (`penumbra/agent/`) runs on every host. `agent.py` steps through what the agent does every heartbeat period ([A host's agent](#a-hosts-agent)). `podman.py` runs each invocation as a container of umbra's release image, through podman's REST API on the host's socket ([0079](adr/0079-the-agent-drives-podman-through-its-rest-api.md)). `engine.py` makes the agents' calls of the engine's API. The user commands are `render`, `status`, `log`, `stop` and `host` (`penumbra/commands/`). They are clients of the public API through `penumbra/client.py`. Only the command line checks a job before it submits it. `render` refuses a scene or root outside the farm's mounts. It resolves the job's image to its digest with the submitting machine's podman, and runs `umbra render --dry-run` in it. It splits the job's time codes into tasks, named as umbra names their run directories. It reads each run directory ([0056](adr/0056-a-tasks-run-directory-decides-its-state.md), `commands/run_directory.py`). It queues the tasks that did not complete. `penumbra completion bash` prints the commands' bash completion, written from the parser. | `apps/penumbra/penumbra/` |
-| `network/protocol` | The messages a render node exchanges with its coordinator node (`protocol.h`), and their encoding. It holds a render node's figures of a frame (`render_node_figures.h`), and how each end knows the other is there, by heartbeats and silence (`liveness.h`). Each heartbeat carries the live figures of the render node's devices, and the time its wait sampler caught on the disk and on the network mounts. It includes nothing of `render` or `device`, so the coordinator node links it too. | [src/network/protocol/README.md](../src/network/protocol/README.md) |
-| `network/service` | The render node of [0035](adr/0035-only-the-render-node-renders.md). `ServeRun` is its service of a coordinator node. It opens the stage itself, through a `NodeStage` that its caller opens with the render delegate. Its heartbeat starts with the run, while the stage opens. It joins with the stage's identity (`kReady`). It renders each frame announced, from the blocks of passes it asks for, through one `BlockFeed` per product frame. It sends a partial film of each product frame every T, and its figures of each frame. It sends back the passes a failed GPU lost (`kPassesLost`). It leaves cleanly when it is asked to stop or a device fails and halts its render ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). It puts the live figures of its devices on the process's board, for the render node's own progress. | [src/network/service/README.md](../src/network/service/README.md) |
-| `network/transport` | The transport between a coordinator node and its render nodes, over TCP. It holds each render node's one connection, and frames their messages by length and kind. Its handshake refuses a peer of another build of umbra, and names both builds. Then each end proves that it holds the cluster token, through `bridge::sodium` ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)). The tests also run the transport in memory, with no network. They use a test double that lives with them (`tests/network/transport/in_memory_transport.h`, the library `umbra_network_transport_test_support`). No production target links it. A coordinator node listens for its render nodes through its `TcpListener`. It listens on the loopback too, whatever other address it is given, and announces its port. `run` accepts their connections and runs the render over them. A machine's address and port are the module's `Endpoint`. | [src/network/transport/README.md](../src/network/transport/README.md) |
-| `network/discovery` | How a coordinator node and its render nodes find each other by mDNS. It holds umbra's DNS-SD service type, `_umbra._tcp.local.`, which it hands `bridge::mdns`. It holds a cluster's name, `ClusterName`, which only its check makes. The coordinator node's side probes, announces, answers and says goodbye. The render node's side queries, and keeps one coordinator node. It backs off between its tries. It ignores a coordinator node that refused it at the handshake. Each side is a state machine with no network or clock of its own. A driver runs it over the sockets of `bridge::mdns`. | [src/network/discovery/README.md](../src/network/discovery/README.md) |
-| `render/frontend/delegate` | umbra's Hydra render delegate, a render node's renderer. Its prims sync the stage into host copies, one frame ahead of the devices. It holds Hydra's objects: the prims, the render settings and the render pass that renders each product. It reads an IES profile's file through OpenUSD, and fills the host copy from what `ies` parses. It merges, denoises and writes nothing. | [src/render/frontend/delegate/README.md](../src/render/frontend/delegate/README.md) |
-| `render/frontend/subdivision` | The dicing of subdivision surfaces by their size on screen ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)). It refines, tessellates and builds the stencils of a subdivided mesh over OpenSubdiv. It includes no OpenUSD. | [src/render/frontend/subdivision/README.md](../src/render/frontend/subdivision/README.md) |
-| `render/frontend/ies` | The IES LM-63 format: the photometry of a profile and its TILT data. It parses a profile's text into a type of its own. It compiles OpenUSD's IES parser into itself, and catches what that parser throws. | [src/render/frontend/ies/README.md](../src/render/frontend/ies/README.md) |
-| `render/frontend/scene` | The host copies: what the stage becomes on the host, in umbra's types, meters and ACEScg (`host_copy.h`). The delegate, the subdivision, the commit and the session all include it. | [src/render/frontend/scene/README.md](../src/render/frontend/scene/README.md) |
-| `render/frontend/commit` | The commit of the host copies to every device. It diffs them against the ledger of what each device holds, and builds one change set by dense id ([A commit](#a-commit)). It has `validation` check the change set before any device commits it. | [src/render/frontend/commit/README.md](../src/render/frontend/commit/README.md) |
-| `render/frontend/session` | A render node's session of the render delegate: a stage, its render index and the frames in progress. It syncs each frame, commits it once the render node commits the frame, and renders its products on the devices through the frame render of `pipeline`. The coordinator node's blocks feed its passes, and its device films are taken as partial films. It knows nothing of `network`: `apps/umbra` makes it the render node's stage. No OpenUSD type leaves it. | [src/render/frontend/session/README.md](../src/render/frontend/session/README.md) |
-| `render/backend/sampler` | The sampler every device draws its samples from: OpenQMC's PMJ02 with blue noise. umbra explains Monte Carlo estimation here. Header-only, single-source ([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)). | [src/render/backend/sampler/README.md](../src/render/backend/sampler/README.md) |
-| `render/backend/density` | The densities samples are drawn with, typed by their measure and space ([0068](adr/0068-densities-are-typed-by-their-measure.md)): `SolidAngleDensity`, `AreaDensity`, `WavelengthDensity`, their four wavelengths, `Delta`, and the MIS weight. It holds the choice among discrete alternatives. Header-only, single-source. | [src/render/backend/density/README.md](../src/render/backend/density/README.md) |
-| `render/backend/spectrum` | Light by its wavelengths. It holds the four wavelengths a path carries. It uplifts an ACEScg color into its spectrum, scaled by the color's kind. It reduces a path's light to CIE XYZ through the CIE 1931 2° observer ([0007](adr/0007-spectral-rendering-from-acescg.md), [0050](adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md)). The build computes the tables it reads, and each device holds a copy. Single-source. | [src/render/backend/spectrum/README.md](../src/render/backend/spectrum/README.md) |
-| `render/backend/camera` | The camera model of a render product, and the rays it casts through its pixels: pinhole, thin lens, orthographic. Single-source. | [src/render/backend/camera/README.md](../src/render/backend/camera/README.md) |
-| `render/backend/pixel` | The pixel filter, and how a device takes a batch of a pixel's samples into each plane of its film. Header-only, single-source. | [src/render/backend/pixel/README.md](../src/render/backend/pixel/README.md) |
-| `render/backend/light` | The lights' shapes, bounds and intersections, which Embree and OptiX both call. The table of the lights a device samples: shapes, points, distant lights and domes, with their light and power. The sampling of a point on a light, or of a direction toward one. Single-source, except the making of the table. | [src/render/backend/light/README.md](../src/render/backend/light/README.md) |
-| `render/backend/material` | What the devices make of a material network: its base color, resolved at each commit, and the matte BSDF that shades with it. | [src/render/backend/material/README.md](../src/render/backend/material/README.md) |
-| `render/backend/integrator` | The light transport. It holds the samples of a camera ray, and the light of a light at each vertex of a path. It holds how a path goes on and what it carries. Header-only, single-source, over every other module of the render backend. | [src/render/backend/integrator/README.md](../src/render/backend/integrator/README.md) |
-| `device/validation` | The change set check. It checks a change set against what the devices hold, before any device commits it, and names what is inconsistent. Only the commit of the render frontend calls it. | [src/device/validation/README.md](../src/device/validation/README.md) |
-| `device/memory` | What a device holds between commits ([0013](adr/0013-devices-render-from-their-own-memory.md)): the table of its prims by dense id, and how a change set's ids apply to it. It holds whether an update keeps, refits or rebuilds a prototype's acceleration structure, and how the devices word what goes wrong with the prims they hold. It finds the frame's camera in a device's id table (`frame_camera.h`). | [src/device/memory/README.md](../src/device/memory/README.md) |
-| `device/pipeline` | The `Device` interface, and the host threads that run the devices. The frame render moves each device from frame to frame and from product to product (`frame_render.h`). Each device gives its live figures for the progress: the time it waited for passes, which each product's batch log adds to its clock, and what its hardware reads of its memory and slowdown ([0074](adr/0074-the-progress-shows-the-machines-io.md)). | [src/device/pipeline/README.md](../src/device/pipeline/README.md) |
-| `device/cpu` | The CPU device, one per NUMA node. It builds Embree's BVHs in the node's memory, and renders on a oneTBB arena bound to the node. Its live figures are its NUMA node's memory and its cores' thermal throttling, which `machine` reads from sysfs (`node_figures.h`). | [src/device/cpu/README.md](../src/device/cpu/README.md) |
-| `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. It builds on x86-64 and arm64 alike. The module reads each GPU's VRAM, clock slowdown and load from NVML, which it loads with `dlopen`, so a machine without NVML still renders (`backend/nvml.h`). The load is the share of the time busy, throttled by a power or thermal limit, and taken by other processes. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
-| `coordinator/run` | A distributed render's coordinator node. It holds no scene, builds no render index and creates no device ([0035](adr/0035-only-the-render-node-renders.md)). It opens the stage through `bridge::usd` for two things only. It reads the RenderSettings prim of every frame through UsdRender, and digests the stage's layers. It closes the stage before the run begins. It accepts the render nodes whose stage is its own. It hands out each product frame's passes to them in blocks, and folds their partial films. It denoises and writes each frame's products through `image` while the next frame renders ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). It checkpoints, suspends, cancels and resumes its run through `checkpoint` ([Suspending, cancelling and checkpoints](#suspending-cancelling-and-checkpoints), [Resuming a run](#resuming-a-run)). `umbra render` runs every render through it, with the render node of its fork and those of its cluster. It puts each heartbeat's device figures on the process's board, by render node, and takes a render node's off when it is gone, for the progress's device lines. It puts each heartbeat's sampled waits on a board of their own, a joining render node's too, for the IO line. | [src/coordinator/run/README.md](../src/coordinator/run/README.md) |
-| `coordinator/checkpoint` | A run's checkpoint ([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)): what it holds, a run's stop requests, and its file. The file is one multipart OpenEXR of the frame in progress, with the run's identity in every header. The identity holds the run's build, whose commit the file records abbreviated. The module writes the file beside the last one and renames it over it. It reads the file back, and compares it with the run as it stands. It refuses a resume whose run changed, and names what changed. It depends on no render delegate. | [src/coordinator/checkpoint/README.md](../src/coordinator/checkpoint/README.md) |
-| `coordinator/directory` | The run directory, `<root>/<scene>/<settings>/<frames>/`, whose contents decide whether a run starts, resumes or is refused ([0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)). It writes the frames' name (`1-24`, `1-24x2`), and reads that name back. It classifies a run directory before anything slow: missing or empty, holding a checkpoint, or holding other files. It refuses the last kind with the one wording that says to remove the directory. It lists the run directories of a settings' directory, and tells those that have not completed: `umbra encode` joins the completed runs of frames, and `umbra stats` every run. It deletes nothing that a user must decide to lose. | [src/coordinator/directory/README.md](../src/coordinator/directory/README.md) |
-| `coordinator/image` | What a frame's films become. It denoises a product's color through `bridge::oidn`, and holds the GPU the denoise runs on. It writes a product's OpenEXR file through `bridge::oiio`, with its channels and its frame rate. It makes an image's colors from a film. It holds the display's interface, which shows the products while they render (`display.h`). | [src/coordinator/image/README.md](../src/coordinator/image/README.md) |
-| `contract/product` | What a render product and its render vars are. It holds the render vars table, and reads a RenderVar prim's source, channels and channel type. It holds the one conversion of a described RenderSettings prim into render products, with its defaults and checks. It holds the frame parameters and a product's image, the copy request and the film schedule. It holds the render buffers a product renders into. It names the products' files, and checks that they can be written. It has no OpenUSD and no Hydra, so the render delegate and a coordinator node that holds no scene share it. | [src/contract/product/README.md](../src/contract/product/README.md) |
-| `contract/film` | The film's layout and running mean. The hand-off and merge of the device films. The pass ranges a film holds. The product film that a coordinator node folds partial films into. | [src/contract/film/README.md](../src/contract/film/README.md) |
-| `contract/pass` | The sample passes of a product frame ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)): the pass counter, the batch size and the batch log. It holds the feed a device takes its passes from on a render node, the blocks of passes a render node asks for, and the ledger a coordinator node hands them out from. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
-| `contract/metric` | What a run measures of itself. It holds the frame statistics and their JSON in the report, a commit's figures, the host's peak RSS and its RSS now, and the hints ([0025](adr/0025-a-run-ends-with-measured-hints.md)). It holds the device kinds and their names, which the report and the protocol carry. | [src/contract/metric/README.md](../src/contract/metric/README.md) |
-| `contract/provenance` | A stage's identity: a digest of each of its layers, and of the OpenColorIO config through `bridge::ocio`. A checkpoint records the identity, and a coordinator node compares it with each render node's. | [src/contract/provenance/README.md](../src/contract/provenance/README.md) |
-| `contract/prim` | The render data and the change sets a device is handed: prototypes, instances, primvars, cameras, lights, emission, material networks and textures, as views by prim id. The render frontend, the render backend and the devices agree on them. The frame parameters of `product` name a camera by its id here. | [src/contract/prim/README.md](../src/contract/prim/README.md) |
-| `base/core` | What every other module includes first. It holds version and build information, and errors. A version and a commit travel together as its `Build`. It holds the safety macros, and the macros that mark single-source code. It holds the owner of a library's handle, and a message formatted only when asked. | [src/base/core/README.md](../src/base/core/README.md) |
-| `base/quantity` | The numbers that carry their unit or their role: quantities, indices, counts and fractions, and how they are written ([0069](adr/0069-quantities-carry-their-unit.md)). It holds the wrapping arithmetic, and the apportioning of a total into whole parts. It also holds an exact ratio, `Rational`. | [src/base/quantity/README.md](../src/base/quantity/README.md) |
-| `base/identity` | What identifies a thing, and how each is written: a value that only compares, with no arithmetic ([0069](adr/0069-quantities-carry-their-unit.md)). It holds a render node's id, a NUMA node and a CUDA ordinal. It holds what names a machine on a network too: an IPv4 address, a port and a host's name. | [src/base/identity/README.md](../src/base/identity/README.md) |
-| `base/diagnostic` | The log and the progress of each phase, timed once. It reports them to sinks the app installs, and never writes them itself ([0061](adr/0061-core-reports-diagnostics-the-app-presents-them.md)). It holds the hook the GPU module logs through, and the number formats and plurals the app shows them with. | [src/base/diagnostic/README.md](../src/base/diagnostic/README.md) |
-| `base/machine` | What umbra reads of the machine. It holds CPU topology and NUMA memory policy. It holds the IO figures of a phase, the system figures that a run's hints read, the kind of file system a file is on, and the machine's counters that the live progress samples ([0074](adr/0074-the-progress-shows-the-machines-io.md)). It holds the wait sampler, whose thread counts the process's waits on FUSE mounts ([0076](adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md)). It holds the board of the render devices' live figures, which the app's progress draws (`live_devices.h`), and the board of the render nodes' sampled waits, which its IO line reads (`live_waits.h`). | [src/base/machine/README.md](../src/base/machine/README.md) |
-| `base/thread` | What every thread sets up first: its floating-point configuration, its signal stack and its name. | [src/base/thread/README.md](../src/base/thread/README.md) |
-| `base/math` | umbra's math types ([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)). The coordinate spaces are tags: `World`, `Object`, `Camera`, `Light` and `Dome`, `Ndc`, and the planes `Screen`, `Raster`, `Lens` and `UnitSquare`. A `Point`, a `Vector`, a `Direction` (of unit length) and a `Normal` are typed by their space and scalar. They have the algebra that has a meaning, and none that has not. So three mistakes do not compile: a value in the wrong space, a normal transformed as a vector, and a cosine taken with a vector of any length. A `Transform<From, To>` carries each kind as it transforms it, a normal by the cofactor matrix. The module also holds 2D points and vectors of a plane, a `Projection<From>` into NDC, a `Box<Space>` and a `Rotation<From, To>`. It holds the polar decomposition of a transform, and the scalar helpers ([0067](adr/0067-the-rest-of-imath-carries-its-space.md)). Every operation forwards to Imath's. Only `umbra::base::math` converts to and from Imath. No other module but the bridges names Imath, which `checks/imath.py` checks. Header-only and single-source, compiled by clang and nvcc. The rules are in [Math](../CONTRIBUTING.md#math). | [src/base/math/README.md](../src/base/math/README.md) |
-| `base/colorimetry` | A color as three values, in ACEScg and in CIE XYZ, and the step from one to the other ([0007](adr/0007-spectral-rendering-from-acescg.md)). A color as a spectrum is `spectrum`'s. Header-only, single-source. | [src/base/colorimetry/README.md](../src/base/colorimetry/README.md) |
-| `base/bridge` | The bridges that make third-party libraries ergonomic for umbra, one thin layer over each library bridged. | [src/base/bridge/README.md](../src/base/bridge/README.md) |
-| `movie` | The encoding of one product's frames into an HDR10 AV1 movie. It checks a sequence and its rate. It converts each frame through OpenColorIO's ACES 2.0 HDR view into PQ, then into 10-bit Y′CbCr 4:2:0. A first pass measures MaxCLL and MaxFALL. The second pass encodes through `bridge::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
+| `network/protocol` | What a coordinator node and its render nodes say to each other: the messages, their order and their bytes. It also holds how each end notices that the other is gone, by heartbeats. The coordinator node links it, so it includes nothing of `render` or `device`. | [src/network/protocol/README.md](../src/network/protocol/README.md) |
+| `network/service` | How a render node serves a run. It joins with the identity of its stage. It asks for blocks of passes, feeds them to its devices, and sends back partial films and figures. It leaves when the run ends, when it is asked to stop, or when a device fails and halts its render. When a GPU fails and the others go on, it sends back the passes that the GPU lost ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/network/service/README.md](../src/network/service/README.md) |
+| `network/transport` | The connection between the two, over TCP. It puts each message in a frame with its length and kind. Its handshake refuses another build, and has each end prove the cluster token, through `bridge::sodium` ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)). A coordinator node always listens on the loopback too. The tests run the transport in memory, with a double that no production target links. | [src/network/transport/README.md](../src/network/transport/README.md) |
+| `network/discovery` | How a render node finds its coordinator node by the cluster's name, over mDNS. Each side is a state machine with no network and no clock, and a driver that runs it over the sockets of `bridge::mdns`. | [src/network/discovery/README.md](../src/network/discovery/README.md) |
+| `render/frontend/delegate` | umbra's render delegate. Hydra calls its prims, which convert the stage into host copies. Its render pass prepares each product for the devices. It merges, denoises and writes nothing. | [src/render/frontend/delegate/README.md](../src/render/frontend/delegate/README.md) |
+| `render/frontend/subdivision` | The dicing of subdivision surfaces by their size on screen, over OpenSubdiv ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)). It includes no OpenUSD. | [src/render/frontend/subdivision/README.md](../src/render/frontend/subdivision/README.md) |
+| `render/frontend/ies` | IES profiles, the measured light of real lamps. It parses the text of a profile into checked numbers. It compiles OpenUSD's IES parser into itself, and catches what that parser throws. | [src/render/frontend/ies/README.md](../src/render/frontend/ies/README.md) |
+| `render/frontend/scene` | The host copies: what the stage becomes on the host, in umbra's types, meters and ACEScg. The rest of the render frontend works on them. | [src/render/frontend/scene/README.md](../src/render/frontend/scene/README.md) |
+| `render/frontend/commit` | What changed since the last frame. It compares the host copies with the ledger, the record of what the devices hold, and builds one change set for all of them ([A commit](#a-commit)). | [src/render/frontend/commit/README.md](../src/render/frontend/commit/README.md) |
+| `render/frontend/session` | The way in to the render frontend: a stage that stays open for the whole run. It syncs, commits and renders each frame on the render node's devices. It knows nothing of `network`, and no OpenUSD type leaves it. | [src/render/frontend/session/README.md](../src/render/frontend/session/README.md) |
+| `render/backend/sampler` | The random numbers of a render: OpenQMC's PMJ02 with blue noise. Its header explains Monte Carlo estimation. | [src/render/backend/sampler/README.md](../src/render/backend/sampler/README.md) |
+| `render/backend/density` | How likely each random sample was to be drawn, typed by its measure and space ([0068](adr/0068-densities-are-typed-by-their-measure.md)). It holds the MIS weight, and the choice of one element among several. | [src/render/backend/density/README.md](../src/render/backend/density/README.md) |
+| `render/backend/spectrum` | Light by its wavelengths. It draws the four wavelengths of a path, turns an ACEScg color into a spectrum, and turns a path's light into CIE XYZ ([0007](adr/0007-spectral-rendering-from-acescg.md), [0050](adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md)). | [src/render/backend/spectrum/README.md](../src/render/backend/spectrum/README.md) |
+| `render/backend/camera` | The camera of a render product, and the rays that it casts through its pixels: pinhole, thin lens or orthographic. | [src/render/backend/camera/README.md](../src/render/backend/camera/README.md) |
+| `render/backend/pixel` | Where in a pixel each sample lands, and how a batch of samples goes into the device film. | [src/render/backend/pixel/README.md](../src/render/backend/pixel/README.md) |
+| `render/backend/light` | The lights: where a ray meets one, how a point on one is drawn, how much light it sends, and how often it is chosen. The table of the lights is made by host code, at each commit. | [src/render/backend/light/README.md](../src/render/backend/light/README.md) |
+| `render/backend/material` | How a surface scatters light. It finds the one base color of a material network, at each commit, and holds the BSDF of a matte surface, which shades every surface. | [src/render/backend/material/README.md](../src/render/backend/material/README.md) |
+| `render/backend/integrator` | How a path becomes light: the light at each of its vertices, how it goes on, and what it carries. It uses every other module of the render backend. | [src/render/backend/integrator/README.md](../src/render/backend/integrator/README.md) |
+| `device/validation` | The change set check. It finds a change set that does not fit what the devices hold, and names the prim. The committer runs it when the `device` component logs at debug level. | [src/device/validation/README.md](../src/device/validation/README.md) |
+| `device/memory` | What a device keeps from one commit to the next ([0013](adr/0013-devices-render-from-their-own-memory.md)): its prims by id, how a change set applies to them, and whether a mesh's acceleration structure is kept, refitted or rebuilt. | [src/device/memory/README.md](../src/device/memory/README.md) |
+| `device/pipeline` | The `Device` interface, and the frame pipeline: the host threads that take each device from product to product and from frame to frame. | [src/device/pipeline/README.md](../src/device/pipeline/README.md) |
+| `device/cpu` | The CPU device, one per NUMA node. It finds what rays meet with Embree, in the node's memory, and renders on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
+| `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX. It also reads each GPU's memory, slowdown and load from NVML, and renders on a machine without NVML too. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
+| `coordinator/run` | The coordinator node. It reads the render settings and the stage's identity through `bridge::usd`, and closes the stage before the run begins. It accepts the render nodes whose stage is its own, hands out passes, and folds the partial films. It writes a frame while the next one renders ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/coordinator/run/README.md](../src/coordinator/run/README.md) |
+| `coordinator/checkpoint` | A run's checkpoint, the file from which a stopped run goes on ([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)). It is one multipart OpenEXR of the frame in progress. The module refuses a resume whose run changed, and names what changed ([Resuming a run](#resuming-a-run)). | [src/coordinator/checkpoint/README.md](../src/coordinator/checkpoint/README.md) |
+| `coordinator/directory` | The run directory, `<root>/<scene>/<settings>/<frames>/`, whose contents decide whether a run starts, resumes or is refused ([0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)). It also lists the run directories of one scene and settings. It deletes nothing. | [src/coordinator/directory/README.md](../src/coordinator/directory/README.md) |
+| `coordinator/image` | How a whole product film becomes a file. It turns CIE XYZ into ACEScg, denoises the color with Open Image Denoise, on the CPU, and writes the OpenEXR file. It holds the display's interface, too. | [src/coordinator/image/README.md](../src/coordinator/image/README.md) |
+| `contract/product` | What a render product and its render vars are, and how a described RenderSettings prim becomes products, with its defaults and checks. It has no OpenUSD, so a render node and a coordinator node share it. | [src/contract/product/README.md](../src/contract/product/README.md) |
+| `contract/film` | The film: its layout, the running mean, the ranges of passes that it holds, and how films join. | [src/contract/film/README.md](../src/contract/film/README.md) |
+| `contract/pass` | The sample passes of a product ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)): the counter that devices take batches from, the size of a batch, the blocks that a render node is handed, and the ledger of who holds which pass. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
+| `contract/metric` | What a run measures of itself: the figures of each frame and their JSON, and the hints drawn from them ([0025](adr/0025-a-run-ends-with-measured-hints.md)). It also names the kinds of device. | [src/contract/metric/README.md](../src/contract/metric/README.md) |
+| `contract/provenance` | A stage's identity: a digest of each of its layers, and one of the OpenColorIO config. A coordinator node compares it with each render node's. A checkpoint records the layers' digests alone. | [src/contract/provenance/README.md](../src/contract/provenance/README.md) |
+| `contract/prim` | The render data and the change sets that a device is handed, as views: geometry, instances, cameras, lights, material networks and textures, each prim under its id. | [src/contract/prim/README.md](../src/contract/prim/README.md) |
+| `base/core` | What every file is written with: errors, the safety macros, the marks of single-source code, the owner of a library's handle, and the build. | [src/base/core/README.md](../src/base/core/README.md) |
+| `base/quantity` | The numbers that carry their unit or their role, and how they are written ([0069](adr/0069-quantities-carry-their-unit.md)). | [src/base/quantity/README.md](../src/base/quantity/README.md) |
+| `base/identity` | The values that name a thing and only compare: a render node's id, a NUMA node, a CUDA ordinal, an IPv4 address, a port, a host's name. | [src/base/identity/README.md](../src/base/identity/README.md) |
+| `base/diagnostic` | The log, and the progress of each phase, which is timed once. It hands both to the sinks that the app installs, and writes nothing itself. | [src/base/diagnostic/README.md](../src/base/diagnostic/README.md) |
+| `base/machine` | What umbra reads of the machine: its NUMA nodes, how long umbra waits for files, the limits on its memory and CPUs, and the live figures of the devices. It binds a thread's memory to a NUMA node. | [src/base/machine/README.md](../src/base/machine/README.md) |
+| `base/thread` | What every thread sets up first: its floating-point mode, its signal stack and its name. | [src/base/thread/README.md](../src/base/thread/README.md) |
+| `base/math` | Points, vectors, directions, normals and transforms, typed by their coordinate space ([Math](#math)). | [src/base/math/README.md](../src/base/math/README.md) |
+| `base/colorimetry` | A color as three numbers, in ACEScg or in CIE XYZ, and the step from one to the other. | [src/base/colorimetry/README.md](../src/base/colorimetry/README.md) |
+| `base/bridge` | One thin layer over each third-party library bridged ([Bridges to third-party libraries](#bridges-to-third-party-libraries)). | [src/base/bridge/README.md](../src/base/bridge/README.md) |
+| `movie` | The encoding of one product's frames into an HDR10 AV1 movie. It checks that the frames are one sequence and finds its rate. It measures how bright they are, as MaxCLL and MaxFALL, then encodes them through `bridge::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
 
 ### Level 2: inside the render delegate
 
@@ -2083,372 +2347,481 @@ writes on the farm's mounts are that user's.
 
 ## 8. Crosscutting concepts
 
+This section explains the ideas that hold in every module.
+
 ### Host copies, change sets and device memory
 
-The render delegate is the only place where scene data has umbra's types
-and lives on the host. A host copy lives until every device has committed
-the frame it was synced for, since the change set views it. A device never
-reads a host copy while it renders. At the commit, the device copies what a
-change set hands it into its own memory, and it renders only from there. So
-a CPU device on another NUMA node, or a GPU, never reaches across the
-machine ([0013](adr/0013-devices-render-from-their-own-memory.md)). Each
-kind of prim has dense ids, so every device holds its prims in flat tables.
+A device renders fast only from its own memory. The memory of another NUMA
+node, or of the host for a GPU, is slow to reach, and a render reads billions
+of times. So every device holds its own copy of the scene
+([0013](adr/0013-devices-render-from-their-own-memory.md)). A frame reaches it
+in three steps:
 
-No allocator is passed around. No type is parametrized by one, and no
+```text
+     the host                        each device's own memory
+  ┌─────────────┐  change set   ┌────────┐  builds  ┌──────────────┐
+  │ host copies ├──────────────▶│ copies ├─────────▶│ acceleration │
+  └─────────────┘  of views     └────────┘          │ structures   │
+         ▲                                          └──────────────┘
+         │ sync
+    the stage
+```
+
+1. **The sync.** The render delegate converts each prim that changed into a
+   host copy, in umbra's types.
+2. **The change set.** The commit lists the prims added, updated and removed.
+   The change set holds views of the host copies, and copies nothing. So a
+   host copy lives until every device has committed the frame.
+3. **Each device's commit.** The device copies what the change set shows into
+   its own memory, and builds from it what finds the surfaces that rays meet.
+   From then on, it reads no host copy.
+
+The change set names each prim by a small number, a dense id. The numbers of
+one kind of prim have few gaps, so every device holds its prims in flat
+tables.
+
+**Where memory lands.** No type is parametrized by an allocator, and no
 function takes one
 ([0064](adr/0064-allocation-is-placed-by-the-thread-and-counted-by-the-device.md)).
-Allocations use the C library's allocator. The thread's memory policy
-decides where they land. A CPU device binds its arena's threads to its
-node, so what they allocate and first touch is on that node.
+Allocations use the C library's. The memory policy of the thread decides on
+which NUMA node they lie. A CPU device binds the threads of its arena to its
+node, so what they allocate and touch first is there.
 
-Each device counts what it holds, all into `held_bytes`:
+A CPU device has one allocator of its own, for its copies
+(`src/device/cpu/copies.h`). A scene may have thousands of small prims, each
+with a dozen small arrays. So the arrays that an update replaces together share
+a few chunks of memory, which are freed all at once. A commit then makes about
+one allocation per group of arrays, not one per array.
+
+**Who counts memory.** Each device counts the bytes that it holds
+(`held_bytes`), and splits them by what they are for (`held_by_kind`):
 
 - its copies count their own bytes;
-- Embree's memory monitor counts Embree's;
-- a GPU counts its CUDA buffers.
-
-Each device also splits `held_bytes` by kind, in `held_by_kind`
-(`include/umbra/contract/metric/commit_figures.h`). The kinds are the host
-copies' seven: points, indices, primvars, instances, materials, lights and
-cameras. Then come textures, structures, films and paths. The kinds sum to
-`held_bytes`:
-
-- a CPU device counts each copy, its working memory and Embree's account
-  under their kinds;
-- a GPU names a kind as it allocates each buffer. The CUDA bridge counts
-  each buffer under an account of its GPU, one per kind
+- Embree's memory monitor counts Embree's, for the device whose threads
+  allocate them;
+- a GPU names a kind as it allocates each buffer
   (`include/umbra/base/bridge/cuda/owners.h`).
 
-The films and the paths are allocated at a device's first render. So they
-count from the commit of the second frame on.
+`include/umbra/contract/metric/commit_figures.h` lists the kinds, which add up
+to `held_bytes`. A device allocates its film and its paths at its first
+render. So they count from the commit of the second frame on.
 
-The last device to commit a frame reads the process's RSS. The host copies
-are still held then. The render node sends that RSS, and the part of it
-that no figure counts: the RSS less the host copies and the CPU devices'
-held bytes. A GPU's bytes are not in the RSS, so they are not taken out.
-The rest holds the USD stage, Hydra, OSL and what the libraries keep for
-themselves.
-
-A CPU device keeps its copies in a monotonic arena
-(`src/device/cpu/copies.h`). One arena holds each group of a prim's members
-that an update replaces together. The arena hands its arrays out of a few
-chunks and frees them all at once. So a commit of many small prims makes
-one allocation per group, not one per array.
+The devices do not hold everything. As the last device commits a frame, the
+render node reads the RSS, the memory that its process has in RAM. The host
+copies are still held then. The render node reports the RSS, and the part of
+it that nothing counts: the RSS less the host copies and what the CPU devices
+hold. A GPU's bytes are not in the RSS, so they are not taken out. That rest
+holds the USD stage, Hydra, and what the libraries keep for themselves.
 
 ### The hot path
 
-The hot path is the integrator, from a pixel's camera ray to its color in
-the film. Everything that allocates happens off it, at one of three times:
+The hot path is the code that a device repeats for every sample: from a
+pixel's camera ray to its color in the film. It runs billions of times, on
+many threads at once. An allocation or a lock there would make threads wait
+for each other. So nothing on the hot path allocates, locks or blocks
+([0003](adr/0003-no-allocations-on-the-hot-path.md)). What a render needs is
+allocated off it, at one of three times:
 
-- at the commit;
-- at a device's first render;
-- between two batches.
+- at the commit: the copies and the acceleration structures;
+- at a device's first render: the film, the paths and the sampler's tables;
+- between two batches: the list of the ranges of passes that a film holds,
+  which grows as the film gains them.
 
-What allocates is the copies, the acceleration structures, the films and
-the samplers' caches. The ranges of passes a film holds grow as the film
-gains them. They are not reserved up front for the samples per pixel asked
-for.
-
-Within a batch of sample passes, a CPU device renders each tile of pixels
-from its first pixel to its last. That render is declared
-`[[clang::nonblocking]]` (`src/device/cpu/render.cc`), and so is every
-function it calls. The scheduler hands a batch's tiles out to a device's
-threads, and that work is outside the hot path
+On a CPU device, the hot path is the render of a tile, from its first pixel to
+its last. That function and every function that it calls are
+`[[clang::nonblocking]]` (`src/device/cpu/render.cc`). To hand a batch's tiles
+out to the threads is outside the hot path
 ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
-Two checks enforce the rule
-([0003](adr/0003-no-allocations-on-the-hot-path.md)):
 
-- clang rejects a call to anything not declared nonblocking;
-- the `rtsan` preset fails if a call allocates, locks or blocks at run
-  time.
+Two checks enforce the rule:
 
-A bridge redeclares as nonblocking the library functions the hot path
-calls.
+- clang rejects a call from a nonblocking function to anything not declared
+  nonblocking. A bridge declares again, as nonblocking, the library functions
+  that the hot path calls;
+- the tests of the `rtsan` preset fail when such a function allocates, locks
+  or blocks as it runs.
 
 ### Errors and diagnostics
 
-Errors are values. An operation that fails returns
-`std::expected<T, Error>` and does not log. The caller that gives up
-reports the error once, as `fatal:`. Diagnostics go to stderr, one line
-each. `UMBRA_LOG` filters them by level and by component. Stdout carries
-only results. umbra exits with 0 on success, 1 on failure and 2 on a usage
-error ([0002](adr/0002-cli-diagnostics-on-stderr.md)).
+**Errors are values.** An operation that fails returns
+`std::expected<T, Error>`, and does not log. Its caller decides what to do. The
+one that gives up reports the error, once, as `fatal:`
+(`include/umbra/base/core/error.h`).
 
-Each library's bridge routes the library's own diagnostics into the same
-log, as the library's component. The GPU module logs through the log
-function the loader hands it (`diagnostic::LogHook`). `diagnostic` only
-reports. Each enabled message, and each phase's begin and end, go to a sink
-installed at run time. Without a sink, nothing is written. The sinks that
-present them on stderr are `apps/umbra`'s
-([0061](adr/0061-core-reports-diagnostics-the-app-presents-them.md)).
-[0023](adr/0023-phases-are-timed-and-reported.md) decides how each phase of
-a render is timed and reported: at info, at debug, and in a JSON file per
-frame.
+**Diagnostics** are the messages about the work. They go to stderr, and
+results alone go to stdout
+([0002](adr/0002-cli-diagnostics-on-stderr.md)). They take this way:
 
-A fatal signal (SIGSEGV, SIGILL, SIGBUS, SIGFPE, SIGABRT) is reported on
-stderr before it ends umbra. The report holds:
+```text
+  a module of umbra ───────────────┐
+  a library ──▶ its bridge ────────┼──▶ diagnostic ──▶ a sink ──▶ stderr, or
+  the GPU module ──▶ a log hook ───┘    (filter)       (app)      a file
+```
 
-- the signal and its reason;
-- the version and build;
-- the stack, each frame with its object, its offset in the object, and the
-  function it lies in, with its offset in the function;
-- each object's build ID, from which `llvm-symbolizer` adds the file and
-  line offline.
+- `diagnostic` filters each message by its level and its component, as
+  `UMBRA_LOG` says. It writes nothing itself. Without a sink, nothing is
+  written ([0061](adr/0061-core-reports-diagnostics-the-app-presents-them.md)).
+- A bridge sends its library's messages the same way, under the library's
+  name.
+- The GPU module links no module of umbra. So the loader hands it a function
+  to log through (`include/umbra/base/diagnostic/log_hook.h`).
 
-Abseil's symbolizer names the functions inside the handler. It reads each
-object's symbol table, which umbra's builds keep though their symbols are
-hidden. It demangles the names without allocating. `dladdr` names the
-functions Abseil does not find, when the object exports them
-([0034](adr/0034-stack-reports-name-their-functions.md)).
+Each phase of a render, such as the load or the write, is timed once. The log,
+the progress and a JSON file per frame all show that one time
+([0023](adr/0023-phases-are-timed-and-reported.md)).
 
-`main` installs the handler once for every command. The handler works as
-follows:
+**The exit status** tells a script what happened
+(`apps/umbra/commands/command.h`):
 
-1. It runs on the thread's alternate signal stack, so a stack overflow is
-   reported too.
-2. It uses only calls that are safe in a signal handler, and formats into
-   a fixed buffer.
-3. It unwinds with LLVM's libunwind, which reads the call frame
-   information. So it walks through code without frame pointers.
-4. It starts from the registers the signal interrupted. It does not walk
-   through the handler and the kernel's sigreturn trampoline.
-5. It finds the objects with `_dl_find_object`. Only `dladdr` and the
-   unwinder may wait on the loader's lock. A ten-second watchdog bounds the
-   report.
-6. It restores the signal's default action and raises the signal again. So
-   the core dump, the exit status and the run's checkpoint state stay what
-   they would be.
+| Status | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | A failure that umbra gives up on |
+| 2 | A usage error: a command line or an environment that umbra cannot accept |
+| 75 | The render was suspended, and the same command resumes it |
+| 130 | The render was cancelled |
 
-SIGUSR1 writes the stacks of every thread on stderr, and umbra carries on.
-SIGQUIT (Ctrl-\) writes the same, then dies of the signal
-([0033](adr/0033-diagnostic-signals-are-handled-in-process.md)). The
-render node that `umbra render` forks may write through its coordinator
-node. Its SIGQUIT report then goes to the terminal itself
-([A render](#a-render)). `main`
-installs this handler beside the crash report's. Both write their frames
-and objects alike (`stack_trace.h`). A thread can unwind only its own
-stack, so the report takes these steps:
+**The crash report.** A mistake in the program may end umbra with a signal:
+SIGSEGV, SIGILL, SIGBUS, SIGFPE or SIGABRT. The shell then says little, and in
+a container the core dump is usually out of reach. So umbra writes a report on
+stderr first (`apps/umbra/crash_report.h`):
 
-1. The thread that receives the signal lists the other threads from
+- the signal, its reason, and the addresses involved;
+- the version and the build;
+- the stack, the calls that the thread was in. Each has its object, its
+  function, and its offset in both;
+- the build ID of each object, from which `llvm-symbolizer` finds the files
+  and the lines later.
+
+The handler runs in the middle of anything, perhaps while a thread holds a
+lock. That decides how it works:
+
+1. It runs on a stack of its own, so it reports a stack overflow too.
+2. It writes from fixed buffers, and calls almost only what is safe in a
+   signal handler.
+3. It starts from the registers that the signal interrupted. LLVM's libunwind
+   walks the stack by the call frame information that the compiler writes
+   beside the code. So it needs no frame pointers.
+4. Abseil's symbolizer names the functions from each object's symbol table,
+   without malloc. `dladdr` names those that it does not find, when the object
+   exports them ([0034](adr/0034-stack-reports-name-their-functions.md)).
+5. It restores the signal's default action, and raises the signal again. So
+   the core dump and the exit status are those of a crash without a report.
+
+A few of these calls, `dladdr` and the unwinder among them, may wait for a lock
+that another thread holds. A watchdog, SIGALRM after ten seconds, ends the
+process then. It has a gap. The kernel chooses the thread that takes the alarm.
+When that is the thread that reports, the alarm does not cut the report short,
+because the fatal signals are blocked there. Nothing else bounds such a wait.
+
+**The thread stacks.** A render that seems stuck has not crashed. SIGUSR1 has
+umbra write the stacks of all its threads on stderr, and carry on. SIGQUIT
+(Ctrl-\) writes them, and then ends umbra
+([0033](adr/0033-diagnostic-signals-are-handled-in-process.md)). A thread can
+walk only its own stack. So the report takes these steps:
+
+1. The thread that receives the signal lists the others, from
    `/proc/self/task`.
-2. It asks each of them with a signal of its own (`rt_tgsigqueueinfo`).
-3. Each thread walks its stack into a slot of its own.
+2. It asks each of them with a signal of its own.
+3. Each thread walks its stack into a place of its own. No lock is taken.
 4. The first thread writes them all once they have answered, or after three
-   seconds. It lists a thread that has not answered with `no answer`.
+   seconds. A thread that has not answered is listed with `no answer`.
 
-No lock is taken. The request carries the report's generation, so a late
-answer never overwrites a later report's slot. The signals interrupt
-blocking calls, which return `EINTR` even with `SA_RESTART`. umbra's own
-calls retry on `EINTR`, so asking for the stacks never breaks a connection
+`apps/umbra/thread_stacks.cc` explains the details, such as an answer that
+comes too late. The render node that `umbra render` forks may write its stderr
+through its coordinator node. Its SIGQUIT report then goes to the terminal
+itself ([A render](#a-render)).
+
+These signals interrupt blocking calls, which may then return `EINTR`. umbra's
+own calls try again, so asking for the stacks never breaks a connection
 ([CONTRIBUTING.md](../CONTRIBUTING.md#interrupted-system-calls)).
 
 ### Bridges to third-party libraries
 
-A bridge, `umbra::base::bridge::<dependency>`, makes one dependency
-ergonomic for umbra. It shares among the modules the work of keeping umbra's
-rules at that dependency's calls. For example, it turns a call that throws
-into one that returns `std::expected`. A bridge is not a gateway. Any module
-may call a dependency directly, and uses its bridge when the bridge offers
-what it needs ([0032](adr/0032-a-bridge-is-not-a-gateway.md)). Only the
-bridges and the render delegate are built with exceptions and RTTI. umbra's
-logic stays outside the bridges
-([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)). Each bridge
-is described in [src/base/bridge/README.md](../src/base/bridge/README.md).
+Each library that umbra uses has habits of its own. One throws exceptions, one
+prints its errors, one hands out objects that the caller has to release. A
+bridge, `umbra::base::bridge::<dependency>`, makes one of them fit umbra's
+rules, once for all the modules. It sets the library up, returns its failures
+as `std::expected`, sends its messages to umbra's log, and owns what it hands
+out.
+
+- **A bridge is not a gateway.** Any module may call a dependency directly. It
+  uses the bridge when the bridge offers what it needs
+  ([0032](adr/0032-a-bridge-is-not-a-gateway.md)). Imath is the exception
+  ([Math](#math)).
+- **A bridge holds no logic of umbra.** Algorithms and policies belong to the
+  modules ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)).
+- **Exceptions stay inside.** The bridges are built with exceptions and RTTI.
+  Outside them, only `delegate`, `ies`, `commit` and `session` of the render
+  frontend are.
+
+[src/base/bridge/README.md](../src/base/bridge/README.md) lists the bridges.
 
 ### Color
 
-ACEScg is the reference color space. OpenColorIO, through its bridge,
-converts every color the delegate syncs from the color space it was
-authored in. It uses the config that `$OCIO` names, or else OpenColorIO's
-built-in CG config ([0007](adr/0007-spectral-rendering-from-acescg.md)).
+A color in a scene is three numbers. Light is something else: an amount at
+each wavelength, a spectrum. umbra follows light as spectra, so a color changes
+form several times on its way from the scene to a file:
 
-Light is carried as spectra. Each sample of a pixel draws the four
-wavelengths of its path
-([0050](adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md)). The
-ACEScg color the path meets is uplifted to its spectrum at those
-wavelengths. The observer reduces the spectra to CIE XYZ, which the film's
-`color` holds. XYZ is what every device, the wire, the product film and a
-checkpoint hold. A checkpoint says so, so a film of RGB is never resumed
-into one of XYZ.
+```text
+  the scene     any color space
+      │  1. OpenColorIO
+      ▼
+  render data   ACEScg
+      │  2. the uplift
+      ▼
+  a path        a spectrum, at four wavelengths
+      │  3. the observer
+      ▼
+  the films     CIE XYZ  ──▶ the wire, the checkpoint
+      │  4. ShowPlane
+      ▼
+  the image     ACEScg   ──▶ the denoiser, the display, the file
+```
 
-Each device holds its own copy of the tables this reads, the uplift's and
-the observer's. They take about 1.2 MB. umbra computes them as it builds,
-and embeds them in the executable and in the GPU module
-(`src/render/backend/spectrum/README.md`). The coordinator node turns XYZ into ACEScg in
-one place, `image::ShowPlane`
-(`include/umbra/coordinator/image/film_color.h`). It does so before the
-denoise, the display and the product's file. The file's `chromaticities` say
-that its colors are ACEScg. The render vars that hold no light, the albedo,
-the depth and the normal, are kept as they are.
+1. **Into ACEScg.** ACEScg is the one color space of umbra's scene data.
+   OpenColorIO converts every color as the scene syncs, from the color space
+   that it was authored in. The config is the one that `$OCIO` names, or else
+   OpenColorIO's built-in CG config
+   ([0007](adr/0007-spectral-rendering-from-acescg.md)).
+2. **Into a spectrum.** Each path draws four wavelengths
+   ([0050](adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md)). Where it
+   meets a color, the uplift gives a smooth spectrum of that color, at those
+   wavelengths.
+3. **Into CIE XYZ.** The observer, the curves of an average eye, turns the
+   light of a path into three numbers, X, Y and Z. The films hold them, on
+   every device, on the wire, in the product film and in a checkpoint. The
+   checkpoint's file says so.
+4. **Back into ACEScg.** The coordinator node does this in one place,
+   `image::ShowPlane` (`include/umbra/coordinator/image/film_color.h`), before
+   the denoise, the display and the file. The file's `chromaticities` say that
+   its colors are ACEScg.
 
-Movies leave ACEScg
-through the config's display `Rec.2100-PQ - Display` and its view
-`ACES 2.0 - HDR 1000 nits (P3 D65)`
-([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). Color
-spaces, the config and the transforms between them are explained in
-`include/umbra/base/bridge/ocio/ocio.h`.
+The render vars that hold no light do not change: the albedo, the depth and
+the normal.
+
+Steps 2 and 3 read tables, about 1.2 MB in all. umbra computes them as it is
+built, and embeds them in the executable and in the GPU module. Each device
+holds its own copy
+([src/render/backend/spectrum/README.md](../src/render/backend/spectrum/README.md)).
+
+A movie takes one step more. A screen cannot show all the light that a file
+holds. So the config's display `Rec.2100-PQ - Display`, with its view
+`ACES 2.0 - HDR 1000 nits (P3 D65)`, fits the light to one that can show 1000
+nits ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)).
+
+`include/umbra/base/bridge/ocio/ocio.h` explains color spaces and configs, and
+`include/umbra/base/colorimetry/colorimetry.h` why three numbers describe a
+color.
 
 ### Materials
 
-A material reaches the delegate as a Hydra material network. Its nodes are
-MaterialX nodes, UsdPreviewSurface or OSL shaders. It leaves the delegate as
-a neutral network: nodes, parameters and connections in umbra's types, with
-its colors in ACEScg. Some meshes have no material, or one that does not
-translate. Such a mesh renders with its `displayColor`, or else with 18%
-gray ([0008](adr/0008-materials-cross-as-neutral-networks.md)). The material
-model is explained in `include/umbra/render/frontend/delegate/material.h`.
+A material says what a surface does with light. A stage builds one from small
+parts, a network of nodes: MaterialX nodes, UsdPreviewSurface or OSL shaders.
+The devices know none of these libraries. So the material changes form twice:
+
+1. **The sync** makes it a neutral network: nodes, parameters and connections
+   in umbra's types, with its colors in ACEScg
+   ([0008](adr/0008-materials-cross-as-neutral-networks.md)).
+2. **Each device's commit** finds one number per channel in the network, the
+   base color: how much light the surface sends back
+   (`include/umbra/render/backend/material/base_color.h`).
+
+Every surface then renders matte, in its base color. Not every material gives
+one. The base color is 18% gray in these cases:
+
+- the mesh has no material, or one that does not translate;
+- the color comes from another node, such as a texture or a value stored on
+  the mesh. The mesh's own `displayColor` is such a value;
+- the surface is an OSL shader, or a node that umbra does not read.
+
+`include/umbra/render/frontend/delegate/material.h` explains the material
+model.
 
 ### Math
 
-umbra's code names umbra's math types, those of the `math` module,
-`umbra::base::math`. Points, vectors, directions, normals and transforms are
-typed by their coordinate space
-([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)). 2D
-values, projections, boxes and rotations are typed so too
+A place, a move and a facing are all three numbers, and the numbers mean
+something only in one coordinate space. Mix two spaces, and the image is wrong
+with no error. So the types of `umbra::base::math` say what a value is and
+which space it is in
+([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)). Three
+mistakes do not compile:
+
+- a value used in the wrong space;
+- a normal carried by a transform as if it were a vector;
+- a cosine taken with a vector whose length is not 1.
+
+Points, vectors, directions and normals are typed so. So are transforms, 2D
+values, projections, boxes and rotations
 ([0067](adr/0067-the-rest-of-imath-carries-its-space.md)).
 
-Imath is the framework underneath, from the delegate down to the GPU
-kernels. nvcc compiles Imath's `IMATH_HOSTDEVICE` functions for those
-kernels. No module but `math` and the bridges names Imath, and
-`checks/imath.py` checks it. Gf types stay at the Hydra boundary. The
-delegate converts them where it reads them. Some libraries fix a layout,
-such as Embree, OptiX and OpenEXR. umbra converts at each such crossing
+Imath is the library underneath, from the render delegate down to the GPU
+kernels, which nvcc compiles with Imath's `IMATH_HOSTDEVICE` functions. Every
+operation that Imath has forwards to Imath's. No module but `math` and the
+bridges names Imath, which `checks/imath.py` checks
 ([0019](adr/0019-imath-is-the-math-framework.md)).
-The rules are in [CONTRIBUTING.md](../CONTRIBUTING.md#math).
+
+Other libraries have types of their own, and umbra converts at each crossing.
+Gf, OpenUSD's, stays at the Hydra boundary: the render delegate converts it as
+it reads. Embree, OptiX and OpenEXR fix the layout of what they take.
+
+The rules are in [CONTRIBUTING.md](../CONTRIBUTING.md#math), and
+[src/base/math/README.md](../src/base/math/README.md) says where a newcomer
+starts.
 
 ### Single-source code
 
-Single-source code is written once and runs on every device. It covers:
+All the devices render samples of one image, and umbra averages them. So a CPU
+and a GPU have to compute the same light. If each had source code of its own,
+the two would drift apart. So the code that both need is written once, and
+compiled twice:
 
-- the sampler;
-- a path's wavelengths and their reduction to a color;
-- camera rays;
-- the pixel filter and the film's accumulation;
-- the lights and their sampling;
-- the path tracer's light.
+```text
+                     ┌─ clang ─▶ the CPU devices
+  one source file ───┤
+                     └─ nvcc ──▶ the GPU module
+```
 
-It is marked `UMBRA_HOST_DEVICE`. clang compiles it for the CPU devices and
-nvcc for the GPU module. It lives in the modules of the render backend:
-`sampler`, `density`, `spectrum`, `camera`, `pixel`, `light`, `material` and
-`integrator`. The devices stand on them. Each device backend supplies only
-the trace of a ray
-([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)).
+Its functions are marked `UMBRA_HOST_DEVICE`
+(`include/umbra/base/core/single_source.h`). It lives in the modules of the
+render backend, on which the devices stand
+([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)):
 
-The path tracer is written so too, as wavefront stages joined by path queues
-([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)).
-What a wavefront stage computes for one path is single-source, except
-intersection and OSL shading. How the paths are laid out, queued and
-scheduled is each device backend's own code
-([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
+| What it computes | Module |
+| --- | --- |
+| The random numbers | `sampler` |
+| How likely each sample was | `density` |
+| A path's wavelengths, and their color | `spectrum` |
+| The camera's rays | `camera` |
+| Where a sample lands in its pixel, and how it joins the film | `pixel` |
+| The lights, and the points drawn on them | `light` |
+| How a matte surface scatters light | `material` |
+| The light that a path finds, and how the path goes on | `integrator` |
+
+`math`, `colorimetry`, the typed numbers of `quantity` and the layout of a
+film are single-source too.
+
+Each device backend supplies the rest
+([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md),
+[0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)):
+
+- the trace of a ray, by Embree or by OptiX;
+- how the paths are laid out, queued and scheduled.
 
 ### Determinism
 
-A frame's image depends on three things alone: the stage, the frame, and
-the frame's number in the run. It does not depend on the history of the
-session that renders it. Take two frames on one CPU device: one synced
-after the frames before it, in order, and one jumped to straight. They give
-the same image, up to the order of the running means
-(`tests/render/frontend/session/session_test.cc`).
+Several render nodes render samples of one frame, and a run may stop and go on
+later. That works only when a sample is the same whoever renders it, and
+whenever. So a frame's image depends on three things alone: the stage, the
+frame, and the frame's number in the run. Two renders of it agree up to the
+rounding of floats, since the samples may join the means in another order.
 
-The sampler is seeded by the pixel, the pass and the frame's number alone.
-The coordinator node numbers the run's frames from 0, in the order of their
-time codes. It announces each frame by its number. So every render node, and
-a resumed run, draw the same samples of a frame. Two frames of a run draw
-different samples.
+**The samples.** The sampler is seeded by the pixel, the pass and the frame's
+number alone. The coordinator node numbers the run's frames from 0, in the
+order of their time codes, and announces each frame by its number. So every
+render node, and a resumed run, draw the same samples of a frame. Two frames
+of a run draw different ones.
 
-The number is the run's own. The first frame of every run is number 0. So
+The number is the run's own, and the first frame of every run is number 0. So
 the first frames of two runs draw the same samples. Two tasks of a penumbra
-job are such runs, of one frame each by default. A frame rendered by a run
-over other frames may draw other samples.
+job are such runs, of one frame each by default. One frame rendered by two
+runs over different frames may draw other samples.
 
-Dicing is a function of the frame's view. An id means something only inside
-the process that gave it. Nothing a pass computes depends on an id's value
-or order.
+**The history.** What a session rendered before does not change a frame. A
+render node may join at frame 3, and renders it as one that has rendered
+frames 1 and 2 (`tests/render/frontend/session/session_test.cc`). For that,
+dicing follows from the frame's view alone, and nothing that a pass computes
+depends on the value or the order of an id.
 
-OpenUSD names a stage's native instance prototypes (`/__Prototype_1`, ...)
-in the order composition registers them. That order varies from process to
-process, unless `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` is 1. Render nodes
-that open the same stage must agree on those names, so umbra requires the
-variable. Before a command that does work (`devices`, `render`, `join`,
-`encode`), `main` (`apps/umbra/main.cc`) checks that the variable is 1.
-Otherwise it stops with a usage error that says why and how to set it.
+**The names.** OpenUSD shares the prims that a stage places many times, and
+names each shared one (`/__Prototype_1`, ...). It names them in the order that
+its threads find them, which varies from process to process. Render nodes that
+open the same stage must agree on the names. OpenUSD orders them alike only
+when `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` is 1, so umbra requires it:
 
-umbra cannot set the variable itself. OpenUSD reads each of its settings
-once, as its libraries load, before `main`, and keeps the value. So a
-variable set in `main` reaches neither the process nor the child of its
-fork. The devcontainer, the deps and release images, every test
-(`umbra_add_test`) and the macro benchmarks set it.
+- `main` (`apps/umbra/main.cc`) checks it before `devices`, `render`, `join`
+  and `encode`. Otherwise umbra stops with a usage error that says why, and
+  how to set it.
+- umbra cannot set it. OpenUSD reads each of its settings once, as its
+  libraries load, before `main`. A variable set in `main` reaches neither the
+  process nor the child that it forks.
+- The devcontainer, the deps and release images, every test
+  (`umbra_add_test`) and the macro benchmarks set it.
 
 ### Threads
 
-oneTBB is the one thread pool. Each CPU device renders on an arena bound to
-its node. OpenImageIO and Open Image Denoise run on oneTBB too
-([0001](adr/0001-onetbb-thread-pool.md)). Hydra syncs the prims in parallel
-on oneTBB. The sync of a subdivision mesh refines its faces in parallel
-within it.
+oneTBB is the one thread pool of a process
+([0001](adr/0001-onetbb-thread-pool.md)). Two pools would each start a thread
+per core, and the threads would push each other off the cores. These share it:
 
-On a render node, every device commits and renders from a host thread of
-its own. That thread lives for the whole render (`frames` runs them). A
-GPU's host thread sleeps while a batch runs, since the GPU module makes each
-device's context with `cudaDeviceScheduleBlockingSync`. So it does not spin
-on a core the CPU device could use
+- each CPU device, on an arena bound to its node. An arena is a group of the
+  pool's threads that works on one thing;
+- the sync, in which Hydra converts many prims at once, and a subdivision mesh
+  many faces at once;
+- OpenImageIO and Open Image Denoise.
+
+The threads that wait, for a network, a disk or a device, are not the pool's.
+umbra starts each of them, and names it for what it does.
+
+The threads of a render node:
+
+| Thread | What it does |
+| --- | --- |
+| The one that serves the run | Receives the coordinator node's messages |
+| `device-<n>` | Commits and renders on one device, for the whole run |
+| `frames` | Starts the threads of the devices, and waits for them |
+| `frame` | Syncs and commits each frame |
+| `films` | Merges and sends the partial films |
+| `heartbeat` | Posts a heartbeat every second, from the start of the run |
+| `outbox` | Sends every small message posted, such as a request for passes |
+
+No device waits for the network. A device that needs passes leaves word, and
+goes on: the outbox sends the request. The feeds of a frame share one lock,
+which a device holds before and after a batch, only to read and update their
+state (`src/network/service/frame_feeds.h`). The count of the passes in a host
+film is read without the film's lock. So no device waits for another that
+hands its film over.
+
+The thread of a GPU sleeps while a batch runs, since the module makes the
+GPU's context with `cudaDeviceScheduleBlockingSync`. So it takes no core from
+the CPU device
 ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
-The render node's other threads are these:
 
-- the thread that serves the run reads its connection;
-- `frame` syncs and commits each frame;
-- `films` sends its partial films;
-- `heartbeat` posts its heartbeats, from the run on;
-- `outbox` sends every small message posted, its devices' block requests
-  and film requests included, so that no device waits on a send.
+The threads of a coordinator node:
 
-The render node's feeds share one lock. A device takes it before and after
-each batch, only to read and update the feeds' state. Under it, the feeds
-decide whether a partial film is due from the passes handed over. Each host
-film keeps the count of its passes beside its own lock. So the feeds read it
-without waiting for a device that hands its film over, and no device waits
-for another's hand-over.
+| Thread | What it does |
+| --- | --- |
+| The one that runs the render | Answers the render nodes, and folds their films |
+| `accept` | Accepts the connections of render nodes |
+| `heartbeat` | Posts the heartbeats to the outboxes |
+| `outbox`, one per render node | Sends what is posted to that render node, so that no other thread waits on a send |
+| `send watch` | Finds a send that no longer moves |
+| `write` | Denoises and writes a frame while the next one renders |
+| `checkpoint` | Writes the periodic checkpoints |
+| `announcer` | Announces the cluster, with `--cluster` |
+| `stderr-relay` | Passes on what the forked render node writes, when it writes through its parent |
 
-The coordinator node's threads are these:
+Two more run in either process:
 
-- the thread that runs the render answers its render nodes;
-- `accept` accepts render nodes;
-- `heartbeat` posts its heartbeats to the outboxes;
-- `outbox`, one per render node in the run, sends what the render's thread
-  and `heartbeat` post to that render node, so that neither waits on a
-  send;
-- `send watch` watches the outboxes' sends;
-- `write` writes each frame while the next renders;
-- `checkpoint` writes its periodic checkpoints;
-- `announcer` announces its cluster.
+- `progress`, one for each phase whose progress shows. It draws the line.
+- `wait sampler`, while a phase reads or writes files, or devices render. It
+  looks at the other threads, every 10 ms or every 100 ms, to find waits that
+  the kernel's counters miss
+  ([0076](adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md)). A
+  render node's heartbeat carries what it found
+  ([0077](adr/0077-a-hello-names-the-render-nodes-host.md)).
 
-Each phase whose progress line is shown has a timer thread of the app's
-sink that writes the line (`progress`).
+**What a thread does first.** Some state belongs to one thread alone. So each
+thread that umbra starts, and each thread that enters a CPU device's arena,
+sets it up (`include/umbra/base/thread/thread_setup.h`):
 
-Each process has one more thread while it meters a phase's IO, and while a
-render node's devices render: `wait sampler`. It samples the other threads'
-waits on FUSE mounts, every 10 ms in a metered phase and every 100 ms in a
-render
-([0076](adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md)).
-A render node's heartbeat carries what its sampler caught. The coordinator
-node's IO line counts those of the render nodes of its machine
-([0077](adr/0077-a-hello-names-the-render-nodes-host.md)).
-
-Every thread first configures itself (`thread`'s `thread_setup.h`). So does
-every oneTBB pool thread as it enters a device's arena. A thread
-configures two things:
-
-- its floating-point configuration (flush-to-zero, denormals-are-zero);
-- the alternate signal stack (`signal_stack.h`) that the crash report of
-  `apps/umbra` runs on.
-
-Each thread umbra starts then names itself after what it does (`progress`,
-`accept`, `device-0`). An observer of an arena names the oneTBB pool
-threads `tbb-worker-<n>`. It does so as they first enter the main thread's
-implicit arena or a device's arena. A pool thread that only ever serves
-another thread's arena, or a library's, keeps `umbra`. The main thread keeps
-the program's name. `top -H`, a debugger and the thread stacks show these
-names.
+- how it computes with numbers very close to zero: they become zero, since
+  they are slow;
+- the stack on which a crash is reported;
+- its name, which `top -H`, a debugger and the thread stacks show. The threads
+  of oneTBB's pool are `tbb-worker-<n>`. One that has only served an arena
+  that umbra does not watch, such as a library's, keeps the name `umbra`. The
+  main thread keeps the program's name.
 
 `umbra render` forks its render node before any thread starts, oneTBB's
 included. Each of the two processes starts its own threads after the fork.
@@ -2456,55 +2829,59 @@ included. Each of the two processes starts its own threads after the fork.
 
 ### Safety
 
-The compiler and the analyzers enforce the code's safety guarantees:
+C++ lets a program read memory that is gone, or share data between threads
+with no lock, and says nothing. umbra finds such mistakes in three ways: as it
+compiles, as its tests run, and as it runs.
 
-- no unchecked buffer access outside regions justified by a `// SAFETY:`
-  comment;
-- lifetime and nullability annotations;
-- Clang Thread Safety Analysis;
-- explicit conversions;
-- sanitizers, which CI runs every night and on a release.
+**As it compiles**, the compiler and the analyzers check:
 
-None of them sees the invariants that hold between structures. Examples are
-the passes a ledger holds and the render nodes that hold them, or a film
-and the write or send that reads it. `UMBRA_ASSERT` asserts such an
-invariant where it lives, and it is on in every build. A broken invariant
-ends the process with its line and a crash report. Without it, a frame
-could be corrupted silently, or a run could hang.
+- that no buffer is read without a check, outside regions that a `// SAFETY:`
+  comment justifies;
+- lifetimes and nullability, which annotations declare;
+- the locks, by Clang's Thread Safety Analysis;
+- that every conversion that can lose a value is explicit.
 
-The hot path uses `UMBRA_DEBUG_ASSERT`, which Release compiles out. The
-public functions of the rendering modules state their contracts with it,
-as `UMBRA_EXPECTS` and `UMBRA_ENSURES`. Examples are uniforms within
-[0, 1], directions of unit length, densities above 0, and finite values
-([0059](adr/0059-invariants-no-type-expresses-are-asserted.md)).
+**As its tests run**, sanitizers find what the compiler cannot see: bad memory
+accesses, undefined behavior, data races, and a wait on the hot path. CI runs
+them every night and on a release.
 
-ClusterFuzzLite fuzzes umbra's own parsers of bytes from outside its
-build. From the network, it fuzzes:
+**As it runs**, assertions check what no type expresses
+([0059](adr/0059-invariants-no-type-expresses-are-asserted.md)):
 
-- the mDNS records decoder;
-- the framing, handshake and cluster token's messages of a cluster's
-  connections;
-- the decoders of the messages of a run that cross those connections
-  (`include/umbra/network/protocol/protocol.h`).
+- `UMBRA_ASSERT` checks an invariant between structures, such as that a render
+  node holds the passes that the ledger says it holds. It is on in every
+  build. A broken one ends umbra with its line and a crash report. Otherwise,
+  a frame could be wrong in silence, or a run could hang.
+- `UMBRA_DEBUG_ASSERT` is for the hot path, and a Release build leaves it out.
+  The rendering modules state their contracts with it, as `UMBRA_EXPECTS` and
+  `UMBRA_ENSURES`: a uniform number lies within [0, 1], a direction has the
+  length 1, a density is above 0, a value is finite.
 
-From files, it fuzzes the photometry and the TILT data of IES profiles, and
-the parts of a checkpoint
-([CONTRIBUTING.md](../CONTRIBUTING.md#fuzz-targets)). The rules are in
-[CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules). The security
-requirements they serve, the threat model and the assurance case are in
-[docs/security.md](security.md).
+**Input from outside** is checked, and never asserted. ClusterFuzzLite gives
+umbra's own parsers a great many made-up inputs, to find one that breaks them:
+
+| Where the bytes come from | What is fuzzed |
+| --- | --- |
+| The network | The mDNS records; the framing and the handshake of a connection, the cluster token's messages included; the messages of a run |
+| Files | The photometry and the TILT data of IES profiles; the parts of a checkpoint |
+
+[CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules) holds the rules, and lists
+the [fuzz targets](../CONTRIBUTING.md#fuzz-targets).
+[docs/security.md](security.md) holds the security requirements, the threat
+model and the assurance case.
 
 ### Formats that outlive a build
 
-A cluster runs one build, and the handshake refuses a peer of another
-([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)). So the protocol
-between a coordinator node and its render nodes has no version. Any change
-to its messages takes nothing but a new build
-([0057](adr/0057-the-protocol-has-no-version-of-its-own.md)). A few formats
-are read by another build, or by another program, than the one that wrote
-them. They stay still from one build to the next, and a change to one is a
-decision of its own. The line of `umbra render --dry-run` is not among
-them: penumbra reads it from its own release, and refuses another build's.
+Most of umbra's formats are free to change. A cluster runs one build, and the
+handshake refuses another
+([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)). So the protocol has no
+version, and a change to its messages takes nothing but a new build
+([0057](adr/0057-the-protocol-has-no-version-of-its-own.md)).
+
+A few formats are read by another build, or by another program, than the one
+that wrote them. They stay still from one build to the next, and a change to
+one is a decision of its own. A change is two-way when it can be undone at no
+cost to anyone, and one-way when it cannot:
 
 | Format | Read by | Where | A change |
 | --- | --- | --- | --- |
@@ -2514,65 +2891,59 @@ them: penumbra reads it from its own release, and refuses another build's.
 | The run directory's file names: `checkpoint`, `stats.<frame>.json`, and the directory's own, `<a>-<b>` or `<a>-<b>x<step>` | penumbra, which reads a task's run directory ([0056](adr/0056-a-tasks-run-directory-decides-its-state.md)) | `src/coordinator/directory/`, `src/coordinator/checkpoint/`, `apps/umbra/stats_report.cc`, `apps/penumbra/penumbra/commands/run_directory.py` | Two-way. penumbra is released with umbra |
 | The stats file's schema, its `schema` field | Scripts, run after run, and `umbra stats` of the same build | `apps/umbra/stats_report.cc`, [apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures) | Two-way. `schema` is 1 while umbra is 0.X.Y, and a change keeps it. From 1.0, a change other than a new field bumps it |
 
-A checkpoint is not among these formats. A resume demands the build that
-wrote the checkpoint
-([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)). penumbra pins
-each job's image by digest, so that the job's resumes run that build
-([0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)).
+Two formats look as if they belonged here, and do not:
+
+- **A checkpoint.** A resume demands the build that wrote the checkpoint
+  ([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)). penumbra pins each
+  job's image by digest, so that the job's resumes run that build
+  ([0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)).
+- **The line of `umbra render --dry-run`.** penumbra reads it from its own
+  release, and refuses another build's.
 
 ### Builds and CI
 
-Development and CI run through forge (`python3 -m forge`, `forge/`). forge
-has one command per domain (build, check, bench, image, release, ...).
-Each way to run a command is a flavor that an option selects, such as
-`check --all` or `bench --compare`. One table (`forge/commands.py`) holds
-the commands, their flavors and options. The command line, its help and
-the bash completion are written from that table.
+Developers and CI run the same commands, so what passes on one side passes on
+the other. They run them through forge (`python3 -m forge`, `forge/`). forge
+has one command per domain, such as build, check, bench, image or release. An
+option selects each other way to run it, such as `check --all` or
+`bench --compare`. One table (`forge/commands.py`) holds the commands and their
+options. The command line, its help and the bash completion are written from
+it.
 
-`check --since BASE` runs only the tests a change can affect
-(`forge/test_selection.py`). It follows two graphs:
+A full check takes long, so three things cut the work of a small change:
 
-1. The include graph that `lint --since` uses (`checks/affected.py`) leads
-   from the changed files to the targets that compile them.
-2. The target graph that CMake writes leads from those targets to the test
-   executables that depend on them.
+- **Fewer tests.** `check --since BASE` runs only the tests that a change can
+  affect (`forge/test_selection.py`). It follows the include graph from the
+  changed files to the targets that compile them (`checks/affected.py`). From
+  there, it follows CMake's target graph to the tests that depend on them. It
+  helps a developer, and is never the gate.
+- **Fewer jobs.** CI sees the repository as a table of components, each with
+  its paths and the checks that a change to it needs (`forge/changes.py`). So
+  a change of documents builds nothing.
+- **Less work per job.** Every CMake preset compiles through ccache, so a build
+  recompiles only the files whose source, flags or compiler changed. CI keeps
+  that cache between runs, and clang-tidy's results too
+  (`checks/clang_tidy_cache.py`).
 
-A narrowed run is never the gate.
+CI runs in the deps image, which holds the toolchain and the dependencies. It
+checks more as a change moves on:
 
-The checks (`checks/`) report each failure as prose on stderr. On request
-(`lint --json`), they also report it as a JSON record of its file, line,
-rule and message. Both come from one structured failure
-(`checks/report.py`). The clang-tidy, clang-query, pylint and actionlint
-findings are read back from the tools' output into the same record. ctest
-writes the tests' JUnit report (`check --junit`). A lint or test job that
-fails turns these records into its summary and keeps them as artifacts.
+| When | What runs |
+| --- | --- |
+| A pull request into `develop` | The debug build with every test, on amd64, and the lint of what it changes, when its components need them. No sanitizer. |
+| A push to `develop` | The debug build with every test, on both architectures, when its components need it. |
+| Every night, when `develop` holds more than documents since the last night that passed | Every check: every test in the debug and release builds and under each sanitizer, on both architectures, the lint of every file, the fuzzing, and the scan for known vulnerabilities. A night that fails opens an issue. |
+| A release pull request into `main` | Every check too. |
 
-Every CMake preset compiles through ccache, which the toolchain image
-carries. So a build recompiles only the files whose source, flags or
-compiler changed. CI runs through forge in the deps image. The repository
-is a table of components, each with its paths and the checks a change to
-it needs (`forge/changes.py`). A change runs only the checks of the
-components it touches, so a change of documents builds nothing. Each check
-job keeps its preset's compiler cache between runs. The `lint-cpp` job
-keeps clang-tidy's results (`checks/clang_tidy_cache.py`). So a change to
-one file recompiles and reanalyzes little more than that file.
+Every test and every CI job has a time limit, so a hang ends it. The coverage
+and the benchmarks inform, and gate nothing.
 
-CI checks more as a change moves on:
+A check reports each failure as prose on stderr. With `lint --json`, it also
+reports it as a JSON record of its file, line, rule and message. Both come from
+one structured failure (`checks/report.py`). `check --junit` has ctest write a
+JUnit report. A job that fails turns these into its summary, and keeps them as
+artifacts.
 
-- A pull request into `develop` runs the debug build with every test, and
-  the lint of what it changes, when its components need them. It runs no
-  sanitizer.
-- A push to `develop` runs the debug build with every test, on both
-  architectures, when its components need it.
-- A nightly run on `develop` runs every check, when `develop` holds more
-  than documents since the last night that passed. That is every test in the
-  debug and release builds and under each sanitizer, on both architectures.
-  It is also the lint of every file, the fuzzing and the scan for known
-  vulnerabilities. A night that fails opens an issue.
-- A release pull request into `main` runs every check too.
-
-Every test and every CI job has a time limit, so a hang ends it. Some jobs
-inform and gate nothing: the coverage and the benchmarks of `benchmarks/`.
 These documents hold the details:
 
 - CONTRIBUTING.md holds the commands and the tests' limits
@@ -2585,11 +2956,16 @@ These documents hold the details:
 
 ### Code that teaches
 
-Each C++ file opens with a description that teaches the theory it
-implements. Each shared concept has one owner file the others point at
-([0020](adr/0020-code-teaches-rendering-theory.md); see
-[CONTRIBUTING.md](../CONTRIBUTING.md#documentation)). Every comment and
-document is plain and in the present tense. That means prose a newcomer
-understands on the first read, the answer first, and plain words before the
-formula ([0072](adr/0072-comments-and-documents-are-plain-and-say-what-is.md); see
-[Writing](../CONTRIBUTING.md#writing)).
+umbra is also a way to learn how a renderer works, so its code teaches what it
+implements ([0020](adr/0020-code-teaches-rendering-theory.md)). Each C++ file
+opens with a description that explains the problem, the idea and the theory.
+Each concept that several files share has one owner file, which explains it in
+full, and the others point at it. [GLOSSARY.md](../GLOSSARY.md) names the owner
+of each.
+
+Every comment and document is plain and in the present tense. A newcomer
+understands it on the first read: the answer comes first, and plain words come
+before the formula
+([0072](adr/0072-comments-and-documents-are-plain-and-say-what-is.md)). The
+rules are in [Documentation](../CONTRIBUTING.md#documentation) and
+[Writing](../CONTRIBUTING.md#writing).
