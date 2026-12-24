@@ -1,23 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The coordinator node's announcement of its cluster on the network. It claims
-// the cluster's name by probing. Then it announces the name, and answers the
-// queries for it from a thread of its own while the coordinator node renders.
-// It withdraws the name when the run ends. It drives the state machine of
-// include/umbra/network/discovery/responder.h over the sockets of
-// include/umbra/base/bridge/mdns/socket.h. responder.h explains probing,
-// announcing and answering. include/umbra/network/discovery/cluster.h explains
-// what a cluster is, and what its TXT record holds.
+// What keeps a cluster's name announced on the network while its coordinator
+// node directs a render. An Announcer claims the name when it starts, answers
+// the render nodes that look for it, and gives the name up when it is
+// destroyed.
 //
-// Each socket sends the instance with its own interface's address as the A
-// record. A render node on that link reaches the coordinator node at that
-// address (RFC 6762, section 15).
+// The coordinator node has other work than to answer queries. So the Announcer
+// has a thread of its own, which waits for messages and answers them for as
+// long as the run lasts.
+//
+// The Announcer decides nothing about the claim. It drives the state machine of
+// include/umbra/network/discovery/responder.h, which explains probing,
+// announcing and answering. It sends what the state machine says is due, and
+// hands it what the sockets hear. What a cluster is, and what its records hold,
+// is in include/umbra/network/discovery/cluster.h.
+//
+// One address per network. A machine may be on several networks, with an
+// address on each. The Announcer has one socket on each
+// (include/umbra/base/bridge/mdns/socket.h). The announcement that a socket
+// sends gives the address of that socket's own interface, since the machines of
+// that network may not reach the others (RFC 6762, section 6.2).
 //
 // Sources:
 // - S. Cheshire, M. Krochmal, "Multicast DNS", RFC 6762, IETF, 2013,
-//   https://www.rfc-editor.org/rfc/rfc6762; the addresses of a machine on
-//   several links (section 15).
+//   https://www.rfc-editor.org/rfc/rfc6762; the addresses that a message gives
+//   on each interface (section 6.2), goodbyes (section 10.1).
 
 #pragma once
 
@@ -43,8 +51,8 @@ namespace umbra::network::discovery {
 struct Service {
   // The cluster's name.
   ClusterName cluster;
-  // The TCP port where the coordinator node listens for its render nodes'
-  // control connections, from 1 to 65535.
+  // The TCP port where the coordinator node listens for its render nodes, from
+  // 1 to 65535.
   base::identity::Port port{};
 };
 
@@ -60,12 +68,12 @@ class Announcer {
   };
 
  public:
-  // One socket's messages, encoded once. The A record of each holds the
-  // socket's own address.
+  // One socket's messages, encoded once.
   struct Encoded {
     // The probe for the instance name.
     std::vector<std::byte> probe;
-    // The announcement, sent unsolicited or as an answer.
+    // The announcement, sent unsolicited or as an answer. Its A record holds
+    // the address of the socket's own interface.
     std::vector<std::byte> announcement;
     // The goodbye that withdraws the announcement.
     std::vector<std::byte> goodbye;
@@ -74,9 +82,9 @@ class Announcer {
   // Claims `service`'s cluster on `sockets`. base::bridge::mdns::OpenSockets
   // opened the sockets, and the Announcer takes them. It works in two parts:
   //
-  // 1. Start probes for the name on the caller's thread. That takes about a
-  //    second. Once the name is the coordinator node's, Start sends the first
-  //    announcement.
+  // 1. Start probes for the name on the caller's thread. That takes 0.75 to
+  //    1 s, or longer when another machine probes for the name too. Once the
+  //    name is the coordinator node's, Start sends the first announcement.
   // 2. A thread of the Announcer's own sends the second announcement, and
   //    then answers queries.
   //
@@ -100,9 +108,10 @@ class Announcer {
   Announcer(Announcer&&) = delete;
   Announcer& operator=(Announcer&&) = delete;
   // Stops the thread and withdraws the announcement. It sends a goodbye on
-  // every socket, which makes every cache forget the announcement at once
-  // (RFC 6762, section 10.1). A goodbye that the system fails to send is
-  // lost. The caches then forget the announcement when its TTL runs out.
+  // every socket. A render node then forgets the coordinator node at once, and
+  // other programs should within a second (RFC 6762, section 10.1). When the
+  // system fails to send the goodbye, they forget the announcement when its TTL
+  // runs out.
   ~Announcer();
 
   // The label of the host that the SRV record names, such as "render-01".

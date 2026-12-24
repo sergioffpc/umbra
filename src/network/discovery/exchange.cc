@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The waits and receives that the drivers of discovery share, declared in
-// src/network/discovery/exchange.h.
+// How a driver of discovery waits for messages and reads them.
+// src/network/discovery/exchange.h says what the drivers share.
 
 #include "exchange.h"
 
@@ -21,7 +21,7 @@
 namespace umbra::network::discovery::internal {
 namespace {
 
-// The port of every mDNS responder (RFC 6762, section 6).
+// The port that every mDNS responder sends from (RFC 6762, section 6).
 constexpr base::identity::Port kMdnsPort{5353};
 
 // Hands `datagram` to `sink` as a message, if the datagram is a
@@ -62,8 +62,9 @@ std::expected<void, base::core::Error> WaitUntil(
     std::span<const base::bridge::mdns::Socket> sockets,
     Clock::time_point deadline) {
   const Clock::time_point now = Clock::now();
-  // A deadline already past polls without waiting. Clock::time_point::max()
-  // waits the longest.
+  // When the deadline is already past, the wait is 0, and only looks whether a
+  // datagram has arrived. Clock::time_point::max(), no deadline, gives the
+  // longest wait.
   const Clock::duration left =
       deadline > now ? deadline - now : Clock::duration::zero();
   const auto wait = std::chrono::ceil<std::chrono::milliseconds>(

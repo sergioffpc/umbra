@@ -1,35 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The coordinator node's claim to the name of its cluster, as a state machine.
+// How the responder steps through a claim, and how it compares two probes.
 // include/umbra/network/discovery/responder.h explains probing, announcing and
 // answering.
 //
 // How Poll steps through the claim:
 //
-// 1. Probing. At each deadline, Poll sends a probe, until three are sent. At
-//    the deadline after the third, the name is the coordinator node's.
-// 2. Announcing. Poll sends the announcement at once, and once more a second
-//    later. Then the name is announced.
-// 3. Answering. Whenever an answer is due, Poll sends the announcement. One
-//    announcement answers every pending query, unsolicited or not.
+// 1. Probing. At each deadline, Poll returns a probe, until it has returned
+//    three. At the deadline after the third, the name is the coordinator
+//    node's.
+// 2. Announcing. Poll returns the announcement at once, and again a second
+//    later. The claim is then over.
+// 3. Answering. Whenever an answer is due, Poll returns the announcement. Every
+//    announcement answers all the queries that wait, since it holds all the
+//    records and everyone hears it.
 //
-// How the responder breaks a tie between two probes (RFC 6762, section 8.2):
+// How the responder breaks a tie between two probes (RFC 6762, section 8.2).
+// Both machines have to compare the same bytes, those of the records as they
+// travel in a message. But the bridge hands over decoded fields. So the
+// responder builds the bytes again:
 //
-// 1. It rebuilds the data of each record proposed for the name, both the
-//    coordinator node's and the rival's. The data is as on the wire,
-//    uncompressed:
-//    a. An SRV record holds its priority, weight, port and target name.
-//    b. A TXT record holds its strings, each after its length.
-// 2. The bridge decodes records into fields, so the responder rebuilds the
-//    bytes from those fields:
-//    a. The bridge drops an SRV record's priority and weight. The responder
-//       takes them as 0, as umbra's responder writes them.
-//    b. A TXT string with no value is rebuilt without its `=`.
-// 3. It sorts each side's records by type, then data. All records are of
-//    class IN.
-// 4. It compares the two sorted lists lexicographically, record by record.
-//    Equal lists are the coordinator node's own probe. The later list wins.
+// 1. An SRV record is its priority, weight, port and target name. The bridge
+//    leaves out the priority and the weight. The responder takes them as 0,
+//    which is what umbra writes. The name is written out in full, where a
+//    message may shorten it.
+// 2. A TXT record is its strings, each after its length. A string without a
+//    value is written without its `=`.
+// 3. It sorts each side's records by type, then by data.
+// 4. It compares the two sorted lists record by record, and byte by byte. Equal
+//    lists are the coordinator node's own probe. Otherwise the list that is
+//    later in that order wins.
 
 #include "umbra/network/discovery/responder.h"
 
@@ -81,8 +82,8 @@ constexpr seconds kTieBreakDelay{1};
 // between them (section 8.3).
 constexpr Responder::AnnouncementCount kAnnouncements(2);
 constexpr seconds kAnnouncementInterval{1};
-// The shortest time between two answers, and between two answers to probes
-// (section 6.2).
+// The shortest time between an announcement and an answer after it, and the
+// same for an answer to a probe (section 6).
 constexpr seconds kAnswerInterval{1};
 constexpr milliseconds kProbeAnswerInterval{250};
 // The bounds of the random delay before an answer to a question for a
@@ -308,7 +309,7 @@ std::optional<Outgoing> Responder::Poll(Clock::time_point now) {
         next_ = now + kProbeInterval;
         return Outgoing::kProbe;
       }
-      // The last probe is unanswered, so the name is the coordinator node's.
+      // Nobody answered the probes, so the name is the coordinator node's.
       state_ = ResponderState::kAnnouncing;
       next_ = now;
       return PollAnnouncements(now);
@@ -381,10 +382,10 @@ std::optional<Rival> Responder::ReceiveResponse(
   if (std::ranges::contains(rivals_, claim->rival)) {
     return std::nullopt;
   }
-  // Defends the name once per rival, at once. The cache-flush bit of the
-  // announcement makes every cache drop the rival's records. A defense at
-  // every announcement of the rival would have two coordinator nodes announce
-  // at each other without end.
+  // Announces the name again, once per rival. A render node then hears the
+  // coordinator node last, and goes by its records. An answer to every
+  // announcement of the rival would have two coordinator nodes announce at each
+  // other without end.
   ScheduleAnswer(now, kProbeAnswerInterval);
   rivals_.push_back(claim->rival);
   return claim->rival;

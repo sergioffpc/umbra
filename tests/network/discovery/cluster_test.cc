@@ -10,8 +10,8 @@
 // (include/umbra/base/core/build.h). The build is this binary's version and
 // the commit it was built from.
 //
-// A cluster's name is an instance label (RFC 6763, section 4.1.1). The tests
-// make one from such a label, and none from other text.
+// A cluster's name becomes the first label of a DNS name, so not every text
+// will do. The tests make a name from text that fits, and none from other text.
 //
 // The tests spell the keys out, rather than take cluster.h's constants. So
 // a change to the keys fails here, as a change to the ADR would. The
@@ -85,8 +85,9 @@ TEST(ClusterTest, TxtOfThisBuildIsARecordTheBridgeAnnounces) {
   EXPECT_TRUE(base::bridge::mdns::EncodeAnnouncement(instance).has_value());
 }
 
-// A cluster's name is an instance label: text of 1 to 63 bytes, without a
-// dot or a control character. Such text makes a name that gives it back.
+// A cluster's name is text of 1 to 63 bytes, without a control character
+// (RFC 6763, section 4.1.1) and without a dot. Such text makes a name that
+// gives it back.
 TEST(ClusterNameTest, IsMadeFromAnInstanceLabel) {
   const auto name = ClusterName::FromText("render farm 2");
 
@@ -96,8 +97,8 @@ TEST(ClusterNameTest, IsMadeFromAnInstanceLabel) {
   EXPECT_TRUE(ClusterName::FromText(std::string(63, 'a')).has_value());
 }
 
-// Text that is no instance label makes no name. The cases are the empty
-// text, 64 bytes, a dot and a control character.
+// Other text makes no name. The cases are the empty text, 64 bytes, a dot and a
+// control character.
 TEST(ClusterNameTest, IsNotMadeFromOtherText) {
   for (const std::string& text :
        {std::string(), std::string(64, 'a'), std::string("render.farm"),

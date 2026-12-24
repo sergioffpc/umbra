@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The comparisons of DNS names that both halves of discovery make. Names
-// compare without regard to the case of ASCII letters. A host name's first
-// label names the machine. Names are as the bridge decodes them, with a dot
-// after each label (include/umbra/base/bridge/mdns/records.h).
+// The operations on DNS names that both halves of discovery need. A DNS name is
+// a row of labels with a dot after each, such as `render-01.local.`
+// (include/umbra/base/bridge/mdns/records.h). DNS holds two names equal when
+// they differ only in the case of ASCII letters, so `==` on their text would
+// tell equal names apart. Discovery also reads a machine's name from the first
+// label of its host's, and makes the name of a cluster's instance.
 
 #pragma once
 

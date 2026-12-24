@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The checks and descriptions of what a coordinator node and its render nodes
-// share, declared in include/umbra/network/discovery/cluster.h.
+// How a cluster's name is checked, and how a coordinator node is described, in
+// its TXT record and to people. include/umbra/network/discovery/cluster.h
+// explains what a cluster is.
 
 #include "umbra/network/discovery/cluster.h"
 

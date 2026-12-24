@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests the browser, the render node's half of discovery
-// (include/umbra/network/discovery/browser.h). The browser is a state machine.
-// It looks for the coordinator node of the render node's cluster. It keeps the
-// coordinator node while the coordinator node's records live, and says when to
-// connect to it.
+// Tests how a render node looks for the coordinator node of its cluster, how
+// long it believes what it hears, and when it tries to connect. The code under
+// test is the browser, a state machine
+// (include/umbra/network/discovery/browser.h explains the search).
 //
-// The browser takes the time and the messages that the render node hears
-// as arguments. So each test plays the link:
+// The browser takes the time and the messages that the render node hears as
+// arguments. So each test plays the part of the link, the local network with
+// its other machines:
 //
 // 1. The test builds a coordinator node's announcement or goodbye with the
 //    bridge's encoders (include/umbra/base/bridge/mdns/records.h).
@@ -24,11 +24,13 @@
 //   each time, up to an hour (section 5.2).
 // - A record is refreshed at 80%, 85%, 90% and 95% of its TTL. Each
 //   refresh is at most 2% of the TTL late (section 5.2).
-// - A cache forgets a record at the end of its TTL, or at once on a
-//   goodbye (section 10.1).
+// - A render node forgets a record at the end of its TTL (section 5.2), or on
+//   a goodbye (section 10.1). The section has a cache wait one second after a
+//   goodbye. The browser forgets at once.
 // - The SRV record of an announcement lives 120 s (section 10).
 //
-// The waits between tries to connect come from ADR 0024: 1, 2, 4 and up to
+// The waits between tries to connect come from
+// docs/adr/0024-workers-find-their-coordinator-by-mdns.md: 1, 2, 4 and up to
 // 30 seconds.
 
 #include "umbra/network/discovery/browser.h"
@@ -351,9 +353,9 @@ TEST(BrowserTest, AnAnnouncementRenewsTheCoordinatorNode) {
   EXPECT_EQ(browser.Poll(renewed + kSrvTtl).size(), 1U);
 }
 
-// Sends the browser's continuous queries from kStart until they are an hour
-// apart. Returns a time just after the last query, when the next query is
-// more than half an hour away.
+// Sends the browser's queries from kStart until they are an hour apart. Returns
+// a time just after the last query, when the next query is more than half an
+// hour away.
 Clock::time_point QueryUntilHourly(Browser& browser) {
   Clock::time_point now = browser.Deadline();
   while (now < kStart + hours(3)) {
@@ -366,9 +368,9 @@ Clock::time_point QueryUntilHourly(Browser& browser) {
 // The browser refreshes its coordinator node at 80%, 85%, 90% and 95% of the
 // records' TTL (section 5.2). So a coordinator node that is still there answers
 // before its records expire. Each refresh is at most 2% of the TTL late.
-// No other query is due before the records expire. The test first queries
-// until the continuous queries are an hour apart. So every query due within
-// the TTL is a refresh.
+// The browser also sends queries that look for new coordinator nodes. The test
+// first sends those until they are an hour apart. So every query due within the
+// TTL is a refresh.
 TEST(BrowserTest, RefreshesTheCoordinatorNodeAt80To95PercentOfItsTtl) {
   Browser browser(Cluster("render"), 7, kStart);
   const Clock::time_point heard = QueryUntilHourly(browser);

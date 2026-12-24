@@ -1,25 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render node's search for its coordinator node on the network. It queries
-// the link and listens to the announcements on it, until its cluster's
-// coordinator node is ready to be connected to. It says what it learns on
-// stderr. It drives the state machine of
-// include/umbra/network/discovery/browser.h over the sockets of
-// include/umbra/base/bridge/mdns/socket.h. browser.h explains querying, the
-// coordinator node's records, the build and the backoff.
-// include/umbra/network/discovery/cluster.h explains what a cluster is.
+// The search of a render node for its coordinator node on the network. Next
+// asks, listens and waits until there is a coordinator node to connect to, and
+// logs what it learns meanwhile.
 //
-// A render node's life is a loop around Next
-// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md):
+// The Finder decides nothing about the search. It drives the state machine of
+// include/umbra/network/discovery/browser.h, which explains when the render
+// node asks, how long it believes an answer, and the backoff between tries. It
+// sends the query when the state machine says so, and hands it what the sockets
+// hear (include/umbra/base/bridge/mdns/socket.h). What a cluster is, is in
+// include/umbra/network/discovery/cluster.h.
 //
-// 1. Next finds a coordinator node.
-// 2. The render node connects to the coordinator node and joins it. Or the
-//    connection fails, and the render node backs off. Or the coordinator node
-//    refuses it, for another build, and the render node ignores that
-//    coordinator node.
-// 3. When the render node leaves, it searches again, for the next
-//    coordinator node of its cluster.
+// The life of a render node. A render node that `umbra join` starts serves one
+// coordinator node after another, until it is stopped. Its life is a loop
+// around Next (docs/adr/0024-workers-find-their-coordinator-by-mdns.md):
+//
+// 1. Next returns a coordinator node.
+// 2. The render node tries to join it, and tells the Finder how that went:
+//    - Failed: no connection. Next returns it again after a wait.
+//    - Refused: the coordinator node does not want this render node. Next does
+//      not return it again while it is known.
+//    - Joined: the render node renders for it. When it stops, it calls Left.
+// 3. The render node calls Next again.
+//
+// The Finder has no thread. Between two calls of Next, such as during a render,
+// nothing reads the sockets. The messages that arrive wait in the system, as
+// far as they fit, and the next call reads them.
 
 #pragma once
 
@@ -80,8 +87,8 @@ class Finder {
   void Joined(const CoordinatorNode& coordinator_node);
 
   // Records that the render node left the coordinator node that it joined. Next
-  // may return that coordinator node again 1 s later, unless the coordinator
-  // node withdraws its announcement first.
+  // may return that coordinator node again 1 s later, unless it withdraws its
+  // announcement or its records expire first.
   void Left();
 
  private:
