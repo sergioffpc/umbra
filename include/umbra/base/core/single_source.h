@@ -1,37 +1,68 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The marks of single-source code. Single-source code is written once.
-// clang compiles it for the CPU devices, and nvcc for the GPU devices.
+// The marks of single-source code: code that is written once, and compiled
+// both for the CPU and for the GPU. This file owns what single-source code is,
+// and what a nonblocking function is.
 //
-// A CPU device and a GPU device must render the same image from the same
-// render data, sample for sample. They need the same camera rays, pixel
-// filter, sampler, light shapes and film layout. Two copies of an
-// algorithm drift apart in rounding and in edge cases. The two devices'
-// sample passes of one image would then not agree.
+// The problem. umbra renders one image on all the hardware of a machine at
+// once. Each part that renders is a device: a group of CPU cores with their
+// own memory, or a GPU. Every device renders some of the samples of every
+// pixel, and umbra averages them all. So each device has to give the same
+// answer to the same question, such as where a ray of light goes next. A CPU
+// and a GPU need different machine code. If each had source code of its own,
+// the two would slowly drift apart: someone corrects a mistake in one and not
+// in the other, or one of them treats a rare case in its own way. The devices
+// would then render two different images, and their average would be neither.
 //
-// So the hot path's code is written once, except what depends on a
-// device's ray-tracing library. It lives in headers, as inline functions on
-// plain data. Examples are CameraModel, LightShape, FilmLayout, and the
-// types of umbra::base::math and Imath. Imath marks its own functions
-// IMATH_HOSTDEVICE. clang compiles this code into the CPU devices. nvcc
-// compiles it into the GPU devices' kernels.
-// The GPU's path tracer (src/device/gpu/backend/wavefront.cu) and
-// src/render/backend/integrator/single_source_check.cu keep it compiling
-// under nvcc.
+// The solution. The code that both need is written once, and two compilers
+// read it:
 //
-// Single-source code holds to what a GPU kernel can run:
+//                      ┌─ clang ─▶ machine code of the CPU devices
+//   one source file ───┤
+//                      └─ nvcc ──▶ machine code of the GPU devices
+//
+// What is single-source. The code is a set of headers, with inline functions
+// that work on plain data. It covers what a sample needs: the camera's rays,
+// the random numbers, the shapes of the lights, the layout of the image in
+// memory, and the mathematics below them (umbra::base::math, and the Imath
+// library, which marks its functions in its own way, IMATH_HOSTDEVICE). Finding
+// what a ray hits is not single-source. Each kind of device has a library of
+// its own for that: Embree on a CPU, OptiX on a GPU.
+//
+// What single-source code may do. It has to run on a GPU, where much of C++ is
+// missing. So it uses:
 //
 // - no exceptions;
 // - no virtual calls;
-// - no allocations (docs/adr/0003-no-allocations-on-the-hot-path.md);
-// - no locks;
-// - no pointer but into the device's own memory;
-// - no std::span::at(), whose bounds check may throw or abort. The code
-//   indexes with iterators whose bounds it proves instead.
+// - no memory allocation, and no locks;
+// - no pointer, except into the device's own memory;
+// - no std::span::at(). Its bounds check may throw or abort. The code indexes
+//   with iterators instead, and proves that they stay within bounds.
 //
-// Its types are plain data of a fixed size. A GPU then reads them as the
-// host wrote them, byte for byte.
+// Its types have a fixed size and hold plain data. The CPU writes them, and
+// the GPU reads the same bytes.
+//
+// Two files are there to be compiled by nvcc, so a change that a GPU cannot
+// run fails the build: the GPU's path tracer
+// (src/device/gpu/backend/wavefront.cu) and
+// src/render/backend/integrator/single_source_check.cu.
+//
+// Nonblocking functions. The hot path is the code that a device repeats for
+// every sample of every pixel, so it runs billions of times. A nonblocking
+// function is one that never makes its thread wait. Two things would:
+//
+// - Allocating memory. The allocator is shared by all threads, and may have to
+//   ask the operating system for more.
+// - Taking a lock. The thread stands still until another one lets go of it.
+//
+// A thread that waits renders nothing. With 64 threads that all reach for one
+// lock, 63 of them stand still. So every function of the hot path is
+// nonblocking (docs/adr/0003-no-allocations-on-the-hot-path.md), and carries
+// a mark that says so. Two tools hold it to the mark. clang refuses to compile
+// a marked function that calls an unmarked one which may wait. The
+// RealtimeSanitizer, in a test build, stops the program if one waits as it
+// runs.
 
 #pragma once
 
@@ -44,21 +75,19 @@ UMBRA_ASSUME_NONNULL_BEGIN
 // for both. Under clang it is empty, since a CPU device's code is the
 // host's.
 //
-// UMBRA_NONBLOCKING marks a function of the hot path that neither allocates
-// nor locks (docs/adr/0003-no-allocations-on-the-hot-path.md). It goes
-// after the parameters. Every thread of a device renders pixels at once. A
-// thread that waits on the allocator or on a lock stalls its own pixels.
-// It also holds up the other threads. clang and the RealtimeSanitizer hold
-// the function to the mark. Under nvcc the mark is empty.
+// UMBRA_NONBLOCKING marks a nonblocking function. It goes after the
+// parameters. Under nvcc it is empty, since only clang checks it.
 //
-// UMBRA_CONSTANT_TABLE marks a constant table at namespace scope that
-// single-source code reads at indices known only as it runs. The compiler
-// computes the table, so no device makes it or copies it. Under clang it is
-// `inline`, one table for the program. Under nvcc it is `static __device__`.
-// Each translation unit then holds a copy in the GPU's global memory. nvcc
-// may read it through the GPU's read-only cache. nvcc compiles a module whole,
-// and accepts no inline device variable there. A constant read only at
-// indices known while compiling needs no mark.
+// UMBRA_CONSTANT_TABLE marks a table of constants at namespace scope, which
+// single-source code reads at positions known only as it runs. The compiler
+// computes the table, so no device has to make it or copy it as it starts.
+// - Under clang the mark is `inline`: the program has one table.
+// - Under nvcc it is `static __device__`: each translation unit has a copy, in
+//   the GPU's global memory, where nvcc may read it through the read-only
+//   cache. nvcc compiles a module whole, and accepts no inline device variable
+//   there.
+// A constant that is read only at positions known while compiling needs no
+// mark.
 // NOLINTBEGIN(cppcoreguidelines-macro-usage): CUDA's execution space
 // specifiers are keywords that only nvcc knows.
 #ifdef __CUDACC__

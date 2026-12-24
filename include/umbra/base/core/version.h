@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The version of umbra. `umbra version` prints it. The release process
-// checks it against the release branch's name and git-cliff's bumped
-// version.
+// The version of umbra, such as 0.6.1: the number that people use to say which
+// release they run. `umbra version` prints it. As umbra is released, the
+// release process checks it against the name of the release branch, and
+// against the version that git-cliff, the tool that writes the changelog,
+// computes from the commits.
+//
+// The version alone does not say which code runs. A Build does
+// (include/umbra/base/core/build.h).
 
 #pragma once
 
@@ -16,9 +21,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::base::core {
 
 // Returns the version of umbra, "MAJOR.MINOR.PATCH", as the CMake project
-// declares it. The call is cheap, and the view is of a string literal. The
-// version enters umbra here. A Build carries it with the commit
-// (include/umbra/base/core/build.h).
+// declares it. The call is cheap, and the view is of a string literal. This
+// is the one place where the version enters umbra. From here on, a Build
+// carries it, with the commit.
 // NOLINTNEXTLINE(umbra-unit-return): the version enters umbra here, as text.
 std::string_view Version();
 

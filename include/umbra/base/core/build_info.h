@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the running binary was built: the build type, target architecture
-// and compiler. `umbra version` shows it, and a bug report quotes it.
+// How the running binary was compiled: the build type, the kind of processor
+// it is for, and the compiler. `umbra version` shows them, and a bug report
+// quotes them. The same sources give a different program when any of the three
+// changes. A Debug build, for example, renders many times slower than a
+// Release one.
+//
 // cmake/GenerateBuildInfo.cmake writes the values into a copy of
-// src/base/core/build_info.cc.in on every build. The commit of the binary is
-// in its Build (include/umbra/base/core/build.h), which the same file gives.
+// src/base/core/build_info.cc.in each time umbra is built. The commit is not
+// here. It is in the Build (include/umbra/base/core/build.h), which the same
+// file gives.
 
 #pragma once
 
@@ -17,7 +22,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::core {
 
-// Says how this binary was built. The strings have static storage
+// How this binary was built. The strings have static storage
 // duration.
 struct BuildInfo {
   // The CMake build type, e.g. "Release".

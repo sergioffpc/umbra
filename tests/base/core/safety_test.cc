@@ -3,14 +3,18 @@
 //
 // Tests the assertions of include/umbra/base/core/safety.h.
 //
-// An invariant that breaks ends the process at once, saying which and why.
-// The crash report and these tests then catch it. The state it guards is
-// never corrupted silently.
+// An assertion is worth having only if two things are true, and the tests
+// check both:
 //
-// The debug assertion, for the hot path, must cost a Release build nothing.
-// Release does not even evaluate its condition. The two contract macros
-// must cost nothing too. Their line says which side broke the contract:
-// the caller, for a precondition, or the function, for a postcondition.
+// - When its condition is false, the program ends at once, and says which
+//   condition it was and where. A broken contract also says whose mistake it
+//   is: the caller's, for a precondition, or the function's, for a
+//   postcondition. These tests let the program end in a process of its own,
+//   and read what it wrote.
+// - When its condition is true, the program goes on as if the assertion were
+//   not there. In a Release build, the debug assertion and the contracts do
+//   not even compute their condition. A condition that counts how often it is
+//   computed shows that.
 
 #include "umbra/base/core/safety.h"
 
