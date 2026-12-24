@@ -1,33 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How far along a ray a point lies: the ray's parameter t, and the distance
-// in meters it stands for. This file owns what a ray's parameter is, and
-// when it is a distance. The file is single-source, and never allocates
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// How far along a ray a point lies: the ray's parameter t, and the distance in
+// meters that it stands for. This file owns what a ray and its parameter are,
+// and when the parameter is a distance.
 //
-// A ray is the half-line
+// Rays. A ray is a straight line that starts at a point and goes on in one
+// direction. The renderer follows rays to find what light meets on its way. A
+// ray has two parts: its origin o, which is a point, and its direction d, which
+// is a vector (include/umbra/base/math/values.h).
 //
-//   r(t) = o + t·d
+// The parameter. Every point of the ray is reached in the same way: start at o,
+// and make the move d some number of times. That number is the parameter t. It
+// need not be whole. Here d is 2 m long:
 //
-// with o its origin and d its direction. t counts lengths of d. So r(1) is
-// o + d, at |d| meters from o. For example, with |d| = 2 m, r(3) lies 6 m
-// from o. t is a distance in meters only when d has unit length. The type
-// of d says whether it does. A Direction has unit length. A
-// Vector may have any length. So a RayParameter is a type of its own,
-// and no length in meters mixes with it. DistanceAlong turns a parameter
-// into Meters, and takes only a Direction.
+//         o    d
+//         ●━━━━━━━━━▶─────────┼─────────◆─────────▶
+//   t =   0         1         2         3
+//         0 m       2 m       4 m       6 m from o
 //
-// umbra needs both kinds of ray:
+// The point at t = 3 lies 6 m from o. So t counts lengths of d. It is a
+// distance in meters only when d is 1 m long:
 //
-// - A camera ray has a Direction in the world. The distance to its first
-//   hit is a pixel's depth.
-// - The same ray, carried into the space of an instance, has a Vector. Its
-//   origin is o' = M⁻¹(o), and its direction d' = M⁻¹(d). M may scale, and
-//   nothing normalizes d' again. An affine map keeps ratios along a line. So
-//   the hit at t in the instance's space is the hit at the same t in the
-//   world. A traversal compares hits of instances of any scale by their t
-//   alone, and never converts a distance (include/umbra/base/math/transform.h).
+//   point at t = o + t·d
+//
+// The mistake this invites. A t of 3 and a distance of 3 m look alike, and as
+// plain floats they would compare. For the ray above, they are two different
+// points. So a RayParameter is a type of its own, and does not mix with meters.
+// DistanceAlong turns a parameter into Meters. It takes only a Direction, the
+// type of a vector whose length is 1.
+//
+// Why not every ray has a direction of length 1. umbra needs both kinds:
+//
+// - A camera's ray has a Direction in the world. Its t is a distance, and the
+//   distance to its first hit is the depth of a pixel.
+// - To test the ray against an object, a device carries it into the object's
+//   own space (include/umbra/base/math/spaces.h). It applies the inverse of the
+//   object's transform to o and to d. If the object is shown at twice its size,
+//   the inverse halves d, which then has length ½.
+//
+// Nothing brings that d back to length 1, on purpose. Suppose the ray meets the
+// object 6 m away, at t = 6. In the object's space everything is half as large,
+// so the hit is 3 m away there. But d is ½ m long there, and 3 m is 6 times
+// that, so t is 6 again. A transform keeps such proportions along a line
+// (include/umbra/base/math/transform.h), so a hit has the same t in every
+// space. A device can thus compare hits on objects of any scale by their t
+// alone, and never converts a distance.
+//
+// The file is single-source (include/umbra/base/core/single_source.h), and
+// never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
 #pragma once
 

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the projections of include/umbra/base/math/projection.h on values
-// worked by hand:
+// Checks projections, which carry points onto the flat image
+// (include/umbra/base/math/projection.h), on values worked by hand:
 //
-// - A perspective projection divides by the depth it puts in w.
+// - A perspective projection divides by the depth, which it puts in w, the
+//   fourth number that its matrix gives.
 // - A transform composed before a projection projects as the two applied
 //   in turn.
 // - The numbers come out row by row, as they went in.

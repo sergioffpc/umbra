@@ -1,37 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The values of a plane: 2D points and vectors. They are typed by their
-// space and their scalar, as the 3D values of include/umbra/base/math/values.h
-// are. The space is Screen, Raster, Lens or UnitSquare
-// (include/umbra/base/math/spaces.h). They hold the numbers of Imath's Vec2,
-// and forward to Imath's operations
+// Points and vectors in two dimensions, for places on the image and on the
+// lens. They follow the same rules as the ones in three dimensions, which
+// include/umbra/base/math/values.h explains: a point is a position, a vector is
+// a move, and two points do not add.
+//
+// Four planes. A ray of the camera takes values in four flat spaces
+// (include/umbra/base/math/spaces.h). Each has a tag:
+//
+// - UnitSquare. A pair of random numbers starts out in the unit square.
+// - Lens. One such pair becomes a point of the lens, by the concentric mapping.
+//   The ray leaves from there.
+// - Raster. Another pair becomes an offset from the center of a pixel, in
+//   pixels, by the pixel filter.
+// - Screen. The pixel's center and that offset together give a point of the
+//   screen window, which says where the ray goes.
+//
+// The mistake this prevents. All four are pairs of numbers. An offset of half a
+// pixel, added to a point of the screen window, would move the ray by far more
+// than a pixel, since the window's numbers are not in pixels. With the tags,
+// that sum does not compile.
+//
+// Pixels. A pixel is a square, one unit wide, in raster space. Its column and
+// its row are a point in integers, which is also the pixel's top left corner:
+//
+//      0   1   2   3   x, the column
+//    0 ┌───┬───┬───┬──▶
+//      │   │   │   │
+//    1 ├───┼───●───┤       ● is the point (2, 1). It names the pixel
+//      │   │   │ × │         whose center × is at (2½, 1½).
+//    2 ├───┴───┴───┘
+//      ▼
+//      y, the row
+//
+// Columns and rows may be negative, in a window that shows more than the image
+// (an overscan). The size of a tile, a square of pixels, is a vector in
+// integers.
+//
+// A pair of numbers that is not geometry, such as the chromaticity of a color,
+// is not one of these types. It has a type of its own in its own module.
+//
+// In the code. The values are typed by their space and their scalar. They hold
+// the numbers of Imath's Vec2, and forward to Imath's operations
 // (docs/adr/0067-the-rest-of-imath-carries-its-space.md). They are
-// single-source, and never allocate
+// single-source (include/umbra/base/core/single_source.h), and never allocate
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
-//
-// The camera computes in four planes:
-//
-// - A uniform sample lies in the unit square.
-// - The concentric mapping takes the sample to a point of the lens's unit
-//   disk.
-// - The pixel filter takes the sample to an offset in raster space, in
-//   pixels.
-// - A pixel's sample lands on a point of the screen window.
-//
-// A pixel is a point of raster space in integers: its column and its row,
-// which name the pixel's top left corner. A column or a row may be negative
-// in a window that overscans the image. A tile of pixels has a size in
-// raster space, a vector in integers.
-//
-// As in 3D, a point is a position, and a vector is a displacement. The
-// difference of two points is a vector. A point plus a vector is a point.
-// Two points do not add. A value of one plane does not mix with a value of
-// another, and the tags exist to prevent that mistake. For example, adding
-// a raster offset in pixels to a unitless screen point does not compile.
-//
-// 2D values that are not geometry, such as a color's chromaticity, are not
-// these types. They are types of their own in their modules.
 
 #pragma once
 

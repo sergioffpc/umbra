@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The trigonometric functions umbra computes with. They take and return
-// angles in radians and nothing else (include/umbra/base/quantity/quantity.h).
-// UsdLux and IES files author angles in degrees. Taking the sine of such an
-// angle does not compile. Imath has no trigonometric functions of its own. It
-// deprecates its wrappers in favor of the standard library's functions,
-// which these forward to (docs/adr/0069-quantities-carry-their-unit.md). The
-// file is single-source, and never allocates
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// The sine, the cosine and the arc cosine, of angles in radians only.
 //
-// The cosine between two directions takes no angle at all (see Cosine in
-// include/umbra/base/math/direction.h).
+// The problem. An angle can be given in degrees or in radians, where a half
+// turn is 180° or π (include/umbra/base/quantity/quantity.h). The standard
+// library's std::sin takes radians, as a plain number. Scenes (UsdLux) and
+// files that describe lamps (IES) give degrees. std::sin(30.0) compiles, and
+// gives the sine of 30 radians, −0.988, where the sine of 30° is 0.5.
+//
+// The solution. The functions here take a quantity::Radians, and nothing else.
+// An angle in degrees does not compile until the code converts it
+// (docs/adr/0069-quantities-carry-their-unit.md).
+//
+// They forward to the standard library. Imath has no trigonometric functions of
+// its own: it deprecates its wrappers in favor of the standard library's. The
+// file is single-source (include/umbra/base/core/single_source.h), and never
+// allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
+//
+// The cosine of the angle between two directions needs no angle at all (see
+// Cosine in include/umbra/base/math/direction.h).
 
 #pragma once
 

@@ -1,41 +1,101 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The kinds of geometric value umbra computes with: a Point, a Vector and a
-// Normal, and the Direction of include/umbra/base/math/direction.h. Each is
-// typed by its coordinate space (include/umbra/base/math/spaces.h) and by its
-// scalar, float or double. This file owns what a point, a vector and a normal
-// are.
+// The values that geometry is made of: a Point, a Vector and a Normal. This
+// file owns what the three are, and what interpolation is. A Direction is a
+// vector of length 1 (include/umbra/base/math/direction.h).
 //
-// The values hold the numbers of Imath's Vec3, and every operation forwards
-// to Imath's own
-// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md). They
-// are single-source, so the kernels of the devices compile them for the CPU
-// and for CUDA alike. They never allocate
+// Each value is three numbers, one for each axis of a coordinate space
+// (include/umbra/base/math/spaces.h). What they mean differs from kind to kind,
+// and so does what may be done with them.
+//
+// Points. A point is a position, such as the place where a ray meets a wall.
+// Its three numbers say how to get there from the origin.
+//
+// Vectors. A vector is a move: so far along x, so far along y, so far along z.
+// It says how far to go and which way. It does not say from where. The numbers
+// of the move from a point A to a point B are B's coordinates minus A's. From
+// A = (1, 2, 0) to B = (4, 6, 0), the vector is (3, 4, 0):
+//
+//      y
+//      ▲
+//    6 ┤                      ● B
+//    5 ┤                  ╱   ·
+//    4 ┤              ╱       · 4 up
+//    3 ┤           ╱          ·
+//    2 ┤       ● · · · · · · ··
+//      │       A   3 along
+//      └───────┬────┬────┬────┬───▶ x
+//              1    2    3    4
+//
+// The length of a vector is how far the move goes, in a straight line.
+// Pythagoras gives it: the length of (3, 4, 0) is √(3² + 4² + 0²) = 5.
+//
+// Points and vectors differ. Suppose the origin lies 10 m further to the left.
+// A is then (11, 2, 0) and B is (14, 6, 0): both points have new coordinates.
+// But the move from A to B is (3, 4, 0), as before. A point depends on the
+// origin, and a vector does not. That decides which sums have a meaning:
+//
+// - A point minus a point is a vector: the move from the second to the first.
+// - A point plus a vector is a point: the one that the move ends at.
+// - A vector plus a vector is a vector: one move, then the other.
+// - A number times a vector is a vector: the same move, that many times as far.
+//   A negative number turns the move around.
+// - A point plus a point has no meaning. With the first origin, A + B is
+//   (5, 8, 0). With the second it is (25, 8, 0), and the first origin calls
+//   that same place (15, 8, 0). So the sum names no place.
+//
+// Normals. A normal says which way a surface faces at one point. It is a vector
+// of length 1 that points straight away from the surface. "Straight away" means
+// at a right angle to every move along the surface. A move along the surface at
+// that point is a vector called a tangent:
+//
+//               ▲ normal
+//               │
+//               │
+//   ────────────●────────────▶ tangent    (a surface, seen from the side)
+//
+// A flat floor has the same normal everywhere. A ball has another one at each
+// point. How a surface faces decides how much light it catches, so the renderer
+// needs the normal at each point that light meets.
+//
+// Why a normal is not a Vector. When a transform stretches an object, the moves
+// along its surface stretch with it. A normal that stretched in the same way
+// would lean over, and no longer be at a right angle to the surface. So a
+// transform carries a normal by a rule of its own
+// (include/umbra/base/math/transform.h), and a normal is a type of its own. It
+// always has length 1, so it is never zero. A sum of normals may have any
+// length, so it is a vector.
+//
+// The cross product. Two vectors that point different ways are two sides of a
+// parallelogram. Their cross product is a vector at a right angle to both,
+// whose length is the area of the parallelogram. For example, the cross product
+// of (1, 0, 0) and (0, 1, 0) is (0, 0, 1): along z, with length 1, the area of
+// a square of side 1. In the other order it is (0, 0, −1). The normal of a
+// triangle is the cross product of two of its sides, brought to length 1.
+//
+// Interpolation. Interpolation finds a value part of the way between two known
+// ones. A number from 0 to 1, the fraction, says how far along the way:
+//
+//   start      result                       end
+//     ●──────────◆───────────────────────────●
+//     0          ¼             ½             1    fraction
+//
+// The result takes a share of each point: at ¼, ¾ of the start and ¼ of the
+// end. From (1, 2, 3) to (5, 6, −1), that is (2, 3, 2). Its x is ¾·1 + ¼·5 = 2.
+// This sum of points has a meaning, because the shares add up to 1. If the
+// origin moves by 10 m, both ends move by 10 m, and so does the result.
+//
+// In the code. Every operation takes values of one space, and gives a value of
+// that space. A value of another space does not compile, and neither does an
+// operation without a meaning. Each value also has a scalar, the type of its
+// numbers, float or double. The values hold the numbers of Imath's Vec3, and
+// every operation forwards to Imath's own
+// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md). Other
+// modules read the numbers by name: x(), y() and z(). Only umbra::base::math
+// reaches a value's Imath form, through imath_internal::Access. The values are
+// single-source (include/umbra/base/core/single_source.h), and never allocate
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
-//
-// The four kinds are triples of numbers that mean different things. So they
-// transform differently (see include/umbra/base/math/transform.h):
-//
-// - A point is a position, such as where a ray leaves from or where it
-//   hits. A point has no length. The difference of two points is a vector.
-// - A vector is a displacement, of any length. Examples are the difference
-//   of two points, a ray's direction before it is normalized, and a tangent
-//   of a surface. A point plus a vector is a point. Two points do not add,
-//   since their sum would depend on where the origin is.
-// - A direction is a vector of unit length. It is a type of its own, so
-//   that a cosine is taken only where the length is 1 (see
-//   include/umbra/base/math/direction.h).
-// - A normal is the unit vector perpendicular to a surface at a point. A
-//   transform does not carry a normal as it carries a vector. So a normal
-//   is a type of its own. A normal has unit length by invariant, and is
-//   never zero. A sum of normals, before it is normalized, is a vector.
-//
-// Every operation takes values of one space, and returns a value of that
-// space. A value of another space does not compile. Neither does a value of
-// a kind for which the algebra has no meaning. Code reads a value's numbers
-// by name: x(), y() and z(). Only umbra::base::math reaches a value's Imath
-// form, through imath_internal::Access, to forward an operation to Imath.
 
 #pragma once
 
@@ -342,9 +402,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> operator*(
       imath_internal::ToImath(vector) * scale);
 }
 
-// The dot product of two vectors: their lengths times the cosine of the
-// angle between them. include/umbra/base/math/direction.h gives the cosine
-// itself.
+// The dot product of two vectors: the products of their numbers, axis by axis,
+// added up. It equals their lengths times the cosine of the angle between them.
+// include/umbra/base/math/direction.h explains it, and gives the cosine itself.
 template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Dot(const Vector<Space, T>& left,
                                                 const Vector<Space, T>& right)
@@ -352,9 +412,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Dot(const Vector<Space, T>& left,
   return imath_internal::ToImath(left).dot(imath_internal::ToImath(right));
 }
 
-// The dot product of a normal and a vector: the vector's length times the
-// cosine of its angle with the normal. It is positive on the side the
-// normal faces.
+// The dot product of a normal and a vector: how far the vector goes along the
+// normal. It is positive when the vector points to the side that the normal
+// faces, negative when it points to the other side, and 0 when it runs along
+// the surface.
 template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Dot(const Normal<Space, T>& normal,
                                                 const Vector<Space, T>& vector)
@@ -370,8 +431,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Dot(const Vector<Space, T>& vector,
   return Dot(normal, vector);
 }
 
-// The cross product of two vectors. The result is perpendicular to both,
-// right-handed, and as long as the area of the parallelogram they span.
+// The cross product of two vectors (see the file's description). It is at a
+// right angle to both, and as long as the area of the parallelogram whose sides
+// they are. Seen from its tip, the turn from `left` to `right`, the shorter
+// way, is counterclockwise. The other order gives the opposite.
 template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> Cross(
     const Vector<Space, T>& left,
@@ -401,14 +464,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsFinite(
   return IsFinite(vector.x()) && IsFinite(vector.y()) && IsFinite(vector.z());
 }
 
-// The point `fraction` of the way from `start` to `end`, along the line
-// between them, as Imath's lerp gives it:
-//
-//   (1 − fraction) · start + fraction · end
-//
-// This is an affine combination: its weights add up to 1. So the result
-// does not depend on where the origin is. For example, a fraction of ½
-// gives the midpoint.
+// The point `fraction` of the way from `start` to `end`, along the straight
+// line between them (see Interpolation, in the file's description). Imath's
+// lerp computes it: (1 − fraction) · start + fraction · end.
 template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Point<Space, T> Lerp(
     const Point<Space, T>& start, const Point<Space, T>& end,

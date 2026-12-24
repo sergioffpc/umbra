@@ -1,53 +1,87 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The polar decomposition of an affine transform
-// (include/umbra/base/math/transform.h) into a stretch, a rotation
-// (include/umbra/base/math/rotation.h) and a translation, and back. Each part
-// is typed by the space it acts in. This file owns the decomposition.
-// include/umbra/render/frontend/delegate/motion.h says why motion blur blends
-// transforms by it. The file is host code.
+// Splitting a transform into a stretch, a rotation and a translation, and
+// putting it back together. This file owns the split, which is called the polar
+// decomposition.
 //
-// The parts. For row vectors, a point p goes to p S R + t:
+// The problem. An object moves while the camera's shutter is open. umbra knows
+// its transform at a few times, and needs it at the times in between. Mixing
+// the numbers of two transforms (include/umbra/base/math/transform.h) is right
+// for an object that slides, and wrong for one that turns: it shrinks on the
+// way (include/umbra/base/math/rotation.h).
 //
-// - The stretch S acts in the space the transform starts from. S is a
-//   symmetric 3×3 matrix that scales and shears.
-// - The rotation R carries that space into the space the transform gives.
-// - The translation t lies in the space the transform gives.
+// The solution. Split each transform into parts that can each be blended in the
+// way that suits it, blend the parts, and put them together again.
+// include/umbra/render/frontend/delegate/motion.h does so for motion blur.
 //
-// So the affine transform is (see include/umbra/base/math/transform.h):
+// The parts. Any transform that does not flatten space does the same as these
+// three, one after the other:
 //
-//   M = [ S R  0 ]
-//       [  t   1 ]
+//             S: stretch          R: rotate          t: translate
 //
-// Mirrors. The factoring M₃ = S R of the 3×3 linear part is its polar
-// decomposition. It picks the orthogonal matrix closest to M₃. That matrix
-// is a rotation when det M₃ > 0. It is a reflection (determinant −1) when
-// det M₃ < 0, for a transform that mirrors. umbra then negates the matrix,
-// which makes it a rotation. S = M₃ Rᵀ takes the −1. So the stretch carries
-// the mirror. For example, take the scale diag(−1, 1, 1). R is the half
-// turn about x, diag(1, −1, −1), and S is −I.
+//    ┌──┐       ┌──────┐            ┌──┐                    ┌──┐
+//    │  │ ───▶  │      │     ───▶   │  │        ───▶        │  │
+//    └──┘       └──────┘            │  │                    │  │
+//                                   └──┘                    └──┘
 //
-// A transform whose linear part is singular has no polar decomposition.
-// Its determinant is near 0, as for a scale of zero along some axis.
-// Decompose returns none for it.
+// - The stretch S scales along three lines that are at right angles to each
+//   other. The lines need not be the axes. So a stretch along a slanted line,
+//   which makes a square lean, is one too. It turns nothing. It works within
+//   the space that the transform starts from.
+// - The rotation R turns the result into the space that the transform gives.
+// - The translation t moves it there.
 //
-// The computation. Decompose takes the singular value decomposition
-// A = U Σ Vᵀ of the linear part A, with Imath's Matrix33. Then R = U Vᵀ
-// and S = A Rᵀ. R becomes one of Imath's quaternions
-// (docs/adr/0067-the-rest-of-imath-carries-its-space.md). This is the
-// decomposition that OpenUSD's GfMatrix4d::Factor makes. So a transform
-// blends in umbra as it blends under OpenUSD's factoring.
+// For row vectors, with S and R as 3 × 3 matrices, a point p goes to
 //
-// Imath has no polar decomposition of its own. Its extractSHRT and
-// extractAndRemoveScalingAndShear orthogonalize the axes in turn
-// (Gram-Schmidt). Under shear or non-uniform scale, their rotation differs
-// from the polar one.
+//   p·S·R + t
+//
+// so the linear part of the transform is A = S·R. S is symmetric: its number in
+// row i and column j is also its number in row j and column i. A matrix that
+// only stretches along lines at right angles always is.
+//
+// Mirrors. A rotation cannot mirror, however far it turns. So when the
+// transform mirrors, the mirror has to go into the stretch. For example, take
+// the scale by −1 along x, which mirrors left and right. It is split into a
+// stretch by −1 along all three axes, and a half turn about x. The half turn
+// undoes the −1 along y and z, and leaves the one along x.
+//
+// Transforms without a split. A transform that flattens space, such as a scale
+// by 0 along an axis, has a determinant of 0
+// (include/umbra/base/math/transform.h). More than one rotation then gives the
+// same flat result, so none of them can be told to be the right one. Such a
+// transform is called singular. Decompose returns none for it, and for one
+// whose determinant is nearly 0.
+//
+// How the parts are found:
+//
+// 1. Imath's singular value decomposition splits A into a product of three,
+//    U·Σ·Vᵀ. Σ scales along the axes. U and Vᵀ keep all lengths, so each is a
+//    rotation, or a rotation and a mirror.
+// 2. Leaving the scale out gives R = U·Vᵀ. Of all the matrices that keep
+//    lengths, it is the closest to A.
+// 3. If R mirrors, its determinant is −1. All its numbers change sign, which
+//    makes the determinant 1, and R a rotation.
+// 4. The stretch is what is left: S = A·Rᵀ. Rᵀ, the matrix R with its rows as
+//    columns, is the rotation that undoes R. When step 3 changed the sign of R,
+//    S takes the −1, and holds the mirror.
+// 5. The nine numbers of R become a quaternion, one of Imath's
+//    (docs/adr/0067-the-rest-of-imath-carries-its-space.md).
+//
+// Why these parts and not others. Transforms can be split in other ways.
+// OpenUSD's GfMatrix4d::Factor makes this same split, so a transform blends in
+// umbra as it blends under OpenUSD's. Imath has no polar decomposition. Its
+// extractSHRT and extractAndRemoveScalingAndShear straighten the axes one after
+// another, a method called Gram-Schmidt. Under a shear or a scale that differs
+// between axes, their rotation differs from this one.
+//
+// In the code. Each part is typed by the space it works in. The file is host
+// code.
 //
 // Sources:
 // - Ken Shoemake and Tom Duff, "Matrix Animation and Polar Decomposition",
-//   Graphics Interface, 1992; interpolating the polar decomposition's
-//   stretch and rotation apart.
+//   Graphics Interface, 1992; interpolating the polar decomposition's stretch
+//   and rotation apart.
 
 #pragma once
 
@@ -70,9 +104,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::math {
 
-// A stretch within `Space`, for row vectors, of scalar T. It is the
-// symmetric 3×3 S = U Σ Uᵀ of a polar decomposition, which scales and
-// shears.
+// A stretch within `Space`, for row vectors, of scalar T: the symmetric 3×3
+// matrix S of a polar decomposition. It scales along three lines at right
+// angles to each other.
 template <typename Space, typename T>
 class Stretch {
  public:
@@ -102,10 +136,10 @@ class Stretch {
 // file's description).
 template <typename From, typename To, typename T>
 struct Decomposition {
-  // S. It is positive definite for a proper transform. For a transform
-  // that mirrors, it is negative definite, and holds the mirror.
+  // S. Its three scales are all positive for a transform that does not mirror.
+  // For one that mirrors, they are all negative, and hold the mirror.
   Stretch<From, T> stretch;
-  // R, a proper rotation.
+  // R, a rotation without a mirror.
   Rotation<From, To, T> rotation;
   // t, in the units of the transform's translation: how far the transform
   // moves the origin.
@@ -114,14 +148,15 @@ struct Decomposition {
 
 namespace decomposition_internal {
 
-// The least magnitude of the determinant of a linear part that is not
-// singular, as OpenUSD's GfMatrix4d::Factor takes it.
+// The least size of the determinant of a linear part that is not singular, as
+// OpenUSD's GfMatrix4d::Factor takes it. Below it, the transform flattens
+// space, or nearly does.
 inline constexpr double kSingular = 1e-10;
 
 }  // namespace decomposition_internal
 
-// `transform` decomposed. It is none when the linear part is singular,
-// that is, when its determinant's magnitude is below 10⁻¹⁰.
+// `transform` split into its three parts. It is none when the linear part is
+// singular, that is, when the size of its determinant is below 10⁻¹⁰.
 template <typename From, typename To, typename T>
 [[nodiscard]] std::optional<Decomposition<From, To, T>> Decompose(
     const Transform<From, To, T>& transform) {
@@ -136,10 +171,11 @@ template <typename From, typename To, typename T>
   Imath::Vec3<T> singular(T{0});
   Imath::Matrix33<T> right;
   Imath::jacobiSVD(linear, left, singular, right);
-  // A = U Σ Vᵀ, so U Vᵀ is the orthogonal matrix closest to it.
+  // A = U·Σ·Vᵀ, so U·Vᵀ is the closest matrix to it that keeps all lengths.
   Imath::Matrix33<T> proper = left * right.transposed();
-  // A mirror (determinant −1) is no rotation. Negating a 3×3 flips the sign
-  // of its determinant. The stretch below then takes the −1.
+  // A mirror (determinant −1) is no rotation. Changing the sign of all nine
+  // numbers changes the sign of the determinant. The stretch below then takes
+  // the −1.
   if (proper.determinant() < T{0}) {
     proper *= T{-1};
   }
@@ -152,8 +188,8 @@ template <typename From, typename To, typename T>
   };
 }
 
-// The transform that `parts` stand for: linear part S R, translation t. It
-// is the inverse of Decompose.
+// The transform that `parts` stand for: the linear part S·R and the translation
+// t. It undoes Decompose.
 template <typename From, typename To, typename T>
 [[nodiscard]] Transform<From, To, T> Recompose(
     const Decomposition<From, To, T>& parts) {
