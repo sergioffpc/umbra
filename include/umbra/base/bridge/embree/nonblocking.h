@@ -33,6 +33,13 @@ extern "C" void rtcIntersect1(RTCScene, struct RTCRayHit*,
                               struct RTCIntersectArguments* UMBRA_NULLABLE)
     [[clang::nonblocking]];
 
+// Traces a packet of 8 rays through a committed scene, those whose lane of
+// the mask is not 0. Like rtcIntersect1, it runs on the calling thread and
+// calls the geometries' nonblocking callbacks.
+extern "C" void rtcIntersect8(const int*, RTCScene, struct RTCRayHit8*,
+                              struct RTCIntersectArguments* UMBRA_NULLABLE)
+    [[clang::nonblocking]];
+
 // Finds out whether a ray meets anything in a committed scene. Like
 // rtcIntersect1, it runs on the calling thread and calls the geometries'
 // nonblocking callbacks.

@@ -2,8 +2,9 @@
 // Copyright The Umbra Authors
 //
 // Conversions between Embree's types and umbra's. They cover matrices, the
-// range of t a ray is traced over, the time a ray is cast at, and the bounds
-// and ray packets of a user geometry's callbacks.
+// range of t a ray is traced over, the time a ray is cast at, the lanes of a
+// packet of rays, and the bounds and ray packets of a user geometry's
+// callbacks.
 //
 // The ray parameter t says where along a ray something lies. Embree holds it
 // as a float, in tnear and tfar. Both count lengths of the ray's direction,
@@ -124,6 +125,46 @@ inline void SetHitParameter(RTCRayN* rays, unsigned int count,
 inline void SetOccluded(RTCRayN* rays, unsigned int count, unsigned int lane)
     [[clang::nonblocking]] {
   RTCRayN_tfar(rays, count, lane) = -std::numeric_limits<float>::infinity();
+}
+
+// The rays that an RTCRayHit8 holds, one per lane.
+inline constexpr unsigned int kPacketRays = 8;
+
+// `packet` as Embree's functions of any number of rays take it.
+[[nodiscard]] inline RTCRayHitN* LanesOf(RTCRayHit8& packet UMBRA_LIFETIMEBOUND)
+    [[clang::nonblocking]] {
+  // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): Embree lays an
+  // RTCRayHit8 out as an RTCRayHitN of 8 rays.
+  return reinterpret_cast<RTCRayHitN*>(&packet);
+  // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
+}
+
+// Puts the ray and the hit of `ray_hit` in `lane` of `packet`. The lane is
+// below kPacketRays.
+inline void SetRayHit(RTCRayHit8& packet, unsigned int lane,
+                      const RTCRayHit& ray_hit) [[clang::nonblocking]] {
+  RTCRayN* const rays = RTCRayHitN_RayN(LanesOf(packet), kPacketRays);
+  const RTCRay& ray = ray_hit.ray;
+  RTCRayN_org_x(rays, kPacketRays, lane) = ray.org_x;
+  RTCRayN_org_y(rays, kPacketRays, lane) = ray.org_y;
+  RTCRayN_org_z(rays, kPacketRays, lane) = ray.org_z;
+  RTCRayN_tnear(rays, kPacketRays, lane) = ray.tnear;
+  RTCRayN_dir_x(rays, kPacketRays, lane) = ray.dir_x;
+  RTCRayN_dir_y(rays, kPacketRays, lane) = ray.dir_y;
+  RTCRayN_dir_z(rays, kPacketRays, lane) = ray.dir_z;
+  RTCRayN_time(rays, kPacketRays, lane) = ray.time;
+  RTCRayN_tfar(rays, kPacketRays, lane) = ray.tfar;
+  RTCRayN_mask(rays, kPacketRays, lane) = ray.mask;
+  RTCRayN_id(rays, kPacketRays, lane) = ray.id;
+  RTCRayN_flags(rays, kPacketRays, lane) = ray.flags;
+  rtcCopyHitToHitN(RTCRayHitN_HitN(LanesOf(packet), kPacketRays), &ray_hit.hit,
+                   kPacketRays, lane);
+}
+
+// The ray and the hit in `lane` of `packet`. The lane is below kPacketRays.
+[[nodiscard]] inline RTCRayHit RayHitIn(RTCRayHit8& packet, unsigned int lane)
+    [[clang::nonblocking]] {
+  return rtcGetRayHitFromRayHitN(LanesOf(packet), kPacketRays, lane);
 }
 
 // Whether something blocks `ray`, a shadow ray that rtcOccluded1 traced.

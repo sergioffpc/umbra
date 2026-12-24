@@ -44,8 +44,9 @@ Sources (`src/device/cpu/`):
   is. It also says how far a point on it may round off its surface. `bvh.cc`
   converts Embree's ray into a light shape's (`ShapeRayOf`), and the shape's
   hit into Embree's (`HitOf`).
-- `trace.h`: the rays, on the hot path. It finds what a ray meets first,
-  whether anything blocks a shadow ray, and the base color of a hit.
+- `trace.h`: the rays, on the hot path. It finds what a ray meets first, and
+  what each ray of a coherent packet meets first. It finds whether anything
+  blocks a shadow ray, and the base color of a hit.
 - `paths.h`: the paths a thread has under way, and the rays they wait for.
   It owns the list of the wavefront stages, and the size of a thread's
   buffer.

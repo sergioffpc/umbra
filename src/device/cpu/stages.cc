@@ -14,7 +14,8 @@
 //    passes in waves, with as many passes a wave as the buffer has room for.
 // 3. A wave starts its paths at the camera. Its path i is the sample of
 //    pixel i modulo the block's pixels.
-// 4. The wave then bounces. It intersects the rays of the paths still going,
+// 4. The wave then bounces. It intersects the rays of the paths still going:
+//    the camera rays in packets of 4 × 2 pixels, the others one by one. It
 //    shades what they met, and traces the shadow rays. A ray that meets
 //    nothing adds the light of the domes and distant lights, and its path
 //    ends. A path that goes on queues itself for the next bounce. The wave
@@ -47,6 +48,7 @@
 #include "paths.h"
 #include "render.h"
 #include "trace.h"
+#include "umbra/base/bridge/embree/conversions.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/direction.h"
 #include "umbra/base/math/plane.h"
@@ -76,11 +78,12 @@
 namespace umbra::device::cpu::internal {
 namespace {
 
-// The pixels a thread renders at once: some of a tile's pixels, row by row.
+// The pixels a thread renders at once: some of a tile's pixels, in the order
+// of PixelOf.
 struct Block {
   // The tile the pixels belong to.
   contract::product::PixelWindow tile;
-  // The first pixel, counted along the rows of the tile.
+  // The first pixel, counted in the tile's order.
   std::uint32_t first = 0;
   // How many pixels there are, at most kPixelsPerBlock.
   std::uint32_t pixels = 0;
@@ -107,11 +110,42 @@ struct Pixel {
   std::int32_t row = 0;
 };
 
+// The pixels of a packet of camera rays, across and down.
+constexpr std::int32_t kPacketWidth = 4;
+// See kPacketWidth.
+constexpr std::int32_t kPacketHeight = 2;
+static_assert(kPacketWidth * kPacketHeight == base::bridge::embree::kPacketRays,
+              "a packet holds a ray of each of its pixels");
+
 // The pixel at `position` in `block`, counted from the block's first pixel.
+//
+// A tile's order takes two rows at a time, in packets of 4 × 2 pixels from
+// left to right, each packet row by row:
+//
+//   0 1 2 3   8  9 10 11
+//   4 5 6 7  12 13 14 15
+//
+// So each 8 consecutive pixels are neighbors, and their camera rays
+// make a packet. Two kinds of pixels are taken row by row instead: those of a
+// tile whose width is no multiple of 4, and the last row of an odd height.
 Pixel PixelOf(const Block& block, std::uint32_t position)
     [[clang::nonblocking]] {
   const auto along = static_cast<std::int32_t>(block.first + position);
   const std::int32_t width = block.tile.width();
+  const std::int32_t pixels_per_pair = kPacketHeight * width;
+  // The first row of the pair that holds the pixel.
+  const std::int32_t top = kPacketHeight * (along / pixels_per_pair);
+  if (width % kPacketWidth == 0 && top + 1 < block.tile.height()) {
+    constexpr auto kPixels =
+        static_cast<std::int32_t>(base::bridge::embree::kPacketRays);
+    const std::int32_t packet = (along % pixels_per_pair) / kPixels;
+    const std::int32_t lane = along % kPixels;
+    return {
+        .column = block.tile.first.x() + (kPacketWidth * packet) +
+                  (lane % kPacketWidth),
+        .row = block.tile.first.y() + top + (lane / kPacketWidth),
+    };
+  }
   return {
       .column = block.tile.first.x() + (along % width),
       .row = block.tile.first.y() + (along / width),
@@ -214,38 +248,85 @@ render::backend::integrator::ArrivingPath ArrivingOf(const PathBuffer& paths,
   };
 }
 
-// Stage 2: traces the ray of each path that goes on, after `bounces`
-// bounces. Queues what each ray meets, in the place of the paths that go
-// on. A ray that meets nothing leaves the scene, and adds the light of the
-// infinite emitters it sees to its path. A camera ray, of no bounce, that
-// meets a surface also keeps the surface as its path's first. Counts the
-// rays, as camera rays at no bounce and as bounce rays after.
-void IntersectPaths(const RenderState& state, PathBuffer& paths,
-                    std::uint32_t bounces) [[clang::nonblocking]] {
+// Records what the ray of `path` met, after `bounces` bounces. A hit is
+// queued. The surface that a camera ray, of no bounce, met is also kept as its
+// path's first. A ray that met nothing leaves the scene, and adds the light of
+// the infinite emitters it sees to its path.
+void RecordMet(const RenderState& state, PathBuffer& paths, std::uint32_t path,
+               std::uint32_t bounces, const std::optional<Hit>& hit)
+    [[clang::nonblocking]] {
+  const Ray& ray = At(paths.rays, path);
+  if (hit.has_value()) {
+    if (bounces == 0) {
+      At(paths.first, path) = render::backend::integrator::FirstSurfaceAt(
+          SurfaceMetOf(state, ray, *hit));
+    }
+    Push(paths.hits, path, *hit);
+    return;
+  }
+  render::backend::spectrum::SampledSpectrum& light = At(paths.light, path);
+  light =
+      light + render::backend::integrator::EscapedLight(
+                  state.held.emitters.View(), ArrivingOf(paths, path, bounces),
+                  {.direction = DirectionOf(ray), .time = ray.time},
+                  TablesOf(state));
+}
+
+// Stage 2, at no bounce: traces the camera ray of each of the wave's paths,
+// in packets of neighboring pixels, and records what each met. Counts the
+// rays.
+//
+// StartPaths queued every path in order. So the paths of a packet follow one
+// another, and so do their rays.
+void IntersectCameraRays(const RenderState& state, PathBuffer& paths)
+    [[clang::nonblocking]] {
+  const std::uint32_t started = paths.hits.size;
+  UMBRA_DEBUG_ASSERT(
+      started == 0 || At(paths.hits.paths, started - 1) == started - 1,
+      "StartPaths queues path i as entry i");
+  paths.hits.size = 0;
+  for (std::uint32_t first = 0; first < started;
+       first += base::bridge::embree::kPacketRays) {
+    const std::span<const Ray> rays =
+        std::span<const Ray>(paths.rays)
+            .subspan(first, std::min(base::bridge::embree::kPacketRays,
+                                     started - first));
+    const PacketHits hits =
+        IntersectPacket(state.held.top.get(), state.held.placements, rays);
+    std::uint32_t path = first;
+    for (const std::optional<Hit>& hit : std::span(hits).first(rays.size())) {
+      RecordMet(state, paths, path, 0, hit);
+      ++path;
+    }
+  }
+  paths.traced.camera += contract::pass::RayCount(started);
+}
+
+// Stage 2, after `bounces` bounces, at least one: traces the ray of each path
+// that goes on, one by one, and records what each met. The hits take the
+// place of the paths that go on. Counts the rays.
+void IntersectBounceRays(const RenderState& state, PathBuffer& paths,
+                         std::uint32_t bounces) [[clang::nonblocking]] {
   const std::uint32_t going = paths.hits.size;
   paths.hits.size = 0;
   for (std::uint32_t entry = 0; entry < going; ++entry) {
     const std::uint32_t path = At(paths.hits.paths, entry);
-    const Ray& ray = At(paths.rays, path);
-    const std::optional<Hit> hit =
-        Intersect(state.held.top.get(), state.held.placements, ray);
-    if (bounces == 0 && hit.has_value()) {
-      At(paths.first, path) = render::backend::integrator::FirstSurfaceAt(
-          SurfaceMetOf(state, ray, *hit));
-    }
-    if (hit.has_value()) {
-      Push(paths.hits, path, *hit);
-    } else {
-      render::backend::spectrum::SampledSpectrum& light = At(paths.light, path);
-      light = light + render::backend::integrator::EscapedLight(
-                          state.held.emitters.View(),
-                          ArrivingOf(paths, path, bounces),
-                          {.direction = DirectionOf(ray), .time = ray.time},
-                          TablesOf(state));
-    }
+    RecordMet(state, paths, path, bounces,
+              Intersect(state.held.top.get(), state.held.placements,
+                        At(paths.rays, path)));
   }
-  (bounces == 0 ? paths.traced.camera : paths.traced.bounce) +=
-      contract::pass::RayCount(going);
+  paths.traced.bounce += contract::pass::RayCount(going);
+}
+
+// Stage 2: traces the ray of each path that goes on, after `bounces`
+// bounces. The rays are camera rays at no bounce, and bounce rays after.
+void IntersectPaths(const RenderState& state, PathBuffer& paths,
+                    std::uint32_t bounces) [[clang::nonblocking]] {
+  if (bounces == 0) {
+    IntersectCameraRays(state, paths);
+  } else {
+    IntersectBounceRays(state, paths, bounces);
+  }
 }
 
 // Whether a path goes on from the vertex a stage shades.

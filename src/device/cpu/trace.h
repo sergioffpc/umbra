@@ -59,6 +59,20 @@
 // length. The nearest hit so far becomes the ray's t_max, so the ray skips
 // a box that lies beyond it.
 //
+// Packets. Neighboring pixels send their camera rays along almost the same
+// way, so the rays visit almost the same boxes. Embree traces 8 such rays at
+// once, as a packet, with one ray in each lane of a SIMD register. For rays
+// it is told are coherent, it bounds the packet by a frustum: a pyramid with
+// its tip cut off, which holds all 8 rays. One test of a box against the
+// frustum then skips the box for all of them. So the camera rays are traced
+// in packets. Three limits hold:
+//
+// - Embree traverses by frustum only the BVHs without motion blur. It
+//   traverses the others ray by ray, or box by box for the whole packet.
+// - The gain falls as the rays of a packet part. So a packet takes the rays
+//   of a block of 4 × 2 pixels (src/device/cpu/stages.cc).
+// - The rays after a bounce go every way, so they are traced one by one.
+//
 // Motion blur. A frame integrates over its shutter. Each ray carries a time
 // τ in [0, 1], 0 when the shutter opens and 1 when it closes
 // (include/umbra/render/frontend/delegate/motion.h explains the shutter and
@@ -99,17 +113,20 @@
 //   Transactions on Graphics 33(4) (SIGGRAPH 2014), 2014,
 //   doi:10.1145/2601097.2601199. The kernels and their API.
 // - Intel, "Embree API Reference", https://www.embree.org/api.html.
-//   Instances, time steps and user geometries.
+//   Instances, time steps, user geometries, ray packets and
+//   RTC_RAY_QUERY_FLAG_COHERENT.
 
 #pragma once
 
 #include <embree4/rtcore_device.h>
 
+#include <array>
 #include <optional>
 #include <span>
 
 #include "bvh.h"
 #include "held.h"
+#include "umbra/base/bridge/embree/conversions.h"
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/shutter_time.h"
@@ -132,6 +149,21 @@ namespace umbra::device::cpu::internal {
 [[nodiscard]] std::optional<Hit> Intersect(
     RTCScene UMBRA_NULLABLE top, std::span<const Placement> placements,
     const Ray& ray) [[clang::nonblocking]];
+
+// What each ray of a packet meets, in the order of the rays.
+using PacketHits =
+    std::array<std::optional<Hit>, base::bridge::embree::kPacketRays>;
+
+// What each of `rays` meets first in the TLAS `top`, as Intersect finds it for
+// one ray. The rays are coherent: they start near one another, and go almost
+// the same way. There are at most base::bridge::embree::kPacketRays of them.
+// The hits past the last ray are none.
+//
+// Never allocates or locks. Threads may call it at once on the same TLAS.
+[[nodiscard]] PacketHits IntersectPacket(RTCScene UMBRA_NULLABLE top,
+                                         std::span<const Placement> placements,
+                                         std::span<const Ray> rays)
+    [[clang::nonblocking]];
 
 // Whether `ray` meets anything in the TLAS `top` between its two ends.
 // `time` is when the ray is cast, within the shutter. Any hit will do, so
