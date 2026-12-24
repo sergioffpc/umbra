@@ -1,35 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How umbra reads a checkpoint back, and compares a resumed run with it.
-// include/umbra/coordinator/checkpoint/resume.h says why. The file's layout is
-// in include/umbra/coordinator/checkpoint/checkpoint_file.h.
+// How umbra reads a checkpoint back, compares its run with the run that starts
+// now, and finds the frame to go on from. Why it compares them is in
+// include/umbra/coordinator/checkpoint/resume.h. The file's layout is in
+// include/umbra/coordinator/checkpoint/checkpoint_file.h.
 //
-// 1. Read every part of the file. Each part is one var of one product, or
-//    the product's counts. A part gives:
-//    - the product's index, file, resolution, samples per pixel and ranges
-//      of passes;
-//    - the var's name, or kSamplesVar for the counts;
-//    - the var's means, or each pixel's count, over the product's data
-//      window.
-//    The part's pixels keep the checkpoint's order, every channel of a pixel
-//    together. The reader groups the vars by product, in the order of their
-//    parts. Every part must give the first part's time code. A part of
-//    another frame refuses the file.
-// 2. Read the run's identity and the textures from the first part's header,
-//    which every part shares:
-//    - the version, commit, scene and settings, as they are;
-//    - the layers, one per line: "<sha1>  <identifier>";
-//    - the textures, one per line: "<bytes> <modified ns> <path>".
-// 3. Compare the identity with the run's identity now, part by part. The
-//    order is the one in which a user would look for the change: umbra, the
-//    scene, the settings, the layers, then each texture. umbra reads each
-//    texture's size and modification time again from the disk. Both scenes
-//    are canonical paths (CanonicalScenePath), so any path to the same file
-//    matches. A checkpoint may hold the scene's path as typed, not
-//    canonical. That path matches only when it is already canonical.
-// 4. Find the frame in progress among the frames to render, one index
-//    after the other.
+// 1. Read every part of the file, with its header and its pixels, through the
+//    OpenImageIO bridge.
+// 2. Take the run's identity, the textures and the frame's time code from the
+//    header of the first part. All the parts share them.
+// 3. Add each part to the frame. Its header says which product it is of, and
+//    whether it holds the counts or a var. The vars of a product keep the order
+//    of their parts. Two kinds of part refuse the file:
+//    - a part of another time code than the first, since a checkpoint holds one
+//      frame;
+//    - a part whose header lacks one of the figures of its product.
+// 4. Compare the identity with the run's identity now. The order is the one in
+//    which a user would look for the change: umbra, the scene, the settings,
+//    the layers, then each texture the file lists.
+// 5. Look for the frame in progress among the frames to render, from the first
+//    on.
+//
+// The file may be damaged, or not be umbra's at all. So the code refuses a
+// header whose texts do not read as the layout says.
 
 #include "umbra/coordinator/checkpoint/resume.h"
 
@@ -263,14 +257,14 @@ std::expected<void, std::string> AddValues(std::string var,
   return {};
 }
 
-// Adds `part` to `frame`, with the figures of its product. The part holds
-// one var of one product, or the product's counts. The file has `parts`
-// parts. Returns why it cannot:
-// - when the part lacks one of the product's figures;
-// - when the part is of a product the file cannot hold.
-// Each product has at least one part of its own, so its index is below
-// `parts`. An index beyond that must not make room for billions of
-// products.
+// Adds `part` to `frame`, with the figures of its product. The part holds one
+// var of one product, or the product's counts. Returns why it cannot, when the
+// part lacks one of the product's figures, or is of a product the file cannot
+// hold.
+//
+// The file has `parts` parts. Each product has at least one part of its own, so
+// a product's index is below `parts`. In a damaged file, the index may be any
+// number. The check keeps the frame from making room for billions of products.
 std::expected<void, std::string> AddPart(base::bridge::oiio::ExrReadPart part,
                                          std::size_t parts,
                                          CheckpointFrame& frame) {
@@ -339,7 +333,7 @@ std::expected<StoredCheckpoint, std::string> RunOf(
 }
 
 // The size and modification time of the file at `path` now, as the
-// checkpoint stamps a file. Both are 0 when the file cannot be read.
+// checkpoint stamps a file. Both are 0 when the system cannot reach the file.
 FileStamp StampOf(const std::string& path) {
   struct stat status{};
   if (stat(path.c_str(), &status) != 0) {

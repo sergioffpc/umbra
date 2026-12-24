@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the check that a resumed run is the run of its checkpoint
-// (include/umbra/coordinator/checkpoint/resume.h). A film with samples from two
-// versions of a scene is an image of neither. So the check is right when it
-// accepts the run as it was. It must also refuse the resume when any one part
-// of the identity changes alone, with an error that names the part. The parts
-// are umbra's version, the commit, the scene, the render settings prim, a
-// layer's contents, a layer gone or added, and a texture's size or time.
-// The checkpoint holds the commit abbreviated, so the check compares it
-// abbreviated.
+// Tests of the check that a resumed run is the run of its checkpoint, and of
+// the search for the frame where it goes on
+// (include/umbra/coordinator/checkpoint/resume.h).
 //
-// The resumed run starts at the checkpoint's frame among the frames to
-// render. The tests check that start, and the refusal when the frame in
-// progress is not among the frames.
+// The check. A film with samples from two versions of a scene shows neither. So
+// the check must accept the run as it was, and refuse it when any one part of
+// its identity changes, even alone. Each test changes one part, and expects an
+// error that names that part. The parts are umbra's version, the commit, the
+// scene, the render settings prim, a layer's contents, a layer gone or added,
+// and a texture's size or time. The checkpoint holds the commit abbreviated, so
+// one test gives the run the whole hash of the same commit.
+//
+// The search. The resumed run starts at the checkpoint's frame among the frames
+// to render. The tests look for a frame in the middle, for the last one, and
+// for the default time. They also expect a refusal when the frame is not among
+// them.
 
 #include "umbra/coordinator/checkpoint/resume.h"
 

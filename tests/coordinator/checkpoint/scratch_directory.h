@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A directory of a test's own. The tests of checkpoint and directory write run
-// directories and checkpoints into it. The directory starts empty, under
-// GoogleTest's temporary directory. It is removed, with all it holds, when
-// the test ends.
+// A directory of a test's own, for the tests of checkpoint and directory, which
+// write run directories and checkpoints. The directory starts empty, under
+// GoogleTest's temporary directory. When the test ends, it is removed with all
+// that it holds.
 
 #pragma once
 
@@ -26,8 +26,9 @@ namespace umbra::coordinator::checkpoint {
 // destroyed.
 class ScratchDirectory {
  public:
-  // Creates the directory, empty. The name holds the process and a count,
-  // so tests that run at once in other processes never share a directory.
+  // Creates the directory, empty. Its name holds the number of the process, and
+  // a count of the directories that the process made. So two tests that run at
+  // once, in two processes, never share a directory.
   ScratchDirectory() {
     static std::atomic<int> count = 0;
     path_ = std::filesystem::path(::testing::TempDir()) /

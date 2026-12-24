@@ -1,38 +1,76 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Resuming a run from its checkpoint. `umbra render` resumes when its run
-// directory holds a checkpoint
-// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
-// docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md). This
-// file reads the checkpoint back from its file, whose format
-// include/umbra/coordinator/checkpoint/checkpoint_file.h owns. It checks that
-// the checkpoint's run is the run the command starts now. It finds the frame
-// where the resumed run starts.
+// Resuming a run: going on from its checkpoint. `umbra render` does so whenever
+// its run directory holds one
+// (docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md). This
+// file owns how umbra makes sure that the checkpoint belongs to the run it is
+// about to render, and where the run goes on. What a checkpoint holds is in
+// include/umbra/coordinator/checkpoint/checkpoint.h.
 //
-// A resumed run must render the images the run would have rendered had it
-// not stopped. The checkpoint's films hold samples of the scene as it was.
-// A film with samples from two versions of a scene is an image of neither,
-// and nothing in it says so. So before anything renders, umbra compares the
-// identity in the checkpoint with the run's identity now, part by part:
-// 1. umbra's build: its version, and its commit, abbreviated as the
-//    checkpoint records it (include/umbra/base/core/build.h);
-// 2. the scene and the render settings prim;
-// 3. the digest of every layer of the stage;
-// 4. the size and modification time of every texture the devices held,
+// The problem. A checkpoint holds half an image: the mean of the samples
+// rendered so far. The resumed run renders the other samples, and joins them
+// with that mean. In between, someone may have moved a chair in the scene, or
+// installed another umbra. The samples would then show two different scenes,
+// and their mean would show neither: a pale chair in each place. No step would
+// fail, so nobody would know why the image is wrong.
+//
+// The solution. The checkpoint records the identity of its run: what decides
+// the values of its samples (CheckpointIdentity). Before anything renders,
+// umbra works out the same identity again, and compares the two in this order
+// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md):
+//
+// 1. umbra's build: its version, then its commit, abbreviated as the checkpoint
+//    records it (include/umbra/base/core/build.h);
+// 2. the scene's path, then the path of its render settings prim;
+// 3. the digest of every layer, the files that make up the scene
+//    (include/umbra/contract/provenance/stage_identity.h). A layer added or
+//    gone counts as a change too;
+// 4. the size and modification time of every texture that the checkpoint lists,
 //    read again from the disk.
-// The first part that differs refuses the resume. The refusal names the
-// part, and nothing overrides it.
 //
-// The identity in a checkpoint leaves out the frames the run renders. The
-// frames name its run directory instead
-// (include/umbra/coordinator/directory/run_directory.h). The checkpoint's frame
-// in progress must be among them, or the resumed run has no frame to take it up
-// in. umbra checks it all the same, since a user may copy or rename a run
-// directory. The frames before it were written, and the resumed run skips
-// them. The coordinator node decides what the resumed run does with the frame
-// in progress (include/umbra/coordinator/run/coordinator_node.h,
-// RunCheckpoints).
+// At the first difference, umbra refuses to resume, and says what changed. No
+// option overrides the refusal. The checkpoint stays, so whoever undoes the
+// change can still resume. The other choice is to remove the run directory and
+// render again from the start.
+//
+// What the check does not see. Two things can change the image without a
+// refusal:
+//
+// - A file that the scene names and that is not a layer, such as a texture. The
+//   coordinator node, the process that directs the render, holds no texture, so
+//   the checkpoints that it writes list none. Step 4 has nothing to compare.
+// - The color configuration, the file that says how to convert the scene's
+//   colors. The checkpoint does not record it.
+//
+// Whoever changes one of them has to remove the run directory by hand.
+//
+// The devices and the machines that render are not part of the identity, and
+// may change. A sample is the same on any of them, up to rounding.
+//
+// Where the run goes on. The checkpoint holds one frame, the frame in progress.
+// umbra looks for its time code among the frames to render. For example, a run
+// of the frames 1001 to 1010 has a checkpoint of frame 1004:
+//
+//   frame    1001  1002  1003  1004         1005  …  1010
+//            written before    goes on,     rendered whole
+//            the checkpoint    with the
+//                              passes that
+//                              it lacks
+//
+// The frames before 1004 are in their files already, and the run skips them.
+// The frames after it render whole, even if a process that crashed had already
+// written some of them.
+//
+// The time code may be missing among the frames. The frames of a run are part
+// of its directory's name
+// (include/umbra/coordinator/directory/run_directory.h), so a run of other
+// frames has another directory, and does not find this checkpoint. But a user
+// may rename or copy a run directory. The resume is refused then.
+//
+// What happens next to the frame in progress is in
+// include/umbra/coordinator/run/coordinator_node.h.
+
 #pragma once
 
 #include <cstdint>
@@ -56,7 +94,7 @@ namespace umbra::coordinator::checkpoint {
 struct StoredCheckpoint {
   // The identity of the run the checkpoint belongs to.
   CheckpointIdentity identity;
-  // The run's frame in progress, with the textures the devices held.
+  // The run's frame in progress, with the textures that the file lists.
   CheckpointFrame frame;
 };
 
@@ -66,11 +104,12 @@ struct StoredCheckpoint {
 [[nodiscard]] std::expected<StoredCheckpoint, base::core::Error> ReadCheckpoint(
     std::string_view path);
 
-// Checks that `now` is the run of `stored`. `now` is the run as the
-// command and the stage give it now. Also checks that every texture
-// `stored` lists has the size and modification time it had. Fails with
-// kInvalidArgument when any part changed. The error names the first part
-// that changed, and what it was and is.
+// Checks that `now` is the run of `stored`, as the file description says. `now`
+// is the run as the command and the stage give it now. The function itself
+// reads the size and modification time of each texture that `stored` lists.
+// Fails with kInvalidArgument when anything changed. The error names the first
+// thing that changed. When it is there in both runs, the error also says what
+// it was and what it is.
 [[nodiscard]] std::expected<void, base::core::Error> CheckSameRun(
     const StoredCheckpoint& stored, const CheckpointIdentity& now);
 
@@ -79,10 +118,10 @@ struct StoredCheckpoint {
 using TimeCodeAt = std::function<std::optional<base::quantity::TimeCode>(
     base::quantity::FrameIndex)>;
 
-// The frame where the resumed run starts: the index of the frame in
-// progress of `stored`. The run renders `count` frames, at the time codes
-// `time_code_at` gives. Fails with kInvalidArgument when the frame in
-// progress is not among them.
+// Returns the frame where the resumed run starts: the index of the frame in
+// progress of `stored` among the frames to render. The run renders `count`
+// frames, at the time codes that `time_code_at` gives. Fails with
+// kInvalidArgument when the frame in progress is not among them.
 [[nodiscard]] std::expected<base::quantity::FrameIndex, base::core::Error>
 FirstFrameToRender(const StoredCheckpoint& stored,
                    base::quantity::FrameCount count,

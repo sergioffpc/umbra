@@ -2,23 +2,28 @@
 // Copyright The Umbra Authors
 //
 // Tests of the checkpoint's file
-// (include/umbra/coordinator/checkpoint/checkpoint_file.h) and of reading it
-// back (include/umbra/coordinator/checkpoint/resume.h). A resumed run is the
-// run that stopped only when it gets back exactly what was written. So the
-// tests write a checkpoint of a frame in progress, and read it back. Its
-// products each have their own resolution, data window and ranges of
-// passes, and one product is not started. The file must read back equal,
-// field by field and mean by mean, with the run's identity.
+// (include/umbra/coordinator/checkpoint/checkpoint_file.h), and of reading it
+// back (include/umbra/coordinator/checkpoint/resume.h).
 //
-// The file holds the build's commit abbreviated
-// (include/umbra/base/core/build.h), whatever length the run's build holds
-// it in. And the same run and frame write the same bytes. Every part's
-// header also records the second it is written, as OpenEXR's `capDate`,
-// which the comparison leaves out.
+// Nothing lost. A resumed run gives the images of a run that never stopped only
+// when it gets back exactly what was written. So the tests write a checkpoint
+// of a frame in progress, and read it back. The products of that frame differ
+// in resolution, data window and pass ranges, and one of them has not started.
+// What is read must equal what was written: the run's identity, and the frame,
+// field by field and mean by mean.
 //
-// A file that is not a checkpoint must be refused with an error, and never
-// read as one. The cases are a truncated file, another program's OpenEXR
-// file, and a file that is not OpenEXR at all.
+// The commit. The file holds the build's commit abbreviated
+// (include/umbra/base/core/build.h), whether the run's build holds it whole or
+// abbreviated.
+//
+// The same bytes. The same run and frame write the same bytes. One attribute is
+// left out of that comparison: `capDate`, the time of the write, to the second.
+//
+// Nothing invented. A file that is not a whole checkpoint must be refused with
+// an error. If umbra took it for one, the resumed run would add its samples to
+// numbers that mean nothing. The cases are a file cut short, another program's
+// OpenEXR file, a file that is not OpenEXR at all, and headers that contradict
+// themselves.
 
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 
@@ -68,8 +73,9 @@ contract::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
 }
 
 // A var of `channels` values per pixel, over a data window of `pixels`
-// pixels. The means differ from pixel to pixel and from var to var. So a
-// part read into the wrong var, or in the wrong order, shows.
+// pixels. Its first value is `offset`, and each value is 0.25 above the one
+// before. So the test fails if a part is read into the wrong var, or in the
+// wrong order.
 CheckpointVar VarOf(std::string name, std::uint32_t channels,
                     std::size_t pixels, float offset) {
   CheckpointVar var{
@@ -108,8 +114,8 @@ CheckpointIdentity RunIdentity() {
 
 // The frame in progress 1001, of three products, each with its own
 // resolution:
-// 1. beauty, whose passes have a gap, as a crash's periodic checkpoint
-//    leaves them;
+// 1. beauty, whose passes have a gap, as when one render node has sent its
+//    passes and another has not;
 // 2. depth, over a data window inside its image;
 // 3. a third product that has not started.
 CheckpointFrame AFrame() {
@@ -305,11 +311,10 @@ std::optional<T> AttributeOf(const base::bridge::oiio::ExrReadPart& part,
   return std::get<T>(found->value);
 }
 
-// The file keeps the numbers of a product as it always has, whatever types
-// hold them in memory. A part's header gives the product's index, its
-// samples per pixel and its passes as 32-bit integers, and its ranges of
-// passes as text. The case reads the header of beauty's first part, without
-// ReadCheckpoint.
+// A part's header gives the numbers of its product in the types that the layout
+// says, whatever types hold them in memory. The product's index, its samples
+// per pixel and its passes are 32-bit integers, and its pass ranges are text.
+// The case reads the header of beauty's first part, without ReadCheckpoint.
 TEST(CheckpointFileTest, WritesAProductsNumbersAsTheFileHoldsThem) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
@@ -358,7 +363,7 @@ TEST(CheckpointFileTest, WritesOverTheLastCheckpoint) {
   ExpectSameFrame(stored->frame, frame);
 }
 
-// A frame with no var has nothing to keep, so writing it fails.
+// A frame with no product has nothing to keep, so writing it fails.
 TEST(CheckpointFileTest, RefusesAFrameWithNoVar) {
   const ScratchDirectory scratch;
   const CheckpointFrame frame{
@@ -386,8 +391,8 @@ TEST(CheckpointFileTest, RefusesATruncatedFile) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
   ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), AFrame()).has_value());
-  // The cuts fall where a crash of a copy, or a full disk, would: past the
-  // headers, within the pixels, and within the headers.
+  // A copy that stops halfway, or a full disk, leaves such a file. The cuts
+  // fall near the end, in the middle, and within the headers.
   const std::uintmax_t bytes = std::filesystem::file_size(path);
   for (const std::uintmax_t kept :
        {bytes - 16, bytes / 2, std::uintmax_t{40}}) {
