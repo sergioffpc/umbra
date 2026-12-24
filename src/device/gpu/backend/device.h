@@ -1,15 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A device on a GPU, as the GPU module holds it. The device holds its
-// stream, its OptiX context, and the prims committed to it. It holds them
-// in its own memory (docs/adr/0013-devices-render-from-their-own-memory.md).
-// Each entry point of the module (module.cc) calls into it. A commit uploads
-// the change set and builds the acceleration structures. A render traces
-// the sample passes of a render product. See
-// include/umbra/device/pipeline/device.h for devices and frames,
-// include/umbra/contract/pass/pass_counter.h for sample passes, and pipeline.h
-// for how a GPU traces a ray.
+// A device on a GPU: all that the GPU module keeps for one GPU, from the first
+// commit to the end of the run. Each function of the module (module.cc) calls
+// into it.
+//
+// What a device needs of its GPU, besides memory:
+// - a stream, the queue through which the host gives the GPU its work: copies,
+//   builds and launches, which run in the order they were added
+//   (include/umbra/base/bridge/cuda/runtime.h);
+// - an OptiX context, which stands for the GPU in OptiX's calls.
+//
+// A device does two things, one after the other, for every frame
+// (include/umbra/device/pipeline/device.h):
+//
+// 1. Commit. The host hands it what changed in the scene. The device copies
+//    that into the GPU's memory, and builds the acceleration structures that
+//    rays walk (pipeline.h).
+// 2. Render. The device renders the sample passes that its host thread gives
+//    it, into a device film in the GPU's memory (render.h, paths.h).
+//
+// While the GPU renders, it reads only its own memory
+// (docs/adr/0013-devices-render-from-their-own-memory.md). A read from the
+// host's memory would have to cross the bus between the two each time. So the
+// device keeps its own copy of all that a ray may meet. It keeps each kind of
+// prim in a table by id. The ids are small numbers, the same on every device
+// (include/umbra/device/memory/id_table.h).
 
 #pragma once
 
@@ -50,8 +66,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu {
 
-// A device on one GPU. Every call makes its GPU current on the calling
-// thread, so that each device may be called from a thread of its own.
+// A device on one GPU. Most of CUDA's calls do not say which GPU they are for.
+// They go to the GPU that is current on the calling thread. So every call here
+// first makes its GPU current, and each device may be called from a thread of
+// its own.
 class ModuleDevice {
  public:
   // Makes a device on the GPU of CUDA ordinal `ordinal`. Fails when the GPU
@@ -73,15 +91,17 @@ class ModuleDevice {
   // a warning.
   ~ModuleDevice();
 
-  // Applies `changes`: its removals, then its updates and its additions.
+  // Applies `changes`, and for each kind of prim its removals, then its updates
+  // and its additions:
   // 1. Uploads the prototypes, lights and cameras.
   // 2. Builds or refits the GAS of each prototype, as its change flags ask.
   // 3. Builds the GAS of each light with a shape it uploads.
   // 4. Rebuilds the IAS. Every commit rebuilds it.
   // 5. Joins the emitters of every light into one table.
   // 6. Waits for all of this work, failed or not.
-  // `changes` is a view of the render delegate's host copies. Step 6 lets
-  // `changes` end once Commit returns. Of each material, the device holds
+  // `changes` only views memory that the render delegate owns, and a queued
+  // copy may still read it. After step 6 none does, so `changes` may end once
+  // Commit returns. Of each material, the device holds
   // the base color (include/umbra/render/backend/material/base_color.h). Of
   // each texture, it holds the id alone. Fails at the first id that does not
   // apply, with the message a CPU device gives
@@ -152,9 +172,9 @@ class ModuleDevice {
   [[nodiscard]] backend::Result<void> ApplyPrims(
       const contract::prim::ChangeSet& changes);
   // Rebuilds the IAS from the instance records of every prototype, then of
-  // every light with a shape, and keeps its box. Empties the IAS when there
-  // are none. Counts the IAS's instances into the last commit's figures,
-  // not into the tally of GAS builds. The caller times the build.
+  // every light with a shape, and keeps the box around them all. Empties the
+  // IAS when there are none. Counts the IAS's instances into the last commit's
+  // figures, not into the tally of GAS builds. The caller times the build.
   [[nodiscard]] backend::Result<void> BuildIas();
   // Does the work of Commit. It uploads what `changes` gives into the GPU's
   // memory, and builds the acceleration structures from it. It times the
@@ -177,8 +197,8 @@ class ModuleDevice {
   // each material's base color.
   [[nodiscard]] backend::Result<void> UploadTables(
       const contract::prim::IdCounts& ids);
-  // Makes the device's GPU current on the calling thread. Each call does
-  // this first, since the CUDA runtime keeps a current GPU per thread.
+  // Makes the device's GPU current on the calling thread. Each public call
+  // does this first, since the CUDA runtime keeps a current GPU per thread.
   [[nodiscard]] backend::Result<void> MakeCurrent() const;
 
   // The GPU's CUDA ordinal.
@@ -186,7 +206,7 @@ class ModuleDevice {
   // The device's name in messages, such as "gpu0".
   std::string name_;
   // The stream that queues every upload, build, launch and copy of the
-  // device. They run in the order they are queued.
+  // device. They run one after another, in the order they are queued.
   base::bridge::cuda::Stream stream_;
   // The OptiX context that owns the pipeline and acceleration structures.
   base::bridge::optix::DeviceContext context_;

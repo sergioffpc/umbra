@@ -1,21 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a GPU makes the records of a prim's instances in its IAS. See
-// instances.h for why a moving instance sits behind a motion transform.
+// How a GPU makes the records of a prim's instances in its IAS. See instances.h
+// for why a moving instance sits behind a motion transform.
 //
-// 1. Order the instances: still ones (one key) first, then moving ones.
+// 1. Order the instances: the still ones, with one key, come first, then the
+//    moving ones.
 // 2. Give each still instance one OptixInstance. Its transform is the
-//    instance's only key, in OptiX's 3×4 rows. It points to the GAS.
+//    instance's only key, in the 3×4 rows that OptiX takes (rows.h). It points
+//    to the GAS.
 // 3. For the moving instances:
-//    a. Lay out an OptixMatrixMotionTransform per instance, on the host,
-//       byte by byte. Each holds its child (the GAS), its motion options
-//       and its keys. The stride fits the most keys.
+//    a. Lay out an OptixMatrixMotionTransform per instance, on the host, byte
+//       by byte. Each holds the handle of the GAS, its motion options and its
+//       keys. The struct that OptiX declares has room for two keys, and further
+//       keys follow it in memory. So the bytes are placed by hand, all at one
+//       stride.
 //    b. Upload the motion transforms, and ask OptiX for the handle of each.
-//    c. Give each instance a record with the identity transform. The
-//       record points to the handle of its motion transform.
-// 4. After a rebuild of the GAS, patch the child handle in place, with one
-//    strided copy per kind of record.
+//    c. Give each instance a record with the identity transform. The record
+//       points to the handle of its motion transform.
+// 4. After a rebuild of the GAS, write its new handle over the old one in every
+//    record. The handles lie at equal steps, so one copy with a stride per kind
+//    of record writes them all.
 
 #include "instances.h"
 
@@ -53,12 +58,12 @@ using base::bridge::cuda::Replace;
 
 namespace {
 
-// The record of `kind` that points to `handle`. The results of `handle`
-// are in `Space`. The record places them in the world by `transform`, for
-// row vectors. For a still instance, `transform` is its only key, from its
-// prim's space. For a moving instance, `transform` is the world's identity.
-// `handle` is then the instance's motion transform, which already gives
-// the world.
+// The record of `kind` that points to `handle`. `transform`, for row vectors,
+// carries what lies behind `handle` from `Space` to the world:
+// - for a still instance, `handle` is the GAS, in its prim's space, and
+//   `transform` is the instance's only key;
+// - for a moving instance, `handle` is the motion transform, which already
+//   carries to the world. So `transform` is the identity.
 template <typename Space>
 OptixInstance RecordOf(
     const base::math::Transformd<Space, base::math::World>& transform,
@@ -79,8 +84,8 @@ bool IsMoving(const contract::prim::Placement<Space>& instance) {
   return instance.to_world.size() > 1;
 }
 
-// Writes the bytes of `value` into `out` at `offset`, which must fit. It
-// lays out a motion transform, whose keys trail past the end of its
+// Writes the bytes of `value` into `out` at `offset`, where they must fit. A
+// motion transform is laid out with it, since its keys go past the end of its
 // struct.
 template <typename T>
 void Put(std::span<std::byte> out, std::size_t offset, const T& value) {
@@ -88,18 +93,18 @@ void Put(std::span<std::byte> out, std::size_t offset, const T& value) {
   std::ranges::copy(bytes, out.subspan(offset, sizeof(T)).begin());
 }
 
-// The offset of the keys in an OptixMatrixMotionTransform. The struct
-// declares room for two keys. A transform with N keys extends past the
-// struct, the keys one after another.
+// The offset of the keys in an OptixMatrixMotionTransform. The struct declares
+// room for two keys. The keys of a transform with more of them go on past the
+// end of the struct, one after another.
 constexpr std::size_t kKeysOffset =
     offsetof(OptixMatrixMotionTransform, transform);
 // The bytes of a key: a 3×4 matrix of floats.
 constexpr std::size_t kKeyBytes = 12 * sizeof(float);
 
-// The bytes from one motion transform to the next, for `moving`. The
-// stride holds the header and the most keys any of them has. It is rounded
-// up to OPTIX_TRANSFORM_BYTE_ALIGNMENT, which every transform's address
-// must keep.
+// The bytes from one motion transform to the next, for `moving`. The stride has
+// room for the header and the most keys any of them has. It is rounded up to a
+// multiple of OPTIX_TRANSFORM_BYTE_ALIGNMENT, since OptiX wants the address of
+// every transform to be one.
 template <typename Space>
 base::quantity::Bytes TransformStride(
     std::span<const contract::prim::Placement<Space>* const> moving) {
@@ -252,8 +257,9 @@ template Result<void> UploadRecords(
 
 Result<void> PointAt(const InstanceRecords& records, OptixTraversableHandle gas,
                      cudaStream_t stream) {
-  // Writes `gas` into `count` places, `stride` apart from `first`. It is a
-  // 2D copy whose rows are one handle each.
+  // Writes `gas` into `count` places, the first at `first` and each `stride`
+  // bytes after the one before. It is a pitched copy whose rows are one handle
+  // each (include/umbra/base/bridge/cuda/runtime.h).
   constexpr base::quantity::Bytes kHandle =
       base::quantity::BytesOf<OptixTraversableHandle>(1);
   const auto patch = [&](CUdeviceptr first, base::quantity::Bytes stride,

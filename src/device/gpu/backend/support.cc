@@ -4,8 +4,8 @@
 // The GPU module's one log hook, which every device and every part of the
 // module shares.
 //
-// 1. Logging holds the hook in a function-local static, made on first use.
-//    The loader sets it once, before any other call.
+// 1. Logging holds the hook in a function-local static, made on first use. The
+//    loader sets it once, before any other call.
 
 #include "support.h"
 

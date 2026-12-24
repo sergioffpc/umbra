@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a GPU splits a batch's samples into waves of paths (see
-// WaveSamples in src/device/gpu/backend/paths.h). The paths are of a fixed
-// number, whatever the product, so the waves must cover every sample of any
-// batch once. Stage 7 sums a pixel in one thread. So a wave must hold each of
-// its pixels the same number of times: whole passes when a pass fits the
-// paths, and otherwise a part of one pass.
+// Tests of how a GPU splits a batch's samples into waves of paths (WaveSamples
+// in src/device/gpu/backend/paths.h). A GPU holds a fixed number of paths,
+// whatever the size of the image. So a batch of any size has to be cut into
+// pieces that fit, and each sample has to be in one piece and no more.
+//
+// Stage 7 of a wave adds up each pixel's samples in one thread. So every pixel
+// of a wave has to be there the same number of times. That gives whole passes
+// when a pass fits the paths, and otherwise a part of one pass.
 
 #include "paths.h"
 

@@ -1,38 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Benchmarks of a GPU device, which the GPU module makes (see
-// include/umbra/device/gpu/module.h). Every case here needs a GPU, so none
-// runs in CI.
+// Benchmarks of a GPU device, which the GPU module makes
+// (include/umbra/device/gpu/module.h). They time what a GPU spends on the two
+// phases of a frame, the render and the commit. Every case here needs a GPU, so
+// none runs in CI.
 //
-// BM_Render measures the render throughput of the first usable GPU, over the
-// plane and the cloud. benchmarks/device/pipeline/render_throughput.h describes
-// the cases and their figures. The module loads from beside the executable, as
-// umbra loads it. The device renders from the GPU's own memory. Render itself
-// copies the film to the host. So the time is what umbra's render phase
-// spends on that GPU.
+// The render. BM_Render measures how many samples per second the first usable
+// GPU renders, over two scenes, the plane and the cloud.
+// benchmarks/device/pipeline/render_throughput.h describes the cases and their
+// figures. The module loads from beside the executable, as umbra loads it. The
+// device renders from the GPU's own memory, and Render itself copies the film
+// to the host. So the time is what umbra's render phase spends on that GPU.
 //
-// BM_Render/combined renders the same cases on the GPU and on the CPU device
-// of NUMA node 0 at once. They take the passes from one counter, each on a
-// host thread of its own, as a render node's devices do. On a machine of one
-// NUMA node, the CPU device is the whole CPU. The case reports each device's
-// share of the passes. Set against BM_Render of the GPU here and of the CPU
-// (umbra_device_cpu_benchmarks), it shows whether the CPU pays for itself
+// The render beside a CPU. BM_Render/combined renders the same cases on the GPU
+// and on the CPU device of NUMA node 0 at once. They take the passes from one
+// counter, each on a host thread of its own, as a render node's devices do. On
+// a machine of one NUMA node, the CPU device is the whole CPU. The case reports
+// each device's share of the passes. A CPU that renders beside a GPU adds its
+// samples, but the end of each image may have to wait for its last batch. Set
+// against BM_Render of the GPU here and of the CPU
+// (umbra_device_cpu_benchmarks), the case shows whether the CPU pays for itself
 // beside the GPU
 // (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 //
-// The device's first render compiles the OptiX pipeline, or loads it from the
-// driver's cache. The cases' warm-up of 1 s keeps that out of the times.
-// Without a usable GPU, every case is skipped, with the reason. Any other
-// failure fails the case.
+// What is kept out. The device's first render compiles the OptiX pipeline, or
+// loads it from the driver's cache. The cases' warm-up of 1 s keeps that out of
+// the times. Without a usable GPU, every case is skipped, with the reason. Any
+// other failure fails the case.
 //
-// The cases of benchmarks/device/pipeline/commit_cases.h run on the first
-// usable GPU. They are BM_GpuBuild, BM_GpuRebuild, BM_GpuRefit and BM_GpuCopy.
-// The BLASes are OptiX's geometry acceleration structures (GAS). The TLAS is
-// its instance acceleration structure (IAS). The device builds them in the
-// GPU's memory. A commit's time includes the upload of what changed and the
-// waits for the GPU. So it is what a render waits for. Without a usable GPU,
-// these cases are skipped too.
+// The commit. The cases of benchmarks/device/pipeline/commit_cases.h run on the
+// first usable GPU as BM_GpuBuild, BM_GpuRebuild, BM_GpuRefit and BM_GpuCopy.
+// They time the trees of boxes that let a ray skip most of a scene
+// (include/umbra/device/memory/accel_update.h). The BLASes, one per piece of
+// geometry, are OptiX's geometry acceleration structures (GAS). The TLAS, over
+// all the instances, is its instance acceleration structure (IAS). The device
+// builds them in the GPU's memory. A commit's time includes the upload of what
+// changed and the waits for the GPU. So it is what a render waits for. Without
+// a usable GPU, these cases are skipped too.
 
 #include <benchmark/benchmark.h>
 

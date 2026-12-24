@@ -6,13 +6,13 @@
 // 1. Flatten a light's parameters into a LightRecord (light_record.h).
 // 2. Upload the record, the placements and the tilt factors.
 // 3. For a light with a shape:
-//    a. Build a GAS of one custom primitive. The primitive is the box that
-//       BoundsOf gives the shape, in the light's space.
+//    a. Build a GAS of one custom primitive: the box that BoundsOf gives the
+//       shape, in the light's space.
 //    b. Upload the records of the light's instances. They point to the GAS,
-//       with the lights' hit group and visibility mask.
-// 4. Convert a camera's parameters to float, and upload them with the
-//    camera's keys. The host keeps a copy. Each render product's camera
-//    model is made from that copy.
+//       with the hit group and the visibility mask of lights (accel.h).
+// 4. Convert a camera's parameters to float, and upload them with the camera's
+//    motion keys. The host keeps a copy, from which it makes the camera model
+//    of each render product.
 
 #include "light.h"
 

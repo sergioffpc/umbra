@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The accounts a GPU device's buffers count their bytes under
-// (include/umbra/base/bridge/cuda/owners.h). Each kind of memory
-// (include/umbra/contract/metric/commit_figures.h) is an account of its own.
-// Every buffer names its kind as it is allocated. So the device reports its
-// held bytes by kind without walking its buffers, and the kinds sum to its
-// held bytes.
+// What each byte of a GPU's memory is for. A GPU has a fixed amount of memory,
+// and its device reports how much of it goes to points, to lights, to films,
+// and so on (include/umbra/contract/metric/commit_figures.h). The CUDA bridge
+// already counts the bytes of every buffer, and splits them into numbered
+// accounts (include/umbra/base/bridge/cuda/owners.h). This file gives each kind
+// of memory an account of its own. Every buffer names its account as it is
+// allocated. So the device reports its bytes by kind without going through its
+// buffers, and the kinds add up to all the bytes that it holds.
 
 #pragma once
 

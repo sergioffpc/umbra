@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A light's parameters as the GPU's programs read them, and how they are
-// made from the light that a commit hands over. A program can read neither
-// a std::variant nor a span of the host's memory. The light is thus
-// flattened into one plain record, the same for every shape. The record has
-// a field for what any shape has. light.h uploads it. This file is host
-// code that needs neither CUDA nor OptiX.
+// A light's parameters as the GPU's programs read them, and how they are made
+// from the light that a commit hands over.
+//
+// The commit gives a light in C++ types: a std::variant for its shape, spans of
+// the host's memory, a std::optional for its color temperature. A program on
+// the GPU can read none of them. So the light is flattened into one plain
+// record of numbers, the same for every shape. The record has a field for all
+// that any shape has, and a shape leaves alone the fields that are not its own.
+//
+// light.h uploads the record. This file is host code that needs neither CUDA
+// nor OptiX.
 
 #pragma once
 

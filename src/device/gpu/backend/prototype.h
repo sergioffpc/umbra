@@ -1,14 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A prototype as a GPU holds it: its arrays, its GAS and the records of its
-// instances in the IAS. The GAS is a BVH over the prototype's triangles, in
-// object space. A prototype that deforms within the shutter has one array
-// of points per motion key. An update keeps, refits or rebuilds the GAS, as
-// include/umbra/device/memory/accel_update.h decides. That file explains BVHs,
-// and why a refit loosens them. See
-// include/umbra/render/frontend/delegate/mesh.h for triangles and primvars, and
-// pipeline.h for how rays meet the GAS.
+// A prototype as a GPU holds it: a piece of geometry held once, and shown at
+// every place where the scene has an instance of it. The GPU holds its arrays,
+// its GAS, and the records of its instances in the IAS.
+//
+// The arrays are the prototype's points, its triangles, and the values that
+// follow them (include/umbra/render/frontend/delegate/mesh.h). The GAS is a BVH
+// over the triangles, in the prototype's own object space (pipeline.h). A
+// prototype whose points move within the shutter has one array of points per
+// motion key.
+//
+// When a frame changes a prototype, the GPU does as little as it can. A chair
+// that only moves gets new records. A flag that waves has new points and the
+// same triangles, so its GAS is refitted: the tree stays, and its boxes follow
+// the points. A mesh with other triangles needs a new GAS.
+// include/umbra/device/memory/accel_update.h explains BVHs, decides between the
+// three, and says why a refit cannot go on forever.
 
 #pragma once
 
@@ -34,10 +42,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
-// Whether a prototype's points have ever changed without its topology. The
-// GAS of such a prototype is built with OPTIX_BUILD_FLAG_ALLOW_UPDATE, so
-// that it refits. The flag costs trace speed and memory, so static geometry
-// never pays it.
+// Whether a prototype's points have ever changed while its triangles stayed.
+// OptiX refits only a GAS built with OPTIX_BUILD_FLAG_ALLOW_UPDATE. The flag
+// costs trace speed and memory. So the GPU sets it only once the points of a
+// prototype have changed, and geometry that stays still never pays for it.
 enum class Deformation : std::uint8_t {
   // The points never changed alone. The GAS is built for tracing only.
   kRigid,
@@ -55,15 +63,16 @@ struct GpuPrototype {
   // The prototype's path, for the messages.
   std::string path;
   // Every motion key's points, one after another. Each key holds
-  // point_count Float3, in meters, in object space, at a 16-byte stride.
+  // point_count Float3, in meters, in object space. A Float3 takes 16 bytes,
+  // of which the last 4 are padding.
   base::bridge::cuda::DeviceBuffer points;
   std::uint32_t point_count = 0;
   // The count of motion keys of the points, equally spaced over the
   // shutter. It is 1 when the prototype does not deform.
   std::uint32_t motion_keys = 0;
-  // The box of the points of every motion key, in object space. A ray that
-  // meets an instance takes the reach of its point from it
-  // (include/umbra/base/math/reach.h).
+  // The box around the points of every motion key, in object space. When a ray
+  // meets an instance, the box gives the reach of the point: how far off the
+  // surface the next ray starts (include/umbra/base/math/reach.h).
   base::math::Boxf<base::math::Object> bounds;
   // Three point indices per triangle.
   base::bridge::cuda::DeviceBuffer triangles;

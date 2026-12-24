@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the record that a GPU's programs read a light from (see
-// src/device/gpu/backend/light_record.h). Each field holds one unit,
-// whatever the light's shape. A program that reads a field in the wrong
-// unit still compiles, and renders a light of the wrong size. The record is
-// right when four things hold:
-// - a distant light's angle is in the angular diameter, in radians, and
-//   never among the sizes (180 degrees is π);
-// - a shape's dimensions, in meters, are in the sizes, and the angular
-//   diameter stays 0;
+// Tests of the record that a GPU's programs read a light from
+// (src/device/gpu/backend/light_record.h). One plain record serves every shape
+// of light. So a number put into the wrong field, or in the wrong unit, still
+// compiles, and renders a light of the wrong size. The record is right when
+// four things hold:
+// - a distant light's angle is in the angular diameter, in radians, and never
+//   among the sizes (180 degrees is π);
+// - a shape's dimensions, in meters, are in the sizes, and the angular diameter
+//   stays 0;
 // - the emission keeps its units: nits, stops and an ACEScg color;
-// - a field beside the color temperature says whether the light has one, so
-//   no temperature stands for none.
+// - a field beside the color temperature says whether the light has one, so no
+//   temperature stands for none.
 
 #include "light_record.h"
 

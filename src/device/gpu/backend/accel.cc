@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a GPU builds an OptiX acceleration structure. See accel.h for what
-// the structures are, and include/umbra/device/memory/accel_update.h for when
-// one is built, refitted or rebuilt.
+// How a GPU builds an OptiX acceleration structure. accel.h says what the
+// structures are, and include/umbra/device/memory/accel_update.h when one is
+// built, refitted or rebuilt.
 //
-// 1. Ask OptiX how much memory the build needs. It needs the output, and
-//    a temporary buffer. An update needs a smaller temporary buffer.
+// OptiX allocates no memory of the GPU by itself. It says how much a build
+// needs, and the caller provides it. A build needs two pieces: the output,
+// where the structure stays, and a temporary buffer, which it needs only while
+// it runs.
+//
+// 1. Ask OptiX how large both pieces are. An update writes into the output it
+//    already has, and needs a smaller temporary buffer.
 // 2. Allocate the temporary buffer and, for a build anew, the output.
-// 3. Queue the build on the device's stream, and wait for it. The
-//    temporary buffer and the build's inputs can then be freed.
-// 4. Keep the handle OptiX returns, and the output it points into.
-// 5. Count the build or update into the GPU's tally. Count its time too,
-//    on the host's clock, from the sizing to the end of the wait.
+// 3. Queue the build on the device's stream, and wait for it. The temporary
+//    buffer and the build's inputs can then be freed.
+// 4. Keep the handle that OptiX returns, and the output that it points into.
+// 5. Count the build or update into the GPU's tally, with its time on the
+//    host's clock, from step 1 to the end of the wait.
 
 #include "accel.h"
 

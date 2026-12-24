@@ -1,31 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a GPU's OptiX pipeline is made and launched. The pipeline's programs
-// trace through the IAS, motion transforms and GASes. See pipeline.h for how
-// OptiX traces a ray and picks a record of the SBT.
+// How a GPU's OptiX pipeline is made and launched. pipeline.h explains the
+// programs, the graph that rays walk, and how a hit picks a record of the SBT.
 //
-// 1. Compile the PTX of wavefront.cu into a module, with the pipeline's
-//    compile options:
-//    - motion blur on;
-//    - any traversable graph;
+// 1. Compile the PTX of wavefront.cu into a module, OptiX's name for a piece of
+//    compiled programs. The options say what the programs need:
+//    - motion blur, so that rays carry a time;
+//    - any traversable graph, since a GAS may sit under a motion transform or
+//      not;
 //    - two payload values and three attribute values;
 //    - triangles and custom primitives.
-// 2. Create a program group per entry point:
-//    a. a ray generation per stage of the wavefront (paths.h);
-//    b. the miss;
-//    c. the hit group of triangles, a closest-hit program only, since the
-//       RT cores intersect triangles;
-//    d. the hit group of the lights' shapes, an intersection and a
-//       closest-hit program.
-// 3. Link the groups into a pipeline that traces one level deep. Only the
-//    ray generation programs trace. Size the stacks for that, and for a
+// 2. Create a program group per SBT record:
+//    a. a ray generation program per stage of the wavefront (paths.h);
+//    b. the miss program;
+//    c. the hit group of triangles, a closest-hit program only, since the RT
+//       cores test triangles;
+//    d. the hit group of the lights' shapes, an intersection and a closest-hit
+//       program.
+// 3. Link the groups into a pipeline. Only the ray generation programs call
+//    optixTrace, so a trace never starts inside another. Size the stacks, the
+//    memory that each thread keeps its calls in, for that one level, and for a
 //    traversable graph three levels deep.
-// 4. Pack a header-only SBT record per group, and upload the records
-//    together. Point the SBT's miss and hit-group entries at them.
-// 5. A launch hands OptiX the launch parameters, already in the GPU's
-//    memory, the SBT with the ray generation record of its stage, and the
-//    grid's size.
+// 4. Pack an SBT record per group, a header without data, and upload the
+//    records together. Point the SBT's miss and hit entries at them.
+// 5. A launch hands OptiX the launch parameters, already in the GPU's memory,
+//    the SBT with the ray generation record of its stage, and the grid's size.
 
 #include "pipeline.h"
 
@@ -190,9 +190,9 @@ Result<void> CreateGroups(
 
 // Links the program groups `owned` into a pipeline on `context`, and sizes
 // its stacks. maxTraceDepth is 1: the ray generation programs call
-// optixTrace, and no hit or miss program does. The stacks are sized from the
-// call depths: one level of tracing, no callable programs, and the depth of
-// the traversable graph.
+// optixTrace, and no hit or miss program does. OptiX sizes the stacks from how
+// deep the calls go: one level of tracing, no callable programs (functions that
+// programs look up in the SBT), and the depth of the traversable graph.
 Result<base::bridge::optix::Pipeline> CreatePipeline(
     OptixDeviceContext context,
     const std::array<base::bridge::optix::ProgramGroup, kProgramGroups>&

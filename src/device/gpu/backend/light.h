@@ -3,23 +3,39 @@
 //
 // Lights and cameras as a GPU holds them.
 //
-// A light with a shape (sphere, rect, disk, cylinder) has a GAS of its own.
-// The GAS holds one custom primitive, a box that bounds the shape in the
-// light's space. The IAS holds the GAS once per instance of the light, as it
-// does a prototype's GAS. OptiX enters the box and runs the intersection
-// program, which meets the exact shape. See
-// include/umbra/render/backend/light/light_shapes.h for the shapes and their
-// intersection, and pipeline.h for custom primitives.
+// A light with a shape. A path may meet a lamp on its way, so rays have to find
+// the lamp's shape: a sphere, a rect, a disk or a cylinder. A sphere made of
+// triangles would show its corners, so the GPU keeps the exact shape. It gives
+// OptiX a box around the shape, which OptiX calls a custom primitive. When a
+// ray enters the box, OptiX runs the intersection program. The program computes
+// where the ray meets the shape itself, if it does:
 //
-// A light's emission is its luminance times its color. The luminance, in
-// nits, is
+//        ┌───────────┐
+//        │  ╭─────╮  │
+//   ─────┼─▶●     │  │      enters the box, and meets the sphere: a hit
+//        │  ╰─────╯  │
+//   ─────┼───────────┼──▶   enters the box, and misses the sphere: no hit
+//        └───────────┘
+//
+// The box is the one primitive of a GAS that belongs to the light, in the
+// light's own space (pipeline.h). The IAS holds that GAS once per instance of
+// the light, as it does a prototype's.
+// include/umbra/render/backend/light/light_shapes.h has the shapes and their
+// intersections.
+//
+// A light that paths draw. At each surface, a path also draws a point on a
+// light (include/umbra/render/backend/integrator/direct_light.h). It draws from
+// a table of emitters, one per instance of a light, but for portals, which emit
+// nothing. A GPU joins the emitters of all lights into one table, as a CPU does
+// (include/umbra/render/backend/light/emitter.h).
+//
+// How bright a light is. A light emits its luminance times its color. The
+// luminance, in nits, is
 //
 //   L = intensity · 2ᴱ
 //
-// with E the light's exposure in stops. See
-// include/umbra/render/frontend/delegate/light.h for the units of light. A GPU
-// joins the lights' emitters into one table, as a CPU does, and its paths
-// draw lights from it (include/umbra/render/backend/light/emitter.h).
+// with E the light's exposure in stops, each of which doubles the light.
+// include/umbra/render/frontend/delegate/light.h explains the units of light.
 // light_record.h owns what a program reads of a light's parameters.
 
 #pragma once
@@ -67,7 +83,7 @@ struct GpuLight {
   // A float per instance, in the order of the placements. Each scales the
   // instance's emission.
   base::bridge::cuda::DeviceBuffer tilt_factors;
-  // The light's shape, when rays meet it. The GAS bounds it. A distant
+  // The light's shape, when rays meet it, inside the box of the GAS. A distant
   // light, a dome or a portal has none.
   std::optional<render::backend::light::LightShape> shape;
   // The light's color, linear RGB in ACEScg. A ray that meets the shape
@@ -77,8 +93,9 @@ struct GpuLight {
   AccelStructure gas;
   // The records of the light's instances in the IAS, pointing to `gas`.
   InstanceRecords instances;
-  // The index among the light's instances of the instance of each record,
-  // in the order of the records. A hit on a record thus finds its emitter.
+  // Which of the light's instances each record is of, by its index. The
+  // records are still ones first, so their order is not that of the instances
+  // and of their emitters. A hit on a record finds its emitter through this.
   std::vector<std::uint32_t> record_instances;
   // An emitter per instance, in the order of the instances, unless the
   // light is a portal (include/umbra/render/backend/light/emitter.h). The

@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The GPU module, libumbra-gpu.so: the entry point that umbra loads (see
-// include/umbra/device/gpu/module_abi.h). It runs over the CUDA runtime and
-// OptiX, through their bridges. It describes the GPUs, and which of them are
-// usable. It turns each call of the module's table into a call of a
-// ModuleDevice (device.h). It turns the device's errors into a ModuleStatus:
-// - kOutOfMemory for a commit's message in which the CUDA or OptiX bridge
-//   says it ran out of memory;
+// The functions that the GPU module, libumbra-gpu.so, gives to umbra
+// (include/umbra/device/gpu/module_abi.h). The module exports one symbol,
+// umbra_gpu_module, at the end of this file. It returns a table of the
+// functions here. Each turns a call of plain data into a call of a ModuleDevice
+// (device.h), and the device's error into a ModuleStatus:
+// - kOutOfMemory when a commit fails with a message in which the CUDA or OptiX
+//   bridge says that it ran out of memory;
 // - kFailed for the others.
 //
-// 1. set_log hands the log function to the module and to both bridges.
-// 2. describe_devices reads each GPU's properties from the CUDA runtime. It
-//    marks the GPUs older than sm_120. Then it loads OptiX once. If OptiX
-//    cannot load, it marks the other GPUs unusable.
-// 3. The other entries create a device, commit to it, prepare and render
-//    with it, hand back its last commit's figures, and destroy it.
+// 1. set_log hands umbra's log function to the module and to both bridges.
+// 2. describe_devices reads each GPU's properties from the CUDA runtime, and
+//    marks the GPUs older than sm_120. Then, if a GPU is left, it loads OptiX
+//    once. If OptiX cannot load, it marks those GPUs unusable.
+// 3. The other functions create a device, commit to it, prepare and render with
+//    it, hand back its last commit's figures and its live figures, and destroy
+//    it.
 
 #include <driver_types.h>
 #include <optix.h>

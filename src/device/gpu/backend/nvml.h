@@ -1,35 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The GPU's live figures, read from NVML, the NVIDIA Management Library
-// that the driver installs as libnvidia-ml.so.1
-// (include/umbra/base/machine/live_devices.h):
+// What a GPU says of itself while it renders: how full it is, how busy, and
+// whether something slows it down. The live progress shows these figures
+// (include/umbra/base/machine/live_devices.h).
 //
-// - the VRAM in use and the VRAM there is (nvmlDeviceGetMemoryInfo);
-// - why the GPU's clocks are slowed down, from the reasons NVML gives
-//   (nvmlDeviceGetCurrentClocksEventReasons): "thermal" for the software or
-//   hardware thermal slowdown, "power" for the software power cap or the
-//   hardware power brake. Any other reason, an idle GPU's included, is no
-//   slowdown;
-// - the share of the time a kernel ran, NVML's utilization.gpu
-//   (nvmlDeviceGetUtilizationRates), over NVML's last sample period;
-// - the share of the time the GPU ran slowed by its power or thermal limit,
-//   since the last read. NVML counts the time each limit held the GPU
-//   (nvmlDeviceGetViolationStatus). The two limits may hold at once, so the
-//   larger growth stands for both;
-// - the share of the last second taken by other processes than umbra's
-//   (nvmlDeviceGetProcessUtilization): the sum of their mean SM shares.
-//   NVML names processes by the PIDs of its own namespace. In a container,
-//   umbra's PID is then missing from the GPU's compute processes
-//   (nvmlDeviceGetComputeRunningProcesses_v3), and NVML cannot tell
-//   umbra's work from the others': the share is left out.
+// They come from NVML, the NVIDIA Management Library, which the driver installs
+// as libnvidia-ml.so.1. It is the library behind the nvidia-smi command. The
+// figures, and the NVML call that gives each:
+//
+// - The VRAM in use, and the VRAM there is (nvmlDeviceGetMemoryInfo). VRAM is
+//   the GPU's own memory.
+// - Why the GPU's clocks are slowed down
+//   (nvmlDeviceGetCurrentClocksEventReasons). A GPU that gets too hot, or draws
+//   too much power, runs its clocks slower to protect itself. "thermal" stands
+//   for the software or hardware thermal slowdown, and "power" for the software
+//   power cap or the hardware power brake. Any other reason, an idle GPU's
+//   included, is no slowdown.
+// - The share of the time a kernel ran, NVML's utilization.gpu
+//   (nvmlDeviceGetUtilizationRates), over NVML's last sample period.
+// - The share of the time since the last read that the GPU ran slowed by its
+//   power or thermal limit (nvmlDeviceGetViolationStatus). NVML keeps a running
+//   total of the time that each limit held the GPU. So two reads give the time
+//   in between. Say the power limit's total grew by 0.3 s and the thermal
+//   limit's by 0.1 s, within 1 s. The two may have held at once, so they do not
+//   add up. The larger one stands for both, and the share is 30%.
+// - The share of the last second that other processes than umbra's took
+//   (nvmlDeviceGetProcessUtilization): the sum of their mean SM shares. The
+//   SMs, the streaming multiprocessors, are the GPU's cores for kernels. NVML
+//   names processes by the PIDs of its own namespace. In a container, umbra's
+//   PID is another, and is then missing from the GPU's compute processes
+//   (nvmlDeviceGetComputeRunningProcesses_v3). NVML cannot tell umbra's work
+//   from the others' there, so the share is left out.
 //
 // The module loads NVML with dlopen, so that it runs where NVML is missing,
 // without these figures. It declares the few NVML types it uses, so that it
-// builds without NVML's header. A GPU is found by its PCI address.
+// builds without NVML's header. A GPU is found by its PCI address, which names
+// its slot on the machine's bus.
 //
-// The calls go through a table of function pointers, so that a test gives
-// fakes of them. This file needs no CUDA, so the device tests build it.
+// The calls go through a table of function pointers, so that a test gives fakes
+// of them. This file needs no CUDA, so the device tests build it.
 
 #pragma once
 

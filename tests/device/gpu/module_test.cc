@@ -1,53 +1,52 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks that a GPU device, loaded through the GPU module, renders the light
-// of the CPU device. The depth, the geometric normal and the base color, as
-// the albedo, agree in every pixel but a few on edges. The color, the light
-// that each path carries, agrees in most pixels to rounding, and over the
-// image within noise.
+// Checks that a GPU device, loaded through the GPU module, renders the light of
+// the CPU device.
 //
-// The two devices trace with independent ray tracers: Embree on the CPU
-// (src/device/cpu/trace.h), and OptiX on the GPU
-// (src/device/gpu/backend/pipeline.h). The rest of a path's math is
-// single-source, and both devices draw each sample from the same sampler. So
-// each sample's camera ray and path are the same on both, until a ray grazes
-// an edge. The scene holds every kind of geometry that a device traces:
-// - instancing;
-// - instances that move within the shutter;
-// - points that deform within the shutter;
-// - sphere and rect lights placed with a rotation.
-// The two tracers share none of the code that handles these. If they agree,
-// each has built its BVHs right. Each has carried rays through instance
-// transforms, interpolated motion at each ray's time, and turned normals to
-// world space right. An error in either would show as a region of pixels
-// that differ, not as scattered edge pixels. The comparisons are the
-// integrator's tests of two device films
+// Why the two are compared. No one can say in advance what each pixel of a
+// scene should be. But the two devices trace rays with two libraries that share
+// no code: Embree on the CPU (src/device/cpu/trace.h), and OptiX on the GPU
+// (src/device/gpu/backend/pipeline.h). If both give the same image, each has
+// built its BVHs right. Each has also carried rays through instance transforms,
+// blended motion at each ray's time, and turned normals to world space right.
+// An error in either would show as a region of pixels that differ.
+//
+// How close they must be. The rest of a path's math is single-source, and both
+// devices draw each sample from the same sampler. So each sample's camera ray
+// and path are the same on both, until a ray grazes an edge, where rounding
+// decides what it meets. The depth, the geometric normal and the base color, as
+// the albedo, agree in every pixel but a few on edges. The color, the light
+// that each path carries, agrees in most pixels to rounding, and over the image
+// within noise. The comparisons are the integrator's tests of two device films
 // (tests/render/backend/integrator/device_agreement.h).
 //
-// A second scene holds every kind of light that a path samples. They are a
-// sphere, a rect, a disk, a cylinder, a point and a spot. A distant light
-// with an angle, one without, and a dome light it too. Each device joins the
-// lights' emitters into one table, and chooses among them by their power.
+// The renders:
 //
-// A third render is of a product with more pixels than a GPU's paths. The GPU
-// renders it in waves, which split each pass.
+// 1. A scene with every kind of geometry that a device traces:
+//    - instancing;
+//    - instances that move within the shutter;
+//    - points that deform within the shutter;
+//    - sphere and rect lights placed with a rotation.
+//    Its base colors cover a material per prototype, a material per triangle, a
+//    prototype with none, and the lights' own colors. Each device looks them up
+//    through tables of its own.
+// 2. A scene with every kind of light that a path samples: a sphere, a rect, a
+//    disk, a cylinder, a point, a spot, a distant light with an angle, one
+//    without, and a dome. Each device joins the lights' emitters into one
+//    table, and chooses among them by their power.
+// 3. A product with more pixels than a GPU's paths. The GPU renders it in
+//    waves, which split each pass (src/device/gpu/backend/paths.h).
+// 4. A view through a thin lens, from a camera that moves within the shutter.
+//    It compares the single-source camera rays
+//    (include/umbra/render/backend/camera/camera_rays.h) as each compiler
+//    builds them. The lens samples and the shutter's time take the branches of
+//    GenerateRay that a still pinhole leaves out. The depth of every pixel
+//    depends on where its rays leave the lens, and when.
+// 5. A render that counts the rays of each kind that each device traces.
 //
-// A fourth render compares the single-source camera rays
-// (include/umbra/render/backend/camera/camera_rays.h) as each compiler builds
-// them. It looks through a thin lens, from a camera that moves within the
-// shutter. The lens samples and the shutter's time take the branches of
-// GenerateRay that a still pinhole leaves out. The depth of every pixel depends
-// on where its rays leave the lens, and when.
-//
-// A fifth render counts the rays of each kind that each device traces.
-//
-// After a render, the GPU's held bytes split by kind, and the kinds sum to
-// them.
-//
-// The base colors cover a material per prototype, a material per triangle, a
-// prototype with none, and the lights' own colors. Each device looks them up
-// through tables of its own.
+// Two more tests look at the GPU's memory: a second render allocates nothing,
+// and the bytes held by kind sum to all the bytes held.
 
 #include "umbra/device/gpu/module.h"
 
@@ -377,8 +376,7 @@ class Scene {
     return prototype;
   }
 
-  // Light `number` at `path`, of `shape`, with its instances.
-  // The lights of AllLightsChanges.
+  // The count of lights of AllLightsChanges.
   static constexpr std::size_t kAllLights = 9;
 
   // The instance of a light placed by `to_world`.
@@ -465,6 +463,7 @@ class Scene {
              {.rgb = {0.05F, 0.07F, 0.1F}});
   }
 
+  // Light `number` at `path`, of `shape`, with its instances.
   static contract::prim::Light Light(
       std::uint32_t number, std::string_view path,
       const contract::prim::Light::Shape& shape,
@@ -514,7 +513,8 @@ constexpr std::array<std::int32_t, 2> kResolution = {200, 130};
 constexpr std::size_t kPixels =
     static_cast<std::size_t>(kResolution.at(0)) * kResolution.at(1);
 
-// What a render renders: its image's resolution, and its samples per pixel.
+// What a render renders: its image's resolution, in pixels, and its samples per
+// pixel.
 struct Product {
   std::array<std::int32_t, 2> resolution = kResolution;
   std::uint32_t samples = kSamples;

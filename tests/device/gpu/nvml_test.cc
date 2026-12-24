@@ -2,17 +2,18 @@
 // Copyright The Umbra Authors
 //
 // Checks how the GPU module turns NVML's answers into a GPU's live figures
-// (src/device/gpu/backend/nvml.h). Fakes of NVML's calls stand for the
-// driver:
+// (src/device/gpu/backend/nvml.h). NVML is the driver's library that says how
+// busy and how hot a GPU is. A test cannot make a real GPU hot. So fakes of
+// NVML's calls stand for the driver, and give the answers that each test sets:
 // - the VRAM in use and in all, as NVML gives them;
 // - each clock event reason, as thermal, power or no slowdown;
 // - the share busy, from NVML's utilization;
-// - the share throttled, from the growth of the larger of the power and
-//   thermal times held between two reads;
-// - the share of other processes, the mean of each one's samples, left out
-//   when umbra's process is not among the GPU's compute processes;
-// - every figure absent without NVML, for a GPU NVML does not find, and
-//   for a call that fails.
+// - the share throttled, from the growth of the larger of the power and thermal
+//   times held between two reads;
+// - the share of other processes, the mean of each one's samples, left out when
+//   umbra's process is not among the GPU's compute processes;
+// - every figure absent without NVML, for a GPU NVML does not find, and for a
+//   call that fails.
 
 #include "nvml.h"
 
@@ -42,18 +43,23 @@ constexpr const char* kBusId = "0000:01:00.0";
 // umbra's process, as the tests name it.
 constexpr unsigned int kUmbra = 100;
 
-// What the fakes answer.
+// What the fakes answer. Each `_result` is the code that a call returns, and
+// the member after it what the call gives.
 struct FakeDriver {
   int memory_result = kNvmlSuccess;
   int reasons_result = kNvmlSuccess;
+  // The clock event reasons, one bit each.
   std::uint64_t reasons = 0;
   int utilization_result = kNvmlSuccess;
+  // The percent of the time a kernel ran.
   unsigned int busy = 0;
   int violation_result = kNvmlSuccess;
+  // The total time that each limit held the GPU, in nanoseconds.
   std::uint64_t power_held = 0;
   std::uint64_t thermal_held = 0;
   int samples_result = kNvmlSuccess;
   std::vector<NvmlProcessSample> samples = {};
+  // The PIDs of the GPU's compute processes.
   std::vector<unsigned int> computing = {};
 };
 
@@ -70,6 +76,7 @@ NvmlGpu* TheGpu() {
   return reinterpret_cast<NvmlGpu*>(&gpu);
 }
 
+// Finds the one GPU by its address, and no other.
 int FindGpu(const char* bus_id, NvmlHandle* handle) {
   if (std::string(bus_id) != kBusId) {
     return 1;
@@ -78,6 +85,7 @@ int FindGpu(const char* bus_id, NvmlHandle* handle) {
   return kNvmlSuccess;
 }
 
+// Gives 16,000 bytes of VRAM, of which 4,000 are in use.
 int Memory(NvmlGpu* /*gpu*/, NvmlMemory* memory) {
   memory->total = 16'000;
   memory->used = 4'000;
@@ -85,17 +93,20 @@ int Memory(NvmlGpu* /*gpu*/, NvmlMemory* memory) {
   return Driver().memory_result;
 }
 
+// Gives the reasons that the test set.
 // NOLINTNEXTLINE(google-runtime-int): NVML's type.
 int Reasons(NvmlGpu* /*gpu*/, unsigned long long* reasons) {
   *reasons = Driver().reasons;
   return Driver().reasons_result;
 }
 
+// Gives the percent busy that the test set.
 int Utilization(NvmlGpu* /*gpu*/, NvmlUtilization* utilization) {
   utilization->gpu = Driver().busy;
   return Driver().utilization_result;
 }
 
+// Gives the time that the limit `policy` held the GPU.
 int Violation(NvmlGpu* /*gpu*/, int policy, NvmlViolationTime* time) {
   time->violation_time =
       policy == kPowerPolicy ? Driver().power_held : Driver().thermal_held;
@@ -120,6 +131,7 @@ int Listed(const std::vector<Entry>& entries, Entry* UMBRA_NULLABLE into,
   return kNvmlSuccess;
 }
 
+// Gives the process samples of the test, whatever time is asked for.
 int Samples(NvmlGpu* /*gpu*/, NvmlProcessSample* UMBRA_NULLABLE samples,
             unsigned int* count,
             // NOLINTNEXTLINE(google-runtime-int): NVML's type.
@@ -130,6 +142,7 @@ int Samples(NvmlGpu* /*gpu*/, NvmlProcessSample* UMBRA_NULLABLE samples,
   return Listed(Driver().samples, samples, count);
 }
 
+// Lists the compute processes of the test.
 int Computing(NvmlGpu* /*gpu*/, unsigned int* count,
               NvmlProcessInfo* UMBRA_NULLABLE processes) {
   std::vector<NvmlProcessInfo> listed;
@@ -142,6 +155,7 @@ int Computing(NvmlGpu* /*gpu*/, unsigned int* count,
   return Listed(listed, processes, count);
 }
 
+// The table of the fakes, in place of the calls of a loaded NVML.
 constexpr NvmlCalls kFakes{
     .gpu_by_bus_id = FindGpu,
     .memory = Memory,
@@ -178,6 +192,8 @@ base::machine::LiveFigures ReadOnce(const NvmlCalls* UMBRA_NULLABLE calls,
   return meter.Read(calls, bus_id, At(milliseconds(0)));
 }
 
+// The VRAM in use and in all are the bytes that NVML gives. With no reason to
+// slow down, the GPU has no slowdown.
 TEST(NvmlTest, ReadsTheVramInUseAndInAll) {
   Driver() = {};
   const base::machine::LiveFigures figures = ReadOnce(&kFakes);
@@ -202,6 +218,8 @@ TEST(NvmlTest, NamesEachReasonThermalPowerOrNone) {
   EXPECT_EQ(SlowdownOf(0), base::machine::Slowdown::kNone);
 }
 
+// A read asks NVML for the reasons, and names the slowdown they say: the power
+// cap is power.
 TEST(NvmlTest, ReadsTheSlowdownOfTheReasons) {
   Driver() = {.reasons = kSoftwarePowerCap};
   const base::machine::LiveFigures figures = ReadOnce(&kFakes);
@@ -209,6 +227,7 @@ TEST(NvmlTest, ReadsTheSlowdownOfTheReasons) {
   EXPECT_EQ(figures.slowdown, base::machine::Slowdown::kPower);
 }
 
+// NVML gives the share busy in percent: 88 is 0.88 of the time.
 TEST(NvmlTest, ReadsTheShareBusyOfTheUtilization) {
   Driver() = {.busy = 88};
   const base::machine::LiveFigures figures = ReadOnce(&kFakes);
@@ -234,6 +253,8 @@ TEST(NvmlTest, ReadsTheShareThrottledBetweenTwoReads) {
   EXPECT_FLOAT_EQ(second.throttled->Value(), 0.3F);
 }
 
+// When NVML cannot say how long the limits held the GPU, the share throttled
+// stays absent, even at the second read.
 TEST(NvmlTest, LeavesOutTheShareThrottledWithoutTheTimesHeld) {
   Driver() = {.violation_result = 3};
   const NvmlMeter meter(kUmbra);
@@ -273,6 +294,7 @@ TEST(NvmlTest, LeavesOutTheOthersWhenNvmlCannotTellTheProcessesApart) {
   EXPECT_EQ(figures.others, std::nullopt);
 }
 
+// Without NVML, every figure is absent.
 TEST(NvmlTest, ReadsNothingWithoutNvml) {
   const base::machine::LiveFigures figures = ReadOnce(nullptr);
 
@@ -283,6 +305,8 @@ TEST(NvmlTest, ReadsNothingWithoutNvml) {
   EXPECT_EQ(figures.others, std::nullopt);
 }
 
+// A GPU at an address that NVML does not know has no figures, and never those
+// of another GPU.
 TEST(NvmlTest, ReadsNothingOfAGpuNvmlDoesNotFind) {
   Driver() = {.busy = 50, .computing = {kUmbra}};
   const base::machine::LiveFigures figures = ReadOnce(&kFakes, "0000:02:00.0");
