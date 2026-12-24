@@ -1,8 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the change set check checks a prototype's content, added whole or
-// updated in part (src/device/validation/check_prototype.h).
+// How the change set check checks a prototype, added whole or updated in part.
+// src/device/validation/check_prototype.h explains the rules.
+//
+// Both ways end in the same questions: does each array have the right number of
+// elements for the mesh? So both first find the shape of the mesh, which is
+// three numbers: its points, its source faces and its triangles.
+//
+// - A prototype added whole gives its own shape.
+// - An update of its topology gives a new shape.
+// - Any other update keeps the shape in the record.
+//
+// The primvars and the materials are then counted against that shape.
 
 #include "check_prototype.h"
 
@@ -27,27 +37,28 @@
 namespace umbra::device::validation::internal {
 namespace {
 
-// Returns the test of an index that a prim holds: whether it reaches beyond
-// the `count` values it indexes.
+// Makes the test of an index into `count` values: whether the index is past
+// their end. The last index that is right is `count` − 1.
 auto NotBelow(std::size_t count) {
   // NOLINTNEXTLINE(umbra-unit-identity): prim data, as the devices read it.
   return [count](std::uint32_t index) { return index >= count; };
 }
 
-// What the primvars of a mesh are counted against.
+// The shape of a mesh: what its primvars and its triangle materials are counted
+// against.
 struct MeshShape {
-  // The points of each motion sample. A per-vertex primvar has this many
-  // values.
+  // The number of points of each motion sample. A per-vertex primvar has this
+  // many values.
   std::size_t points = 0;
-  // The source faces. A per-face primvar has this many values.
+  // The number of source faces. A per-face primvar has this many values.
   std::size_t faces = 0;
-  // The triangles. A per-corner primvar has three indices for each.
+  // The number of triangles. A per-corner primvar has three indices for each.
   std::size_t triangles = 0;
 };
 
-// The values that a primvar at `rate` needs on `shape`. A constant primvar
-// may hold an array, so it needs at least that many. Other primvars need
-// exactly that many. A per-corner primvar reaches its values through
+// How many values a primvar at `rate` needs on `shape`. A constant primvar may
+// hold an array, so it needs at least that many. A per-face or a per-vertex one
+// needs exactly that many. A per-corner primvar reaches its values through
 // indices, so it may hold any number, and needs 0.
 std::size_t Needed(contract::prim::PrimvarRate rate, const MeshShape& shape) {
   switch (rate) {
@@ -80,8 +91,9 @@ Checked CheckCorners(const contract::prim::Primvar& primvar, std::size_t count,
   return {};
 }
 
-// Checks the numbers of a primvar, named `what`. They are floats or
-// integers, a whole number of values, and aligned.
+// Checks the numbers of a primvar, named `what`. They are all floats or all
+// integers, and aligned. They make a whole number of values: 12 numbers make 4
+// values of 3 components, and 8 numbers do not make a whole number of them.
 Checked CheckNumbers(const contract::prim::Primvar& primvar,
                      std::string_view owner, std::string_view what) {
   if (primvar.components == contract::prim::ComponentCount()) {
@@ -156,8 +168,9 @@ Checked CheckPrimvars(std::span<const contract::prim::Primvar> primvars,
   return {};
 }
 
-// Checks an instance, named `name`. It has a transform per motion sample,
-// aligned, and constant primvars.
+// Checks an instance, named `name`. It has at least one transform, and they are
+// aligned. Its primvars are constant, since one value holds for the whole
+// instance.
 template <typename Space>
 Checked CheckInstance(const contract::prim::Placement<Space>& instance,
                       std::string_view name) {
@@ -178,8 +191,9 @@ Checked CheckInstance(const contract::prim::Placement<Space>& instance,
   return CheckPrimvars(instance.primvars, {}, name);
 }
 
-// Checks the points of a prototype. They are one array or more, one per
-// motion sample, as long as each other, and aligned.
+// Checks the points of a prototype. There is an array of points per motion
+// sample, and at least one. Each array gives the same points at another time,
+// so all have the same length. Each is aligned.
 Checked CheckPoints(const contract::prim::Prototype& prototype,
                     std::string_view owner) {
   if (prototype.points.empty()) {
@@ -239,9 +253,10 @@ Checked CheckTriangles(const contract::prim::Prototype& prototype,
       });
 }
 
-// Checks the materials of a prototype of `triangles` triangles. It has one
-// material or more, each held. Its triangle materials are none, or one per
-// triangle. Each triangle material is an index into its materials.
+// Checks the materials of a prototype of `triangles` triangles. It has at least
+// one material, and each is held. Its triangle materials say which of them each
+// triangle has, by position. There are none when every triangle has the first
+// material, and otherwise one per triangle.
 Checked CheckMaterials(const contract::prim::Prototype& prototype,
                        std::size_t triangles, const Materials& materials,
                        std::string_view owner) {
@@ -271,8 +286,9 @@ Checked CheckMaterials(const contract::prim::Prototype& prototype,
   });
 }
 
-// Checks the normals of a prototype of `shape`. They are three floats, at
-// any rate but constant.
+// Checks the normals of a prototype of `shape`: the directions that its surface
+// faces (include/umbra/base/math/values.h). Each is three floats. They are
+// given at any rate but constant.
 Checked CheckNormals(const contract::prim::Primvar& normals,
                      const MeshShape& shape, std::string_view owner) {
   if (normals.rate == contract::prim::PrimvarRate::kConstant ||
@@ -301,7 +317,7 @@ bool IsEmpty(const contract::prim::Primvar& primvar) {
          primvar.indices.empty();
 }
 
-// A member of an updated prototype, with the flags that name it.
+// A member that an updated prototype may give, with the flags that name it.
 struct Member {
   // Its name in messages.
   std::string_view name;
@@ -309,7 +325,9 @@ struct Member {
   contract::prim::ChangeFlags flags;
 };
 
-// The members of an updated prototype, in the order MemberSizes gives them.
+// The members that CheckOnlyNamed looks at, in the order MemberSizes gives
+// them. Sidedness is not among them. It always has a value, so an update that
+// does not change it cannot leave it empty.
 constexpr std::array<Member, 10> kMembers = {
     Member{
         .name = "instances",
@@ -377,12 +395,15 @@ Checked CheckOnlyNamed(const contract::prim::UpdatedPrototype& updated,
   return {};
 }
 
-// Checks the flags of an updated prototype. The flags are not empty.
-// kTopology comes with kPrimvars and kMaterials, and not with kPoints:
+// Checks the flags of an updated prototype. There is at least one. kTopology,
+// which says that the triangles changed, comes with kPrimvars and kMaterials,
+// and without kPoints:
 //
-// - New triangles invalidate every primvar and triangle material, which
-//   index them. So the primvars and materials must come along.
-// - kTopology already gives the points. kPoints would only repeat them.
+// - The primvars and the triangle materials are counted by the triangles. New
+//   triangles leave the old ones without a meaning, so new ones must come
+//   along.
+// - kTopology already gives the points. kPoints says that the points changed
+//   and the triangles did not, which contradicts it.
 Checked CheckFlags(contract::prim::ChangeFlags flags, std::string_view owner) {
   if (flags == contract::prim::ChangeFlags::kNone) {
     return Inconsistent(std::format("{}: updated with no change", owner));
@@ -401,12 +422,13 @@ Checked CheckFlags(contract::prim::ChangeFlags flags, std::string_view owner) {
   return {};
 }
 
-// Checks the points and triangles of an updated prototype against `held`,
-// and gives its shape once updated:
+// Checks the points and triangles of an updated prototype against `held`, its
+// record. It gives the shape of the prototype once updated:
 //
-// - With kTopology, the shape is the update's own, which replaces both.
-// - Otherwise it is the held shape. New points must keep its number of
-//   points, since its triangles still index them.
+// - With kTopology, the update gives new points and new triangles, and they are
+//   the shape.
+// - Otherwise the shape is the one in the record. New points must be as many as
+//   the old, because the triangles that the prototype keeps still name them.
 std::expected<MeshShape, Error> CheckShape(
     const contract::prim::UpdatedPrototype& updated,
     const PrototypeRecord& held, std::string_view owner) {
@@ -442,10 +464,10 @@ std::expected<MeshShape, Error> CheckShape(
   return shape;
 }
 
-// Checks the primvars, materials and instances of an updated prototype
-// against what the check holds of it. `shape` is its shape once updated. Only
-// the members that its flags name are checked. The prototype keeps the
-// others, which an earlier change set checked.
+// Checks the primvars, materials and instances of an updated prototype. `shape`
+// is its shape once updated, and `held` is its record. Only the members that
+// its flags name are checked. The prototype keeps the others, which passed when
+// an earlier change set gave them.
 Checked CheckUpdatedValues(const contract::prim::UpdatedPrototype& updated,
                            const MeshShape& shape, const PrototypeRecord& held,
                            const Materials& materials, std::string_view owner) {
@@ -468,7 +490,7 @@ Checked CheckUpdatedValues(const contract::prim::UpdatedPrototype& updated,
       return checked;
     }
   } else if (shape.triangles != held.triangles) {
-    // Kept triangle materials would count the old triangles.
+    // The triangle materials that it keeps are as many as the old triangles.
     return Inconsistent(std::format(
         "{}: its triangles changed, and its materials did not", owner));
   }
@@ -504,11 +526,12 @@ Checked CheckInstances(
   return {};
 }
 
-// The placements checked: those of prototypes, and those of lights.
+// The two kinds of instances: those of prototypes here, and those of lights
+// below.
 template Checked CheckInstances(
     std::span<const contract::prim::Instance> instances,
     std::string_view owner);
-// See the placements of prototypes.
+// See the instances of prototypes above.
 template Checked CheckInstances(
     std::span<const contract::prim::LightInstance> instances,
     std::string_view owner);
