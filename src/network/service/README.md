@@ -1,65 +1,71 @@
 # service
 
-The `service` module is the render node's service of the coordinator node
-of a distributed render (`docs/adr/0035-only-the-render-node-renders.md`,
-`docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`). The
-render node serves one run: it joins, renders each frame announced, and
-sends its partial films and its figures.
+How a render node serves its coordinator node. The coordinator node is the
+process that directs a render, and a render node is a process that renders for
+it, on the same machine or on another
+([ADR 0035](../../../docs/adr/0035-only-the-render-node-renders.md),
+[ADR 0037](../../../docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)).
+This module is the render node's side of their talk.
 
-The module runs over a render node's one connection of `transport`. It
-speaks the messages of `protocol`. It depends on these modules:
+## A run, seen from the render node
+
+1. The render node receives the run, and opens the scene itself. From here on,
+   it sends a heartbeat every second.
+2. It says that it is ready, and which scene it opened. The coordinator node
+   accepts it, or refuses it when its own scene is another.
+3. For each frame announced, it commits the frame on its devices. It asks for
+   passes, in blocks, and the devices render them. Meanwhile the host syncs the
+   next frame.
+4. Every film interval, it merges what the devices rendered into a partial film
+   per product, and sends it once the coordinator node grants it.
+5. Once a frame is over, it sends its figures of the frame.
+6. It leaves when the run ends, when it is asked to stop, or when a device
+   fails in a way that halts the render. A GPU that fails as it renders sits
+   out instead, while another device is left. The render node then sends back
+   the passes that the GPU lost.
+
+`docs/architecture.md` gives the exchange message by message, under **Level 2:
+a coordinator node and its render nodes**.
+
+## The module
+
+The module runs over a render node's one connection of `transport`, and speaks
+the messages of `protocol`. It depends on these modules:
 
 - `transport` and `protocol`, of `network`;
 - `film`, `pass`, `product`, `metric` and `provenance`, of `contract`;
 - `core`, `quantity`, `identity`, `diagnostic`, `machine` and `thread`, of
   `base`.
 
-A render node joins with the stage identity of `provenance`. The module
-holds no Hydra, and includes nothing of `render` or `device`. The stage a
-render node renders is a `NodeStage`, which the caller opens with the
-render delegate (`apps/umbra/node_stage.h`). Neither `service` nor the
-render delegate depends on the other.
+It includes nothing of `render` or `device`, and links no OpenUSD library. The
+caller opens the stage with the render delegate, and gives it as a `NodeStage`
+(`apps/umbra/node_stage.h`). So neither `service` nor the render delegate
+depends on the other.
 
 Public headers (`include/umbra/network/service/`):
 
-- `render_node.h`: the render node's service of the coordinator node.
-  - `ServeRun`: serves one run. Given the run, the render node starts its
-    heartbeat, opens the stage itself, and says it is ready (`kReady`)
-    with the stage identity. It leaves, saying why,
-    when it cannot open the stage or read a layer. It renders each frame
-    announced on its devices, from one `BlockFeed` per product frame
-    (`include/umbra/contract/pass/blocks.h`). It sends its partial films, a
-    heartbeat every second from the run on, and its figures of each frame.
-    The heartbeat carries the process's sampled waits on FUSE mounts, while
-    the stage opens too
-    (`docs/adr/0077-a-hello-names-the-render-nodes-host.md`). It leaves the
-    run cleanly on `kStop`, on its stop token, or when a device fails and
-    halts its render. A GPU that fails as it renders sits out instead, and
-    the render node sends back the passes it lost (`kPassesLost`).
-  - `NodeStage`: the stage the caller opens, which syncs, commits and
+- `render_node.h`: the render node's service. This file owns what a render node
+  is, how it joins and leaves a run, and when a partial film is due.
+  - `ServeRun` serves one run, from the run received to its end.
+  - `NodeStage` is the stage that the caller opens. It syncs, commits and
     finishes each frame.
-  - `RenderNode` and `RunEnd`: how the render node introduces itself, and
-    how its run ended.
-  - `docs/architecture.md` gives the exchange message by message, under
-    **Level 2: a coordinator node and its render nodes**. It also says when
-    a partial film is due.
+  - `RenderNode` is what the render node says of itself, and `RunEnd` how its
+    run ended.
 
 Private headers (`src/network/service/`):
 
-- `film_waits.h`: how a render node counts its devices' waits against its
-  partial films' sends. A wait with no pass at hand counts into the film
-  wait. A wait after a device stepped aside counts into the aside wait.
-- `frame_feeds.h`: the feeds of the frames a render node renders, one per
-  product frame. The feeds ask for passes and send the partial films. They
-  take back the passes a failed GPU lost, and send them to the coordinator
-  node.
-- `frame_service.h`: the service of a run's frames, once the render node
-  has joined. It receives the coordinator node's messages. It goes through
-  the frames on a thread of its own. It also holds the heartbeat, which
-  beats from the run on.
-- `outbox.h`: what a render node sends on its one connection. Partial
-  films go out one at a time. Small messages posted meanwhile, such as
-  block requests and heartbeats, go out between two chunks. The outbox
-  sends everything on its own thread, so that no device waits on a send.
+- `frame_service.h`: `FrameService`, which receives the coordinator node's
+  messages on one thread, and goes through the frames on another. `Beat` sends
+  the heartbeats. They carry the time that the process waited on files, while
+  the stage opens too
+  ([ADR 0077](../../../docs/adr/0077-a-hello-names-the-render-nodes-host.md)).
+- `frame_feeds.h`: `FrameFeeds`, the feeds of a frame, one per product. They
+  ask for passes before the devices run out, and send the partial films. They
+  also send back the passes that a failed GPU lost.
+- `outbox.h`: `Outbox`, the queue of what the render node sends, with a thread
+  of its own that sends it. This file owns why no device waits for the network,
+  and why small messages go between the pieces of a film.
+- `film_waits.h`: `FilmWaits`, how long the devices waited while a film went
+  out. This file owns the film wait and the aside wait.
 
 The tests are in `tests/network/service/`.

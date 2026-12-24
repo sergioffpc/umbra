@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node counts its devices' waits against its films' sends.
-// src/network/service/film_waits.h says what the two sums are. The films'
-// clock is the time films had spent going out. A wait's share of the sends is
-// that clock at its end, less that clock at its start.
+// How the films' clock is read, and how a wait adds to its sum.
+// src/network/service/film_waits.h says what they are.
+//
+// The clock at an instant is the time of all the films that are out, plus, if
+// one is going out, the time since it started.
 
 #include "film_waits.h"
 

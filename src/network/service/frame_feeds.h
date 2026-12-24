@@ -1,23 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The feeds of the frame a render node renders, one per product frame. The
-// devices take the passes of the coordinator node's blocks from a feed. They
-// hand their device films over to it too. The feeds send the requests for more
-// passes and the partial films. src/network/service/render_node.cc holds the
-// run they serve and its steps. include/umbra/network/service/render_node.h
-// holds what the render node exchanges with the coordinator node.
+// The feeds of the frame that a render node renders, one per product frame. A
+// product frame is one render product, an image file, at one frame. Its feed
+// holds the passes that the coordinator node has handed out, until the devices
+// take them (include/umbra/contract/pass/blocks.h). Two jobs are left, and this
+// file does them: asking for more passes, and sending what the devices have
+// rendered. include/umbra/network/service/render_node.h says when each is due.
 //
-// A product frame's feed holds its blocks in a BlockFeed
-// (include/umbra/contract/pass/blocks.h), which asks for nothing itself. The
-// feed is also the product frame's FilmSchedule
-// (include/umbra/contract/film/host_film.h). The feeds ask for passes as the
-// devices take them. They have a partial film made and sent every T, the
-// film interval of the last block received
-// (docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md). Both go
-// through the render node's Outbox (src/network/service/outbox.h), so no device
-// waits on a send. Steps 4 to 6 of src/network/service/render_node.cc say when
-// the feeds ask, and when a film goes.
+// The problem. Both jobs cross the network, and a device that waits for the
+// network renders nothing. But only the devices know when a job is due. They
+// see the passes run low, and a film is whole only between two batches of its
+// device.
+//
+// The solution. The devices decide, and other threads send. A device comes to
+// its feed before and after each batch. It looks, under the feeds' one lock,
+// whether something is due. If so, it leaves word, and goes on to its next
+// batch:
+//
+//   what crosses          who decides               who sends it
+//   a request for passes  a device, or the thread   the Outbox's thread
+//                         that takes in a block or
+//                         sees the commit done
+//   "a film is ready"     a device, or the thread   the Outbox's thread
+//                         that ends a film or a
+//                         product
+//   a partial film        the coordinator node,     the films' thread
+//                         which grants it
+//
+// The Outbox is the queue of what the render node sends
+// (src/network/service/outbox.h). The films' thread belongs to FrameFeeds, and
+// sends one film at a time.
+//
+// Two classes share the work. A NodeFeed is what the devices see of one product
+// frame: its feed, and its FilmSchedule, which says when a film is due
+// (include/umbra/contract/product/film_schedule.h). FrameFeeds holds the
+// NodeFeeds of the frame, the lock and all that the feeds decide by.
 
 #pragma once
 
@@ -51,10 +69,9 @@ namespace umbra::network::service {
 
 class FrameFeeds;
 
-// The feed of one product frame. It holds a BlockFeed, which asks for
-// nothing. FrameFeeds watches the devices' takes and asks for passes. The
-// feed is also the schedule of the product frame's partial films, whose
-// state FrameFeeds keeps.
+// The feed of one product frame, as its devices see it. It holds the passes in
+// a BlockFeed. It tells FrameFeeds of each take and each batch, and FrameFeeds
+// asks for passes and films.
 class NodeFeed final : public contract::pass::PassFeed,
                        public contract::product::FilmSchedule {
  public:
@@ -79,8 +96,8 @@ class NodeFeed final : public contract::pass::PassFeed,
   [[nodiscard]] contract::film::PassBatch TakeOrIdle(
       base::quantity::PassCount size, contract::pass::FeedIdle& idle) override;
 
-  // Works as BlockFeed's, and marks the film due before the device waits,
-  // as TakeOrIdle does.
+  // Has a device that stepped aside wait until something changes, as BlockFeed
+  // does. It marks the film due before the wait, as TakeOrIdle does.
   [[nodiscard]] contract::pass::AfterRefusal AwaitChange(
       contract::pass::FeedIdle& idle) override;
 
@@ -97,8 +114,8 @@ class NodeFeed final : public contract::pass::PassFeed,
     return blocks_.AtHand();
   }
 
-  // Asks the devices for their device films once T has passed since the
-  // last partial film.
+  // Asks the devices for their device films once T has passed since the last
+  // partial film was taken.
   void AfterBatch() override;
 
   // Says the film is due once a device has handed its device film over
@@ -159,9 +176,9 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // Stops the films' thread, which waits on this object's members.
   ~FrameFeeds() override { Stop(); }
 
-  // Prepares the feeds of frame `frame`, which syncs while the frame begun
-  // last renders. From now until Begin, FeedOf gives these feeds, one per
-  // product it is asked for.
+  // Prepares for frame `frame`, whose sync starts while the frame begun last
+  // renders. From now until Begin, FeedOf makes and gives the feeds of `frame`,
+  // one per product it is asked for.
   void Prepare(base::quantity::FrameIndex frame) UMBRA_EXCLUDES(mutex_);
 
   // Begins frame `frame`, the one prepared last, with `products` products.
@@ -192,21 +209,16 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // Now, on the clock of the films' sends.
   [[nodiscard]] FilmWaits::Mark SendMark() const UMBRA_EXCLUDES(mutex_);
 
-  // Records that a device waited for passes, for `kind`, from `start` until
-  // now. The time a film went out meanwhile counts into that kind's sum
+  // Records that a device waited for passes, for `kind`, from `start` until now
   // (src/network/service/film_waits.h).
   void WaitedSince(const FilmWaits::Mark& start, WaitKind kind)
       UMBRA_EXCLUDES(mutex_);
 
-  // The film wait: the time the devices waited for passes, with none at
-  // hand, while a film was going out, since the frame began, summed over
-  // the devices.
+  // The film wait of the frame so far (src/network/service/film_waits.h).
   [[nodiscard]] std::chrono::steady_clock::duration film_wait() const
       UMBRA_EXCLUDES(mutex_);
 
-  // The aside wait: the time the devices waited after they stepped aside,
-  // while a film was going out, since the frame began, summed over the
-  // devices.
+  // The aside wait of the frame so far (src/network/service/film_waits.h).
   [[nodiscard]] std::chrono::steady_clock::duration aside_wait() const
       UMBRA_EXCLUDES(mutex_);
 
@@ -234,24 +246,22 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   void Lost(base::quantity::ProductIndex index,
             const contract::film::LostPasses& lost) UMBRA_EXCLUDES(mutex_);
 
-  // Records that a device of the `index`th product is about to wait for
-  // passes. The product frame's next film is due as soon as it holds a
-  // pass, T or not. The waiting devices render nothing more of it
-  // meanwhile.
+  // Records that a device of the `index`th product is about to wait for passes.
+  // The product frame's next film is then wanted whatever T says, and is due as
+  // soon as a device has handed a pass over.
   void Waiting(base::quantity::ProductIndex index) UMBRA_EXCLUDES(mutex_);
 
-  // Records that a device of the `index`th product, about to wait for
-  // passes, has handed its device film over. It acts as Waiting does. It
-  // says the film is due now when no film of the product frame is due yet.
-  // Otherwise the films' thread says it once that film is out. A film
-  // granted between Waiting and the hand-over took nothing of it. That
-  // film cleared the urgency as it was taken.
+  // Records that a device of the `index`th product, about to wait for passes,
+  // has handed its device film over. Says that a film is due when it holds a
+  // pass, unless one is due already. It also marks the next film as wanted
+  // again, as Waiting did: a film taken between the two calls cleared the mark,
+  // and holds nothing of this device.
   void HandedOverWaiting(base::quantity::ProductIndex index)
       UMBRA_EXCLUDES(mutex_);
 
-  // Ends every feed at once, including those of the frame syncing and
-  // those made from now on. The devices take nothing more. A film waiting
-  // for its grant is not sent.
+  // Ends every feed at once, including those of the frame syncing and those
+  // made from now on. The devices take nothing more. A film that waits for its
+  // grant is not sent.
   void Stop() UMBRA_EXCLUDES(mutex_);
 
   // Records that the coordinator node grants the render node's film of
@@ -313,7 +323,8 @@ class FrameFeeds final : public contract::pass::ProductPasses {
     // What the devices hand their device films over to. It is null before
     // Rendering and after Finished.
     contract::pass::PartialFilms* UMBRA_NULLABLE films = nullptr;
-    // When the last partial film was taken, or the render started.
+    // When T last started: as the last partial film was taken, or as the
+    // devices had committed the frame.
     std::chrono::steady_clock::time_point last;
     // See Handing, Due and Urgent.
     Handing handing = Handing::kNo;
@@ -327,21 +338,21 @@ class FrameFeeds final : public contract::pass::ProductPasses {
     }
   };
 
-  // Waits for the partial film of the `index`th product in flight, if any.
-  // Then gives whether the devices have handed passes over since. If they
-  // have, it marks the last film due, and the caller says so. Once nothing
-  // is handed over, or the feeds stop, it drops its pointer to the partial
-  // films and gives false. The caller frees them then.
+  // Waits until no partial film of the `index`th product is on its way. Then
+  // gives whether the devices have handed passes over since:
+  // - If they have, it marks the last film due, and the caller says so.
+  // - If not, or once the feeds stop, it drops its pointer to the partial
+  //   films, and the caller may free them.
   //
-  // It waits for a film the films' thread is sending even once the feeds
-  // stop. That send reads the partial films and the render buffers in
-  // place. The send ends promptly, since the feeds stop as a run's
-  // connection is closed, or read.
+  // Even once the feeds stop, it waits for a film that the films' thread is
+  // sending, since the send reads the partial films and the render buffers in
+  // place. That send ends soon: the feeds stop when the connection is closed,
+  // or still read at the other end.
   [[nodiscard]] bool IsLastFilmDue(base::quantity::ProductIndex index)
       UMBRA_EXCLUDES(mutex_);
 
-  // Has a device waiting in a feed other than the `index`th look at the
-  // board again. The `index`th feed has just been given passes.
+  // Wakes the devices that wait in a feed other than the `index`th, which has
+  // just been given passes. They look at the board again, and may go on to it.
   void NudgeBesides(base::quantity::ProductIndex index) UMBRA_REQUIRES(mutex_);
 
   // Makes the feeds and the film schedules of the frame syncing, up to the
