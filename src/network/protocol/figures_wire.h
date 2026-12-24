@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node's figures of a frame are laid out in a payload. Two
-// messages carry the figures, kFigures and kBye
+// Writes and reads a render node's figures of a frame
+// (include/umbra/network/protocol/render_node_figures.h) as bytes of a payload.
+// They are apart from the messages because two kinds of message carry them:
+// kFigures at the end of a frame, and kBye when the render node leaves
 // (include/umbra/network/protocol/protocol.h).
-// src/network/protocol/figures_wire.cc gives the layout.
 
 #pragma once
 

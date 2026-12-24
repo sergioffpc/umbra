@@ -1,79 +1,88 @@
 # protocol
 
-The `protocol` module is the protocol between a coordinator node and its
-render nodes (`docs/adr/0035-only-the-render-node-renders.md`,
-`docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`). The
-module holds the messages of a render node's run and their layout. It also
-holds how each end knows the other is still there.
+What a coordinator node and its render nodes say to each other. The coordinator
+node directs a render, and the render nodes do the rendering. They are separate
+processes, often on different machines, and one connection links each render
+node to the coordinator node. This module holds three things:
 
-The messages cross a render node's one connection of `transport`. Both ends
-use the module: the render node's `service`, and the coordinator node of
-`run`. The module depends on these modules:
+- the messages that cross the connection, and their order;
+- how each message becomes bytes, and is read back;
+- how each end finds out that the other is gone.
+
+The connection itself belongs to `transport`. Both ends of it use this module:
+the render node in `service`, and the coordinator node in `run`. No scene
+crosses. Each render node opens the scene's files itself, renders the passes it
+is handed, and sends back the image in parts
+([ADR 0035](../../../docs/adr/0035-only-the-render-node-renders.md),
+[ADR 0037](../../../docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)).
+
+## The way of a message
+
+1. One end fills a struct, such as `PassBlock`, and calls `Send`.
+2. `WireWriter` writes the members one after another, each at a fixed size.
+3. `transport` sends the bytes, with the message's kind and length before them.
+4. The other end receives the kind and the bytes, and calls the reader of that
+   kind, such as `ReadBlock`.
+5. `WireReader` reads the members in the same order. A message that is cut
+   short, has bytes left over, or holds a value that makes no sense is refused.
+
+The bytes do not depend on how a compiler lays out a struct. So the two ends may
+be machines of different kinds, amd64 and arm64. A message read from the wire is
+written again as the same bytes. The protocol has no version of its own, since
+all machines of a cluster run one build of umbra
+([ADR 0057](../../../docs/adr/0057-the-protocol-has-no-version-of-its-own.md)).
+
+## The module
+
+The module depends on these modules:
 
 - `transport`, of `network`;
-- `film`, `product`, `metric` and `provenance`, of `contract`;
+- `film`, `pass`, `product`, `metric` and `provenance`, of `contract`;
 - `core`, `quantity`, `identity`, `machine` and `math`, of `base`.
 
-A render node joins with the stage identity of `provenance`. The module
-holds no Hydra, and includes nothing of `render` or `device`.
+It holds no Hydra, and includes nothing of `render` or `device`.
 
 Public headers (`include/umbra/network/protocol/`):
 
-- `liveness.h`: how each end knows the other is still there.
-  - `kHeartbeatInterval` and `kSilence`: how often each end sends a
-    heartbeat, and the silence after which either end holds the other
-    failed.
-  - `Clock` and `SteadyClock`: what the heartbeats and the silence are
-    timed with.
+- `protocol.h`: the messages, one struct each, with their `Send` and their
+  reader. This file owns the order of the messages, and the film grant.
+  - The messages of joining: the run (`kRun`), the render node that is ready,
+    with its devices and its stage identity (`kReady`), and the acceptance or
+    the refusal.
+  - The messages of a frame: the frame's announcement, each device's commit, the
+    requests and the blocks of passes, and the partial films with their grants.
+    A render node also says which passes a failed GPU lost (`kPassesLost`), so
+    that the coordinator node hands them out again.
+  - A render node's heartbeat, which also carries its progress, its devices'
+    live figures and its waits for files
+    ([ADR 0077](../../../docs/adr/0077-a-hello-names-the-render-nodes-host.md)).
+  - A render node's figures of a frame (`kFigures`), and its leave (`kBye`).
+  - `FilmSender`: sends a partial film a message at a time, a header and then
+    chunks, so that other messages go in between.
+- `liveness.h`: how each end knows that the other is still there. This file owns
+  the heartbeat.
+  - `kHeartbeatInterval` and `kSilence`: how often each end sends a heartbeat,
+    and how long a silence may last before the other end is lost.
   - `SilenceWatch`: how long one end has heard nothing from the other.
-  - `ProgressWatch`: how long a send has made no progress.
-- `render_node_figures.h`: `RenderNodeFigures`, what a render node measured
-  of one frame. `kFigures` carries the figures to the coordinator node,
-  which alone sums them up. The figures hold:
+  - `ProgressWatch`: how long a send has not moved.
+  - `Clock` and `SteadyClock`: where both read the time, so that a test can give
+    a clock of its own.
+- `render_node_figures.h`: `RenderNodeFigures`, what a render node measured of
+  one frame. The figures hold:
   - the load, with the first frame;
   - the sync, which ran while the frame before rendered;
   - the commit;
-  - each device's fit and commit, its held bytes by kind, its passes and
-    render per product frame, and its time waiting for work;
-  - the film wait, the peak RSS, the RSS as the devices commit and the
-    part of it no figure counts, the machine's state and the scene's file
-    system.
-- `protocol.h`: the messages of a render node's run, one connection per
-  render node, and their layout.
-  - The messages of joining: the run, the render node ready with its stage
-    identity (`kReady`), the acceptance or the refusal, and the leave
-    (`kBye`).
-  - The messages of a frame: the frames, each device's commit, the
-    requests and blocks of passes, the grants of partial films, and the
-    partial films. A render node also sends the passes a failed GPU lost
-    (`kPassesLost`), for the coordinator node to hand out again.
-  - A render node's heartbeat, and its figures of a frame. A render node
-    beats from the run on. Its heartbeat carries the time its wait sampler
-    caught on the disk and on the network mounts
-    (`docs/adr/0077-a-hello-names-the-render-nodes-host.md`). Until it is
-    ready, the heartbeat holds those times alone.
-  - `FilmSender`: sends a partial film a message at a time, header then
-    chunks of its planes.
+  - each device's fit and commit, its held bytes by kind, its passes and render
+    per product frame, and its time waiting for work;
+  - the film wait and the aside wait;
+  - the memory of the process, the state of the machine, and the file system of
+    the scene.
 
 Private headers (`src/network/protocol/`):
 
-- `figures_wire.h`: how a render node's figures of a frame are laid out in
-  a payload, for the two messages that carry them.
-- `wire.h`: the little-endian writer and reader that build the payloads.
-  They view large arrays in place instead of copying them.
-
-The encoding does not depend on how a compiler lays out a struct. So a
-coordinator node and its render nodes may be of different architectures,
-amd64 and arm64. Every field is a number of fixed width, an enum, a string
-or an array. Pass ranges cross sorted and apart, as `PassRanges` holds
-them. Ranges that come out of order, overlap or touch fail the message. A frame's, a product's or a pass's index crosses as its
-number, in 32 bits. Every struct crosses member by member. The planes of a
-partial film cross where they lie, as their bytes. Every duration crosses
-as its nanoseconds, a signed count of 64 bits
-(`docs/adr/0057-the-protocol-has-no-version-of-its-own.md`). A message read
-from the wire is written again as the same bytes. So the messages of
-`protocol.h` hold each duration in whole nanoseconds. A render node's
-figures hold durations of fractional seconds. Each of those crosses as a
-count that reads back as the same duration (`wire.h`, `NanosecondsOf`).
+- `wire.h`: `WireWriter` and `WireReader`. This file owns the wire format, which
+  says how numbers, strings, arrays, optionals and durations become bytes.
+- `figures_wire.h`: writes and reads the figures of a frame, for the two
+  messages that carry them.
 
 The tests are in `tests/network/protocol/`.
