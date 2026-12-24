@@ -1,35 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the encoding of a sequence of frames into a movie,
-// include/umbra/movie/encode.h. The tests write small OpenEXR frames, as
-// umbra writes its products. Each frame carries the attributes of a frame
-// of a sequence.
+// Tests of how the frames of a render become a movie,
+// include/umbra/movie/encode.h. Each test writes small OpenEXR files into a
+// directory of its own, with the attributes that umbra writes into the files of
+// a render.
 //
 // ReadSequence is right when it does the following:
-// - It orders the files by frame.
-// - It takes the movie's rate from the stage's rate and the frames' spacing.
-//   Frames every second time code at 24 time codes per second play at 12
-//   pictures per second. NTSC's 24000/1001 stays exact.
-// - It takes the picture from the display window, and the pixel aspect
-//   ratio as a fraction.
-// - It refuses every set of files that is not one sequence. The tests cover
-//   no frames, a file that is no frame, and a file that cannot be read.
-//   They cover an odd size, a missing layer, and two files of one frame.
-//   They cover frames off the grid, and missing frames, which it lists.
-//   They cover a rate, a window or a pixel aspect ratio that differs from
-//   the first file's.
+// - It orders the files by frame, whatever order they come in.
+// - It finds how fast the movie plays. Files at every second time code, at 24
+//   time codes per second, play at 12 pictures per second. The rate 24000/1001
+//   stays an exact fraction.
+// - It takes the display window as the picture, and the pixel aspect ratio as a
+//   fraction.
+// - It refuses files that do not make one sequence, and says why:
+//   - there is no file, or a file cannot be read;
+//   - a file has no frame, no rate, or not the layer to show;
+//   - a file has an odd width, or a pixel aspect ratio that no movie holds;
+//   - a file differs from the first in its rate, its display window or its
+//     pixel aspect ratio;
+//   - two files hold the same frame, a frame lies between two places of the
+//     sequence, or frames are missing.
 //
-// Encode is right when the movie it writes holds one picture per frame and
-// replaces its temporary file. Encoding the same frames again writes the
-// same bytes. Encode measures light where the frames have some, and none
-// where they are black. A frame that cannot be read, or a movie that cannot
-// be written, makes Encode fail. A failure leaves no file behind.
+// Encode is right when it does the following:
+// - It writes one picture per frame, and leaves no temporary file.
+// - It writes the same bytes when it encodes the same frames again.
+// - It measures more light on brighter frames, and none on black ones.
+// - It shows black where a frame has no pixels.
+// - It fails, and leaves no file, when a frame has gone. It also fails when the
+//   movie cannot be written.
 //
-// The encoder's quality and speed are two small integers. They are right
-// when neither passes for the other, nor a bare integer for either: the
-// tests check it as the code compiles. A level outside libaom's range
-// aborts.
+// The last tests are of the encoder's quality and speed
+// (include/umbra/base/bridge/ffmpeg/movie.h). Both are small whole numbers, and
+// easy to swap by mistake. They are right when the compiler refuses one in the
+// place of the other, and a bare integer in the place of either. A level
+// outside libaom's range stops the program.
 
 #include "umbra/movie/encode.h"
 
@@ -77,20 +82,22 @@ constexpr std::string_view kLayer = "color";
 // The R, G and B channels of kLayer.
 constexpr std::array<std::string_view, 3> kChannels = {"R", "G", "B"};
 
-// A stage's usual rate: 24 time codes per second.
+// The rate of a film: 24 time codes per second.
 constexpr Rational kFilm{24, 1};
 
-// A frame to write. It says where the frame lies in time, how it is framed,
-// and the value of all its pixels.
+// What to write into a frame's file. All its pixels have the same value.
 struct FrameSpec {
-  // Its time code, written as its frame attribute. None writes no frame
-  // attribute.
+  // Its time code, written as its frame attribute. The file has no such
+  // attribute when this is none.
   std::optional<base::quantity::TimeCode> time_code;
-  // Its framesPerSecond attribute. None writes no such attribute.
+  // Its framesPerSecond attribute. The file has no such attribute when this is
+  // none.
   std::optional<Rational> rate = kFilm;
-  // Its display window, from (0, 0).
+  // The width and height of its display window, the whole image, whose top left
+  // pixel is (0, 0).
   std::array<std::int32_t, 2> resolution = {8, 6};
-  // Its data window, which may cover less than the display window.
+  // Its data window, the pixels that the file holds: the top left one, and the
+  // width and height.
   std::array<std::int32_t, 2> data_origin = {0, 0};
   std::array<std::int32_t, 2> data_size = {8, 6};
   // The width of a pixel over its height.
@@ -112,8 +119,9 @@ const std::expected<void, Error>& InitializeOnce() {
 }
 
 // Tests that write frames and movies into a directory of their own. SetUp
-// creates the directory empty under GoogleTest's temporary directory. Its
-// name holds the process id and a count. TearDown removes it.
+// creates the directory, empty, under GoogleTest's temporary directory. Its
+// name holds the process id and a count, so no two tests share one. TearDown
+// removes it.
 class EncodeTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -138,12 +146,14 @@ class EncodeTest : public ::testing::Test {
     return (directory_ / name).string();
   }
 
-  // Writes `spec` into the file `name`, and returns its path. The channels
-  // are 32-bit floats, the format the pixels come in. OpenImageIO converts
-  // any other format on its own thread pool. ThreadSanitizer does not
-  // instrument the library that holds the pool's queue. The tsan preset
-  // would then report the pool's tasks as races. Encode reads the same
-  // pixels either way.
+  // Writes the frame `spec` into the file `name`, and returns its path.
+  //
+  // The channels are 32-bit floats, as the pixels are in memory, and not the
+  // 16-bit ones that a render may write. OpenImageIO would convert those on
+  // threads of its own. ThreadSanitizer, the tool that finds data races in the
+  // tsan preset, cannot see into the library that hands the threads their work,
+  // and would report races that are none. Encode reads the same pixels either
+  // way.
   [[nodiscard]] std::string Write(std::string_view name,
                                   const FrameSpec& spec) const {
     const std::string file = PathOf(name);
@@ -175,9 +185,9 @@ class EncodeTest : public ::testing::Test {
     return file;
   }
 
-  // Writes one file per time code of `time_codes`, named after the time
-  // code. Each file is as `spec` says, but for its time code. Returns the
-  // paths in the order of `time_codes`.
+  // Writes one file for each of `time_codes`, named after it. The files are as
+  // `spec` says, but for their time codes. Returns the paths in the order of
+  // `time_codes`.
   [[nodiscard]] std::vector<std::string> WriteFrames(
       const std::vector<double>& time_codes, FrameSpec spec = {}) const {
     std::vector<std::string> files;
@@ -188,8 +198,8 @@ class EncodeTest : public ::testing::Test {
     return files;
   }
 
-  // Whether `name` is on disk in the test's directory. It may be a movie
-  // written, or a temporary file that a failure left behind.
+  // Whether the test's directory holds a file `name`: a movie, or a temporary
+  // file that was left behind.
   [[nodiscard]] bool Holds(std::string_view name) const {
     return std::filesystem::exists(directory_ / name);
   }
@@ -207,14 +217,15 @@ std::string BytesOf(const std::string& file) {
           std::istreambuf_iterator<char>()};
 }
 
-// Whether an Encoding takes a `Q` as its quality and an `S` as its speed.
+// Whether the compiler accepts an Encoding with a `Q` as its quality and an `S`
+// as its speed.
 template <typename Q, typename S>
 concept MakesAnEncoding = requires(Q quality, S speed) {
   Encoding{.quality = quality, .speed = speed, .threads = 1};
 };
 
-// Expects `result` to have failed with `code`, with a message that holds
-// `what`.
+// Expects `result` to be an error of the kind `code`, whose message holds the
+// text `what`.
 template <typename T>
 void ExpectRefused(const std::expected<T, Error>& result, ErrorCode code,
                    std::string_view what) {
@@ -250,8 +261,9 @@ TEST_F(EncodeTest, PlaysFramesOfEverySecondTimeCodeAtHalfTheRate) {
   EXPECT_EQ(sequence->frame_rate.Denominator(), 1);
 }
 
-// The movie's rate is an exact fraction. A stage at NTSC's 24000/1001
-// gives a movie at 24000/1001.
+// The movie's rate is an exact fraction. The television standard NTSC has a
+// rate of 24000/1001, whose decimals never end. A stage at that rate gives a
+// movie at 24000/1001.
 TEST_F(EncodeTest, KeepsAnNtscRateExact) {
   const FrameSpec ntsc{
       .time_code = std::nullopt,
@@ -265,8 +277,9 @@ TEST_F(EncodeTest, KeepsAnNtscRateExact) {
   EXPECT_EQ(sequence->frame_rate.Denominator(), 1001);
 }
 
-// A spacing below one time code raises the rate. Frames 1, 1.5 and 2 at 24
-// time codes per second play at 48 pictures per second.
+// Frames less than one time code apart play faster than the stage's rate.
+// Frames 1, 1.5 and 2 at 24 time codes per second play at 48 pictures per
+// second.
 TEST_F(EncodeTest, SpacesFractionalFramesByTheirStep) {
   const auto sequence = ReadSequence(WriteFrames({1.0, 1.5, 2.0}), kLayer);
 
@@ -285,9 +298,10 @@ TEST_F(EncodeTest, ReadsASingleFrameAtTheStagesRate) {
   EXPECT_EQ(sequence->frame_rate.Denominator(), 1);
 }
 
-// The picture is the display window, and its aspect is the pixel aspect
-// ratio. A 10 × 4 display window with a smaller data window and pixels
-// twice as wide gives a 10 × 4 picture with a sample aspect ratio of 2/1.
+// The picture is the whole display window, and its pixels keep their shape. The
+// frames have a display window of 10 × 4, a data window of 4 × 2 inside it, and
+// pixels twice as wide as they are high. The picture is 10 × 4, with a sample
+// aspect ratio of 2/1.
 TEST_F(EncodeTest, FramesThePictureByTheDisplayWindowAndItsAspect) {
   const FrameSpec anamorphic{
       .time_code = std::nullopt,
@@ -383,7 +397,8 @@ TEST_F(EncodeTest, RefusesFramesOfAnotherPixelAspectRatio) {
                 "has a pixel aspect ratio of 2");
 }
 
-// 4:2:0 needs an even width and height. A 7 × 6 frame fails.
+// The width and the height must be even, since a movie keeps one color for each
+// block of 2 × 2 pixels. A 7 × 6 frame fails.
 TEST_F(EncodeTest, RefusesAnOddWidthOrHeight) {
   const std::vector<std::string> files = {
       Write("odd.exr", {.time_code = base::quantity::TimeCode(1.0),
@@ -395,9 +410,9 @@ TEST_F(EncodeTest, RefusesAnOddWidthOrHeight) {
                 "must be even");
 }
 
-// The pixel aspect ratio must be a fraction a movie holds. A ratio of
-// 0.0001234567 has no close fraction with a denominator of at most 1000,
-// and fails.
+// The pixel aspect ratio must be close to a fraction with a denominator of at
+// most 1000. The least such fraction above 0 is 1/1000, far above 0.0001234567,
+// so a frame of that ratio fails.
 TEST_F(EncodeTest, RefusesAPixelAspectRatioNoMovieHolds) {
   const std::vector<std::string> files = {
       Write("odd.exr", {.time_code = base::quantity::TimeCode(1.0),
@@ -432,8 +447,9 @@ TEST_F(EncodeTest, RefusesTwoFilesOfOneFrame) {
                 "holds frame 1, as");
 }
 
-// Every frame must lie a whole number of spacings after the first. Frames
-// 1, 3 and 4.5 have a spacing of 1.5, and frame 3 lies off that grid.
+// Every frame must lie a whole number of spacings after the first. The least
+// gap of frames 1, 3 and 4.5 is 1.5. The next frame after 1 would then be 2.5,
+// and not 3, so they fail.
 TEST_F(EncodeTest, RefusesFramesOffTheGridOfTheirSpacing) {
   ExpectRefused(ReadSequence(WriteFrames({1.0, 3.0, 4.5}), kLayer),
                 ErrorCode::kInvalidArgument, "are not evenly spaced");
@@ -462,8 +478,8 @@ TEST_F(EncodeTest, NamesASingleMissingFrame) {
                 ErrorCode::kInvalidArgument, "lack frame: 3");
 }
 
-// The movie holds one picture per frame, and replaces its temporary file.
-// Three frames give a movie of three pictures, and no .tmp file remains.
+// The movie holds one picture per frame, and no temporary file is left. Three
+// frames give a movie of three pictures, and there is no .tmp file.
 TEST_F(EncodeTest, WritesOnePicturePerFrame) {
   const auto sequence = ReadSequence(WriteFrames({1.0, 2.0, 3.0}), kLayer);
   ASSERT_TRUE(sequence.has_value()) << sequence.error().message();
@@ -493,10 +509,10 @@ TEST_F(EncodeTest, WritesTheSameBytesForTheSameFrames) {
   EXPECT_TRUE(bytes == BytesOf(PathOf("second.mp4")));
 }
 
-// The light levels follow the frames' light. Frames of one gray everywhere
-// have a MaxFALL equal to their MaxCLL, since every pixel is the brightest.
-// Frames four times as bright measure brighter, since the view's tone curve
-// is increasing.
+// The light levels follow the light of the frames. In a frame that is the same
+// gray everywhere, the mean of the pixels is as bright as the brightest one, so
+// MaxFALL equals MaxCLL. Frames with four times the light give a greater
+// MaxCLL, since tone mapping keeps the brighter of two lights the brighter.
 TEST_F(EncodeTest, MeasuresTheLightOfTheFrames) {
   const auto grey = ReadSequence(WriteFrames({1.0, 2.0}), kLayer);
   ASSERT_TRUE(grey.has_value()) << grey.error().message();
@@ -535,9 +551,10 @@ TEST_F(EncodeTest, MeasuresNoLightInBlackFrames) {
             base::quantity::Nits<std::uint16_t>());
 }
 
-// The display window outside the data window is black. A data window of a
-// sixth of the picture gives the same MaxCLL as a full frame, and a lower
-// MaxFALL.
+// The picture is black where the data window does not reach. The data window
+// covers 4 × 2 of the 8 × 6 pixels, a sixth of the picture. The brightest pixel
+// is as bright as in a full frame, so MaxCLL is the same. The black lowers the
+// mean, so MaxFALL is lower.
 TEST_F(EncodeTest, EncodesADataWindowSmallerThanThePicture) {
   const FrameSpec cropped{
       .time_code = std::nullopt,
@@ -553,8 +570,7 @@ TEST_F(EncodeTest, EncodesADataWindowSmallerThanThePicture) {
   ASSERT_TRUE(full_sequence.has_value()) << full_sequence.error().message();
   const auto full = Encode(*full_sequence, PathOf("full.mp4"));
 
-  // The data window covers a sixth of the picture, and the rest is black.
-  // The brightest pixel matches a full frame's, and the average is lower.
+  // The black pixels change the mean, and not the brightest pixel.
   ASSERT_TRUE(encoded.has_value()) << encoded.error().message();
   ASSERT_TRUE(full.has_value()) << full.error().message();
   EXPECT_EQ(encoded->written.pictures, 2U);
@@ -583,8 +599,9 @@ TEST_F(EncodeTest, EncodesADataWindowOutsideThePictureAsBlack) {
             base::quantity::Nits<std::uint16_t>());
 }
 
-// A failure leaves no file behind. A frame removed after ReadSequence makes
-// Encode fail, with neither the movie nor its .tmp file on disk.
+// A failure leaves no file behind. The test removes a frame after ReadSequence
+// has read it. Encode then fails in its first pass, and neither the movie nor
+// its .tmp file is there.
 TEST_F(EncodeTest, FailsAndLeavesNoMovieWhenAFrameIsGone) {
   const std::vector<std::string> files = WriteFrames({1.0, 2.0});
   const auto sequence = ReadSequence(files, kLayer);
@@ -598,8 +615,8 @@ TEST_F(EncodeTest, FailsAndLeavesNoMovieWhenAFrameIsGone) {
   EXPECT_FALSE(Holds("gone.mp4.tmp"));
 }
 
-// A movie that cannot be written fails with kUnavailable. A movie in a
-// directory that does not exist fails.
+// Encode fails with kUnavailable when it cannot write the movie. The movie here
+// is to go into a directory that does not exist.
 TEST_F(EncodeTest, FailsWhenTheMovieCannotBeWritten) {
   const auto sequence = ReadSequence(WriteFrames({1.0, 2.0}), kLayer);
   ASSERT_TRUE(sequence.has_value()) << sequence.error().message();
@@ -611,9 +628,9 @@ TEST_F(EncodeTest, FailsWhenTheMovieCannotBeWritten) {
       << encoded.error().message();
 }
 
-// The quality and the speed are two types, and neither is an integer. So
-// an encoding whose quality and speed are swapped does not compile, nor
-// does one made of bare integers. The checks run as this file compiles.
+// The quality and the speed are two types, and neither is an integer. Code that
+// swaps them, or that passes bare integers, does not compile. The compiler
+// checks it as it builds this file, so the test does nothing as it runs.
 TEST(EncodingTest, TakesNoSpeedForItsQualityAndNoQualityForItsSpeed) {
   static_assert(MakesAnEncoding<Quality, Speed>);
   static_assert(!MakesAnEncoding<Speed, Quality>);
@@ -628,8 +645,9 @@ TEST(EncodingTest, TakesNoSpeedForItsQualityAndNoQualityForItsSpeed) {
   static_assert(!std::is_convertible_v<Speed, std::int32_t>);
 }
 
-// umbra encodes at libaom's cq-level 20 and cpu-used 6. Each gives its
-// level back, and a default one is 0.
+// A quality and a speed give back the level that they were made with. umbra
+// encodes at quality 20 and speed 6. A default one has level 0. The greatest
+// levels, 63 and 8, are allowed.
 TEST(EncodingTest, HoldsTheLevelsUmbraEncodesAt) {
   static_assert(kQuality.Level() == 20);
   static_assert(kSpeed.Level() == 6);
@@ -639,9 +657,8 @@ TEST(EncodingTest, HoldsTheLevelsUmbraEncodesAt) {
   static_assert(Speed(8) == Speed(Speed::kMaxLevel));
 }
 
-// libaom's cq-level lies within [0, 63], and its cpu-used within [0, 8]. A
-// level outside its range aborts, in every build. So a speed's level never
-// makes a quality by mistake unnoticed: 64 is no quality, and 9 no speed.
+// A level outside libaom's range stops the program, in every build. A quality
+// goes from 0 to 63 and a speed from 0 to 8, so 64, 9 and −1 are refused.
 TEST(EncodingDeathTest, AbortsOnALevelOutsideItsRange) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_DEATH(static_cast<void>(Quality(64)),

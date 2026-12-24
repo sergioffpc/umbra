@@ -1,33 +1,46 @@
 # movie
 
-The movie module encodes a sequence of umbra's OpenEXR frames into one HDR10
-AV1 movie (`docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md`). It
-decides which files make a sequence and at what rate the sequence plays. It
-sets the color of the pictures, and runs the two passes that measure and
-encode them. It reads the frames through `bridge::oiio`, converts their
-colors through `bridge::ocio`, and writes the movie through
-`bridge::ffmpeg`. It depends on `core`, `diagnostic`, `math`, `quantity` and
-those three bridges. `apps/umbra` decides which frames belong to which render
-product of a run (`apps/umbra/movies.h`).
+How the frames of a render become a movie. A render of an animation gives many
+images, one OpenEXR file for each frame. They hold light that no screen can
+show, and no player opens them as one animation. This module makes one MP4 file
+of them, in HDR10 and compressed with AV1, for people to watch
+([ADR 0028](../../docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)).
+
+## From frames to a movie
+
+1. **Check.** The module reads the headers of the files. They have to be the
+   frames of one animation: the same size, the same rate, evenly spaced, and
+   none missing. From the rate and the spacing it finds how fast the movie
+   plays.
+2. **Measure.** It reads each frame and tone-maps it, which squeezes its light
+   into what a screen can show. It measures how bright the pictures get, since a
+   player needs to know. The two measures are MaxCLL and MaxFALL.
+3. **Encode.** It reads and converts each frame again, turns it into the
+   numbers that a movie stores, and compresses it into the movie.
+
+`umbra encode` calls the module. It decides which files are the frames of which
+movie, and where the movie goes (`apps/umbra/movies.h`). It checks the frames of
+every movie before it encodes the first one.
+
+## The module
+
+It depends on these modules of `base`:
+
+- `core`, `diagnostic`, `math` and `quantity`;
+- `umbra::base::bridge::oiio`, the bridge to OpenImageIO, which reads the
+  frames;
+- `umbra::base::bridge::ocio`, the bridge to OpenColorIO, which tone-maps them;
+- `umbra::base::bridge::ffmpeg`, the bridge to FFmpeg and libaom, which writes
+  the movie.
 
 Public headers (`include/umbra/movie/`):
 
-- `encode.h`: `ReadSequence` and `Encode`.
-  - `ReadSequence` reads the headers of a product's frames. Before anything
-    is encoded, it checks that they form one sequence. Every frame has
-    `frame` and `framesPerSecond`, and all share one rate. They share one
-    display window and pixel aspect ratio, with an even width and height.
-    The frames are evenly spaced, and the error lists any missing ones.
-    Every frame has the layer the movie shows. The movie's rate is
-    `framesPerSecond` over the time codes between two frames, an exact
-    fraction: a `quantity::Rational`.
-  - `Encode` reads each frame twice, through OpenColorIO's display
-    `Rec.2100-PQ - Display` and view `ACES 2.0 - HDR 1000 nits (P3 D65)`.
-    The first pass measures MaxCLL and MaxFALL. The second encodes the
-    frames, with libaom's fixed cq-level and cpu-used: `kQuality` and
-    `kSpeed`, each of its own type.
-- `hdr10.h`: the movie's signal. It holds the decode of the PQ curve, and
-  the conversion of a picture's PQ-encoded BT.2020 R′G′B′ into 10-bit
-  Y′CbCr 4:2:0 in limited range. It measures MaxCLL and MaxFALL.
+- `encode.h`: `ReadSequence`, which checks the frames, and `Encode`, which makes
+  the movie. This file owns what a movie is, how fast it plays, and tone
+  mapping. It holds what is the same for every movie: the display and the view
+  of OpenColorIO, and the quality and the speed of the encoder.
+- `hdr10.h`: the numbers that a movie stores for a picture, and how bright the
+  movie gets. This file owns chroma subsampling, which keeps one color for each
+  block of 2 × 2 pixels, and how MaxCLL and MaxFALL are measured.
 
-The module's tests are in `tests/movie/`.
+The tests are in `tests/movie/`.
