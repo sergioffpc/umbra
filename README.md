@@ -129,7 +129,7 @@ downloads the one for your machine:
 
 An older CPU lacks some of these features. The Cortex-A72 of the first AWS
 Graviton and of the Raspberry Pi 4 is one. There, umbra stops with a fatal
-error that names what is missing.
+error. On arm64, the error names what is missing.
 
 To see what umbra can render on, and to render a scene, run these from the
 directory of your scenes:
