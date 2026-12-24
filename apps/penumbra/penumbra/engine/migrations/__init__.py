@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The engine's schema migrations.
+"""The changes of the engine's tables, one after another.
 
-Alembic runs them when the engine starts (penumbra.engine.database)."""
+penumbra.engine.database says why, and runs them as the engine starts.
+"""

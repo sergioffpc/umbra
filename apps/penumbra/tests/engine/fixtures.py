@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""A farm for the engine's tests.
+"""A farm for the tests, in the test's own process.
 
-The farm runs over SQLite in a temporary directory, migrated. Its clock
-moves only when the test moves it. Helpers make the jobs and hosts that
-tests submit.
+Each test has a farm of its own, with an SQLite database in a directory that
+the test deletes at its end. The farm's clock moves only when the test moves
+it. So a test of a time limit takes no time, and gives the same result on
+every machine. Functions make the jobs, and act as a host would.
 """
 
 import pathlib
@@ -23,7 +24,7 @@ IMAGE = "ghcr.io/sergioffpc/umbra@sha256:" + "0" * 64
 
 
 class Clock:
-    """A clock that moves only when told."""
+    """A clock that moves only when the test calls advance."""
 
     def __init__(self, now: float = 1_000_000.0):
         self.now = now
@@ -64,6 +65,8 @@ def job(
 class FarmTestCase(unittest.TestCase):
     """A test with a farm of its own."""
 
+    # The farm's times are shorter than the defaults, and keep their order: L,
+    # 60 s, is longer than F, H and the grace period, 20 + 5 + 30 = 55 s.
     configuration = config.EngineConfig(
         image="ghcr.io/sergioffpc/umbra:latest",
         mounts=("/mnt/renders", "/mnt/shots"),
@@ -123,7 +126,14 @@ class FarmTestCase(unittest.TestCase):
         host: str = "h1",
         fault: str | None = None,
     ) -> None:
-        """Reports how an invocation ended."""
+        """Reports how an invocation ended, as its host's agent would.
+
+        Args:
+            assignment: The invocation.
+            status: Its exit status. None if it did not run.
+            host: The host.
+            fault: Why the host could not run it, if it did not run.
+        """
         self.farm.report(
             models.Report(
                 host=host,

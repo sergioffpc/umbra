@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of the farm, against SQLite.
+"""Tests of the farm's rules.
 
-They cover the queue, the exit statuses, losses, quarantine, stops and
-retention.
+They cover the queue, the exit statuses, stops, lost hosts, quarantine, and
+the jobs that the engine forgets. The tests call the farm directly, without
+HTTP. They act as the users and as the hosts.
 """
 
 import unittest
@@ -96,9 +97,11 @@ class QueueTest(fixtures.FarmTestCase):
         self.farm.submit(fixtures.job())
 
     def test_two_tasks_of_one_directory_are_refused(self):
-        """The engine refuses a job whose tasks share a run directory.
+        """The engine refuses a job with the same task twice.
 
-        A job of the frames 1 and 1 has two tasks of one run directory.
+        A job of the frames 1 and 1 has two tasks of one name and of one run
+        directory. The farm looks at the names first, so it is the name that
+        refuses this job.
         """
         submission = fixtures.job(frames=(1, 1))
         with self.assertRaises(farm_module.Invalid):
@@ -131,10 +134,10 @@ class ExitStatusTest(fixtures.FarmTestCase):
         self.assertEqual(self.farm.task(self.job, "1-1").attempts, 0)
 
     def test_one_or_a_signal_retries_twice_then_fails(self):
-        """Exit status 1 or a signal is retried up to the retries, then fails.
+        """A task that fails with 1 or a signal is tried again, twice here.
 
-        With two retries, 1 and then 137 queue the task again. A third failure
-        fails it, after three invocations.
+        The task exits with 1, and is queued again. It exits with 137, killed
+        by SIGKILL, and is queued again. After the third failure it has failed.
         """
         for status, state in ((1, TaskState.QUEUED), (137, TaskState.QUEUED)):
             self.report(self.take(), status)
@@ -181,7 +184,7 @@ class ExitStatusTest(fixtures.FarmTestCase):
 
 
 class StopTest(fixtures.FarmTestCase):
-    """A stop suspends the running tasks, and stops the queued ones."""
+    """What a stop does to tasks that run, and to tasks that wait."""
 
     def test_a_job_stopped_suspends_its_running_tasks(self):
         """Stopping a job suspends its running tasks and stops its queued ones.
@@ -215,9 +218,10 @@ class StopTest(fixtures.FarmTestCase):
         self.assertIn("completed", refused.exception.message)
 
     def test_a_task_killed_after_a_stop_is_stopped(self):
-        """A stopped task stays stopped whatever its exit status.
+        """A task that someone stopped is not tried again when it is killed.
 
-        A running task, once stopped, exits with 137 after SIGKILL.
+        umbra does not end within the grace period, so SIGKILL ends it, with
+        137. The task is stopped, and not queued again.
         """
         job_id = self.farm.submit(fixtures.job(frames=(1,))).id
         self.introduce()
@@ -228,14 +232,15 @@ class StopTest(fixtures.FarmTestCase):
 
 
 class LossTest(fixtures.FarmTestCase):
-    """A task whose host is silent for L is queued again."""
+    """A task whose host goes silent is given to another."""
 
     def test_a_task_silent_for_l_is_queued_again_without_a_retry(self):
-        """A task whose host is silent for L is queued again, with no retry.
+        """A task whose host is silent for more than L is queued again.
 
-        The task still runs just before L, and is queued again just after.
-        Another host takes it. The old invocation is lost, and a heartbeat of
-        its host is told to stop it.
+        One second before L, the task still runs. One second after L, it is
+        queued again, with no retry counted, and another host takes it. The
+        first invocation is lost. When its host comes back, the answer to the
+        heartbeat says to stop it.
         """
         job_id = self.farm.submit(fixtures.job(frames=(1, 2))).id
         self.introduce("h1")
@@ -262,7 +267,7 @@ class LossTest(fixtures.FarmTestCase):
 
 
 class QuarantineTest(fixtures.FarmTestCase):
-    """K host faults in a row quarantine a host, until it is enabled."""
+    """The hosts that take no task: quarantined, disabled or without a mount."""
 
     def test_k_faults_in_a_row_quarantine_a_host(self):
         """K faults in a row quarantine a host, and use no retry of the task.
@@ -286,9 +291,10 @@ class QuarantineTest(fixtures.FarmTestCase):
         self.assertEqual(self.state(job_id, "1-1"), TaskState.COMPLETED)
 
     def test_a_run_between_faults_clears_them(self):
-        """An invocation that exits clears its host's faults.
+        """Only faults in a row count toward the quarantine.
 
-        Two faults, an exit and another fault leave the host enabled.
+        The host has two faults, runs a task to its end, and has one more
+        fault. Three in a row would quarantine it. It stays enabled.
         """
         self.farm.submit(fixtures.job(frames=(1, 2, 3, 4)))
         self.introduce()
@@ -326,10 +332,10 @@ class RetentionTest(fixtures.FarmTestCase):
     """A finished job is forgotten, with its output, after retention."""
 
     def test_a_finished_job_is_forgotten_after_retention(self):
-        """The sweep forgets a finished job, with its output, after retention.
+        """The sweep forgets a job that finished longer ago than retention.
 
-        A job whose task completed is gone after the retention period, and so is
-        its output file. A job still queued stays.
+        A job whose task completed is gone after the retention period, and so
+        is its output file. A job that is still queued stays, however old.
         """
         job_id = self.farm.submit(fixtures.job(frames=(1,))).id
         active = self.farm.submit(fixtures.job("other", (1,))).id

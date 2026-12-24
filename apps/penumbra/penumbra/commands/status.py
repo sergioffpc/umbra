@@ -2,11 +2,11 @@
 # Copyright The Umbra Authors
 """``penumbra status [job]`` shows the jobs, or the tasks of one job.
 
-- For each job: its id, name, user and state, its tasks done out of all,
-  and its failed tasks.
-- For each task of a job: its frames and state, the host of its last
-  invocation, and its retries. A retry is an invocation that failed with 1,
-  a signal or another status that the engine retries.
+- For each job: its id, name, user and state, how many of its tasks are done
+  out of all, and how many failed or were cancelled.
+- For each task of a job: its frames, its state, the host of its last
+  invocation, and its attempts. The attempts are the invocations that failed
+  in a way that is worth a retry. Suspends and lost hosts are not among them.
 """
 
 import argparse

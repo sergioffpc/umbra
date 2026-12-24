@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of the engine's HTTP API, against SQLite."""
+"""Tests of the engine's HTTP API, with requests as an agent or a script sends
+them.
+
+tests.client_test has the public calls, through the command line's client.
+"""
 
 import unittest
 
@@ -23,7 +27,7 @@ class ApiTestCase(fixtures.FarmTestCase):
         self.client.headers.update(token.header(TOKEN))
 
     def agent(self, path: str, body: dict):
-        """Calls the agents' API."""
+        """Makes a call of the agents' API, and returns the answer."""
         return self.client.post(f"{api.PREFIX}/agent/{path}", json=body)
 
     def introduce_over_http(self, host: str = "h1", version: str | None = None):
@@ -97,11 +101,12 @@ class AgentTest(ApiTestCase):
     """An agent's life, over HTTP."""
 
     def test_an_agent_takes_beats_and_reports(self):
-        """An agent takes a task, beats and reports over HTTP.
+        """An agent takes a task, sends a heartbeat and reports, over HTTP.
 
-        The host takes the job's one task, and then nothing. The heartbeat keeps
-        the job's image. The report of 0 completes the job, and the output keeps
-        the line the heartbeat sent.
+        The host takes the job's one task, and then gets no other. The answer to
+        the heartbeat lists the job's image as one to keep. The report of 0
+        completes the job, and the line that the heartbeat sent is in the
+        output.
         """
         submitted = self.client.post(
             f"{api.PREFIX}/jobs",

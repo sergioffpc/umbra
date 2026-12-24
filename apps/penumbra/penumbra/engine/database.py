@@ -1,16 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The engine's database, connected by URL and migrated at start-up.
+"""The connection to the engine's database, and the update of its tables.
 
-SQLAlchemy reaches the database by its URL: a file of SQLite by default, or
-PostgreSQL or MySQL. Only the engine connects to it.
+The engine reaches its database through SQLAlchemy, a library that speaks to
+several kinds of database. A URL says which one. The default is a file of
+SQLite (penumbra.config). Only the engine connects to it.
 
-At start-up, Alembic upgrades the schema to the newest revision of
-migrations/versions/. An empty database is built from nothing. An engine
-of a newer release thus migrates the database that an older one left.
+The problem of an old database. A new release of penumbra may need another
+column in a table. But the database of a farm was made by an older release,
+and holds jobs that nobody wants to lose.
 
-SQLite enforces foreign keys only when a connection asks it to. Every
-connection here asks.
+The solution is migrations. Each change of the tables is a small program, a
+revision, in migrations/versions/. The library Alembic records in the
+database which revision it is at. As the engine starts, Alembic runs the
+revisions that the database lacks, in order. An empty database lacks them
+all, so it gets every table the same way.
 """
 
 import pathlib
@@ -29,7 +33,8 @@ def connect(url: str) -> sa.Engine:
         url: The database's SQLAlchemy URL.
 
     Returns:
-        The engine of its connections.
+        SQLAlchemy's engine, which opens connections to the database. It has
+        nothing to do with penumbra's engine.
     """
     parsed = sa.engine.make_url(url)
     if parsed.get_backend_name() == "sqlite" and parsed.database not in (
@@ -45,7 +50,12 @@ def connect(url: str) -> sa.Engine:
 
 
 def _sqlite_foreign_keys(connection, record) -> None:
-    """Has an SQLite connection enforce foreign keys and their cascades."""
+    """Has an SQLite connection enforce foreign keys and their cascades.
+
+    A foreign key says that a row belongs to a row of another table, as a
+    task belongs to a job. SQLite checks foreign keys only on a connection
+    that asks for it.
+    """
     del record  # Unused: the connection is enough.
     cursor = connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
@@ -64,8 +74,7 @@ def migrate(engine: sa.Engine, revision: str = "head") -> None:
 
     Args:
         engine: The database.
-        revision: The revision to upgrade to. The default is the
-            newest.
+        revision: The revision to upgrade to. ``head`` is the newest.
     """
     configuration = migrations_config()
     with engine.begin() as connection:

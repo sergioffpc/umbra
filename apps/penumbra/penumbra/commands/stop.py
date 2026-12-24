@@ -2,11 +2,13 @@
 # Copyright The Umbra Authors
 """``penumbra stop <job|task>`` stops a job, or one task of it.
 
-The command suspends the running tasks and takes the queued ones out of
-the queue. The umbra of each running task receives SIGTERM, writes its
-checkpoint and exits with 75. Nothing is deleted, and rendering the job
-again resumes it. The engine refuses a job or a task with nothing to stop,
-and its message says why.
+A task that waits leaves the queue at once. A task that runs stops a little
+later: its agent hears of the stop at its next heartbeat, and umbra then
+writes its checkpoint and exits with 75. So the command may still print
+``running``. Nothing is deleted, and rendering the job again resumes it.
+
+The engine refuses to stop what neither waits nor runs, and its message says
+why.
 """
 
 import argparse

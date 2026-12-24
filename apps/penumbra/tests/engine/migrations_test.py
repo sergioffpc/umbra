@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of the engine's schema migrations, against SQLite."""
+"""Tests of the migrations, which bring an engine's database up to date.
+
+penumbra.engine.database says what a migration is. The tables are described
+twice: by the migrations, and by penumbra.engine.schema. These tests show that
+the two agree, on SQLite.
+"""
 
 import pathlib
 import tempfile
@@ -16,7 +21,7 @@ from penumbra.engine import schema
 
 
 class MigrationsTest(unittest.TestCase):
-    """The migrations build the schema of penumbra.engine.schema."""
+    """The migrations make the tables of penumbra.engine.schema."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -36,7 +41,7 @@ class MigrationsTest(unittest.TestCase):
             return autogenerate.compare_metadata(context, schema.metadata)
 
     def current(self) -> str | None:
-        """Returns the database's revision."""
+        """Returns the revision that the database is at, or None before any."""
         with self.engine.connect() as connection:
             return migration.MigrationContext.configure(
                 connection

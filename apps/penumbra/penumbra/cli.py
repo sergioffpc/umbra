@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The penumbra command line parses its commands and dispatches them.
+"""The command line of penumbra: it reads the arguments and runs the command.
 
-penumbra's commands are subcommands of one program, ``penumbra``, as
-umbra's are of ``umbra``. Each command is a module of its own. The module
-adds its parser to the program's, and runs once the command line is parsed.
+There is one program, ``penumbra``, and each thing it does is a command of
+it, as in ``penumbra render`` or ``penumbra status``. Each command is a module
+of its own. The module says which arguments the command takes, and holds the
+function that runs it.
 
-Exit statuses follow umbra's: 0 success, 1 a failure, 2 a usage error.
+The program exits as umbra does: 0 for success, 1 for a failure, 2 for a
+usage error. ``penumbra render --wait`` also exits with 75
+(penumbra.commands.render).
 """
 
 import argparse
@@ -25,7 +28,7 @@ from penumbra.engine import command as engine_command
 
 
 def parser() -> argparse.ArgumentParser:
-    """Returns the parser of penumbra's command line."""
+    """Returns the parser of penumbra's command line, with every command."""
     program = argparse.ArgumentParser(
         prog="penumbra",
         description="umbra's render farm manager.",

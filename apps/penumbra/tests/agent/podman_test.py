@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of the agent's calls of podman's libpod API.
+"""Tests of the agent's calls to podman: the requests that it sends, and what it
+makes of the answers.
 
-A fake libpod service answers on a Unix socket, as the host's podman does.
-It records each request, and answers each with what its test set.
+A fake podman service answers on a Unix socket, as the host's podman does. It
+records each request, and gives each the answer that the test set. So the
+tests need no podman, and run no container. They do not show that a real
+podman answers the same way.
 """
 
 from collections.abc import Iterator
@@ -62,7 +65,14 @@ def podman_error(status: int, message: str) -> Answer:
 
 
 def frame(stream: int, text: str) -> bytes:
-    """Returns a frame of a container's log, as the libpod API sends it."""
+    """Returns one piece of a container's log, as the libpod API sends it.
+
+    penumbra.agent.podman.log_lines describes the form.
+
+    Args:
+        stream: 1 for stdout, 2 for stderr.
+        text: The text of the piece.
+    """
     payload = text.encode("utf-8")
     return bytes([stream, 0, 0, 0]) + len(payload).to_bytes(4, "big") + payload
 
@@ -173,9 +183,13 @@ class PodmanTestCase(unittest.TestCase):
 
 
 class PullTest(PodmanTestCase):
+    """Downloading an image."""
 
     def test_pull_asks_for_a_missing_image_only(self):
-        """A pull downloads the image only when the host lacks it."""
+        """A pull asks podman to download the image only if the host lacks it.
+
+        The request names the image, with the policy ``missing``.
+        """
         self.libpod.answer("POST", "/images/pull", answer_json({"id": "0a"}))
         self.podman.pull("ghcr.io/x/umbra@sha256:00")
         request = self.libpod.requests[0]
@@ -186,8 +200,9 @@ class PullTest(PodmanTestCase):
         self.assertEqual(request.query["policy"], ["missing"])
 
     def test_a_pull_that_fails_gives_podmans_error(self):
-        """podman answers a failed pull with 200, and the error in its
-        report.
+        """A pull that fails raises podman's error.
+
+        podman answers 200 even then, with the error in the answer's body.
         """
         self.libpod.answer(
             "POST",
@@ -201,9 +216,14 @@ class PullTest(PodmanTestCase):
 
 
 class RunTest(PodmanTestCase):
+    """Starting an invocation's container, and what podman is told of it."""
 
     def run_invocation(self, gpus: bool = False) -> dict:
-        """Runs invocation 7 of task 1-4 of job 3, and returns its spec."""
+        """Runs invocation 7 of task 1-4 of job 3.
+
+        Returns:
+            What the agent asked podman to create.
+        """
         self.libpod.answer(
             "POST", "/containers/create", answer_json({"Id": "c0"}, 201)
         )
@@ -241,7 +261,10 @@ class RunTest(PodmanTestCase):
         self.assertEqual(spec["command"], ["render", "/mnt/shots/a.usda"])
 
     def test_the_labels_name_the_invocation_job_and_task(self):
-        """An agent that restarts finds its invocations by their labels."""
+        """The container's labels name its invocation, job and task.
+
+        An agent that restarts finds its containers by them.
+        """
         self.assertEqual(
             self.run_invocation()["labels"],
             {
@@ -252,19 +275,23 @@ class RunTest(PodmanTestCase):
         )
 
     def test_the_container_runs_on_the_hosts_network(self):
-        """An invocation reaches the cluster: its container is on the host's
-        network.
-        """
+        """The container is on the host's network, not on one of its own."""
         self.assertEqual(self.run_invocation()["netns"], {"nsmode": "host"})
 
     def test_the_container_takes_the_hosts_name(self):
-        """An invocation's render node takes the machine's name: its container
-        shares the host's UTS namespace.
+        """The container has the host's name, not one of its own.
+
+        Linux keeps a machine's name in what it calls a UTS namespace, and the
+        container shares the host's. umbra's render node then goes by the name
+        of the host.
         """
         self.assertEqual(self.run_invocation()["utsns"], {"nsmode": "host"})
 
     def test_the_container_runs_as_its_root(self):
-        """Rootless podman maps the container's root to the farm's user."""
+        """The container's user is root.
+
+        Rootless podman makes that root the farm's user on the host.
+        """
         self.assertEqual(self.run_invocation()["user"], "0:0")
 
     def test_the_mounts_are_at_the_same_paths(self):
@@ -307,10 +334,13 @@ class RunTest(PodmanTestCase):
 
 
 class ContainersTest(PodmanTestCase):
+    """Listing the containers."""
 
     def test_the_invocations_containers_are_listed_by_their_label(self):
-        """The list holds every container with an invocation's label, exited
-        ones too.
+        """The list holds the containers with an invocation's label.
+
+        The one that exited is there too, with its exit status. The one that
+        runs has none.
         """
         self.libpod.answer(
             "GET",
@@ -347,10 +377,13 @@ class ContainersTest(PodmanTestCase):
 
 
 class LogsTest(PodmanTestCase):
+    """Reading what a container printed."""
 
     def test_the_log_is_read_from_its_frames_with_time_stamps(self):
-        """Each frame holds a line of stdout or stderr, after its time stamp;
-        a frame without a newline is part of a line.
+        """The log's lines are put together from the pieces podman sends.
+
+        The first piece is a whole line. The second has no newline at its end,
+        so the third goes on with the same line.
         """
         self.libpod.answer(
             "GET",
@@ -373,20 +406,28 @@ class LogsTest(PodmanTestCase):
 
 
 class StopTest(PodmanTestCase):
+    """Stopping a container."""
 
     def test_stop_gives_the_grace_period(self):
-        """podman sends SIGKILL after the grace period, in whole seconds."""
+        """A stop gives podman the grace period, in whole seconds.
+
+        A grace period of 299.6 s is given as 300.
+        """
         self.libpod.answer("POST", "/containers/penumbra-7/stop", Answer(204))
         self.podman.stop("penumbra-7", 299.6)
         self.assertEqual(self.libpod.requests[0].query["timeout"], ["300"])
 
     def test_a_stopped_container_stays_stopped(self):
-        """podman answers 304 for a container that has stopped already."""
+        """To stop a container that has stopped already is no error.
+
+        podman answers 304, "not modified".
+        """
         self.libpod.answer("POST", "/containers/penumbra-7/stop", Answer(304))
         self.podman.stop("penumbra-7", 300)
 
 
 class RemoveTest(PodmanTestCase):
+    """Removing a container."""
 
     def test_remove_forces_and_ignores_a_missing_container(self):
         """A container is removed running or not, and a missing one is no
@@ -402,10 +443,12 @@ class RemoveTest(PodmanTestCase):
 
 
 class ImagesTest(PodmanTestCase):
+    """Listing and removing images."""
 
     def test_images_are_listed_by_repository_and_digest(self):
-        """Each name of an image gives its repository, with the image's
-        digest.
+        """An image is listed by its repository and digest, without its tag.
+
+        An image without a digest, as one built on the host, is left out.
         """
         self.libpod.answer(
             "GET",
@@ -437,9 +480,10 @@ class ImagesTest(PodmanTestCase):
 
 
 class ErrorTest(PodmanTestCase):
+    """The calls that fail."""
 
     def test_an_error_gives_podmans_message(self):
-        """podman's error answer gives its message to the PodmanError."""
+        """The error raised has the message of podman's answer."""
         self.libpod.answer(
             "DELETE",
             "/images/umbra@sha256:01",
@@ -468,7 +512,7 @@ class ErrorTest(PodmanTestCase):
             gc.collect()
 
     def test_a_url_of_another_scheme_is_refused(self):
-        """Only a Unix socket or a TCP address names a podman service."""
+        """A URL that is neither unix:// nor tcp:// is refused."""
         with self.assertRaises(podman_module.PodmanError):
             podman_module.Podman("ssh://farm@host/run/podman/podman.sock")
 

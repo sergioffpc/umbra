@@ -1,18 +1,37 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""umbra's exit statuses, which penumbra reads and speaks
+"""umbra's exit statuses. This file owns how they decide what becomes of a task.
+
+The problem. A task's umbra ends on some host of the farm, with nobody
+watching. penumbra has to know what to do next: is the task done, is it
+worth another try, or would another try fail the same way?
+
+The solution. Every program ends with a number, its exit status. umbra
+promises what each of its numbers means
 (docs/adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md).
+penumbra reads the number alone, and not what umbra printed:
 
-The engine decides a task's state by its invocation's exit status.
-penumbra's own commands exit with the same statuses. A script then reads
-``penumbra render --wait`` as it reads ``umbra render``. Each status says
-how umbra's run ended:
+    status   umbra                             the task
+    ──────   ───────────────────────────────   ─────────────────────────────
+    0        rendered every frame              is completed
+    75       was suspended: it wrote its       goes back into the queue, and
+             checkpoint, to go on later        goes on from its checkpoint
+    2        refused the command, a usage      fails, since another try would
+             error                             fail the same way
+    130      was cancelled by someone on       is cancelled
+             its host
+    1        failed                            goes back into the queue, up to
+                                               ``retries`` times, then fails
 
-- 0: completed;
-- 1: failed, and a retry may succeed;
-- 2: a usage error, and a retry fails the same way;
-- 75: suspended to its checkpoint, and running it again resumes it;
-- 130: cancelled.
+A signal ended umbra if the status is 128 plus the signal's number. For
+example, 137 is 128 + 9, and signal 9 is SIGKILL. Such a status, and any
+other that the table lacks, counts as 1.
+
+If someone stopped the task, every status but 0 leaves it stopped.
+penumbra.engine.farm applies these rules.
+
+penumbra's own commands exit with the same numbers. So a script reads
+``penumbra render --wait`` as it reads ``umbra render``.
 """
 
 SUCCESS = 0

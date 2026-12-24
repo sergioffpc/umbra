@@ -1,13 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""``penumbra host [disable|enable <host>]`` shows or manages the hosts.
+"""``penumbra host [disable|enable <host>]`` shows the hosts, or manages one.
 
-Without a verb, the command lists the hosts. Each row gives a host's state,
-the task it runs, its CPUs, GPUs and memory, and why it takes no work.
+Alone, the command lists the hosts: the state of each, the task that it runs,
+its CPUs, GPUs and memory, and why it takes no work, if it does not. A host
+is offline when its agent sent no heartbeat for more than L seconds, or said
+goodbye.
 
-- ``disable`` takes a host out of the farm. The host takes no more tasks,
-  and the task it runs goes on to its end.
+- ``disable`` takes a host out of the farm. It takes no more tasks, and the
+  task that it runs goes on to its end.
 - ``enable`` puts a host back in the farm, out of quarantine too.
+
+penumbra.engine.farm says what a host is, and what quarantine is.
 """
 
 import argparse
@@ -31,7 +35,7 @@ def add_parser(commands: argparse._SubParsersAction) -> None:
 
 
 def gibibytes(size: int) -> str:
-    """Returns a size in bytes as GiB."""
+    """Returns a size in bytes in GiB, rounded. A GiB is 2³⁰ bytes."""
     return f"{size / (1 << 30):.0f} GiB"
 
 

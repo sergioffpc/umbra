@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of the agent, against a fake podman and a fake engine.
+"""Tests of the agent: what it does with its host's containers, and when.
 
-The fake engine's calls reach a farm in the test's process, unless the test
-cuts the engine off.
+Everything around the agent is in the test's process, and nothing waits. The
+containers are those of a fake podman, which run until the test ends them. The
+engine is a farm of the test, and the test may cut the agent off from it. The
+clock moves only when the test moves it.
 """
 
 import unittest
@@ -153,7 +155,7 @@ class AgentTestCase(fixtures.FarmTestCase):
 
 
 class InvocationTest(AgentTestCase):
-    """The life of an invocation."""
+    """An invocation, from the container's start to its removal."""
 
     def test_an_invocation_runs_reports_and_is_removed(self):
         """An invocation runs, sends its output, is reported, then removed.
@@ -213,7 +215,7 @@ class InvocationTest(AgentTestCase):
         self.assertEqual(self.state(job, "1-1"), models.TaskState.QUEUED)
 
     def test_images_no_active_job_uses_are_removed(self):
-        """The agent removes the images that no active job uses.
+        """The agent removes the images that no unfinished job uses.
 
         Once the job completes, neither its image nor an older one of the same
         repository stays.
@@ -230,14 +232,14 @@ class InvocationTest(AgentTestCase):
 
 
 class FencingTest(AgentTestCase):
-    """An agent cut off for F stops its invocation and starts nothing."""
+    """An agent that is cut off from the engine stops its own task."""
 
     def test_an_agent_cut_off_for_f_fences_itself(self):
-        """An agent cut off for F fences itself, and stops its invocation.
+        """An agent cut off for longer than F stops its invocation.
 
-        Just before F, nothing happens. Just after F, the agent stops the
-        container. Once the engine answers again, the agent reports the 75, and
-        takes the task again with no retry counted.
+        One second before F, nothing happens. One second after F, the agent
+        stops the container. Once the engine answers again, the agent reports
+        the 75, and takes the task again with no retry counted.
         """
         job = self.farm.submit(fixtures.job(frames=(1, 2))).id
         self.agent.step()
@@ -260,9 +262,9 @@ class FencingTest(AgentTestCase):
 
 
 class RestartTest(AgentTestCase):
-    """An agent that restarts finds its invocations.
+    """An agent that restarts finds the containers of the one before it.
 
-    It loses no exit status.
+    So no exit status is lost.
     """
 
     def test_a_restart_reports_an_exited_container(self):

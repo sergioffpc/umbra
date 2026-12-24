@@ -1,34 +1,65 @@
 # penumbra
 
-penumbra is umbra's render farm manager. It splits a scene's frames into
-tasks and queues them. It runs each task as a container of umbra's release
-image on the farm's hosts. This package holds penumbra's command line, and
-the engine and the agent that the penumbra image runs. This manual explains
-how to set up a farm and render on it.
-[umbra's README](../umbra/README.md) explains how to use umbra itself.
+penumbra renders an animation on many machines at once. An animation is a
+long row of images, its **frames**, and each may take umbra an hour or more.
+penumbra shares the frames out among the machines of a **render farm**, so
+that many render at the same time. No frame is ready sooner than on one
+machine, but the whole animation is.
 
-A **job** is a scene and the options of `umbra render` that choose its
-frames and where they go. penumbra splits a job into **tasks** of a few
-consecutive frames each. Every task is one run of
-`umbra render --frames=a..b`, in a run directory of its own. The
-**engine**, one per farm, holds the queue: first in, first out, by job
-then by frame. An **agent** on every **host** asks the engine for work and
-runs each task, one task per host at a time. Each container the agent
-starts is an **invocation** of the task. The command line, `penumbra`,
-submits and follows jobs from the users' machines.
+This manual explains how to set up a farm and render on it.
+[umbra's manual](../umbra/README.md) explains umbra itself, the renderer that
+penumbra runs.
 
-penumbra is released with umbra and has umbra's version. The engine and
-the agents run the `ghcr.io/sergioffpc/penumbra:X.Y.Z` image. The command
-line is a wheel among the assets of umbra's GitHub Release.
+## How it works
+
+These words name the parts of a farm:
+
+- A **job** is what you submit: a scene, and which of its frames to render.
+- A **task** is a few consecutive frames of a job. penumbra splits each job
+  into tasks. Each task is one run of `umbra render --frames=a..b`, which
+  writes into a directory of its own, its **run directory**.
+- A **host** is a machine that renders. It runs one task at a time.
+- The **engine** is the one program that holds the farm's queue. The oldest
+  job goes first, and its tasks go in the order of their frames.
+- An **agent** is the program on each host that asks the engine for tasks and
+  runs them.
+- An **invocation** is one time that a host runs a task. A task that is
+  interrupted and goes on later has several.
+
+```text
+your machine             the engine's machine      each host
+┌──────────────────┐     ┌──────────────────┐      ┌────────────────┐
+│ penumbra render  │     │ penumbra engine  │      │ penumbra agent │
+│ penumbra status  │────▶│ the queue        │◀─────│ umbra render   │
+│ ...              │     │ and the history  │      │                │
+└──────────────────┘     └──────────────────┘      └────────────────┘
+        └──── the shared disks, at the same paths everywhere ────┘
+```
+
+An arrow goes from the program that calls to the one that answers.
+
+The hosts run umbra in **containers**. A container is a program that runs
+with files of its own, apart from the rest of the machine. Those files come
+from an **image**, a package that holds the program and everything it needs.
+So umbra need not be installed on any host. **podman** is the tool that
+downloads images and runs containers.
+
+penumbra is released with umbra, and has umbra's version. The engine and the
+agents are one image, `ghcr.io/sergioffpc/penumbra:X.Y.Z`. The command line,
+`penumbra`, is a Python package, a wheel among the files of umbra's GitHub
+Release. In this manual, `X.Y.Z` stands for the version.
 
 ## Contents
 
+- [How it works](#how-it-works)
 - [What a farm needs](#what-a-farm-needs)
 - [Making the farm token](#making-the-farm-token)
 - [Starting the engine](#starting-the-engine)
+- [Upgrading the farm](#upgrading-the-farm)
 - [Starting an agent on each host](#starting-an-agent-on-each-host)
 - [Installing the command line](#installing-the-command-line)
 - [Rendering a job](#rendering-a-job)
+- [What happens to a task](#what-happens-to-a-task)
 - [Following a job](#following-a-job)
 - [Stopping and resuming a job](#stopping-and-resuming-a-job)
 - [Taking a host out](#taking-a-host-out)
@@ -36,40 +67,53 @@ line is a wheel among the assets of umbra's GitHub Release.
 
 ## What a farm needs
 
-- **Shared mounts**: the scenes and the run directories live on shared
-  file systems, such as `/mnt/shots` and `/mnt/renders`. Every host and
-  every submitting machine mounts them at the same paths. penumbra refuses
-  a scene or a root outside them. A host that lacks one of them takes no work.
-- **The engine's machine**: podman, and a port, 8740, that every host and
-  user reaches. A volume holds the engine's database and the invocations'
-  output.
-- **Each host**: Linux with podman, and a user of its own for the farm.
-  That user's rootless podman runs the agent and the tasks. A host with
-  GPUs also needs the NVIDIA driver with its CDI specification
-  (`sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`).
-- **Each submitting machine**: podman, which checks each job in umbra's
-  image before the job is queued, and Python 3.14 with pipx for the command
-  line.
-- **The farm token**: a secret that the engine, the agents and the users
-  share. Without it, the engine answers nothing.
+- **Shared mounts.** The scenes and the rendered images are on shared disks,
+  such as `/mnt/shots` and `/mnt/renders`. Every host, and every machine that
+  submits jobs, has them at the same paths. penumbra refuses a scene or an
+  output directory outside them. A host that lacks one of them takes no work.
+- **A machine for the engine**, with podman. Every host and every user
+  reaches one port of it, 8740. A podman volume, a directory that outlives
+  the container, holds the engine's database and what umbra prints on the
+  hosts.
+- **Hosts**, with Linux and podman. Each has a user of its own for the farm,
+  and that user's podman runs the agent and the tasks. This podman is
+  rootless: it runs without the rights of an administrator. A host with GPUs
+  also needs the NVIDIA driver, and a file that tells podman how to give the
+  GPUs to a container:
+  `sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`.
+- **Machines that submit jobs**, with podman, and with Python 3.14 and pipx
+  for the command line. podman is needed there because `penumbra render`
+  checks each job with umbra before it queues it.
+- **The farm token**, a secret that the engine, the agents and the users
+  share. The engine refuses every call without it.
 
-The engine speaks plain HTTP. Keep it on the farm's network, or put a proxy
-with TLS in front of it.
+The engine speaks plain HTTP, which does not hide the token from someone who
+can listen on the network. Keep the engine on the farm's own network, or put a
+proxy with TLS in front of it.
 
 ## Making the farm token
 
-Make the farm token once. Copy it to every machine as a file that only its
-owner can read. penumbra refuses a token file that others can read:
+Make the farm token once, with a random text that nobody can guess:
 
 ```sh
 mkdir -p ~/.config/penumbra
 (umask 077 && openssl rand -hex 32 >~/.config/penumbra/token)
 ```
 
-The command line reads the token from `PENUMBRA_TOKEN`, then from the file
-that `PENUMBRA_TOKEN_FILE` names, then from `~/.config/penumbra/token`. The
-engine and the agents run as containers, and take the token as a podman
-secret:
+`umask 077` makes a file that only you can read. Copy the file to every
+machine of the farm, and keep it so: penumbra refuses a token file that gives
+any access to others.
+
+The command line takes the token from the first of these that is there:
+
+1. the file that `--token-file` names;
+2. `PENUMBRA_TOKEN`, which holds the token itself;
+3. the file that `PENUMBRA_TOKEN_FILE` names, or `~/.config/penumbra/token` if
+   the variable is not set.
+
+The engine and the agents run as containers, which do not see that file. Give
+the token to podman as a secret, on the engine's machine and on each host.
+The commands below hand the secret to the container:
 
 ```sh
 podman secret create penumbra-token ~/.config/penumbra/token
@@ -77,16 +121,18 @@ podman secret create penumbra-token ~/.config/penumbra/token
 
 ## Starting the engine
 
-The engine reads `/etc/penumbra/engine.toml`, where every key has a
-default. A farm sets at least its image and its mounts:
+First write the engine's configuration, `engine.toml`. Every key has a
+default, but a farm needs at least its `image` and its `mounts`. Without
+mounts, penumbra refuses every scene. The keys that start with `#` show their
+defaults:
 
 ```toml
 image = "ghcr.io/sergioffpc/umbra:X.Y.Z"   # the farm's current umbra image
 mounts = ["/mnt/renders", "/mnt/shots"]    # the farm's shared mounts
-# database = "sqlite:////var/lib/penumbra/penumbra.db"   # or PostgreSQL
-# data = "/var/lib/penumbra"   # the directory of the invocations' output
-# listen = "0.0.0.0:8740"
-# grace = 300        # seconds between SIGTERM and SIGKILL of a stopped task
+# database = "sqlite:////var/lib/penumbra/penumbra.db"   # the queue and hosts
+# data = "/var/lib/penumbra"   # the directory of what umbra prints
+# listen = "0.0.0.0:8740"      # the address and the port
+# grace = 300        # seconds from SIGTERM to SIGKILL of a stopped task
 # heartbeat = 10     # H: seconds between two heartbeats of an agent
 # fence = 60         # F: an agent cut off this long stops its task
 # loss = 420         # L: a host silent this long loses its task
@@ -94,13 +140,6 @@ mounts = ["/mnt/renders", "/mnt/shots"]    # the farm's shared mounts
 # quarantine = 3     # K: faults of a host in a row that take it out
 # retention = 604800 # seconds a finished job is kept: 7 days
 ```
-
-The engine checks two orders between these times, and refuses a
-configuration that breaks either:
-
-- L is longer than F, H and the grace period together. A host cut off from
-  the engine thus stops writing before its task runs elsewhere.
-- F is longer than H.
 
 Then start the engine:
 
@@ -112,17 +151,53 @@ podman run -d --name penumbra-engine --restart=always -p 8740:8740 \
   ghcr.io/sergioffpc/penumbra:X.Y.Z engine
 ```
 
-To upgrade the farm's image, change `image` and restart the engine. The new
-image renders the jobs submitted after the restart. Each job keeps the
-digest it was submitted with, its resumes included.
+The queue is in the volume `penumbra`. So a new engine started with the same
+volume goes on where the last one stopped.
+
+**The times.** Each agent sends the engine a **heartbeat** every H seconds, a
+small message that says that its host is alive. If a host falls silent, the
+engine gives its task to another one. But the first host may only have lost
+the network, and still be rendering. Two hosts would then write into one run
+directory. So an agent that gets no answer from the engine for F seconds stops
+its own task, and the engine waits longer than that, L seconds, before it
+gives the task away. The engine refuses a configuration unless:
+
+- L is longer than F, H and the grace period together. With the defaults,
+  that is 420 s against 60 + 10 + 300 = 370 s;
+- F is longer than H, so that one lost heartbeat does not stop a task.
+
+An agent sends no heartbeat while it downloads an image. On a slow network,
+give `loss` more time than a download takes. Otherwise, the engine gives the
+task to another host before the first one has begun it.
+
+**The database.** The engine keeps the queue in a file of SQLite. `database`
+is a URL as SQLAlchemy takes it. The penumbra image holds a driver for SQLite
+alone, so another database needs an image with a driver of its own.
+
+## Upgrading the farm
+
+All parts of penumbra, and the umbra image that a job uses, have to be of one
+release:
+
+- the engine refuses an agent of another version, and names both versions;
+- `penumbra render` refuses an umbra image that is not of its own version and
+  commit.
+
+So an upgrade changes them together: `image` in `engine.toml` and the image of
+the engine, the agent on each host, and the command line on each machine that
+submits jobs. As it starts, the engine brings its database up to date.
+
+Jobs that are in the queue go on with the image that they were submitted
+with. The new `image` is for the jobs submitted after the restart. If you
+render an older job again to resume it, penumbra submits it with the new
+image. umbra does not resume a checkpoint of another build: it refuses, and
+the task fails with exit status 2. So let the jobs that you want to resume
+finish before you upgrade.
 
 ## Starting an agent on each host
 
-As the farm's user on the host, start the user's podman socket, then the
-agent. The agent reaches the engine and the socket, and sees the farm's
-mounts and the GPUs. It speaks podman's REST API over the socket, so the
-tasks' containers run in the user's podman. It introduces the host to the
-engine under the host's name:
+Log in on the host as the farm's user. The first command starts podman's
+service, through which the agent runs containers. The second starts the agent:
 
 ```sh
 systemctl --user enable --now podman.socket
@@ -137,20 +212,52 @@ podman run -d --name penumbra-agent --restart=always --network=host \
   --podman=unix:///run/podman/podman.sock
 ```
 
-Leave out `--device` on a host without a GPU. Rootless podman maps the
-container's root to the farm's user. The files the tasks write on the
-mounts are thus that user's. The agent and the engine must be of one
-version. The engine refuses an agent of another version, naming both.
+- `--hostname` gives the agent the host's name. The farm knows the host by it.
+- The first `-v` gives the agent the socket of podman's service, the file
+  through which the two talk. The containers of the tasks run beside the
+  agent's, in the podman of the farm's user.
+- The other `-v` options give the agent the farm's mounts. The agent takes no
+  work if it does not see one, so name each mount of `engine.toml`.
+- `--device` shows the agent the host's GPUs. If the agent sees a GPU, the
+  tasks get them all. Leave the option out on a host without a GPU.
+- `--user=0:0` runs the agent as root. With rootless podman, root inside a
+  container is the farm's user outside it. The tasks run so too, and the files
+  that they write belong to the farm's user.
 
-Give `podman stop penumbra-agent` the grace period (`-t 300`). The agent
-then stops its task, the task suspends to its checkpoint, and the engine
-queues the task again.
+The host joins the farm as its agent starts. `penumbra host` then shows it.
+
+The agent also frees the host's disk: it removes the umbra images that no
+unfinished job uses.
+
+To stop an agent, give it the grace period:
+
+```sh
+podman stop -t 300 penumbra-agent
+```
+
+The agent then stops its task, umbra writes what it has to a checkpoint, and
+the engine puts the task back into the queue for another host. An agent that
+is killed instead leaves its task's container running. If you start the agent
+again within L, it finds the container and goes on with it. After L, the
+engine gives the task to another host while the container still runs. So
+before you leave a host without its agent, make sure that no `penumbra-<number>`
+container runs on it.
 
 ## Installing the command line
+
+Install the wheel with pipx, and say where the engine is:
 
 ```sh
 pipx install https://github.com/sergioffpc/umbra/releases/download/vX.Y.Z/penumbra-X.Y.Z-py3-none-any.whl
 export PENUMBRA_ENGINE=http://engine.example:8740
+```
+
+Put the `export` line into `~/.bashrc` to keep it. `--engine` names another
+engine for one command.
+
+To complete the commands and options with Tab in bash:
+
+```sh
 mkdir -p ~/.local/share/bash-completion/completions
 penumbra completion bash >~/.local/share/bash-completion/completions/penumbra
 ```
@@ -162,74 +269,145 @@ penumbra render /mnt/shots/shot010.usda --frames=1..240 --chunk=8 \
   --root=/mnt/renders
 ```
 
-`penumbra render` takes the options of `umbra render` that choose the
-frames and where they go: `--frames`, `--step`, `--render-settings` and
-`--root`.
-It then takes these steps:
+This renders the frames 1 to 240 in 30 tasks of 8 frames each, and prints the
+id of the job, by which the other commands know it:
+
+```text
+job 12 queued: 30 tasks
+```
+
+The options are:
+
+- `--frames`, `--step`, `--render-settings` and `--root`, which mean the same
+  as for `umbra render`. They choose the frames, the scene's render settings,
+  and the directory that the run directories go into. Without `--root`, that
+  is `output` in the current directory, which then has to be on a mount of the
+  farm;
+- `--chunk`, the frames of a task, 1 by default. With small tasks, the last
+  frames of a job spread over many hosts. But every task loads the scene
+  again, so a scene that takes long to load wants larger ones;
+- `--image`, another umbra image than the farm's, of the same release;
+- `--name`, the name that `penumbra status` shows, `<scene>/<settings>` by
+  default;
+- `--wait`, which waits until the job has finished (see below).
+
+Before it queues the job, penumbra checks it on your machine, so that a
+mistake shows now and not hours later on a host:
 
 1. It refuses a scene or a root outside the farm's mounts.
-2. It resolves the farm's image, or `--image`, to its digest, and pulls it.
-3. It runs `umbra render --dry-run` in that image (see
+2. It downloads the umbra image, and finds its **digest**. A digest is computed
+   from the contents of the image, so it always names the same one. Every task
+   of the job runs that digest.
+3. It runs `umbra render --dry-run` in the image, which makes umbra's checks
+   without rendering (see
    [Checking a render without rendering it](../umbra/README.md#checking-a-render-without-rendering-it)).
-   When umbra refuses the scene, settings or frames, penumbra refuses the
-   job, with umbra's message. penumbra also refuses an image whose umbra is
-   of another build than penumbra's: another version, or another commit.
-   The job's image must hold penumbra's own release.
-4. It splits the frames into tasks of `--chunk` frames, 1 by default. Each
-   task is named as umbra names its run directory: `1-8`, `9-16`, …, or
-   `1-15x2` with a step.
-5. It reads each task's run directory, as the table below shows.
-6. It queues the remaining tasks, and prints the job's id.
+   If umbra refuses the scene, the settings or the frames, penumbra refuses
+   the job with umbra's message. It also refuses an image of another umbra
+   than its own version and commit, and a scene without animation, which has
+   no frames to split.
+4. It splits the frames into tasks. A task has the name of its run directory:
+   `1-8`, `9-16` and so on, or `1-15x2` with a step of 2.
+5. It looks at the run directory of each task, and decides by the first line
+   of this table that holds:
 
-| The run directory | The task |
+   | The run directory | The task |
+   | --- | --- |
+   | is missing or empty | starts |
+   | has a checkpoint, the file that umbra goes on from | resumes |
+   | has a `stats.<frame>.json` for each frame of the task | is completed already, and is not queued |
+   | holds anything else | is refused, and the whole job with it |
+
+   For a refused job, the message names each such run directory. Look at what
+   it holds, and remove it to render the task again.
+6. It queues the tasks that are left. The engine refuses a job if one of its
+   run directories belongs to a job that is still in the queue.
+
+If every task is completed already, penumbra says so and queues nothing.
+
+With `--wait`, `penumbra render` waits for the job, and exits as
+`umbra render` would. So a script can use it in the same way:
+
+| Exit status | Means |
 | --- | --- |
-| has no checkpoint, and a `stats.<frame>.json` for each of the task's frames | completed already: not queued |
-| has a checkpoint | resumes |
-| is missing or empty | starts |
-| holds anything else | refuses the job |
+| 0 | every task completed |
+| 75 | the job was stopped |
+| 1 | a task failed or was cancelled, or penumbra could not download the image or reach the engine |
+| 2 | the job was refused |
 
-A refused job names each such run directory, to be removed.
+Without `--wait`, 0 means that the job is queued.
 
-The engine refuses a job whose run directories belong to a job still in
-the queue. `--name` names the job, `<scene>/<settings>` by default. With
-`--wait`, `penumbra render` waits for the job and exits as `umbra render`
-would:
+## What happens to a task
 
-- 0 when every task completed;
-- 75 when the job was stopped;
-- 1 when a task failed;
-- 2 when the job was refused.
-
-A host runs each task. The task's exit status decides what comes next:
+A host takes the task and runs umbra. When umbra ends, its exit status, the
+number that every program ends with, decides what comes next:
 
 | umbra's exit status | The task |
 | --- | --- |
-| 0 | completed |
-| 75 | suspended: queued again, first of its job |
-| 1, or a signal | queued again, up to `retries` times, then failed |
-| 2 | failed: a usage error, which a retry repeats |
-| 130 | cancelled, by someone on its host |
+| 0 | is completed |
+| 75 | was suspended: umbra wrote a checkpoint. The task goes back into the queue, first of its job |
+| 1, a signal, or any other | goes back into the queue, up to `retries` times, and then has failed |
+| 2 | has failed: a usage error, which another try would repeat |
+| 130 | is cancelled, by someone on its host |
 
-A host that sends no heartbeat for L seconds loses its task. The engine
-queues that task again, first of its job. A host may fail K times in a row
-to pull a job's image or to start its container. The engine then
-quarantines the host, which takes no work until someone enables it.
+A task that fails leaves the other tasks of its job running.
+
+A task may also end for reasons that are not its own. It then goes back into
+the queue, first of its job, and this does not count as a retry:
+
+- **The host is lost.** It sent no heartbeat for more than L seconds, because
+  it crashed or lost the network.
+- **The host has a fault.** It could not download the job's image, or could not
+  start its container. After K faults in a row, the engine puts the host in
+  **quarantine**: the host takes no work until someone enables it (see
+  [Taking a host out](#taking-a-host-out)).
+
+A task that goes back into the queue resumes from its checkpoint. umbra writes
+one when it is suspended, and every 15 minutes while it renders. A task that
+is killed before its first checkpoint, but after it wrote an image, cannot go
+on. umbra refuses its run directory, since it cannot tell whose files these
+are, and the task fails with exit status 2. Remove the run directory, and
+render the job again.
 
 ## Following a job
 
 ```sh
-penumbra status            # the jobs: their state, tasks done and failed
-penumbra status 12         # the tasks of job 12, their host and attempts
+penumbra status            # the jobs
+penumbra status 12         # the tasks of job 12
 penumbra log 12            # the invocations of job 12
 penumbra log 12/1-8        # each invocation of task 1-8, and its output
 penumbra log -f 12         # job 12's output as it comes; every job without one
 ```
 
-`penumbra log -f` prefixes each line with its job, task and host, in one
-color per job. It prefixes the engine's events, such as a task done,
-retried or lost, with `penumbra`. `--no-color`, `NO_COLOR` or output that
-is not a terminal leaves the colors out. The engine forgets a finished job
-and its output after the retention period. The run directories stay.
+`penumbra status` shows how many tasks of each job are done, out of all, and
+how many have failed or were cancelled. Here job 12 has 24 frames, 8 per
+task:
+
+```text
+JOB  NAME           USER  STATE    DONE  FAILED
+12   shot010/final  ana   running  1/3   0
+```
+
+For one job, it shows each task with the host that ran it last. `ATTEMPTS`
+counts how often the task failed in a way that is worth a retry:
+
+```text
+TASK   FRAMES  STATE      HOST   ATTEMPTS
+1-8    1..8    completed  gpu01  0
+9-16   9..16   running    gpu02  1
+17-24  17..24  queued     -      0
+```
+
+`penumbra log -f` shows what umbra prints on all the hosts, until you press
+Ctrl-C. Each line starts with its job, its task and its host. A line that
+starts with `penumbra` is from the engine, such as that a task completed, was
+lost or is tried again. Each job has a color. `--no-color`, the variable
+`NO_COLOR`, or an output that is not a terminal turns the colors off.
+
+The output reaches the engine with the heartbeats, so it is up to H seconds
+late.
+
+The engine forgets a finished job, and what umbra printed for it, after the
+retention period. The run directories and the images stay.
 
 ## Stopping and resuming a job
 
@@ -238,28 +416,47 @@ penumbra stop 12           # every task of job 12
 penumbra stop 12/1-8       # one task
 ```
 
-Each running task receives SIGTERM, writes its checkpoint and exits
-with 75. The stopped tasks that wait in the queue leave it. penumbra deletes
-nothing. To resume the job, render it again with the same options and
-`--chunk`. The run directories decide where each task resumes, and the
-tasks that completed are left out.
+The tasks that wait leave the queue at once. A task that runs hears of the stop
+with the next heartbeat of its host. umbra then gets the signal SIGTERM,
+writes its checkpoint, and exits with 75. If it takes longer than the grace
+period, podman ends it at once. The task then resumes from its last periodic
+checkpoint. penumbra deletes nothing.
+
+To resume the job, render it again with the same options and the same
+`--chunk`. These give the same run directories, and what each holds says
+where its task goes on (see [Rendering a job](#rendering-a-job)). The tasks
+that completed are left out. This also works after a task failed and you
+corrected the cause, and after the engine has forgotten the job.
 
 ## Taking a host out
 
 ```sh
-penumbra host                  # the hosts, their state, task and resources
+penumbra host                  # the hosts
 penumbra host disable gpu07    # takes no more tasks; the one it runs finishes
 penumbra host enable gpu07     # back in the farm, out of quarantine too
 ```
 
+`penumbra host` shows what each host runs, what it has, and why it takes no
+work:
+
+```text
+HOST   STATE     TASK     CPUS  GPUS  MEMORY   WHY
+gpu01  enabled   -        64    2     256 GiB
+gpu02  enabled   12/9-16  64    2     256 GiB
+gpu07  disabled  -        64    2     256 GiB  disabled
+```
+
+`offline` after the state means that the host's agent said goodbye, or has
+sent no heartbeat for more than L seconds. A host in quarantine shows the
+fault that put it there. Correct the cause, then enable the host.
+
 ## Scripting the farm: the HTTP API
 
-A script can do everything the command line does to the engine, through
-the engine's public HTTP API. The command line itself uses this API. The
-engine describes the API in an OpenAPI document, at
-`http://engine.example:8740/openapi.json`. It also shows the API as a page
-at `/docs`. The engine serves both without the farm token. Every call under
-`/api/v1` needs the token, as a bearer token:
+A script can do everything that the command line does to the engine. Both use
+the engine's public HTTP API. The engine describes the API itself: as a page
+at `/docs`, and as an OpenAPI document, which programs can read, at
+`http://engine.example:8740/openapi.json`. These two need no token. Every call
+under `/api/v1` needs the farm token, in a header:
 
 ```sh
 export PENUMBRA_ENGINE=http://engine.example:8740
@@ -269,30 +466,30 @@ api "${PENUMBRA_ENGINE}/api/v1/farm"
 # {"version":"X.Y.Z","image":"ghcr.io/sergioffpc/umbra:X.Y.Z","mounts":["/mnt/renders","/mnt/shots"]}
 ```
 
-**What a client checks before it renders a job.** The engine takes a job
-already resolved, and never checks it against the files. `penumbra render`
-makes these checks before it submits, and a script that submits must make
-them too. A job that skips them queues tasks that fail at once. Each fails
-with umbra's usage error, exit status 2.
+**What a script checks before it submits a job.** The engine does not check a
+job against the files. `penumbra render` does that before it submits, and a
+script has to do it too. Otherwise its tasks fail on the hosts, one after
+another, with umbra's usage error, exit status 2.
 
-1. The scene and the root are absolute and inside the farm's `mounts`.
-2. The image is pinned by digest: `<repository>@sha256:<digest>`. It is the
-   farm's `image`, or another image, pulled and resolved, such as with
+1. The scene and the root are absolute paths inside the farm's `mounts`.
+2. The image is named by its digest: `<repository>@sha256:<digest>`. Pull the
+   farm's `image`, or another one, and ask podman for the digest with
    `podman image inspect --format '{{index .RepoDigests 0}}'`.
-3. `umbra render --dry-run` runs in that image, with the farm's mounts at
-   the same paths. It accepts the scene, settings and frames. It prints the
-   parent of the run directories, and the time codes (see
+3. `umbra render --dry-run`, in that image and with the farm's mounts at the
+   same paths, accepts the scene, the settings and the frames. It prints the
+   parent of the run directories, and the time codes of the frames (see
    [Checking a render without rendering it](../umbra/README.md#checking-a-render-without-rendering-it)).
-4. The time codes are split into tasks of consecutive frames. Each task is
-   named as umbra names its run directory: `<a>-<b>` or `<a>-<b>x<step>`.
-   A task's `directory` is that parent joined with the task's name.
-5. Each task's run directory is read as `penumbra render` reads it (see
-   [Rendering a job](#rendering-a-job)). A task that completed is left out.
-   A task that resumes or starts is submitted. A task whose run directory
-   holds anything else does not render until its run directory is removed.
+4. The frames are split into tasks of consecutive frames. Each task has the
+   name that umbra gives its run directory: `<a>-<b>`, or `<a>-<b>x<step>` if
+   the step is not 1. Its `directory` is the parent from step 3, joined with
+   that name.
+5. The run directory of each task is read as `penumbra render` reads it (see
+   [Rendering a job](#rendering-a-job)). Submit the tasks that start or
+   resume. Leave out those that are completed. A task whose run directory
+   holds anything else cannot render until the directory is removed.
 
-**Render a resolved job.** The engine answers 201 with the job, which holds
-its `id`:
+**Submit the job.** The engine answers 201 with the job, which holds its
+`id`:
 
 ```sh
 api -X POST -H 'Content-Type: application/json' \
@@ -314,7 +511,10 @@ api -X POST -H 'Content-Type: application/json' \
 JSON
 ```
 
-**Follow its status and its output:**
+`settings` is the name that `--render-settings` takes. `null` leaves the
+choice to the scene.
+
+**Follow its state and its output:**
 
 ```sh
 api "${PENUMBRA_ENGINE}/api/v1/jobs"                  # every job
@@ -325,20 +525,22 @@ api "${PENUMBRA_ENGINE}/api/v1/invocations/31/output" # one's output, as text
 api -N "${PENUMBRA_ENGINE}/api/v1/output?job=12"      # its output as it comes
 ```
 
-A job's `state` is `queued`, `running`, `completed`, `failed` or
-`stopped`. A task's `state` may also be `cancelled`. `/output` streams one
-JSON object per line, from the moment of the call until the client closes
-it. Each object is one of these:
+The `state` of a job is `queued`, `running`, `completed`, `failed` or
+`stopped`. That of a task may also be `cancelled`. A job with a cancelled
+task, and with none that waits or runs, is `failed`.
 
-- a line of an invocation, `"kind": "output"`, with its `job`, `task`,
-  `host` and `invocation`;
-- an event of the engine, `"kind": "event"`.
+`/output` sends one JSON object per line, from the moment of the call until
+the client closes it. Its `kind` says what it is:
 
-Without `job`, `/output` streams the whole farm. `job` may be given more
-than once.
+- `"output"`: a line that umbra printed, with its `job`, `task`, `host` and
+  `invocation`;
+- `"event"`: something that happened, such as that a task completed.
 
-**Stop it, or one task.** A stop suspends the tasks that run, and takes the
-rest out of the queue:
+Give `job` more than once to follow several jobs, or leave it out to follow the
+whole farm.
+
+**Stop a job, or one task.** The tasks that run write their checkpoints, and
+the rest leave the queue:
 
 ```sh
 api -X POST "${PENUMBRA_ENGINE}/api/v1/jobs/12/stop"
@@ -353,13 +555,17 @@ api -X POST "${PENUMBRA_ENGINE}/api/v1/hosts/gpu07/disable"
 api -X POST "${PENUMBRA_ENGINE}/api/v1/hosts/gpu07/enable"
 ```
 
-**Errors.** Every error has one JSON shape, with a message a person can
-read. The command line prints that message:
+**Errors.** A call that fails answers with one JSON shape, and a message that
+a person can read. The command line prints the same message:
 `{"error": {"status": 409, "message": "job 12 is completed: nothing to stop"}}`.
 
 | Status | Means |
 | --- | --- |
 | 401 | the farm token is missing, or is not the farm's |
-| 404 | no such job, task, invocation or host |
-| 409 | the farm's state refuses the request: a job whose run directories belong to a job still in the queue, a job or task with nothing to stop, or a host disabled or enabled already |
-| 422 | the request breaks the API's models: a field missing, unknown or out of range, or two tasks of a job with one name or one run directory |
+| 404 | there is no such job, task, invocation or host |
+| 409 | the call makes no sense for the state of the farm: a job whose run directories belong to a job still in the queue, a job or task with nothing to stop, or a host that is disabled or enabled already |
+| 422 | the request does not fit the API: a field is missing, unknown or out of range, or two tasks of a job have one name or one run directory |
+
+An address or a method that the API does not have answers 404 or 405 in
+another shape, `{"detail": "Not Found"}` or
+`{"detail": "Method Not Allowed"}`.

@@ -1,21 +1,33 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The engine's tables, through SQLAlchemy Core.
+"""The tables of the engine's database.
 
-The database holds only the queue and its history. That is the jobs, their
-tasks, the invocations of each task, the hosts, and the engine's events.
-The invocations' output is in files (penumbra.engine.output). Times are
-seconds since the epoch.
+There are five. An arrow goes from a row to the row that it belongs to:
 
-A task's queue position sorts by three keys, in order:
+    events ──▶ jobs ◀── tasks ◀── invocations ──▶ hosts
 
-1. its job's id;
-2. ``front``: a task queued again after a suspend or a loss goes first of
-   its job;
-3. its position in the job's frames.
+- ``jobs``: what users submitted;
+- ``tasks``: the parts of each job. The queue is the tasks whose state is
+  ``queued``;
+- ``hosts``: the machines whose agents introduced themselves;
+- ``invocations``: each time that a host ran a task;
+- ``events``: a line of text for each thing that happened, which
+  ``penumbra log -f`` shows. An event of a host alone belongs to no job.
 
-The migrations of migrations/versions/ build these tables. A test checks
-that the two agree.
+What the invocations print is in files instead (penumbra.engine.output).
+penumbra.models says what a job, a task and an invocation are. Times are
+seconds since the epoch, the start of 1970 in UTC.
+
+The order of the queue. The engine sorts the queued tasks by three columns,
+and the first one is the next to run (penumbra.engine.farm):
+
+1. the id of the job, so that the oldest job comes first;
+2. ``front``, 1 before 0, so that a task that ran and has to go on comes
+   first of its job;
+3. ``position``, the order of the job's frames.
+
+The migrations in migrations/versions/ make these tables in the database. A
+test checks that the two agree.
 """
 
 import sqlalchemy as sa
@@ -55,11 +67,11 @@ tasks = sa.Table(
     sa.Column("step", sa.Float, nullable=False),
     sa.Column("directory", sa.String, nullable=False, index=True),
     sa.Column("state", sa.String, nullable=False, index=True),
-    # 1 when the task is queued again after a suspend or a loss. Such a
-    # task goes first of its job.
+    # 1 when the task is queued again after a suspend, a loss or a fault of
+    # its host. Such a task goes first of its job.
     sa.Column("front", sa.Integer, nullable=False, default=0),
-    # The task's retries: its invocations that failed with 1, a signal or
-    # any other status but 0, 2, 75 and 130.
+    # How many invocations of the task failed in a way that is worth a retry:
+    # with any status but 0, 2, 75 and 130.
     sa.Column("attempts", sa.Integer, nullable=False, default=0),
     # 1 once someone stopped the task. Any end of its invocation but exit 0
     # then leaves it stopped.
@@ -78,10 +90,10 @@ hosts = sa.Table(
     sa.Column("memory", sa.BigInteger, nullable=False),
     sa.Column("version", sa.String, nullable=False),
     sa.Column("last_seen", sa.Float, nullable=False),
-    # The fault that quarantined the host. Null until a quarantine, and
-    # again once the host is enabled.
+    # The fault that quarantined the host. Null before a quarantine, and once
+    # someone enables the host.
     sa.Column("reason", sa.String, nullable=True),
-    # The host's faults in a row: images it could not pull, containers it
+    # The host's faults in a row: images it could not download, containers it
     # could not start.
     sa.Column("faults", sa.Integer, nullable=False, default=0),
     # The farm's mounts the host lacks, comma-separated. Empty when it

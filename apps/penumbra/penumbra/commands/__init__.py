@@ -1,7 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""penumbra's user commands, each a client of the engine's public API
+"""The commands that a user types on their own machine
 (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md).
 
-The commands are render, status, log, stop and host. completion prints
-their bash completion. ``common`` holds the helpers they share."""
+- ``render`` submits a job;
+- ``status`` and ``log`` show what the farm does;
+- ``stop`` stops a job or a task;
+- ``host`` shows the hosts, and takes one out of the farm and back;
+- ``completion`` prints the script that completes the commands in bash.
+
+All but ``completion`` call the engine through its public API
+(penumbra.client). ``common`` holds what they share, and ``run_directory``
+reads a task's run directory for ``render``.
+"""

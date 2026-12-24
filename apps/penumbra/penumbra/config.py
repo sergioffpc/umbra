@@ -1,38 +1,44 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The engine's configuration, a TOML file.
+"""The engine's configuration: the TOML file that its administrator writes.
 
-Every key has a default, so an empty file configures an engine on one
-machine. A file that sets every key reads:
+A file that sets every key reads:
 
     database = "sqlite:////var/lib/penumbra/penumbra.db"
     data = "/var/lib/penumbra"         # the invocations' output
-    listen = "0.0.0.0:8740"
+    listen = "0.0.0.0:8740"            # the address and the port
     image = "ghcr.io/sergioffpc/umbra:0.3.0"   # the farm's current image
     mounts = ["/mnt/renders", "/mnt/shots"]    # the farm's shared mounts
-    grace = 300           # seconds between SIGTERM and SIGKILL
-    heartbeat = 10        # H: seconds between two heartbeats of an agent
+    grace = 300           # seconds from SIGTERM to SIGKILL
+    heartbeat = 10        # H: seconds between two steps of an agent
     fence = 60            # F: an agent cut off this long stops its task
-    loss = 420            # L: a task silent this long is queued again
+    loss = 420            # L: a host silent this long loses its task
     retries = 2           # retries of a task that failed with 1 or a signal
-    quarantine = 3        # K: host faults in a row that quarantine a host
+    quarantine = 3        # K: faults of a host in a row that take it out
     retention = 604800    # seconds a finished job is kept: 7 days
 
-L must be longer than F, H and the grace period together. Otherwise two
-hosts could write into one run directory
-(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md):
+Every key has a default. Those of ``image`` and ``mounts`` are empty. An
+engine without mounts starts, but ``penumbra render`` then refuses every
+scene, since none is inside a mount. So a farm sets at least these two.
 
-1. An agent cut off from the engine for F seconds stops its invocation. It
-   notices at its first step past F, up to a heartbeat period H later.
-2. The agent sends SIGTERM, then SIGKILL after the grace period.
-3. The engine queues the task again, on another host, only after L
-   seconds without a heartbeat.
+The order of the times. Two hosts must never write into one run directory. So
+an agent that is cut off from the engine has to have stopped its task before
+the engine gives that task to another host (penumbra.agent.agent, on
+fencing). The first host needs, at most:
 
-The engine refuses a configuration that breaks this rule. It also refuses
-a fencing F not longer than H.
+1. F seconds, until the agent may stop its task;
+2. up to H seconds more, until the agent's next step notices;
+3. the grace period, until SIGKILL ends umbra.
 
-The database is any database SQLAlchemy reaches by URL: SQLite by default,
-or PostgreSQL or MySQL. Only the engine connects to it.
+L has to be longer than the three together. With the defaults, that is
+60 + 10 + 300 = 370 s, and L is 420 s. F has to be longer than H. Otherwise
+one heartbeat that fails would already stop a task. The engine refuses a
+configuration that breaks either rule.
+
+The database. The key is an address of the form that the library SQLAlchemy
+takes. The default is SQLite, a database in one file. The tables can also be
+made in PostgreSQL. SQLAlchemy then needs a driver, a library that talks to
+that database, and penumbra's requirements hold none.
 """
 
 import pathlib
@@ -41,6 +47,8 @@ from typing import Self
 
 import pydantic
 
+# The directory of the output files, and of the default database. The
+# penumbra image has it.
 DEFAULT_DATA = "/var/lib/penumbra"
 DEFAULT_PORT = 8740
 
@@ -78,11 +86,10 @@ class EngineConfig(pydantic.BaseModel):
 
     @pydantic.model_validator(mode="after")
     def loss_after_fencing(self) -> Self:
-        """Refuses timings that let two hosts write one run directory.
+        """Refuses times that let two hosts write into one run directory.
 
-        A loss L must be longer than the fencing F, the heartbeat period H
-        and the grace period together. An agent sees that it is cut off at
-        its first step past F, up to H later. F must be longer than H.
+        L must be longer than F, H and the grace period together, and F
+        longer than H. The module says why.
         """
         if self.loss <= self.fence + self.heartbeat + self.grace:
             raise ValueError(
@@ -106,13 +113,17 @@ class EngineConfig(pydantic.BaseModel):
         return self.database or f"sqlite:///{self.data}/penumbra.db"
 
     def address(self) -> tuple[str, int]:
-        """Returns the host and port the engine listens on."""
+        """Returns the address and the port that the engine listens on.
+
+        An address left out, as in ``:8740``, means every address of the
+        machine.
+        """
         host, _, port = self.listen.rpartition(":")
         return host.strip("[]") or "0.0.0.0", int(port)
 
 
 def problem_text(problem: dict) -> str:
-    """Returns a problem of a validation as ``<key>: <what is wrong>``."""
+    """Returns a problem that Pydantic found as ``<key>: <what is wrong>``."""
     key = ".".join(str(part) for part in problem["loc"]) or "config"
     return f"{key}: {problem["msg"]}"
 
