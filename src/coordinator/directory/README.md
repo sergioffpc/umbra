@@ -1,46 +1,56 @@
 # directory
 
-The `directory` module owns the run directory, the one directory a run
-writes into (`docs/adr/0030-a-run-writes-into-its-own-directory.md`). The
-run directory's contents decide whether a run starts, resumes or is refused
-(`docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md`).
+The `directory` module owns the run directory, the one directory that a run
+writes its files into
+(`docs/adr/0030-a-run-writes-into-its-own-directory.md`). A run is one `umbra
+render` over its frames. The path of its directory follows from what it
+renders, so the same command always finds the same directory:
 
-The module does these things:
+```text
+output/shot010/final/1-24/
+<root>/<scene>/<settings>/<frames>/
+```
 
-- It finds the run directory, and classifies it as empty, resumable or
-  refused.
-- It tells a run that has not completed by its checkpoint.
-- It deletes nothing in the run directory.
+What the directory holds decides what the run does
+(`docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md`):
 
-The module names the checkpoint's file, and `checkpoint` owns its layout
-(`include/umbra/coordinator/checkpoint/checkpoint_file.h`). The module
-depends on `core` and `quantity`, and on `product` for the render products
-it checks. It does not depend on `checkpoint`. `apps/umbra` calls it from
-`umbra render`, `umbra encode` and `umbra stats`.
+| The run directory | The run |
+| --- | --- |
+| does not exist, or is empty | renders from its first frame |
+| holds a checkpoint, the file from which a stopped run goes on | resumes |
+| holds anything, and no checkpoint | is refused, with an error that says to remove the directory |
+
+The module deletes nothing. It cannot tell the frames of an earlier run from a
+user's files, so the user decides.
+
+`include/umbra/coordinator/directory/run_directory.h` explains all of it: the
+parts of the path, the files, and what the absence of a checkpoint does not
+tell.
+
+The module names the checkpoint's file, and `checkpoint` owns what is in it
+(`include/umbra/coordinator/checkpoint/checkpoint_file.h`). The module depends
+on `core` and `quantity`, and on `product` for the render products it checks.
+It does not depend on `checkpoint`. `apps/umbra` calls it from `umbra render`,
+`umbra encode` and `umbra stats`.
 
 Public headers (`include/umbra/coordinator/directory/`):
 
 - `run_directory.h` owns the run directory.
-  - `RunDirectory`: the path `<root>/<scene>/<settings>/<frames>/`, under
-    `SettingsDirectory`.
+  - `RunDirectory` gives the run directory's path. `SettingsDirectory` gives
+    its parent, which holds every run of one scene and settings, and their
+    movies.
   - `FramesName` names the frames (`1-24`, `1-24x2`), and `ParseFramesName`
     reads them back.
-  - `ClassifyRunDirectory` runs before anything slow. A run directory that
-    is missing or empty renders from the start. One that holds a checkpoint
-    resumes. Any other is refused, and the error says to remove it in the
-    words of `RemoveToRenderAgain`.
-  - `RunsIn`: every run directory of a settings' directory, the default
-    time's included, each with whether its run has completed. `umbra stats`
-    joins them all.
-  - `CompletedRuns`: the completed run directories of frames, whose frames
-    `umbra encode` joins.
-  - `RenderFirst` and `HeldTwiceList`: the words that `umbra encode` and
-    `umbra stats` share, for a settings' directory with no run and for
-    frames that two run directories hold.
-  - `RemoveToEncodeAgain`: the same words, for a movie `umbra encode` does
-    not replace.
+  - `CheckFrameTokens` refuses a run of several frames when a product's file
+    name has no place for the frame's number. Each frame would replace the last.
+  - `ClassifyRunDirectory` decides whether the run starts, resumes or is
+    refused. It runs before anything slow.
   - `CreateRunDirectory` creates the run directory.
-  - `CheckFrameTokens` refuses a run of several frames whose products would
-    write each frame over the last.
+  - `RunsIn` lists every run directory of a settings' directory, each with
+    whether it holds a checkpoint. `umbra stats` joins them all.
+  - `CompletedRuns` lists the run directories whose frames `umbra encode`
+    joins. It refuses when one of them holds a checkpoint.
+  - `RemoveToRenderAgain`, `RemoveToEncodeAgain`, `RenderFirst` and
+    `HeldTwiceList` give the words that the errors of the commands share.
 
 The tests are in `tests/coordinator/directory/`.

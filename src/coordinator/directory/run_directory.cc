@@ -1,31 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How umbra finds, classifies and creates the run directory.
+// How umbra names, finds, classifies and creates run directories.
+// include/umbra/coordinator/directory/run_directory.h explains what they are.
 //
-// 1. Name the frames.
-//    a. FramesName writes each time code with std::to_chars, in fixed
-//       notation and with no precision. That gives the shortest decimal
-//       that reads back to the same double, by C++17's round-trip
-//       guarantee. So 0.1 is "0.1", and not
-//       "0.1000000000000000055511151231257827".
-//    b. ParseFramesName reads the name's pieces with std::from_chars. It
-//       takes the frames only when FramesName gives the same name back. That
-//       one test rejects every other spelling: "01", "2.0", "x1".
-// 2. RunDirectory joins the root, the scene file's stem, the settings' name
-//    and the frames' name.
-// 3. CheckFrameTokens looks for "$F" in each name. $F4 and $FF start with
-//    "$F", so one search finds all three tokens.
-// 4. ClassifyRunDirectory looks at what the directory holds: nothing, a
-//    checkpoint, or other files, whether a run's or a user's. A missing
-//    directory reads as empty. A checkpoint wins over anything beside it,
-//    including the frames written before it.
-// 5. ClassifyRunDirectory and RunsIn look for the checkpoint. The
-//    checkpoint is the one file that marks a run that has not completed.
-// 6. RunsIn lists the settings' directory. It keeps the subdirectories
-//    whose names are frames' names, and the default time's. It sorts them by
-//    their frames rather than their names, since "100-148" sorts before
-//    "25-99" as text. CompletedRuns keeps the runs of frames among them.
+// How a run directory gets its name:
+// 1. FramesName writes the first and the last time code, and the step when it
+//    is not 1. A computer cannot hold most decimals exactly. The double
+//    closest to 0.1 is 0.1000000000000000055..., and a name with all those
+//    digits would be of no use to anyone. So FramesName asks std::to_chars for
+//    the shortest decimal that reads back to the same double. For that double
+//    it is "0.1".
+// 2. RunDirectory joins the root, the scene file's name without its extension,
+//    the settings' name and the frames' name.
+//
+// How a name is read back. ParseFramesName reads the numbers out of the name.
+// Then it gives them to FramesName, and compares the result with the name it
+// was given. For "01-24", it reads 1 and 24. FramesName writes them as "1-24",
+// which is not "01-24", so the name is refused. That one comparison rejects
+// every other spelling, such as "2.0" or "x1".
+//
+// How a run directory is classified. ClassifyRunDirectory asks these questions
+// in turn, and stops at the first that settles it:
+// 1. Does the path exist? If not, the run starts.
+// 2. Is it a directory? If not, the run is refused.
+// 3. Is it empty? If so, the run starts.
+// 4. Does it hold a checkpoint? If so, the run resumes, whatever lies beside
+//    the checkpoint. If not, the run is refused.
+//
+// How the runs of a settings' directory are listed. RunsIn goes through the
+// directory, and keeps the subdirectories that have a run directory's name. It
+// sorts them by their time codes, and not by their names. As text, "100-148"
+// comes before "25-99", because 1 comes before 2. CompletedRuns then takes the
+// runs of frames, and refuses if one of them holds a checkpoint.
+//
+// How a frame token is found. CheckFrameTokens looks for "$F" in each name.
+// The tokens $F4 and $FF start with "$F" too, so one search finds all three.
+//
+// Source:
+// - ISO/IEC 14882, "Programming languages — C++", working draft,
+//   https://eel.is/c++draft/charconv.to.chars; section [charconv.to.chars],
+//   the shortest text that std::from_chars reads back to the same value.
 
 #include "umbra/coordinator/directory/run_directory.h"
 
@@ -71,8 +86,9 @@ Error CannotUse(const std::filesystem::path& directory,
 // the shortest decimal that reads back to it, without an exponent. -0 gives
 // 0.
 std::string DecimalText(double value) {
-  // Room for the longest fixed decimal of a double, 2¹⁰²⁴ with a sign, and
-  // more.
+  // Room for the longest text, and more. The longest are numbers very close to
+  // zero, which have hundreds of zeros after the point. They take up to 324
+  // digits after it, so 327 characters with "-0." in front.
   std::array<char, 400> text{};
   const auto [end, error] =
       std::to_chars(text.begin(), text.end(), value == 0.0 ? 0.0 : value,
@@ -108,7 +124,9 @@ std::optional<double> TakeDecimal(std::string_view& name) {
 // others.
 constexpr std::size_t kTwiceListed = 10;
 
-// Whether the run directory `directory` holds a checkpoint.
+// Whether the run directory `directory` holds a checkpoint. Any entry of the
+// checkpoint's name counts as one. A directory that cannot be searched counts
+// as one without a checkpoint.
 RunProgress ProgressOf(const std::filesystem::path& directory) {
   std::error_code error;
   return std::filesystem::exists(directory / kCheckpointFile, error)
@@ -116,8 +134,8 @@ RunProgress ProgressOf(const std::filesystem::path& directory) {
              : RunProgress::kCompleted;
 }
 
-// Whether `one` comes before `other` in RunsIn: the default time first, then
-// by the first frame and the last.
+// Whether `one` comes before `other` in the order of RunsIn: the default time
+// first, then by the first time code, then by the last.
 bool IsBefore(const FoundRun& one, const FoundRun& other) {
   if (!one.frames.has_value() || !other.frames.has_value()) {
     return !one.frames.has_value() && other.frames.has_value();
@@ -262,8 +280,9 @@ std::expected<RunDirectoryState, Error> ClassifyRunDirectory(
   if (checkpoint.type() == std::filesystem::file_type::regular) {
     return RunDirectoryState::kResumable;
   }
-  // A missing checkpoint sets `error` too. Any other failure is the
-  // directory's, and not a sign that the directory holds no checkpoint.
+  // A missing checkpoint sets `error` too, and is refused below. Any other
+  // failure leaves open whether there is a checkpoint. The error then says why
+  // the directory cannot be used, and not that it has no checkpoint.
   if (error != std::error_code() &&
       checkpoint.type() != std::filesystem::file_type::not_found) {
     return std::unexpected(CannotUse(directory, error.message()));
