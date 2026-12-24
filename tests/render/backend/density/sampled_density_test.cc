@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks include/umbra/render/backend/density/sampled_density.h. A delta takes
-// part in no arithmetic of densities. So no contribution is divided by a delta,
-// and no MIS weight compares with one. A sampled density is read only by
-// handling both of its cases. A sampled density made from densities runs the
-// first case, and one made from a delta runs the second.
+// Checks include/umbra/render/backend/density/sampled_density.h. A sample's
+// strategy gives it a density or a delta, and a delta is no number. Code that
+// takes one for a number makes a light too dim, in an image that still looks
+// plausible. So the test checks that such code does not compile: nothing is
+// divided by a delta, and no MIS weight compares with one. The two cases of a
+// sampled density can only be read together, and each runs its own function.
 
 #include "umbra/render/backend/density/sampled_density.h"
 
@@ -85,10 +86,14 @@ float FirstWeight(const Sampled& density) {
       .front();
 }
 
+// A sampled density made from densities runs the first function, with the
+// densities it holds. With 3 against 1, the weight is 3 / (3 + 1) = 0.75.
 TEST(SampledDensityTest, GivesTheDensityItHolds) {
   EXPECT_FLOAT_EQ(FirstWeight(Spectral(Directional(3.0F))), 0.75F);
 }
 
+// A sampled density made from a delta runs the second function, which gives the
+// weight 1.
 TEST(SampledDensityTest, TellsADeltaApart) {
   EXPECT_EQ(FirstWeight(Delta()), 1.0F);
 }

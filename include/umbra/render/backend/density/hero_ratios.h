@@ -1,53 +1,80 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The ratios a path carries, one per wavelength. Each compares two densities:
-// the one the path would have with that wavelength as its hero, and the one it
-// has. The code is single-source, and never allocates
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns the
-// spectral multiple importance sampling of a whole path.
+// The hero ratios that a path carries, one per wavelength. Each says how likely
+// the path would have been with that wavelength as its hero, against how likely
+// it was with the hero it has. This file owns how a whole path is divided by
+// its density.
 //
-// Why a path needs them. A path carries four wavelengths λ₀ … λ₃. The hero, λ₀,
-// draws every direction of the path
-// (include/umbra/render/backend/density/spectral_density.h). Any of the four
-// could have been the hero, each as likely as another. So the density of a
-// whole path, of vertices X₁ … Xₙ, is the mean over the four:
+// The problem. A path carries four wavelengths, λ₀ to λ₃. One of them, the hero
+// λ₀, draws every direction of the path. Any of the four was as likely to be
+// the hero. So the density of a single draw is the mean of the four densities
+// (include/umbra/render/backend/density/spectral_density.h). A path makes
+// several draws, one at each surface point it meets, its vertices. It is
+// tempting to divide by the mean at each of them. That is wrong, since the hero
+// does not change along the path.
+//
+// An example. A path draws at two vertices, X₁ and X₂. At each of them, the
+// four wavelengths have the densities 2, 1, 2 and 1. The whole path has:
+//
+//   hero          λ₀          λ₁          λ₂          λ₃
+//   density       2·2 = 4     1·1 = 1     2·2 = 4     1·1 = 1
+//
+// The density of the path is the mean of these, (4 + 1 + 4 + 1) / 4 = 2.5. But
+// the mean at each vertex is 1.5, and 1.5 · 1.5 = 2.25. That product also
+// counts paths where λ₀ draws the first vertex and λ₁ the second, which never
+// happen. Dividing by 2.25 in place of 2.5 makes the path 11% too bright, and
+// more samples do not help. In general, the density of a path is the mean of
+// the products:
 //
 //   p(X₁ … Xₙ) = (1/4) Σₖ p(X₁ | λₖ) · … · p(Xₙ | λₖ)
 //
-// That is the mean of products, not the product of the means. The two differ
-// as soon as two vertices have densities that depend on the wavelength.
-// Dividing each vertex by its own mean biases the image.
-//
-// What a path carries. The ratio of wavelength k is the product, over the
-// vertices so far, of the density of λₖ over the density of the hero:
+// The solution. A path keeps four running products, one per wavelength. It
+// keeps them as ratios to the hero's product. At each vertex, the ratio of λₖ
+// is multiplied by the density of λₖ there, over the density of the hero there:
 //
 //   rₖ = Πᵥ p(Xᵥ | λₖ) / p(Xᵥ | λ₀)
 //
-// Then p(X₁ … Xₙ) = Πᵥ p(Xᵥ | λ₀) · (1/4) Σₖ rₖ. So a path divides its
-// throughput by the hero's density, once at each vertex. It divides its light
-// by the mean of the ratios. The ratios have no unit, so they multiply along a
-// path. Densities never do (docs/adr/0068-densities-are-typed-by-their-
-// measure.md). The hero's own ratio is always 1, so the mean is at least 1/4.
+// Here v runs over the vertices so far. In the example, the ratios are
 //
-// Two strategies may draw the same sample at a vertex. Mix weighs each
-// strategy's densities by the ratios of the path before the sample:
+//   at the start      1    1     1    1
+//   after X₁          1    1/2   1    1/2
+//   after X₂          1    1/4   1    1/4
+//
+// The path then divides its light in two steps, and never needs the four
+// products themselves:
+//
+// 1. At each vertex, it divides by the density of the hero. In the example that
+//    is by 2 and by 2.
+// 2. When it meets light, it divides that light by the mean of the ratios. In
+//    the example that is (1 + 1/4 + 1 + 1/4) / 4 = 0.625.
+//
+// Together that is 2 · 2 · 0.625 = 2.5, the density of the path. In symbols,
+//
+//   p(X₁ … Xₙ) = Πᵥ p(Xᵥ | λ₀) · (1/4) Σₖ rₖ
+//
+// The ratios have no unit, so multiplying them along a path has a meaning. Two
+// densities never multiply
+// (docs/adr/0068-densities-are-typed-by-their-measure.md). The hero's own ratio
+// is always 1, so the mean is at least 1/4, and dividing by it is safe.
+//
+// Two strategies. At a vertex, the light and the surface may each draw the same
+// sample x, and multiple importance sampling compares their densities
+// (include/umbra/render/backend/density/mis_weight.h). Each strategy has four
+// densities for x. Those of a wavelength that would seldom have come this far
+// must count less. So Mix multiplies each density by the ratio that its
+// wavelength has before x, and takes the mean:
 //
 //   D̃(x) = (1/4) Σₖ rₖ p(x | λₖ)
 //
-// D̃ is the density of the whole path, per unit of the hero's density of the
-// path before x. The balance heuristic compares the D̃ of the two strategies
-// (include/umbra/render/backend/density/mis_weight.h). The light of the sample
-// divides by the D̃ of the strategy that drew it.
+// In the example, before X₂, that is (1·2 + 1/2·1 + 1·2 + 1/2·1) / 4 = 1.25.
+// Times the hero's density at X₁, which is 2, it gives 2.5 again. So D̃ holds
+// the density of the whole path, x included, up to the hero's densities that
+// the path has already divided by. The light of the sample divides by the D̃ of
+// the strategy that drew it.
 //
-// For example, a BSDF draws X₁ and then X₂, each with the densities
-// (2, 1, 2, 1) for λ₀ … λ₃:
-//
-// - The density of the path is (1/4)(4 + 1 + 4 + 1) = 2.5.
-// - The product of the means is 1.5 · 1.5 = 2.25. It makes the path 11% too
-//   bright.
-// - The ratios are r = (1, ½, 1, ½) after X₁, and (1, ¼, 1, ¼) after X₂. Their
-//   mean is 0.625. With the hero's densities, 2 · 2 · 0.625 = 2.5.
+// The code is single-source (include/umbra/base/core/single_source.h), and
+// never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Sources:
 // - Alexander Wilkie, Sehera Nawaz, Marc Droske, Andrea Weidlich and
@@ -107,7 +134,8 @@ class HeroRatios {
     });
   }
 
-  // (1/4) Σₖ rₖ, at least 1/4.
+  // The mean of the ratios, (1/4) Σₖ rₖ, by which a path divides the light it
+  // meets. It is at least 1/4.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr float Mean() const
       UMBRA_NONBLOCKING {
     return (std::get<0>(lanes_) + std::get<1>(lanes_) + std::get<2>(lanes_) +

@@ -1,38 +1,68 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A choice among a finite set, where a heavier element is drawn more often.
-// umbra chooses a light this way, with the light's power as its weight. Host
-// code makes the table as a device commits. Drawing from the table is
-// single-source, on the hot path, without allocating
+// A random choice among a finite set, where a heavier element is chosen more
+// often. umbra chooses a light this way, with the light's power as its weight.
+// This file owns what the probability of a choice is, and inversion, the method
+// that makes the choice from one random number.
+//
+// The problem. A scene may hold thousands of lights, and a sample asks only one
+// of them for light. A strong light matters more than a weak one, so it should
+// be asked more often. But the sampler only gives uniform numbers: numbers
+// spread evenly from 0 to 1, where every part of the range is as likely as any
+// other (include/umbra/render/backend/sampler/sampler.h). So a uniform number
+// has to become a choice that favors some elements.
+//
+// Probability. The probability of a choice is the share of the draws in which
+// it comes out, over many draws. It is a number from 0, never, to 1, always,
+// and has no unit. The probabilities of all the elements add up to 1, since
+// each draw chooses one. Here an element's probability is its share of the
+// total weight: with the weights 1, 2 and 1, the probabilities are 0.25, 0.5
+// and 0.25.
+//
+// Inversion. Lay the elements end to end from 0 to 1, each in a cell as wide as
+// its probability. Then see in which cell the uniform number falls:
+//
+//   element      0           1           2
+//            ├───────┼───────────────┼───────┤
+//            0      0.25        ▲   0.75     1
+//                              0.6
+//
+// The number 0.6 falls in the cell of element 1, and chooses it. A uniform
+// number falls in a cell as often as the cell is wide, so each element comes
+// out with its probability.
+//
+// The table. The ends of the cells are running sums of the probabilities: 0,
+// 0.25, 0.75 and 1. CumulativeOf makes that table on the host, as a device
+// commits. The weights w₀ … wₙ₋₁ are never negative, and
+//
+//   pᵢ = wᵢ / Σⱼ wⱼ       c₀ = 0,  cᵢ₊₁ = cᵢ + pᵢ,  up to cₙ = 1
+//
+// Cell i is [cᵢ, cᵢ₊₁): it holds its left end, and not its right one.
+//
+// Finding the cell. Choose looks for the cell by bisection. It compares the
+// number with the sum in the middle of the table, and keeps the half where the
+// number lies. It halves again until one cell is left. For n elements, that
+// takes ⌈log₂ n⌉ steps: 10 for 1024 lights.
+//
+// Why not an alias table. An alias table is another way to make the choice, and
+// finds the element in one step however many there are. But it gives an element
+// several separate parts of the range from 0 to 1. Two close numbers may then
+// choose elements that lie far apart. Inversion keeps the order of the numbers,
+// and so it keeps them well spread. For example, the numbers 0.1, 0.3, 0.6 and
+// 0.9 choose the elements 0, 1, 1 and 2, exactly in the proportions 1 : 2 : 1.
+//
+// Rounding. The table holds floats, so the width of a cell differs a little
+// from wᵢ / Σⱼ wⱼ. The choice is really made with the width. So the probability
+// returned is that width, cᵢ₊₁ − cᵢ as floats. The widths add up to exactly 1.
+// An element of weight 0 has an empty cell, and is never chosen. An element
+// with less than about 2⁻²⁴ of the total weight may have an empty cell too,
+// since a float cannot tell the two ends of the cell apart. What that element
+// would add to the image is lost.
+//
+// Choosing is single-source (include/umbra/base/core/single_source.h), on the
+// hot path, and never allocates
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
-//
-// The idea is to cut the interval from 0 to 1 into one cell per element, each
-// as wide as its element is probable. A uniform number then falls in a cell as
-// often as the cell is wide. With the weights 1, 2 and 1, the cells are
-// [0, 0.25), [0.25, 0.75) and [0.75, 1), and the number 0.6 chooses the
-// second element.
-//
-// The weights w₀ … wₙ₋₁ are never negative. Element i has the probability
-// pᵢ = wᵢ / Σⱼ wⱼ. The ends of the cells are the running sums c₀ = 0 and
-// cᵢ₊₁ = cᵢ + pᵢ, up to cₙ = 1. Cell i is [cᵢ, cᵢ₊₁). A bisection finds the
-// cell of a number in ⌈log₂ n⌉ steps. This is the inversion method, for a
-// discrete distribution.
-//
-// Choose inverts the sums, and uses no alias table. An alias table finds the
-// cell in one step, whatever n is. But an alias table shuffles the cells, so
-// two close numbers may choose elements far apart. The inversion keeps the
-// order of the numbers, and so keeps their stratification
-// (include/umbra/render/backend/sampler/sampler.h). A pixel's samples then
-// spread over the elements in proportion to their weights.
-//
-// The probability returned is the width of the cell as the table holds it:
-// cᵢ₊₁ − cᵢ in floats. That width differs from wᵢ / Σⱼ wⱼ by rounding. The
-// choice is really drawn with the width, and the widths add up to exactly 1.
-// An element of weight 0 has an empty cell and is never chosen. An element
-// below about 2⁻²⁴ of the total weight may also have an empty cell, because a
-// float cannot tell the cell's two ends apart. What that element would add to
-// the estimate is lost.
 //
 // Sources:
 // - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering:

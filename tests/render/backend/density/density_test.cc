@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the densities of include/umbra/render/backend/density/density.h. At
-// compile time, the test checks that densities mix only within one measure and
-// one space. Each of those checks asks whether an expression compiles, so the
-// build fails if a forbidden operation compiles. The tests then check the
-// operations that do compile, on values worked out by hand.
+// Checks the densities of include/umbra/render/backend/density/density.h, in
+// three ways.
 //
-// The tests check the conversion to solid angle against a case that needs no
-// density. Light arrives at the center of a cube from every direction, and the
-// cube's six faces share the sphere's 4π steradians equally. A density of 1 per
-// square meter of a face is one of 1/f per steradian, with dω = f dA. So
-// summing f over a face must give 4π/6. A conversion without its squared
-// distance or its cosine gives another number.
+// What may mix. Two densities add or compare only if they are per unit of the
+// same thing, in the same space. These checks run as the test compiles. Each
+// one asks whether an expression compiles, so the build fails if a forbidden
+// operation is accepted. The tests then check the operations that are allowed,
+// on values worked out by hand.
 //
-// The conversions between spaces must agree with the conversion to solid angle.
-// A density carried to another space and then converted equals one converted
-// and then carried.
+// From area to solid angle. The answer is known without any density for a cube
+// seen from its center. Its six faces cover all directions, 4π steradians, in
+// equal parts, so one face covers 4π/6. The test cuts a face into small
+// squares, and draws points on it with the density 1 per square meter. A square
+// divided by its density per steradian is the solid angle that it covers. So
+// these quotients must add up to 4π/6. A conversion that forgets the squared
+// distance, or the cosine, gives another sum.
+//
+// From space to space. A density can be carried to another space and then
+// converted to solid angle, or converted first and then carried. Both orders
+// must give the same number.
 
 #include "umbra/render/backend/density/density.h"
 
@@ -141,6 +145,8 @@ static_assert(
     !CarriableToWorld<AreaDensity<Light>, base::math::Directionf<Light>>);
 static_assert(!CarriableToWorld<WavelengthDensity, base::math::Normalf<Light>>);
 
+// The densities of two choices, each times the probability of its choice, add
+// up to the density of the sample: 0.25 × 2 + 0.75 × 4 = 3.5 per steradian.
 TEST(DensityTest, AddsTheLobesOfAMixture) {
   const auto mixture = (Probability(0.25F) * SolidAngleDensity<World>(2.0F)) +
                        (Probability(0.75F) * SolidAngleDensity<World>(4.0F));
@@ -148,6 +154,7 @@ TEST(DensityTest, AddsTheLobesOfAMixture) {
   EXPECT_LT(SolidAngleDensity<World>(2.0F), mixture);
 }
 
+// A contribution of 3 drawn with the density 0.5 counts 3 / 0.5 = 6.
 TEST(DensityTest, DividesAContribution) {
   EXPECT_EQ(3.0F / AreaDensity<World>(0.5F), 6.0F);
   // A light seen edge on is drawn with an infinite density, and gives
@@ -157,7 +164,9 @@ TEST(DensityTest, DividesAContribution) {
       0.0F);
 }
 
-// A point 2 m away on a light turned by 60°: 3 per m² × 2² / (1/2).
+// The conversion gives the number worked by hand in the header's description. A
+// point 2 m away, on a light turned by 60°, has 3 per m² × 2² / (1/2) = 24 per
+// steradian.
 TEST(ToSolidAngleTest, MatchesAHandComputedCase) {
   const WorldNormal tilted = WorldNormal::Along({std::sqrt(3.0F), 0.0F, -1.0F});
   const SolidAngleDensity<World> density = ToSolidAngle(
@@ -169,6 +178,8 @@ TEST(ToSolidAngleTest, MatchesAHandComputedCase) {
             density);
 }
 
+// A face of a cube covers a sixth of all directions, seen from the center. The
+// face is 2 m wide and 1 m away, and is cut into 200 × 200 squares.
 TEST(ToSolidAngleTest, SeesASixthOfTheSphereThroughAFaceOfACube) {
   constexpr int kSteps = 200;
   constexpr float kStep = 2.0F / kSteps;
@@ -187,6 +198,8 @@ TEST(ToSolidAngleTest, SeesASixthOfTheSphereThroughAFaceOfACube) {
   EXPECT_NEAR(steradians, 4.0 * std::numbers::pi / 6.0, 1e-4);
 }
 
+// The density is infinite, and not a NaN, where the light shows no area: seen
+// edge on, or from a point of the light itself.
 TEST(ToSolidAngleTest, IsInfiniteWhereTheLightIsSeenEdgeOn) {
   constexpr float kInfinity = std::numeric_limits<float>::infinity();
   const WorldNormal up = WorldNormal::Along({0.0F, 0.0F, 1.0F});
@@ -198,8 +211,10 @@ TEST(ToSolidAngleTest, IsInfiniteWhereTheLightIsSeenEdgeOn) {
             kInfinity);
 }
 
-// A light scaled by s spreads the same points over s² the area, and is seen
-// in the same directions.
+// A transform that scales every axis by s divides a density per area by s², and
+// leaves one per solid angle as it is. Scaled by 4, the light spreads the same
+// points over 16 times the area: 8 / 16 = 0.5. A direction stays the same, and
+// so does its density.
 TEST(ToSpaceTest, DividesAnAreaDensityByTheSquareOfAUniformScale) {
   const LightToWorld larger = LightToWorld::Scaling(4.0F, 4.0F, 4.0F);
   EXPECT_FLOAT_EQ(
