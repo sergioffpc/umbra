@@ -1,16 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a stage identity is digested and compared. What it is, and why, is in
-// include/umbra/contract/provenance/stage_identity.h.
+// How a stage identity is computed, and how two are compared. What it is, and
+// why, is in include/umbra/contract/provenance/stage_identity.h.
 //
-// IdentityDifference compares the layers as maps from identifier to digest,
-// so their order counts for nothing:
+// IdentityOf computes an identity:
 //
-// 1. A layer of the coordinator node's that the render node used with another
-//    digest, or not at all.
-// 2. A layer that the render node used and the coordinator node did not.
-// 3. The color configurations, last, by the digests of their texts.
+// 1. It takes the SHA-1 of each layer: of the layer's file, or of its text when
+//    it has no file. It stops at the first file that cannot be read.
+// 2. It asks OpenColorIO for the text of the process's config, and takes the
+//    SHA-1 of that text.
+//
+// IdentityDifference compares the coordinator node's identity with a render
+// node's. It first puts the layers of each into a map, from identifier to
+// digest. A map is sorted, so the order in which the layers were listed no
+// longer matters. Then it looks for a difference, and returns the first it
+// finds:
+//
+// 1. It goes through the coordinator node's layers. Each has to be among the
+//    render node's, with the same digest.
+// 2. It goes through the render node's layers. Each has to be among the
+//    coordinator node's. Step 1 has already compared the digests of the layers
+//    that both have, so this step looks only at the identifiers.
+// 3. It compares the digests of the two color configurations.
 
 #include "umbra/contract/provenance/stage_identity.h"
 
@@ -32,8 +44,8 @@ namespace {
 
 using ::umbra::base::core::Error;
 
-// The SHA-1 of `layer`'s contents: of its file, or of its text. Fails when
-// the file cannot be read.
+// The SHA-1 of `layer`'s content: of its file, or of its text when it has no
+// file. Fails when the file cannot be read.
 std::expected<std::string, Error> DigestOf(const LayerSource& layer) {
   if (layer.file.empty()) {
     return base::bridge::oiio::Sha1(std::as_bytes(std::span(layer.text)));
