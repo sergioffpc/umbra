@@ -7,10 +7,9 @@ and its docstrings. A Markdown file's prose is its text, without code
 blocks, tables, headings or HTML comments. Each line of prose keeps its line
 number in the file, so a check can point at it.
 
-The tense check (``checks.tense``) reads the lines. The readability report
-(``checks.readability``) joins them into paragraphs and splits those into
-sentences. The comment-only guard (``checks.comment_only``) uses the other
-half: the code of a C++ file with its comments removed.
+The tense check (``checks.tense``) reads the lines. The comment-only guard
+(``checks.comment_only``) reads the code of a C++ file with its comments
+removed.
 
 Helper module: it has no entry point.
 """
@@ -245,7 +244,7 @@ def markdown_prose(text: str) -> list[Line]:
 
     The lines leave out a front matter block, code blocks (fenced or
     indented), HTML comments and link reference definitions. Headings and
-    tables stay. ``is_running_text`` tells them apart.
+    tables stay.
 
     Args:
         text: The content of the file.
@@ -364,12 +363,6 @@ def _outside_html_comments(line: str, in_comment: bool) -> tuple[bool, str]:
 
 # A list item's marker: -, * or +, or a number and a dot or a parenthesis.
 LIST_MARKER = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
-
-
-def is_running_text(line: str) -> bool:
-    """Returns whether a Markdown line is running text, not a heading or a
-    row of a table."""
-    return not line.strip().startswith(("|", "#"))
 
 
 # The files out of the writing rules' scope: dependencies, the Contributor
