@@ -3,14 +3,15 @@
 //
 // Tests how the coordinator node sums up a frame
 // (include/umbra/coordinator/run/frame_report.h). Each test builds a frame's
-// report by hand. The tests check three things:
+// report by hand. It starts from a healthy frame, and changes the few figures
+// that its case needs. The tests check three things:
 //
-// 1. The hints. The coordinator node reads them from its own figures, from each
-//    render node's figures, and from the frame's passes. Each hint names
-//    what it is about.
-// 2. The summary line.
-// 3. The frame's line of the report. Each render node's entry holds its raw
-//    figures, device by device.
+// 1. The hints. A hint is advice on what slowed the frame down
+//    (include/umbra/contract/metric/hints.h). Each hint names its rule, and the
+//    render node or the device that it is about.
+// 2. The summary line, and the warning of dropped samples, which the log shows.
+// 3. The frame's line of the report, which is JSON. Each render node's entry
+//    holds its figures, device by device.
 
 #include "umbra/coordinator/run/frame_report.h"
 
@@ -121,8 +122,9 @@ FrameReport ReportOf(std::uint32_t samples,
   return report;
 }
 
-// A healthy frame fires no hint. It has 64 passes on 4 devices, and no
-// render node waits or reaches a limit.
+// A healthy frame fires no hint. Its 64 passes keep all 4 devices busy, and no
+// render node waits long or reaches a limit. The other tests change this frame,
+// so the hint they get comes from their change alone.
 TEST(FrameReportTest, AHealthyFrameFiresNoHint) {
   const FrameReport report =
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0)),
@@ -130,8 +132,9 @@ TEST(FrameReportTest, AHealthyFrameFiresNoHint) {
   EXPECT_TRUE(ReportHints(report).empty());
 }
 
-// Fewer passes than devices fire too-few-passes. The frame has one pass
-// for 4 devices, so 3 devices render nothing.
+// Fewer passes than devices fire too-few-passes. The frame has one pass for 4
+// devices, so 3 of them render nothing. The hint's figures are those three
+// numbers.
 TEST(FrameReportTest, FewerPassesThanDevicesThatFitFireTooFewPasses) {
   const FrameReport report =
       ReportOf(1, {NodeOf(1, "render-01", 2, 1, PhaseTime(2.0)),
@@ -145,9 +148,10 @@ TEST(FrameReportTest, FewerPassesThanDevicesThatFitFireTooFewPasses) {
   EXPECT_EQ(hints.front().figures.at(2).value, 3.0);
 }
 
-// A render node that is still committing counts its devices that fit. Its
-// kCommitted message arrives after the frame's last pass. Its devices count
-// from its own figures, and the hint still fires.
+// The devices of a render node still committing count too. Its kCommitted
+// message, which says how many of its devices fit, has not come by the frame's
+// last pass. So the report counts them from the figures that the render node
+// sends later. The frame has one pass for 2 devices, and the hint still fires.
 TEST(FrameReportTest, ARenderNodeStillCommittingCountsItsDevicesThatFit) {
   RenderNodeFrame late = NodeOf(2, "render-02", 1, 0, PhaseTime(3.0));
   late.fit = std::nullopt;
@@ -160,9 +164,11 @@ TEST(FrameReportTest, ARenderNodeStillCommittingCountsItsDevicesThatFit) {
   EXPECT_EQ(hints.front().figures.at(1).value, 2.0);
 }
 
-// Devices that wait on their partial films over a capped buffer fire
-// network-buffer, about their render node. The devices wait a tenth of
-// their render. The coordinator node's kernel caps the connection's buffer.
+// Devices that have no pass to render while their partial films go out fire
+// network-buffer, when the coordinator node's kernel caps the connection's
+// buffer. The hint is about their render node. The two devices render 60 s
+// between them, and wait 9 s of those, more than the tenth from which the hint
+// fires.
 TEST(FrameReportTest, DevicesWaitingOnTheirFilmsOverACappedBufferFire) {
   RenderNodeFrame slow = NodeOf(2, "render-02", 2, 16, PhaseTime(3.0));
   slow.figures->film_wait = PhaseTime(9.0);
@@ -175,9 +181,11 @@ TEST(FrameReportTest, DevicesWaitingOnTheirFilmsOverACappedBufferFire) {
   EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-02"));
 }
 
-// Devices that stepped aside while their films went out fire nothing, over
-// the same capped buffer. The faster devices rendered meanwhile. The line
-// holds both waits.
+// Devices that stepped aside while their partial films went out fire no hint,
+// over the same capped buffer. A slow device steps aside at the end of a
+// product, and leaves the last passes to the faster ones, which render
+// meanwhile. So its wait blames no partial film. The frame's line holds both
+// waits.
 TEST(FrameReportTest, DevicesWaitingAsideFireNoHintAndAreReported) {
   RenderNodeFrame aside = NodeOf(2, "render-02", 2, 16, PhaseTime(3.0));
   aside.figures->film_wait = PhaseTime(0.25);
@@ -208,9 +216,9 @@ TEST(FrameReportTest, ARenderNodesMemoryLimitFiresAboutIt) {
   EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-01"));
 }
 
-// The summary line names the slowest sync and every render node lost. Of
-// three render nodes, render node 2 syncs slowest, in 3.5 s. Render node 3
-// is lost when its connection closes.
+// The summary line names the slowest sync and every render node lost. Of three
+// render nodes, render node 2 syncs slowest, in 3.5 s. Render node 3 is lost,
+// and sent no figures. So the line counts the 3 devices of the other two.
 TEST(FrameReportTest, TheSummaryNamesTheSlowestSyncAndTheRenderNodesLost) {
   RenderNodeFrame lost = NodeOf(3, "render-03", 1, 4, PhaseTime(0.0));
   lost.figures.reset();
@@ -246,7 +254,8 @@ TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
   EXPECT_NE(line->find(R"({"name":"cpu1","kind":"cpu","fit":"fits",)"),
             std::string::npos)
       << *line;
-  // The render node's RSS as it committed, and the part no figure counts.
+  // The render node's resident memory: its peak, what it held once it
+  // committed, and the part of that which no other figure explains.
   EXPECT_NE(line->find(R"("peak_rss_bytes":2147483648,"rss_bytes":1073741824,)"
                        R"("uncounted_bytes":268435456,"sync":{)"),
             std::string::npos)
@@ -294,9 +303,10 @@ TEST(FrameReportTest, TheLineHoldsTheScenesFileSystemOnAMount) {
       << *line;
 }
 
-// Each device's entry holds the samples it dropped over the frame, summed
-// over the products. A frame that dropped samples warns once: the total,
-// and the device that dropped the most. A frame that dropped none does not.
+// Samples dropped are counted for each device, and the frame warns of them
+// once. A device drops a sample whose value is not a finite number. The warning
+// gives the total, 2 + 5 + 30 = 37, and names the device that dropped the most.
+// A frame that dropped none gives no warning.
 TEST(FrameReportTest, ADroppedSampleIsCountedPerDeviceAndWarned) {
   FrameReport report =
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0)),
@@ -387,10 +397,11 @@ TEST(FrameReportTest, AFilmIntervalHeldAtTheLongestFires) {
       << hints.front().remedy;
 }
 
-// A device whose heartbeats said it ran slowed down a tenth of its render
-// fires device-throttled, about its render node and itself. Its entry holds
-// the time and the reason. A device whose heartbeats could not tell has
-// null figures. The case slows cpu1 down by heat 6 s of its 30 s.
+// A device slowed down for a tenth of its render or more fires
+// device-throttled. The hint names the render node and the device. Here heat
+// slows cpu1 down for 6 s of its 30 s. Its entry in the frame's line holds the
+// time and the reason. The heartbeats said nothing of cpu0, so its entry holds
+// null for both.
 TEST(FrameReportTest, ADeviceSlowedDownFiresAboutItAndIsReported) {
   RenderNodeFrame hot = NodeOf(1, "render-01", 2, 16, PhaseTime(2.0));
   hot.measures.slowdowns = {
@@ -415,10 +426,10 @@ TEST(FrameReportTest, ADeviceSlowedDownFiresAboutItAndIsReported) {
   EXPECT_NE(line->find(R"("device":"cpu1")"), std::string::npos) << *line;
 }
 
-// A device that rendered too small a share of its render node's passes
-// fires device-share, about its render node and itself. A device that sat
-// the frame out counts for neither. The case renders 2 passes on cpu0 and
-// 62 on cpu1, and cpu2 sits out.
+// A device that renders very few passes beside the fastest one fires
+// device-share. The hint names the render node and the device. Here cpu0
+// renders 2 passes, and cpu1 renders 62. The remedy is to render on cpu1 alone.
+// cpu2 sits the frame out, so the hint leaves it out.
 TEST(FrameReportTest, ADeviceOfASmallShareFiresAboutIt) {
   RenderNodeFrame node = NodeOf(1, "render-01", 3, 62, PhaseTime(2.0));
   node.figures->devices.at(0).products.front().passes =
@@ -436,10 +447,11 @@ TEST(FrameReportTest, ADeviceOfASmallShareFiresAboutIt) {
       << hints.front().remedy;
 }
 
-// The coordinator node's checkpoints fire checkpoint-io as its writes fire
-// write-io. The frame's line holds each checkpoint written, and the
-// coordinator node's own machine with its CPU figures. The case blocks 3 s of a
-// 4 s checkpoint of 64 KiB on a local disk.
+// A checkpoint whose write waits on the disk for half of its time or more fires
+// checkpoint-io. The write takes 4 s, and is blocked for 3 s of them. The hint
+// is about the coordinator node, so it names no render node. The frame's line
+// holds each checkpoint written, and the CPU figures of the coordinator node's
+// own machine.
 TEST(FrameReportTest, ACheckpointBlockedOnIoFiresAndIsReported) {
   FrameReport report =
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});

@@ -2,25 +2,29 @@
 // Copyright The Umbra Authors
 //
 // Tests the progress of a product frame on the coordinator node
-// (include/umbra/coordinator/run/product_progress.h). The progress counts the
-// passes folded. It adds, for each render node, the passes that its
-// heartbeats report finished and that no folded partial film holds yet. The
-// progress is the work of the product's phase, which the phase's
-// "Rendering <file>" line shows.
+// (include/umbra/coordinator/run/product_progress.h). The progress is the
+// number of passes rendered so far, which the "Rendering <file>" line shows.
+//
+// A pass is known to be rendered in two ways. A render node's heartbeats, one
+// every second, say how many passes it has finished. Its partial films, which
+// usually come less often, bring the passes themselves. So the progress counts
+// the passes folded, plus the passes that heartbeats report finished and no
+// folded partial film holds yet. The same pass comes both ways, and must count
+// once.
 //
 // The tests check five properties:
 //
 // 1. The progress advances with each heartbeat between two partial films.
-// 2. A pass counts once, whether its heartbeat or its partial film comes
-//    first.
+// 2. A pass counts once, whether its heartbeat or its partial film comes first.
 // 3. A lost render node's finished, unsent passes leave the count.
-// 4. The finished passes a render node's failed device lost leave the
-//    count. The render node's other passes stay.
+// 4. The finished passes that a failed device lost leave the count. The render
+//    node's other passes stay.
 // 5. The passes of a checkpoint count as folded, and are no render node's.
 //
-// A render node's id and a count of passes do not stand for each other. The
-// file's static assertions show that a call with the two swapped, or with a
-// pass's index for the count, does not compile.
+// The file's static assertions check one more thing, as it compiles. A render
+// node's id and a count of passes are both small whole numbers, and easy to
+// swap by mistake. Each has a type of its own, so a call with the two swapped
+// does not compile.
 
 #include "umbra/coordinator/run/product_progress.h"
 
@@ -47,7 +51,7 @@ constexpr RenderNodeId kNode2{2};
 // A count of `passes` passes.
 constexpr PassCount Passes(std::uint32_t passes) { return PassCount(passes); }
 
-// A call of ProductProgress::Heard with a `Node` and a `Passes`.
+// Whether ProductProgress::Heard takes a `Node` and a `Passes`, in that order.
 template <typename Node, typename Passes>
 concept HearsWith = requires(ProductProgress progress, Node node,
                              Passes passes) { progress.Heard(node, passes); };
@@ -69,7 +73,8 @@ static_assert(!std::is_invocable_v<decltype(&ProductProgress::Resumed),
                                    ProductProgress&, RenderNodeId, PassCount>);
 
 // The progress advances with each heartbeat between two partial films. A
-// heartbeat of 2 finished passes counts 2 before any partial film folds.
+// heartbeat of 2 finished passes counts 2 before any partial film folds. When a
+// partial film then brings passes already counted, the progress stays.
 TEST(ProductProgressTest, AdvancesWithHeartbeatsBetweenFilms) {
   base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
   ProductProgress progress(&phase);
@@ -110,9 +115,9 @@ TEST(ProductProgressTest, CountsAPassOnceWhicheverComesFirst) {
   static_cast<void>(phase.Finish());
 }
 
-// The finished passes that a failed device of render node 1 lost leave
-// the count. The render node renders on, and its heartbeats count on from
-// where they were. Its passes rendered again count again.
+// The finished passes that a failed device of render node 1 lost leave the
+// count. The render node renders on. Another device renders the lost passes
+// again, and they count again.
 TEST(ProductProgressTest, TakesTheFinishedPassesADeviceLostOff) {
   base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
   ProductProgress progress(&phase);
@@ -122,8 +127,9 @@ TEST(ProductProgressTest, TakesTheFinishedPassesADeviceLostOff) {
   // A device lost 3 finished passes with its film.
   progress.Dropped(kNode1, Passes(3));
   EXPECT_EQ(phase.Work(), 3U);
-  // Another device renders them again. The heartbeat still counts the 3
-  // lost, so the progress moves by the 3 rendered again only.
+  // Another device renders them again. The render node's own count never goes
+  // back: it still includes the 3 lost, and is now 9. The progress leaves those
+  // 3 out, and is 6.
   progress.Heard(kNode1, Passes(9));
   EXPECT_EQ(phase.Work(), 6U);
   progress.Folded(kNode1, Passes(4));
