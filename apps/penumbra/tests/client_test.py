@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of the engine's public API, against SQLite.
+"""Tests of the public API, called with the command line's own client.
 
-The tests go through the command line's client.
+The API runs over a farm of the test, with an SQLite database. So each test
+goes the whole way that a command does, but for the network.
 """
 
 import inspect
@@ -24,9 +25,10 @@ TOKEN = "s3cret"
 
 
 class ClientTestCase(fixtures.FarmTestCase):
-    """A test with the API over a farm of its own.
+    """A test with an engine's API of its own, and a client of it.
 
-    The test's client records every call it makes.
+    ``calls`` records the method and the path of every call that the client
+    makes.
     """
 
     def setUp(self):
@@ -59,12 +61,11 @@ class PublicCallsTest(ClientTestCase):
     """Each public call, as the command line makes it."""
 
     def test_each_public_call(self):
-        """Each method of the client makes its public call.
+        """Each method of the client but ``follow`` makes its call, and reads
+        the answer into its model.
 
-        The client reads each answer into its model.
-
-        The test submits a job, runs one task, reads every view, stops a task
-        and the job, and disables and enables the host.
+        The test submits a job, runs one task, asks for everything that can be
+        shown, stops a task and the job, and disables and enables the host.
         """
         farm = self.client.farm()
         self.assertEqual(farm.mounts, list(self.configuration.mounts))
@@ -115,9 +116,10 @@ class PublicCallsTest(ClientTestCase):
 
 
 class RefusalTest(ClientTestCase):
-    """The engine refuses a call without the token, and what its state shows.
+    """What the engine refuses, and what it does not look at.
 
-    It does not check a resolved job again.
+    It refuses a call without the token, and one that makes no sense for the
+    farm's state. It does not check a job that its client resolved.
     """
 
     def test_a_call_without_the_farm_token_is_401(self):
@@ -166,7 +168,7 @@ class RefusalTest(ClientTestCase):
 
 
 class OpenApiTest(ClientTestCase):
-    """The OpenAPI description lists every public call, and no agent's."""
+    """The OpenAPI document, which tells other programs how to call the API."""
 
     def paths(self) -> dict:
         """Returns the paths of the OpenAPI description the engine serves."""
@@ -214,8 +216,11 @@ class OpenApiTest(ClientTestCase):
     def test_the_client_calls_nothing_outside_the_public_api(self):
         """The client calls nothing outside the public API.
 
-        Every public method of the client runs, the stream included. Each call
-        it makes matches a path of the OpenAPI description.
+        So another program can do all that the command line does. The test runs
+        every public method of the client, the stream too. Each call it makes
+        is one that the OpenAPI document lists. The test also names every
+        method of the client, so it fails when someone adds one without
+        running it here.
         """
         PublicCallsTest.test_each_public_call(self)
         with server.serve(self.app) as url:
@@ -275,11 +280,11 @@ class StreamTest(fixtures.FarmTestCase):
     """A real server streams the output of a job as it comes."""
 
     def test_the_output_of_a_job_streams_as_it_comes(self):
-        """The stream of a job's output gives its lines and events as they come.
+        """The stream of a job gives its output and events as they come.
 
-        Output from before the call and from another job stays out. The first
-        line is the job's new output, and the next is the event of its
-        completion.
+        Two things are not in it: what the job printed before the call, and
+        what another job prints. The first line is the job's new output, and
+        the second is the event that its task completed.
         """
         app = api.create_app(self.farm, TOKEN)
         job = self.farm.submit(fixtures.job(frames=(1,))).id

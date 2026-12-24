@@ -1,13 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The invocations' output, one file each.
+"""What the invocations print, one file each.
 
-The files are under the engine's data directory, never in the database.
-An agent sends its invocation's new output with each heartbeat, as lines of
-podman's log, each with its time stamp. The engine appends the lines, as
-they came, to ``<data>/output/<invocation>.log``. The file is the
-invocation's whole output, which ``penumbra log`` shows. The engine
-deletes the file with its job once the retention period is over.
+The text of a render can be long, and nobody searches it. So the engine
+keeps it in plain files under its data directory, and not in the database.
+The output of invocation 31 is in ``<data>/output/31.log``.
+
+An agent sends the new lines of its invocation with each heartbeat. Each
+line starts with the time that podman noted. The engine adds the lines at the
+end of the file, as they came. ``penumbra log`` shows the file.
+
+The file holds the whole output, unless the agent restarted while the
+invocation ran. Some lines may then be there twice, or the last ones be
+missing (penumbra.agent.agent, on a restart).
+
+The engine deletes the file when it forgets the job, after the retention
+period.
 """
 
 from collections.abc import Iterable
@@ -18,7 +26,7 @@ class Output:
     """The output files of the invocations, in a directory."""
 
     def __init__(self, directory: pathlib.Path):
-        """Keeps the files in a directory, created if it is missing."""
+        """Keeps the files in a directory, and creates it if it is missing."""
         self._directory = directory
         directory.mkdir(parents=True, exist_ok=True)
 
@@ -34,9 +42,14 @@ class Output:
                 file.write(text)
 
     def read(self, invocation: int, offset: int = 0) -> bytes:
-        """Returns an invocation's output from a byte offset on.
+        """Returns an invocation's output from a position on.
 
-        An invocation with no output gives nothing.
+        Args:
+            invocation: The invocation's id.
+            offset: How many bytes to skip from the start.
+
+        Returns:
+            The output, empty for an invocation that printed nothing.
         """
         try:
             with self.path(invocation).open("rb") as file:

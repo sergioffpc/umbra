@@ -2,17 +2,18 @@
 # Copyright The Umbra Authors
 """``penumbra engine`` runs the engine until it is stopped.
 
-The engine starts in these steps:
+What the engine is, penumbra.engine says. This command sets it up:
 
-1. It reads its configuration (penumbra.config). The file is --config, or
-   PENUMBRA_CONFIG, or /etc/penumbra/engine.toml when that exists. Without
-   a file, the engine takes the defaults.
+1. It reads the configuration (penumbra.config) from the file of --config, or
+   of PENUMBRA_CONFIG, or from /etc/penumbra/engine.toml if that exists.
+   Without a file, every key has its default.
 2. It reads the farm token (penumbra.token).
-3. It connects to its database and migrates the schema.
-4. It serves its API with uvicorn on the configured address. Every second,
-   it sweeps the farm for lost tasks and old jobs.
+3. It connects to the database, and brings the tables up to date.
+4. It serves the API over HTTP, with the web server uvicorn. Every second it
+   also sweeps the farm: it looks for lost tasks, and for old jobs to forget.
 
-The engine runs until SIGINT or SIGTERM.
+SIGINT and SIGTERM stop it. The queue is in the database, so the next start
+goes on from there.
 """
 
 import argparse
@@ -60,7 +61,14 @@ def add_parser(commands: argparse._SubParsersAction) -> None:
 
 
 def configuration(path: pathlib.Path | None) -> config_module.EngineConfig:
-    """Returns the engine's configuration, from a file or the defaults."""
+    """Returns the engine's configuration, from a file or the defaults.
+
+    Args:
+        path: The file of --config, if given.
+
+    Raises:
+        config_module.ConfigError: The file cannot be read, or is refused.
+    """
     if path is None and os.environ.get(CONFIG_ENVIRONMENT):
         path = pathlib.Path(os.environ[CONFIG_ENVIRONMENT])
     if path is None and DEFAULT_CONFIG.exists():
@@ -74,7 +82,9 @@ def run(arguments: argparse.Namespace) -> int:
     """Runs the engine until it is stopped.
 
     Returns:
-        0 once stopped. 2 when its configuration or token is refused.
+        0 once SIGINT stopped it. 2 when its configuration or token is
+        refused. After SIGTERM the function does not return: uvicorn shuts
+        down, then lets the signal end the process.
     """
     try:
         engine_config = configuration(arguments.config)

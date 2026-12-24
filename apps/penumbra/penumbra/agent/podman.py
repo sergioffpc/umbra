@@ -1,27 +1,48 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The host's containers and images, through podman's REST API.
+"""The containers and images of a host, through podman's REST API.
 
-The agent runs in a container of its own. It gets the rootless podman
-socket of a user of the host, and speaks podman's libpod API over that
-socket. The containers thus run in the host's podman, and the agent's
-image holds no podman.
+The problem. The agent runs umbra in containers, on hosts where nobody has
+installed umbra. An image is a package of files that holds a program and
+everything it needs. A container is a program that runs with the files of an
+image, apart from the rest of the machine. podman is the tool that downloads
+images and runs containers. The agent has to drive podman, but it runs in a
+container itself, and its own image holds no podman.
 
-The agent asks for the libpod API at version 4.0.0, the oldest that podman
-4 and podman 5 serve. podman routes every libpod call under a version
-prefix, ``/v<version>/libpod/``.
+The solution. podman can also run as a service that takes HTTP requests,
+through a Unix socket: a file through which programs of one machine talk. The
+agent's container is given the socket of the host's podman. So the
+containers that the agent asks for run beside the agent's own, not inside it:
 
-Each invocation is a container named ``penumbra-<invocation>``. Its labels
-give its invocation, job and task. An agent that restarts thus finds its
-invocations again. A container keeps its exit status until it is removed.
-The agent removes it only once the engine acknowledges its report.
+    host
+    ├── podman's service ◀── socket ── container of the agent
+    └── container of umbra, penumbra-31
 
-Each invocation runs as the container's root. Rootless podman maps that
-root to the host's user, so the files umbra writes on the farm's mounts
-belong to that user. The container runs on the host's network, under the
-host's name: umbra names a render node after its host name. It gets the
-host's GPUs through their CDI specification, and the farm's mounts at the
-same paths.
+libpod is podman's own part of that API. podman serves its calls only under
+a version number, as in ``/v4.0.0/libpod/containers/json``. The agent asks
+for 4.0.0. It is the oldest version that podman 5 serves, and podman 4
+serves it too (docs/adr/0079-the-agent-drives-podman-through-its-rest-api.md).
+
+An invocation's container. Invocation 31 runs in the container
+``penumbra-31``. The container has:
+
+- labels, small notes that podman keeps with it. They give the invocation,
+  its job and its task. An agent that restarts finds its containers by them;
+- the farm's mounts, the shared directories, at the same paths as on the
+  host. So a path in a job means the same inside the container;
+- the host's network, and the host's name. umbra names itself after the
+  machine it runs on, so its messages then name the host;
+- the host's GPUs. CDI, the Container Device Interface, is a file on the host
+  that says which device files and libraries a GPU needs in a container. The
+  NVIDIA tools write it;
+- root as its user, the user with every right. That holds only inside the
+  container. The host's podman is rootless: it runs as a plain user, and the
+  container's root is that user on the host. So the files that umbra writes
+  belong to that user.
+
+podman keeps the exit status of a container that ended until somebody
+removes the container. The agent removes it only once the engine has
+acknowledged the report. So no exit status is lost on the way.
 """
 
 from collections.abc import Iterator, Sequence
@@ -41,15 +62,16 @@ GPUS = "nvidia.com/gpu=all"
 # The podman socket that the agent's container is given
 # (apps/penumbra/README.md, "Starting an agent on each host").
 DEFAULT_URL = "unix:///run/podman/podman.sock"
-# The libpod API version the agent asks for, the oldest podman 5 serves.
+# The version of the libpod API that the agent asks for: the oldest that
+# podman 5 serves.
 API_VERSION = "4.0.0"
-# Seconds a call may wait for podman's answer. A pull, which downloads an
-# image, has no limit; a stop waits out its grace period first.
+# How long a call may wait for podman's answer, in seconds. A pull has no
+# limit, since it downloads an image. A stop may take its grace period more.
 TIMEOUT = 60.0
 
 
 class PodmanError(Exception):
-    """A podman call that failed, with what podman said."""
+    """A call of podman that failed, with podman's message."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -59,7 +81,7 @@ class Container:
     name: str
     invocation: int
     running: bool
-    # Its exit status, once it exited.
+    # Its exit status. None while it runs.
     exit_status: int | None
 
 
@@ -69,9 +91,12 @@ def container_name(invocation: int) -> str:
 
 
 def repository_of(image: str) -> str:
-    """Returns an image reference's repository, without tag or digest.
+    """Returns the repository of an image reference: its part without the
+    tag or the digest.
 
-    The repository of ``registry:5000/umbra:0.3.0`` is
+    A repository holds the versions of one image. A tag, such as ``:0.3.0``,
+    names one of them. A digest, such as ``@sha256:00…``, names one by its
+    contents. The repository of ``registry:5000/umbra:0.3.0`` is
     ``registry:5000/umbra``.
     """
     image = image.split("@", 1)[0]
@@ -118,10 +143,19 @@ def json_objects(text: str) -> Iterator[Any]:
 def log_lines(body: bytes) -> list[str]:
     """Returns the lines of a container's log, as the libpod API sends it.
 
-    The API frames the log: each frame is a header of 8 bytes, then its
-    payload. The header's first byte names the stream, 1 for stdout and 2
-    for stderr, and its last 4 bytes the payload's length, big-endian. A
-    payload is one line, or a part of one, which the next frames end.
+    The API sends the log in pieces, called frames. They have nothing to do
+    with the frames of an animation. Each is a header of 8 bytes, then the
+    text:
+
+        byte    0         1  2  3    4  5  6  7    8 …
+                stream    0  0  0    length        text
+
+    The stream is 1 for stdout and 2 for stderr. The length is that of the
+    text in bytes, its highest byte first. The text is one line, or a part of
+    a line that the next frames go on with.
+
+    Args:
+        body: The body of podman's answer.
     """
     text = bytearray()
     position = 0
@@ -163,9 +197,16 @@ class Podman:
     ) -> httpx.Response:
         """Calls the API, and returns podman's answer.
 
+        Args:
+            method: The HTTP method.
+            path: The path of the call under ``/v<version>/libpod``.
+            timeout: How long to wait for podman, in seconds. None waits
+                without a limit.
+            **options: What httpx takes besides, such as ``params``.
+
         Raises:
             PodmanError: podman cannot be reached, or answers with an
-                error, whose message it gives.
+                error. The exception carries podman's message.
         """
         try:
             response = self._client.request(
@@ -192,7 +233,14 @@ class Podman:
             raise PodmanError(f"podman's answer is no JSON: {error}") from error
 
     def pull(self, image: str) -> None:
-        """Pulls an image, unless it is there already."""
+        """Downloads an image, unless the host has it already.
+
+        podman answers a pull that failed with 200, the status of success.
+        The error is in the reports of the answer's body.
+
+        Raises:
+            PodmanError: The pull failed.
+        """
         response = self._call(
             "POST",
             "/images/pull",
@@ -217,7 +265,20 @@ class Podman:
         mounts: Sequence[str],
         gpus: bool,
     ) -> None:
-        """Creates an invocation's container, and starts it."""
+        """Creates an invocation's container, and starts it.
+
+        Args:
+            invocation: The invocation's id, which names the container.
+            job: The id of its job.
+            task: The name of its task.
+            image: The job's image, by digest.
+            arguments: The arguments of umbra.
+            mounts: The farm's mounts.
+            gpus: Whether the container gets the host's GPUs.
+
+        Raises:
+            PodmanError: The container cannot be created, or cannot start.
+        """
         name = container_name(invocation)
         spec: dict[str, Any] = {
             "name": name,
@@ -247,7 +308,10 @@ class Podman:
         self._call("POST", f"/containers/{name}/start")
 
     def containers(self) -> list[Container]:
-        """Returns the invocations' containers, running or exited."""
+        """Returns the containers of invocations, running or not.
+
+        Their label tells them from the host's other containers.
+        """
         listed = self._json(
             "GET",
             "/containers/json",
@@ -270,7 +334,9 @@ class Podman:
         return containers
 
     def logs(self, name: str) -> list[str]:
-        """Returns a container's output, each line with its time stamp."""
+        """Returns all that a container printed, each line with its time
+        stamp.
+        """
         response = self._call(
             "GET",
             f"/containers/{name}/logs",
@@ -279,10 +345,14 @@ class Podman:
         return log_lines(response.content)
 
     def stop(self, name: str, grace: float) -> None:
-        """Stops a container.
+        """Stops a container, and returns once it has ended.
 
         podman sends SIGTERM, then SIGKILL after the grace period. A
-        container that has stopped already stays so.
+        container that has ended already stays as it is.
+
+        Args:
+            name: The container's name.
+            grace: The grace period, in seconds, rounded to a whole number.
         """
         seconds = round(grace)
         self._call(
@@ -293,7 +363,7 @@ class Podman:
         )
 
     def remove(self, name: str) -> None:
-        """Removes a container, running or not, if it is there."""
+        """Removes a container, running or not. A missing one is no error."""
         self._call(
             "DELETE",
             f"/containers/{name}",
@@ -301,7 +371,10 @@ class Podman:
         )
 
     def images(self) -> list[str]:
-        """Returns the images of the host, as <repository>@<digest>."""
+        """Returns the images of the host, as <repository>@<digest>.
+
+        An image without a digest or a name is left out.
+        """
         listed = self._json("GET", "/images/json")
         images = []
         for entry in listed or ():
@@ -312,7 +385,7 @@ class Podman:
         return sorted(set(images))
 
     def remove_image(self, image: str) -> None:
-        """Removes an image."""
+        """Removes an image, given as <repository>@<digest>."""
         self._call("DELETE", "/images/" + urllib.parse.quote(image, safe="/:@"))
 
 

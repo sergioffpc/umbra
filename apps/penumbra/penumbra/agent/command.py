@@ -1,16 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""``penumbra agent`` runs the agent of this host until SIGTERM.
+"""``penumbra agent`` runs the agent of this host until SIGTERM or SIGINT.
 
-The agent reaches the engine at --engine, or PENUMBRA_ENGINE, with the farm
-token (penumbra.token). It reaches podman's REST API at --podman, the URL
-of the rootless podman socket that the agent's container is given.
+What an agent does is in penumbra.agent.agent. This command sets it up:
 
-The agent introduces the host under --name, the machine's name by default.
-The introduction gives the host's CPUs, its memory, and its NVIDIA GPUs as
-/dev/nvidia<N> shows them. On SIGTERM or SIGINT, the agent stops its
-invocation, which suspends. It then reports the invocation and says
-goodbye.
+1. It reads the farm token (penumbra.token), the secret without which the
+   engine answers no call.
+2. It takes the engine's address from --engine, or PENUMBRA_ENGINE.
+3. It takes from --podman the address of the host's podman. That is a Unix
+   socket, a file through which programs of one machine talk. The agent runs
+   in a container of its own, which is given the socket.
+4. It counts what the host has: its CPUs, its memory, and its NVIDIA GPUs.
+   The NVIDIA driver shows each GPU as a file, /dev/nvidia0, /dev/nvidia1
+   and so on.
+5. It repeats the agent's step.
+
+The host goes by the machine's name, or by --name. On SIGTERM or SIGINT, the
+command ends the step it is in, and the agent shuts down: it stops its
+invocation, reports it and says goodbye.
 """
 
 import argparse
@@ -61,7 +68,7 @@ def add_parser(commands: argparse._SubParsersAction) -> None:
 
 
 def gpus() -> int:
-    """Returns the NVIDIA GPUs the host shows."""
+    """Returns how many NVIDIA GPUs the host shows."""
     return len(glob.glob("/dev/nvidia[0-9]*"))
 
 
@@ -74,14 +81,15 @@ def run(arguments: argparse.Namespace) -> int:
     """Runs the agent until SIGTERM or SIGINT.
 
     Returns:
-        0 once stopped. 2 when the token is refused, or --podman names no
-        podman service. 1 when the engine refuses the agent.
+        0 once stopped. 2 when there is no farm token or its file is
+        refused, or when --podman is no URL of a podman service. 1 when the
+        engine refuses the agent's version.
     """
     logging.basicConfig(
         level=logging.INFO, format="penumbra agent: %(message)s"
     )
-    # httpx logs each request at INFO: those to podman and to the engine,
-    # several every heartbeat period.
+    # httpx, the HTTP library, logs each request at INFO. The agent makes
+    # several in each heartbeat period, to podman and to the engine.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
         farm_token = token_module.load(

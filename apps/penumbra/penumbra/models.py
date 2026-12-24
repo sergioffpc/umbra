@@ -1,29 +1,68 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The engine's API as Pydantic models.
+"""What the engine, its agents and its clients say to each other. This file
+owns what a job, a task and an invocation are.
 
-The models are the contract between the engine, its agents and its
-clients. The engine serves them as JSON over HTTP, and validates every
-request against them.
+A job. A job is what a user submits: a scene, and which of its frames to
+render (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md). It is
+often too much for one machine, so penumbra splits it.
 
-The models of the public API describe jobs, tasks, invocations and hosts.
-The command line and any other client use them. The models of the agents'
-API are internal to a release, since an engine and its agents are of one
-version (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+A task. A task is a few consecutive frames of a job: one, or as many as
+--chunk says. One host renders them, as one run of ``umbra render
+--frames=a..b``. Each task has a run directory of its own, the directory
+that the run writes its images into. So two hosts that render one job never
+write the same file. The task has the name of its run directory:
 
-The terms come from docs/adr/0054-penumbra-is-umbras-render-farm-manager.md:
+- ``1-8`` renders frames 1 to 8;
+- ``1-15x2`` renders every second frame from 1 to 15.
 
-- A job is what a user submits: a scene and the options of ``umbra
-  render`` that choose its frames and where they go, split into tasks.
-- A task is one run, ``umbra render --frames=a..b``, in a run directory of
-  its own.
-- An invocation is one process that runs a task on a host. A task that is
-  suspended and resumed, or retried, has several.
+An invocation. An invocation is one process of umbra that renders a task on
+a host. Most tasks need one. But a task may be suspended and go on later, or
+fail and be tried again, or lose its host. Each time, another invocation
+goes on with it, perhaps on another host. For example:
+
+    job 12, frames 1 to 24, 8 per task
+    ├── task 1-8
+    │   └── invocation 31, on gpu01: exited with 0
+    ├── task 9-16
+    │   ├── invocation 32, on gpu02: lost, the host went silent
+    │   └── invocation 34, on gpu01: runs
+    └── task 17-24
+        └── invocation 33, on gpu03: runs
+
+The life of a task. A host takes a queued task, and an invocation of it runs.
+How the invocation ends decides what follows (penumbra.exit_status):
+
+    queued ──▶ running ──▶ completed, failed, cancelled or stopped
+      ▲           │
+      └───────────┘
+      suspended, lost, or to be tried again
+
+A user may also stop a task that is queued. It then goes from queued to
+stopped.
+
+The models. Each class below is a Pydantic model: it lists the fields of a
+message and their types. The messages are JSON over HTTP. The engine checks
+each request against its model, and refuses one that does not fit. The
+classes are in two groups:
+
+- those of the public API, for the command line and any other client. The
+  engine describes them in its OpenAPI document (penumbra.engine.api);
+- those of the agents' API, at the end of the file. They are internal to a
+  release, since an engine works only with agents of its own version
+  (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+
+Times are in seconds since the epoch, the start of 1970 in UTC. A frame is
+named by its time code, its place on the scene's timeline, such as 101 or
+101.5 (include/umbra/base/quantity/time_code.h).
 """
 
 import enum
 
 import pydantic
+
+# The docstrings and the descriptions of the public models are not only for
+# the reader of this file: the engine shows them in its OpenAPI document.
 
 
 class TaskState(enum.StrEnum):
@@ -35,11 +74,11 @@ class TaskState(enum.StrEnum):
     RUNNING = "running"
     # It rendered every frame: umbra exited with 0.
     COMPLETED = "completed"
-    # It failed with 2, or with 1, a signal or another status past its
-    # retries.
+    # umbra exited with 2, a usage error. Or umbra failed in another way more
+    # often than the farm retries.
     FAILED = "failed"
-    # Someone stopped it. A running task suspends to its checkpoint, and a
-    # queued one leaves the queue. Rendering the job again resumes it.
+    # Someone stopped it. If it ran, umbra wrote its checkpoint. If it was
+    # queued, it left the queue. Rendering the job again resumes it.
     STOPPED = "stopped"
     # Someone on its host cancelled it: umbra exited with 130.
     CANCELLED = "cancelled"
@@ -67,25 +106,27 @@ class JobState(enum.StrEnum):
 class HostState(enum.StrEnum):
     """Whether a host takes work."""
 
-    # It takes tasks.
+    # It may take tasks.
     ENABLED = "enabled"
     # ``penumbra host disable`` took it out of the farm.
     DISABLED = "disabled"
-    # The engine took it out after K host faults in a row. It stays out
-    # until someone enables it.
+    # The engine took it out after K faults of the host's own in a row. It
+    # stays out until someone enables it.
     QUARANTINED = "quarantined"
 
 
 class InvocationState(enum.StrEnum):
     """Where an invocation is in its life."""
 
-    # The engine handed it to the host, and its container runs.
+    # The engine gave it to the host, and has not heard that it ended. The
+    # host may still be downloading the image.
     RUNNING = "running"
     # It exited, with its exit status.
     EXITED = "exited"
-    # Its host was silent for L. The task is queued again, unless stopped.
+    # Its host sent no heartbeat for more than L seconds. The task is queued
+    # again, unless someone stopped it.
     LOST = "lost"
-    # It never ran, for a fault of its host's own. The host could not pull
+    # It never ran, by a fault of its host's own: the host could not download
     # the image, or could not start the container.
     FAULTED = "faulted"
 
@@ -280,7 +321,8 @@ class OutputLine(Model):
     text: str
 
 
-# The models of the agents' API, internal to a release.
+# The models of the agents' API, internal to a release. penumbra.agent.agent
+# says when an agent sends each.
 
 
 class Introduction(Model):

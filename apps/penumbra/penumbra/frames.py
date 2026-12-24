@@ -1,21 +1,29 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Time codes as umbra writes them, and the command line of a task's run.
+"""The names of umbra's run directories and files, and a task's command.
 
-umbra names a run directory after its frames: ``<first>-<last>``, then
-``x<step>`` when the step is not 1
-(include/umbra/coordinator/directory/run_directory.h). Each time code is in
-fixed notation, the shortest decimal that reads back to the same double:
-``1``, ``2.5``, ``-5``. penumbra names its tasks, and so their run
-directories, the same way. A task's run directory is then the one
-``umbra render`` writes into.
+The problem. penumbra has to find the files that umbra writes, without
+asking umbra. It names a task before umbra renders it, and it looks for the
+stats files of a run that ended. So this file writes the same names as umbra
+does, letter by letter.
 
-umbra's frame files carry the frame's number
-(include/umbra/contract/product/outputs.h). The number is the whole part
-padded to four digits, then the fraction as the shortest text gives it:
-``0001``, ``0012.5``. The stats files, ``stats.<frame>.json``, carry it too.
-A stats file says that its frame was written in full
-(docs/adr/0056-a-tasks-run-directory-decides-its-state.md).
+A run directory is named after the run's first and last frames, and after
+the step when that is not 1 (umbra::coordinator::directory,
+include/umbra/coordinator/directory/run_directory.h):
+
+    frames 1 to 24                      1-24
+    every second frame from 1 to 23     1-23x2
+    frames 1 to 2.5, every half frame   1-2.5x0.5
+
+A frame's time code is written with as few digits as still give the same
+number back: 1, 2.5, -5. It is never written with an exponent, as in 1e20.
+
+A stats file holds the figures of one frame, and is named after it:
+``stats.0001.json`` for frame 1. The whole part of the number has at least 4
+characters. So the files of frames 0 to 9999, sorted by name, are also in the
+order of the frames (include/umbra/contract/product/outputs.h). umbra writes
+the file once every image of the frame is written. So the file says that its
+frame is complete (docs/adr/0056-a-tasks-run-directory-decides-its-state.md).
 """
 
 from collections.abc import Sequence
@@ -30,8 +38,8 @@ def time_code_text(time_code: float) -> str:
         time_code: The time code.
 
     Returns:
-        The time code's shortest round-trip decimal in fixed notation:
-        ``1``, ``2.5``, ``0.1``. Negative zero gives ``0``.
+        The shortest decimal that gives the same number back, without an
+        exponent: ``1``, ``2.5``, ``0.1``. Negative zero gives ``0``.
     """
     if time_code == 0:
         return "0"
@@ -64,8 +72,8 @@ def frame_number(time_code: float) -> str:
         time_code: The frame's time code.
 
     Returns:
-        The whole part, padded to 4 digits, then the fraction as the
-        shortest text gives it: ``0001``, ``0012.5``, ``-005``.
+        The whole part, filled with zeros to 4 characters, the sign among
+        them, then the fraction: ``0001``, ``0012.5``, ``-005``.
     """
     text = time_code_text(time_code)
     point = text.find(".")
@@ -77,7 +85,8 @@ def stats_file(time_code: float | None) -> str:
     """Returns the name of the stats file umbra writes for a frame.
 
     Args:
-        time_code: The frame's time code; None for the default time.
+        time_code: The frame's time code. None is the default time, that of
+            a scene without animation.
     """
     if time_code is None:
         return "stats.json"

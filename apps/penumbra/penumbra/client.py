@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""A client of the engine's public API, which the command line uses.
+"""A client of the engine's public API: what the command line calls.
 
-Each method is one call of the public API
-(docs/adr/0054-penumbra-is-umbras-render-farm-manager.md). The command
-line does nothing to the engine that any other client cannot do. A test
-checks that this client calls nothing outside the API's OpenAPI
-description. The agents' calls live in penumbra.agent.engine.
+Each method is one call of the API (penumbra.engine.api), and gives its
+answer as a model (penumbra.models). The command line does nothing to the
+engine that another program could not do
+(docs/adr/0054-penumbra-is-umbras-render-farm-manager.md). A test holds it to
+that: this client may call only what the API's OpenAPI document lists. The
+agents have calls of their own (penumbra.agent.engine).
 
-The client reaches the engine at PENUMBRA_ENGINE, ``http://localhost:8740``
-by default, with the farm token (penumbra.token). An error that the engine
-answers raises ClientError, with its status and the engine's message.
+The client finds the engine at the URL in PENUMBRA_ENGINE, or at
+``http://localhost:8740``. It sends the farm token with each call
+(penumbra.token). If the engine refuses a call, or cannot be reached, the
+method raises ClientError.
 """
 
 from collections.abc import Iterator
@@ -26,13 +28,13 @@ from penumbra import token as token_module
 ENVIRONMENT = "PENUMBRA_ENGINE"
 DEFAULT_URL = "http://localhost:8740"
 PREFIX = "/api/v1"
-# How long a call may take, in seconds. A stream of output waits forever
-# for its next line.
+# How long the engine may take to answer, in seconds. A stream of output waits
+# for its next line without a limit.
 TIMEOUT = 30.0
 
 
 class ClientError(Exception):
-    """A call the engine refused, or that could not reach it."""
+    """A call that the engine refused, or that did not reach it."""
 
     def __init__(self, status: int | None, message: str):
         """Records the HTTP status and a message a person can read.
@@ -50,7 +52,10 @@ def engine_url() -> str:
 
 
 def segment(name: str) -> str:
-    """Returns a name as one segment of a URL's path."""
+    """Returns a name written so that it is one segment of a URL's path.
+
+    A ``/`` in it, for example, becomes ``%2F``.
+    """
     return parse.quote(name, safe="")
 
 
@@ -148,8 +153,11 @@ class Client:
     ) -> Iterator[models.OutputLine]:
         """Follows the output of some jobs, or of the farm, from now on.
 
-        The method makes the call before it returns. Whatever the farm
-        records after the return is then in the stream.
+        The method makes the call before it returns. So whatever the farm
+        records after that is in the stream.
+
+        Args:
+            jobs: The ids of the jobs. None or an empty list is the farm.
 
         Returns:
             The lines as they come, until the caller closes the iterator.

@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of time codes as umbra writes them."""
+"""Tests of the names that penumbra gives to run directories and stats files.
+
+They have to be umbra's names, letter by letter, or penumbra would look for a
+task's files in the wrong place. The tests compare them with names written by
+hand, and do not run umbra.
+"""
 
 import unittest
 
@@ -8,7 +13,7 @@ from penumbra import frames
 
 
 class FramesTest(unittest.TestCase):
-    """Names of run directories and stats files, as umbra gives them."""
+    """The names, and how a job's frames are split."""
 
     def test_time_codes_are_the_shortest_fixed_decimal(self):
         """A time code is written as its shortest decimal, in fixed notation.

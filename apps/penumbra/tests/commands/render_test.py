@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of the user commands.
+"""Tests of the user commands, from the arguments to what they print.
 
-The commands reach the engine's API over a farm in the test's process. A
-fake podman gives the dry-run.
+Each command calls the API of a farm in the test's process. ``penumbra
+render`` also needs podman, to run umbra's dry run. A fake podman answers in
+its place, with the line that umbra would print.
 """
 
 import contextlib
@@ -29,7 +30,9 @@ TOKEN = "s3cret"
 
 
 class RecordingLocalPodman(render_module.LocalPodman):
-    """podman on the submitting machine, which records its arguments."""
+    """podman on the user's machine, which records its arguments and runs
+    nothing.
+    """
 
     def __init__(self):
         super().__init__()
@@ -41,10 +44,12 @@ class RecordingLocalPodman(render_module.LocalPodman):
 
 
 class LocalPodmanTest(unittest.TestCase):
+    """How the dry run is started."""
 
     def test_the_dry_run_takes_the_hosts_network_and_name(self):
-        """The dry-run runs umbra as a task does: its container shares the
-        host's network and name.
+        """The dry run's container has the machine's network and name.
+
+        The container of a task has them too.
         """
         podman = RecordingLocalPodman()
         podman.dry_run("umbra@sha256:00", ["render", "--dry-run"], [])
@@ -53,11 +58,12 @@ class LocalPodmanTest(unittest.TestCase):
 
 
 class FakePodman:
-    """podman on the submitting machine, faked.
+    """podman on the user's machine, faked.
 
-    Every image resolves to IMAGE. The dry-run gives the time codes that the
-    test sets. Its line has the build that the test sets, penumbra's own by
-    default, or none.
+    Every image has the digest of fixtures.IMAGE. The dry run prints the time
+    codes that the test sets, and the build that it sets: penumbra's own by
+    default, or none. With ``refusal`` set, umbra refuses the job with that
+    message.
     """
 
     def __init__(self):
@@ -94,7 +100,8 @@ class FakePodman:
 class CommandTestCase(fixtures.FarmTestCase):
     """A test whose commands reach a farm through its API.
 
-    The farm's mounts are directories of the test.
+    The farm's one mount is a directory of the test, so that the test can put
+    files into run directories.
     """
 
     def configure(self):
@@ -237,8 +244,7 @@ class RenderTest(CommandTestCase):
     def test_a_dry_run_without_a_build_is_refused(self):
         """A dry-run line without a version and a commit is a usage error.
 
-        It is the line of a release that carried a schema instead. The
-        message says the line names no build, and no job is queued.
+        The message says that the line names no build, and no job is queued.
         """
         self.podman.build = None
         status, _, err = self.render()
@@ -301,10 +307,10 @@ class RunDirectoryTest(CommandTestCase):
         self.assertEqual(self.farm.jobs(), [])
 
     def test_a_frame_without_its_stats_file_is_not_completed(self):
-        """A task completes only when every frame has its stats file.
+        """A task is completed only if every frame of it has its stats file.
 
-        The stats file of frame 1 completes a task of frame 1. It refuses a task
-        of frames 1 and 2.
+        A run directory holds the stats file of frame 1 alone. A task of frame
+        1 is completed. A task of frames 1 and 2 is refused.
         """
         directory = self.directory / "run"
         directory.mkdir()
@@ -331,13 +337,18 @@ class RunDirectoryTest(CommandTestCase):
 
 
 class WaitTest(CommandTestCase):
-    """--wait exits as umbra render would."""
+    """``penumbra render --wait`` exits as ``umbra render`` would."""
 
     def wait_for(self, status: int | None, stop: bool = False) -> int:
-        """Renders a job of one task with --wait.
+        """Renders a job of one task with --wait, and returns its exit status.
 
-        Meanwhile a host runs the task to an exit status, or the job is
-        stopped.
+        As the command first asks for the job's state, a host takes the task
+        and ends it.
+
+        Args:
+            status: The exit status that the task ends with.
+            stop: Whether someone stops the job instead. The task then ends
+                with 75.
         """
         self.podman.time_codes = [1]
         self.introduce()
@@ -365,7 +376,7 @@ class WaitTest(CommandTestCase):
     def test_a_failed_task_exits_with_one(self):
         """--wait exits with 1 when a task failed.
 
-        The task fails with a usage error, 2.
+        It does so for every failure. Here the task's umbra exits with 2.
         """
         self.assertEqual(self.wait_for(2), 1)
 

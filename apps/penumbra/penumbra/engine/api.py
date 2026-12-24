@@ -1,41 +1,56 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The engine's HTTP API serves the farm as JSON over HTTP, with FastAPI.
+"""The engine's HTTP API: the calls through which everyone reaches the farm.
 
-Every call needs the farm token, as a bearer token. The engine answers a
-call without it, or with another token, with 401 and nothing else
-(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md). Every
-error has one JSON shape, ``{"error": {"status": ..., "message": ...}}``.
-Its message is a sentence a person can read, and the command line shows
-it.
+The farm's rules are in penumbra.engine.farm. This file turns each HTTP
+request into a call of the farm, and what the farm returns into JSON. FastAPI
+is the library that does the HTTP.
 
-The calls are under ``/api/v1``, in two parts:
+The token. Every call under ``/api/v1`` carries the farm token
+(penumbra.token). Without it, or with another, the answer is 401 and says
+nothing of the farm.
 
-- **The public API** serves the command line and any other client. It
-  covers the farm, jobs, tasks, invocations and their output, and hosts
-  (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md). The engine
-  serves an OpenAPI description, ``/openapi.json``, and a docs page,
-  ``/docs``. They describe the public API, its models and its errors. They
-  need no token, since they hold nothing of the farm's state. A browser
-  can then show the page. A job comes resolved, and the engine does not
-  check it again. The engine refuses a job only in three cases:
+Two parts. The calls are in two groups:
 
-  - a missing token (401);
-  - tasks that share a name or a run directory (422);
-  - run directories of a job still in the queue (409).
-- **The agents' API** is under ``/api/v1/agent``, and is internal to a
-  release. Its calls are introduce, heartbeat, take, report and goodbye.
-  The engine never connects to a host. Its orders come back in the answer
-  to a heartbeat. The OpenAPI description leaves the agents' API out.
+- **The public API** is for the command line, and for any other program
+  (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md). It covers the
+  farm, the jobs, the tasks, the invocations with their output, and the
+  hosts.
+- **The agents' API**, under ``/api/v1/agent``, is for penumbra.agent. Its
+  calls are introduce, heartbeat, take, report and goodbye. It is internal to
+  a release.
 
-``GET /api/v1/output`` streams the output of some jobs, or of the farm, as
-it comes. Each line is one JSON object (OutputLine): a line of an
-invocation's output, or an event of the engine. The stream starts when the
-call is made, and lasts until the client closes it. It reads what the farm
-records every POLL seconds.
+The description. The engine describes the public API in OpenAPI, a format for
+describing HTTP APIs that programs can read. It is at ``/openapi.json``, and
+as a page for people at ``/docs``. Both work without the token, so that a
+browser can show the page, and they say nothing of the farm's state. The
+agents' API is not in them.
 
-The calls that read or change the database run in FastAPI's thread pool,
-since SQLAlchemy Core is synchronous. The farm serializes its changes.
+What the engine checks of a job. A client sends a job resolved: it has
+already checked the scene, found the image's digest, split the frames and
+read the run directories. The engine does not do this again. It refuses a job
+only:
+
+- without the farm token (401);
+- if a field is missing, unknown or out of range (422);
+- if two tasks share a name or a run directory (422);
+- if a queued or running task of another job has one of its run directories
+  (409).
+
+Errors. Each error that these calls answer has one shape,
+``{"error": {"status": ..., "message": ...}}``. The message is a sentence for
+a person, and the command line shows it. An address or a method that the API
+does not have gets the answer of FastAPI itself, ``{"detail": ...}``.
+
+The stream. ``GET /api/v1/output`` gives the output of some jobs, or of the
+whole farm, as it comes. The answer does not end until the client closes it.
+Each line is one JSON object: a line that an invocation printed, or an event
+of the engine. It starts at the moment of the call, and older output is not
+in it. The engine looks for new lines every POLL seconds.
+
+Threads. The farm waits for its database, and a server that waits answers
+nobody. So each call of the farm runs in a thread of its own, from a pool
+that FastAPI keeps. The farm's lock keeps their changes apart.
 """
 
 import asyncio
@@ -58,7 +73,8 @@ from penumbra.engine import farm as farm_module
 PREFIX = "/api/v1"
 # How often the stream of output reads what the farm recorded, in seconds.
 POLL = 0.5
-# The responses every public call may give, besides its own.
+# The answers that the OpenAPI document lists besides a call's own. Every public
+# call may give those of ERRORS. The others are for the calls that name them.
 ERRORS = {
     401: {
         "model": models.ErrorBody,
@@ -103,20 +119,20 @@ def validation_message(error: fastapi.exceptions.RequestValidationError) -> str:
 
 @dataclasses.dataclass
 class Stream:
-    """Where a stream of output is in what the farm recorded.
-
-    The stream keeps the bytes it read of each invocation's output, and the
-    last event it sent.
-    """
+    """How far one client's stream of output has come."""
 
     farm: farm_module.Farm
+    # The jobs whose output the client asked for. None is the whole farm.
     jobs: list[int] | None
+    # How many bytes of each invocation's output the stream has read, by the
+    # invocation's id.
     offsets: dict[int, int]
+    # The id of the last event that the stream sent.
     event: int
 
     @classmethod
     def start(cls, farm: farm_module.Farm, jobs: list[int] | None):
-        """Starts a stream at what the farm recorded until now."""
+        """Returns a stream that skips what the farm recorded until now."""
         offsets = {
             source.invocation: farm.output.size(source.invocation)
             for source in farm.output_sources(jobs)
@@ -124,7 +140,14 @@ class Stream:
         return cls(farm, jobs, offsets, farm.last_event())
 
     def read(self, now: float) -> list[models.OutputLine]:
-        """Returns what the farm recorded since the last read."""
+        """Returns what the farm recorded since the last read.
+
+        A last line that has no end yet waits for the next read. The output
+        comes first, by invocation, and then the events.
+
+        Args:
+            now: The time that the lines of output get.
+        """
         lines = []
         for source in self.farm.output_sources(self.jobs):
             offset = self.offsets.get(source.invocation, 0)

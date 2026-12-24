@@ -1,20 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""``penumbra log [job|task] [-f]`` shows output and invocations.
+"""``penumbra log [job|task] [-f]`` shows what umbra printed on the hosts.
 
-The command shows one of three things:
+It shows one of three things:
 
-- For a task: each of its invocations, then its output. A header line
-  gives the job, the task, the frames, the invocation, the host, the start
-  → end and the exit.
-- For a job: its invocations, as a table.
-- With -f: the output of the given jobs, or of the whole farm, as it
-  comes. A prefix ``<job> <task> <host> |`` starts each line, in an aligned
-  column, with one color per job. The engine's events start with
-  ``penumbra |``.
+- For a task: each of its invocations, with all that it printed. A line
+  before each says which invocation it is, on which host, from when to when
+  it ran, and how it ended.
+- For a job: a table of its invocations, without what they printed.
+- With -f: the output of the given jobs, or of the whole farm, as it comes,
+  until the user presses Ctrl-C.
 
-The command leaves the colors out with --no-color, when NO_COLOR is set,
-or when stdout is not a terminal (https://no-color.org/).
+With -f, the lines of several hosts mix. So a prefix says where each comes
+from, in a column of its own. A line of the engine itself, such as that a
+task completed, has the prefix ``penumbra``:
+
+    12 9-16 gpu02 | 2026-12-24T10:00:00Z …
+    penumbra      | task 12/1-8 exited with 0 on gpu01: completed
+
+Each job has a color, in turn from COLORS, so a seventh job has the color of
+the first again. The colors are left out with --no-color, if NO_COLOR is set
+and not empty (https://no-color.org/), or if stdout is not a terminal.
 """
 
 import argparse
@@ -26,8 +32,9 @@ from penumbra import frames
 from penumbra import models
 from penumbra.commands import common
 
-# The ANSI colors of the jobs, in turn: green, yellow, blue, magenta, cyan,
-# red.
+# The colors of the jobs, in turn: green, yellow, blue, magenta, cyan and red.
+# Each number is that of an escape sequence, by which a terminal changes the
+# color of the text.
 COLORS = (32, 33, 34, 35, 36, 31)
 
 
@@ -135,9 +142,14 @@ def log(arguments: argparse.Namespace) -> int:
 
 
 def follow(lines: Iterable[models.OutputLine], color: bool) -> None:
-    """Prints lines of the farm's output as they come.
+    """Prints lines of the farm's output as they come, each after its prefix.
 
-    A prefix in an aligned column starts each line, with one color per job.
+    The column of the prefix is as wide as the longest so far. So it may grow
+    as the lines come.
+
+    Args:
+        lines: The lines, which the iterator gives as the engine sends them.
+        color: Whether to color the prefixes.
     """
     width = 0
     colors: dict[int, int] = {}
