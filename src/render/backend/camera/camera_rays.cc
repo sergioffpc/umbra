@@ -2,45 +2,58 @@
 // Copyright The Umbra Authors
 //
 // The host's half of the camera. It makes the camera model that a render
-// product's rays come from
-// (include/umbra/render/backend/camera/camera_model.h). It also makes the
-// camera's projection to NDC, which the product's file records.
+// product's rays come from, and the camera's projection to NDC, which the
+// product's file records.
 //
-// include/umbra/render/backend/camera/camera_rays.h explains the camera model:
-// the pinhole, the thin lens, the orthographic camera, the screen window, the
-// clipping range and the camera's motion.
-// include/umbra/contract/product/image.h explains how the aperture is
-// conformed.
+// include/umbra/render/backend/camera/camera_rays.h explains the camera's rays,
+// and include/umbra/render/backend/camera/camera_model.h how the film, the
+// focal length and the f-number give the screen window and the lens.
 //
 // MakeCameraModel:
 // 1. Make the screen window:
-//    a. Conform the camera's aperture to the image's aspect ratio.
-//    b. Shift the aperture by the aperture offset.
-//    c. For a perspective camera, divide the aperture by the focal length.
-//       That moves the film to the plane z = −1.
-// 2. Copy the clipping range, the motion blur switch and the exposure
-//    scale.
-// 3. Compute the frame's time within the shutter, −open / (close − open),
-//    clamped to the shutter.
-// 4. Give the model a lens of radius F / (2N) and the focus distance. That
-//    needs a product that renders depth of field, and a perspective camera
-//    with a positive f-number and focus distance. Otherwise the lens is a
-//    pinhole.
-// 5. Convert the first kMaxCameraSamples camera-to-world transforms to
-//    float.
+//    a. Conform the camera's aperture, the size of its film, to the image's
+//       aspect ratio (include/umbra/contract/product/image.h).
+//    b. Shift it by the aperture offset.
+//    c. For a perspective camera, divide it by the focal length. That takes the
+//       film to the plane at a distance of 1.
+// 2. Copy the clipping range, the motion blur switch and the exposure scale.
+// 3. Find how far through the shutter the frame's own instant lies:
 //
-// CameraToNdc:
+//      −open / (close − open)
+//
+//    open and close count frames from the frame. A shutter from −0.25 to 0.75
+//    gives 0.25.
+// 4. Give the model the lens's radius, F / (2N), and the focus distance. A
+//    camera that is a pinhole keeps a radius of 0.
+// 5. Convert the first kMaxCameraSamples camera-to-world transforms to float.
+//
+// CameraToNdc. NDC says where a point lies in the image, from 0 to 1 across,
+// down and in depth (include/umbra/base/math/spaces.h). A projection is a
+// matrix of 4 × 4 numbers. It turns a point into x', y', z' and w, and then
+// divides the first three by w (include/umbra/base/math/projection.h).
+// CameraToNdc takes these steps:
+//
 // 1. Compute the same screen window, in double.
-// 2. Build the projection, for row vectors, from camera space to OpenEXR's
-//    NDC. It maps three ranges onto [0, 1]:
+// 2. Choose w. A perspective camera divides by the depth of the point, so
+//    w = −z, since the camera looks along −Z. An orthographic camera divides by
+//    nothing, so w = 1.
+// 3. Fill in the numbers that take three ranges to [0, 1]:
 //    - x, from the window's left edge to its right edge;
 //    - y, from the window's top to its bottom;
 //    - depth, from the near plane to the far plane.
-// 3. Place the window's offsets by the projection:
-//    - A perspective camera divides by w = −z. So its rows put −z in w, and
-//      the window's offsets in the row that z multiplies.
-//    - An orthographic camera keeps w = 1, and puts the offsets in the
-//      translation row.
+//
+// Each range starts at an edge that is seldom 0, so its start is subtracted.
+// The orthographic camera subtracts it in the matrix's last row, which adds
+// fixed amounts. The perspective camera's x' and y' are still to be divided by
+// −z. So the start has to be multiplied by −z first, and goes in the row that z
+// multiplies.
+//
+// Depth in a perspective camera. The divide by −z acts on the depth too, so the
+// depth in NDC does not grow evenly. For a near plane at 1 m and a far plane at
+// 3 m:
+//
+//   distance      1 m     1.5 m     2 m      3 m
+//   NDC depth     0       0.5       0.75     1
 
 #include "umbra/render/backend/camera/camera_rays.h"
 
@@ -65,11 +78,11 @@
 namespace umbra::render::backend::camera {
 namespace {
 
-// When the frame is within `shutter`: how far through it the frame's own
-// instant, at no offset, lies. This is the one place where a time in frames
-// becomes a fraction of the shutter
-// (include/umbra/base/quantity/shutter_time.h). A frame outside the shutter
-// takes the nearer end. A shutter that spans no interval gives 0.
+// How far through `shutter` the frame's own instant lies, from 0 at its open to
+// 1 at its close. This is the one place where a time in frames becomes a
+// fraction of the shutter (include/umbra/base/quantity/shutter_time.h). A frame
+// outside the shutter takes the nearer end. A shutter that lasts no time gives
+// 0.
 base::quantity::ShutterFraction FrameTime(
     const contract::product::Shutter& shutter) {
   const base::quantity::FrameOffset frame;
@@ -88,11 +101,10 @@ struct ScreenWindow {
   base::math::Vector2f<base::math::Screen> size;
 };
 
-// The screen window of `camera` over `image`. For a perspective camera, the
-// window lies on the plane at a distance of 1. For an orthographic camera,
-// the window is in meters. The unit depends on the projection, so the
-// coordinates are plain numbers. A perspective camera with no focal length
-// counts as one of focal length 1 m, so the window stays finite.
+// The screen window of `camera` over `image`. It has no unit for a perspective
+// camera, and is in meters for an orthographic one. So its coordinates are
+// plain numbers. A perspective camera with a focal length of 0 counts as one of
+// 1 m, so the code never divides by 0.
 ScreenWindow ScreenWindowOf(const contract::prim::Camera& camera,
                             const contract::product::Image& image) {
   const contract::product::ConformedAperture conformed =
@@ -120,10 +132,10 @@ ScreenWindow ScreenWindowOf(const contract::prim::Camera& camera,
   };
 }
 
-// Gives `model` the lens of `camera`, when the product renders depth of
-// field. The lens's radius is r = F / (2N), half the opening's diameter
-// F / N. The lens also takes the focus distance. A model that SetLens
-// leaves alone keeps its pinhole.
+// Gives `model` the radius and the focus distance of the lens of `camera`. In
+// the cases where the lens is a pinhole
+// (include/umbra/render/backend/camera/camera_model.h), it leaves `model`
+// alone, with its radius of 0.
 void SetLens(const contract::prim::Camera& camera,
              contract::product::DepthOfField depth_of_field,
              CameraModel& model) {
@@ -137,24 +149,21 @@ void SetLens(const contract::prim::Camera& camera,
   }
 }
 
-// A camera's screen window and clipping range: what CameraToNdc maps onto
-// NDC's unit cube. For a perspective camera, the window lies on the plane
-// at a distance of 1. The clipping range runs along the camera's axis.
+// A camera's screen window and clipping range: the three ranges that
+// CameraToNdc takes to [0, 1].
 struct ScreenDepth {
-  // The window's left edge, the least camera-space x it spans. It is
-  // unitless for a perspective camera, a tangent x / −z. It is in meters
-  // for an orthographic camera. It has any sign, and is negative when the
-  // window straddles the axis.
+  // The window's left edge. For a perspective camera, it is an x divided by a
+  // depth, −z, and has no unit. For an orthographic camera, it is in meters. It
+  // may have any sign, and is negative when the camera's axis goes through the
+  // window.
   double min_x = 0.0;
-  // The window's bottom edge, the least camera-space y (+Y up), in the
-  // units of min_x. It has any sign.
+  // The window's bottom edge, with y up, in the units of min_x. It may have
+  // any sign.
   double min_y = 0.0;
-  // The window's width along camera-space x, in the units of min_x. It is
-  // positive.
+  // The window's width, in the units of min_x. It is positive.
   // NOLINTNEXTLINE(umbra-unit-geometry): its unit is the projection's.
   double width = 1.0;
-  // The window's height along camera-space y, in the units of min_x. It is
-  // positive.
+  // The window's height, in the units of min_x. It is positive.
   // NOLINTNEXTLINE(umbra-unit-geometry): its unit is the projection's.
   double height = 1.0;
   // The near clipping distance, along the camera's −Z axis, at NDC depth
@@ -172,8 +181,9 @@ base::quantity::Meters<double> DepthOf(const ScreenDepth& window) {
                                   : base::quantity::Meters<double>(1.0);
 }
 
-// The projection to NDC of an orthographic camera. NDC's y runs down from
-// the window's top:
+// The projection to NDC of an orthographic camera. Each range has its start
+// subtracted, and is divided by its length. NDC's y runs down, so it counts
+// from the window's top, at min_y + height:
 //
 //   x' = (x − min_x) / width
 //   y' = (min_y + height − y) / height
@@ -204,10 +214,10 @@ base::math::Projectiond<base::math::Camera> OrthographicToNdc(
   return base::math::Projectiond<base::math::Camera>::FromRows(numbers);
 }
 
-// The projection to NDC of a perspective camera. The camera projects onto
-// the plane at a distance of 1, at x / −z and y / −z. w = −z, and z' / w
-// runs from 0 at the near plane to 1 at the far one. With q = −z the
-// distance along the axis:
+// The projection to NDC of a perspective camera. Let q = −z be the point's
+// distance along the camera's axis. The point is seen through the window at
+// (x / q, y / q). Then x and y go to [0, 1] as an orthographic camera's do, and
+// w = q:
 //
 //   x' / w = (x / q − min_x) / width
 //   y' / w = (min_y + height − y / q) / height

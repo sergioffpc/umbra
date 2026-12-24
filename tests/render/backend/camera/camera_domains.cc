@@ -40,7 +40,7 @@ struct OpticalSetup {
   base::quantity::Meters<float> focus_distance{1.0F};
 };
 
-// The image, and the screen window it covers.
+// The image, and the screen window that the camera sees it through.
 struct Screen {
   // The image's pixels across and down.
   base::math::Vector2f<base::math::Raster> resolution{1.0F, 1.0F};
@@ -75,7 +75,7 @@ struct Shutter {
   // Whether motion blur is enabled or disabled.
   contract::product::MotionBlur motion_blur =
       contract::product::MotionBlur::kEnabled;
-  // Where the frame is within the shutter, a uniform in [0, 1).
+  // How far through the shutter the frame lies, in [0, 1).
   float uniform = 0.0F;
 };
 
@@ -134,8 +134,8 @@ base::math::Transformd<base::math::World, base::math::World> Translation(
                                                                 offset.z());
 }
 
-// One to three motion samples. The first is an invertible transform. The
-// others are the first, translated by up to a kilometer along each axis.
+// One to three motion samples. The first is a transform that has an inverse.
+// The others are the first, moved by up to a kilometer along each axis.
 fuzztest::Domain<Motion> Motions() {
   return fuzztest::Map(
       [](const base::math::Transformd<base::math::Camera, base::math::World>&
