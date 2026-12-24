@@ -54,8 +54,10 @@
 //
 // A mesh whose orientation is leftHanded lists them clockwise. umbra swaps the
 // last two points of each of its triangles, so on a device every triangle is
-// counterclockwise. A mesh is seen from its front only, unless it is
-// double-sided.
+// counterclockwise. USD says of each mesh whether its back is to be seen too
+// (doubleSided). The devices hold the answer, and none reads it as it renders.
+// So every mesh is seen from both sides
+// (include/umbra/contract/prim/prototype.h).
 //
 // The normal of a triangle is the direction straight out of its front. The
 // cross product of two edges points that way
@@ -160,7 +162,7 @@ struct SourceMesh {
   std::vector<std::vector<base::math::Pointf<base::math::Object>>> point_motion;
   // Every primvar of every interpolation, `points` and `normals` included.
   std::vector<SourcePrimvar> primvars;
-  // Whether the mesh is seen from its back as well as its front.
+  // Whether the scene asks for the back of the mesh to be seen too.
   scene::Sidedness sidedness = scene::Sidedness::kSingleSided;
 };
 

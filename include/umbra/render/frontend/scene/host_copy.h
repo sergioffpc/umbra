@@ -283,7 +283,7 @@ struct Mesh {
   // Its other primvars, at the rates
   // include/umbra/render/frontend/delegate/mesh.h converts them to.
   std::vector<Primvar> primvars;
-  // Whether the back of its triangles is seen.
+  // Whether the scene asks for the back of its triangles to be seen too.
   Sidedness sidedness = Sidedness::kSingleSided;
   // Its materials, by the ids the commit assigns. Its own comes first, then
   // those of its GeomSubsets, sets of its faces, that bind one.
@@ -405,8 +405,10 @@ struct Light {
     // Its portals, by the ids the commit assigns.
     HostBuffer<contract::prim::LightId> portals;
   };
-  // An opening that guides the sampling of the dome lights that target it. It
-  // emits nothing. It holds no pointer, so it is the device's own type.
+  // An opening that the dome lights that target it shine through. It emits
+  // nothing, and no device samples with it
+  // (include/umbra/contract/prim/light.h). It holds no pointer, so it is the
+  // device's own type.
   using Portal = contract::prim::Light::Portal;
   // What it is, with its size.
   using Shape =
@@ -421,9 +423,9 @@ struct Light {
   base::quantity::Nits<float> intensity{1.0F};
   // The exposure E.
   base::quantity::Stops<float> exposure{0.0F};
-  // Whether its emission is divided by its size. The size is its area, or
-  // its solid angle for a distant light. So its power does not change with
-  // its size.
+  // Whether its emission is divided by its size: its area, or for a distant
+  // light a number that its angle gives, so that a larger light gives no more
+  // light (include/umbra/render/frontend/delegate/light.h).
   Normalization normalization = Normalization::kUnnormalized;
   // The color it emits, in ACEScg.
   Color color{.rgb = {1.0F, 1.0F, 1.0F}};
