@@ -29,7 +29,7 @@ using ::umbra::base::diagnostic::testing::LoggedMessage;
 
 // An enabled message reaches the sink as it was logged. A warning from the
 // GPU arrives with its level, its component and the caller's source line.
-// Core formats only the message's arguments. The sink adds the rest.
+// The log puts the arguments into the message, and adds nothing else.
 TEST(LogTest, AnEnabledMessageReachesTheSinkUnformatted) {
   const LogCapture capture;
   const std::uint32_t line = __LINE__ + 1;
