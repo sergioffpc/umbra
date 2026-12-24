@@ -1,36 +1,57 @@
 # image
 
-The `image` module makes the image that a render product becomes, once its
-film is folded. It converts the film's light to ACEScg, denoises the color,
-and writes the product's OpenEXR file. It also holds the display, which
-shows a product while it renders. The module uses no OpenUSD and no Hydra.
+How a finished render becomes an image file. The coordinator node, the process
+that directs a render, adds up what the render nodes send into a product film:
+the memory that holds one image while it renders
+([film_layout.h](../../../include/umbra/contract/film/film_layout.h)). This
+module takes it from there.
 
-The coordinator node of `run` denoises, writes and shows the products
-through `image`. `apps/umbra` implements the display with tev
-(`apps/umbra/tev.h`).
+## From a film to a file
 
-The module depends on `core`, `quantity`, `identity`, `diagnostic`, `math`
-and `colorimetry`, of `base`, and on `product`, of `contract`. It also
-depends on two bridges:
+1. **Color.** A film holds light as CIE XYZ. The module turns it into ACEScg,
+   the red, green and blue of the image files.
+2. **Denoise.** The color still has noise, the grain of a render with few
+   samples. When the product asks for a denoised color, the module computes one
+   with Open Image Denoise, on the CPU.
+3. **File.** The module writes the product's OpenEXR file: the pixels, and what
+   a later program needs to know of them. That is the names of the channels,
+   what the colors mean, where the camera stood, the time code and the frame
+   rate.
 
-- `umbra::base::bridge::oidn`, the OIDN bridge, which denoises;
-- `umbra::base::bridge::oiio`, the OpenImageIO bridge, which writes the
-  products' OpenEXR files.
+The module also holds the display, the interface through which a viewer shows an
+image while it still renders.
 
-Public headers (`include/umbra/coordinator/image/`). The test of
-`film_color.h` is in `tests/coordinator/image/`.
+The coordinator node calls the module: `src/coordinator/run/frame_write.h` for
+the denoise and the file, and `src/coordinator/run/film_display.h` for the
+display. `apps/umbra/tev.h` implements the display with the viewer tev.
 
-- `film_color.h`: where a film's light, in CIE XYZ, becomes ACEScg. The
-  change comes before the denoise, the display and the product's file.
-  `ShowPlane` makes the change. The `FilmValue` of `product` says which
-  planes hold light (`include/umbra/contract/product/film_value.h`).
-- `denoiser.h`: the denoise through Open Image Denoise. It covers the GPUs
-  a render may denoise on and the one it chooses, the three filters, the
-  buffers and the progress.
-- `product_file.h`: a render product's OpenEXR file.
-- `channels.h`: the names of the channels of a var's layer.
-- `frame_rate.h`: the stage's frame rate, as the exact fraction the file
-  records, a `quantity::Rational`.
-- `display.h`: `Display`, which shows the products while they render, one
-  at a time. tev implements it. A local render feeds it from its render
-  buffers. A distributed render feeds it the product film after each fold.
+## The module
+
+It depends on these modules:
+
+- `core`, `quantity`, `identity`, `diagnostic`, `math` and `colorimetry`, of
+  `base`;
+- `product`, of `contract`;
+- `umbra::base::bridge::oidn`, the bridge to Open Image Denoise;
+- `umbra::base::bridge::oiio`, the bridge to OpenImageIO, which writes the
+  OpenEXR files.
+
+It uses no OpenUSD and no Hydra.
+
+Public headers (`include/umbra/coordinator/image/`):
+
+- `film_color.h`: `ShowPlane`, which turns the light of a film into ACEScg. This
+  file owns when that happens, and why so late.
+- `denoiser.h`: `Denoiser`. This file owns what denoising is, and how the albedo
+  and the normal help it. A `Denoiser` can also run on a GPU. The coordinator
+  node has no GPU to give it.
+- `product_file.h`: `WriteProduct`, which writes a render product's file. This
+  file says what is in it, and what happens when the write fails.
+- `channels.h`: `ChannelNames`, the names of a render var's channels, the same
+  in the file and on the display.
+- `frame_rate.h`: `FrameRateOf`, which turns the stage's rate into the exact
+  fraction that the file holds.
+- `display.h`: `Display`, which shows the products while they render, one at a
+  time.
+
+The tests are in `tests/coordinator/image/`. They cover `film_color.h`.

@@ -1,19 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a frame rate is worked out as a fraction:
-// 1. Snap a rate within 0.002 of an NTSC rate to that rate. The NTSC rates
-//    are k × 1000/1001, for k in 24, 30, 48, 60 and 120. This step comes
-//    first, since the closest fraction of a rounded 23.976 is 2997/125, not
-//    24000/1001.
-// 2. Otherwise expand the rate x as a continued fraction,
-//    x = a₀ + 1/(a₁ + 1/(a₂ + …)). Its convergents pₙ/qₙ follow
-//    pₙ = aₙ·pₙ₋₁ + pₙ₋₂ and qₙ = aₙ·qₙ₋₁ + qₙ₋₂. Each convergent is the
-//    best approximation of x for its denominator. The expansion stops
-//    before the next convergent's denominator would pass 1000.
-// 3. Compare the last convergent with the semiconvergent
-//    (pₙ₋₁ + k·pₙ)/(qₙ₋₁ + k·qₙ), for the largest k that keeps the
-//    denominator at most 1000. The closest fraction is one of the two.
+// How a rate, a decimal number, becomes a fraction.
+//
+// 1. The NTSC rates come first. They are 24, 30, 48, 60 and 120, each slowed by
+//    1000/1001. A rate within 0.002 of one of them becomes that one. This is
+//    also how close OpenEXR's own guessExactFps asks a rate to be. The step has
+//    to come first: as a decimal, 23.976 is 2997/125 exactly, so step 2 would
+//    never find 24000/1001.
+// 2. Any other rate becomes the closest fraction whose denominator, the number
+//    below the line, is at most 1000. The steps below find it without trying
+//    all 1000 denominators.
+//
+// Continued fractions. Take the rate 23.98.
+//
+// - Its whole part is 23, and 0.98 is left. The first fraction is 23/1.
+// - 0.98 is 1/1.0204..., and the whole part of 1.0204... is 1. The second
+//   fraction is 23 + 1/1 = 24/1.
+// - 0.0204... is left, which is 1/49. The third fraction is
+//   23 + 1/(1 + 1/49) = 1199/50. Nothing is left, so it is exact.
+//
+// Each step takes the whole part, a term, and turns the rest upside down. A
+// number written so is a continued fraction:
+//
+//   x = a₀ + 1/(a₁ + 1/(a₂ + …))
+//
+// The fractions on the way, here 23/1, 24/1 and 1199/50, are its convergents.
+// Each comes closer to x than any fraction with a smaller denominator. The
+// convergent pₙ/qₙ follows from its term aₙ and the two convergents before it:
+//
+//   pₙ = aₙ·pₙ₋₁ + pₙ₋₂,   qₙ = aₙ·qₙ₋₁ + qₙ₋₂
+//
+// The limit. The steps stop before a denominator would pass 1000. The last
+// convergent may then not be the closest fraction. Take the rate 12.0006. Its
+// first convergent is 12/1. The rest is 0.0006, or 1/1666.7, so the next
+// denominator would be 1666. Between the two lie fractions made with a smaller
+// term k in place of 1666, the semiconvergents:
+//
+//   (pₙ₋₁ + k·pₙ) / (qₙ₋₁ + k·qₙ)
+//
+// The largest k that keeps the denominator within 1000 gives 12001/1000, which
+// is 12.001. It is wrong by 0.0004, and 12/1 by 0.0006, so 12001/1000 is the
+// answer. The closest fraction is always one of these two: the last convergent,
+// or the semiconvergent of the largest k.
 
 #include "umbra/coordinator/image/frame_rate.h"
 
@@ -30,9 +59,9 @@ namespace {
 
 using ::umbra::base::quantity::Rational;
 
-// Returns the NTSC rate within 0.002 of `rate`, if any. An NTSC rate is a
-// film or television rate of k frames per second, slowed by 1000/1001.
-// Color NTSC broadcast needed that slowdown.
+// Returns the NTSC rate within 0.002 of `rate`, if any. An NTSC rate is a whole
+// number of frames per second, slowed by 1000/1001
+// (include/umbra/base/quantity/rational.h).
 std::optional<Rational> NtscRateOf(double rate) {
   constexpr std::array<std::int32_t, 5> kBases{24, 30, 48, 60, 120};
   constexpr double kTolerance = 0.002;
@@ -57,21 +86,20 @@ struct Fraction {
   double denominator = 1.0;
 };
 
-// The largest denominator of a frame rate's fraction. Every decimal of
-// three places is exact over it.
+// The largest denominator of a frame rate's fraction. Every decimal of up to
+// three places is exact with it, as a number of thousandths.
 constexpr double kMaxDenominator = 1000.0;
 
 // Returns the fraction closest to `value`, a rate above 0, whose
-// denominator is at most kMaxDenominator. The result is the last convergent
-// of the continued fraction, or the semiconvergent past it, whichever is
-// closer.
+// denominator is at most kMaxDenominator. See Continued fractions, at the top
+// of this file.
 Fraction ClosestFractionOf(double value) {
-  // The convergents pₙ₋₁/qₙ₋₁ and pₙ/qₙ, seeded with p₋₂/q₋₂ = 0/1 and
-  // p₋₁/q₋₁ = 1/0.
+  // The last two convergents, pₙ₋₁/qₙ₋₁ and pₙ/qₙ. Before the first term, 0/1
+  // and 1/0 stand in for them, so that the term a₀ gives a₀/1.
   Fraction before{.numerator = 0.0, .denominator = 1.0};
   Fraction last{.numerator = 1.0, .denominator = 0.0};
-  // Returns (pₙ₋₁ + steps·pₙ)/(qₙ₋₁ + steps·qₙ). With steps = aₙ₊₁ it is
-  // the next convergent. With fewer steps it is a semiconvergent.
+  // Returns (pₙ₋₁ + steps·pₙ)/(qₙ₋₁ + steps·qₙ): the next convergent when
+  // `steps` is the next term, and a semiconvergent when it is smaller.
   const auto advance = [&before, &last](double steps) {
     return Fraction{
         .numerator = before.numerator + (steps * last.numerator),
@@ -87,15 +115,15 @@ Fraction ClosestFractionOf(double value) {
     }
     before = last;
     last = next;
-    // An exact fraction ends the expansion.
+    // Nothing is left: the fraction is exact.
     const double fraction = remainder - term;
     if (fraction <= 0.0) {
       break;
     }
     remainder = 1.0 / fraction;
   }
-  // The semiconvergent of the most steps of qₙ that fit. The loop's first
-  // iteration always fits, so qₙ is at least 1.
+  // The semiconvergent of the largest k that fits. The loop's first
+  // denominator is 1, which always fits. So qₙ is at least 1 here.
   const double steps =
       std::floor((kMaxDenominator - before.denominator) / last.denominator);
   const Fraction semi = advance(steps);
@@ -110,9 +138,10 @@ Fraction ClosestFractionOf(double value) {
 
 std::optional<Rational> FrameRateOf(
     base::quantity::TimeCodesPerSecond time_codes_per_second) {
-  // Above this rate, frames = rate × seconds could pass 2³¹.
+  // The numerator is about the rate times the denominator, so at most
+  // 10⁶ × 1000 = 10⁹. That fits the 32 bits of a Rational's numerator.
   constexpr double kMaxRate = 1e6;
-  // The rate as a number, which the fraction is fitted to.
+  // The rate as a plain number, for the arithmetic below.
   const double rate = time_codes_per_second.Value();
   if (!std::isfinite(rate) || rate <= 0.0 || rate > kMaxRate) {
     return std::nullopt;

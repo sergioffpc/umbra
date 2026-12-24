@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The display's one out-of-line member. It gives the display's vtable one
-// home. The interface is in include/umbra/coordinator/image/display.h.
+// The destructor of Display, the one member that is not in its header. It gives
+// the class's vtable one home, this file.
+// include/umbra/coordinator/image/display.h explains the display.
 
 #include "umbra/coordinator/image/display.h"
 

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a film's plane becomes a var's pixels. The theory is in
-// include/umbra/coordinator/image/film_color.h.
+// How a plane of a film becomes the pixels of its render var.
+// include/umbra/coordinator/image/film_color.h says why.
 //
-// 1. ShowPlane copies a plane that holds what its var shows.
-// 2. ShowPlane reads a plane of XYZ four floats at a time: a pixel's light
-//    and its alpha. The light goes through the matrix of
-//    base::colorimetry::ToAcescg. The alpha stays as it is.
+// 1. A plane that holds what its var shows is copied.
+// 2. A plane of light holds four floats per pixel: X, Y, Z and the alpha. For
+//    each pixel, base::colorimetry::ToAcescg turns X, Y and Z into red, green
+//    and blue. The alpha, the share of the pixel that is covered, stays as it
+//    is.
 
 #include "umbra/coordinator/image/film_color.h"
 

@@ -1,76 +1,128 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The denoise of a render product's color. Open Image Denoise
-// (`umbra::base::bridge::oidn`) computes the denoised color from the color, the
-// albedo and the normal. It denoises the whole image, once the devices have
-// rendered it. It runs on OIDN's CUDA device on a GPU of the render, or on
-// OIDN's CPU device. The CPU device's arena takes the process's oneTBB threads
+// The denoiser: it removes the noise from the color of a render product, once
+// the image is whole. The result is the denoised color, a render var of its own
+// (include/umbra/contract/product/render_vars.h). This file owns what denoising
+// is, and what the images are that help it, the denoise features.
+//
+// The problem. A pixel's color is the mean of many samples. Each sample is a
+// random try at the light that the pixel receives, so the mean is a little too
+// high or a little too low, by chance. Two pixels of one evenly lit wall then
+// come out different, and the eye sees grain. That is noise. It fades slowly:
+// halving it takes four times the samples
+// (include/umbra/render/backend/sampler/sampler.h). At the number of samples
+// that a render has time for, some noise is often left.
+//
+// What denoising does. The errors of neighboring pixels are by chance too, some
+// up and some down. So a mean over several pixels of the same wall holds less
+// error than each pixel alone. Denoising replaces each pixel by a blend of
+// similar pixels near it.
+//
+// The word "similar" is the hard part. Below is a row of 8 pixels of one color
+// channel. A dark wall, whose true value is 2, meets a bright one, whose true
+// value is 8:
+//
+//                               dark wall      │    bright wall
+//   true value             2    2    2    2    │  8    8    8    8
+//   noisy render           1    3    2    2    │  9    6    8    9
+//   mean of all neighbors  2.0  2.0  2.3  4.3  │  5.7  7.7  7.7  8.5
+//   mean within the wall   2.0  2.0  2.3  2.0  │  7.5  7.7  7.7  8.5
+//
+// The two last rows give each pixel the mean of itself and of the pixels beside
+// it. The third row takes them all. It smooths the walls, and also smears the
+// edge between them: 4.3 and 5.7 belong to neither wall. The fourth row stops
+// at the edge, so the edge stays sharp. A good denoiser has to know where to
+// stop, and it sees only the noisy image. A step from one pixel to the next may
+// be a real edge, or noise.
+//
+// Denoise features. Two other images show where the real edges are. Both
+// describe the first hit, the first surface that a camera's ray meets:
+//
+// - The albedo is the share of the light that the surface sends back, for red,
+//   green and blue. It shows the textures, such as the letters on a poster.
+// - The normal is the direction that the surface faces. It shows the shapes,
+//   such as the corner where two walls of the same color meet.
+//
+// Neither depends on the light that reaches the surface, which is where most of
+// the noise comes from. So the two are far cleaner than the color after the
+// same samples. A step in the color that is also in the albedo or in the normal
+// is likely an edge. A step in the color alone is likely noise, or a shadow.
+//
+// The denoise features keep a little noise of their own. The rays of one pixel
+// may meet different surfaces: at the edge of an object, out of focus, or on
+// something that moves. So each of the two images is denoised first, on its
+// own. That step is the prefilter, and it gives the clean images that the
+// denoise of the color uses.
+//
+// How the denoiser learned to blend. umbra uses Open Image Denoise (OIDN),
+// Intel's library. No person wrote its rule for which pixels are similar. The
+// rule is a neural network: a long calculation, always the same steps, with
+// very many constants in it, its weights. The weights come from training, which
+// Intel did before it released the library:
+//
+// 1. Take two renders of the same view: a noisy one with few samples, and a
+//    clean one with very many.
+// 2. Run the network on the noisy render, and compare the result with the clean
+//    render.
+// 3. Change the weights a little, so that the result comes closer.
+// 4. Repeat, over many images.
+//
+// umbra only runs the network, with the weights that the library ships. The
+// network is convolutional: it works in many layers, and each layer computes a
+// pixel's new numbers from a square of 3 × 3 pixels of the layer before. Some
+// layers halve the image, so that their 3 × 3 pixels span more of it. After all
+// the layers, one pixel of the result depends on about 200 × 200 pixels of the
+// render.
+//
+// That is why the denoise waits for the whole image. It runs once per product,
+// after the coordinator node, the process that directs the render, has folded
+// the last sample of every pixel into the product film
+// (include/umbra/contract/film/film_layout.h).
+//
+// The three filters. In OIDN, a filter is a network with its settings and its
+// images. One denoise runs three:
+//
+//   noisy albedo ──▶ prefilter ──▶ clean albedo ──┐
+//   noisy normal ──▶ prefilter ──▶ clean normal ──┼─▶ color filter ──▶ denoised
+//   noisy color ──────────────────────────────────┘                    color
+//
+// The color filter has three settings:
+//
+// - Its albedo and normal are clean (cleanAux). The filter then follows them
+//   fully, and keeps all their detail. Any noise in them would also show in the
+//   result, which is why the prefilters run first.
+// - Its color is HDR (high dynamic range): light with no upper bound, and not a
+//   value from 0 to 1 for a screen.
+// - Its quality is high, the one that OIDN advises for final images.
+//
+// What the result is not. A denoised pixel is a good guess, and not a
+// measurement. The mean of a pixel's samples is wrong only by chance, and more
+// samples bring it to the true value. The denoiser may be wrong in another way:
+// it can smooth away a faint detail that looked like noise, or leave a blotch
+// where the noise was too strong. So it gives up exactness for smoothness. For
+// that reason the denoised color is a var beside the color, and never replaces
+// it.
+//
+// Two more things set the denoised color apart from the color:
+//
+// - OIDN takes a negative number in the color as 0, and gives none back. The
+//   color may hold one, for a color outside ACEScg's triangle
+//   (include/umbra/base/colorimetry/colorimetry.h).
+// - A filter works on three channels. The alpha, the share of the pixel that is
+//   covered, is copied from the color.
+//
+// Where it runs. OIDN can run on a GPU or on the CPU, and a Denoiser is made
+// for either. The coordinator node has no render devices
+// (docs/adr/0035-only-the-render-node-renders.md), and makes its Denoiser on
+// the CPU (src/coordinator/run/frame_write.h). There OIDN works on the threads
+// of oneTBB, the pool that all of umbra shares
 // (docs/adr/0001-onetbb-thread-pool.md).
-//
-// Why a render is noisy. A pixel's color is a Monte Carlo estimate: the mean
-// of N samples of the radiance through the pixel. Radiance is the flux a ray
-// carries per unit projected area and per unit solid angle, in W/(m²·sr) (see
-// include/umbra/render/frontend/delegate/light.h). Monte Carlo is in
-// include/umbra/render/backend/sampler/sampler.h. The estimate is unbiased, but
-// its standard deviation falls only as σ/√N. Here σ is the standard deviation
-// of one sample. Halving the noise takes four times the samples. At the samples
-// per pixel a render can afford, neighboring pixels that should be alike differ
-// by that random error. The eye sees the error as grain.
-//
-// What a denoiser does. A denoiser estimates, from the noisy image, the image
-// the render converges to as N → ∞. Each output pixel is a weighted average
-// of the noisy pixels around it. The weights keep apart what the scene keeps
-// apart: a shadow's edge, a texture's detail, a silhouette. The weights
-// average what is the same surface under the same light. The denoiser trades
-// the estimate's variance for bias. The denoised pixel is not an unbiased
-// estimate of the pixel's value. Its error is detail smoothed away, or a
-// blotch where the noise was too strong. That error shrinks as N grows, but
-// not to 0 the way the variance does. So the denoised color is a render var
-// of its own, beside the color, never in its place.
-//
-// A learned denoiser. Open Image Denoise's filters are convolutional neural
-// networks. They are trained on pairs of renders of many scenes: one at few
-// samples per pixel, one converged. Training sets the network's weights so
-// that, given the noisy image, the network predicts the converged one. At a
-// render, the network runs once over the image. It knows nothing of the scene
-// but what its input images show. Each output pixel depends on the input
-// pixels within the network's receptive field, many pixels wide. So the
-// image is denoised whole, never while the passes render. The devices first
-// render every sample pass, and their films are merged.
-//
-// Why albedo and normal help. The color mixes two things that a denoiser
-// treats differently:
-//
-// - the surface's own detail (its texture, its geometric edges), which must
-//   stay sharp;
-// - the light that reaches the surface, whose noise must be averaged away.
-//
-// The albedo is the diffuse reflectance of the first hit. The normal is the
-// first hit's shading normal, in world space. Both are auxiliary features of
-// the first hit only. They hold the texture and the edges with none of the
-// lighting. So they converge in far fewer samples than the color. Their only
-// noise comes from what a pixel's samples see differently: antialiasing at
-// an edge, depth of field, motion blur. With them, the network tells a
-// texture's detail from noise, since the detail is present in the albedo and
-// the noise is not. It tells a crease, present in the normal, from a lighting
-// blotch. Cross-bilateral filtering has the same idea: its weights compare
-// such features rather than the noisy color. OIDN learns the filter instead.
-//
-// Clean auxiliary images. The color filter is told that its albedo and normal
-// are noise-free (OIDN's cleanAux). So the filter trusts them fully and keeps
-// their detail. For that to hold, a prefilter first denoises each of them. A
-// prefilter is a filter of its own, whose only input is that image. The color
-// filter runs in HDR mode, since the color is radiance, unbounded above. It is
-// not a display value in [0, 1]. The color filter runs at high quality, the
-// slowest of OIDN's networks, since a render product is written once. OIDN
-// filters three channels. The color's alpha, its coverage, is copied, not
-// denoised.
 //
 // Sources:
 // - Intel, "Intel Open Image Denoise", https://www.openimagedenoise.org;
-//   the RT filter, its prefiltering of the auxiliary images and its
-//   cleanAux and hdr parameters.
+//   the RT filter, its prefiltering of the auxiliary images, and its
+//   cleanAux, hdr and quality parameters.
 // - Chakravarty R. Alla Chaitanya, Anton S. Kaplanyan, Christoph Schied,
 //   Marco Salvi, Aaron Lefohn, Derek Nowrouzezahrai and Timo Aila,
 //   "Interactive Reconstruction of Monte Carlo Image Sequences using a
@@ -99,9 +151,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::image {
 
-// A GPU that a render uses, on which the render may denoise its products.
+// A GPU that a denoiser may run on.
 struct Gpu {
-  // The GPU's CUDA ordinal.
+  // The number that CUDA, NVIDIA's interface to its GPUs, gives the GPU.
   base::identity::CudaOrdinal cuda_ordinal{};
   // umbra's name for the GPU ("gpu0").
   std::string name;
@@ -115,49 +167,50 @@ struct DenoiseDevice {
   std::string name;
 };
 
-// Chooses where the products' color is denoised among the render's GPUs. The
-// choice is the GPU of the lowest CUDA ordinal, or the CPU when `gpus` is
-// empty. One device denoises every product, so the choice is stable across
-// frames.
+// Chooses where a denoiser runs: on the GPU of `gpus` with the lowest CUDA
+// ordinal, or on the CPU when `gpus` is empty. The order of `gpus` does not
+// matter. The coordinator node gives no GPU, so its denoiser runs on the CPU.
 [[nodiscard]] DenoiseDevice DenoiseDeviceOf(std::span<const Gpu> gpus);
 
-// The images of a denoise, in float32, over the same width × height pixels.
-// The pixels run row by row from the top left. The caller owns every span.
-// Each span holds exactly width × height pixels of its channels, or Denoise
-// fails.
+// The images of one denoise: three that it reads and one that it writes. All
+// cover the same width × height pixels, row by row from the top left. The
+// caller owns their memory. Denoise fails when a span does not hold exactly
+// width × height pixels of its channels.
 struct DenoiseImages {
-  // The pixels of a row, then the rows, each above 0: the size of the
-  // product's data window.
+  // The width and the height in pixels, each above 0. They are those of the
+  // product's data window, the pixels that the product holds
+  // (include/umbra/contract/product/image.h).
   base::math::Vector2i<base::math::Raster> size;
-  // The noisy color, RGBA. RGB is linear ACEScg radiance, unbounded above.
-  // The alpha is the coverage, in [0, 1].
+  // The noisy color, four floats per pixel. The first three are the light in
+  // ACEScg, with no upper bound. The fourth is the alpha, the share of the
+  // pixel that is covered, from 0 to 1.
   std::span<const float> color;
-  // The albedo, RGB: the diffuse reflectance of the first hit, in [0, 1].
-  // The albedo is noisy too, as a pixel's samples may see different surfaces.
+  // The noisy albedo of the first hit, three floats per pixel, for red, green
+  // and blue. Each is from 0 to 1.
   std::span<const float> albedo;
-  // The normal, RGB: the shading normal of the first hit, in world space.
-  // Each component is in [-1, 1]. The normal is noisy as the albedo is.
+  // The noisy normal of the first hit, three floats per pixel, x, y and z in
+  // world space. Each is from −1 to 1. It is the mean of the geometric normals
+  // that the pixel's samples meet, and may be shorter than 1.
   std::span<const float> normal;
-  // The denoised color, RGBA. Its alpha is the color's, copied.
+  // Where the denoised color goes, laid out as the color. Its alpha is the
+  // color's.
   std::span<float> output;
 };
 
-// A denoiser: an OIDN device and its filters. Creating the device and its
-// filters is costly, so a denoiser is created once and reused for every
-// denoise. Each denoise runs three RT filters:
+// The denoiser: the OIDN device, where OIDN computes, and the three filters.
+// Making them is slow, so a run makes one Denoiser and uses it for every
+// product.
 //
-// 1. A prefilter denoises the albedo.
-// 2. A prefilter denoises the normal.
-// 3. The color filter denoises the color, as an HDR image at high quality,
-//    with those clean auxiliary images.
-//
-// The denoiser's buffers live in the device's memory. The denoiser
-// reallocates them only when the size of the images changes. One denoise
-// runs at a time. The denoiser returns its errors and never prints them.
+// The denoiser copies the images into memory of its own on the OIDN device. It
+// allocates that memory again only when the size of the images changes. One
+// denoise runs at a time. The denoiser returns its errors and never prints
+// them.
 class Denoiser {
  public:
-  // Creates a denoiser on `device`. Fails with kUnavailable, with OIDN's
-  // cause, when OIDN cannot create the device or its filters.
+  // Creates a denoiser on `device`. Fails with OIDN's cause when OIDN cannot
+  // create the device or its filters: kUnavailable when OIDN gives no reason,
+  // when memory runs out or when the hardware is not supported, and kInternal
+  // for anything else.
   [[nodiscard]] static std::expected<std::unique_ptr<Denoiser>,
                                      base::core::Error>
   Create(const DenoiseDevice& device);
@@ -168,12 +221,12 @@ class Denoiser {
   Denoiser& operator=(Denoiser&&) = delete;
   ~Denoiser();
 
-  // Denoises `images` into their output. Each of the three filters counts a
-  // third of width × height pixels into `progress`. Fails with kInternal
-  // when width or height is not above 0, or a span of `images` does not hold
-  // width × height pixels. Otherwise fails with OIDN's cause: kUnavailable
-  // when memory runs out or the hardware is not supported, kInternal for
-  // anything else.
+  // Denoises `images` into their output, and waits for the result. It counts
+  // width × height pixels into `progress` in all. Fails:
+  // - with kInternal, when the width or the height is not above 0, or when a
+  //   span of `images` does not hold width × height pixels;
+  // - with OIDN's cause, when OIDN fails: kUnavailable when memory runs out or
+  //   the hardware is not supported, and kInternal for anything else.
   [[nodiscard]] std::expected<void, base::core::Error> Denoise(
       const DenoiseImages& images, base::diagnostic::ProgressPhase& progress);
 
@@ -181,8 +234,8 @@ class Denoiser {
   // defines it, so that no OIDN type reaches this header.
   struct State;
 
-  // Takes `state`, whose filters are created. Create is the way to build a
-  // denoiser. This constructor is public only for std::make_unique.
+  // Takes `state`, whose filters exist. Callers use Create instead. This
+  // constructor is public only for std::make_unique.
   explicit Denoiser(std::unique_ptr<State> state);
 
  private:
