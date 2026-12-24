@@ -1,55 +1,62 @@
 # checkpoint
 
-The `checkpoint` module holds a run's checkpoint
-(`docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md`). It says what the
-checkpoint holds, writes its file, and reads the file back to resume the
-run. The file is in the run directory, which `directory` owns
-(`include/umbra/coordinator/directory/run_directory.h`).
+A run's checkpoint: the file from which a stopped render goes on
+([ADR 0026](../../../docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md)). A
+render may take hours, and its process may end before that. So the coordinator
+node, the process that directs the render, saves the frame in progress to a file
+every 15 minutes, and as the run suspends. This module says what the checkpoint
+holds, writes the file, and reads it back. The module `run` decides when to
+write it (`src/coordinator/run/checkpoints.h`).
 
-The module does these things:
+## From a stop to a resumed run
 
-- It names the states of a run, and takes the requests that suspend or
-  cancel the run.
-- It writes the checkpoint of the frame in progress as one multipart
-  OpenEXR file, and reads it back.
-- It deletes nothing in the run directory but the checkpoint of a run that
-  ends.
-- It refuses a resume whose run changed, and names what changed.
+1. A signal asks the run to suspend. `apps/umbra` hands it to `RunControl`, and
+   the coordinator node reads the request there.
+2. The coordinator node gives the module the frame in progress: the film of each
+   product, with the passes that it holds.
+3. The module writes the frame, with the run's identity, to the file
+   `checkpoint` in the run directory. It replaces the last checkpoint only once
+   the new one is whole on the disk.
+4. The user runs the same command again. The module reads the file, and compares
+   the run's identity with the one it has now. It refuses to resume when they
+   differ, and names what changed.
+5. The module finds the frame to go on from. The coordinator node renders the
+   passes that the checkpoint lacks, and then the frames after it.
 
-The module writes and reads the file through `bridge::oiio`. It depends on
-`core` and `quantity`, on that bridge, and on `film`, `product` and
-`provenance`, of `contract`. It holds no OpenUSD and no Hydra. So the
-coordinator node of `run`, which links no Hydra, writes and reads the file
-(`include/umbra/coordinator/run/coordinator_node.h`). `apps/umbra` hands a run's
-signals to the `RunControl` of `checkpoint.h`.
+A run that crashes skips steps 1 to 3. It goes on from the last checkpoint
+written while it rendered.
+
+The identity covers umbra's build, the scene, its render settings and its
+layers. It does not cover the textures or the color configuration, so a change
+to one of them between the two runs goes unnoticed (`resume.h`).
+
+## The module
+
+The module writes and reads the file through the OpenImageIO bridge,
+`bridge::oiio`. It also depends on `core` and `quantity`, of `base`, and on
+`film`, `product` and `provenance`, of `contract`. It links neither OpenUSD nor
+Hydra, so the coordinator node, which links no Hydra, can use it.
+
+In the run directory, which `directory` owns, the module deletes only the
+checkpoint and its temporary file.
 
 Public headers (`include/umbra/coordinator/checkpoint/`):
 
-- `checkpoint.h`: a run's state, and its checkpoint. It owns the theory of
-  both.
-  - The states of a run, and `RunControl`, which asks a run to suspend or
-    cancel.
-  - What a checkpoint holds: each product frame's film, with its pass
-    ranges. The coordinator node takes them from its product films.
-    `checkpoint_file.h` writes the checkpoint.
-- `checkpoint_file.h` owns the file's layout. Each product of the frame in
-  progress has one part per render var, and every header holds the run's
-  identity. The identity holds the run's `Build`
-  (`include/umbra/base/core/build.h`). The file records the build's version,
-  and its commit abbreviated.
-  - `WriteCheckpoint` writes the file beside the old one, and renames it
-    over the old one.
-  - `RemoveCheckpoint` removes the file.
-  - `CanonicalScenePath` is the part of the identity the program gathers.
-    The layers' digests come from the `DigestLayers` of `provenance`
+- `checkpoint.h` owns what a run is, its states, and what a checkpoint holds.
+  - `RunControl` carries the request to suspend or cancel, from a signal handler
+    to the coordinator node.
+  - `CheckpointFrame` is the frame in progress, with a `CheckpointProduct` per
+    product and a `CheckpointVar` per render var.
+- `checkpoint_file.h` owns the file's layout, and what a crash leaves on the
+  disk.
+  - `WriteCheckpoint` writes the file, and `RemoveCheckpoint` removes it.
+  - `CheckpointIdentity` is what the file says of its run. The digests of the
+    layers come from `provenance`
     (`include/umbra/contract/provenance/stage_identity.h`).
-- `resume.h` reads a checkpoint back and checks it.
+  - `CanonicalScenePath` gives every spelling of a scene's path the same path.
+- `resume.h` owns how a run goes on.
   - `ReadCheckpoint` reads the file.
-  - `CheckSameRun` compares the identity with the run's identity now, part
-    by part. It compares the two builds' commits abbreviated, as the file
-    records them. It also compares the textures' sizes and times on the
-    disk.
-  - `FirstFrameToRender` finds where the resumed run starts among the
-    frames to render.
+  - `CheckSameRun` compares the run's identity in the file with the one now.
+  - `FirstFrameToRender` finds the frame in progress among the frames to render.
 
 The tests are in `tests/coordinator/checkpoint/`.

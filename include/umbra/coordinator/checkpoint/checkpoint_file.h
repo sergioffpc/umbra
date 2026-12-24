@@ -1,44 +1,68 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The checkpoint of a run as a file. The file is `checkpoint` in the run
-// directory (include/umbra/coordinator/directory/run_directory.h), one
-// multipart OpenEXR file (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
-// docs/adr/0030-a-run-writes-into-its-own-directory.md). This header owns
-// the file's layout. include/umbra/coordinator/checkpoint/checkpoint.h says
-// what a checkpoint holds, and why.
+// The checkpoint of a run as a file: its layout, and how it is written and
+// removed. This file owns the layout. What a checkpoint is, what it holds and
+// why is in include/umbra/coordinator/checkpoint/checkpoint.h.
 //
-// The file holds one frame, the frame in progress, since frames render one
-// after another (docs/adr/0036-frames-render-one-after-another.md). For each
-// product of that frame, the file has these parts:
-// 1. one part of the product's count plane, the samples of each pixel;
-// 2. one part per render var.
+// The file is named `checkpoint`, in the run directory
+// (include/umbra/coordinator/directory/run_directory.h,
+// docs/adr/0030-a-run-writes-into-its-own-directory.md).
 //
-// A part is named "<product>/<var>", the product by its index in the render
-// settings. Examples are "0/color", and "0/umbra:samples" for the counts
-// (kSamplesVar). Each part is a float32 image over the product's data
-// window, compressed with ZIP. The image holds the var's channels, or the
-// one channel of the counts.
+// Why OpenEXR. A checkpoint is mostly images: for each quantity of a product, a
+// few floats per pixel. OpenEXR is a file format for such images
+// (include/umbra/base/bridge/oiio/oiio.h). It keeps 32-bit floats exactly. One
+// file may hold several images, its parts, and each part has a header, a list
+// of named values called attributes. So umbra needs no format of its own, and
+// people can look at how far a stopped run had come with the tools they have:
+// tev shows the images, and `oiiotool --info -v` lists the headers.
 //
-// OpenEXR requires the parts of one file to share their display window.
-// The products may each have their own resolution. So every part's display
-// window takes the widest width and the tallest height among the products.
-// An attribute holds the product's own resolution.
+// Parts. Each product of the frame in progress has these parts, in this order:
+// 1. its counts: how many samples each pixel has;
+// 2. one part per render var: the means of that var.
 //
-// Every part's header carries these attributes:
+// A part's name is the product's index in the render settings, then the var's
+// name. For example, a first product with a color and an albedo, and a second
+// one with a depth, give five parts:
+//
+//   part              channels   holds
+//   0/umbra:samples   1          the counts of product 0
+//   0/color           4          its color, as CIE XYZ and alpha
+//   0/albedo          3          its albedo
+//   1/umbra:samples   1          the counts of product 1
+//   1/depth           1          its depth
+//
+// Each part covers its product's data window, the rectangle of pixels that is
+// rendered. The pixels are compressed with ZIP, which loses nothing.
+//
+// Display window. A part's display window is the size of its whole image.
+// OpenEXR requires all parts of one file to have the same one, but products may
+// have different resolutions. So every part takes the widest width and the
+// tallest height among the products. For example, products of 1920 × 1080 and
+// 1080 × 1920 give a display window of 1920 × 1920. An attribute holds each
+// product's own resolution.
+//
+// Attributes. Every part's header says what the part holds:
 //
 //   umbra:frame             the frame's time code (absent at the default
 //                           time)
 //   umbra:product           the product's index in the render settings
-//   umbra:file              the product's file, once its frame has started
+//   umbra:file              the product's file (absent when the frame names
+//                           none)
 //   umbra:var               the var's name, or kSamplesVar for the counts
-//   umbra:value             what the part's floats are: "CIE XYZ" for a var
-//                           of light
+//   umbra:value             "CIE XYZ" for a var of light, whose part holds
+//                           that instead of red, green and blue
+//                           (absent for any other part)
 //   umbra:resolution        the product's resolution: "1920 1080"
 //   umbra:samplesPerPixel   the passes the product renders in all
-//   umbra:passes            the passes the part's means average
-//   umbra:passRanges        those passes, as half-open ranges:
-//                           "[0,4) [12,16)"
+//   umbra:passes            how many passes the part's means average
+//   umbra:passRanges        which passes those are: "[0,4) [12,16)" is the
+//                           passes 0 to 3 and 12 to 15
+//
+// The header also says which run the checkpoint is of. These attributes are the
+// same in every part:
+//
+//   software                "umbra" and its version
 //   umbra:version           umbra's version
 //   umbra:commit            the commit umbra was built from, abbreviated
 //                           (empty when unknown)
@@ -46,22 +70,35 @@
 //   umbra:settings          the render settings prim's path
 //   umbra:layers            one line per layer of the stage: its SHA-1, two
 //                           spaces and its identifier
-//   umbra:files             one line per texture the devices hold: its
-//                           size in bytes, its modification time in
-//                           nanoseconds since the epoch, and its path
+//   umbra:files             one line per texture the devices hold: its size
+//                           in bytes, its modification time in nanoseconds
+//                           since 1970, and its path. It is empty in the
+//                           checkpoints of a coordinator node, which holds
+//                           no texture
 //
-// A part without umbra:value holds its var's own channels. A run whose film
-// holds light does not resume from a checkpoint that holds light as RGB. A
-// checkpoint without
-// umbra:resolution has each part's display window as the product's
-// resolution.
+// A reader takes two absences as follows. A part without umbra:value holds its
+// var's own channels. A part without umbra:resolution has its display window as
+// the product's resolution.
 //
-// The file has no `.exr` suffix, so a glob of the run's images never takes
-// it for a frame. tev and `oiiotool --info` read it by its contents.
-// WriteCheckpoint writes the new file beside the old one, flushes it and
-// renames it over the old one. A crash thus leaves the previous checkpoint
-// whole. A resumed run reads the file back
-// (include/umbra/coordinator/checkpoint/resume.h).
+// The name. The file has no `.exr` suffix, so `*.exr` finds the images of a run
+// and not its checkpoint. The tools above know the format by the file's
+// contents.
+//
+// What a crash leaves. A new checkpoint replaces the last one. The process may
+// end while it writes, and the last checkpoint must not be lost with the new
+// one. So WriteCheckpoint writes the new one into a second file,
+// `checkpoint.tmp`. It waits until the disk has all of it, and only then
+// renames it over `checkpoint` (include/umbra/base/bridge/oiio/oiio.h):
+//
+//   crash                        checkpoint     checkpoint.tmp
+//   while it writes              the last one   part of the new one
+//   after the write, before
+//   the rename                   the last one   the new one
+//   after the rename             the new one    none
+//
+// So `checkpoint` is always a whole one, also after a power cut. No resumed run
+// reads `checkpoint.tmp`. The next write starts it over, and RemoveCheckpoint
+// deletes it.
 
 #pragma once
 
@@ -81,8 +118,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::checkpoint {
 
-// What a checkpoint says of its run, besides the frame. A resumed run must
-// match the identity to continue the run.
+// What a checkpoint says of its run, besides the frame: with which program, and
+// of which scene, the run renders. A run goes on from the checkpoint only when
+// its own identity is the same
+// (include/umbra/coordinator/checkpoint/resume.h).
 struct CheckpointIdentity {
   // The build of umbra that renders the run
   // (include/umbra/base/core/build.h). The checkpoint records its version
@@ -91,19 +130,26 @@ struct CheckpointIdentity {
   base::core::Build build;
   // The scene's canonical path, as CanonicalScenePath gives it.
   std::string scene;
-  // The render settings prim's path.
+  // The path, inside the scene, of the render settings prim: the object that
+  // says which images to render, and how.
   std::string settings;
-  // A digest of every layer of the stage.
+  // A digest of every layer of the stage. A layer is one of the files that make
+  // up the scene, and a digest is a short text that changes with the file's
+  // contents (include/umbra/contract/provenance/stage_identity.h).
   std::vector<contract::provenance::LayerDigest> layers;
 };
 
-// The canonical path of the scene at `path`, as the command line gives it.
-// The canonical path is absolute, has no "." or "..", and resolves every
-// symlink that exists on the way. So every spelling of one file, from any
-// working directory, gives the same path. A run directory takes only the
-// scene's file name. Two files of one name in two directories thus share a
-// run directory, and their canonical paths tell them apart. Returns the
-// path as given when it cannot be resolved.
+// Returns the one path that stands for the scene at `path`, however the command
+// line spells it. The canonical path is absolute, has no "." or "..", and
+// follows every symlink that exists on the way. For example, "shot.usda" and
+// "../shots/shot.usda", both given in the directory /shots, are
+// "/shots/shot.usda".
+//
+// The checkpoint needs it because the name of a run directory holds only the
+// scene's file name. Two scenes of the same name in two directories share a run
+// directory, and their canonical paths tell them apart.
+//
+// Returns the path as given when the system cannot resolve it.
 [[nodiscard]] std::string CanonicalScenePath(std::string_view path);
 
 // The umbra:var of the part that holds a product's count plane. No
@@ -115,8 +161,10 @@ inline constexpr std::string_view kSamplesVar = "umbra:samples";
 inline constexpr std::string_view kXyzValue = "CIE XYZ";
 
 // Writes the checkpoint of `frame` at `path`, as the file this header
-// describes. `frame` is the frame in progress of the run `identity`. Fails
-// when the frame has no var, or as base::bridge::oiio::WriteMultipartExr does.
+// describes. `frame` is the frame in progress of the run `identity`. Returns
+// once the file is on the disk, with its size. Fails with kInternal when the
+// frame has no product, or as base::bridge::oiio::WriteMultipartExr does. The
+// last checkpoint then stays as it was.
 [[nodiscard]] std::expected<base::bridge::oiio::ExrWritten, base::core::Error>
 WriteCheckpoint(std::string_view path, const CheckpointIdentity& identity,
                 const CheckpointFrame& frame);

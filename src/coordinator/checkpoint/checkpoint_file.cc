@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How umbra writes a checkpoint file.
-// include/umbra/coordinator/checkpoint/checkpoint_file.h describes the file.
+// How umbra writes a checkpoint file. The layout of the file is in
+// include/umbra/coordinator/checkpoint/checkpoint_file.h.
 //
-// 1. Lay the checkpoint out as parts:
-//    a. Each product gets one part for its counts, then one per var.
-//    b. Every header holds the run's identity, and the product's passes and
-//       resolution.
-//    c. Every part shares one display window.
-// 2. Write the parts through the OpenImageIO bridge. The bridge flushes the
-//    file and renames it over the last one.
+// 1. Write the texts of the header that every part shares: the program, its
+//    commit, the layers and the textures.
+// 2. List the parts. Each product gives one for its counts, then one per var.
+//    Each holds its name, its product's passes and resolution as text, and a
+//    view of its numbers in the frame. No pixel is copied here.
+// 3. Give each part its channels and its attributes.
+// 4. Give every part the one display window that they share.
+// 5. Write the parts through the OpenImageIO bridge. The bridge writes them
+//    into a temporary file, flushes it to the disk, and renames it over the
+//    last checkpoint.
 
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 
@@ -46,9 +49,10 @@ namespace {
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 
-// The names of a var's channels in the checkpoint. A var takes the first
-// names it needs. Only umbra reads a checkpoint back, and umbra needs only
-// the channels' order.
+// The names of a var's channels in the checkpoint. A var takes the first names
+// it needs, so a depth is stored as "R". When umbra reads a checkpoint back, it
+// uses only the order of the channels. OpenEXR sorts channels by name, but
+// OpenImageIO gives R, G, B and A in this order again.
 constexpr std::array<std::string_view, 4> kChannelNames = {
     "R",
     "G",
@@ -71,10 +75,9 @@ std::string ResolutionText(const std::array<std::int32_t, 2>& resolution) {
   return std::format("{} {}", resolution.at(0), resolution.at(1));
 }
 
-// The display window every part of the checkpoint of `frame` shares.
-// OpenEXR requires one display window across the parts of a file. The
-// products may each have their own resolution. So the window takes the
-// widest width and the tallest height, which holds every product.
+// The display window every part of the checkpoint of `frame` shares: the widest
+// width and the tallest height among its products
+// (include/umbra/coordinator/checkpoint/checkpoint_file.h).
 std::array<std::int32_t, 2> SharedResolution(const CheckpointFrame& frame) {
   std::array<std::int32_t, 2> shared{0, 0};
   for (const CheckpointProduct& product : frame.products) {
@@ -250,8 +253,10 @@ std::expected<base::bridge::oiio::ExrWritten, Error> WriteCheckpoint(
       .layers = LayersText(identity),
       .files = FilesText(frame),
   };
-  // Three passes build the parts. Each vector is whole before the next one
-  // views it.
+  // The vectors below view one another: a layer views its var, and a part views
+  // its layer and its attributes. A vector that grows may move its elements,
+  // and a view of them would then point at freed memory. So each vector is
+  // whole before the next one views it.
   const std::vector<PartVar> vars = PartVarsOf(frame);
   if (vars.empty()) {
     return std::unexpected(Error(
