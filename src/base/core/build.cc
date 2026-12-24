@@ -2,17 +2,19 @@
 // Copyright The Umbra Authors
 //
 // How a build is abbreviated and written, declared in
-// include/umbra/base/core/build.h. ThisBuild is apart, in the file that
-// every build generates (src/base/core/build_info.cc.in). So the fuzz
-// targets compile this file without a generated one (fuzz/CMakeLists.txt).
+// include/umbra/base/core/build.h. ThisBuild is not here. It is in a file that
+// is generated each time umbra is built (src/base/core/build_info.cc.in). That
+// way the fuzz targets, which need only what is here, compile without the
+// generated file (fuzz/CMakeLists.txt).
 //
 // A commit is abbreviated in three steps:
 // 1. An unknown commit, "unknown" or empty, becomes empty.
 // 2. The mark "-dirty" is set aside, if the commit ends in it.
 // 3. The hash is cut to its first 12 digits, and the mark follows it again.
 //
-// Setting the mark aside first keeps a short hash whole: "8bf805a-dirty"
-// stays as it is.
+// The mark is set aside first so that step 3 counts the digits of the hash
+// alone. "8bf805a-dirty" has 13 characters, and cutting them to 12 would spoil
+// the mark. Its hash has only 7 digits, so it stays as it is.
 
 #include "umbra/base/core/build.h"
 

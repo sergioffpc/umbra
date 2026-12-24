@@ -1,9 +1,13 @@
 # core
 
-The `core` module holds what every file of umbra is written with. That is
-the error type, the safety annotations, the assertions and the marks of
-single-source code. It also holds the identity of the binary: its version
-and its build.
+The `core` module holds what every file of umbra is written with:
+
+- how a function says that it failed;
+- the marks and the checks that catch mistakes in the code;
+- the marks of code that is written once, and compiled for CPUs and GPUs;
+- which umbra this is: its version, and the commit it was built from.
+
+Each header explains its idea in full. This page says where to find what.
 
 The module depends on no other module of umbra. Every module depends on it.
 

@@ -1,16 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Safety annotation macros and run-time assertions.
+// The marks and the checks that keep mistakes in umbra's code from going
+// unnoticed. This file owns what an invariant and a contract are.
 //
-// The macros give clang what its static analyses need: lifetimes,
-// nullability, thread safety and buffer usage. The warnings of those
-// analyses are errors (cmake/UmbraSafety.cmake).
+// Two kinds of help. Some mistakes can be found without running the program,
+// by a compiler that reads the code. It only needs to be told what the code
+// intends: which pointer may be null, or which lock guards which data. The
+// annotation macros below say so. clang then reports a mistake as an error,
+// and the build fails (cmake/UmbraSafety.cmake).
 //
-// The assertions check at run time what no type and no analysis can see.
-// These are the invariants between structures, and the contracts of the
-// rendering code. A broken assertion ends the process
+// Other mistakes depend on the values that the program computes, and show only
+// as it runs. The assertions below check those.
+//
+// Invariants. An invariant is a condition that is always true if the code is
+// right. For example, umbra hands out the work of an image in numbered pieces,
+// and each piece is in one place at a time: waiting, or with the machine that
+// renders it. When an invariant is false, the code itself has a mistake, and
+// whatever it computes next cannot be trusted. Going on would give a wrong
+// image, hours later, with no hint of where it went wrong. So an assertion
+// checks the invariant at the place that relies on it. If it is false, the
+// assertion says so and ends the program at once
 // (docs/adr/0059-invariants-no-type-expresses-are-asserted.md).
+//
+// An invariant is not a failure. A missing file is no mistake of the code, and
+// never an assertion. It is an Error, which the function returns
+// (include/umbra/base/core/error.h).
+//
+// Contracts. A contract is a pair of invariants around a function:
+//
+// - a precondition is what the caller has to make true before the call;
+// - a postcondition is what the function makes true before it returns.
+//
+// For example, a function that finds a square root asks for a number that is
+// not negative, and promises a result whose square is that number. When a
+// check fails, the pair says who is wrong. If the precondition is false, the
+// mistake is in the caller. If the postcondition is false, it is in the
+// function.
+//
+// What a check costs. Rendering code runs billions of times, where even a
+// short check adds up. So there are two assertions. UMBRA_ASSERT checks in
+// every build. UMBRA_DEBUG_ASSERT, and the contracts with it, check in the
+// builds that developers test with, and cost nothing in the Release build that
+// users run.
 
 #pragma once
 
@@ -25,7 +57,10 @@
 #include <sanitizer/rtsan_interface.h>
 #endif
 
-// Lifetimes.
+// Lifetimes. A reference or a view does not keep alive what it refers to. If
+// that goes away first, the program reads memory that holds something else.
+// These marks tell clang which object refers to which, so that it can report
+// a view that outlives its data.
 
 // Marks a parameter whose referent the return value may refer to. After a
 // member function's parameter list, it marks `this`. Every function that
@@ -49,7 +84,8 @@
 // iterator.
 #define UMBRA_POINTER [[gsl::Pointer]]
 
-// Nullability.
+// Nullability. A null pointer points at nothing, and following it ends the
+// program. In umbra a pointer is never null, unless its declaration says so.
 
 // These macros make every pointer declared between them non-null, unless
 // it is marked UMBRA_NULLABLE. Every header wraps its declarations in them.
@@ -59,7 +95,11 @@
 // Marks a pointer that may be null: `int* UMBRA_NULLABLE p`.
 #define UMBRA_NULLABLE _Nullable
 
-// Thread safety.
+// Thread safety. When one thread reads data while another changes it, the
+// reader may see half of each. A lock prevents that, but only if every thread
+// takes it. These marks say which lock guards which data, and clang refuses
+// code that touches the data without the lock. In clang's words, a lock is a
+// capability: something that a thread has to hold to be allowed to go on.
 
 // Marks a class as a capability, such as a lock. Diagnostics call it
 // `name`.
@@ -90,7 +130,9 @@
 // named.
 #define UMBRA_RELEASE(...) __attribute__((release_capability(__VA_ARGS__)))
 
-// Unsafe buffer usage.
+// Unsafe buffer usage. A raw pointer does not know how long its array is, so
+// nothing stops an index past the end. clang therefore refuses raw indexing
+// everywhere, except between these marks.
 
 // These macros enclose the only code where pointer arithmetic and raw
 // indexing are allowed. A `// SAFETY:` comment right before them says why
@@ -100,14 +142,15 @@
 
 // Invariants.
 //
-// Some invariants no type expresses, and breaking one would corrupt state
-// silently. The code asserts each such invariant where it lives. A sentence
-// says why the invariant always holds:
+// The best check is a type that cannot hold a wrong value, since then there
+// is nothing left to check. An assertion is for what no type can express. It
+// stands where the invariant matters, and a sentence in it says why the
+// invariant always holds:
 //
 //   UMBRA_ASSERT(condition, "why it always holds")
 //
 // CONTRIBUTING.md, "Invariants", gives the criterion. Input and failures of
-// the system are not asserted. They stay std::expected.
+// the system are not asserted. They are returned as std::expected.
 //
 // A broken assertion writes one line on stderr, then calls abort(). The
 // crash report of apps/umbra/crash_report.h then adds the stack. The line
@@ -238,11 +281,11 @@ UMBRA_ASSUME_NONNULL_END
 // condition is type-checked but never evaluated. It may stand in a
 // nonblocking function.
 //
-// The Release form names its operands only in decltype. It never puts them
-// in a branch left untaken. The reason is nvcc's front end. It sees the
-// consteval call std::source_location::current() in such a branch. It
-// then makes every constexpr function that holds the assertion consteval
-// too. A call that is not a constant expression then fails to compile.
+// The Release form names its operands only in decltype, and not in a branch
+// that is never taken, because of nvcc. In such a branch, nvcc still sees
+// std::source_location::current(), which runs only while compiling. It then
+// treats every constexpr function that holds the assertion as one that runs
+// only while compiling too, and refuses to compile an ordinary call of it.
 #ifdef NDEBUG
 #define UMBRA_DEBUG_ASSERT(condition, why)                           \
   static_cast<void>(sizeof(decltype(static_cast<bool>(condition))) + \
@@ -251,8 +294,8 @@ UMBRA_ASSUME_NONNULL_END
 #define UMBRA_DEBUG_ASSERT(condition, why) UMBRA_ASSERT(condition, why)
 #endif
 
-// These macros state the contract of a public function of a rendering module,
-// for what no type expresses:
+// These macros state the contract of a public function of a rendering module
+// (see Contracts, at the top of this file), for what no type expresses:
 //
 // - UMBRA_EXPECTS checks a precondition on entry: what the caller owes the
 //   function.

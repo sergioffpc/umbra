@@ -1,31 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A build of umbra (GLOSSARY.md, "Build"): one version of umbra, built from
-// one commit. This file owns the type. A version and a commit travel
-// together as a Build, wherever they appear
-// (docs/adr/0069-quantities-carry-their-unit.md, rule 9):
+// A build of umbra: one version of umbra, compiled from one commit. This file
+// owns the type, and what makes two builds the same.
 //
-// - each greeting of a connection carries one, so that two builds refuse
-//   each other (include/umbra/network/transport/transport.h,
-//   docs/adr/0031-a-cluster-runs-one-build-of-umbra.md);
-// - a coordinator node announces its own to people who browse the network
-//   (include/umbra/network/discovery/cluster.h);
-// - a checkpoint records the build that wrote it, so that only that build
-//   resumes the run (include/umbra/coordinator/checkpoint/checkpoint_file.h);
-// - a run's stats report records the build that rendered it.
+// Why the version is not enough. A version such as 0.6.1 names a release. But
+// between two releases, umbra is compiled from many commits, and they all
+// carry the same version. Two programs that both say 0.6.1 may then compute a
+// pixel in two different ways. The commit tells them apart, because it names
+// the exact state of the sources. So the two always travel together, as a
+// Build (docs/adr/0069-quantities-carry-their-unit.md, rule 9).
 //
-// A Build's own two strings are the only place where a version and a
-// commit stand as text.
+// Where a build matters. umbra may split one image among several machines, and
+// add up what they render. It may also stop halfway through an image, and go
+// on later. Either way the parts must come from the same code, or the image
+// mixes the results of two programs. So umbra compares builds, or records
+// them, in four places:
 //
-// The commit is all that a Build knows of the sources. Two builds of one
-// commit with uncommitted changes are the same Build: each commit ends in
-// "-dirty". So are two builds outside a git checkout, each "unknown".
+// - Two machines that connect tell each other their build. If the builds
+//   differ, they refuse to work together
+//   (include/umbra/network/transport/transport.h,
+//   docs/adr/0031-a-cluster-runs-one-build-of-umbra.md).
+// - The machine that leads a render, the coordinator node, announces its build
+//   on the network, for people who look at what runs there
+//   (include/umbra/network/discovery/cluster.h).
+// - A checkpoint, the file from which a stopped render goes on, records the
+//   build that wrote it. Only that build goes on from it
+//   (include/umbra/coordinator/checkpoint/checkpoint_file.h).
+// - The report of a render records the build that rendered it.
 //
-// A Build holds its commit in full, as git names it. A checkpoint and a
-// report record the commit abbreviated, as people quote one. Abbreviated
-// gives that form. A build read back from a checkpoint holds its commit
-// abbreviated, so a comparison with it abbreviates both sides.
+// What a build cannot tell. The commit is all that a Build knows of the
+// sources. When someone compiles umbra with changes that they have not
+// committed, git cannot name those changes. The commit then ends in "-dirty",
+// which says that there were some, and not which. So two builds of one commit
+// with different uncommitted changes count as the same Build. So do two builds
+// made outside a git checkout, where the commit is "unknown".
+//
+// Full and abbreviated. git names a commit by a hash of 40 hexadecimal digits.
+// A Build holds it in full. A checkpoint and a report record it abbreviated,
+// to its first 12 digits, as people quote one. For example, the commit
+//
+//   0123456789abcdef0123456789abcdef01234567-dirty
+//
+// is recorded as
+//
+//   0123456789ab-dirty
+//
+// A build read back from a checkpoint therefore has a short commit, and this
+// program's own build has a full one. To compare them, the code abbreviates
+// both first.
 
 #pragma once
 
@@ -53,12 +76,12 @@ struct Build {
   [[nodiscard]] bool operator==(const Build&) const = default;
 };
 
-// The build of this binary. Its version is Version's. Its commit is the one
-// the build system read as it built the binary
+// Returns the build of this binary. Its version is Version's. Its commit is
+// the one that the build system read from git as it compiled the binary
 // (cmake/UmbraBuildInfo.cmake).
 [[nodiscard]] Build ThisBuild();
 
-// `build` with its commit as a checkpoint and a report record it:
+// Returns `build` with its commit as a checkpoint and a report record it:
 // - the hash is cut to its first 12 hexadecimal digits;
 // - "-dirty" still follows it when the build had uncommitted changes;
 // - an unknown commit is empty.
@@ -66,7 +89,7 @@ struct Build {
 // A build already abbreviated stays as it is.
 [[nodiscard]] Build Abbreviated(const Build& build);
 
-// `build` as people read it: "umbra 0.4.0 built from 1a2b3c...".
+// Returns `build` as people read it: "umbra 0.4.0 built from 1a2b3c...".
 [[nodiscard]] std::string FormatBuild(const Build& build);
 
 }  // namespace umbra::base::core

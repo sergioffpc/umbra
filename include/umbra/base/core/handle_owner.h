@@ -1,10 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The owner of a library's handle. It releases the handle with the
-// library's function. It is header-only, because the GPU module links no
-// umbra module. The bridges linked into the GPU module own their handles
-// with it too.
+// The owner of a library's handle: an object that holds the handle, and gives
+// it back to the library when the object goes away.
+//
+// The problem. Many libraries that umbra calls are written in C. Such a
+// library makes something, such as a stream of work for a GPU, and hands back
+// a handle: a pointer or a number that stands for it. Whoever holds the handle
+// has to call another function of the library to release it, once and only
+// once. A handle that is never released wastes memory until the program ends.
+// One that is released twice corrupts the library's own records. By hand this
+// goes wrong easily, because a function may return early, at any step that
+// fails.
+//
+// The solution. A HandleOwner holds the handle, and its destructor calls the
+// library's release function. C++ runs the destructor on every way out of a
+// function, early returns included. An owner can be moved and not copied, so a
+// handle never has two owners, and is never released twice.
+//
+// The file is header-only. The code for the GPU is a separate binary, the GPU
+// module, which links no module of umbra. The bridges to CUDA and OptiX are
+// part of that binary, and they own their handles with this class too.
 
 #pragma once
 

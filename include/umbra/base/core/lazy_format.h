@@ -1,11 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A message formatted only when it is needed. A call that succeeds then
-// formats nothing (docs/adr/0003-no-allocations-on-the-hot-path.md). The
-// CUDA and OptiX bridges take the message of a call's error this way. The
-// file is header-only, since those bridges are linked into the GPU module,
-// which links no umbra module.
+// A message that is put together only if somebody needs it.
+//
+// The problem. umbra checks the result of each call to the GPU's libraries. If
+// the call failed, the error needs a message, such as "cannot use device 3".
+// Putting that text together allocates memory and takes time. But almost every
+// call succeeds, and its message would be thrown away. Code that renders
+// pixels must not allocate at all
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+//
+// The solution. A LazyFormat holds what the message is made of: the format
+// string, and references to its arguments. The caller makes one before it
+// knows how the call ends, which costs next to nothing. If the call failed,
+// Format puts the text together. If it succeeded, nobody calls Format, and
+// nothing is allocated.
+//
+// The file is header-only. The bridges to CUDA and OptiX use it, and they are
+// linked into the GPU module, which links no module of umbra.
 
 #pragma once
 
@@ -20,10 +32,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::base::core {
 
 // A format string and its arguments, made into a message only when Format
-// is called. A LazyFormat refers to the arguments, as std::format_args
-// does. So it lives only as long as the expression that makes it. A
-// function takes it as a parameter, as std::vformat takes its arguments.
-// The function formats it, or not, before it returns.
+// is called. A LazyFormat copies neither: it refers to the caller's values,
+// as std::format_args does. So it is valid only within the expression that
+// makes it. Pass it to a function as an argument, and let the function format
+// it, or not, before it returns. Never store one.
 class LazyFormat {
  public:
   // Refers to `format` and `args` without copying them. Both must outlive
