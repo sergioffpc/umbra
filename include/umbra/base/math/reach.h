@@ -2,59 +2,96 @@
 // Copyright The Umbra Authors
 //
 // Where a ray starts when it leaves a surface, so that it does not meet that
-// same surface again. The file is single-source, and runs on the hot path
-// without allocating (docs/adr/0003-no-allocations-on-the-hot-path.md). This
-// file owns the theory of self-intersection. Code that traces a ray from a
-// surface, or to one, points here.
+// same surface again. This file owns what self-intersection is, and what a
+// point's reach is. Code that traces a ray from a surface, or to one, points
+// here.
 //
-// The trouble. A ray meets a surface at a point, and the point is computed in
-// floats. Rounding leaves the point near the surface, on one side or the
-// other, and rarely on it. A second ray starts there, to see whether a light
-// is in shadow. When the point lies just behind the surface, that ray meets
-// the surface at once, and the light counts as blocked. The image then shows
-// black specks, called shadow acne.
+// The problem. A ray meets a surface at a point. A second ray leaves from that
+// point toward a light, to see whether anything stands in between. The point is
+// computed in floats, which round, so it is seldom exactly on the surface. It
+// lies a tiny bit to one side or the other. When it lies behind, the second ray
+// crosses the surface as soon as it starts:
 //
-// Why no constant works. A common answer starts the ray a fixed distance away,
-// say 10⁻⁴ m. But the error grows with the numbers. A float holds 24
-// significant bits, so it rounds a number by a fraction of it, at most
-// ε = 2⁻²³. One meter from the origin that is 10⁻⁷ m. A thousand kilometers
-// from it, that is 0.1 m. Too small a constant leaves acne far from the
-// origin. Too large a constant lets light leak under small objects.
+//               ▲ to the light
+//               │
+//               │
+//   ────────────┼────────────  the surface: the ray meets it, and stops
+//               │
+//               ●  the computed point, a little behind
 //
-// The offset umbra uses is a bound on the error itself. It is built in two
-// steps.
+// The ray has met the surface it leaves. This is self-intersection. The light
+// then counts as blocked, although nothing blocks it. It happens at some pixels
+// and not at others, so the image shows black specks, which are called shadow
+// acne.
 //
-// 1. How large are the numbers that placed the point? The ray's origin o and
-//    the step t·d count. So do the products of the instance's transform, p·A,
-//    and its translation. They count even when they cancel. Take an object
-//    modeled 1 km from its own origin, and moved back. It rounds as a point
-//    1 km away does. The sum of their absolute values, along each axis, is
-//    a Reach, r.
+// The solution. Move the start off the surface, along the normal
+// (include/umbra/base/math/values.h), to the side that the ray leaves to:
+//
+//               ▲ to the light
+//               │
+//               ●  the start, moved off the surface
+//   ────────────┼────────────  the surface
+//               ·
+//               ○  the computed point
+//
+// How far to move it is the question that this file answers.
+//
+// Why no fixed distance works. A float keeps about 7 digits of a number,
+// however large the number is (include/umbra/base/thread/floating_point.h). So
+// its error grows with the number. It is at most the number times ε = 2⁻²³,
+// about a ten-millionth:
+//
+//   1 m from the origin          an error of up to about 10⁻⁷ m
+//   1000 km from the origin      an error of up to about 0.1 m
+//
+// A fixed distance of 10⁻⁴ m is too small for the second, and acne appears. One
+// of 0.1 m is too large for the first: the ray starts beyond small things
+// nearby, and light leaks under them.
+//
+// So umbra works out how large the error can be at each point, in two steps.
+//
+// 1. How large are the numbers that placed the point? The error depends on the
+//    numbers that were added up on the way, and not only on the result. Take an
+//    object modeled 1000 m from its own origin, and moved back by 1000 m. It
+//    ends up near 0, but it was rounded as a thing at 1000 m is. So the signs
+//    are dropped: 1000 and −1000 count as 2000, not as 0. The sum of all these
+//    sizes, along each axis, is the point's Reach, r. It takes in:
+//    - the coordinates of the object times the numbers of the object's
+//      transform, and the transform's translation
+//      (include/umbra/base/math/transform.h);
+//    - the origin of the ray that found the point, and the step from there to
+//      the point.
 // 2. How much error do they make? Each operation rounds by about ε/2 of its
-//    result. A few dozen operations stand between a triangle's vertices and
-//    the point. Their errors have either sign, and few are as large as they
-//    can be. The bound umbra takes is kRoundings · ε · r, along each axis.
+//    result. A few dozen operations stand between a triangle's corners and the
+//    point. Some errors go one way and some the other, and few are as large as
+//    they can be. umbra takes kRoundings · ε · r as the bound, along each axis.
 //
-// Only the error across the surface matters, along its normal n. A point that
-// slides along the surface stays on it. So the ray starts
+// Only the error across the surface matters. A point that slides along the
+// surface is still on it. The normal n has three numbers, and they say how much
+// of each axis lies across the surface. So each axis counts by the size of its
+// number in n:
 //
-//   Σᵢ |nᵢ| · kRoundings · ε · rᵢ
+//   distance = kRoundings · ε · (|n_x|·r_x + |n_y|·r_y + |n_z|·r_z)
 //
-// away along n, on the side the ray leaves to. For a point whose numbers add
-// up to 1 m along n, that is 2 µm. A floor at y = 0 that is 100 km wide gets no
-// offset from its width, since its normal has no x and no z.
+// For example, for a reach of 1 m along n, the distance is 2 µm. A floor that
+// is 100 km wide and lies at y = 0 gets no distance from its width: its normal
+// is (0, 1, 0), which has no x and no z.
 //
-// A shadow ray ends on a light, which is a surface too. So both of its ends
-// are moved this way.
+// A ray toward a light ends on the light, which is a surface too. So both of
+// its ends are moved this way.
+//
+// The file is single-source (include/umbra/base/core/single_source.h), and runs
+// on the hot path without allocating
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Sources:
 // - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering:
-//   From Theory to Implementation", 4th edition, MIT Press, 2023. Section
-//   6.8, "Managing Rounding Error": the bound through a transform, and its
-//   part along the normal.
-// - Carsten Wächter and Nikolaus Binder, "A Fast and Robust Method for
-//   Avoiding Self-Intersection", Ray Tracing Gems, Apress, 2019. Chapter 6:
-//   why no constant offset is right.
+//   From Theory to Implementation", 4th edition, MIT Press, 2023. Section 6.8,
+//   "Managing Rounding Error": the bound through a transform, and its part
+//   along the normal.
+// - Carsten Wächter and Nikolaus Binder, "A Fast and Robust Method for Avoiding
+//   Self-Intersection", Ray Tracing Gems, Apress, 2019. Chapter 6: why no
+//   constant offset is right.
 
 #pragma once
 
@@ -139,9 +176,12 @@ class Reach {
   quantity::Meters<float> z_{0.0F};
 };
 
-// The reach of every point of `box`, placed in the world by `to_world`. It
-// adds up the absolute values of the products of the transform. So numbers
-// that cancel still count. A CPU device runs it as it commits its instances.
+// A reach that covers every point of `box`, placed in the world by `to_world`.
+// Along each axis it adds up the sizes of the numbers that the transform adds:
+// the box's farthest coordinates times the transform's numbers, and the
+// translation. The signs are dropped, so numbers that cancel still count.
+//
+// A CPU device runs it as it commits its instances.
 // A GPU device runs it where a ray meets an instance, with the instance's
 // transform at the ray's time.
 template <typename Space, typename T>
@@ -155,7 +195,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] Reach ReachOf(
   const float y_far = farthest(box.Min().y(), box.Max().y());
   const float z_far = farthest(box.Min().z(), box.Max().z());
   const std::span<const T, 16> rows(to_world.Rows());
-  // The sizes of column `axis`: the numbers that add up to one coordinate.
+  // The numbers of column `axis`, without their signs. They are the ones that
+  // one coordinate of a point's image is added up from.
   // Device code has no at(). The indices stay below 16.
   const auto along = [&](std::size_t axis) {
     const auto size = [&](std::size_t row) {
@@ -168,10 +209,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] Reach ReachOf(
   return {along(0), along(1), along(2)};
 }
 
-// How many roundings, of ε each, the offset allows for. The point o + t·d
-// takes a few. Carrying the ray into an object's space takes about a dozen,
-// and the test of a triangle there as many again. Their signs differ, so they
-// partly cancel.
+// How many roundings, of ε each, the offset allows for. Computing the point
+// o + t·d takes a few. Carrying the ray into an object's space takes about a
+// dozen, and testing a triangle there as many again. Their signs differ, so
+// they partly cancel.
 inline constexpr float kRoundings = 16.0F;
 
 // `point`, moved off its surface along `normal`, the surface's normal there.

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the boxes of include/umbra/base/math/box.h on values worked by hand:
+// Checks boxes with their sides along the axes
+// (include/umbra/base/math/box.h) on values worked by hand:
 //
 // - The empty box, extended by a point, is that point's box.
 // - A box grows to hold the points it is extended by.
 // - The point of a box closest to a point inside is that point itself.
-// - The point closest to a point outside has its coordinates clamped.
+// - The point closest to a point outside has each coordinate brought into the
+//   box's range on that axis.
 
 #include "umbra/base/math/box.h"
 

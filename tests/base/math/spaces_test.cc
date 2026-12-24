@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks that the algebra of include/umbra/base/math/values.h and
-// include/umbra/base/math/transform.h rejects what has no meaning. At compile
-// time, these do not compile:
+// Checks that points, vectors, normals (include/umbra/base/math/values.h) and
+// transforms (include/umbra/base/math/transform.h) take part only in operations
+// that have a meaning. These do not compile:
 //
 // - two points added;
 // - any operation across two spaces;
@@ -145,9 +145,9 @@ TEST(SpacesTest, ComputesTheAlgebraOfPointsAndVectors) {
             WorldVector(0.6F, 0.8F, 0.0F));
 }
 
-// Lerp between two points is an affine combination of them. Its ends are
-// the points themselves. A quarter of the way from (1, 2, 3) to (5, 6, −1)
-// is (2, 3, 2).
+// Lerp gives a point on the straight line between two points. Its ends are the
+// points themselves. A quarter of the way from (1, 2, 3) to (5, 6, −1) is
+// (2, 3, 2).
 TEST(SpacesTest, InterpolatesBetweenPoints) {
   const WorldPoint from(1.0F, 2.0F, 3.0F);
   const WorldPoint to(5.0F, 6.0F, -1.0F);
@@ -157,7 +157,8 @@ TEST(SpacesTest, InterpolatesBetweenPoints) {
 }
 
 // A normal is of unit length, whatever the length of the vector it is made
-// along. Along (0, 3, 4), its dot product with that vector is 5.
+// along. Its dot product with a vector is how far the vector goes along the
+// normal. So the normal along (0, 3, 4) gives 5, the length of that vector.
 TEST(SpacesTest, KeepsANormalOfUnitLength) {
   const WorldNormal normal = WorldNormal::Along(WorldVector(0.0F, 3.0F, 4.0F));
   EXPECT_FLOAT_EQ(Length(normal.AsVector()), 1.0F);

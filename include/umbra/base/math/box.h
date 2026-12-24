@@ -1,32 +1,61 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Axis-aligned boxes, typed by their coordinate space
-// (include/umbra/base/math/spaces.h) and their scalar, as points are. A box
-// bounds a shape or a mesh. An acceleration structure holds boxes, and a
-// transform carries a box into another space
-// (include/umbra/base/math/transform.h). A box holds the numbers of Imath's
-// Box3, and forwards to Imath's operations
-// (docs/adr/0067-the-rest-of-imath-carries-its-space.md). It is
-// single-source, and never allocates
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// Boxes with their sides along the axes. This file owns what a box is.
 //
-// A box is the set of points whose coordinates each lie between those of
-// its two corners:
+// What a box is for. Testing whether a ray meets a mesh of a million triangles
+// is slow. Testing whether it meets a box is quick. So umbra keeps a box around
+// each piece of geometry. A ray that misses the box misses all that is in it.
+// An acceleration structure is built of such boxes
+// (include/umbra/device/memory/accel_update.h).
+//
+// What a box is. Each side of a box runs along an axis of its coordinate space
+// (include/umbra/base/math/spaces.h). Such a box is called axis-aligned. It
+// takes only two points to say where it is: min, the corner with the least
+// coordinates, and max, the corner with the greatest. In two dimensions:
+//
+//      y
+//      ▲
+//      │     ┌───────────────● max
+//      │     │               │
+//      │     │    ● inside   │   ● outside: its x is above max's
+//      │     │               │
+//      │ min ●───────────────┘
+//      └───────────────────────────────▶ x
+//
+// A point is in the box when each of its coordinates lies between those of the
+// two corners:
 //
 //   min ≤ p ≤ max, axis by axis
 //
-// Its sides are parallel to its space's axes. So a box stores only its two
-// corners. For example, the box from (0, 0, 0) to (1, 2, 3) holds the point
-// (½, 1, 3) and not the point (2, 0, 0).
+// For example, the box from (0, 0, 0) to (1, 2, 3) holds the point (½, 1, 3).
+// It does not hold (2, 0, 0), whose x is above 1.
 //
-// A box belongs to the space its corners are in. A transform that turns
-// the region makes it no longer axis-aligned in the other space. The box
-// that bounds it there is larger (see Transform's image of a box).
+// Building one. A box starts out empty and grows to hold one point after
+// another. The empty box holds no point. Its min is above its max: min is the
+// largest finite number on each axis, and max is the lowest. The first point is
+// below that min and above that max, so both corners move to it, and the box
+// holds that one point.
 //
-// The empty box holds no point. Its min lies above its max: min is the
-// largest finite number, and max the lowest. So extending the empty box by
-// a point gives the box of that point alone.
+// A box that turns. A box belongs to the space of its corners. In a space whose
+// axes are turned, its sides no longer run along the axes, so it is no
+// axis-aligned box there. A transform gives the box that holds it instead,
+// which is larger:
+//
+//         ┌─────╱╲─────┐
+//         │   ╱    ╲   │   inside: the box, turned
+//         │ ╱        ╲ │   outside: the box that holds it
+//         │ ╲        ╱ │
+//         │   ╲    ╱   │
+//         └─────╲╱─────┘
+//
+// See Transform's image of a box (include/umbra/base/math/transform.h).
+//
+// In the code. A box is typed by its space and its scalar, as points are. It
+// holds the numbers of Imath's Box3, and forwards to Imath's operations
+// (docs/adr/0067-the-rest-of-imath-carries-its-space.md). It is single-source
+// (include/umbra/base/core/single_source.h), and never allocates
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
 #pragma once
 

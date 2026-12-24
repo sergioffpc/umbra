@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests where a ray leaves a surface (include/umbra/base/math/reach.h).
+// Tests where a ray starts when it leaves a surface
+// (include/umbra/base/math/reach.h). It starts a little off the surface, so
+// that it does not meet the surface it leaves. How far off depends on how much
+// the surface's point may have been rounded.
 //
-// The offset off a surface counts the numbers that round, and nothing
-// else. It counts the numbers a transform adds up, even when they cancel.
-// An object modeled far from its own origin and moved back is such a case.
-// The offset does not count how wide a floor is.
+// The offset counts the numbers that round, and nothing else. It counts the
+// numbers a transform adds up, even when they cancel. An object modeled far
+// from its own origin and moved back is such a case. The offset does not count
+// how wide a floor is.
 //
 // tests/device/cpu/cpu_device_test.cc checks what the offset is for. A ray does
 // not meet the surface it leaves, at scales from a millimeter to a planet.

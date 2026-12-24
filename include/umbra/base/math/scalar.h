@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The functions of one number. The linear interpolation, the clamp and the
-// finiteness test forward to Imath's
-// (docs/adr/0067-the-rest-of-imath-carries-its-space.md). So no module but
-// this one names Imath. The file also tests whether a number lies within
-// [0, 1], where uniform numbers lie. It is single-source, and never
-// allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// The functions of one number: the interpolation, the clamp, and two tests.
+//
+// - Lerp finds the number part of the way between two others. Interpolation is
+//   explained in include/umbra/base/math/values.h.
+// - Clamp brings a number into a range.
+// - IsFinite tells a number from an infinity and from a NaN.
+// - IsWithinUnit tells whether a number lies in [0, 1], as uniform random
+//   numbers and fractions do.
+//
+// The first three forward to Imath's
+// (docs/adr/0067-the-rest-of-imath-carries-its-space.md), so that the modules
+// that need them do not name Imath. The file is single-source
+// (include/umbra/base/core/single_source.h), and never allocates
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
 #pragma once
 

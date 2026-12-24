@@ -17,14 +17,25 @@
 // - a coordinate of 0;
 // - a direction along an axis.
 //
-// The transforms are invertible by construction. They are not filtered from
-// arbitrary matrices. So their condition number stays bounded. The
-// condition number is the factor by which a transform can magnify a
-// rounding error. A scale between 1/8 and 8 along each axis bounds it:
+// The transforms (include/umbra/base/math/transform.h) can all be undone. Each
+// is built from a scale, a rotation and a translation that can be, and not
+// picked from arbitrary matrices.
 //
-//   κ ≤ 64 in the 2-norm, κ ≤ 192 in ConditionNumber's norm
+// The condition number. Arithmetic rounds, so a point that goes through a
+// transform and back does not return exactly to where it was. How far off it
+// may be depends on the transform. One that shrinks x to 1/8, stretches y to 8
+// times its size and then turns adds small numbers to large ones. The small
+// ones lose digits, and undoing the shrinking makes that loss larger. The
+// condition number κ is the factor by which a round trip can make a rounding
+// error larger. It is the most that the transform stretches anything, times the
+// most that its inverse does. Here both are at most 8, since every scale lies
+// between 1/8 and 8:
 //
-// The properties state their tolerances in terms of κ.
+//   κ ≤ 8 × 8 = 64
+//
+// ConditionNumber measures the stretch in a way that is easier to compute, and
+// that can give up to 3 times as much, so there κ ≤ 192. The properties state
+// their tolerances in terms of κ.
 
 #pragma once
 
@@ -129,10 +140,11 @@ fuzztest::Domain<Direction<Space, T>> Directions() {
 // 2. A rotation by an angle from Angles, about a direction from Directions.
 // 3. A translation by coordinates from Coordinates.
 //
-// Its condition number in the 2-norm is at most kLargestScale². That is
-// the ratio of the largest scale to the smallest. In ConditionNumber's
-// norm, a rotation's norm reaches √3. So there the bound is
-// 3 · kLargestScale².
+// Its condition number (see the file's description) is at most kLargestScale²,
+// the ratio of the largest scale to the smallest. That measures a stretch by
+// lengths, which a rotation leaves alone. ConditionNumber measures it by
+// coordinates, where a rotation counts for up to √3. It counts in the transform
+// and in its inverse, so there the bound is 3 · kLargestScale².
 template <typename From, typename To, typename T = double>
 fuzztest::Domain<Transform<From, To, T>> InvertibleTransforms() {
   return fuzztest::Map(
@@ -164,8 +176,9 @@ T LargestCoordinate(const Point<Space, T>& point) {
 //
 //   κ = ‖A‖ ‖A⁻¹‖
 //
-// The norm bounds a row vector's largest coordinate. It is A's largest
-// column sum of magnitudes.
+// ‖A‖, the norm of A, says how much A can stretch: the most that it can
+// multiply a vector's largest coordinate by. To find it, add up the numbers of
+// each column of A without their signs, and take the largest sum.
 template <typename From, typename To, typename T>
 T ConditionNumber(const Transform<From, To, T>& transform) {
   const auto norm = [](const std::array<T, 16>& numbers) {

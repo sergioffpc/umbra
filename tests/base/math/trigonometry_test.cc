@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the trigonometric functions of include/umbra/base/math/trigonometry.h.
+// Checks the sine, the cosine and the arc cosine of
+// include/umbra/base/math/trigonometry.h.
 //
 // At compile time, they take an angle in radians. They take neither an
 // angle in degrees nor a bare number. At run time, the test checks the

@@ -1,61 +1,120 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Directions, and the cosine that only directions and normals give. A
-// direction is a vector of unit length (include/umbra/base/math/values.h). It
-// is typed by its coordinate space and scalar, as the other values are. This
-// file owns three things: what a direction is, why a cosine needs one, and
-// how near to 1 the length of a unit vector is.
+// Directions, and the angle between two of them. This file owns what a
+// direction is, what the dot product and the cosine are, how near to 1 the
+// length of a unit vector has to be, and how to turn +Z to any axis.
 //
-// Every operation forwards to Imath's
-// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md). The
-// file is single-source, and never allocates
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// Directions. A direction says which way something lies, and not how far, such
+// as the way a camera's ray goes or the way to a light. It is a vector
+// (include/umbra/base/math/values.h) whose length is 1. Such a length is called
+// unit length.
 //
-// Directions. A direction says which way something lies, such as where a
-// camera ray goes, or the way to a light. Two constructions make one:
+// Normalizing. Any vector but zero gives a direction. Divide its three numbers
+// by its length, and it points the same way with a length of 1. This is called
+// normalizing. For example, (0, 3, 4) has length √(3² + 4²) = 5, and normalizes
+// to (0, 0.6, 0.8). There are two ways to make a Direction:
 //
-// - Normalizing a vector. The normalization also returns the length the
-//   vector had.
-// - FromUnit, the checked construction, for a vector known to have unit
-//   length.
+// - Normalized divides a vector by its length. It gives the length back beside
+//   the direction, since callers often need both.
+// - FromUnit takes a vector that the caller knows to have unit length. Debug
+//   builds check it.
 //
-// A transform that scales changes a vector's length. So a transformed
-// direction is a vector (see include/umbra/base/math/transform.h). Code that
-// needs a direction normalizes that vector again. The length that this
-// normalization returns is the factor by which distances along a ray grow
-// from one space to the other. A ray that a device traces counts its
-// parameter in lengths of its direction. Such a ray keeps a vector
+// A transform may stretch what it carries, so the image of a direction may have
+// any length. It is a Vector, not a Direction
+// (include/umbra/base/math/transform.h). Normalizing the image gives a
+// direction again. The length that the image had says how much longer distances
+// along the ray became. A ray that a device traces keeps the vector as it is,
+// since its parameter counts lengths of that vector
 // (include/umbra/base/math/ray.h).
 //
-// Cosines. A direction and a normal are the two values of unit length.
-// Length matters most for a cosine. The dot product of two vectors is the
-// product of their lengths and the cosine of the angle θ between them:
+// The cosine. The renderer often asks how closely two directions agree. A lamp
+// straight above a table lights it fully, and a lamp low at its side hardly at
+// all. The answer is the cosine of the angle between the two:
+//
+//   angle      0°       60°       90°            180°
+//   cosine     1        ½         0              −1
+//              alike              right angle    opposite
+//
+// The dot product. Finding the cosine needs no angle. Multiply the two x's, the
+// two y's and the two z's, and add the three products. That sum is the dot
+// product a·b. To see why it is the cosine, let b lie along the x axis, so that
+// b = (1, 0, 0). The sum is then the x of a, which is how far a reaches along
+// b:
+//
+//               ╱│
+//      a      ╱  │
+//    (length ╱   │
+//      1)  ╱     │
+//        ╱ θ     │
+//      ●─────────┴────────▶ b
+//      ├─────────┤
+//       the x of a
+//
+// The cosine of the angle θ is the side next to it divided by the longest side
+// of the triangle. That is the x of a divided by 1, the length of a. Turning a
+// and b together changes neither the angle nor the sum, so the same holds
+// whichever way b points.
+//
+// The mistake this invites. The dot product is the cosine only because both
+// lengths are 1. For vectors of any length, it is
 //
 //   a·b = |a| |b| cos θ
 //
-// So a·b is cos θ only when both vectors have unit length. For example, if
-// a has length 2, a·b is 2 cos θ. A shading formula built on that wrong
-// cosine gives a wrong image that looks plausible. So the cosine is a
-// function of its own, Cosine, which takes only directions and normals.
-// Dot takes vectors of any length, and returns the dot product.
+// where |a| is the length of a. If a has length 2, a·b is twice the cosine. A
+// surface would then look twice as bright as it should, and the image would
+// still look plausible. So the cosine is a function of its own, Cosine, which
+// takes only directions and normals, the two types whose length is 1. Dot takes
+// vectors of any length, and gives the dot product.
 //
-// Unit length. The type does not say everything. The zero vector
-// normalizes to zero. A vector that holds an infinity or a NaN normalizes
-// to NaN. So a function that returns a direction or a normal it computed
-// states a contract: the result has unit length, as IsUnitLength checks
-// (see CONTRIBUTING.md, "Contracts").
+// What the type cannot promise. The zero vector points nowhere, and normalizes
+// to zero. A vector that holds an infinity or a NaN normalizes to NaN. So a
+// function that returns a direction or a normal it computed states a contract
+// (include/umbra/base/core/safety.h): the result has unit length, as
+// IsUnitLength checks (see CONTRIBUTING.md, "Contracts").
 //
-// Turning +Z to an axis. A sampling routine often draws a direction about
-// +Z, then turns +Z to a normal or to the axis of a cone. AboutAxis does
-// that turn with the two axes across of Duff et al. They need no square
-// root, and hold for any axis.
+// Turning +Z to an axis. Some code draws directions at random around a surface
+// normal, or around the axis of a cone of light. The formulas for that are easy
+// when the axis is +Z. So the code draws a direction about +Z, and AboutAxis
+// then turns +Z to the axis that is wanted, and the drawn direction with it:
+//
+//      +Z
+//       ▲    ▲ local                       ●──────────────▶ axis
+//       │   ╱               turn             ╲
+//       │  ╱               ─────▶              ╲
+//       │ ╱                                      ╲
+//       ●                                          ▶ result
+//
+// The numbers of the drawn direction say how far it goes along +X, +Y and +Z.
+// AboutAxis goes equally far along three other directions instead:
+//
+// 1. It finds two directions, across and along, that are at right angles to the
+//    axis and to each other. Many such pairs exist, and any of them does.
+// 2. It adds up local.x times across, local.y times along, and local.z times
+//    the axis.
+//
+// The pair comes from a formula of Duff et al. It needs no square root, and
+// holds for every axis. For an axis (x, y, z), let s be 1 or −1, with the sign
+// of z:
+//
+//   f      = −1 / (s + z)
+//   across = (1 + s·x²·f,  s·x·y·f,  −s·x)
+//   along  = (x·y·f,  s + y²·f,  −y)
+//
+// Since s has the sign of z, s + z is at least 1 in size, never near 0. So the
+// division is safe.
+//
+// The file is single-source (include/umbra/base/core/single_source.h), and
+// never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md). A
+// direction is typed by its coordinate space and its scalar, as the other
+// values are, and its operations forward to Imath's
+// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 //
 // Sources:
 // - Tom Duff, James Burgess, Per Christensen, Christophe Hery, Andrew Kensler,
-//   Max Liani and Ryusuke Villemin, "Building an Orthonormal Basis,
-//   Revisited", Journal of Computer Graphics Techniques 6(1), 2017: the two
-//   directions across an axis.
+//   Max Liani and Ryusuke Villemin, "Building an Orthonormal Basis, Revisited",
+//   Journal of Computer Graphics Techniques 6(1), 2017: the two directions
+//   across an axis.
 
 #pragma once
 
@@ -75,12 +134,14 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::math {
 
-// How far from 1 the squared length of a unit vector may be. Take a vector
-// normalized in T, then carried by a rotation or narrowed from double. It
-// has unit length only to within its roundings. Each rounding is up to half
-// an epsilon of T. The normalization adds a few, and a 3×3 product a dozen.
-// Squaring the length doubles them. 64 epsilons cover them with room. In
-// float, 64 epsilons are still under 10⁻⁵, far below any mistaken length.
+// How far from 1 the squared length of a unit vector may be. Arithmetic rounds,
+// so a vector that was normalized has a length very near 1, and seldom 1
+// itself. The tolerance has to let these errors through, and no real mistake.
+// An epsilon is the gap between 1 and the next number of type T, and one
+// rounding is wrong by up to half of it. Normalizing makes a few such errors,
+// and a rotation of the vector afterwards about a dozen. Squaring the length
+// doubles them. 64 epsilons cover them all with room. In float they are still
+// under 10⁻⁵, far below any mistaken length.
 template <typename T>
 inline constexpr T kUnitLengthTolerance =
     T{64} * std::numeric_limits<T>::epsilon();
@@ -260,11 +321,11 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr bool IsUnitLength(
   return IsUnitLength(value.AsVector());
 }
 
-// The cosine of the angle between `left` and `right`. Both are values of
-// unit length of one space, directions or normals. The cosine is their dot
-// product, by Imath's, which is the cosine only because both have unit
-// length. A vector does not compile here. Code normalizes a vector of any
-// length first.
+// The cosine of the angle between `left` and `right`, two directions or normals
+// of one space: 1 when they point the same way, 0 at a right angle, −1 when
+// they are opposite. It is their dot product, by Imath's, which is the cosine
+// because both have unit length. A vector does not compile here. Code
+// normalizes a vector of any length first.
 template <template <typename, typename> class Left,
           template <typename, typename> class Right, typename Space, typename T>
   requires(values_internal::kOfUnitLength<Left> &&
@@ -275,9 +336,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Cosine(const Left<Space, T>& left,
   return imath_internal::ToImath(left).dot(imath_internal::ToImath(right));
 }
 
-// The direction of `local` once +Z turns to `axis`. `axis` and `local` are
-// vectors of unit length, and `local` is given about +Z. The file's
-// description says how the turn is built.
+// The direction that `local` has once +Z is turned to `axis`. Both are vectors
+// of unit length. For example, a `local` of (0, 0, 1) gives `axis` itself. The
+// file's description says how the turn is built.
 template <typename Space>
 UMBRA_HOST_DEVICE [[nodiscard]] inline Directionf<Space> AboutAxis(
     const Vectorf<Space>& axis, const Vectorf<Space>& local) UMBRA_NONBLOCKING {

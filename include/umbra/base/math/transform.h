@@ -1,101 +1,143 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Transforms between coordinate spaces (include/umbra/base/math/spaces.h). A
-// Transform is an affine transform, typed by the space it starts from and
-// the space it gives. It carries a point, a vector, a direction or a normal
-// of the one space into the other (include/umbra/base/math/values.h). This file
-// owns the theory of affine transforms and of normals.
+// Transforms, which carry points, vectors and normals from one coordinate space
+// to another (include/umbra/base/math/spaces.h). This file owns what a
+// transform is, how it carries a normal, and how much it grows an area.
 //
-// A Transform holds the numbers of Imath's Matrix44, and forwards to
-// Imath's operations. It is single-source, and never allocates
+// What a transform is. The points of a chair are given once, in the chair's own
+// space. A transform says where the chair stands, how large it is and how it is
+// turned. It takes the coordinates of a point in the chair's space, and gives
+// its coordinates in the world. It is made of these, in any number and order:
+//
+//    as it was    translate       scale        rotate       shear
+//     ┌───┐           ┌───┐     ┌───────┐        ╱╲          ╱───╱
+//     │   │           │   │     │       │       ╱  ╲        ╱   ╱
+//     └───┘           └───┘     │       │       ╲  ╱       ╱───╱
+//                               └───────┘        ╲╱
+//
+// A scale stretches or shrinks each axis by a factor. A negative factor
+// mirrors. A rotation turns everything about a line through the origin. A shear
+// slides each layer over the one below it. Straight lines stay straight, and
+// proportions along them stay too: the middle of a line goes to the middle of
+// its image. Such a map is called affine.
+//
+// How it is stored. A transform is known once it is known where the three axes
+// and the origin go. It holds four rows: a, b and c are the images of the
+// vectors (1, 0, 0), (0, 1, 0) and (0, 0, 1), and t is the image of the origin.
+// The vector (2, 3, 4) is 2 steps along x, 3 along y and 4 along z. So its
+// image is 2 times a, plus 3 times b, plus 4 times c. The point (2, 3, 4) is
+// reached by that same move from the origin. Its image is the same sum, plus t.
+//
+// Points and vectors differ here. A vector is a move, which does not say from
+// where (include/umbra/base/math/values.h), so its image leaves t out. Take a
+// scale by 2, then a translation by 10 m along x. The point (1, 1, 1) goes to
+// (12, 2, 2), and the vector (1, 1, 1) to (2, 2, 2).
+//
+// The matrix. The rows a, b and c form a table of 3 × 3 numbers, the linear
+// part A, which has no unit. t is in meters. Imath holds the four rows as a
+// matrix M of 4 × 4 numbers, whose last column is always 0, 0, 0, 1:
+//
+//       | a_x a_y a_z 0 |
+//   M = | b_x b_y b_z 0 |       point:   p' = p·A + t
+//       | c_x c_y c_z 0 |       vector:  v' = v·A
+//       | t_x t_y t_z 1 |
+//
+// A point is then a row [x y z 1], and a vector is a row [x y z 0], whose 0
+// leaves t out, as Imath's multDirMatrix does. Some books use columns. umbra
+// always uses rows, which its comments call "for row vectors".
+//
+// One transform after another. A product applies its left side first. So object
+// to world, times world to camera, is object to camera. Transforms that do not
+// join up do not compile.
+//
+// Normals. A normal is at a right angle to its surface
+// (include/umbra/base/math/values.h). Carried as a vector, it does not always
+// stay so. Here a slope is seen from the side. n is the normal that is right,
+// and w is the old normal carried as a vector:
+//
+//     before                          stretched to twice the width
+//
+//    n               ╱         w           n                   ╱
+//      n           ╱               w        n              ╱
+//        n       ╱                     w     n         ╱
+//          n   ╱                           w  n    ╱
+//            ●                                 ●
+//
+// The surface is flatter, so its normal must be more upright, but w leans over.
+// Two vectors are at a right angle when their dot product is 0
+// (include/umbra/base/math/direction.h):
+//
+//                             surface       normal        dot product
+//   before                    (1, 1, 0)     (−1, 1, 0)    −1 + 1 = 0
+//   normal as a vector        (2, 1, 0)     (−2, 1, 0)    −4 + 1 = −3
+//   normal by its own rule    (2, 1, 0)     (−½, 1, 0)    −1 + 1 = 0
+//
+// The rule for normals. The x axis is the normal of the plane that holds the y
+// and z axes. The transform carries that plane to the one that holds b and c.
+// The normal of that plane is the cross product b×c, which is at a right angle
+// to both (include/umbra/base/math/values.h). In the same way, the normal y
+// goes to c×a, and z to a×b. Any other normal is a mix of the three axes, and
+// goes to the same mix of these three:
+//
+//   n' = n_x·(b×c) + n_y·(c×a) + n_z·(a×b),   then brought to length 1
+//
+// The rows b×c, c×a and a×b are the cofactor matrix of A, cof A. Books often
+// use the inverse transpose, (A⁻¹)ᵀ, which is cof A divided by the determinant
+// of A (see Volumes, below). cof A takes no division, and works when A flattens
+// space onto a plane and has no inverse. It gives zero only for a surface that
+// A flattens to a line or a point.
+//
+// A rotation stretches nothing, so under it a normal goes where a vector would.
+// When the transform mirrors, the image of a normal points to the other side of
+// the surface. Code that has to know the side turns it back (EmittingSide in
+// include/umbra/render/backend/light/emitter.h).
+//
+// Rays. As proportions along a line stay, a hit at t along a ray in an object's
+// or a light's space is the hit at the same t in the world, if nothing brings
+// the ray's direction to length 1 in between (include/umbra/base/math/ray.h).
+//
+// Volumes. A transform grows every volume by one factor, the size of the
+// determinant of A, det A, a single number computed from the nine of A. A scale
+// by 2, 3 and 4 has the determinant 2·3·4 = 24. The determinant is negative
+// when the transform mirrors, and 0 when it flattens space.
+//
+// Areas. How much an area grows depends on which way it faces. Under a scale by
+// 2, 3 and 4, a square that faces z has its sides along x and y, and grows by
+// 6. One that faces x grows by 3·4 = 12.
+// The length of the cross product a×b is the area between a and b, which is the
+// image of a square that faces z. So the length of a normal's image, before it
+// is brought to length 1, is the factor for an area with that normal:
+//
+//   area scale = |n_x·(b×c) + n_y·(c×a) + n_z·(a×b)|
+//
+// Cones of directions. A solid angle is how much of all directions a thing
+// covers, seen from a point (include/umbra/render/backend/density/density.h). A
+// small one is a narrow cone. A stretch by 2 along z changes cones like this:
+//
+// - A cone about z becomes twice as long, and its base stays as large. A thing
+//   twice as far away covers ¼ of the solid angle, so the factor is ¼.
+// - A cone about x stays as long, with a base twice as high: the factor is 2.
+//
+// The volume of a thin slice across the cone, at a distance r from its tip, is
+// the solid angle, times r², times the thickness. The transform grows lengths
+// along the cone's direction ω by |ω·A|, which counts twice for r² and once for
+// the thickness. The whole volume grows by |det A|, and the solid angle by what
+// is left:
+//
+//   solid angle scale = |det A| / |ω·A|³
+//
+// About z, that is 2/2³ = ¼. A scale by the same s along every axis gives s³/s³
+// = 1: a thing twice as large and twice as far away looks the same.
+//
+// A density, which is per unit of area or of solid angle, is divided by such a
+// factor, its Jacobian (include/umbra/render/backend/density/density.h).
+//
+// In the code. A Transform is typed by its two spaces. It holds the numbers of
+// Imath's Matrix44, and forwards to Imath's operations
+// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md). It is
+// single-source (include/umbra/base/core/single_source.h), and never allocates
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
-//
-// Row vectors. Every transform in umbra is affine and for row vectors. A
-// point p = (x, y, z), in meters, is the row [x y z 1] in homogeneous
-// coordinates. Its image by the 4×4 matrix M is the product [x y z 1]·M. An
-// affine M has this block form:
-//
-//   M = | A  0 |
-//       | t  1 |
-//
-// A is the 3×3 linear part: rotation, scale and shear, unitless. t is the
-// translation, a row of three lengths in meters. The last column is
-// (0, 0, 0, 1)ᵀ. So:
-//
-//   point:  p' = p·A + t
-//   vector: v' = v·A
-//
-// For example, a translation by t = (2, 0, 0) with A the identity moves
-// the point (1, 1, 1) to (3, 1, 1). It leaves the vector (1, 1, 1) as it
-// is.
-//
-// Vectors and directions. A vector v is a direction, or the difference of
-// two points. It is the row [v 0]. Its w of 0 drops the translation, as
-// Imath's multDirMatrix computes. A direction transforms as a vector. Its
-// image v·A is a vector of any length, since A may scale it. The image has
-// unit length only where A keeps lengths.
-//
-// Composition. The matrix multiplies on the right. So transforms compose
-// left to right: p·M₁·M₂ applies M₁ first. An object-to-world transform is
-// the object's own transform times its parent's. A Transform<A, B> times a
-// Transform<B, C> is a Transform<A, C>.
-//
-// Normals. A normal n is not a vector of that kind. A normal is defined by
-// being perpendicular to every tangent v of its surface: n·vᵀ = 0. That must
-// still hold after the transform, for every tangent v:
-//
-//   n'·(v·A)ᵀ = n'·Aᵀ·vᵀ = 0
-//
-// This holds when n'·Aᵀ ∝ n, so n' ∝ n·(A⁻¹)ᵀ. That is the inverse
-// transpose of the linear part. For a rotation, (A⁻¹)ᵀ = A, and a normal
-// transforms as a vector. For a non-uniform scale it does not. There, v·A
-// would tilt the normal off its surface. For example, scale x by 2. The
-// tangent (1, 1, 0) becomes (2, 1, 0). The normal (1, −1, 0), carried as a
-// vector, becomes (2, −1, 0), which is not perpendicular to (2, 1, 0). The
-// inverse transpose gives (½, −1, 0), which is.
-//
-// The cofactor matrix. Only the direction of a normal matters. So umbra
-// carries a normal by the cofactor matrix of A, then renormalizes it. The
-// cofactor matrix is (A⁻¹)ᵀ times det A. For A with rows a, b and c, the
-// cofactor matrix's rows are b×c, c×a and a×b. So the image of the normal
-// is three cross products, with no division:
-//
-//   n_x·(b×c) + n_y·(c×a) + n_z·(a×b)
-//
-// The image stays defined where A has no inverse. A transform that
-// flattens space onto a plane (rank 2) still gives that plane's normal. The
-// cofactor matrix is zero only for a linear part of rank ≤ 1. Such a part
-// flattens space to a line or a point, and the normal becomes zero too.
-// Renormalizing loses the scale of det A, and its sign when A mirrors.
-//
-// Rays. An affine transform keeps ratios along a line. The point at a
-// fraction s of the way from a to b maps to the point at the fraction s of
-// the way from a' to b'. So a ray o + t·d maps to o' + t·d' with the same
-// t. Take a hit found at t in an object's or a light's space. It is the hit
-// at the same t in the world, provided nothing renormalizes the direction
-// in between (see include/umbra/render/backend/light/light_shapes.h).
-//
-// Areas and solid angles. A scale changes them. A quantity given per unit
-// of either, such as a density (see
-// include/umbra/render/backend/density/density.h), changes by the factor they
-// grow by. That factor is the Jacobian of the map. A volume grows by |det A|
-// everywhere. Areas and solid angles depend on which way they face:
-//
-// - Area. Take a small parallelogram of a surface of unit normal n, spanned
-//   by u and v. Its vector area is u × v = |u × v| n. Its image is spanned
-//   by u·A and v·A, with the vector area (u·A) × (v·A). That is the
-//   cofactor matrix's image of u × v. So the area grows by |n·cof A|, the
-//   length the cofactor matrix gives to n. This is the length of a normal's
-//   image before renormalizing.
-// - Solid angle. Take the directions within a small solid angle dω about
-//   the unit direction ω. At a distance r, they reach a volume r² dω dr.
-//   The map takes that volume to a distance r |ω·A|. There the volume is
-//   (r |ω·A|)² dω' |ω·A| dr. It is also |det A| times the first volume. So
-//   dω' = dω |det A| / |ω·A|³.
-//
-// For example, a uniform scale by s grows an area by s², whatever its
-// normal. It grows a solid angle by s³/s³ = 1: directions do not see it.
 
 #pragma once
 
@@ -132,11 +174,10 @@ namespace imath_internal {
 // units of the translation, meters for every transform of render data.
 //
 // Imath has no such function. Its point transforms, multVecMatrix and
-// Vec3 * Matrix44, divide by w, the product with the last column. An
-// affine transform makes w equal 1 only up to rounding, once its numbers
-// are interpolated. The division also costs time for each point. A
-// projection, whose last column is not (0, 0, 0, 1)ᵀ, gives a wrong point
-// here.
+// Vec3 * Matrix44, also divide by w, the product of the point's row with the
+// last column of the matrix. An affine transform's w is 1, and only up to
+// rounding once its numbers are interpolated. So the division would cost time
+// and add an error. A projection needs it, and gives a wrong point here.
 template <typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::Vec3<T> TransformPoint(
     const Imath::Matrix44<T>& transform,
@@ -174,9 +215,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::Vec3<T> TransformNormal(
   return TransformByCofactors(transform, normal).normalized();
 }
 
-// `value` as T. When `value` is a T already, it returns `value`, so no cast
-// appears where none is needed. A narrowing cast, double to float, is
-// explicit.
+// `value` as T, without a cast when it is a T already. A narrowing cast,
+// double to float, is explicit.
 template <typename T, typename S>
 [[nodiscard]] constexpr T Converted(S value) {
   if constexpr (std::is_same_v<T, S>) {
@@ -227,8 +267,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Matrix44<T> MatrixOfRows(
 template <typename From, typename To, typename T>
 class Transform {
  public:
-  // The identity's matrix. It is the identity of a space to itself. For a
-  // transform between two spaces, it is a value to assign over.
+  // The identity's matrix. Between two spaces, it is a value to assign over.
   constexpr Transform() = default;
 
   // The transform `other`, in the precision of T. The conversion is
@@ -272,9 +311,9 @@ class Transform {
     };
     return FromRows(numbers);
   }
-  // The rotation by the Euler angles `x_angle`, `y_angle` and `z_angle`. It
-  // turns about X, then Y, then Z, as Imath's setEulerAngles builds it. It
-  // is host code.
+  // The rotation by the Euler angles `x_angle`, `y_angle` and `z_angle`: three
+  // turns, one after another, about X, then Y, then Z. Imath's setEulerAngles
+  // builds it. It is host code.
   [[nodiscard]] static Transform EulerRotation(quantity::Radians<T> x_angle,
                                                quantity::Radians<T> y_angle,
                                                quantity::Radians<T> z_angle) {
@@ -317,7 +356,8 @@ class Transform {
 
   // The image of `box`: the box that bounds the images of its eight
   // corners, by Imath's affineTransform. Where the transform turns, this
-  // box may be larger than the box of the images of the points in `box`.
+  // box holds more than the images of the points in `box`
+  // (include/umbra/base/math/box.h).
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr Box<To, T> operator()(
       const Box<From, T>& box) const UMBRA_NONBLOCKING {
     return imath_internal::FromImath<Box<To, T>>(
@@ -397,11 +437,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr Transform<To, From, T> Inverse(
       imath_internal::ToImath(transform).inverse());
 }
 
-// The linear interpolation of the 16 numbers of `start` and `end`, by
-// Imath's lerp. `fraction` runs from 0 at `start` to 1 at `end`. The result
-// is exact for a transform that translates. For one that turns, the result
-// is no longer a rotation (include/umbra/base/math/decomposition.h interpolates
-// those).
+// The transform `fraction` of the way from `start`, at 0, to `end`, at 1, each
+// of its 16 numbers interpolated by Imath's lerp. It is exact for a transform
+// that only translates. Between two that turn, it shrinks what it carries, and
+// include/umbra/base/math/decomposition.h blends those instead.
 template <typename From, typename To, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Transform<From, To, T> Lerp(
     const Transform<From, To, T>& start, const Transform<From, To, T>& end,
@@ -418,10 +457,9 @@ template <typename U, typename From, typename To, typename T>
   return imath_internal::RowMajor<U>(imath_internal::ToImath(transform));
 }
 
-// The determinant of `transform`'s matrix, by Imath's. It equals the
-// determinant of the linear part, since the last column is (0, 0, 0, 1)ᵀ.
-// It is the factor by which `transform` scales volumes. It is negative where
-// `transform` mirrors, and 0 where `transform` has no inverse.
+// The determinant of `transform`, by Imath's. Its size is the factor by which
+// `transform` grows volumes. It is negative where `transform` mirrors, and 0
+// where `transform` flattens space, and so has no inverse.
 template <typename From, typename To, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Determinant(
     const Transform<From, To, T>& transform) UMBRA_NONBLOCKING {
@@ -441,10 +479,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr T AreaScale(
       .length();
 }
 
-// The factor by which `transform` grows a small solid angle about
-// `direction`: |det A| / |ω·A|³. `transform` has an inverse. The factor is
-// always positive. It is 1 where the linear part only turns, mirrors or
-// scales uniformly.
+// The factor by which `transform`, which has an inverse, grows a small solid
+// angle about `direction`: |det A| / |ω·A|³. It is always positive. It is 1 for
+// a turn, a mirror, or a scale by the same factor along every axis.
 template <typename From, typename To, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T SteradianScale(
     const Transform<From, To, T>& transform,

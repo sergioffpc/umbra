@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the sequence of include/umbra/base/math/random.h. The same seed gives
-// the same numbers, and another seed gives others. Every number lies within
-// the range asked for.
+// Checks the sequence of pseudo-random numbers of
+// include/umbra/base/math/random.h. The same seed gives the same numbers, and
+// another seed gives others. Every number lies within the range asked for.
 
 #include "umbra/base/math/random.h"
 

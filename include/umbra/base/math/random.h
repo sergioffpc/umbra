@@ -1,14 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A seeded sequence of pseudo-random numbers, which forwards to Imath's
-// Rand48 (docs/adr/0067-the-rest-of-imath-carries-its-space.md). The same
-// seed gives the same numbers on every machine and build. A benchmark's
-// scene needs that, so that two runs time the same work. It is host code.
+// A sequence of random-looking numbers that can be repeated. It is for the
+// scenes of the benchmarks.
 //
-// It is not the renderer's sampling. The samples of a render come from
-// low-discrepancy sequences (include/umbra/render/backend/sampler/sampler.h).
-// Those cover the sample space far more evenly than independent numbers do.
+// The problem. A benchmark times how fast umbra renders a scene. Some of its
+// scenes place their objects at random. If each run placed them elsewhere, two
+// runs would time different work, and could not be compared.
+//
+// The solution. The numbers are pseudo-random: they look random, but a fixed
+// rule computes each one from the one before. The seed is the number that the
+// rule starts from. The same seed gives the same numbers, on every machine and
+// in every build. The generator is Imath's Rand48
+// (docs/adr/0067-the-rest-of-imath-carries-its-space.md). It is host code.
+//
+// The samples of a render do not come from here. They come from sequences that
+// are made to spread evenly, with fewer gaps and clumps than independent
+// numbers have (include/umbra/render/backend/sampler/sampler.h).
 
 #pragma once
 
@@ -22,8 +30,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::math {
 
-// The 48-bit linear congruential generator of POSIX's drand48, as Imath's
-// Rand48 implements it.
+// The generator of POSIX's drand48, as Imath's Rand48 implements it. It holds
+// one number of 48 bits. For each new one, it multiplies that number by a
+// constant, adds another constant, and keeps the last 48 bits. This is called a
+// linear congruential generator.
 class Random48 {
  public:
   // The sequence of `seed`.
