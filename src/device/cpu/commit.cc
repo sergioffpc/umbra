@@ -1,39 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device commits a change set into what it holds. See
-// src/device/cpu/commit.h for what a commit does and why.
+// How a CPU device commits a change set into what it holds.
+// src/device/cpu/commit.h says what a commit does, and why.
 //
 // How Commit applies a change set. It stops at the first error.
 //
 // 1. It logs the BVHs of the prototypes removed, while it still holds them.
-// 2. It applies the ids of every kind to its tables (memory::ApplyIds).
-//    a. It removes the ids removed.
-//    b. It checks the ids updated.
-//    c. It makes a fresh value for each id added.
-//    The first id that does not apply fails the commit. The message is the
-//    one a GPU device gives too (include/umbra/device/memory/held_prims.h).
-// 3. It copies each prototype added, and applies each update to its copy.
-//    It plans to keep, refit or rebuild the BVH, as memory::PlanAccelUpdate
-//    decides. The prototypes run in parallel on the arena, so each copy is
-//    allocated on the node.
-// 4. It copies each light added or updated, whole. Then it copies the
-//    cameras, material networks and textures, whole.
-// 5. It builds, refits or rebuilds the BVH of each prototype as planned, in
-//    parallel on the arena. Then it builds the BVH of each light's shape.
-// 6. It rebuilds the TLAS from the instances of every prototype and shaped
-//    light. Each placement holds the prototype's materials, or the light's
-//    emitter. The emitters of every light are made anew too. The TLAS's box
-//    gives the sphere around the scene, and with it the probability of
-//    choosing each emitter (include/umbra/render/backend/light/emitter.h).
-// 7. It fills two tables by id (memory::ValuesById). One holds the base
-//    color of every material network held, which
-//    include/umbra/render/backend/material/base_color.h resolves. The other
-//    holds every light's color.
+// 2. It applies the ids of every kind of prim to the device's tables
+//    (memory::ApplyIds in include/umbra/device/memory/id_table.h).
+//    a. It drops what it holds under each id removed.
+//    b. It checks that it holds each id updated.
+//    c. It makes a new, empty record for each id added.
+//    When an id does not apply, the commit fails, with the message that a GPU
+// device gives too (include/umbra/device/memory/held_prims.h).
+// 3. It copies each prototype added, and what changed of each one updated. The
+//    threads of the arena share this work, one prototype each at a time, so
+//    each copy lies on the node. For each prototype updated, it decides what to
+//    do with the BVH: keep it, refit it or rebuild it
+//    (memory::PlanAccelUpdate). It decides here because the decision compares
+//    the points before and after the copy.
+// 4. It copies the lights, cameras, material networks and textures, each one
+//    whole.
+// 5. It builds, refits or rebuilds the BVH of each prototype, as step 3
+//    decided, on the threads of the arena. Then it builds the BVH of each
+//    light's shape.
+// 6. It builds the TLAS over the instances of every prototype and of every
+//    light that has a shape. It also makes the emitters, the table of the
+//    lights that a path may choose from
+//    (include/umbra/render/backend/light/emitter.h). How likely each one is
+//    chosen depends on the size of the scene, which is known once the TLAS has
+//    a box.
+// 7. It fills two tables by id: the base color of every material network
+//    (include/umbra/render/backend/material/base_color.h), and the color of
+//    every light. A render then finds a color by its id alone.
 // 8. It counts what it copied and built, and logs it at trace level.
 //
-// The copies all come before the builds. So the commit's figures time the
-// BVHs apart from the copies, which run in parallel too.
+// All the copies come before all the builds. So the commit can time the two
+// apart, although each of them runs on many threads at once.
 
 #include "commit.h"
 
@@ -163,9 +167,9 @@ memory::HeldAccel HeldOf(const PrototypeRecord& record) {
   };
 }
 
-// Applies `updated` to `record`'s copy. It plans in the record's event what
-// to do with its BVH. memory::PlanAccelUpdate decides from what the BVH was
-// built from. Returns the bytes it copied.
+// Applies `updated` to `record`'s copy. It writes into the record's event what
+// to do with its BVH, which memory::PlanAccelUpdate decides from the points
+// that the BVH was built from and the new ones. Returns the bytes it copied.
 Bytes CopyUpdate(PrototypeRecord& record,
                  const contract::prim::UpdatedPrototype& updated) {
   // What the BVH was built from, read before the copy changes.
@@ -403,10 +407,11 @@ void PlacePrototypes(
       });
 }
 
-// Makes an emitter of each instance of every light of `lights`. Places in
-// `top` every instance of every light that has a shape, in the order of its
-// emitters. So a hit on an instance names its emitter. The emitters are not
-// finished until the TLAS gives the scene's size.
+// Makes an emitter of each instance of every light of `lights`. Places in `top`
+// every instance of every light that has a shape, in the order of its emitters.
+// So a placement can name its emitter, and with it a ray that meets the light.
+// FinishEmitters completes the emitters once the TLAS gives the size of the
+// scene.
 render::backend::light::EmitterArrays PlaceLights(
     const memory::IdTable<LightRecord, contract::prim::LightId>& lights,
     Tlas& top) {
@@ -454,8 +459,9 @@ void ResolveColors(Held& held, const contract::prim::IdCounts& ids) {
       [](const LightRecord& light) { return light.copy.view.color; });
 }
 
-// Builds a new TLAS of every instance of every prototype and shaped light
-// held, and the emitters of those lights. They replace the old ones.
+// Builds a new TLAS over every instance of every prototype and of every light
+// with a shape, and makes the emitters of every light. They replace the old
+// ones.
 Status RebuildTlas(Held& held, RTCDevice device) {
   Tlas top(device);
   PlacePrototypes(held.prototypes, top);

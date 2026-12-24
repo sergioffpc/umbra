@@ -1,24 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A CPU device's own copies of the prims a change set gives. They are views
-// of the same types as the change set's. They point into memory the device
-// owns. The thread that copies them allocates that memory, on the device's
-// NUMA node.
+// The copies that a CPU device makes of the prims it receives, in the memory of
+// its NUMA node.
 //
-// The change set's views point into the render delegate's host copies. They
-// are valid only during the commit
-// (docs/adr/0013-devices-render-from-their-own-memory.md). A device that
-// renders from its own memory copies what it keeps. Its BVHs read these
-// copies in place (see src/device/cpu/trace.h).
+// Why copies. At a commit, the device receives views: spans that point to
+// arrays of points, triangles, transforms and so on. The arrays belong to the
+// render delegate, and are only valid during the commit. They may also lie on
+// another NUMA node. So the device copies what it keeps, and renders from its
+// copies alone (docs/adr/0013-devices-render-from-their-own-memory.md). A copy
+// has the same type as the view that it copies, and its spans point into the
+// device's memory. The threads that copy are those of the device's arena, so
+// the copies lie on its node (src/device/cpu/arena.h). The BVHs read the points
+// and the triangles where the copies hold them (src/device/cpu/bvh.h).
 //
-// The copy of a prototype is split by the groups of members an update
-// replaces. So an update of its points copies only its points. See
-// include/umbra/contract/prim/change_set.h for the change flags.
+// Copying only what changed. An animated mesh has new points in every frame,
+// and the same triangles in all of them. An update says which groups of a
+// prototype's members changed: its points, its triangles, its materials and so
+// on (ChangeFlags in include/umbra/contract/prim/change_set.h). So the copy of
+// a prototype holds each group in memory of its own. The device frees and
+// copies the groups that changed, and leaves the others.
 //
-// The copies are the one place a CPU device allocates through an arena of
-// its own. This ADR says why, and why nowhere else:
+// The arena of memory. A scene may have ten thousand small prims, each with a
+// dozen small arrays. With an allocation of its own for each array, the copy
+// takes about three times as long. So the arrays of a group share larger pieces
+// of memory, called chunks. A Storage allocates a chunk, and hands out its
+// bytes one array after another. No array is freed alone. The chunks of a group
+// are freed all at once, when the group is replaced or its prim removed. Such
+// an allocator is called a monotonic arena. (It is not the arena of
+// src/device/cpu/arena.h, which holds threads.)
+//
+// For example, a storage takes an array of 100 bytes, then ones of 60, 200 and
+// 4000 bytes. Each array starts at a multiple of 16 bytes, so they take 112,
+// 64, 208 and 4000:
+//
+//   chunk 1, 256 bytes     │ 112 │ 64 │ 80 left │
+//   chunk 2, 512 bytes     │ 208 │ 304 left │
+//   chunk 3, 4000 bytes    │ 4000 │
+//
+// 1. The storage opens a chunk of 256 bytes. The first two arrays fit, and
+//    leave 80 bytes.
+// 2. The third does not fit in 80 bytes. The storage opens a chunk of twice the
+//    size. The 80 bytes stay unused.
+// 3. The fourth is larger than the next chunk would be, 1024 bytes. It gets a
+//    chunk of its own, of its exact size. Chunk 2 stays open for the arrays
+//    after it.
+//
+// A CPU device has no other allocator of its own.
 // docs/adr/0064-allocation-is-placed-by-the-thread-and-counted-by-the-device.md
+// gives the measurements, and says why nowhere else.
 
 #pragma once
 
@@ -40,18 +70,12 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu::internal {
 
-// Memory that holds copies of arrays: a monotonic arena. It allocates
-// chunks, hands out arrays from them, and frees them all at once.
-//
-// - Each array stays where it is until the storage is cleared or destroyed.
-//   So the views into it stay valid.
+// Memory that holds copies of arrays: a monotonic arena (see the file's
+// description).
+// - Each array stays where it is until the storage is cleared or destroyed, so
+//   the views into it stay valid.
 // - Each array starts at a multiple of kBufferAlignment.
-// - A group of members that an update replaces together has a storage of
-//   its own (see PrototypeCopy). Its small arrays share a chunk. So a commit
-//   of many small prims makes about one allocation per group, not one per
-//   array.
-//
-// src/device/cpu/copies.cc says how the storage lays the arrays out.
+// - An array is never freed alone. Clear frees them all.
 class UMBRA_OWNER Storage {
  public:
   Storage() = default;

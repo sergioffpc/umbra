@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of a CPU device (include/umbra/device/cpu/cpu_device.h). They
-// check four properties:
+// Tests of a CPU device (include/umbra/device/cpu/cpu_device.h). They check
+// four properties:
 //
-// - How the device words Embree's failure to build a BVH. Out of memory has
-//   the device sit out the rest of the run. Any other failure stops it.
-// - A hit's normal has unit length before a trace fills it in, as every
+// - When Embree fails to build a BVH, the error says whether memory ran out. A
+//   device that runs out of memory sits out the rest of the run. Any other
+//   failure stops the run.
+// - A hit has a normal of unit length even before a trace fills it in, as every
 //   normal has.
-// - A product is the same image whatever the side of the tiles its batches
-//   are cut into. This holds when the tiles do not divide the data window,
-//   and when the window starts outside the image. A pixel that no tile held
-//   would keep no sample. A pixel that two tiles held could be written by
-//   two threads at once.
-// - The bytes the device holds, by kind, sum to its held bytes. Each kind a
-//   rendered scene holds is counted under its own name.
+// - An image is the same whatever the size of the tiles that it is cut into.
+//   The tiles need not divide the image, and the window of pixels may start
+//   outside it. A pixel that no tile held would have no sample. A pixel that
+//   two tiles held might be written by two threads at once.
+// - The bytes that the device holds, split by kind, add up to all the bytes
+//   that it holds. Each kind that the scene uses is counted under its own name.
 //
-// tests/render/frontend/session/session_test.cc tests, through a render, the
-// base color a render gives what a ray meets.
+// tests/render/frontend/session/session_test.cc tests, through a whole render,
+// the base color of what a ray meets.
 
 #include "umbra/device/cpu/cpu_device.h"
 

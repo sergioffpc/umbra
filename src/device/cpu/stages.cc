@@ -1,39 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The wavefront stages of a CPU device over a tile.
-// src/device/cpu/paths.h says what each wavefront stage reads and writes.
-// include/umbra/render/backend/integrator/direct_light.h explains the light
-// they compute.
+// The wavefront stages of a CPU device: how one thread takes the paths of a
+// tile from the camera to the film. src/device/cpu/paths.h explains the stages,
+// and what each reads and writes. src/render/backend/integrator/README.md
+// explains the light that they compute.
 //
 // How a thread renders a tile:
 //
-// 1. RenderTile cuts the tile into blocks of at most kPixelsPerBlock
-//    pixels. A tile of kTileSize is one block.
-// 2. RenderBlock clears the block's sums. It then renders the batch's
-//    passes in waves, with as many passes a wave as the buffer has room for.
-// 3. A wave starts its paths at the camera. Its path i is the sample of
-//    pixel i modulo the block's pixels.
-// 4. The wave then bounces. It intersects the rays of the paths still going:
-//    the camera rays in packets of 4 × 2 pixels, the others one by one. It
-//    shades what they met, and traces the shadow rays. A ray that meets
-//    nothing adds the light of the domes and distant lights, and its path
-//    ends. A path that goes on queues itself for the next bounce. The wave
-//    bounces until no path goes on.
-// 5. The wave adds each path's sample to its pixel's sums: its light, and
-//    what its camera ray met first. The sums drop a sample that is not
-//    finite (include/umbra/render/backend/integrator/pixel_sums.h). After the
-//    last wave, each pixel's mean, exposed by the camera, goes into the device
-//    film, weighed by the samples the pixel kept. The thread counts the samples
-//    dropped.
+// 1. RenderTile cuts the tile into blocks of at most kPixelsPerBlock pixels. A
+//    tile of kTileSize is one block.
+// 2. RenderBlock sets the block's sums to zero. Then it renders the batch's
+//    passes in waves. A wave takes as many passes as the buffer has room for.
+// 3. Stage 1 starts the wave's paths at the camera. The paths of the first pass
+//    come first, one per pixel, then those of the second. So in a block of 256
+//    pixels, paths 3, 259 and 515 are three samples of pixel 3.
+// 4. Stages 2 to 4 run once per bounce, until no path goes on:
+//    a. Stage 2 traces the ray of each path that goes on. The camera rays go in
+//       packets of 4 × 2 pixels, and the others one by one. A ray that meets
+//       nothing adds the light of the domes and distant lights, and its path
+//       ends.
+//    b. Stage 3 shades what the rays met. A light adds its light, and the path
+//       ends. A surface draws a point on a light, and queues the shadow ray
+//       toward it. It also draws the ray along which the path goes on, if it
+//       does.
+//    c. Stage 4 traces the shadow rays. The light of each one that nothing
+//       blocks adds to its path.
+// 5. Stage 5 adds the sample of each path to the sums of its pixel: its light,
+//    and what its camera ray met first. The sums drop a sample that is not
+//    finite (include/umbra/render/backend/integrator/pixel_sums.h).
+// 6. After the last wave, the mean of each pixel goes into the device film,
+//    scaled by the camera's exposure. It counts by the number of samples that
+//    the pixel kept.
 //
-// The thread also counts the rays it traces, by kind: each stage adds the
-// rays of its queue to the thread's counts.
+// The thread also counts the rays that it traces, by kind, and the samples that
+// it drops.
 //
-// A path that ends keeps its slot, and its light, until the wave gathers it.
-// The next wave starts every slot anew. A pixel adds its samples in the order
-// of their passes, whatever the tiles and the waves. So the image is the same
-// at any size of tile.
+// The order of the samples. A pixel adds its samples in the order of their
+// passes, whatever the tiles and the waves. Floats round, and a sum depends on
+// the order in which its terms are added. So the same order gives the same
+// image at any size of tile.
 
 #include "stages.h"
 

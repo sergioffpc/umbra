@@ -1,39 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Benchmarks of a CPU device (see include/umbra/device/cpu/cpu_device.h).
+// Benchmarks of a CPU device, the part of umbra that renders with the cores of
+// one NUMA node (include/umbra/device/cpu/cpu_device.h). They time its two
+// jobs. At a commit, the device copies the prims that changed and builds trees
+// of boxes over them. In a render, it follows the paths of light.
 //
-// BM_CommitPlane measures what a commit costs beyond its geometry. It times
-// the first commit of the plane fixture on a device that holds nothing. The
-// fixture is two triangles, a light and a camera. The commit copies the change
-// set into the device's memory and builds the scene's structures. Every
-// render pays this cost at its first commit, whatever the scene. So it is the
-// floor under the commit time of any scene.
+// BM_CommitPlane times the smallest commit there is: the first one, of two
+// triangles, a light and a camera, on a device that holds nothing. It shows
+// what a commit costs whatever the scene. Every render pays that at its first
+// commit, so no scene commits faster.
 //
-// BM_Render measures the render throughput of the device of NUMA node 0. That
-// device renders with every core of its node, over the plane and the cloud.
-// benchmarks/device/pipeline/render_throughput.h describes the cases and their
-// figures. On a machine of one NUMA node, the device is the whole CPU, as
-// umbra renders with it. On a machine of several nodes, umbra renders with a
+// BM_Render times how many samples per second the device of NUMA node 0
+// renders, with all the cores of the node.
+// benchmarks/device/pipeline/render_throughput.h describes its scenes, the
+// plane and the cloud, and its figures. On a machine of one NUMA node, that
+// device is the whole CPU. On a machine of several, umbra renders with one
 // device per node, each from its own memory
-// (docs/adr/0013-devices-render-from-their-own-memory.md). The CPU's
-// throughput is then about this device's times the nodes.
+// (docs/adr/0013-devices-render-from-their-own-memory.md). The rate of the
+// whole CPU is then about that of this device, times the number of nodes.
 //
-// BM_RenderTiles measures how the side of a tile changes the render
-// throughput. It runs BM_Render's cases, in the full suite only, over tiles
-// of 8, 16, 32 and 64 pixels a side. A batch is cut into these tiles. The
-// frames are 1080p and 4K. These cases set kTileSize
-// (include/umbra/device/cpu/cpu_device.h,
-// docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
-// The plane's rays cost little. So the plane shows what handing tiles out and
-// writing the film cost. The cloud's rays miss the caches. So the cloud shows
-// what tracing neighboring rays together gains. Each side renders on a device
-// of its own, which holds its own copy of the scene.
+// BM_RenderTiles times the same renders over tiles of 8, 16, 32 and 64 pixels a
+// side, in frames of 1080p and 4K. A tile is the square of pixels that one
+// thread renders before it takes another (src/device/cpu/render.h). kTileSize
+// is chosen from these cases
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md). They
+// run in the full suite only. The two scenes show the two sides of the choice:
 //
-// The cases of benchmarks/device/pipeline/commit_cases.h run on a CPU device of
-// NUMA node 0. They are BM_CpuBuild, BM_CpuRebuild, BM_CpuRefit and BM_CpuCopy.
-// The structures are Embree's BVHs. The device builds the BLASes in parallel
-// over its arena.
+// - The rays of the plane cost little, so the plane shows what it costs to hand
+//   out the tiles and to write the film.
+// - The rays of the cloud often read what the caches do not hold, so the cloud
+//   shows what is gained by tracing neighboring rays together.
+//
+// Each size renders on a device of its own, with its own copy of the scene.
+//
+// BM_CpuBuild, BM_CpuRebuild, BM_CpuRefit and BM_CpuCopy time the parts of a
+// commit, on a CPU device of NUMA node 0.
+// benchmarks/device/pipeline/commit_cases.h describes them, and a GPU device
+// runs them too. Here the trees are Embree's BVHs, and the device builds those
+// of the prototypes in parallel, on the threads of its arena.
 
 #include <benchmark/benchmark.h>
 

@@ -1,35 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device renders the sample passes of a product.
-// src/device/cpu/render.h says what the device renders.
+// How a CPU device renders the sample passes of a product, one batch after
+// another. src/device/cpu/render.h explains batches and tiles.
 // src/device/cpu/stages.h says what a thread does within a tile.
 //
 // How the device renders:
 //
-// 1. MakeRenderState allocates the state that every batch reads, on the
-//    arena. So the state follows the node's memory policy.
-//    MakeRenderState logs where the state lies.
-// 2. StartProduct runs on the arena, and readies the product:
-//    a. It initializes the sampler's cache and the spectral tables at the
-//       first render.
-//    b. It grows the device film when the product needs more floats.
-//    c. The arena's thread touches each of these first, so each is placed
-//       on the node. StartProduct logs where each lies.
-//    d. It copies the product's camera model, film layout, data window and
-//       frame number into the batch's inputs.
-// 3. RenderBatches takes batches of about contract::pass::kBatchTarget from the
-//    counter. It writes each batch's passes and counts into the inputs.
-// 4. Within a batch, oneTBB hands the data window's tiles out to the
-//    arena's threads. Each thread reads only the device's state. oneTBB
-//    splits the grid of tiles, not of pixels. So every tile is a whole
-//    square, cut only by the window's right and bottom edges. A thread out
-//    of tiles steals a block of neighboring ones.
-// 5. Each thread renders its tiles in its own path buffer. The thread finds
-//    the buffer by its index in the arena. StartProduct made one buffer per
-//    thread, so a batch allocates nothing.
-// 6. contract::film::FilmHandOff decides when the device film, and the ranges
-//    of the passes it holds, go to the host's film:
+// 1. MakeRenderState allocates the state that every batch reads. It runs on the
+//    device's arena, so the state lies on the device's NUMA node
+//    (src/device/cpu/arena.h).
+// 2. StartProduct readies a product, on the arena too:
+//    a. It makes the sampler's cache and the spectral tables, at the first
+//       render.
+//    b. It allocates a new device film, when the product needs more floats than
+//       the one there.
+//    c. It makes one buffer of paths per thread of the arena, at the first
+//       render. So a batch allocates nothing.
+//    d. It copies the product's camera model, film layout, window and frame
+//       number into the inputs that the tiles read.
+//    It logs on which node each thing that it allocates lies.
+// 3. RenderBatches takes batches from the counter. Each should last about
+//    contract::pass::kBatchTarget (include/umbra/contract/pass/batch_size.h).
+//    It writes the passes of the batch into the inputs.
+// 4. oneTBB hands the tiles of the window out to the threads of the arena. A
+//    thread gets a rectangle of tiles that lie side by side. A thread that has
+//    none left takes some of another's, which is called stealing.
+// 5. Each thread renders its tiles in its own buffer of paths, which it finds
+//    by its index in the arena.
+// 6. Between batches, contract::film::FilmHandOff decides whether the device
+//    film goes to the host's film, with the ranges of the passes that it holds.
+//    It does at these times:
 //    a. after the batch that follows a copy request;
 //    b. on a render node, before the device waits for passes;
 //    c. once after the last batch, when no copy holds the film yet.
@@ -154,10 +155,10 @@ void LogNode(std::string_view device, std::string_view what,
                       : std::format("unknown ({})", node.error().message()));
 }
 
-// Readies `film` to hold a device film of `layout`. It makes the sampler's
-// cache and the spectral tables the first time, and planes large enough.
-// The calling thread of the arena touches each first, so each is placed on
-// the thread's node. Logs where each lies, as the device `name`.
+// Readies `film` to hold a device film of `layout`: the sampler's cache and the
+// spectral tables, the first time, and planes that are large enough. The
+// calling thread touches each first, so each lies on the thread's node. Logs
+// where, as the device `name`.
 void PrepareFilm(Film& film, const contract::film::FilmLayout& layout,
                  std::string_view name) {
   if (film.sampler_cache.empty()) {
@@ -178,11 +179,11 @@ void PrepareFilm(Film& film, const contract::film::FilmLayout& layout,
   }
 }
 
-// Makes one path buffer per thread of the calling thread's arena, the first
-// time. The calling thread touches every page as it fills the buffers with
-// zeros. Every thread of the arena has its memory policy bound to the
-// device's NUMA node. So the buffers lie there. Logs where the first buffer
-// lies, as the device `name`.
+// Makes one buffer of paths per thread of the calling thread's arena, the first
+// time. The calling thread writes zeros into all of them, and so touches every
+// page first. Its memory is bound to the device's NUMA node, as that of every
+// thread of the arena is, so all the buffers lie there. Logs where the first
+// one lies, as the device `name`.
 void PreparePaths(RenderState& state, std::string_view name) {
   const auto threads =
       static_cast<std::size_t>(tbb::this_task_arena::max_concurrency());
@@ -267,8 +268,9 @@ std::expected<void, base::core::Error> RenderBatches(
             .batch = base::quantity::SamplesIn(batch.size()),
         };
         const RenderState& read = state;
-        // Finding the thread's buffer asks oneTBB, which no annotation
-        // covers. RenderTiles is nonblocking, and all the rendering is in it.
+        // The threads ask oneTBB for their index here, outside the code marked
+        // nonblocking, since oneTBB's functions have no such mark. RenderTiles
+        // is nonblocking, and all the rendering is in it.
         tbb::parallel_for(tiles, [&read, film](const TileRange& range) {
           RenderTiles(read, PathsOfThisThread(read), film, range);
         });

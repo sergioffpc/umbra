@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the error that a CPU device fails a commit with, when an id of
-// the change set does not apply (include/umbra/device/memory/id_table.h). Each
-// change set of tests/device/validation/faulty_change_sets.h must fail with
-// kInternal and the message written out there. A GPU device words the fault
-// with the same message (include/umbra/device/memory/held_prims.h). The test
-// thus shows two things:
+// Tests the error with which a CPU device refuses a change set whose ids are
+// wrong, such as an update of a prim that the device does not hold
+// (include/umbra/device/memory/id_table.h). Such a change set means that the
+// device and the render delegate disagree on what the device holds, and the
+// device would render the wrong prim.
 //
-// - The ids of every kind, textures included, are applied.
-// - The fault is named by its kind, its id and the rule it breaks.
+// Each change set of tests/device/validation/faulty_change_sets.h must fail
+// with kInternal, and with the message written there. A GPU device gives the
+// same message (include/umbra/device/memory/held_prims.h). So the test shows
+// two things:
+//
+// - the ids of every kind of prim are applied, textures included;
+// - the message names the kind, the id and the rule that it breaks.
 
 #include <gtest/gtest.h>
 

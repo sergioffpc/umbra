@@ -1,25 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The memory monitor that charges Embree's allocations to the CPU device
-// whose arena makes them. src/device/cpu/embree_memory.h says why.
+// The memory monitor, which charges each allocation of Embree to the CPU device
+// that it is for. src/device/cpu/embree_memory.h says how the device is found.
 //
-// How the monitor works:
+// How:
 //
-// 1. Every live account is in one table, by its number. A new account takes
-//    its number from a counter that never goes back. An account leaves the
-//    table as it goes, under the table's lock.
-// 2. Each thread has one account number. The number is 0, for none, until
-//    an arena's observer sets it to the number of the arena's device's
-//    account.
-// 3. Embree calls the monitor with the bytes of each allocation, before it
-//    allocates. Embree calls it with their negative when it frees them, or
-//    when the allocation fails.
-// 4. The monitor looks the calling thread's account up in the table, under
-//    the table's lock. If the account is still there, the monitor adds the
-//    bytes to it. The monitor never refuses an allocation.
-// 5. The first CPU device made with Embree initialized sets the monitor,
-//    once.
+// 1. A table holds every account alive, by its number. A new account takes the
+//    next number of a counter that never goes back. An account leaves the table
+//    as it goes. A lock guards the table.
+// 2. Each thread has a number of its own, that of the account it is charged to.
+//    It is 0, for none, until an arena's observer sets it.
+// 3. Embree calls the monitor before it allocates, with the count of bytes. It
+//    calls it again with the negative count when it frees them, or when the
+//    allocation fails.
+// 4. The monitor takes the table's lock, and looks up the number of the calling
+//    thread. When the account is there, the monitor adds the bytes to it. The
+//    lock also keeps the account from going meanwhile.
+// 5. The monitor always tells Embree to go ahead. It never refuses an
+//    allocation.
+//
+// The monitor belongs to Embree's device, of which the process has one. So the
+// first CPU device that finds Embree initialized sets the monitor, and the
+// others find it set.
 
 #include "embree_memory.h"
 

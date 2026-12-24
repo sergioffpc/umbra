@@ -1,32 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device counts the bytes that Embree allocates for it: its BVHs,
-// and what Embree keeps beside them.
-// include/umbra/contract/metric/commit_figures.h says what a device counts, and
-// why.
+// Counts the bytes that Embree allocates for each CPU device. They are the
+// bytes of the device's BVHs, and of what Embree keeps beside them. The run
+// reports them with the rest of the device's memory
+// (include/umbra/contract/metric/commit_figures.h).
 //
-// The process has one Embree device
-// (include/umbra/base/bridge/embree/embree.h). Every CPU device builds its BVHs
-// with it. Embree reports every allocation and free to one memory monitor
-// function, on the thread that makes it.
+// The problem. Embree builds the BVHs, and allocates their memory by itself. It
+// reports each allocation, by calling a function that umbra gives it, the
+// memory monitor. But the report does not say whose memory it is. A process has
+// one Embree device, the object through which it uses Embree
+// (include/umbra/base/bridge/embree/embree.h). On a machine of several NUMA
+// nodes, every CPU device builds its BVHs with that same Embree device. So
+// Embree cannot tell cpu0's bytes from cpu1's.
 //
-// The monitor charges each allocation to the device whose arena the calling
-// thread is in. That works for two reasons:
+// The solution. Embree calls the monitor on the very thread that allocates, and
+// the thread tells the device apart. While a device lives, it builds and
+// releases its BVHs in its own arena, and a thread is in one arena at a time
+// (src/device/cpu/arena.h). So each device has an account, a count of bytes. A
+// thread that enters the arena notes the device's account, and the monitor adds
+// the bytes to the account that the calling thread noted:
 //
-// - A CPU device builds and releases every BVH on the threads of its arena
-//   (src/device/cpu/arena.h).
-// - A thread is in one arena at a time. The arena's observer points the
-//   thread at the device's account as the thread enters, and away as it
-//   leaves.
+//    thread A, in cpu0's arena:  + 4096 bytes  ──▶  account of cpu0
+//    thread B, in cpu1's arena:  + 512 bytes   ──▶  account of cpu1
+//    thread A, in cpu0's arena:  − 4096 bytes  ──▶  account of cpu0
+//    thread C, in no arena:      + 256 bytes   ──▶  not counted
 //
-// oneTBB tells an observer that a thread leaves its arena only while the
-// observer observes. A pool thread still in a device's arena as the device
-// goes is never told. That thread stays pointed at the account. So a thread
-// names its account by a number, not an address. The monitor charges an
-// allocation only to an account still alive. A pool thread of a gone
-// device's arena may later allocate through Embree, in another arena or in
-// none. The gone device's account is never written.
+// When the device goes. A thread that leaves an arena stops noting its account,
+// because the arena's observer tells it to. But the observer goes with the
+// device. A thread that is still in the arena at that moment is never told, and
+// goes on noting the account of a device that is gone. If the note were the
+// address of the account, the thread's next allocation through Embree would
+// write to freed memory. So the note is a number. No two accounts ever have the
+// same number, and the monitor looks the number up among the accounts that are
+// alive. The number of a gone account is not there, and nothing is written.
 
 #pragma once
 
@@ -55,8 +62,9 @@ class EmbreeMemory {
   // Once the destructor returns, no thread charges the account.
   ~EmbreeMemory();
 
-  // The number that names the account to the threads charged to it. It is
-  // never 0, and never another account's, even a gone one's.
+  // The number of the account, which a thread notes to have its bytes charged
+  // to it. It is never 0, and no other account ever has it, not even after this
+  // one goes.
   [[nodiscard]] std::uint64_t id() const { return id_; }
 
   // The bytes held now. It is 0 when frees outnumber allocations, as when

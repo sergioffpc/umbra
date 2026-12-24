@@ -1,34 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device copies the prims of a change set into its own memory.
-// See src/device/cpu/copies.h for why.
+// How a CPU device copies prims into its own memory. src/device/cpu/copies.h
+// says why, and shows how a storage lays arrays out in chunks.
 //
-// How:
+// How a storage finds room for an array:
 //
-// 1. Each array a view points to is copied into a Storage, a monotonic
-//    arena.
-//    a. The storage bumps a pointer through the chunk it has open.
-//    b. When the array does not fit, it opens a new chunk. The new chunk is
-//       twice the size of the last, up to kLargestChunk.
-//    c. An array larger than that new chunk would be gets a chunk of its
-//       own, sized to it. So a large mesh's arrays waste nothing.
-//    d. An array never moves once copied. So the span into it stays valid
-//       until the storage is cleared, which frees every chunk at once.
-//    e. The thread that copies into a chunk allocates it and writes it
-//       first. That thread is one of the device's arena, so the chunk's
-//       pages land on the device's node.
-// 2. Some views hold views: instances and their primvars, motion samples of
-//    points, material nodes and their parameters. The storage allocates the
-//    outer array first. Then it makes each element from copies of the
-//    arrays that the element points to.
-// 3. Each group of a prototype's members has a storage of its own. An
-//    update clears and copies again only the groups its flags name. Points
-//    are copied with the topology too, since a new topology comes with its
-//    points.
-// 4. Each storage counts the bytes of the chunks it allocates. The room
-//    left in the open chunk counts too. So a copy can say what it copied,
-//    and the device what it holds.
+// 1. It rounds the size of the array up to a multiple of kBufferAlignment, so
+//    that the next array starts at one too.
+// 2. When the open chunk has that much room left, the array takes it from
+//    there.
+// 3. Otherwise the storage works out the size of the next chunk: kFirstChunk
+//    for the first, then twice the size of the last, up to kLargestChunk.
+//    a. When the array fits in such a chunk, the storage opens it, and the
+//       array takes the start of it.
+//    b. When it does not, the array gets a chunk of its own, as large as the
+//       array. The open chunk stays open. So a large mesh leaves no room
+//       unused.
+//
+// The thread that copies an array also allocates its chunk and writes it first.
+// It is a thread of the device's arena, so the pages of the chunk lie on the
+// device's NUMA node.
+//
+// Views that hold views. An instance holds a span of primvars, and each primvar
+// holds spans of its own. The storage takes the room for the outer array first.
+// Then it makes each element of it from copies of the arrays that the element
+// points to.
+//
+// Updates. Each group of a prototype's members has a storage of its own. An
+// update clears the storages of the groups that changed, and copies those
+// groups again. New triangles come with the points that they join, so an update
+// of the topology copies the points too.
+//
+// Counting. Each storage counts the bytes of the chunks that it allocates, the
+// unused room included. So a device can say how many bytes it copied, and how
+// many it holds.
 
 #include "copies.h"
 

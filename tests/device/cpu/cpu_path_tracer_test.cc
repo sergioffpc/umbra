@@ -1,34 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the light a CPU device renders (src/device/cpu/stages.h), from a
-// change set to the film.
+// Tests of the light that a CPU device renders (src/device/cpu/stages.h), from
+// the prims that it receives to the film.
 //
-// The estimator of one path has tests of its own:
+// The light of a single path has tests of its own:
 // tests/render/backend/integrator/direct_light_test.cc, indirect_light_test.cc
-// and path_throughput_test.cc. These tests cover what the device adds to the
-// estimator: its BVHs, its shadow rays, the rays a path goes on along, its
-// table of lights and its device film.
+// and path_throughput_test.cc. The tests here cover what the device adds to it:
+// its BVHs, its shadow rays, the rays that a path goes on along, its table of
+// lights and its film. Each test renders a scene of which something is known
+// without a renderer:
 //
-// - A matte surface under a disk light has the luminance ρ·L·F. ρ is the
-//   surface's albedo, L the light's luminance, and F the form factor
-//   R²/(R² + d²). The ground is the only surface, so no light bounces.
-// - An object between the light and the surface leaves the surface black.
-// - Inside a closed box of lights of luminance 1, every pixel has a
-//   luminance of 1. That holds for the lights the camera sees, for a white
-//   surface that only receives their light, and for white surfaces that
-//   light one another. This test is a white furnace.
-// - A surface must never shadow itself. A scene gives the same image when
-//   the whole of it, camera included, is scaled, turned and moved. The
-//   samples of each pixel are the same, so one lost shadow ray shows.
-// - A camera sees a light from its front, and a black shape from its back.
-// - A camera ray meets the same things alone and in a packet of its
-//   neighbors' rays.
-// - The device counts the rays it traces, by kind. A wide ground seen from
-//   above sends each path's ray back to the sky after one bounce.
-//
-// tests/render/backend/integrator/form_factors.h owns form factors, and the
-// tolerance of a mean of samples.
+// - A matte surface under a disk light. A surface that sends back the share ρ
+//   of its light, under a light of luminance L, has the luminance ρ·L·F. F is
+//   the form factor, the share of the surface's view that the light fills
+//   (tests/render/backend/integrator/form_factors.h). For a disk of radius R,
+//   straight above at the distance d, F is R²/(R² + d²). The ground is the only
+//   surface, so no light bounces.
+// - An object between the light and the surface. The surface is black.
+// - The inside of a closed box of lights of luminance 1. Every pixel has a
+//   luminance of 1: where it shows a light, where it shows a white surface, and
+//   where white surfaces light one another. This is a white furnace
+//   (tests/render/backend/integrator/white_furnace.h).
+// - One scene at many sizes and places. The scene, camera included, is scaled,
+//   turned and moved, and the image must stay the same, within a small
+//   tolerance. Rounding grows with the size of the numbers, and could make a
+//   surface shadow itself (include/umbra/base/math/reach.h). The samples of
+//   each pixel are the same each time, so one lost shadow ray shows.
+// - A rect light alone. A camera sees its light from the front, and black from
+//   the back.
+// - One scene, with camera rays traced alone and in packets of neighbors
+//   (src/device/cpu/trace.h). A ray must meet the same thing both ways.
+// - A wide ground seen from above. Each path meets the ground once and goes on
+//   to the sky, so the number of rays that the device counts is known.
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>

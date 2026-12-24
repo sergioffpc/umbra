@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a CPU device's Embree account outlives the device on the
-// threads that charged it (src/device/cpu/embree_memory.h).
+// Tests that a CPU device that is gone is charged nothing more for Embree's
+// memory (src/device/cpu/embree_memory.h).
 //
-// oneTBB tells an arena's observer that a thread leaves the arena only while
-// the observer is alive. So the pool threads still in a CPU device's arena
-// as the device goes stay charged to its account. Their next Embree
-// allocation, in another arena or in none, must charge no account. It must
-// not write into the gone device's account.
+// Each device has an account of the bytes that Embree allocates for it. A
+// thread that enters the device's arena notes the account, and drops the note
+// as it leaves. But oneTBB tells nobody that a thread leaves once the device is
+// gone. So a thread that is still in the arena at that moment keeps its note.
+// Its next allocation through Embree must not write to the account, whose
+// memory is freed.
 //
-// AddressSanitizer catches the write into freed memory. Without it, the
-// write corrupts the heap, and the process aborts later. Pool threads linger
-// in an arena longest on a loaded machine. There the test catches the write
-// on every run. On an idle machine, the threads often leave in time.
+// What fails. AddressSanitizer catches a write into freed memory. Without it,
+// the write corrupts the heap, and the process aborts later. Threads stay in an
+// arena longest on a loaded machine, and there the test catches the write on
+// every run. On an idle machine, they often leave in time.
 
 #include <embree4/rtcore.h>
 #include <gtest/gtest.h>

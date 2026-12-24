@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a CPU device logs of each prim of a commit, as the device component
-// at trace level. It logs the BVHs it built, refitted, rebuilt and dropped,
-// and its TLAS. The render delegate logs the figures of the whole commit at
-// debug level (include/umbra/contract/metric/commit_figures.h).
+// What a CPU device writes in the log about each prim of a commit. It says what
+// happened to the BVH of each prototype and light, the tree of boxes over its
+// geometry (src/device/cpu/trace.h). It logs as the device component, at trace
+// level. The render delegate logs the figures of the whole commit, at debug
+// level (include/umbra/contract/metric/commit_figures.h).
 //
-// Per prototype, the log says what happened to the BVH, as
-// include/umbra/device/memory/accel_update.h decides:
+// A BVH was one of these (include/umbra/device/memory/accel_update.h says
+// when):
 //
-// - built;
+// - built, for a new prim;
 // - kept;
-// - refitted, with how many refits in a row;
-// - rebuilt, and why.
+// - refitted, with how many refits in a row, such as "refitted, 3 of 8";
+// - rebuilt, and why;
+// - dropped, with its prim.
 //
-// It also says how many instances the TLAS holds. See
-// src/device/cpu/trace.h for the two levels.
+// A last line says how many instances the TLAS holds, the tree over everything
+// in the world.
 
 #pragma once
 
