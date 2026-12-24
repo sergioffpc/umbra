@@ -1,38 +1,58 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Parses TILT data, and computes a light's inclination and tilt factor.
-// include/umbra/render/frontend/ies/ies_tilt.h explains TILT data and the tilt
-// factor.
+// Parses TILT data, and computes a light's inclination and its tilt factor.
+// include/umbra/render/frontend/ies/ies_tilt.h explains all three.
 //
 // How TILT data is read:
 //
 // 1. Find the profile's TILT line: "TILT=" at the start of a line.
-// 2. If INCLUDE follows the equals sign at once, the data follows the line
-//    in the profile. The photometry may follow the data. Otherwise, the
-//    rest of the line, trimmed, is NONE or the name of a TILT file. A TILT
-//    file holds the data alone.
+// 2. Read what follows the equals sign:
+//    a. INCLUDE, with nothing before it: the data follows in the profile.
+//       The profile's photometry comes after the data, and is left alone.
+//    b. Anything else: the rest of the line, without the white space around
+//       it, is NONE or the name of a TILT file. The caller reads that file, and
+//       gives its text to ParseIesTiltFile.
 // 3. Read the data as values that white space or commas separate:
-//    a. the geometry, an integer from 1 to 3;
+//    a. the geometry, a whole number from 1 to 3;
 //    b. the count, an unsigned integer above 0;
-//    c. count angles, then count factors.
+//    c. as many angles as the count, then as many factors.
 //    A TILT file must end there.
 // 4. Convert the angles from the file's degrees into radians. Check that
 //    the angles strictly ascend within 0 and π, and that the factors are
 //    finite and not negative.
 //
-// How a tilt factor is found:
+// How the inclination is found:
 //
-// 1. Transform the nadir (0, 0, −1) into world space as a vector. The
-//    translation drops out, and step 2 divides away the scale.
-// 2. Compute the inclination, with n the nadir in world space and d the
-//    stage's down direction:
+// 1. Start from the nadir in the light's own space, the vector (0, 0, −1).
+//    Carry it into world space with the light's transform. A vector says a
+//    way and a length, and no place, so where the light stands drops out
+//    (include/umbra/base/math/transform.h).
+// 2. Take how far that vector reaches down: its y or its z, whichever is the
+//    stage's up axis, with the sign turned.
+// 3. Divide it by the vector's length, which a scaled light changes. The result
+//    is the cosine of the angle between the vector and straight down
+//    (include/umbra/base/math/direction.h). It is 1 for a light that aims down,
+//    0 for one that aims level, and −1 for one that aims up.
+// 4. The angle with that cosine is the inclination. With n the nadir in world
+//    space, n_up its number along the up axis and |n| its length:
 //
-//      α = acos(n · d / |n|)
+//      α = acos(−n_up / |n|)
 //
-// 3. Find the first tilt angle above α by binary search. Interpolate the
-//    factors of the two angles around α linearly. Outside the angles, hold
-//    the first or the last factor.
+// How the tilt factor is found:
+//
+// 1. Find the first tilt angle above the inclination α, by binary search. The
+//    angle before it is at or below α.
+// 2. When there is no angle before, the factor is the first one. When there is
+//    none after, it is the last one.
+// 3. Otherwise α lies between two angles, α₀ and α₁, with the factors F₀ and
+//    F₁. Find how far α is on the way from α₀ to α₁, from 0 to 1. Go as far on
+//    the way from F₀ to F₁:
+//
+//      F = F₀ + (F₁ − F₀) · (α − α₀) / (α₁ − α₀)
+//
+//    For example, 45° is halfway from 0° to 90°. When those have the factors
+//    1.0 and 0.6, the factor at 45° is 0.8.
 
 #include "umbra/render/frontend/ies/ies_tilt.h"
 
@@ -145,8 +165,8 @@ class Values {
   std::string_view rest_;
 };
 
-// Whether `value` is an integer within `low` and `high`. The geometry is
-// read as a number, so "2.0" is 2 and "2.5" is refused.
+// Whether `value` is a whole number within `low` and `high`. The geometry is
+// read as a double, so a file's "2.0" is 2, and "2.5" is refused.
 bool IsIntegerWithin(double value, double low, double high) {
   return value >= low && value <= high && std::trunc(value) == value;
 }
@@ -185,12 +205,12 @@ std::vector<base::quantity::Radians<double>> AnglesOfDegrees(
 }
 
 // Checks the angles and factors of `tilt`:
-// - the angles strictly ascend within 0 and π, as the binary search and the
-//   interpolation of IesTiltFactor need;
-// - the factors are finite and not negative, as a scale of emission must
-//   be.
+// - the angles strictly ascend within 0 and π. IesTiltFactor searches them in
+//   order, and divides by the step between two of them, which must not be 0;
+// - the factors are finite and not negative, since they multiply a lamp's
+//   light, which is never less than none.
 std::expected<void, std::string> CheckTable(const IesTilt& tilt) {
-  // A NaN is within nothing.
+  // Every comparison with a NaN is false, so the range refuses a NaN too.
   const bool within = std::ranges::all_of(
       tilt.angles, [](base::quantity::Radians<double> angle) {
         return angle >= base::quantity::Radians<double>() &&
@@ -296,8 +316,9 @@ std::expected<IesTiltLine, std::string> ParseIesTiltLine(
   if (found == std::string_view::npos) {
     return Failure("it has no TILT line");
   }
-  // The newline before TILT= anchors the line's start. LM-63 puts the TILT
-  // line there, after the keyword lines.
+  // The newline in kTilt makes sure that TILT= starts a line. LM-63 puts the
+  // TILT line after the version and the keyword lines, so a line always comes
+  // before it.
   const std::string_view rest = text.substr(found + kTilt.size());
   // pxrIES reads the photometry after included data only when INCLUDE
   // follows the equals sign at once. So the parse asks the same.
@@ -324,17 +345,17 @@ base::quantity::Radians<double> IesInclination(
     const base::math::Transformd<base::math::Light, base::math::World>&
         light_to_world,
     UpAxis up_axis) {
-  // The nadir, -Z, is a vector, so the translation does not move it.
+  // The nadir, −Z, is a vector, so the light's position does not change it.
   const base::math::Vectord<base::math::World> nadir =
       light_to_world(base::math::Vectord<base::math::Light>(0.0, 0.0, -1.0));
   const double length = Length(nadir);
   if (!(length > 0.0)) {
     return {};
   }
-  // The nadir's component along the down direction.
+  // How far the nadir reaches down: its number along the up axis, negated.
   const double down = -(up_axis == UpAxis::kY ? nadir.y() : nadir.z());
-  // Rounding may push the cosine just beyond ±1, where acos is NaN. The
-  // clamp keeps it within [−1, 1].
+  // Rounding may push the cosine just beyond 1 or −1. No angle has such a
+  // cosine, and acos gives a NaN. The clamp keeps it within [−1, 1].
   const double cosine = std::clamp(down / length, -1.0, 1.0);
   return base::math::Acos(cosine);
 }
@@ -354,6 +375,7 @@ float IesTiltFactor(const IesTilt& tilt,
   }
   const base::quantity::Radians<double> start = tilt.angles.at(next - 1);
   const base::quantity::Radians<double> end = tilt.angles.at(next);
+  // How far the inclination is on the way from start to end, from 0 to 1.
   const double weight = (inclination - start) / (end - start);
   return static_cast<float>(
       std::lerp(static_cast<double>(tilt.factors.at(next - 1)),
