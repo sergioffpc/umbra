@@ -78,6 +78,7 @@ std::string Report(std::string_view frame, double seconds,
       R"("sync":{{"seconds":0.012,"prims":17,"triangles":30,)"
       R"("host_copy_bytes":6657,"prim_types":{{)"
       R"("meshes":{{"prims":7,"work_seconds":0.0038}},)"
+      R"("materials":{{"prims":7,"work_seconds":0.0012}},)"
       R"("instancers":{{"prims":0,"work_seconds":0.0}}}},)"
       R"("dicing":{{"meshes":0,"work_seconds":0.0,"seconds":0.0,)"
       R"("cpu_seconds":0.0,"cage_triangles":0,"triangles":0}}}},)"
@@ -164,7 +165,7 @@ TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
            "  load: 4 ms, 1 layer, 35 prims, 8.79 KiB",
            "  load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written",
            "  sync: 12 ms, 17 prims, 30 triangles, 6.5 KiB copied",
-           "    meshes: 7 prims, 4 ms",
+           "    prims: meshes 7 in 4 ms, materials 7 in 1 ms",
            "  commit: 2 ms",
            "  peak RSS: 173 MiB",
            "  system: 12 CPUs, 1 major fault, memory stalled 0 ms, "

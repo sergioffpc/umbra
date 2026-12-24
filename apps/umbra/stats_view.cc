@@ -196,18 +196,31 @@ void AddDicing(Lines& lines, const Value& dicing) {
             }));
 }
 
-// Adds the prims that a render node synced, by type. A type with no prim
-// synced is left out.
-void AddPrimTypes(Lines& lines, const Value& types) {
+// One type of prim that a render node synced, as "<type> <prims> in
+// <time>", or empty when it synced no prim of the type.
+std::string PrimTypeText(const Member& type) {
+  const std::uint64_t prims = Count(type.value, "prims").value_or(0);
+  if (prims == 0) {
+    return {};
+  }
+  const std::optional<Seconds> work = TimeOf(type.value, "work_seconds");
+  return work.has_value()
+             ? std::format("{} {} in {}", type.name, prims, Duration(*work))
+             : std::format("{} {}", type.name, prims);
+}
+
+// The prims that a render node synced, by type, joined by commas:
+// "meshes 7 in 4 ms, materials 7 in 1 ms". A type with no prim synced is
+// left out.
+std::string PrimTypesText(const Value& types) {
+  std::string text;
   for (const Member& type : std::get<Object>(types.data())) {
-    if (Count(type.value, "prims").value_or(0) > 0) {
-      lines.Add(2, type.name,
-                Joined({
-                    CountPart(Count(type.value, "prims"), "prim", "prims"),
-                    DurationPart(TimeOf(type.value, "work_seconds")),
-                }));
+    const std::string part = PrimTypeText(type);
+    if (!part.empty()) {
+      text += text.empty() ? part : ", " + part;
     }
   }
+  return text;
 }
 
 // Adds the sync of a render node, its prims by type, and its dicing.
@@ -220,7 +233,7 @@ void AddSync(Lines& lines, const Value& sync) {
                 BytesPart(Size(sync, "host_copy_bytes"), "copied"),
             }));
   if (const Value* const types = Child(sync, "prim_types")) {
-    AddPrimTypes(lines, *types);
+    lines.Add(2, "prims", PrimTypesText(*types));
   }
   if (const Value* const dicing = Child(sync, "dicing")) {
     AddDicing(lines, *dicing);
