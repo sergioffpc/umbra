@@ -13,8 +13,8 @@
 // - A rect emits from its −Z side only, mirrored or not, and only within its
 //   cone.
 // - A moving light follows its motion samples over the shutter.
-// - A light is chosen in proportion to its power. A light that emits nothing,
-//   or has no area, is never chosen.
+// - A light is chosen in proportion to its power, which is all the light it
+//   sends out. A light that emits nothing, or has no area, is never chosen.
 // - A point holds its sphere's intensity, and a distant light and a dome their
 //   own units. Each kind has its power, an infinite one from the scene's size.
 

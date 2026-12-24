@@ -8,14 +8,17 @@
 // A device makes the table in three steps:
 //
 // 1. AddEmitters reads the light's shape, and with it the emitter's kind. It
-//    makes one emitter per instance. It narrows the instance's transforms to
-//    float. It measures the area that the transforms give the shape in the
-//    world. A point measures the sphere it stands for.
+//    makes one emitter per instance. It rounds the instance's transforms from
+//    double to float. It measures the area that the transforms give the shape
+//    in the world. A point measures the sphere it stands for.
 // 2. From the area, the light's terms and the instance's tilt factor,
 //    AddEmitters computes the emitter's light and its power. An infinite
-//    emitter's power is that of a scene of radius 1 m.
-// 3. FinishEmitters scales the infinite emitters' powers to the scene. It
-//    turns the powers of all the emitters into running sums.
+//    emitter's power depends on the size of the scene, which is not known yet.
+//    So it is that of a scene of radius 1 m.
+// 3. FinishEmitters multiplies the infinite emitters' powers by R², with R the
+//    scene's radius. It turns the powers of all the emitters into running sums,
+//    from which a random number picks an emitter
+//    (include/umbra/render/backend/density/discrete_choice.h).
 
 #include "umbra/render/backend/light/emitter.h"
 
@@ -51,9 +54,9 @@ namespace {
 
 // Returns the area, in m², of `shape` placed by `to_world`. The area is the
 // shape's own area times the mean factor by which the transform grows its
-// pieces. WorldArea takes that factor at the midpoints of a grid over the
-// shape. A rect and a disk need one midpoint. The area is 0 for a shape
-// without an area.
+// pieces. A grid cuts the shape into cells of equal area, and WorldArea takes
+// the factor at the middle of each cell. A rect and a disk need one cell, since
+// they face one way. The area is 0 for a shape without an area.
 double WorldArea(const LightShape& shape, const Placement& to_world) {
   if (!HasArea(shape)) {
     return 0.0;
@@ -111,7 +114,7 @@ base::colorimetry::Color Scaled(const base::colorimetry::Color& color,
 }
 
 // Returns the cosine of the half-angle `angle` of a light's cone. Returns
-// kNoCone for an angle of π or more, which leaves no direction out.
+// kNoCone for an angle of π (180°) or more, which leaves no direction out.
 float ConeCosineOf(base::quantity::Radians<float> angle) {
   return angle < base::quantity::Radians<float>(std::numbers::pi_v<float>)
              ? base::math::Cos(angle)

@@ -1,50 +1,87 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The infinite emitters: distant lights and domes. This file draws a direction
-// toward one, gives the density of that direction, and gives the light that a
-// ray sees when it leaves the scene. The code is single-source and on the hot
-// path, and never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
-// include/umbra/render/backend/light/emitter.h owns what each emitter sends,
-// and its power.
+// Distant lights and domes: how a direction toward one is drawn at random, how
+// likely that direction is, and what a ray sees when it leaves the scene. This
+// file owns what an infinite emitter is.
 //
-// An infinite emitter is farther than anything in the scene. So its light
-// depends only on the direction, not on where the shaded point is.
+// Infinite emitters. The sun is so far away that every point of a scene sees it
+// in the same direction, and at the same size. Walking across a field does not
+// change where the sun stands. The same holds for the sky. An infinite emitter
+// is a light treated as if it were infinitely far. Its light depends only on
+// the direction, and not on where the lit point is. There are two kinds:
 //
-// A distant light. The sun is the example: a disk so far that every point of
-// the scene sees it in the same direction, and at the same size. The light
-// lies toward its own +Z, and fills a cone of half-angle θ about that axis.
-// θ is half the light's angular diameter. The sun's is 0.27°. A distant light
-// draws a direction uniformly over its cone. A cone of half-angle θ covers
-// 2π (1 − cos θ) steradians. So the density is
+// - a distant light, such as the sun, shines from one part of the sky;
+// - a dome shines from all around, as the sky does.
 //
+// No point on such a light can be drawn, since it has no place. So the sample
+// is a direction. What each sends is in
+// include/umbra/render/backend/light/emitter.h.
+//
+// A distant light. It lies toward the +Z of its own frame. Seen from the scene,
+// it is a disk, and the directions to it fill a cone about +Z. The cone's
+// half-angle θ goes from the axis to the rim. The sun's is about 0.265°, half
+// of the 0.53° that the sun measures across.
+//
+// Drawing within the cone. Every direction of the cone has to be equally
+// likely. Take all directions from a point as the points of a sphere of radius
+// 1 around it. The cone cuts a cap off that sphere:
+//
+//              +Z
+//            ▁▁▁▁▁▁▁            ┐ the cap, of height 1 − cos θ
+//         ╱─────┼─────╲         ┘
+//       ╱  ╲    │    ╱  ╲
+//      │     ╲  │ θ╱     │
+//      │       ╲│╱       │
+//      │        ●        │
+//
+// The area of the cap is the solid angle of the cone, in steradians
+// (include/umbra/render/backend/density/density.h). Slices of a sphere that are
+// equally thick have equal areas, and a slice of thickness T has the area 2π T
+// (include/umbra/render/backend/light/shape_sampling.h). So:
+//
+// 1. A random number u picks how far below the top of the cap the direction
+//    lies, evenly: u (1 − cos θ). The direction's own angle θ' to the axis then
+//    has the cosine 1 minus that.
+// 2. A second random number v picks the angle around the axis, evenly.
+// 3. The cap has the area 2π (1 − cos θ), and the directions fall evenly on it.
+//    So their density is 1 over that area.
+//
+// As formulas:
+//
+//   cos θ' = 1 − u (1 − cos θ),   φ = 2π v
 //   p(ω) = 1 / (2π (1 − cos θ))   per steradian, inside the cone
 //
-// A uniform u gives cos θ' = 1 − u (1 − cos θ), the angle from the axis. The
-// band of the sphere between two cosines has an area in proportion to their
-// difference. So cos θ' uniform makes the directions uniform. A second uniform
-// v gives the angle about the axis, φ = 2π v. For the sun, 1 − cos θ is
-// 1.1 · 10⁻⁵, and p is 1.5 · 10⁴ per steradian.
+// For the sun, 1 − cos θ is 1.1 · 10⁻⁵, and p is 1.5 · 10⁴ per steradian. The
+// density is that high because all the directions fall on a tiny patch.
 //
 // A distant light of angle 0 is a delta. It lies in one direction, and has no
-// density (include/umbra/render/backend/density/sampled_density.h). No ray that
-// leaves the scene ever meets that one direction.
+// density (include/umbra/render/backend/density/sampled_density.h). A ray that
+// leaves the scene never sees it.
 //
-// A dome. A dome of one color looks the same from every direction. It draws a
-// direction uniformly over the whole sphere, of 4π steradians:
+// A dome. A dome of one color looks the same in every direction. So the cap is
+// the whole sphere, of height 2 and area 4π:
 //
 //   p(ω) = 1 / (4π)   per steradian
 //
-// The height z = 1 − 2u is uniform over [−1, 1]. Archimedes showed that equal
-// bands of height cut equal areas from the sphere. So the directions are
-// uniform. Half of them lie behind a surface, and light it not. Multiple
-// importance sampling gives that half's share to the BSDF's directions.
+// That is 0.08. A surface sees only half of the sky, so half of the directions
+// lie behind it, and give nothing. The directions that the surface's BSDF draws
+// make up for that half, through multiple importance sampling
+// (include/umbra/render/backend/density/mis_weight.h).
 //
-// Shadow rays. A shadow ray tests whether anything blocks the light. For an
-// infinite emitter, it ends beyond everything in the scene. Every surface lies
-// within the scene's sphere, of center c and radius R. From a point x, the
-// distance 2 (|x − c| + R) + 1 m passes the far side of that sphere. The 1 m
+// Shadow rays. A shadow ray looks for anything that blocks the light. It needs
+// an end, and an infinite emitter has none. So the ray ends at a point beyond
+// everything in the scene. All surfaces lie in a sphere of center c and radius
+// R. From a point x, no surface is farther than |x − c| + R: the way to the
+// center, and then to the rim. The ray goes twice as far, plus 1 m:
+//
+//   distance = 2 (|x − c| + R) + 1 m
+//
+// For a point 1 m from the center of a sphere of 2 m, that is 7 m. The 1 m
 // keeps the distance above 0 in a scene with no surface.
+//
+// The code is single-source (include/umbra/base/core/single_source.h), and
+// never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Sources:
 // - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering",
@@ -121,7 +158,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline InfiniteSample SampleInfinite(
           (emitter.kind == EmitterKind::kDistant && emitter.spread > 0.0F),
       "a delta has no direction to draw but its own");
   const bool dome = emitter.kind == EmitterKind::kDome;
-  // 1 − cos θ' over the cone, or over the whole sphere for a dome.
+  // The height of the cap: 1 − cos θ for the cone, or 2 for a dome, whose cap
+  // is the whole sphere.
   const float spread = dome ? 2.0F : emitter.spread;
   const float below_axis = uniform.x() * spread;
   const float sine =

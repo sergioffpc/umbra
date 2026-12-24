@@ -1,68 +1,90 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// One light sample: a point drawn on one of the lights, or a direction drawn
-// toward one, for a point of a surface that the lights shine on. The code is
-// single-source and on the hot path, and never allocates
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// One light sample: a point drawn at random on one of the lights, for a point
+// of a surface that the lights shine on. This file owns light sampling.
 //
-// Why sample the lights. A surface shows the light that reaches it, added up
-// over every direction it arrives from
-// (include/umbra/render/backend/integrator/direct_light.h). A renderer
-// estimates that sum from a few directions drawn at random. Directions drawn
-// blindly rarely meet a small light. The image is then mostly black, with
-// bright specks. A point drawn on a light gives a direction that reaches the
-// light.
+// The problem. A surface shows the light that reaches it from every direction
+// (include/umbra/render/backend/integrator/direct_light.h). There are too many
+// directions to try them all, so a renderer tries a few at random, and
+// averages. But a lamp is a small part of what a surface sees. If the lamp
+// fills one direction in 10 000, then 9 999 tries of 10 000 find nothing, and
+// one finds a great deal. The image is black, with bright specks.
+//
+// The solution. Choose a point on a light first, and take the direction to that
+// point:
+//
+//        directions at random            a point on the light
+//
+//               ━━━ light                       ━●━ light
+//      ╲    │     ╱                             ╱
+//        ╲  │   ╱                             ╱
+//          ╲│ ╱                             ╱
+//    ───────●─────────                ─────●───────────
+//     most miss the light              each aims at the light
+//
+// Every sample now aims at a light. What is left is to see whether anything
+// stands in between, which a shadow ray does.
 //
 // One sample draws one light:
 //
-// 1. The sample chooses emitter i with probability Pᵢ, in proportion to the
-//    emitter's power (include/umbra/render/backend/light/emitter.h).
-// 2. The sample draws a point on that emitter, uniform over its area Aᵢ.
+// 1. It chooses the emitter i, with the probability Pᵢ. A more powerful emitter
+//    is chosen more often (include/umbra/render/backend/light/emitter.h).
+// 2. It draws a point on that emitter, evenly over its area Aᵢ
+//    (include/umbra/render/backend/light/shape_sampling.h).
 //
-// The estimate divides by the density of what is drawn. A density says how
-// likely a sample is, per unit of area or of solid angle
-// (include/umbra/render/backend/density/density.h). Each step changes the
-// density:
+// The density. Aiming at the lights makes some directions far more likely than
+// others. To make up for that, the renderer divides the light of each sample by
+// the density of its direction: how thickly the samples fall there, per
+// steradian (include/umbra/render/backend/density/density.h). The code finds it
+// step by step:
 //
 //   1/Aᵢ           per square meter, in the light's own space
-//   × Pᵢ           the choice of the emitter
-//   ÷ scale        per square meter in the world; the scale is how much the
-//                  light's transform grows a small piece there
-//   × d² / cos θ   per steradian, seen from the surface at distance d; θ is
-//                  the angle between the light's normal and the direction
+//   × Pᵢ           the emitter is chosen only that often
+//   ÷ scale        per square meter in the world. The scale is how many times
+//                  the light's transform grows a small piece there
+//   × d² / cos θ   per steradian, seen from the surface at distance d. θ is the
+//                  angle between the light's normal and the line to the surface
 //
-// For example, an unscaled rect of 2 m² is chosen half of the time. It faces a
-// point 3 m away. The density is 1/2 · 1/2 · 9 = 2.25 per steradian.
+// The last step is there because a piece of a light fills fewer directions when
+// it is farther away, or turned aside. For example, a rect of 2 m², not scaled,
+// is chosen half of the time. It faces a point 3 m away. The density is
+// ½ · ½ · 3² / 1 = 2.25 per steradian.
 //
-// The density returned includes the choice, so an estimator divides by it and
+// The density returned includes the choice. So the renderer divides by it, and
 // by nothing else (docs/adr/0068-densities-are-typed-by-their-measure.md). Each
-// sample sees one light, and the mean of many samples holds them all.
+// sample sees one light, and the average of many samples holds them all.
 //
-// The other kinds of emitter draw in their own way, after the same choice:
+// The other kinds of emitter. Each is chosen in the same way, and then drawn in
+// its own:
 //
-// - A distant light of angle above 0, or a dome, draws a direction
-//   (include/umbra/render/backend/light/infinite_lights.h). Its density is per
-//   steradian already, times Pᵢ.
-// - A point, or a distant light of angle 0, is a delta: it has one direction,
-//   and no density (include/umbra/render/backend/density/sampled_density.h).
-//   The sample then holds the light that arrives, divided by Pᵢ. A point's
-//   intensity J gives the illuminance J / d² at distance d, on a surface that
-//   faces it. A distant light's illuminance arrives whole.
+// - Toward a dome, or a distant light of angle above 0, the sample draws a
+//   direction (include/umbra/render/backend/light/infinite_lights.h). Its
+//   density is per steradian already, and is multiplied by Pᵢ.
+// - A point, or a distant light of angle 0, is a delta: it lies in one
+//   direction, and has no density
+//   (include/umbra/render/backend/density/sampled_density.h). The sample holds
+//   the light that arrives, in lux, divided by Pᵢ. From a point of intensity J,
+//   J / d² arrives at distance d, on a surface that faces it: twice as far
+//   away, its light spreads over four times the area. A distant light's lux
+//   arrive whole.
 //
 // For example, a point of 10 cd is chosen half of the time, 2 m away. The
-// sample holds 10 / 4 / (1/2) = 5 lux.
+// sample holds 10 / 2² / ½ = 5 lux.
 //
-// Samples that give nothing. A point may face away from the surface, or lie
-// outside the light's cone. Its radiance is 0, and it needs no shadow ray. In
-// three cases the sample has no finite density either:
+// Samples that give nothing. The point drawn may face away from the surface, or
+// the surface may lie outside the light's cone. The radiance is then 0, and
+// needs no shadow ray. In three cases the density is not finite either:
 //
 // - the light is seen edge on;
 // - the light's transform flattens it to nothing;
 // - the light touches the surface at the shaded point.
 //
 // SampleLight then returns a radiance of 0 and an infinite density. The
-// estimate is 0, and never a NaN.
+// quotient is 0, and never a NaN.
+//
+// The code is single-source (include/umbra/base/core/single_source.h), and
+// never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Sources:
 // - Peter Shirley, Changyaw Wang and Kurt Zimmerman, "Monte Carlo Techniques
@@ -99,7 +121,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::backend::light {
 
-// The uniform numbers a sample of the lights takes, each within [0, 1].
+// The random numbers a sample of the lights takes. Each is drawn evenly from 0
+// to 1.
 struct LightUniforms {
   // The one that chooses the emitter.
   float choice = 0.0F;
