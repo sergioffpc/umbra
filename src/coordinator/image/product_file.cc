@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render writes a render product.
+// How a render product becomes its OpenEXR file.
+// include/umbra/coordinator/image/product_file.h says what the file holds.
 //
-// 1. WriteProduct makes one OpenEXR layer per render var, in the product's
-//    order. Each layer views the var's pixels in place, with no copy.
-// 2. It converts the camera's transform and projection to the row-major
-//    float arrays of the file's worldToCamera and worldToNDC attributes.
-// 3. It records what the colors mean: ACEScg's chromaticities. So a viewer
-//    or a compositor needs no one to say it.
-// 4. It gives the file the stage's time codes per second as its frame rate,
-//    an exact fraction. It does so whenever the file has a time code and
-//    FrameRateOf finds a rate. So a sequence of files tells how fast it
-//    plays.
-// 5. It hands the image to OpenImageIO through
-//    umbra::base::bridge::oiio::WriteExr. WriteExr writes a .tmp file beside
-//    the file, then replaces the file. So a failed write leaves the previous
-//    file as it was.
+// 1. Each render var becomes a layer, in the product's order. A layer only
+//    points at the var's pixels, and copies none.
+// 2. The camera's two matrices are written out row by row, as 16 floats each.
+// 3. The chromaticities of ACEScg go in, which say what the colors mean.
+// 4. FrameRateOf turns the stage's time codes per second into a fraction. A
+//    file without a time code gets no rate, since it is no part of a sequence.
+//    A rate that FrameRateOf cannot turn into a fraction is left out too.
+// 5. umbra::base::bridge::oiio::WriteExr writes it all to a temporary file, and
+//    renames it over the product's file.
 
 #include "umbra/coordinator/image/product_file.h"
 
@@ -58,8 +54,8 @@ std::expected<base::bridge::oiio::ExrWritten, base::core::Error> WriteProduct(
     });
   }
   const std::string software = std::format("umbra {}", base::core::Version());
-  // The data window is the product's pixel window. Its origin is in pixels
-  // of the display window, which is the resolution.
+  // The display window is the resolution. The data window is the product's
+  // pixel window, and its origin is counted from the display window's top left.
   return base::bridge::oiio::WriteExr({
       .file = product.file,
       .resolution = product.resolution,

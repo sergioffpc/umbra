@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render names the channels of a render var's layer.
+// How the names of a render var's channels are chosen.
 //
-// 1. ChannelNames picks the name set of the var's source. The color-like
-//    sources take RGBA, depth takes Z, and every other source takes XYZW
-//    (normal, primvar).
-// 2. ChannelNames keeps the set's first names, one per channel of the var.
-//    A normal's 3 channels give X, Y, Z. A primvar of 2 components gives
-//    X, Y.
+// 1. The var's source, what the var holds, picks a set of names: R, G, B, A for
+//    colors, Z for the depth, and X, Y, Z, W for the rest.
+// 2. The var takes the first names of the set, one per channel. A normal has 3
+//    channels, so it takes X, Y and Z. A primvar of 2 numbers takes X and Y.
 
 #include "umbra/coordinator/image/channels.h"
 
@@ -45,8 +43,8 @@ std::span<const std::string_view> ChannelNames(
     case contract::product::RenderVarSource::kPrimvar:
       break;
   }
-  // A layer may have fewer channels than its set has names: a normal has 3
-  // of XYZW. The result never holds more names than the set.
+  // A var may have fewer channels than its set has names: a normal has 3, of
+  // the 4 names XYZW. The result never holds more names than the set.
   return names.first(std::min<std::size_t>(channels.Value(), names.size()));
 }
 
