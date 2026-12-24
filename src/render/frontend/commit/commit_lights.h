@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The lights a commit gives the devices. They are the placed lights, and
-// the PortalLights that a committed dome light targets.
+// The lights that a commit gives the devices: the lights that the scene places,
+// and the portals that a dome light uses.
 //
-// A light reaches the devices as its host copy holds it. Its emission is
-// still in UsdLux's terms (include/umbra/render/frontend/delegate/light.h). The
-// commit adds nothing to its physics. It adds only the light's id, its portals'
-// ids and the textures it reads.
+// A light reaches the devices as its host copy holds it. Its brightness, color
+// and shape are still in the terms of UsdLux, the part of USD that describes
+// lights (include/umbra/render/frontend/delegate/light.h). The commit adds
+// nothing to its physics. It adds the light's id, the ids of its portals, and
+// the ids of the textures it reads.
+//
+// Portals. A dome light surrounds the scene, as the sky does. In a room, its
+// light comes in only by the windows. A PortalLight marks such an opening, to
+// say where the light of the dome comes from. It emits nothing itself
+// (include/umbra/contract/prim/light.h). So a portal means something only while
+// a dome light targets it, and the devices get it only then. They hold it, and
+// sample the dome as they would without it.
+//
+// A dome light names its portals by id, and a portal has an id only once it is
+// committed. So the commit takes the portals first, and the dome lights that
+// target them last.
 
 #pragma once
 
@@ -35,12 +47,13 @@ namespace umbra::render::frontend::commit {
 
 // The lights of a commit. A light is committed when it is converted, with
 // one instance or more. It is updated whole when it syncs. A portal is
-// committed only while a dome light guides it. A dome light holds the ids
-// of its portals.
+// committed only while a dome light targets it.
 //
-// Lights also tallies, for their warnings, the lights that are not
-// committed. It tallies what the lights author that umbra does not take,
-// too.
+// Lights also tallies, for the warnings:
+// - the lights of types that umbra does not take;
+// - the portals that no dome light targets;
+// - the dome lights that target, as a portal, a prim that is none;
+// - what the lights author that umbra does not take.
 class Lights {
  public:
   // Commits the lights of `prims` against what `ledger` holds. Counts their
@@ -85,7 +98,7 @@ class Lights {
   // the dome light when it targets a prim that is not a PortalLight.
   void AssignPortals(const pxr::SdfPath& path, delegate::LightPrim& light);
   // Whether `light` is committed: converted, with one instance or more, and
-  // guided by a dome light if it is a portal.
+  // targeted by a dome light if it is a portal.
   [[nodiscard]] bool IsCommitted(const pxr::SdfPath& path,
                                  const delegate::LightPrim& light) const {
     return light.IsPlaced() &&
@@ -106,7 +119,7 @@ class Lights {
   std::map<delegate::LightIssue, Tally> issues_;
   // The lights of each UsdLux type umbra does not take ("PluginLight").
   std::map<std::string, Tally> unsupported_;
-  // The portals no dome guides.
+  // The placed portals that no placed dome light targets.
   Tally unguided_;
   // The dome lights that target, as a portal, a prim that is not a
   // PortalLight. The tally keeps the first such target.
@@ -116,15 +129,20 @@ class Lights {
 };
 
 // What the devices leave out of the light that `light` emits, as LightIssue
-// says. The devices may not sample the light at all. They may leave out a
-// rect light's texture, or the directions of an IES profile. A portal
-// emits nothing, so the devices leave nothing out.
+// says:
+// - the whole light, when it has no size to emit from. It is then the only
+//   note;
+// - the texture of a rect light or a dome light;
+// - the directions of an IES profile, a measured table of how bright a lamp
+//   is in each direction (src/render/frontend/delegate/ies_profile.h).
+// A portal emits nothing, so the devices leave nothing out.
 [[nodiscard]] std::vector<delegate::LightNote> NotesOfSampling(
     const scene::Light& light);
 
-// Warns of the lights that synced since the last commit and link
-// geometry. umbra does not render light linking: every light lights
-// everything. docs/adr/0041-lights-link-and-prims-choose-their-rays.md
+// Warns of the lights that synced since the last commit and link geometry. A
+// light that links geometry asks to light only some prims, or to cast the
+// shadows of only some. umbra does not render light linking: every light
+// lights everything. docs/adr/0041-lights-link-and-prims-choose-their-rays.md
 // decides how light linking works. The warning reads:
 //
 //   warning: usd: 3 lights link geometry, which umbra does not: every light

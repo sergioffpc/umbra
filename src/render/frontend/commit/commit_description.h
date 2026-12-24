@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The description of a commit, which the debug log gives. It counts what
-// the commit added, and how many prims it updated and removed.
+// The description of a commit: one line of the debug log that says what the
+// commit gave the devices. It counts what the commit added, and how many prims
+// it updated and removed. A developer reads there how much each frame changed.
 //
-// The description reads only the change set, which holds the views every
-// device receives (include/umbra/render/frontend/scene/host_copy.h). So it
-// describes exactly what the devices were given. The commit makes it only when
-// the debug log is on, since it walks every prim added.
+// The description reads only the change set, which every device receives
+// (include/umbra/contract/prim/change_set.h). So it describes exactly what the
+// devices were given. It walks every prim added, so the commit makes it only
+// when the debug log is on.
 
 #pragma once
 

@@ -1,21 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The change set of a commit, as views of the host copies
-// (docs/adr/0013-devices-render-from-their-own-memory.md). The builder turns
-// the host copies that the prims synced into the plain data that every
-// device commits.
+// The change set builder: it collects what a commit adds, updates and removes,
+// and turns it into the change set that every device commits.
 //
-// A device receives a host copy as a view. A view is spans and string_views
-// into the host copy's arrays, with the ids that the commit assigns. A view
-// owns nothing. So the device copies what it needs into its own memory, and
-// the GPU module never holds a C++ container of the delegate's. See
-// include/umbra/render/frontend/scene/host_copy.h.
+// The problem. A prim's data is in its host copy, in C++ containers such as
+// std::vector and std::string
+// (include/umbra/render/frontend/scene/host_copy.h). The commit cannot hand
+// those to the devices. The part of umbra that runs the GPUs is a library of
+// its own, which takes only plain data. And copying a mesh of millions of
+// points once more, only to hand it over, would cost time and memory.
 //
-// Some views need arrays of views, such as the instances of a prototype or
-// the nodes of a material. Those arrays have no host copy to point into. The
-// builder makes and keeps them. So the change set lives exactly as long as
-// the builder and the host copies.
+// The solution. A device receives a view of the host copy. A view says where
+// the data is and how long it is: a span or a string_view into the host copy,
+// beside the ids that the commit gave. It owns nothing, so it is cheap to make.
+// Each device copies what it needs from there into its own memory.
+// include/umbra/render/frontend/scene/host_copy.h explains views, and
+// include/umbra/contract/prim/change_set.h the change set.
+//
+// Arrays of views. Some data is a list of things that hold lists themselves. A
+// material is a list of nodes, and each node has its own name and parameters.
+// The device needs a list of node views, and the host copy has no such list to
+// point into. So the builder makes the list, and keeps it:
+//
+//   host copy              kept by the builder       change set
+//
+//   node 0: "wood" ◀────── view of node 0 ◀────┐
+//   node 1: "gloss" ◀───── view of node 1      └──── the material's nodes
+//
+// The change set therefore points into both the host copies and the builder. It
+// is valid only while both live.
 
 #pragma once
 
@@ -67,8 +81,8 @@ class ChangeSetBuilder {
   ~ChangeSetBuilder() = default;
 
   // Adds the texture `texture` under `prim_id`. The view gives its file and
-  // color space, and each device reads the file itself. A texture is never
-  // updated. A texture of another file or color space is another texture.
+  // color space, and none of the file's content. A texture is never updated:
+  // one of another file or color space is another texture.
   void AddTexture(contract::prim::TextureId prim_id,
                   const scene::Texture& texture UMBRA_LIFETIME_CAPTURE_BY_THIS);
   // Removes the texture `prim_id`, which no material or light reads any more.

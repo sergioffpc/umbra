@@ -1,18 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The geometry a commit gives the devices. Each placed mesh becomes a
-// prototype, with its instances and its materials.
+// The geometry that a commit gives the devices. Each mesh that the scene places
+// becomes a prototype, with its instances and its materials.
 //
-// A device holds a mesh's triangles once, as a prototype with its own
-// acceleration structure. Each placement of the mesh is an instance in the
-// TLAS, the top-level acceleration structure.
-// include/umbra/render/frontend/delegate/instancer.h owns instancing. A mesh
-// that is not instanced is a prototype with one instance.
+// A prototype is a mesh that a device holds once, however often the scene shows
+// it. Each place where it shows is an instance.
+// include/umbra/render/frontend/delegate/instancer.h explains both. A mesh that
+// is shown once is a prototype with one instance.
 //
-// A mesh is committed only while it is converted and placed at least once.
-// An update gives the devices only the members that its change flags name.
-// So a device refits or rebuilds only what changed
+// When a mesh is committed. A mesh is a prototype while two things hold: its
+// sync converted it into a host copy, and it has an instance or more. A hidden
+// or invalid mesh is not converted, and the devices do not hold it.
+//
+// Materials. A prototype has a list of materials: its own first, then one for
+// each of its GeomSubsets bound to a material. A GeomSubset is a group of the
+// mesh's faces, such as the soles of a shoe. Each triangle says which entry of
+// the list it takes.
+//
+// Updates. An update carries change flags, which name what changed: the
+// instances, the points, the triangles, and so on
+// (include/umbra/contract/prim/change_set.h). The devices get only what the
+// flags name. For example, a car that moves gives its new instances, and not
+// its points. A device then rebuilds only what depends on them
 // (include/umbra/device/memory/accel_update.h).
 
 #pragma once

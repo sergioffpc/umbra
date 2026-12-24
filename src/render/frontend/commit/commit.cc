@@ -1,36 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a commit runs. The render settings come first, since they decide
-// which cameras the devices need. The content of the frame follows. Last,
-// the commit builds the change set and hands it to every device at once.
-// The sync-then-commit model is in
-// include/umbra/render/frontend/delegate/hydra.h.
+// How a commit runs. include/umbra/render/frontend/commit/commit.h says what a
+// commit is, and include/umbra/render/frontend/delegate/hydra.h why it follows
+// the sync. The render settings come first, since they decide which cameras the
+// devices need. The content of the frame follows. Last, the commit builds the
+// change set.
 //
-// 1. Find the RenderSettings prim the render uses, and check its dicing
-//    rate.
-// 2. Index the settings' camera. Then convert the render products, each of
-//    which indexes its own camera. Remove each held camera that no settings
-//    or product sees through any more.
+// 1. Find the RenderSettings prim the render uses, and check its dicing rate,
+//    how finely curved surfaces are cut
+//    (include/umbra/render/frontend/subdivision/dicing.h).
+// 2. Index the settings' camera, which gives it an id. Then convert the render
+//    products, each of which indexes its own camera. Remove each held camera
+//    that no settings or product sees through any more.
 // 3. Commit the content:
-//    a. Commit the materials that synced, then the lights.
-//    b. Commit each mesh as a prototype. A prototype reads its materials,
-//       and umbra's own materials are made on demand.
-//    c. Remove the materials that no prototype reads any more. This waits
-//       until every mesh is committed.
-// 4. Report the warnings of the cameras and the content. Then fail on the
-//    first fatal error, a material's before a light's. Warn of light
+//    a. Commit the materials that synced, then the lights. A prototype names
+//       its materials by id, so the materials need their ids first.
+//    b. Commit each mesh as a prototype. A prototype reads its materials, and
+//       umbra's own materials are made on demand.
+//    c. Remove the materials that no prototype reads any more. This waits until
+//       every mesh is committed, since a later mesh may still read one.
+// 4. Report the warnings of the cameras and the content. Then fail on the first
+//    error that stops the render, a material's before a light's. Warn of light
 //    linking last.
-// 5. Build the change set as views of the host copies. The change set is
-//    kept with the committer whose arrays it views.
+// 5. Build the change set as views of the host copies. The change set also
+//    points into arrays that the builder keeps, so both are kept in one object.
 //    a. Check the change set, when the ledger has a change set check
 //       (include/umbra/device/validation/change_set_check.h).
 //    b. Describe the change set in the debug log, when that is enabled.
 //    Each device commits the change set later, as it moves to the frame
 //    (include/umbra/device/pipeline/frame_render.h).
-// 6. Recycle the ids this commit freed, for the next commit. The next
-//    commit builds its change set only once every device has committed this
-//    one. Record the shutter the prims were sampled over.
+// 6. Recycle the ids this commit freed, for the next commit. The next commit
+//    builds its change set only once every device has committed this one.
+//    Record the shutter the prims were sampled over.
 
 #include "umbra/render/frontend/commit/commit.h"
 
@@ -96,11 +98,10 @@ class FrameCommit {
   ~FrameCommit() = default;
 
   // Gives the render settings of `settings` and the frame parameters, and
-  // commits the cameras they see through. The description stays empty.
-  // Once every product has indexed its camera, the cameras that none
-  // indexed are unseen, and are removed. The render pass completes the
-  // frame parameters for each product. Here, only the shutter and the
-  // settings' camera are known.
+  // commits the cameras they see through. Once every product has indexed its
+  // camera, the held cameras that none indexed are removed. The frame
+  // parameters are not complete: the render pass fills in what depends on
+  // the product, such as the image. The description stays empty.
   std::expected<Committed, Error> CommitSettings(
       const delegate::RenderSettingsPrim& settings);
 
@@ -213,7 +214,7 @@ void FrameCommit::TallyInstancers() {
 }
 
 std::expected<void, Error> FrameCommit::CommitContent() {
-  // Materials first: a prototype's AssignMaterials needs their ids.
+  // Materials first: a prototype names its materials by their ids.
   materials_.CommitPrims();
   Lights lights(*prims_, *ledger_, motion_, textures_, changes_);
   lights.CommitAll();
