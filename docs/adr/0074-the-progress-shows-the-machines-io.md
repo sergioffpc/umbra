@@ -12,6 +12,33 @@ coordinator relays above the progress lines
 consequence below about a process that shares the terminal holds for other
 processes only.
 
+Revised by #1211: a CPU device's `ram N%` is no longer its node's
+`MemUsed`. It is the node's memory that only swap or the OOM killer frees,
+close to what the CPU and memory line counts. `MemUsed` is `MemTotal` less
+`MemFree`, so it counts the page cache. It climbs toward 100% on any host
+that has read files, whatever umbra holds. It thus does not say whether
+the node has room for the device. The used memory is `MemTotal − MemFree − (FilePages −
+Shmem) − SReclaimable`:
+
+- `FilePages` is the node's page cache, which the kernel drops as needed.
+- `Shmem` sits in the page cache, yet only swap frees it. It counts, as
+  the cgroup's `shmem` does on the CPU and memory line.
+- `SReclaimable` is the slab the kernel frees under pressure: its caches of
+  file names and inodes, which reading files grows too.
+- `Active(file)` plus `Inactive(file)`, the page cache's reclaim lists,
+  give nearly the same figure, since `Shmem` sits on the anonymous lists.
+  They differ on a few small sets of pages, each counted as dropped here:
+  file pages locked in memory, ramfs pages, and the swap cache. A page of
+  the swap cache has its copy in swap already. `FilePages` and `Shmem`
+  name the page cache and the part of it that stays.
+- The node's figure counts the kernel's own memory too, such as its page
+  tables and unreclaimable slab. The cgroup's `anon` and `shmem` leave it
+  out. It is the closest the node's fields allow.
+
+A node meminfo that lacks one of these fields gives no figure. The kernel
+updates each field on its own, so a read whose fields pass the total gives
+0%.
+
 This decision builds on docs/adr/0023-phases-are-timed-and-reported.md and
 docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md. Under
 them, a phase drawn in place on a terminal shows one line: its name, its
@@ -191,9 +218,9 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
     second, the wait in progress included, so a starved device shows near
     100% while it waits. umbra measures it itself, as the report's waits.
   - `ram N%` or `vram N%`: the memory in use over the total. A CPU device's
-    is its NUMA node's `MemUsed` and `MemTotal`, from
-    `/sys/devices/system/node/node<N>/meminfo`. A GPU device's is its VRAM,
-    from NVML.
+    is its NUMA node's memory that only swap or the OOM killer frees, over
+    its `MemTotal`, from `/sys/devices/system/node/node<N>/meminfo`. A GPU
+    device's is its VRAM, from NVML.
   - `throttled: <reason>`: `thermal` when a CPU node's cores'
     `thermal_throttle/core_throttle_count` grew since the last read, on x86
     alone. A GPU's is `thermal` for NVML's thermal clock event reasons, and

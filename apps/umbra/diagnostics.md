@@ -379,8 +379,10 @@ two render nodes share a host name, each takes its number after it:
   render node's other devices hold it back. A device heard once has none
   yet.
 - `ram N%` or `vram N%`: the memory in use over the memory there is. For a
-  CPU device, it is the RAM of its NUMA node, page cache included. For a
-  GPU device, it is the GPU's VRAM.
+  CPU device, it is the RAM of its NUMA node that only swap or the OOM
+  killer frees, by every process. As on the `ram` of the CPU and memory
+  line, the page cache is left out, since the kernel drops it as needed.
+  For a GPU device, it is the GPU's VRAM.
 - `throttled: thermal` or `throttled: power`: the device's clocks are
   slowed down by heat, or by the GPU's power cap or power brake. A CPU
   device says `thermal` when its node's cores were throttled since the last

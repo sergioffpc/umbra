@@ -4,9 +4,17 @@
 // The live figures of a NUMA node, which its CPU device shows under a
 // render phase (include/umbra/base/machine/live_devices.h):
 //
-// - Its memory: MemTotal and MemUsed of the node's own meminfo,
-//   sys/devices/system/node/node<N>/meminfo. MemUsed counts the page cache
-//   too, as the kernel does for a node.
+// - Its memory: the node's memory that only swap or the OOM killer frees,
+//   over its MemTotal, from the node's own meminfo,
+//   sys/devices/system/node/node<N>/meminfo. It comes close to the memory
+//   the machine's line counts for umbra's cgroup
+//   (include/umbra/base/machine/machine_sample.h), for the whole node, kernel
+//   memory included. The kernel's MemUsed would count the page cache, which
+//   climbs toward the total on any host that has read files. So the used
+//   memory is MemTotal - MemFree - (FilePages - Shmem) - SReclaimable.
+//   FilePages is the page cache, and holds the shared memory, which only
+//   swap frees. SReclaimable is the slab the kernel frees under pressure,
+//   such as its caches of file names and inodes.
 // - Its slowdown: "thermal" when the node's cores were held back by heat
 //   since the last read. Each core counts these events in
 //   sys/devices/system/cpu/cpu<K>/thermal_throttle/core_throttle_count. Only
@@ -36,7 +44,8 @@ namespace umbra::base::machine {
 
 // A NUMA node's memory, as its meminfo gives it.
 struct NodeMemory {
-  // MemUsed and MemTotal, each none when the text lacks it.
+  // The memory only swap or the OOM killer frees, and MemTotal. Each is
+  // none when the text lacks a field it needs.
   std::optional<quantity::Bytes> used;
   std::optional<quantity::Bytes> total;
 };
