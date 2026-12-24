@@ -381,8 +381,8 @@ class LightPrim final : public pxr::HdLight {
   // Whether the light synced since its host copy was last committed. The
   // commit takes the lights that did, and reads the others again.
   enum class Changed : std::uint8_t { kNo, kYes };
-  // Whether the light emits, or is a PortalLight, which guides the domes'
-  // sampling.
+  // Whether the light emits, or is a PortalLight, an opening that domes shine
+  // through.
   enum class Role : std::uint8_t { kEmitter, kPortal };
 
   // The Hydra sprim type, such as sphereLight, domeLight or light. It

@@ -104,8 +104,9 @@ Result<void> BuildLightGas(const base::math::Boxf<base::math::Light>& bounds,
 
 // Builds the GAS of `held` from the shape's bounds, and the records of its
 // instances, when the light has a shape that rays meet. A distant light, a
-// dome and a portal have none. A portal emits nothing, and only guides its
-// domes' sampling, so rays never hit it.
+// dome and a portal have none. A portal only marks an opening that a dome
+// shines through (include/umbra/contract/prim/light.h). It emits nothing, so
+// rays never hit it.
 Result<void> BuildShape(const contract::prim::Light& light, GpuLight& held,
                         const Gpu& gpu) {
   if (!held.shape.has_value()) {
