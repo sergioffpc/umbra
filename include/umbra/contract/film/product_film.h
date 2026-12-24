@@ -1,69 +1,80 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The product film: the film the coordinator node holds of one render product,
-// and how the render nodes' partial films fold into it. This file owns the
-// double-buffered fold.
+// The product film: the film in which the coordinator node gathers a whole
+// image. The coordinator node is the machine that leads a render. It denoises
+// the product film and writes it as an image file. This file owns the product
+// film and the double-buffered fold.
 //
-// The fold. A partial film holds, per pixel, the count of the samples that
-// its means average. Then, per render var, it holds the running mean of
-// those samples (include/umbra/contract/film/film_layout.h). Folding weights
-// each film's mean by its count. Take a pixel of the partial film with mean x
-// over m samples. Fold it into a film whose pixel holds the mean μ of n
-// samples. The result is the mean of all n + m samples, with count n + m:
+// The problem. The render nodes, the machines that render, send what they
+// rendered as partial films (include/umbra/contract/pass/product_passes.h). The
+// coordinator node has to join them all. A film is large, so it crosses the
+// network in small pieces, called chunks. A connection may drop in the middle
+// of a film. If the first half were already mixed into the image, it could not
+// be taken out again. Some pixels would then hold samples that others lack, and
+// when another render node renders the lost passes again, those samples would
+// count twice.
+//
+// The fold. To fold a partial film into the product film is to join the two,
+// pixel by pixel. The mean moves toward the partial film's mean, by the share
+// that the partial film has of all the samples
+// (include/umbra/contract/film/film_layout.h). For example, a pixel holds a
+// mean of 0.5 over 3 samples, and the partial film brings 0.9 over 1 sample.
+// The new mean is 0.5 + 0.4 × 1/4 = 0.6, over 4 samples. With μ and n the mean
+// and the count held, and x and m those of the partial film:
 //
 //   μ ← μ + (x − μ)·m / (n + m)
 //
-// For example, μ = 0.5 over n = 3 samples and x = 0.9 over m = 1 sample give
-// 0.5 + 0.4 × 1/4 = 0.6, over 4 samples. The fold is exact up to float
-// rounding, whatever order the films arrive in.
+// The result is the mean of all the samples. The order in which the films
+// arrive changes it by no more than float rounding.
 //
-// Each pixel of a film folds on its own, as its plane's fold kind says
-// (FoldPixels). So a film folds as its chunks arrive, and no buffer
-// holds the film whole. Two rules make this work:
+// The solution: two buffers. The product film has two buffers, each as large as
+// the whole film. The current buffer holds every film folded so far. Each chunk
+// is folded with the same part of the current buffer, and the result goes into
+// the second buffer:
 //
-// - The count plane comes first. So a pixel's m is known before any of its
-//   means.
-// - Each chunk ends on a pixel. So no fold splits a pixel's floats.
+//   current buffer ──┐
+//                    ├── fold ──▶ second buffer      for each chunk
+//   chunk ───────────┘
 //
-// The product film is double-buffered. Each chunk folds from the current buffer
-// into the second buffer, at the same floats. μ and n come from the current
-// buffer, and x from the chunk. The result goes into the second buffer.
+//   current buffer ◀── swap ──▶ second buffer        after the last chunk
 //
-// The chunks of the count plane write n + m into the second buffer. So when a
-// pixel's means fold, its m is the second buffer's count less the current
-// buffer's count. No third buffer holds m.
+// After the last chunk, the second buffer holds the new film everywhere, and
+// the two buffers trade places. Until then, nothing has changed the current
+// buffer. So if the connection drops halfway through a film:
 //
-// Once the film's last chunk folds, the second buffer holds the new film
-// everywhere, and the two buffers swap. Until then the current buffer stays
-// untouched. Say a render node's connection drops halfway through a film:
+// 1. The coordinator node forgets the film, and the second buffer with it.
+// 2. The current buffer still holds every film folded before.
+// 3. The passes of the lost film go back, to be rendered again.
 //
-// 1. The coordinator node discards the film, with the second buffer.
-// 2. The current buffer still holds every folded pass.
-// 3. The interrupted film's passes go back to render again.
+// So no pass counts twice, and none is missing. And since each chunk folds as
+// it arrives, no third buffer has to hold a whole partial film.
 //
-// So no pass is counted twice, and none is lost.
+// Two rules about chunks. They let each chunk fold as it arrives:
 //
-// The coordinator node reserves both buffers once, at the start of the run.
-// Each is sized for the product's largest frame. So the run's memory need is
-// known before any render node renders, and a run that cannot have it is
-// refused.
+// - The count plane comes first. So the count m of a pixel is known before its
+//   means arrive. The count plane's chunks write n + m into the second buffer.
+//   When the means arrive, m is the second buffer's count less the current
+//   buffer's. In the example above, 4 − 3 = 1.
+// - Each chunk ends at the end of a pixel. Some planes fold all the numbers of
+//   a pixel together (the fold kinds of film_layout.h), so no chunk may split
+//   them.
 //
-//   current ──┐
-//             ├─ UpdateMean ──► second      chunk after chunk
-//   chunk   ──┘
-//   last chunk: current ⇄ second
+// Memory. The coordinator node reserves both buffers as the run starts, for the
+// product's largest frame. So a run that needs more memory than there is gets
+// refused before any machine renders.
 //
-// Grants. A render node sends a film of the product only when the
-// coordinator node grants it: kFilmReady, then kFilmSend
-// (include/umbra/network/protocol/protocol.h). Only one film of a product
-// arrives at a time. The other render nodes wait, in the order they asked. Each
-// keeps its passes in the film it will send. So no film waits whole in memory
-// on either side, and films fold in the order they arrive.
+// Grants. If two render nodes sent films of one product at the same time, two
+// folds would need the second buffer. So a render node first says that it has a
+// film ready (kFilmReady). It sends the film only once the coordinator node
+// grants it (kFilmSend, include/umbra/network/protocol/protocol.h). One film of
+// a product arrives at a time, and the other render nodes wait in the order in
+// which they asked. They render on meanwhile, and what they render joins the
+// film that they send later.
 //
-// A run resumed from its checkpoint starts a product frame from the
-// checkpoint's film. That film is the current buffer, and holds its passes.
-// The films of the passes it lacks fold into it as into any other.
+// Going on from a checkpoint. A render that was stopped starts from the film
+// that its checkpoint kept. That film becomes the current buffer, and the films
+// of the missing passes fold into it like any other.
 
 #pragma once
 
@@ -97,14 +108,15 @@ struct PartialFilm {
 // How many partial films folded.
 using PartialFilmCount = base::quantity::Count<PartialFilm>;
 
-// The product film of one render product. It holds the two films, the
-// partial film folding into them, and which render node may send the next. A
+// The product film of one render product. It holds the two buffers, the
+// partial film that is arriving, and which render node may send the next. A
 // render node is named by its number in the run. The class is not
-// thread-safe. Its caller serializes the folds of one product.
+// thread-safe: its caller makes one call at a time.
 class ProductFilm {
  public:
-  // Reserves two films of `floats` floats each, the size of the product's
-  // largest frame. Fails with kOutOfRange when the memory is not available.
+  // Reserves two buffers of `floats` floats each, the size of the product's
+  // largest frame. Fails with kOutOfRange when they do not fit the machine's
+  // memory.
   [[nodiscard]] static std::expected<ProductFilm, base::core::Error> Reserve(
       FilmFloatCount floats);
 
@@ -160,7 +172,7 @@ class ProductFilm {
 
   // Folds the next chunk of the film of `sender` into the second buffer.
   // `bytes` holds float32 counts and means. Each pixel folds as its plane's
-  // fold kind says. Returns true once the film is whole: the films are
+  // fold kind says. Returns true once the film is whole: the buffers are
   // swapped, and the grant is released.
   //
   // Fails with kInvalidArgument in three cases. `sender` has no film
@@ -170,10 +182,9 @@ class ProductFilm {
       base::identity::RenderNodeId sender, std::span<const std::byte> bytes);
 
   // Records that the connection of `sender` dropped. The render node no
-  // longer waits, and its grant is released. The coordinator node discards the
-  // film arriving from it, if any, with the second buffer. Returns the passes
-  // of that film, which the current buffer does not hold. Returns none when no
-  // film was arriving.
+  // longer waits, and its grant is released. The film arriving from it, if
+  // any, is forgotten. Returns the passes of that film, which the current
+  // buffer does not hold. Returns none when no film was arriving.
   [[nodiscard]] PassRanges Drop(base::identity::RenderNodeId sender);
 
   // The passes of the film arriving from `sender`, from its Begin until its
@@ -223,28 +234,28 @@ class ProductFilm {
   void FoldMeans(const FilmPlane& plane, FilmFloatIndex offset,
                  std::span<const float> chunk);
 
-  // The two films, each of the reserved size.
+  // The two buffers, each of the reserved size.
   std::array<std::vector<float>, 2> buffers_;
-  // One of the two films of buffers_.
+  // One of the two buffers of buffers_.
   enum class Buffer : std::uint8_t {
-    // The first film, which is current at the start.
+    // The first buffer, which is current when it is reserved.
     kFirst,
-    // The second film.
+    // The other one.
     kSecond,
   };
-  // The film of `buffer`.
+  // The floats of `buffer`.
   [[nodiscard]] std::vector<float>& BufferOf(Buffer buffer) {
     return buffers_.at(std::to_underlying(buffer));
   }
   [[nodiscard]] const std::vector<float>& BufferOf(Buffer buffer) const {
     return buffers_.at(std::to_underlying(buffer));
   }
-  // The film that is not `buffer`.
+  // The buffer that is not `buffer`.
   [[nodiscard]] static Buffer Other(Buffer buffer) {
     return buffer == Buffer::kFirst ? Buffer::kSecond : Buffer::kFirst;
   }
 
-  // The current film of buffers_.
+  // Which of buffers_ is the current buffer.
   Buffer current_ = Buffer::kFirst;
   // How the frame's film lays out its count plane and its render vars'
   // planes. Its size is the frame's.

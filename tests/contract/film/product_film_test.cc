@@ -203,9 +203,9 @@ TEST(ProductFilmTest, FoldsInAnyOrderToTheMeanWeightedByCounts) {
 // Each pixel folds by its own count, not by the partial film's passes. The
 // two partial films hold different counts in each pixel.
 TEST(ProductFilmTest, WeighsEachPixelByItsOwnCount) {
-  // The first film's second pixel holds 1 sample. The second buffer's first
-  // pixel holds 7. Each pixel's mean is the mean of its own samples, and its
-  // count is their sum, whatever the films' passes.
+  // The first film holds 4 passes, but its second pixel has 1 sample. The
+  // second film holds 8 passes, but its first pixel has 7 samples. Each
+  // pixel's mean is the mean of its own samples, and its count is their sum.
   const std::vector<TestFilm> films = {
       FilmOf({Passes(0, 4)}, {4.0F, 1.0F}, 2.0F),
       FilmOf({Passes(4, 12)}, {7.0F, 8.0F}, -6.0F),
@@ -249,9 +249,9 @@ TEST(ProductFilmTest, RefusesAChunkThatEndsWithinAPixel) {
                   .has_value());
 }
 
-// A started product film holds no sample in any pixel. After one frame
-// folds, the next frame starts. Its one partial film then equals the
-// product film exactly.
+// A started product film holds no sample in any pixel, even after another
+// frame. One frame folds, and the next frame starts. After one partial film of
+// the next frame, the product film equals that partial film exactly.
 TEST(ProductFilmTest, StartsEveryPixelAtNoSample) {
   ProductFilm fold = Started();
   ASSERT_EQ(fold.Ready(RenderNode(1)), ProductFilm::Answer::kSend);
@@ -337,8 +337,8 @@ TEST(ProductFilmTest, TheRestFoldsIntoAResumedFilmAsOneFilmOfItsPasses) {
   ExpectFilm(fold, WeightedMean(std::vector<TestFilm>{checkpoint, rest}));
 }
 
-// A resume refuses a film whose size differs from the layout's. The film
-// of 4 floats is short of 8, and nothing folds.
+// A resume refuses a film whose size differs from the layout's. The layout
+// takes 8 floats, and the film has 4. Nothing folds.
 TEST(ProductFilmTest, RefusesAResumedFilmOfAnotherSize) {
   ProductFilm fold = Started();
   const std::vector<float> short_film(4, 1.0F);

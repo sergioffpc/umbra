@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests how a host film hands its memory on to the next product frame of
-// its product (include/umbra/contract/film/host_film.h). The tests check
+// Tests how a host film gives its memory to a film of the next frame
+// (include/umbra/contract/film/host_film.h). The memory still holds the old
+// frame's numbers, and none of them may reach the new image. The tests check
 // these properties:
 //
-// 1. A film that takes the memory of the frame before holds no pass before
-//    its first hand-over, whether or not the frame before sent its passes.
-// 2. After one hand-over, it holds that frame's passes and means alone.
-//    Nothing of the frame before reaches them.
-// 3. A film that a device has handed over to already keeps its own memory.
+// 1. A film that takes the memory holds no pass before its first hand-over,
+//    whether or not the old frame sent its passes.
+// 2. After one hand-over, it holds the passes and means of that hand-over
+//    alone.
+// 3. A film that a device has already handed over to keeps its own memory.
 
 #include "umbra/contract/film/host_film.h"
 

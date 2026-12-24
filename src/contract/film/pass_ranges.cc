@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The out-of-line members of PassRanges, the passes a film holds. See
-// include/umbra/contract/film/pass_ranges.h.
+// How a set of passes takes a batch, and how one set is taken out of another.
+// See include/umbra/contract/film/pass_ranges.h.
 //
-// Add takes a batch in three steps:
+// Add takes a batch in three steps. Say that the set holds [0, 4), [12, 16) and
+// [24, 28), and the batch is [4, 12):
 //
-// 1. The ranges stay sorted by their first pass. So a binary search finds
-//    the first range that ends at or after the batch's first pass. Every
-//    range before it ends before the batch, and stays as it is.
-// 2. That range, and the ranges after it that start at or before the
-//    batch's end, touch or overlap the batch. They and the batch become one
-//    range, so no two ranges touch. When the batch touches none, Add
-//    inserts the batch there.
-// 3. Either way, the new range touches neither neighbor, and Add asserts
-//    it. Two ranges that touched or overlapped would count their passes
-//    twice in passes(). Then a film's mean would weigh them wrong.
+// 1. Find the first range that ends at or after the batch's first pass. Here it
+//    is [0, 4), which ends where the batch starts. The ranges are sorted, so a
+//    binary search finds it. Every range before it ends before the batch, and
+//    stays as it is.
+// 2. From there on, take the ranges that start at or before the batch's end:
+//    here [0, 4) and [12, 16). They touch or overlap the batch, and become one
+//    range with it: [0, 16). When the batch touches none, Add inserts it as a
+//    range of its own.
+// 3. Assert that the new range touches neither neighbor. Two ranges that
+//    overlapped would count their passes twice in passes(). The render would
+//    then seem to have rendered more passes than it has.
 
 #include "umbra/contract/film/pass_ranges.h"
 

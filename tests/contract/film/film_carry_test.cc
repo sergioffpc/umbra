@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests how a render node carries its host films' memory from a product
-// frame to the next frame of the same product
-// (include/umbra/contract/film/film_carry.h). The tests check these
-// properties:
+// Tests how a render node gives the memory of a finished frame's films to the
+// next frame of the same product (include/umbra/contract/film/film_carry.h).
+// The tests check these properties:
 //
-// 1. The memory reaches the next product frame's films, whether that frame
-//    began before the product frame ended, as when it syncs ahead, or
-//    after.
-// 2. The films that take it hold no pass.
-// 3. A product that the next frame does not have frees its memory, whether
-//    its product frame ends before or after the next frame is known.
+// 1. The memory reaches the next frame's films. That frame may begin while the
+//    one before still renders, or after it has ended.
+// 2. The films that take the memory hold no pass.
+// 3. The memory of a product that the next frame does not have is freed. The
+//    product may end before or after the next frame is known.
 //
-// A film holds its memory when its view's means are as long as the layout's
-// floats, with no pass. A film without memory has no means.
+// A test sees that a film holds memory by its view: the means are as long as
+// the layout's floats, with no pass. A film without memory has no means.
 
 #include "umbra/contract/film/film_carry.h"
 

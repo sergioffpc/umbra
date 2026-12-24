@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The film's layout, planned on the host once per render product.
-//
-// The film, its planes and its running mean are explained in
-// include/umbra/contract/film/film_layout.h.
+// How a film's layout is planned, once per render product, on the host.
+// include/umbra/contract/film/film_layout.h explains the film and its planes.
 //
 // 1. Refuse a product in three cases:
-//    a. more vars than a FilmLayout holds planes;
-//    b. a var of ranked entries, which no fold takes;
-//    c. more samples per pixel than a count holds.
-// 2. Count the data window's pixels, w·h, or 0 for an empty window. These
-//    are the count plane's floats, which start the film.
-// 3. Lay the vars' planes out after the count plane, in the order of the
-//    vars. Each plane starts where the one before ends, and takes w·h·c
-//    floats. Their total is the film's size.
+//    a. it has more vars than a FilmLayout holds planes;
+//    b. it has a var of ranked entries, which no fold takes;
+//    c. it takes more samples per pixel than a count holds.
+// 2. Count the pixels of the data window, w·h. An empty window has 0. The count
+//    plane starts the film, and takes one float per pixel.
+// 3. Lay out the vars' planes after it, in the order of the vars. Each plane
+//    starts where the one before ends, and takes w·h·c floats, with c its
+//    channels. The end of the last plane is the size of the film.
 
 #include "umbra/contract/film/film_layout.h"
 
