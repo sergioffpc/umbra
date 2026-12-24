@@ -1,42 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Refine gives each edge of a cage its rate, round after round. The rate
-// comes first from the edge's length on screen. It rises where a triangle is
-// still longer than the dicing rate. Refine cuts the cage into triangles on
-// its limit surface with OpenSubdiv's Far and Bfr layers. Subdivision
-// surfaces, their rules and the limit surface are explained in
-// include/umbra/render/frontend/subdivision/subdivision.h. The dicing measure
-// is in include/umbra/render/frontend/subdivision/dicing.h.
+// Refine decides how many segments each edge of a cage is cut into, and has the
+// surface cut into triangles at those rates. Limit surfaces are explained in
+// include/umbra/render/frontend/subdivision/subdivision.h, and how an edge is
+// measured in include/umbra/render/frontend/subdivision/dicing.h.
 //
-// 1. CreateRefiner describes the cage to Far
+// The rates are found in rounds, because the right ones cannot be known at
+// first. The length of a face's edges says how large its triangles will be on a
+// flat face. If the face bulges toward the camera, the triangles in its middle
+// are larger than those at its edges. So umbra cuts the surface once, measures
+// the triangles, and cuts again where they are too large:
+//
+// 1. CreateRefiner describes the cage to OpenSubdiv
 //    (src/render/frontend/subdivision/subdivision_topology.cc).
-// 2. RateEdges gives every edge of the cage a rate, its count of segments:
-//    a. For each face with a limit surface, it walks each edge along the
-//       limit surface in kEdgeSamples steps.
-//    b. It sums the steps' lengths in pixels from the closest viewpoint, and
-//       takes ⌈pixels / target⌉.
-//    c. An edge shared by two faces keeps the larger of their rates, so
-//       both faces cut it alike. The faces are measured in parallel, each
-//       into rates of its own. The larger of each edge's rates is taken
-//       after.
+// 2. RateEdges gives every edge of the cage a first rate:
+//    a. For each face with a limit surface, it walks each edge along the limit
+//       surface in kEdgeSamples steps.
+//    b. It adds up the steps' lengths in pixels, from the closest viewpoint.
+//       The rate is that length divided by the length a segment may have,
+//       rounded up (see Target).
+//    c. Two faces that share an edge may find two rates, since each measures
+//       for its own shape. The edge keeps the larger, and both faces use it.
 // 3. Tessellate cuts each face into triangles at those rates, on its limit
 //    surface (src/render/frontend/subdivision/subdivision_tessellation.cc).
-// 4. Once every point is placed, each triangle's edges are measured in
-//    pixels, face by face in parallel. Let L be a face's longest triangle
-//    edge and r the dicing rate. Where L exceeds r, CutFurther scales the
-//    rates of the face's edges by L / r. Tessellate then runs again, for at
-//    most kMaxRounds tessellations in all.
+//    Then it measures the longest triangle edge L of each face, in pixels.
+// 4. Where L is longer than the dicing rate r, CutFurther multiplies the rates
+//    of the face's edges by L / r. For example, 10 segments whose triangles
+//    reach 1.5 pixels become 15 at a dicing rate of 1. Tessellate then runs
+//    again. It runs at most kMaxRounds times in all.
 //
-// The parallel passes run on oneTBB's threads
-// (docs/adr/0001-onetbb-thread-pool.md). They nest in Hydra's parallel sync
-// of the meshes. So one large mesh takes every thread, as many small ones
-// do.
-//
-// The tessellation adapts to the screen, not a refinement level. OpenSubdiv
-// evaluates the limit surface at any (u, v). So each edge gets exactly the
-// segments its size needs. Faces of different rates still meet edge to
-// edge.
+// The faces are measured and cut in parallel, on oneTBB's threads
+// (docs/adr/0001-onetbb-thread-pool.md). Hydra syncs the meshes in parallel
+// too, on the same threads. So one large mesh takes every thread, as many small
+// ones do.
 
 #include "umbra/render/frontend/subdivision/subdivision.h"
 
@@ -69,15 +66,16 @@
 namespace umbra::render::frontend::subdivision {
 namespace {
 
-// The number of steps along which an edge's length on screen is measured.
-// The limit curve over a cage edge bends, and its chord would underestimate
-// it. So the length is summed as a polyline of this many straight steps.
+// The number of steps along which an edge's length on screen is measured. The
+// edge is a curve on the limit surface. A straight line between its ends would
+// be shorter than the curve. So the length is the sum of this many straight
+// steps along it.
 constexpr int kEdgeSamples = 4;
 
-// The most tessellations of a surface: the first, and those that cut the
-// faces whose triangles are still too long. Each round evaluates the whole
-// surface again, so the rounds are few. A face still too long after them
-// stays as it is.
+// The most tessellations of a surface: the first, and those that cut finer
+// the faces whose triangles are still too long. Each round evaluates the whole
+// surface again, so the rounds are few. A face whose triangles are still too
+// long after them stays as it is.
 constexpr int kMaxRounds = 4;
 
 // The statistics of a refinement of `cage` that cut its edges into
@@ -114,9 +112,10 @@ RefineStatistics StatisticsOf(const Cage& cage,
 }  // namespace
 
 Pixels<double> Refiner::Target(const FaceSurface& surface) const {
-  // A triangle of a quad's tessellation has the cell's diagonal for an edge.
-  // The diagonal is √2 times as long as the sides when the cells are square.
-  // So the sides are held to r / √2, and the diagonal is held to r.
+  // A quad is cut into cells, and each cell into two triangles along its
+  // diagonal. In a square cell, the diagonal is √2 times as long as a side,
+  // by Pythagoras. So the sides are held to r / √2, and the diagonal is then
+  // held to r. A Loop triangle is cut into triangles, with no diagonal.
   const Pixels<double> rate = surface_->dicing.rate;
   return surface.GetParameterization().GetType() == bfr::Parameterization::TRI
              ? rate
@@ -168,8 +167,8 @@ void Refiner::RateFaceEdges(Index face, FaceWorkspace& workspace,
 
 void Refiner::RateEdges() {
   // Each face measures its own edges into its own slots, in parallel. The
-  // largest of each edge's rates is then taken serially. A maximum is exact,
-  // so the rates do not depend on the order.
+  // largest of each edge's rates is then taken on one thread. `first` holds
+  // the first slot of each face.
   const auto faces = static_cast<std::size_t>(base_->GetNumFaces());
   std::vector<std::size_t> first(faces + 1, 0);
   for (std::size_t face = 0; face < faces; ++face) {
@@ -210,9 +209,9 @@ std::size_t Refiner::CutFurther() {
     if (longest <= rate) {
       continue;
     }
-    // Scale every edge of the face by L / r. n segments whose triangles
-    // reach L pixels become ⌈n · L / r⌉, which brings them to about r. The
-    // edges are shared, so the neighboring faces get finer too.
+    // n segments whose triangles reach L pixels become n · L / r, rounded
+    // up, which brings the triangles to about r. The edges are shared, so
+    // the neighboring faces get finer too.
     for (const Index edge : base_->GetFaceEdges(face)) {
       std::uint32_t& edge_rate = edge_rates_.at(static_cast<std::size_t>(edge));
       const std::uint32_t finer =

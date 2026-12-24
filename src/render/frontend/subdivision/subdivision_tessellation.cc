@@ -2,36 +2,63 @@
 // Copyright The Umbra Authors
 //
 // Refiner::Tessellate cuts every face of a cage into triangles on the limit
-// surface, at the rates of the face's edges. The result is watertight. It is
-// the same bit for bit on any number of threads. The rates come from
+// surface, at the rates of the face's edges. This file owns what a watertight
+// tessellation is. The rates come from
 // src/render/frontend/subdivision/subdivision.cc.
 //
-// 1. Tessellate cuts each face into triangles in its (u, v) parameters at
-//    those rates (Bfr::Tessellation). A face's inner rates are as fine as its
-//    finest edges. Tessellate runs three passes:
-//    a. In parallel, each face builds its pattern and keeps the counts: its
-//       coordinates, its triangles, and the inner coordinates of each edge.
-//    b. Serially, a cheap walk over the faces in index order gives out the
-//       points' indices. The first face to reach a vertex or an edge of the
-//       cage makes the point there. Every other face reuses that point,
-//       walking an edge in reverse when needed. So the surface is
-//       watertight. A face's interior points are its own. The walk also
-//       places each face's corners and triangles after the previous face's,
-//       as running sums of their counts.
-//    c. In parallel, each face builds its pattern again. It evaluates its
-//       points and corners, as step 2 says. It writes its triangles, each
-//       into the place the walk gave it, which no other face writes.
-//    The walk in face order makes the result the same, bit for bit, on any
-//    number of threads, from run to run. The faces' order alone decides
-//    which face owns a shared point. So it also decides every index, and
-//    which face's surface a shared point is evaluated on. Which thread gets
-//    there first never matters.
-// 2. The face that makes a new point evaluates it on the limit surface,
-//    through its stencil. It does so at the frame and at every motion
-//    sample, and evaluates the primvars given per point too. Each corner of
-//    each face gets its own normal and face-varying values. A corner is a
-//    tessellation coordinate of the face, shared point or not. So the
-//    values may differ across a crease or a seam.
+// The problem. Each face is cut apart from the others. Two faces that meet
+// share an edge, and on the limit surface that edge is a curve. Suppose that
+// the upper face cuts it into two segments, and the lower face into one:
+//
+//               ◆                 the upper face's two segments
+//          ╱         ╲
+//     ╱      a crack      ╲
+//   ●───────────────────────●     the lower face's one segment
+//
+// The two sets of triangles then leave a crack. A ray goes through it, and a
+// bright dot of the background shows in the middle of the object. The same
+// number of segments is not enough either. If each face computed the points for
+// itself, rounding could make them differ in the last digit, and a hair-thin
+// crack would stay.
+//
+// The solution. An edge has one rate, whatever face asks. And each point on an
+// edge or at a vertex of the cage is computed once. The first face to reach it
+// makes it. The other faces use that same point, by its index. With no point
+// that is there twice, no crack can open. The surface is watertight.
+//
+// Points and corners. Faces share positions, but not everything. At a crease,
+// the surface faces two ways, so each face has its own normal at the shared
+// point. At a seam, each has its own texture coordinates. So umbra keeps two
+// things apart. A point has a position, and faces share it. A corner has a
+// normal and the face-varying values, and belongs to one face. Each triangle
+// names three points and three corners.
+//
+// Tessellate takes these steps:
+//
+// 1. In parallel, each face builds its pattern. The pattern is the way a face
+//    is cut in its own (u, v): a list of coordinates (u, v), and of the
+//    triangles between them (Bfr::Tessellation). The face keeps only the
+//    counts: its coordinates, its triangles, and the coordinates inside each of
+//    its edges.
+// 2. On one thread, a walk over the faces in the order of their indices numbers
+//    the points. It only counts, so it is cheap:
+//    a. At each vertex and edge of the cage, the first face to come makes the
+//       points. A later face reuses them. Two neighbors may walk their shared
+//       edge in opposite directions. The later one then takes the points in
+//       reverse.
+//    b. The points inside a face are its own.
+//    c. The face's corners and triangles are placed after those of the face
+//       before, so each face knows where to write.
+// 3. In parallel, each face builds its pattern again. It evaluates the limit
+//    surface at the points it made and at all of its corners, and writes its
+//    triangles. No two faces write to the same place, so no lock is needed.
+// 4. In parallel, each face measures its longest triangle edge on screen. This
+//    waits until all points are there, since a neighbor may have made some.
+//
+// The same on any number of threads. The order of the faces decides which face
+// makes a shared point, and so its index and on which face's surface it is
+// evaluated. Which thread is faster decides nothing. So the result is the same,
+// bit for bit, from run to run.
 
 #include <oneapi/tbb/parallel_for.h>
 #include <opensubdiv/bfr/parameterization.h>
@@ -112,9 +139,9 @@ std::vector<int> Refiner::FaceRates(Index face,
     rates.push_back(
         static_cast<int>(edge_rates_.at(static_cast<std::size_t>(edge))));
   }
-  // The inner rates are as fine as the finest edge across. The average that
-  // OpenSubdiv infers would leave the inner triangles longer than the
-  // edges'.
+  // The inside of the face is cut as finely as its finest edge in that
+  // direction. OpenSubdiv would take the average of the edges, and leave the
+  // triangles inside longer than those at the finest edge.
   if (surface.GetParameterization().GetType() == bfr::Parameterization::QUAD) {
     const int across_u = std::max(rates.at(0), rates.at(2));
     const int across_v = std::max(rates.at(1), rates.at(3));
@@ -333,10 +360,9 @@ void Refiner::EvaluatePoint(FaceWorkspace& workspace, std::uint32_t point,
 
 void Refiner::EvaluateCorner(FaceWorkspace& workspace, std::uint32_t corner,
                              const Uv& parameter) {
-  // The normal is the limit surface's own, from the frame's cage. It is not
-  // an average of the triangles' normals. So it is smooth where the surface
-  // is. It differs on either side of a crease, since each face evaluates its
-  // own.
+  // The normal is the limit surface's own, from the cage at the frame, and not
+  // an average of the triangles' normals. So it is as smooth as the surface.
+  // Across a crease it differs, since each face evaluates its own.
   const base::math::Vectorf<base::math::Object> normal =
       workspace.vertex_stencil.Normal(surface_->cage.points);
   std::ranges::copy(std::array{normal.x(), normal.y(), normal.z()},

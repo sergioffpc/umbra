@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The Refiner holds what the refinement of one surface keeps from round to
-// round: the edges' rates, each face's tessellation, and each thread's
-// workspace. src/render/frontend/subdivision/subdivision.cc gives the rates.
-// src/render/frontend/subdivision/subdivision_tessellation.cc tessellates the
-// faces at them.
+// The Refiner cuts one surface into triangles, in rounds. A round tessellates
+// the whole surface: it cuts every face into triangles on the limit surface.
+// Where the triangles come out too large, the next round cuts finer. The
+// Refiner holds what lasts from round to round:
+//
+// - the rate of each edge of the cage, which is the count of segments it is cut
+//   into (include/umbra/render/frontend/subdivision/dicing.h);
+// - the tessellation of each face: its counts, and where its results go;
+// - the workspace of each thread, whose memory the faces reuse.
+//
+// src/render/frontend/subdivision/subdivision.cc finds the rates and runs the
+// rounds. src/render/frontend/subdivision/subdivision_tessellation.cc
+// tessellates the faces.
 
 #pragma once
 
@@ -36,8 +44,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::render::frontend::subdivision {
 
 // Builds a FaceSurface for any face of a Far topology, for vertex, varying
-// or face-varying data. It is not thread-safe. It caches the irregular
-// patches it builds, by their topology, without a lock.
+// or face-varying data. A face where the cage is not regular needs a patch, a
+// description of its limit surface that takes work to build. The factory
+// keeps the patches in a cache, by their topology. It takes no lock, so it is
+// not thread-safe.
 using SurfaceFactory = bfr::RefinerSurfaceFactory<>;
 
 // The mark of no point: a vertex or an edge of the cage whose points no face
@@ -70,11 +80,11 @@ enum class Varying : std::uint8_t {
 // what a workspace holds from an earlier face never reaches a later one.
 //
 // Each thread has a factory of its own because a factory's cache is not
-// thread-safe. One factory with a lock, shared by all threads, would
-// serialize them on that lock. A Catmull-Clark triangle is an irregular
-// patch, and so is any face around an extraordinary vertex. The factory
-// looks each one up in its cache. A patch is built from its topology alone.
-// So which factory builds it changes nothing in what is evaluated.
+// thread-safe. If all threads shared one factory behind a lock, they would
+// wait for each other at every irregular face. Under Catmull-Clark, every
+// triangle is one, and every face around an extraordinary point. A patch is
+// built from its topology alone. So it is the same whichever factory builds
+// it.
 struct FaceWorkspace {
   // Starts a workspace for faces of `topology`, with `channels`
   // face-varying channels.
@@ -104,13 +114,15 @@ struct FaceWorkspace {
   std::vector<int> facets;
 };
 
-// The tessellation of one face in one round, as the serial walk over the
-// faces needs it. It holds the face's counts, the points of its boundary,
-// and where its points, corners and triangles go in the Refinement. The
-// coordinates and triangles themselves are rebuilt where they are
-// evaluated. A face that is not tessellated has an empty one, with no
-// coordinates. Such a face is a hole, a face with no limit surface, or one
-// that Bfr gives no valid pattern.
+// The tessellation of one face in one round. A face is cut by a pattern: a
+// list of coordinates (u, v), and of the triangles between them. This struct
+// does not hold the pattern, which each face builds again when it needs it. It
+// holds what the walk over all faces needs, and what it finds: the face's
+// counts, the points of its boundary, and where its points, corners and
+// triangles go in the Refinement.
+//
+// A face that is not tessellated has no coordinates. Such a face is a hole, a
+// face with no limit surface, or one that Bfr gives no valid pattern.
 struct FaceTessellation {
   // The point of coordinate `coord`, as an index into the Refinement's
   // points.
@@ -192,8 +204,9 @@ class Refiner {
   }
 
  private:
-  // The pixels a segment along an edge of `surface`'s face may span. The
-  // triangles' edges then stay within the dicing rate.
+  // The pixels a segment along an edge of `surface`'s face may span, so that
+  // all edges of the triangles stay within the dicing rate. It is less than
+  // the dicing rate where the triangles have diagonals.
   [[nodiscard]] Pixels<double> Target(const FaceSurface& surface) const;
   // Writes into `rates` the rates the edges of `face` need for their lengths
   // on screen, one per edge in the face's order. Writes nothing when the
@@ -201,10 +214,10 @@ class Refiner {
   void RateFaceEdges(Index face, FaceWorkspace& workspace,
                      std::span<std::uint32_t> rates) const;
   // The length in pixels of edge `edge` of `workspace`'s bound vertex
-  // surface. The edge's limit curve is taken as kEdgeSamples straight steps.
-  // The closest viewpoint's transform carries them to world space, and
-  // PixelLength measures each. `edge` is the edge's index within the face,
-  // from 0.
+  // surface. The edge is a curve on the limit surface, taken as kEdgeSamples
+  // straight steps. The closest viewpoint's transform carries them to world
+  // space, and PixelLength measures each. `edge` is the edge's index within
+  // the face, from 0.
   [[nodiscard]] Pixels<double> EdgePixels(FaceWorkspace& workspace,
                                           int edge) const;
   // The pattern Bfr tessellates `face` with at its edges' rates, over its
@@ -216,9 +229,10 @@ class Refiner {
   // none when the face is not tessellated.
   void PatternFace(Index face, FaceWorkspace& workspace,
                    FaceTessellation& tessellation) const;
-  // The rates of the edges of `face`, then its inner rates.
-  // Bfr::Tessellation takes them in that order. A quad has two inner rates,
-  // along u and along v. Any other face has one.
+  // The rates of the edges of `face`, then its inner rates, as
+  // Bfr::Tessellation takes them. An inner rate says how finely the inside of
+  // the face is cut. A quad has two, along u and along v. Any other face has
+  // one.
   [[nodiscard]] std::vector<int> FaceRates(Index face,
                                            const FaceSurface& surface) const;
   // Gives each face its points, its first corner and its first triangle,

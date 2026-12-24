@@ -2,25 +2,25 @@
 // Copyright The Umbra Authors
 //
 // Tests of the refinement of a subdivision surface across threads
-// (include/umbra/render/frontend/subdivision/subdivision.h). The faces are
-// tessellated and evaluated in parallel. The first face, in face order, to
-// reach a point shared along the cage's edges or at its vertices owns that
-// point. The test refines one cage on one thread and on several. It requires
-// every array of the refinement to be equal bit for bit.
+// (include/umbra/render/frontend/subdivision/subdivision.h).
 //
-// The property is equality, not closeness. An image is the same from run to
-// run, except for the rounding of its means
-// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
-// A refinement may
-// differ by one ulp in one point, or number its points in another order.
-// Either moves the hits of the rays that graze the surface. No rounding of
-// a mean accounts for that. Closeness means nothing for the indices either.
-// A triangle that indexes another point is a different triangle.
+// The property. Threads tessellate the faces in parallel, and faces share the
+// points along the cage's edges and at its vertices. The first face in the
+// order of the faces makes a shared point, whichever thread is faster. So the
+// refinement is the same on any number of threads. The test refines one cage on
+// one thread and on several, and asks every array to be equal bit for bit.
 //
-// Only identical arrays show that the faces' order alone decides these, and
-// the threads never do:
-// - which face owns a shared point;
-// - which face's surface the point is evaluated on;
+// Why equal, and not close. An image is the same from run to run, except for
+// the rounding of its means
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md). A
+// point that moves by the least step of a float moves the hits of the rays that
+// graze the surface. No rounding of a mean accounts for that. For an index,
+// close means nothing: a triangle that names another point is another triangle.
+//
+// What equal arrays show. The order of the faces alone decides these, and the
+// threads never do:
+// - which face makes a shared point;
+// - on which face's surface the point is evaluated;
 // - where every value is written.
 
 #include "umbra/render/frontend/subdivision/subdivision.h"
@@ -97,7 +97,7 @@ struct CageArrays {
 
 // A bumpy grid of 8 × 8 cells over 1 m. It has:
 // - half its cells as quads, and half split into two triangles each, which
-//   are irregular patches under Catmull-Clark;
+//   are irregular faces under Catmull-Clark;
 // - a hole, a semi-sharp crease and a sharp corner inside;
 // - an open boundary all around;
 // - points that move within the shutter;

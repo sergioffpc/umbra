@@ -1,107 +1,173 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file refines a subdivision surface into triangles on its limit
-// surface, through OpenSubdiv. It tessellates each face of the control cage,
-// and cuts the edges until they look shorter than the dicing rate
-// (docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md). A mesh
-// whose `subdivisionScheme` is not `none` comes here in its sync. Devices
+// Subdivision surfaces: smooth surfaces that a mesh describes with few points.
+// This file owns what a cage, a limit surface, a subdivision scheme, a crease
+// and a limit stencil are. It declares Refine, which covers a limit surface
+// with triangles, through the OpenSubdiv library.
+//
+// The problem. A mesh is a list of points, and a list of flat faces that join
+// them (include/umbra/render/frontend/delegate/mesh.h). A smooth shape, such as
+// a cheek, needs a great many small faces to look round. An artist cannot move
+// so many points by hand.
+//
+// The solution. The artist moves a few points, and a fixed rule makes a smooth
+// surface from them. The few points and their faces are the control cage. The
+// rule works in steps. Each step splits every face into smaller ones, and
+// places every point at an average of the points around it. An average pulls in
+// what sticks out, so the shape gets rounder. Here is the cage of a long square
+// tube, seen from its end:
+//
+//          cage               one step              limit
+//   ●───────────────●          ─ ● ─               ╭─────╮
+//   │               │      ● ─       ─ ●        ╭──╯     ╰──╮
+//   │               │     ╱             ╲      ╭╯           ╰╮
+//   │               │    ●               ●     │             │
+//   │               │     ╲             ╱      ╰╮           ╭╯
+//   │               │      ● ─       ─ ●        ╰──╮     ╭──╯
+//   ●───────────────●          ─ ● ─               ╰─────╯
+//
+// The step keeps the middle of each side in place, and pulls the corners in.
+//
+// Each step changes the shape less than the one before. So the shapes close in
+// on one smooth surface, the limit surface. That is what umbra renders, and the
+// cage itself is never seen. A USD mesh asks for it with its attribute
+// `subdivisionScheme`. The value names the rule, the subdivision scheme. The
+// value `none` keeps the mesh as it is.
+//
+// Catmull-Clark takes faces of any number of sides. One step cuts a face of n
+// sides into n quads, faces of four sides. It makes three kinds of points:
+//
+//   P′────e────P′    f   a face point, one per face: the average of the
+//   │     │     │        face's points
+//   e─────f─────e    e   an edge point, one per edge: the average of the
+//   │     │     │        edge's two ends and of the face points beside it
+//   P′────e────P′    P′  a vertex point: an old point P, pulled toward the
+//                        faces and edges around it
+//
+// For example, take a cube whose corners have coordinates 1 and −1. The face
+// point of its top is (0, 0, 1), in the middle. The edge point of an upright
+// edge is (¾, ¾, 0), a little inside. The corner (1, 1, 1) goes to
+// (5/9, 5/9, 5/9), far inside. The cube is on its way to a ball-like shape.
+//
+// The number n of edges that meet at a point is its valence. With a and b the
+// ends of an edge, and f₁ and f₂ the face points beside it, the rules are:
+//
+//   e  = (a + b + f₁ + f₂) / 4
+//   P′ = (F + 2·R + (n − 3)·P) / n
+//
+// F is the average of the face points around P, and R that of the midpoints of
+// the edges around P. The sums run over each coordinate apart.
+//
+// How smooth the limit is. Where all faces are quads and four edges meet at
+// each point, the cage is regular. The limit is there a known surface, the
+// uniform bicubic B-spline. Neither its direction nor its bending jumps
+// anywhere, which is called C². A point of another valence is an extraordinary
+// point. At its place on the limit, the direction still does not jump, but the
+// bending may, which is called C¹. The surface has no visible edge there.
+//
+// Loop takes triangles only. One step cuts each into four:
+//
+//           P′
+//          ╱  ╲          e = 3/8·(a + b) + 1/8·(c + d)
+//         e────e
+//        ╱ ╲  ╱ ╲        P′ = (1 − n·β)·P + β·(Q₁ + … + Qₙ)
+//      P′───e────P′      β  = (1/n)·(5/8 − (3/8 + 1/4·cos(2π / n))²)
+//
+// Again a and b are the ends of an edge. c and d are the far points of the two
+// triangles beside it. The Qᵢ are the n points that an edge joins to P. Here a
+// point is regular when n = 6. The limit is then a quartic box spline, which is
+// C². At an extraordinary point it is C¹.
+//
+// Bilinear splits faces as Catmull-Clark does, but rounds nothing. An edge
+// point is the middle of its edge, and an old point stays where it is. So the
+// limit has the shape of the cage. A quad whose four points do not lie in one
+// plane becomes a smoothly twisted patch.
+//
+// Creases. A scheme rounds everything, and a table has edges that must not be
+// round. A crease is an edge of the cage that resists. Its sharpness s says for
+// how many steps:
+//
+// - In each of the first steps, the edge follows the sharp rules. Its edge
+//   point is its midpoint. A point P where two sharp edges meet, with a and b
+//   their other ends, goes to P′ = (a + 6·P + b) / 8. So the crease is rounded
+//   only along itself, and nothing beside it pulls it in.
+// - Each step lowers s by 1. Once s is 0, the edge follows the smooth rules.
+// - A step that starts with s between 0 and 1 blends the two. At s = 0.5, it
+//   takes half of each.
+//
+//     s = 0          s = 2          s ≥ 10
+//     ╭─────         ╭─────         ┌─────
+//    ╱               │              │
+//   │                │              │
+//
+// A crease of sharpness 2 looks like an edge with a small rounding. From 10 up,
+// the edge stays sharp at every step. A corner is a point with a sharpness of
+// its own: it stays put while it is sharp. So does a point where three or more
+// sharp edges meet. Creasing says how s falls from step to step.
+//
+// The boundary. An edge with a face on one side only has no second face point.
+// BoundaryInterpolation says what happens there.
+//
+// From steps to a formula. umbra never takes the steps. OpenSubdiv finds a
+// point of the limit surface directly. A point of a face is named by two
+// numbers, (u, v). On a quad, u goes from 0 to 1 along one side, and v along
+// the next. Every step only averages points, so any point of the limit is in
+// the end one weighted average of cage points nearby, the control points of the
+// face. The list of their weights is the limit stencil. For a regular
+// Catmull-Clark point, the stencil covers the point and its eight neighbors:
+//
+//   1    4    1
+//   4   16    4      each divided by 36, so that they add up to 1
+//   1    4    1
+//
+// A weight depends on (u, v) and on how the faces join, and not on where the
+// points are. So one stencil serves the points at every time, and their
+// primvars too. With wᵢ the weights and Cᵢ the control points, the point is
+//
+//   S(u, v) = w₁·C₁ + w₂·C₂ + … = Σ wᵢ(u, v)·Cᵢ
+//
+// Near an extraordinary point or a crease, OpenSubdiv takes a number of steps
+// itself, and approximates the limit from there.
+//
+// The normal. Let u grow a little. The point S then moves along the surface.
+// That move, for each unit of u, is a vector called ∂S/∂u, and a tangent. A
+// second list of weights gives it, and a third gives ∂S/∂v. The normal is at a
+// right angle to both, so it is their cross product, brought to length 1
+// (include/umbra/base/math/values.h):
+//
+//   N = (∂S/∂u × ∂S/∂v) / |∂S/∂u × ∂S/∂v|
+//
+// Cutting it. umbra cuts each face in (u, v), and finds the point of the limit
+// at each cut. How many cuts an edge gets depends on how long it looks
+// (include/umbra/render/frontend/subdivision/dicing.h and
+// docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md). The devices
 // receive only the triangles.
 //
-// Subdivision surfaces. A mesh's points need not lie on the surface itself.
-// They can be the control cage of a smooth surface, the limit surface. A
-// subdivision scheme refines the cage step by step. Each step splits every
-// face. It places every point, old and new, at a weighted average of its
-// neighbors. The refined meshes converge to the limit surface. The weights
-// make the limit smooth. Where the cage is regular, the limit is a known
-// spline surface.
-//
-// Catmull-Clark, for any polygons. One step splits an n-sided face into n
-// quads. P is an old point of valence n, where n edges meet. The new points
-// are:
-//
-//   face point    f  = the average of the face's points
-//   edge point    e  = (a + b + f₁ + f₂) / 4
-//   vertex point  P′ = (F + 2 · R + (n − 3) · P) / n
-//
-// Here a and b are the edge's ends, and f₁, f₂ the face points on either
-// side of it. F is the average of the n face points around P. R is the
-// average of the midpoints of its n edges. For a regular point, n = 4 and
-// P′ = (F + 2 · R + P) / 4.
-//
-// Where every face is a quad and every valence is 4, the limit is the
-// uniform bicubic B-spline surface of the cage. That surface is C²: its
-// second derivatives are continuous. An extraordinary point has a valence
-// other than 4. There the limit is C¹, with continuous tangent planes.
-//
-// Loop, for triangles only. One step splits each triangle into four:
-//
-//   edge point    e  = 3/8 · (a + b) + 1/8 · (c + d)
-//   vertex point  P′ = (1 − n · β) · P + β · Σ Qᵢ
-//   β = (1/n) · (5/8 − (3/8 + 1/4 · cos(2π / n))²)
-//
-// Here a and b are the edge's ends, and c, d the opposite points of its two
-// triangles. The Qᵢ are the n neighbors of P. Where every valence is 6, the
-// limit is a quartic box spline, which is C². Elsewhere it is C¹.
-//
-// Bilinear splits faces as Catmull-Clark does, but places points by plain
-// averages. Its limit is the cage's faces. A face is flat, or bilinear for
-// a quad whose points are not coplanar.
-//
-// Sharpness. Every scheme's smooth rules round the cage off. Its boundary
-// follows the boundary rule (BoundaryInterpolation). A crease is an edge of
-// sharpness s ≥ 0. For its first ⌊s⌋ steps, the crease follows the sharp
+// Primvars. A primvar is a named value on the surface, such as a color
+// (include/umbra/render/frontend/delegate/mesh.h). It follows one of three
 // rules:
 //
-// - its edge point is its midpoint;
-// - a point along it moves only along the crease, P′ = (a + 6 · P + b) / 8.
-//
-// After that it follows the smooth rules. The fractional part of s blends
-// the two. An infinitely sharp crease stays sharp at every step. A corner is
-// a point of sharpness s that stays put for its first s steps. The Creasing
-// method says how s decreases from step to step.
-//
-// The limit surface, evaluated. umbra does not refine step by step to a
-// fixed level. OpenSubdiv gives the limit surface of each face of the cage
-// as a function of the face's parameters (u, v). Every point of it is a fixed
-// weighted sum of nearby control points Cᵢ:
-//
-//   S(u, v) = Σᵢ wᵢ(u, v) · Cᵢ
-//
-// The weights wᵢ are the stencil. The derivatives of the weights give ∂S/∂u
-// and ∂S/∂v. The unit normal is
-//
-//   N = (∂S/∂u × ∂S/∂v) / ‖∂S/∂u × ∂S/∂v‖
-//
-// umbra tessellates each face in (u, v). Each edge gets as many segments as
-// its length on screen needs
-// (include/umbra/render/frontend/subdivision/dicing.h). umbra evaluates the
-// points of that tessellation on the limit surface.
-//
-// Primvars on the surface. Each interpolation rate follows its own rule:
-//
-// - A vertex primvar (UsdGeom's `vertex`) is subdivided exactly as the
-//   points are, through the same stencil.
-// - A varying primvar (`varying`) is interpolated linearly across each face.
-// - A face-varying primvar (`faceVarying`) goes through a channel of its
-//   own. Texture coordinates are face-varying in most meshes. The channel's
-//   topology may be cut along seams. The face-varying interpolation rule
-//   smooths the channel or keeps it linear.
-//
-// Primvar interpolation rates in general are explained in
-// include/umbra/render/frontend/delegate/mesh.h.
+// - A `vertex` primvar has a value per point, and varies as the points do,
+//   through the same stencil.
+// - A `varying` primvar has a value per point too, but varies linearly over
+//   each face.
+// - A `faceVarying` primvar has a value per corner of each face. Two faces may
+//   thus give two values at the point they share. Texture coordinates need
+//   this. They lay the surface flat on a picture, and have to cut it open
+//   somewhere, along a seam. The values form a cage of their own, a channel,
+//   which is cut at the seams. FaceVaryingInterpolation says how it is
+//   smoothed.
 //
 // Sources:
 // - Edwin Catmull and Jim Clark, "Recursively Generated B-spline Surfaces
 //   on Arbitrary Topological Meshes", Computer-Aided Design 10(6), 1978,
-//   doi:10.1016/0010-4485(78)90110-0. The face, edge and vertex rules above.
+//   doi:10.1016/0010-4485(78)90110-0; the face, edge and vertex rules.
 // - Charles Loop, "Smooth Subdivision Surfaces Based on Triangles", M.S.
-//   thesis, University of Utah, 1987. The Loop rules and β above.
+//   thesis, University of Utah, 1987; the Loop rules and β.
 // - Tony DeRose, Michael Kass and Tien Truong, "Subdivision Surfaces in
 //   Character Animation", Proceedings of SIGGRAPH 98, 1998,
-//   doi:10.1145/280814.280826. Semi-sharp creases.
-//
-// OpenSubdiv implements all three. umbra calls its Far and Bfr layers.
+//   doi:10.1145/280814.280826; semi-sharp creases.
 
 #pragma once
 
@@ -135,11 +201,12 @@ enum class Scheme : std::uint8_t {
 // How the boundary of a surface is interpolated: UsdGeomMesh's
 // interpolateBoundary.
 enum class BoundaryInterpolation : std::uint8_t {
-  // The faces along the boundary have no limit surface and are not
-  // rendered. The cage's boundary only shapes its interior.
+  // No rule. The faces along the boundary then lack the neighbors that a
+  // limit surface needs. They have none, and are not rendered. They only
+  // shape the faces inside.
   kNone,
-  // Boundary edges are infinitely sharp creases. The surface reaches the
-  // cage's boundary as a B-spline curve of the boundary points.
+  // Boundary edges are infinitely sharp creases. The surface ends in a
+  // smooth curve, a B-spline that only the boundary points shape.
   kEdgeOnly,
   // As kEdgeOnly. A boundary point with only two edges is also an
   // infinitely sharp corner, and the surface passes through it.
@@ -148,10 +215,13 @@ enum class BoundaryInterpolation : std::uint8_t {
 
 // Where face-varying values are interpolated linearly: UsdGeomMesh's
 // faceVaryingLinearInterpolation, as OpenSubdiv defines each value.
-// Elsewhere the values are smoothed as the points are. A face-varying
-// channel splits into islands along its seams, as texture coordinates split
-// into UV charts. These rules say how much of an island's boundary stays
-// pinned.
+// Elsewhere the values are smoothed as the points are.
+//
+// The seams cut a face-varying channel into islands. For texture
+// coordinates, an island is one piece of the surface laid flat on the
+// picture. Smoothing rounds the outline of an island too, so the picture
+// slides near the seams. These rules say which parts of an outline stay
+// where they are. They go from the smoothest to the most linear.
 enum class FaceVaryingInterpolation : std::uint8_t {
   // Smooth everywhere. The islands' boundaries are smooth curves too.
   kNone,
@@ -160,7 +230,9 @@ enum class FaceVaryingInterpolation : std::uint8_t {
   // As kCornersOnly, and the points where three or more islands meet stay
   // too. USD's default.
   kCornersPlus1,
-  // As kCornersPlus1, and the islands' concave corners and darts stay too.
+  // As kCornersPlus1, and two more kinds of points stay too: the corners
+  // where an outline turns inward, and the darts, where a seam ends inside
+  // an island.
   kCornersPlus2,
   // Linear along the whole boundary of every island, and smooth inside.
   kBoundaries,
@@ -179,13 +251,14 @@ enum class TriangleSubdivision : std::uint8_t {
   kSmooth,
 };
 
-// How sharpness decreases across the subdivision levels of a crease:
-// UsdGeomMesh's creaseMethod, as OpenSubdiv takes it.
+// How the sharpness of a crease decreases from step to step: UsdGeomMesh's
+// creaseMethod, as OpenSubdiv takes it. Infinite sharpness never decreases.
 enum class Creasing : std::uint8_t {
   // Each step lowers every sharpness by 1.
   kUniform,
-  // Each step averages a crease edge's sharpness with its neighbors' along
-  // the crease. A crease of varying sharpness then fades smoothly.
+  // Each step first averages an edge's sharpness with that of its neighbors
+  // along the crease, and then lowers it by 1. A crease whose edges differ
+  // in sharpness then fades smoothly from one to the next.
   kChaikin,
 };
 
@@ -203,8 +276,8 @@ struct Crease {
   // The edge's ends, among the cage's points. Their order does not matter.
   contract::prim::PointIndex from;
   contract::prim::PointIndex to;
-  // s, the steps for which the edge stays sharp. It may be fractional. 0 is
-  // smooth, and 10 or more is infinitely sharp.
+  // s, the number of steps for which the edge stays sharp. It may have a
+  // fraction. 0 is smooth, and 10 or more is infinitely sharp.
   float sharpness = 0.0F;
 };
 
@@ -341,10 +414,11 @@ struct RefineStatistics {
 // A surface refined into triangles on its limit surface, wound
 // counterclockwise.
 //
-// The faces of the cage that meet at a point share it, so the refinement is
-// watertight. Each face's tessellation also has corners of its own. The
-// values that may differ on either side of an edge are given at the
-// corners: the normals across a crease, and the face-varying values.
+// The faces of the cage that meet at a point share it, so no crack opens
+// between them (src/render/frontend/subdivision/subdivision_tessellation.cc).
+// Values that may differ on either side of an edge are not given at the
+// points, but at the corners, which belong to one face each. These are the
+// normals, which differ across a crease, and the face-varying values.
 struct Refinement {
   // The positions of the points, one array per motion sample. Without
   // motion, the frame's array alone.
@@ -373,16 +447,18 @@ struct Refinement {
 // Refines `surface` into triangles on its limit surface:
 // 1. It tessellates each face of the cage. Holes and faces with no limit
 //    surface are left out.
-// 2. It cuts each edge into the segments EdgeRate gives for the edge's
-//    length in pixels, along the limit surface.
+// 2. It measures each edge of the cage in pixels, along the limit surface,
+//    and cuts it into segments short enough for the triangles between them to
+//    stay within the dicing rate.
 // 3. Where any edge of a face's triangles is longer than the dicing rate, it
 //    cuts the face's edges further. It stops when none is longer, or when
 //    kMaxEdgeRate or the most rounds stop it.
 //
 // The faces are refined in parallel. The refinement is the same, bit for
 // bit, on any number of threads. Refine fails with the reason when
-// OpenSubdiv cannot refine the cage: a Loop cage with a face of more than
-// three points, or a topology OpenSubdiv rejects.
+// OpenSubdiv cannot refine the cage: a Loop cage with a face that is not a
+// triangle, a cage too large for OpenSubdiv's indices, or a topology that
+// OpenSubdiv rejects.
 [[nodiscard]] std::expected<Refinement, std::string> Refine(
     const Surface& surface);
 

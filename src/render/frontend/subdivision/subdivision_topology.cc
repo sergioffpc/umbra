@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file describes a cage to OpenSubdiv's Far layer. Far builds the
-// topology that the faces' limit surfaces are evaluated from. The contract
-// is in src/render/frontend/subdivision/subdivision_topology.h.
+// This file describes a cage to OpenSubdiv's Far layer, which keeps the
+// topology that the faces' limit surfaces are evaluated from. The contract is
+// in src/render/frontend/subdivision/subdivision_topology.h.
 //
-// CreateRefiner describes the cage to Far, with the scheme and options. The
-// description holds the faces, holes, creases and corners, and one
-// face-varying channel per face-varying primvar. Far then builds the base
-// level of the topology.
+// 1. CreateRefiner refuses a cage that OpenSubdiv cannot take: a Loop cage with
+//    a face that is not a triangle, or one too large for its int indices.
+// 2. Describe copies the cage's indices into arrays of int, and points a
+//    descriptor of Far at them. The descriptor names the faces, the holes, the
+//    creases and the corners. It has one channel per face-varying primvar.
+// 3. Far builds the topology of the cage from the descriptor, with the cage's
+//    scheme and rules.
 
 #include "subdivision_topology.h"
 
@@ -159,8 +162,10 @@ void DescribeSharpness(const Cage& cage, Descriptor& arrays) {
 }
 
 // Fills `arrays` with the face-varying channels of `surface`, one per
-// FaceVaryingValues. Each channel is a topology of its own over the same
-// faces. Its face-vertices index its distinct values.
+// FaceVaryingValues. A channel has the same faces as the cage, and joins them
+// in its own way. Where the cage's faces name points, the channel's name
+// values. Two faces that name different values at one point are not joined
+// there, and that is a seam.
 void DescribeFaceVarying(const Surface& surface, Descriptor& arrays) {
   for (const FaceVaryingValues& values : surface.face_varying) {
     arrays.value_indices.push_back(AsInts(values.indices));
