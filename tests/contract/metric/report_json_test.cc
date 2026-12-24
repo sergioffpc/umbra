@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the JSON objects of the frame statistics
-// (include/umbra/contract/metric/report_json.h). The tests check that a load
-// and a write give the bytes of the machine's network mounts, and null when the
-// machine has no network mount. They check that a load, a write and a
-// checkpoint give the two sampled times blocked: null without a source, and
-// 0 when no sample caught a wait. They check that a checkpoint gives its IO
-// as a write does, and that a hint about a device names it. They check that
-// a device's commit gives its held bytes by kind.
+// Tests of the JSON objects of the frame statistics and of a hint
+// (include/umbra/contract/metric/report_json.h).
+//
+// A script reads these objects by the names of their fields. So the tests
+// compare the text itself. The objects are right when three things hold:
+// - each figure stands under its own name, in its unit;
+// - a figure that umbra could not measure is null, and one that it measured as
+//   none is 0;
+// - a load, a write and a checkpoint give their IO under the same names.
 
 #include "umbra/contract/metric/report_json.h"
 
@@ -59,6 +60,9 @@ TEST(ReportJsonTest, ADeviceCommitGivesItsHeldBytesByKind) {
       << text;
 }
 
+// A load gives the bytes read and written over the machine's network mounts,
+// apart from those of the disk. The case reads 4 KiB from the disk and 1.2 GiB
+// from a server.
 TEST(ReportJsonTest, ALoadGivesTheBytesOfTheNetworkMounts) {
   LoadStatistics load;
   load.io.read_bytes = base::quantity::Bytes(4096);
@@ -72,6 +76,8 @@ TEST(ReportJsonTest, ALoadGivesTheBytesOfTheNetworkMounts) {
       << text;
 }
 
+// A write gives the same bytes, and a 0 where it measured none. The case writes
+// 31.6 MiB to a server, and reads nothing from it.
 TEST(ReportJsonTest, AWriteGivesTheBytesOfTheNetworkMounts) {
   WriteStatistics write;
   write.io.network_read_bytes = base::quantity::Bytes(0);
@@ -83,6 +89,8 @@ TEST(ReportJsonTest, AWriteGivesTheBytesOfTheNetworkMounts) {
       << text;
 }
 
+// Without a network mount there is nothing to measure, so the bytes are null,
+// and not 0. The case is a load and a write with no figures.
 TEST(ReportJsonTest, NetworkBytesAreNullWithoutANetworkMount) {
   const std::string load = Text(LoadOf(LoadStatistics{}));
   const std::string write = Text(WriteOf(WriteStatistics{}));
@@ -94,6 +102,8 @@ TEST(ReportJsonTest, NetworkBytesAreNullWithoutANetworkMount) {
   }
 }
 
+// A checkpoint gives its time and its bytes, then its IO under the names that a
+// write uses. The case compares the whole object.
 TEST(ReportJsonTest, ACheckpointGivesItsIoAsAWriteDoes) {
   CheckpointWriteStatistics checkpoint;
   checkpoint.time = PhaseTime(4.0);
@@ -154,6 +164,9 @@ TEST(ReportJsonTest, AWriteGivesTheTimeSampledOnEachResource) {
       << text;
 }
 
+// A hint about a device gives the render node and then the device, since each
+// machine may have a gpu0. The case compares the whole object. Its figure of
+// 12 s, a whole number, is written as an integer.
 TEST(ReportJsonTest, AHintAboutADeviceNamesItAfterItsRenderNode) {
   const Hint hint{
       .rule = "device-throttled",

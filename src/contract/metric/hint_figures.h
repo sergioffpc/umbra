@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What every rule of include/umbra/contract/metric/hints.h shares: the
-// shortest phase worth a hint, the share of one time in another, and the
-// figures a hint reads, as the report keys them. hints.cc holds the rules of
-// a machine, its network and its frame. device_hints.cc holds the rules of
-// one device.
+// What the rules of include/umbra/contract/metric/hints.h share: the shortest
+// phase worth a hint, the share of one time in another, and the functions that
+// turn a count, a size or a time into a figure of the hint. hints.cc and
+// device_hints.cc hold the rules.
 
 #pragma once
 

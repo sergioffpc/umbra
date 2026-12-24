@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Reads the peak RSS from getrusage(RUSAGE_SELF). Linux gives its
-// ru_maxrss in KiB. Reads the RSS now from /proc/self/statm, whose second
-// number is the pages resident. What the RSS is: see
-// include/umbra/contract/metric/peak_rss.h.
+// Reads the peak RSS and the RSS of umbra's process from the kernel.
+// include/umbra/contract/metric/peak_rss.h explains both.
+//
+// 1. The peak RSS comes from getrusage(RUSAGE_SELF), whose ru_maxrss is in KiB
+//    on Linux.
+// 2. The RSS comes from /proc/self/statm, a line of numbers of pages. The
+//    second number is the pages in RAM. Times the size of a page, it gives the
+//    bytes.
 
 #include "umbra/contract/metric/peak_rss.h"
 

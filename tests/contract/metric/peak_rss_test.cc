@@ -2,8 +2,9 @@
 // Copyright The Umbra Authors
 //
 // Tests of the process's RSS now (include/umbra/contract/metric/peak_rss.h).
-// The RSS holds the memory the process has touched. So memory touched
-// between two reads raises it by about as much.
+// The RSS counts the pages of the process that are in RAM, and a page gets
+// there as the process first uses it. So using more memory between two reads
+// has to raise the RSS by about as much.
 
 #include "umbra/contract/metric/peak_rss.h"
 

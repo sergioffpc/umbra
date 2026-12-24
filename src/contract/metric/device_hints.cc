@@ -1,39 +1,63 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The rules about one device of a render node, and how each words its hint.
-// The rules, and their thresholds, are in
-// include/umbra/contract/metric/hints.h.
+// The two rules about one device of a render node, device-throttled and
+// device-share. This file owns what it means that a device pays for itself.
+// include/umbra/contract/metric/hints.h explains the hints.
 //
-// 1. device-throttled. Each heartbeat of a render node says whether each
-//    device was slowed down. The coordinator node counts the time between
-//    heartbeats that said so, by reason. The hint names the reason of the
-//    longer time.
-// 2. device-share. The devices of a render node take its passes from one
-//    counter, and the faster device comes back more often
-//    (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). So
-//    the passes of two devices are in the ratio of their speeds. A device
-//    also costs the others: its host thread and its arena take cores, and
-//    its film is one more to merge. Say a slow device renders p passes, and
-//    slows the fastest device, of P passes, by a share δ. It pays for itself
-//    when it renders more than the fastest device loses:
+// 1. device-throttled. A processor that is too hot, or draws too much power,
+//    slows itself down (include/umbra/base/machine/live_devices.h). Each
+//    heartbeat, a short message that a render node sends at a regular interval,
+//    says whether each device is slowed down, and why. The coordinator node
+//    adds up the time between the heartbeats that said so, by reason. The hint
+//    names the reason of the longer time, since the remedies differ: better
+//    cooling for heat, and a higher limit for power.
+//
+// 2. device-share. It finds a device that costs the render more than it adds.
+//
+//    What a device adds. The devices take the passes of a product from one
+//    counter, and a faster device comes back for more sooner
+//    (include/umbra/contract/pass/pass_counter.h). So the number of passes that
+//    each one rendered shows its speed.
+//
+//    What a device costs. It takes something from the others. A host thread
+//    drives it, and the threads of a CPU device take cores. Its film is one
+//    more to merge. So the fastest device renders a little slower beside it.
+//
+//    When it pays. A device pays for itself when it renders more passes than
+//    the fastest device loses. Say a GPU alone renders 1,000 passes in some
+//    time. Beside a slow CPU device, it loses 5% of its speed, and renders 950
+//    in the same time:
+//
+//      GPU alone          1,000 passes
+//      GPU and CPU          950 passes  +  the CPU's passes
+//
+//    The CPU pays for itself if it renders more than the 50 passes lost. That
+//    is 50 / 950, about 5.3%, of what the GPU rendered. In general, the slow
+//    device renders p passes. The fastest device renders P, and is slowed by a
+//    share δ. The slow device pays when
 //
 //      p / P > δ / (1 − δ)
 //
-//    The combined case of BM_Render measures δ: the GPU's rate beside the
-//    CPU against its rate alone
-//    (benchmarks/device/pipeline/render_throughput.h). kPaidRatio is the
-//    middle of the δ / (1 − δ) it measured. A device near it is about even:
-//    leaving it out changes the render node's speed by a few percent either
-//    way. A device far under it costs more than it renders. The remedy lists
-//    the devices that pay, for --devices. umbra never leaves a device out on
-//    its own
-//    (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+//    The threshold. One run cannot show δ, because it does not render the frame
+//    twice. So the threshold is a constant, kPaidRatio. A benchmark measured δ,
+//    as the GPU's rate beside the CPU against its rate alone (the combined case
+//    of BM_Render, benchmarks/device/pipeline/render_throughput.h). kPaidRatio
+//    is the middle of the δ / (1 − δ) that it gave. A device near it is about
+//    even: leaving it out changes the render node's speed by a few percent
+//    either way. A device far under it costs more than it renders.
 //
-//    A device is weighed against the fastest, not the render node's total.
-//    So many devices of one speed pay, however small each one's share. The
-//    fastest device must have rendered kFewestPasses, 1 / kPaidRatio. With
-//    fewer, a device with no pass may have found none to take.
+//    Why against the fastest. Each device is compared with the fastest one, and
+//    not with the total. Of 24 equal GPUs, each renders only 4.2% of the
+//    passes, and each pays.
+//
+//    Too few passes to tell. The fastest device must have rendered
+//    kFewestPasses. With fewer, a device with no pass may have found none left
+//    to take, and nothing says that it is slow.
+//
+//    The remedy lists the devices that pay, for --devices. umbra never leaves a
+//    device out on its own
+//    (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 
 #include <format>
 #include <optional>
@@ -62,8 +86,8 @@ constexpr Fraction kSlowedShare(0.1F);
 // The ratio of a device's passes to the fastest device's below which it
 // does not pay for what it costs the other devices. The combined case of
 // BM_Render measured δ / (1 − δ) at 3.5% to 6.5%, with a CPU of 64 threads
-// beside one GPU, over the plane and the cloud at 1080p and 256 passes (see
-// the file's description).
+// beside one GPU. The cases are the plane and the cloud at 1080p and 256 passes
+// (benchmarks/device/pipeline/render_throughput.h).
 constexpr Fraction kPaidRatio(0.05F);
 
 // The fewest passes of the fastest device from which the rule tells a

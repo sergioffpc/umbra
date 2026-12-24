@@ -1,116 +1,120 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The hints that a frame's figures fire
-// (docs/adr/0025-a-run-ends-with-measured-hints.md). umbra gives a hint
-// when the render waited on something outside umbra: the disk, the
-// network, the memory or the CPU limits of a container. The hint says what
-// held the render back, and which setting of the system would lift it.
-// umbra also gives a hint when a setting of its own held the render back:
-// too many devices or render nodes for the frame's passes, or a device that
-// renders too little to pay for itself.
+// The hints: advice that umbra gives at the end of a run, on what held the
+// render back and what to do about it. This file owns what a hint is, and the
+// rules that give one (docs/adr/0025-a-run-ends-with-measured-hints.md).
 //
-// A hint names three things:
-// 1. What was measured: the figures of the run that show the problem
-//    (include/umbra/contract/metric/frame_statistics.h).
-// 2. What explains it: the state of the system that the figures point at,
-//    read from the system itself (include/umbra/base/machine/system_figures.h).
-//    On a distributed render, this includes the link of each render node's
-//    connection (include/umbra/network/transport/connection.h).
-// 3. The remedy: the setting to change, as a command the user can run.
+// The problem. A render may be slow for a reason outside umbra. A container
+// allows it too few processors, or the scene is on a slow server. The figures
+// of the run show that time was lost
+// (include/umbra/contract/metric/frame_statistics.h). They do not say which
+// setting of the system to change, and most users do not know those settings.
 //
-// A rule fires only when a figure of the run and a figure of the system
-// agree on the cause. Devices that wait for their films are no hint alone.
-// Devices that wait for their films on a connection whose buffer the
-// kernel caps are a hint. Each threshold of a rule is a constant of
-// umbra's, chosen to stay quiet on a healthy machine. Most rules ignore a
-// phase shorter than a second: cpu-limit, cpu-pressure, memory-stall,
-// load-io, write-io, checkpoint-io, device-throttled, device-share,
-// network-buffer and too-few-passes. Such a phase is too short to be worth a
-// change of the system.
+// The solution. umbra compares the figures of the run with the state of the
+// system. When they point at one cause, it gives a hint, which says three
+// things:
+//
+// 1. what was measured, in the figures of the run;
+// 2. what explains it, in the state of the system
+//    (include/umbra/base/machine/system_figures.h);
+// 3. the remedy: the setting to change, as a command that the user can run.
+//
+// For example:
+//
+//   hint: the container's CPU limit, 4 CPUs, held umbra back 12.00 s of the
+//         frame's 40.00 s (30%); its threads may run on 32 CPUs.
+//         Give the container the CPUs umbra runs on:
+//         podman run --cpus=32 ...
+//
+// Two figures that agree. A wrong hint costs the user more than a missing one.
+// So most rules need a figure of the run and a figure of the system that agree.
+// In the example, the limit alone is no hint, because umbra may never have
+// reached it. The 12 s lost and the limit below 32 CPUs together are one. Some
+// rules need the run's figures alone. Three of them find a choice of the run
+// itself: too many devices for the passes, a device that renders too little to
+// pay for itself, or too many render nodes for the coordinator node. The fourth
+// is retransmissions, since a healthy link sends almost nothing again.
+//
+// Thresholds. Most rules have a threshold, a constant chosen to stay quiet on a
+// healthy machine. A phase shorter than a second is not worth a change of the
+// system. So every rule asks for a second or more, except memory-limit,
+// retransmissions and film-interval.
+//
+// Words of the rules. The table below uses these:
+//
+// - The cgroup is the group of processes that Linux limits together. In a
+//   container, it is the container's (src/base/machine/cgroup.h).
+// - A major page fault is a wait for a page of memory to come from the disk. A
+//   thread is stalled when it waits for memory, a processor or IO, the reading
+//   and writing of files. The kernel keeps the time that at least one thread
+//   was stalled (include/umbra/base/machine/io_wait.h).
+// - A pass is one sample of every pixel. The devices, CPUs and GPUs, take the
+//   passes one batch after another
+//   (include/umbra/contract/pass/pass_counter.h).
+// - A film is the image that a render node sends to the coordinator node, which
+//   folds it into the product's image. The film interval is the time between
+//   two films (include/umbra/coordinator/run/film_interval.h).
 //
 // The rules, by the name the report gives them:
 //
-//   memory-limit     1,000 major page faults or more in the frame, while
-//                    the cgroup reached its memory limit
-//   memory-stall     memory.pressure's `some` was 10% of the frame or
-//                    more, with 1,000 major page faults or more, while the
-//                    cgroup did not reach its memory limit
-//   cpu-limit        the cgroup's CPU limit, below the CPUs umbra may run
-//                    on, throttled it 10% of the frame or more
-//   cpu-pressure     cpu.pressure's `some` was 10% of the frame or more,
-//                    while umbra's cgroup used under 90% of the CPUs it may
-//                    run on, and cpu-limit does not fire
-//   load-io          loading the stage blocked on IO half its time or more,
-//                    while umbra read from the disk or the scene's file is
-//                    on a network mount or an other mount
-//   write-io         writing a product blocked on IO half its time or more,
-//                    while umbra wrote to the disk or the product's file is
-//                    on a network mount or an other mount
-//   checkpoint-io    writing a checkpoint blocked on IO half its time or
-//                    more, under the same conditions as write-io
-//                    The time blocked on IO of these three rules is the
-//                    larger of the cgroup's PSI and the sampled time of
-//                    the resource the file is on
-//                    (base::machine::BlockedOn).
-//   device-throttled a device's clocks were slowed down, by heat or by its
-//                    power cap, 10% of its render time or more
-//   device-share     a device rendered under 5% as many of the frame's
-//                    passes as the fastest device of its render node, which
-//                    rendered 20 or more, and they rendered for a second or
-//                    more
-//   network-buffer   a render node's devices waited for a film of theirs
-//                    still being sent 10% of their render time or more,
-//                    while a kernel caps the connection's buffer below the
-//                    size umbra wants for it
-//   retransmissions  1% or more of the TCP segments sent to a render node
-//                    in the frame, and 100 or more, were sent again
-//   too-few-passes   the frame had fewer passes than devices it fit, and
-//                    its render took a second or more: some devices had
-//                    nothing to render
-//   film-interval    keeping a render node's films within the
-//                    coordinator node's budget for them needed a film interval
-//                    beyond the longest, at which it was held: its films
-//                    took more of the coordinator node's time than the budget
+//   memory-limit      the cgroup reached its memory limit, and the frame had
+//                     1,000 major page faults or more
+//   memory-stall      threads were stalled for memory 10% of the frame or
+//                     more, with 1,000 major page faults or more, and the
+//                     cgroup did not reach a memory limit
+//   cpu-limit         the cgroup's CPU limit is below the CPUs that umbra may
+//                     run on, and held it back 10% of the frame or more
+//   cpu-pressure      threads were stalled for a CPU 10% of the frame or
+//                     more, while the cgroup used under 90% of the CPUs it
+//                     may use, and cpu-limit does not fire
+//   load-io           loading the stage was blocked on IO half its time or
+//                     more. Meanwhile umbra read from the disk, or the
+//                     scene's file is on a network mount or an other mount
+//   write-io          the same for writing a product, with umbra writing
+//   checkpoint-io     the same for writing a checkpoint
+//   device-throttled  heat or a power cap slowed a device down 10% of its
+//                     render time or more
+//   device-share      a device rendered under 5% as many passes as the
+//                     fastest device of its render node, which rendered 20 or
+//                     more
+//   network-buffer    a render node's devices waited 10% of their render time
+//                     or more while a film of theirs was being sent, and a
+//                     kernel caps the connection's buffer below the size that
+//                     umbra wants
+//   retransmissions   1% or more of the TCP segments sent to a render node,
+//                     and 100 or more, were sent again
+//   too-few-passes    the frame had fewer passes than devices to render them
+//   film-interval     the films of the render nodes cost the coordinator node
+//                     more than its budget, even at the longest film interval
 //
-// On a distributed render the coordinator node evaluates every rule
-// (include/umbra/coordinator/run/coordinator_node.h):
-// - memory-limit, memory-stall, cpu-limit, cpu-pressure, load-io and
-//   write-io once for the coordinator node, and once per render node, on that
-//   render node's own figures and system;
-// - checkpoint-io once for the coordinator node, which writes the checkpoints;
-// - device-throttled once per device of a render node, on the slowdowns
-//   its heartbeats said;
-// - device-share once per device of a render node that the frame fit, on
-//   the passes each of them rendered;
-// - network-buffer, retransmissions and film-interval once per render
-//   node's connection;
-// - too-few-passes once per frame.
+// The time blocked on IO is the larger of two measures: the kernel's, and that
+// of umbra's own samples (base::machine::BlockedOn). The kinds of mount are in
+// include/umbra/base/machine/file_system.h. src/contract/metric/hints.cc says
+// how each rule decides, and why. src/contract/metric/device_hints.cc says it
+// for the two rules of one device.
 //
-// cpu-pressure tells another process's load from umbra's own. umbra may
-// keep every CPU it may run on busy. Then its own threads outnumber the
-// CPUs, and no other process causes the pressure. The margin of 10% keeps
-// the rule quiet for a frame whose CPUs are all but busy.
+// Who applies the rules. The coordinator node applies them all, as it makes the
+// report of a frame (include/umbra/coordinator/run/frame_report.h). The render
+// nodes send it their figures, and the state of their machines:
 //
-// device-share reads only figures of the run: each device's passes. The
-// pull of the passes gives each device passes in the ratio of its speed. So
-// few passes beside the fastest device's are a slow device. Its threshold
-// is what the fastest device loses to it, measured by the combined case of
-// BM_Render (src/contract/metric/device_hints.cc).
+//   memory-limit, memory-stall,       for the coordinator node, and for each
+//   cpu-limit, cpu-pressure           render node
+//   load-io                           for each render node, which loads
+//   write-io, checkpoint-io           for the coordinator node, which writes
+//   device-throttled, device-share    for each device of each render node
+//   network-buffer, retransmissions,  for each render node's connection
+//   film-interval
+//   too-few-passes                    for the frame
 //
-// film-interval reads only two figures of the run: the budget's T and the
-// bound that held it. What it finds is umbra's own choice
-// (include/umbra/coordinator/run/film_interval.h). So it fires with no
-// threshold of its own.
-//
-// A remedy gives a value only when the value follows from what umbra
-// measured. A memory limit follows from the peak RSS and the limit
-// reached. A CPU limit follows from the CPUs umbra runs on. A buffer limit
-// follows from the size umbra asks for. Other values depend on what umbra
-// cannot measure, such as the throughput of a disk or the errors of a
-// link. For those, the hint gives the commands that measure them. umbra
-// never changes the system, and never runs the commands it suggests. Most
-// of them need root, and change the machine for every other process on it.
+// The remedy. A remedy gives a value only when the value follows from what
+// umbra measured. A memory limit follows from the peak RSS
+// (include/umbra/contract/metric/peak_rss.h) and the limit reached. A CPU limit
+// follows from the CPUs that umbra may run on. A buffer limit follows from the
+// size that umbra asks for. umbra cannot measure what a disk can deliver, or
+// where a link loses data. For those, the hint gives the commands that measure
+// them. umbra never changes the system, and never runs the commands itself.
+// Most of them need root, and change the machine for its other programs too.
 
 #pragma once
 
@@ -165,12 +169,12 @@ struct Hint {
 // What the rules read besides the frame's statistics: the state of the
 // system over the frame, and where the frame's files lie.
 struct HintContext {
-  // The system over the frame, from the start of its sync to the end of
-  // its last write.
+  // The system over the frame, on the machine whose figures are read. On a
+  // render node, it covers the frame from the start of its sync to its end. On
+  // the coordinator node, it covers it from its announcement to its report.
   base::machine::SystemFigures system;
-  // The load of the stage, for the first frame of the render only. The load
-  // comes before that frame's span. A later frame has none, so the load-io
-  // hint fires once.
+  // The load of the stage, which comes before the frame's span. Only the first
+  // frame that a render node renders has one, so the load-io hint fires once.
   std::optional<LoadStatistics> load;
   // The file system that the scene's file is on (base::machine::FileSystemOf).
   base::machine::FileSystem scene_file_system;
@@ -187,9 +191,8 @@ struct HintContext {
 // Returns the hints that `frame`'s figures fire, read with `context`. The
 // order is memory-limit, memory-stall, cpu-limit, cpu-pressure, load-io,
 // write-io for each product, then checkpoint-io for the first checkpoint
-// that fires it. A healthy machine fires none. Each hint is about this machine.
-// A caller that evaluates the rules on a render node's figures names the render
-// node in each hint.
+// that fires it. A healthy machine fires none. The hints name no render node. A
+// caller that reads a render node's figures puts its name in each hint.
 [[nodiscard]] std::vector<Hint> HintsOf(const FrameStatistics& frame,
                                         const HintContext& context);
 
@@ -200,21 +203,21 @@ struct NodeLink {
   // The time the render node's devices spent rendering the frame, summed
   // over its devices.
   PhaseTime rendering{};
-  // The film wait, summed over the devices: the part of `rendering` they
-  // waited for passes with none at hand, while a film of theirs went out. A
-  // film still on its way holds up the next one, and the product's end with
-  // it. A device that stepped aside adds nothing to it.
+  // The film wait, summed over the devices: the part of `rendering` in which
+  // they had no pass to render, while a film of theirs was being sent
+  // (src/network/service/film_waits.h). A film still on its way holds up the
+  // next one, and the product's end with it.
   PhaseTime film_wait{};
   // The bytes the coordinator node received from the render node over the
   // frame, mostly its films.
   base::quantity::Bytes received_bytes{0};
-  // The TCP segments the coordinator node sent the render node over the frame,
-  // those sent again included. Then the segments among them that were sent
-  // again. Both are 0 over a transport in memory.
+  // The TCP segments, the pieces that TCP splits data into, that the
+  // coordinator node sent the render node over the frame. Then those among them
+  // that were sent again. Both are 0 over a transport in memory.
   base::quantity::SegmentCount segments_sent;
   base::quantity::SegmentCount segments_retransmitted;
-  // The size umbra wants for each buffer of the connection: the
-  // bandwidth-delay product that umbra sizes the buffers for.
+  // The size umbra wants for each buffer of the connection, so that the link
+  // stays full (include/umbra/network/transport/tcp_transport.h).
   base::quantity::Bytes buffer_wanted{0};
   // The largest size the connection's buffers may grow to. It is the
   // smaller of two kernel limits, as far as either is known:
@@ -239,9 +242,10 @@ struct DeviceThrottle {
   // The time the device spent rendering the frame, summed over the
   // products.
   PhaseTime rendering{};
-  // The time its clocks were slowed down by heat.
+  // The time its processor was slowed down by heat.
   PhaseTime thermal{};
-  // The time its clocks were slowed down by its power cap or a power brake.
+  // The time its processor was slowed down by its power cap or a power brake
+  // (include/umbra/base/machine/live_devices.h).
   PhaseTime power{};
 };
 
@@ -262,7 +266,8 @@ struct DeviceThrottle {
 struct PassSpread {
   // The frame's passes: each product's samples per pixel, summed.
   base::quantity::PassTotal passes;
-  // The devices the frame's render data fit, over every render node.
+  // The devices that can render the frame, because it fits their memory, over
+  // every render node.
   base::quantity::DeviceCount devices;
   // The time the frame took to render, from its first commit to its last
   // partial film folded.

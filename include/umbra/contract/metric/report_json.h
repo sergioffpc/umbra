@@ -1,23 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The JSON of the frame statistics
-// (include/umbra/contract/metric/frame_statistics.h) and of the hints
-// (include/umbra/contract/metric/hints.h), struct by struct. The report of a
-// render, `stats.<frame>.json`, writes these objects. Each object has one owner
-// function here. So the coordinator node's own figures cannot disagree with its
-// `render_nodes`, which hold each render node's raw figures in the same
-// objects.
+// Turns the figures of a frame into JSON, the text format of the report that
+// umbra writes for each frame (`stats.<frame>.json`).
 //
-// apps/umbra/diagnostics.md documents the report's schema. The report's
-// writer owns the line that holds these objects (apps/umbra/stats_report.h,
-// include/umbra/coordinator/run/frame_report.h).
+// The problem. The report holds the same kinds of figures in several places.
+// Each render node has an entry of its own, with its load, its sync and its
+// devices' commits. The coordinator node adds its writes and its checkpoints. A
+// script that compares them needs one name and one unit for each figure,
+// wherever it stands.
 //
-// Sizes and counts are integers, and times are seconds as numbers. A
-// field's name gives its unit (`…_bytes`, `seconds`). A blocked time is
-// null when the PSI of umbra's cgroup could not be read, and the network
-// bytes when the machine has no NFS or SMB mount. A sampled time is null
-// when the wait sampler has no source (include/umbra/base/machine/io_wait.h).
+// The solution. Each struct of the frame statistics
+// (include/umbra/contract/metric/frame_statistics.h), and a hint
+// (include/umbra/contract/metric/hints.h), has one function here that makes its
+// JSON object. Everything that writes the struct calls that function. For
+// example, a checkpoint of 64 KiB written in 4 s begins
+//
+//   {"seconds":4.0,"bytes":65536,"blocked_seconds":3.0, ...
+//
+// The values. Sizes and counts are integers, and times are seconds, as numbers.
+// A field's name gives its unit (`…_bytes`, `seconds`). A figure that umbra
+// could not measure is null, and never 0. A 0 says that umbra measured, and
+// found none. Three kinds of figure may be null
+// (include/umbra/base/machine/io_wait.h):
+//
+// - a blocked time, when the kernel does not give the pressure stall
+//   information (PSI) of umbra's cgroup;
+// - the network bytes, when the machine has no NFS or SMB mount;
+// - a sampled time, when the wait sampler has no source.
+//
+// apps/umbra/diagnostics.md documents the fields for the report's readers.
+// include/umbra/coordinator/run/frame_report.h puts the objects together, and
+// apps/umbra/stats_report.h writes the file.
 
 #pragma once
 

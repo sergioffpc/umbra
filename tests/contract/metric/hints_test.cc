@@ -2,14 +2,15 @@
 // Copyright The Umbra Authors
 //
 // Tests of the hints of include/umbra/contract/metric/hints.h, through its
-// public functions. The tests build a frame's statistics, the state of the
-// system and a render node's link by hand, and check the hints they fire.
+// public functions. Each test writes the figures of a frame, a machine or a
+// connection by hand, and checks the hints that they fire.
 //
-// A rule is right when it fires where both of its figures agree. The tests
-// then write out its finding and its remedy in full. A rule is also right
-// when it stays quiet where only one figure agrees. It stays quiet too
-// where the phase is too short to be worth a change of the system. A
-// healthy frame fires no hint.
+// A hint sends its user to change a setting. So a rule is right when two things
+// hold:
+// - it fires when its figures agree on the cause. The tests then compare its
+//   finding and its remedy in full, because the user acts on those words;
+// - it stays quiet when only one figure points at the cause, or when the phase
+//   is too short to matter. A healthy frame fires no hint.
 
 #include "umbra/contract/metric/hints.h"
 
@@ -60,7 +61,7 @@ FrameStatistics HealthyFrame() {
   return frame;
 }
 
-// Returns the connection to render02 over a frame of 40 s of render. The
+// Returns the connection to render02 over 40 s of its devices' render. The
 // connection is healthy: its buffers may grow to what umbra wants, and
 // almost no segment was sent again.
 NodeLink HealthyLink() {
@@ -745,7 +746,6 @@ TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
           .has_value());
 }
 
-// A hint's info line indents each line of the remedy under the finding.
 // device-throttled fires when a device ran slowed down a tenth of its
 // render or more. The hint names the device, its render node and the
 // reason. The case slows gpu0 down 14 s of its 40 s, 12 s of them for its
@@ -942,7 +942,8 @@ TEST(HintsTest, DevicesThatEachPayOrAShortRenderAreQuiet) {
   EXPECT_TRUE(DeviceShareHints(short_render).empty());
 }
 
-// The case has a remedy of two lines.
+// A hint's info line indents each line of the remedy under the finding. The
+// case has a remedy of two lines.
 TEST(HintsTest, ALineIndentsItsRemedyUnderItsFinding) {
   const Hint hint{
       .rule = "cpu-limit",

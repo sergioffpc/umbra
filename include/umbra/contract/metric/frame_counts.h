@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The tags of what the figures of a render count, beside those that other
-// components count too (include/umbra/base/quantity/numbered.h). A frame's
-// statistics count a stage's layers and prims, the meshes diced and their
-// triangles, and the files, vars and checkpoints written
-// (include/umbra/contract/metric/frame_statistics.h). Each tag is 64 bits
-// wide, as its count was before it had a tag.
+// The tags of what the figures of a render count: layers, prims, meshes,
+// triangles, files, vars and checkpoints.
+//
+// The frame statistics hold many counts side by side
+// (include/umbra/contract/metric/frame_statistics.h). If all were plain
+// integers, code could store the number of triangles as the number of prims,
+// and the report would show it. A tag names what a count counts, so the
+// compiler refuses the mistake. include/umbra/base/quantity/index.h explains
+// tags and counts. include/umbra/base/quantity/numbered.h holds the tags that
+// other modules count with too.
+//
+// Each count is 64 bits wide.
 
 #pragma once
 
@@ -19,22 +25,23 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::metric {
 
-// Is the tag of a stage's layers, composed into the stage.
+// Is the tag of a stage's layers, the files that USD composes into one scene.
 struct Layer {
   using Rep = std::uint64_t;
 };
 
-// Is the tag of the prims of a stage, as a render traverses or syncs them.
+// Is the tag of the prims, the objects of the scene.
 struct Prim {
   using Rep = std::uint64_t;
 };
 
-// Is the tag of the meshes diced from their limit surfaces.
+// Is the tag of the meshes diced: smooth surfaces cut into triangles
+// (include/umbra/render/frontend/subdivision/dicing.h).
 struct DicedMesh {
   using Rep = std::uint64_t;
 };
 
-// Is the tag of the triangles of the meshes: of their cages, or diced.
+// Is the tag of the triangles of the meshes, before dicing or after it.
 struct Triangle {
   using Rep = std::uint64_t;
 };
@@ -44,12 +51,14 @@ struct WrittenFile {
   using Rep = std::uint64_t;
 };
 
-// Is the tag of a product's render vars, each a layer of its file.
+// Is the tag of a product's render vars, the quantities such as color or depth
+// that its file holds (include/umbra/contract/product/render_vars.h).
 struct WrittenVar {
   using Rep = std::uint64_t;
 };
 
-// Is the tag of the checkpoints a run writes.
+// Is the tag of the checkpoints a run writes, the files from which a stopped
+// run goes on (include/umbra/coordinator/checkpoint/checkpoint_file.h).
 struct Checkpoint {
   using Rep = std::uint64_t;
 };

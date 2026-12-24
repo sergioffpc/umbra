@@ -1,66 +1,67 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How each rule reads its figures and words its hint. The rules, and why
-// each needs two figures that agree, are in
-// include/umbra/contract/metric/hints.h.
+// How each rule of include/umbra/contract/metric/hints.h decides, and how it
+// words its hint. The rules of one device are in device_hints.cc, and what all
+// the rules share is in hint_figures.h.
 //
-// 1. memory-limit. The cgroup reached its memory limit (memory.events),
-//    and umbra's threads read pages back from the disk (major faults). At
-//    the limit the kernel reclaims the cgroup's pages, page cache included.
-//    So the limit was below what the frame needed: the peak RSS and the
-//    files it read, together. The remedy raises the limit to 1.5 times the
-//    larger of the limit and the peak RSS, rounded up to whole GiB.
-// 2. memory-stall. A task of the cgroup waited for memory
-//    (memory.pressure) for a share of the frame. umbra's threads read
-//    pages back from the disk (major faults). The cgroup never reached its
-//    limit. So the machine, not the container, ran short of memory.
-// 3. cpu-limit. The cgroup's quota (cpu.max) is below the CPUs umbra may
-//    run on. The cgroup's throttled time (cpu.stat) is a share of the
-//    frame's time. The remedy is a quota of every CPU umbra runs on.
-// 4. cpu-pressure. A thread of the cgroup was ready and had no CPU
-//    (cpu.pressure) for a share of the frame. Meanwhile the cgroup ran on
-//    fewer CPUs than it may use (cpu.stat's usage). Those are the lesser
-//    of the quota and the affinity. So other processes held the rest.
-// 5. load-io, write-io and checkpoint-io. The phase was blocked on IO for
-//    a share of its time: the larger of the cgroup's stall (io.pressure)
-//    and the sampled wait of the resource the file is on
-//    (base::machine::BlockedOn). Meanwhile umbra itself read, wrote or
-//    faulted pages in (getrusage), or the phase's file is on a network
-//    mount or an other mount (base::machine::FileSystemOf). No counter
-//    holds the bytes of an other mount, so its blocked share alone fires
-//    the hint.
-// 6. network-buffer. A render node's devices waited for passes, with none at
-//    hand, while a film of theirs was still being sent, for a share of their
-//    render time. A kernel caps the connection's buffer below the size umbra
-//    wants. A device that stepped aside waits by choice, so its wait does
-//    not count.
-//    a. The coordinator node receives one film at a time per product frame. A
-//       product ends only once every pass of it is folded. So a film that
-//       crawls holds the devices up.
-//    b. A sender may have at most a receive window of bytes
-//       unacknowledged. So a buffer below the link's bandwidth-delay
-//       product caps the rate at buffer / round trip
+// 1. memory-limit. At its memory limit, the kernel takes pages back from the
+//    cgroup, those of files that umbra read included
+//    (include/umbra/base/machine/system_figures.h). umbra then waits as it
+//    reads them again, which shows as major page faults. So the limit was below
+//    what the frame needed: its peak RSS and the files it read, together. The
+//    remedy is 1.5 times the larger of the limit and the peak RSS, rounded up
+//    to whole GiB. A limit of 16 GiB, reached with a peak RSS of 15.8 GiB,
+//    gives 24 GiB.
+// 2. memory-stall. umbra's threads waited for memory (memory.pressure) and read
+//    pages back, but the cgroup never reached a limit. So the machine, and not
+//    the container, ran short of memory.
+// 3. cpu-limit. The cgroup may use less processor time (cpu.max) than the CPUs
+//    it may run on could give, and the kernel stopped its threads for that
+//    (cpu.stat). A limit of all the CPUs is no hint: raising it changes
+//    nothing. The remedy is a limit of every CPU that umbra may run on.
+// 4. cpu-pressure. A thread was ready to run, and had no CPU (cpu.pressure).
+//    Either umbra has more threads than CPUs, or other processes hold the CPUs.
+//    The processor time that the cgroup used tells which. For example, 640 s of
+//    it in a frame of 40 s is 16 CPUs. If umbra may use 32, the others were
+//    taken. What umbra may use is the lesser of its limit and the CPUs it may
+//    run on. From 90% of them on, umbra itself keeps the CPUs busy.
+// 5. load-io, write-io and checkpoint-io. The phase was blocked on IO for half
+//    its time (base::machine::BlockedOn). That may be the wait of another
+//    process of the cgroup, so a second figure must agree. On a local disk,
+//    umbra itself read, wrote or had major page faults (getrusage). No counter
+//    of umbra's own holds the bytes of a network mount or an other mount.
+//    There, the kind of the mount is the second figure
+//    (base::machine::FileSystemOf).
+// 6. network-buffer. A film was being sent, and the devices had no pass to
+//    render meanwhile. Two facts make a slow film hold them up:
+//    a. The coordinator node receives one film at a time per product. A product
+//       ends only once every pass of it is folded.
+//    b. A sender may have only as many bytes on their way as the connection's
+//       buffers hold. Then it waits for an answer, one round trip later. So the
+//       rate is at most the buffer over the round trip. With 208 KiB and
+//       500 µs, that is 426 MB/s, on a link that may carry 12.5 GB/s
 //       (include/umbra/network/transport/tcp_transport.h).
-// 7. retransmissions. The share of the TCP segments sent to a render node
-//    over the frame that were sent again.
-// 8. too-few-passes. With P passes and D devices that fit, D − P devices
-//    get no pass. Each pass waits on one device alone. So fewer devices, on
-//    fewer render nodes, render the frame as fast. The remedy counts the
-//    render nodes that suffice, those of the most devices first.
-// 9. film-interval. N render nodes, each costing the coordinator node C per
-//    film interval T, take N·C/T of the coordinator node's time. Keeping that
-//    within the budget f needs T = N·C/f, which was beyond the longest, L.
-//    The finding says where most of a film's time went: to receiving it,
-//    or to folding it, whichever is more than half. The remedy depends on
-//    the run:
-//    a. Several frames render sooner as a render farm. Each machine, or
-//       smaller cluster, renders frames of its own.
-//    b. One frame renders sooner on fewer render nodes. At most ⌊N·L/T⌋
-//       of them, and at least 1, keep N·C/L within f.
-//
-// The rules of one device, device-throttled and device-share, are in
-// device_hints.cc. hint_figures.h holds what every rule shares.
+//    A device that stepped aside leaves the last passes to faster ones by
+//    choice, so its wait does not count (src/network/service/film_waits.h).
+// 7. retransmissions. TCP splits what it sends into segments, and sends again
+//    those that were lost. The rule reads the share sent again. The least count
+//    keeps a few lost segments of a short frame from firing it.
+// 8. too-few-passes. One device renders a pass alone. So with P passes, at most
+//    P devices have work, and D − P of D devices have none. The remedy counts
+//    the render nodes that suffice, those of the most devices first. For 5
+//    passes on render nodes of 4, 2 and 1 devices, the first two suffice.
+// 9. film-interval. A render node sends its films every T seconds. They take C
+//    seconds of the coordinator node's time. N render nodes take the share
+//    N·C / T of that time. To stay within the budget f, T has to be N·C / f.
+//    The rule fires when that is beyond the longest T there is, L. For example,
+//    4 render nodes, C = 2 s and f = 10% need T = 80 s, and L is 60 s. The
+//    finding says whether receiving the films or folding them took more of the
+//    time. The remedy depends on the run:
+//    a. For several frames, a render farm: each machine, or smaller cluster,
+//       renders frames of its own.
+//    b. For one frame, fewer render nodes: at most ⌊N·L / T⌋, and at least 1.
+//       In the example, that is ⌊4 · 60 / 80⌋ = 3.
 
 #include "umbra/contract/metric/hints.h"
 
