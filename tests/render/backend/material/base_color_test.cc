@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests the base color of a material network. See
-// include/umbra/render/backend/material/base_color.h. The base color is right
-// when these hold:
+// Tests the base color of a material network: the one color that umbra shades a
+// material's surfaces in (include/umbra/render/backend/material/base_color.h).
+// A base color that is read wrongly gives the surface the wrong color. The
+// tests check these properties:
 //
-// - It is the surface's color input times its weight input.
-// - An input that the network does not give takes the nodedef's default.
-// - It is the fallback material's 18% gray whenever it has no single value.
-//   That covers a connected input, an OSL shader, a node that umbra does not
-//   read, and a network with no surface.
+// - The base color is the surface's color input times its weight input.
+// - An input that the network does not give takes the default that the node's
+//   nodedef declares.
+// - The base color is the fallback material's 18% gray when the material has no
+//   single color. That covers a connected input, an OSL shader, a node that
+//   umbra does not read, and a network with no surface.
 
 #include "umbra/render/backend/material/base_color.h"
 

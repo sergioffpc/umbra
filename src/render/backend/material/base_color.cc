@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Computes the base color of a material network. The base color is the
-// share of the light that a matte surface of the material sends back. See
-// include/umbra/render/backend/material/base_color.h for the base color and the
-// shading nodes that give it.
+// Reads the base color of a material network: the color that umbra shades a
+// material's surfaces in. include/umbra/render/backend/material/base_color.h
+// explains the base color, and lists the shading nodes that give it.
 //
 // How:
 //
-// 1. Take the node of the network's surface output. When that node is
+// 1. Take the node that describes the network's surface. When that node is
 //    MaterialX's ND_surface, take the node that its bsdf input connects to.
 // 2. Find that node's shader in the table of shading nodes. The table gives
 //    the names and defaults of its color and weight inputs.
-// 3. Read each input's value from the node's parameters, or take its
-//    default.
-// 4. Give up on an input that connects to another node, or that holds a
-//    value of the wrong type. The base color is then the fallback
-//    material's.
-// 5. Multiply the color by the weight, channel by channel.
+// 3. Read each input's value from the node. Where the node gives none, take
+//    the default.
+// 4. Multiply the color by the weight, channel by channel.
+//
+// A step may fail: there is no such node, the node is not in the table, or an
+// input connects to another node or holds a value of the wrong type. The base
+// color is then the fallback material's.
 
 #include "umbra/render/backend/material/base_color.h"
 
