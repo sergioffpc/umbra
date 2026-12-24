@@ -1,35 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Syncs a UsdLux light into its host copy, and reads a mesh light's
-// emission. The scene delegate gives each parameter. The light's material
-// network, in the terminal scene index, gives the color spaces of its
-// inputs. The sync takes the parameters as UsdLux defines them.
-// include/umbra/render/frontend/delegate/light.h explains the units of light,
-// the size factor and the blackbody. Nothing here turns them into radiance.
+// How a light is read into its host copy, and how the light of a mesh that
+// glows is read. include/umbra/render/frontend/delegate/light.h explains the
+// units of light, the size that normalize divides by, and the color
+// temperature.
 //
-// How a light syncs and is placed:
+// Emissive meshes. A mesh can be a light: a neon sign, or a lava field. USD
+// marks it with the MeshLightAPI, which gives it the intensity, exposure, color
+// and so on of any other light. The glossary calls it an emissive mesh. It
+// stays a mesh, so MeshPrim syncs it, and only its emission is read here
+// (ReadMeshLight). The host copy holds that emission, for every instance of the
+// mesh. The devices take it, and do not render it: the mesh looks like any
+// other, and lights nothing (include/umbra/render/backend/light/emitter.h).
 //
-// 1. Sync records the scene delegate and reads the light. It reads whether
-//    the light's collections link geometry, whether it is a PortalLight,
-//    and its render tag. It converts a visible light.
-// 2. Convert sorts out the types umbra does not take: PluginLight, and the
-//    generic lights that are not PortalLights. Then it reads the shape for
-//    the sprim type, with its lengths in meters. It resolves the texture
-//    and gives it its color space. UsdLux authors angles in degrees, and
-//    the read converts each into radians.
-// 3. For an emitter, Convert reads more:
-//    a. the emission: intensity, exposure, normalize, the color converted
-//       into ACEScg, and the color temperature;
-//    b. the shaping: the cone, clamped to [0°, 180°], and the IES profile
-//       with its TILT data;
-//    c. a note for each control umbra does not take.
-// 4. The settings then choose the shutter and the purposes. Place hides a
-//    light whose render tag they exclude. It samples the transform of each
-//    instance of the light's instancer over the shutter. It gives each
-//    instance the tilt factor of its inclination at the frame.
-// 5. After the commit, FreeHostCopy empties the host copy. When a commit
-//    needs a light that did not sync again, ReadAgain reads it again.
+// A light is read in two parts, because it syncs before the shutter is known:
+//
+// 1. Sync reads what the scene says of the light. It keeps the scene delegate
+//    that gives the values, for step 4. It reads whether the light links
+//    geometry, whether it is a PortalLight, and its render tag. It converts a
+//    light that is visible.
+// 2. Convert first sorts out the types that umbra does not take: PluginLight,
+//    and the generic lights that are not PortalLights. Then it reads the shape,
+//    with its lengths in meters and its angles in radians. UsdLux gives angles
+//    in degrees. It finds the texture's file and the file's color space.
+// 3. A light that is not a portal also has:
+//    a. its emission: intensity, exposure, normalize, color temperature, and
+//       the color, converted into ACEScg;
+//    b. its shaping: the cone, clamped to 0 to 180°, and the IES profile with
+//       its TILT data;
+//    c. a note for each control that umbra does not take.
+// 4. Place runs once the settings have chosen the shutter and the purposes. It
+//    hides a light whose render tag they leave out. It samples the transform of
+//    each instance over the shutter, and gives each instance the tilt factor
+//    for how far it is tilted at the frame.
+// 5. FreeHostCopy empties the host copy after the commit. When a later commit
+//    needs a light that did not change, ReadAgain reads it again.
+//
+// The color spaces come from another place than the values. The scene delegate
+// has no function for them, so they are read from the terminal scene index
+// (src/render/frontend/delegate/scene_index.h). A light has a small material
+// network there, with one node, whose inputs carry their color spaces.
 
 #include "umbra/render/frontend/delegate/light.h"
 

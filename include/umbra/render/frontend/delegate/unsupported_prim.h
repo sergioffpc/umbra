@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// An rprim of a type umbra does not take, synced only to be counted.
+// Prims to draw that umbra does not render: curves, points and volumes.
 //
-// Hydra never tells a render delegate of prims whose rprim type it does not
-// list. A stage of curves would then render empty, with no word why. So
-// umbra lists the types it does not render: basis curves, points and
-// volumes. Hydra creates a prim for each. The prim syncs nothing, but it is
-// counted and reported in one warning.
-// include/umbra/render/frontend/delegate/hydra.h explains Hydra's rprims and
-// its sync.
+// Hydra gives a render delegate only the types of prim that it lists. If umbra
+// listed meshes alone, a scene of curves would render as an empty image, and
+// nothing would say why. So umbra lists these types too. Hydra then creates a
+// prim for each. The prim reads nothing from the scene. It is only counted, and
+// one warning reports them all.
+//
+// include/umbra/render/frontend/delegate/hydra.h explains Hydra, its prims and
+// their sync.
 
 #pragma once
 

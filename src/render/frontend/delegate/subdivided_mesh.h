@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file builds the host copy of a mesh that asks for subdivision. The
-// host copy is the mesh's limit surface, refined into triangles for the
-// dicing view. Subdivision is explained in
-// include/umbra/render/frontend/subdivision/subdivision.h, and dicing in
-// include/umbra/render/frontend/subdivision/dicing.h.
+// Builds the host copy of a mesh that stands for a smooth surface. Such a mesh
+// gives only a coarse cage of points, and asks for the smooth surface that
+// follows from it, its limit surface. The host copy holds that surface, cut
+// into triangles small enough for the view.
+//
+// include/umbra/render/frontend/subdivision/subdivision.h explains the surface,
+// and include/umbra/render/frontend/subdivision/dicing.h how small the
+// triangles are.
 
 #pragma once
 

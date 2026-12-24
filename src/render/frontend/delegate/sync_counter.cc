@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The sync counter sums the work of the prims and of the dicings from many
-// threads, and hands it to the frame's statistics.
-// include/umbra/render/frontend/delegate/sync_counter.h says why it sums work
-// and not wall time.
+// How the counter adds up work from many threads.
+// include/umbra/render/frontend/delegate/sync_counter.h explains work, wall
+// time and CPU time.
 //
-// 1. Begin zeroes every sum. It sets the dicings' first start to the largest
-//    tick and their last end to the smallest, so the first dicing sets both.
-// 2. SyncTally::Add and AddDicing add with relaxed atomics. No sum orders any
-//    other memory. Nothing reads a sum until the prims have synced, and
-//    Hydra's own join orders the syncs before the read.
-// 3. The first start only falls and the last end only rises. Each changes by
+// 1. Begin sets every sum to zero. It sets the first start of the dicings to
+//    the largest time there is, and their last end to the smallest. So the
+//    first dicing replaces both.
+// 2. Add and AddDicing add with relaxed atomics. Such an addition loses
+//    nothing, but says nothing about the order of other memory. None is needed:
+//    Hydra waits for its threads to finish, and only then does anything read
+//    the sums.
+// 3. The first start may only become smaller, and the last end only larger. A
+//    thread reads the value, compares, and writes its own only if no other
+//    thread has changed the value meanwhile. Otherwise it tries again. This is
 //    a compare-and-swap loop.
-// 4. DicingNow reads the process's CPU time with
-//    clock_gettime(CLOCK_PROCESS_CPUTIME_ID). That time is the sum over the
-//    process's threads.
-// 5. Read converts the ticks into seconds.
+// 4. DicingNow reads the CPU time of the process with
+//    clock_gettime(CLOCK_PROCESS_CPUTIME_ID).
+// 5. Read gives the statistics the sums. The times of the dicings become
+//    seconds.
 
 #include "umbra/render/frontend/delegate/sync_counter.h"
 

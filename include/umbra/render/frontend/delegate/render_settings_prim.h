@@ -1,27 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A RenderSettings prim, as Hydra gives it, synced. The prim holds:
-// - the attributes its products inherit, as UsdRender resolves them;
-// - its dicing rate;
-// - the samples per pixel it and its products author;
-// - whether each of their vars authors its dataType;
-// - the images of the products that see through its camera.
-// It also describes the whole prim to `product`, which converts it into
-// render products (include/umbra/contract/product/settings_products.h).
+// The RenderSettings prim: what the stage says about how to render it.
 //
-// UsdRender describes a render on the stage. A RenderSettings prim names its
-// camera and its products. Each product names its file, camera, framing and
-// render vars. A product inherits from the settings each framing attribute
-// it does not author. Hydra flattens that inheritance for the products it
-// lists. Besides them, this prim reads what Hydra does not give:
-// - the settings' own framing, which the implied product uses when the
-//   settings list none;
-// - umbra's namespaced attributes.
-// include/umbra/contract/product/render_vars.h explains render products and
-// render vars. include/umbra/render/frontend/subdivision/dicing.h explains the
-// dicing rate. include/umbra/render/backend/sampler/sampler.h explains the
-// samples per pixel, the N of a pixel's Monte Carlo estimate.
+// What the stage says. The settings of a render are part of the scene, as prims
+// of USD's UsdRender. A RenderSettings prim names a camera and one or more
+// products. A product is an image file to write. It has a camera, a framing
+// (its resolution and the part of the view that it shows), and the render vars
+// that it holds, such as color and depth.
+// include/umbra/contract/product/render_vars.h explains products and vars.
+//
+// A product need not repeat what the settings say. If it gives no resolution,
+// it takes the settings'. Hydra works this out, and hands over each product
+// with its framing complete.
+//
+// What this prim adds. Hydra leaves out some things that umbra needs, so the
+// prim reads them itself:
+//
+// - The settings' own framing. When the settings list no product, umbra makes
+//   one image with that framing.
+// - umbra:dicingRate, how finely smooth surfaces are cut into triangles
+//   (include/umbra/render/frontend/subdivision/dicing.h).
+// - umbra:samplesPerPixel, of the settings and of each product: how many rays
+//   each pixel averages (include/umbra/render/backend/sampler/sampler.h).
+// - Whether each var says itself what type of number it holds (dataType), or
+//   leaves it to the default.
+//
+// It only describes what it read. The rules that turn the description into
+// render products are in include/umbra/contract/product/settings_products.h.
+// The coordinator node of a distributed render reads the settings without
+// Hydra, and follows the same rules.
 
 #pragma once
 

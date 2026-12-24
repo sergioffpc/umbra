@@ -1,38 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Translates a Hydra material network into umbra's neutral material
-// network. include/umbra/render/frontend/delegate/material.h explains
-// materials, BSDFs and networks. include/umbra/base/bridge/ocio/ocio.h explains
-// color spaces.
+// How a material network from Hydra becomes umbra's own.
+// include/umbra/render/frontend/delegate/material.h explains materials, BSDFs
+// and networks, and include/umbra/base/bridge/ocio/ocio.h color spaces.
 //
-// How a network translates:
-//
-// 1. Walk the network breadth first, from the node that the surface
-//    terminal connects to, through the inputs' connections. The walk
-//    gathers each node once. It leaves out nodes that no connection
-//    reaches from the surface. Each gathered node gets its index in the
-//    walk, and connections name the node by that index.
-// 2. Give each node its shader, the first that applies:
-//    a. a MaterialX nodedef id, as it is;
-//    b. the nodedef of a UsdPreviewSurface shader;
-//    c. the .oso that its OSL:sourceAsset resolves to.
+// 1. Find the nodes that matter. The walk starts at the node that gives the
+//    surface, and follows the inputs back to the nodes that feed them. It takes
+//    the nearest first, and each node once. A node that the surface does not
+//    depend on is left out. A node's position in the walk is its index, and
+//    connections name it by that.
+// 2. Give each node its shader, the first of these that it has:
+//    a. the id of a MaterialX nodedef, as it is;
+//    b. the nodedef that a UsdPreviewSurface shader stands for;
+//    c. the .oso file that its OSL:sourceAsset names.
 //    A node with no shader fails the network.
-// 3. Read each authored parameter:
-//    a. an asset is a texture, which Ar resolves with its color space;
-//    b. a value of the color role converts into ACEScg from its color
-//       space;
-//    c. any other value is copied as a scalar, a string, a vector or matrix
-//       of floats, or an array.
+// 3. Read each parameter that the scene gives:
+//    a. a file is a texture, and gets its color space;
+//    b. a color converts into ACEScg from its color space;
+//    c. any other value is copied: a number, a string, a vector, a matrix or an
+//       array.
 //    A type that umbra does not take fails the network.
-// 4. Record each input's connections as (input, upstream node index,
-//    upstream output).
-// 5. Record the surface output. Record the other connected terminals, such
-//    as displacement and volume, for the warnings.
+// 4. Record each connection: the input, the index of the node that feeds it,
+//    and that node's output.
+// 5. Record the output that is the surface. The other outputs that a material
+//    may have, displacement and volume, are noted for a warning.
 //
-// A texture or a shader inside a package fails the whole translation. Its
-// error stops the render. Any other failure is the reason the material
-// renders with the fallback material.
+// A texture or a shader inside a package, a .usdz file, fails everything, and
+// the error stops the render. After any other failure, the material renders as
+// the fallback material, and the failure is the reason in the warning.
 
 #include "umbra/render/frontend/delegate/material.h"
 

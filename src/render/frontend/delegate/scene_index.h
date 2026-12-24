@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The prims' data in the terminal scene index of the render index. A prim
-// reads there what Hydra's scene delegate API does not give, such as the
-// color spaces of its parameters and primvars.
+// How a prim reads the data that Hydra's usual interface leaves out.
 //
-// Hydra hands a prim its data in two ways:
-// - The scene delegate API is the older way. It is a fixed set of calls
-//   (points, transform, primvars) that answers what every renderer needs.
-// - Scene indices are the newer way. Each prim is a tree of data sources,
-//   one per attribute. A chain of scene indices filters the tree on its way
-//   to the render index. The last of the chain is the terminal scene index.
-//   It holds everything usdImaging read from the stage, umbra's own
-//   namespaced attributes included.
+// Hydra has two ways to hand a prim its data:
+//
+// - The scene delegate is the older one. It has a fixed set of functions, for
+//   what every renderer needs: points, transform, primvars and so on. A prim is
+//   given one at each sync.
+// - Scene indices are the newer one. A scene index holds each prim as a tree of
+//   data sources, with one branch per attribute. Several scene indices form a
+//   chain, from the stage to the render index. Each may change what it passes
+//   on. The last one is the terminal scene index.
+//
+//   stage ─▶ scene index ─▶ ... ─▶ terminal scene index ─▶ render index
+//
+// The terminal scene index holds everything that Hydra read from the stage,
+// umbra's own attributes included. So the render delegate looks there for what
+// the scene delegate has no function for, such as the color space of a light's
+// color.
 
 #pragma once
 

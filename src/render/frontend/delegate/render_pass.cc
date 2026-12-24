@@ -1,48 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A render pass prepares one render product here, and finishes it once the
-// devices have rendered it. include/umbra/device/pipeline/frame_render.h says
-// how the devices render a frame's products.
+// How a render pass prepares one render product, and finishes it once the
+// devices have rendered it.
+// include/umbra/render/frontend/delegate/render_pass.h explains the pass and
+// its buffers. include/umbra/device/pipeline/frame_render.h says how the
+// devices render a frame's products.
 //
-// 1. Execute reads the pass state's AOV bindings (HdRenderPassAovBinding).
-//    The buffers of the product's vars come first, in the vars' order. Then
-//    come those of the denoise inputs that the product has no var of. Each
-//    binding whose render var a device renders becomes a film var.
-// 2. Execute prepares the product's render:
-//    a. the frame parameters, with the frame's shutter, and the film's
-//       layout;
-//    b. a pass counter fed by the product's feed, which every device takes
-//       its passes from;
-//    c. one host film and one run per device. The host films take the
-//       memory that the product's frame before gave up, if that frame has
-//       ended (contract::film::FilmCarry);
-//    d. the copy request, through which a partial film asks the devices to
-//       hand their device films over. Each device hands its film over into
-//       its host film between two batches when asked, and after its last
-//       batch.
-//    Execute gives the ProductPasses the partial films made of those host
+// 1. Execute reads which render buffer belongs to which quantity, from the
+//    bindings that the render task made (HdRenderPassAovBinding). The buffers
+//    of the product's vars come first, in the vars' order. Then come those that
+//    only removing the noise needs. A binding whose quantity a device renders
+//    becomes a film var.
+// 2. Execute prepares what the devices need:
+//    a. the frame parameters, with the frame's shutter, and the layout of the
+//       film;
+//    b. the counter that every device takes its passes from. The product's feed
+//       gives it the passes;
+//    c. one host film and one run for each device. A host film is the memory
+//       that a device hands its film over into
+//       (include/umbra/contract/film/host_film.h). It reuses the memory of the
+//       same product in the frame before, once that frame is done with it
+//       (contract::film::FilmCarry);
+//    d. the copy request. A partial film raises it to ask the devices for their
+//       films. Each device hands its film over between two batches when asked,
+//       and after its last batch.
+//    Execute then gives the ProductPasses the partial films made of these host
 //    films (ProductPasses::Rendering). The frame parameters carry their
 //    schedule to the devices.
-// 3. Start runs on the thread of the first device to reach the product. It
-//    begins the product's phase, whose line waits, and has the counter count
-//    into the phase.
-// 4. Show shows the phase's line, once the products before are finished.
-// 5. Finish runs once every device has returned from the product. It leaves
-//    a product never started, or failed, as it is. Otherwise:
-//    a. The phase ends when the last device returned. A stopped product
-//       ends at the passes that the devices rendered.
-//    b. The product's statistics keep the phase's time, as its
-//       ProgressPhase measured it.
-//    c. They also keep each device's passes, time and waits for passes. A
-//       debug line gives each device's share of the product's passes, in
-//       whole percentages that add up to 100
-//       (include/umbra/base/quantity/apportion.h). A trace line gives each
-//       batch.
+// 3. Start runs on the thread of the first device that reaches the product. It
+//    begins the product's phase, and has the counter count into it. The phase's
+//    line does not show yet.
+// 4. Show shows that line, once the products before are finished.
+// 5. Finish runs once every device has returned from the product. It leaves a
+//    product that was never started, or that failed, as it is. For any other:
+//    a. The phase ends at the time that the last device returned. A product
+//       that was stopped ends at the passes that the devices rendered.
+//    b. The product's statistics keep the phase's time, as its ProgressPhase
+//       measured it.
+//    c. They also keep each device's passes, time and waits for passes. A debug
+//       line gives each device's share of the passes, in whole percentages that
+//       add up to 100 (include/umbra/base/quantity/apportion.h). A trace line
+//       gives each batch.
 //    d. All of this is written after the render, never from it.
-//    The last partial film goes as the prepared render is destroyed
-//    (ProductPasses::Finished). Only then do the host films give their
-//    memory to the next frame of the product: nothing reads them any more.
+//    Then the prepared render is destroyed. That sends the last partial film
+//    (ProductPasses::Finished). Nothing reads the host films any more after it,
+//    so they give their memory to the next frame of the product.
 
 #include "umbra/render/frontend/delegate/render_pass.h"
 

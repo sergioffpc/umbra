@@ -1,77 +1,116 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file converts a mesh, as Hydra gives it, into its host copy. The host
-// copy is triangulated, wound one way, and in meters. Its primvars are at the
-// rates devices take (docs/adr/0012-umbra-is-a-hydra-renderer.md).
+// Meshes, and how each one is converted into its host copy. This file owns what
+// a mesh is as umbra renders it: its faces and triangles, which side is the
+// front, the values that vary over its surface, and its normals.
 //
-// A polygon mesh. A UsdGeomMesh is a list of points and a list of faces.
-// Each face is a polygon of three or more points. faceVertexCounts gives
-// each face's count of vertices. faceVertexIndices gives the point at each
-// face-vertex, face after face. A face-vertex is one corner of one face. A
-// point shared by k faces is k face-vertices. Faces listed as holes are not
-// rendered.
+// The problem. A scene may describe a mesh in many ways. Its faces may have
+// three corners or thirty. Their corners may be listed in either direction. Its
+// lengths may be in centimeters. A device takes one form only, so that the code
+// that runs billions of times has one case. The conversion here brings every
+// mesh into that form: triangles, listed one way, in meters
+// (include/umbra/render/frontend/delegate/meters.h).
 //
-// Triangulation. Embree and OptiX intersect triangles, so umbra cuts every
-// face into triangles. A face of n points v₀ … vₙ₋₁ becomes a fan of n − 2
-// triangles that share v₀:
+// Points and faces. A mesh is a list of points and a list of faces, each a
+// polygon of three or more points. A face names its points by their index in
+// the list, so faces that touch share their points. For example, two squares
+// side by side have six points:
 //
-//   (v₀, vᵢ, vᵢ₊₁),  i = 1 … n − 2
+//   3 ───── 4 ───── 5      faceVertexCounts   4, 4
+//   │       │       │      faceVertexIndices  0, 1, 4, 3,  1, 2, 5, 4
+//   │   A   │   B   │
+//   0 ───── 1 ───── 2
 //
-// A fan covers a convex polygon exactly. It covers a concave or non-planar
-// polygon only approximately, and its triangles may fold over each other.
-// Each triangle remembers its source face, the index of the face it comes
-// from.
+// faceVertexCounts says how many points each face has. faceVertexIndices lists
+// them, face after face. Each entry of that list is a face-vertex: one corner
+// of one face. The point 4 is one point and two face-vertices, the third corner
+// of A and the fourth corner of B. A face may also be listed as a hole, and is
+// then not rendered.
 //
-// Winding. The order of a triangle's points fixes which way it faces. Its
-// geometric normal is
+// Triangulation. Embree and OptiX, the libraries that find what a ray hits,
+// take triangles. So each face is cut into a fan: triangles that all share the
+// first point. A square gives two, and a face of n points gives n − 2:
+//
+//   v₃ ────── v₂
+//   │  2nd  ╱ │       1st triangle: v₀, v₁, v₂
+//   │    ╱    │       2nd triangle: v₀, v₂, v₃
+//   │ ╱  1st  │
+//   v₀ ────── v₁
+//
+// The fan is exact for a flat face without dents. For another it is an
+// approximation, and its triangles may fold over each other. Each triangle
+// remembers the index of the face it was cut from, its source face. The colors
+// and materials that are given per face are found by it.
+//
+// The front. A sheet has two sides, and a scene may ask for only the front to
+// be seen. The order of the points says which side that is. Seen from the
+// front, they go around counterclockwise:
+//
+//        p₂                          p₁
+//       ╱  ╲                        ╱  ╲
+//      ╱    ╲   the front          ╱    ╲   the back
+//    p₀ ──── p₁                  p₀ ──── p₂
+//
+// A mesh whose orientation is leftHanded lists them clockwise. umbra swaps the
+// last two points of each of its triangles, so on a device every triangle is
+// counterclockwise. A mesh is seen from its front only, unless it is
+// double-sided.
+//
+// The normal of a triangle is the direction straight out of its front. The
+// cross product of two edges points that way
+// (include/umbra/base/math/values.h):
 //
 //   Ng = (p₁ − p₀) × (p₂ − p₀)
 //
-// Ng points toward an eye that sees p₀, p₁, p₂ counterclockwise (the
-// right-hand rule). USD's orientation says which way a face's points go,
-// seen from its front. rightHanded, the default, is counterclockwise.
-// leftHanded is clockwise. umbra winds every triangle counterclockwise from
-// the front. It swaps vᵢ and vᵢ₊₁ in a leftHanded mesh's fans. Devices then
-// find the front by the right-hand rule alone. A single-sided mesh is seen
-// from its front only.
-//
-// Primvars and their rates. A primvar is a named value on the surface, such
-// as texture coordinates, colors or normals. Its interpolation says how many
-// values it has and how it varies between them. umbra maps UsdGeom's five
-// interpolations to the rates devices read
+// Primvars. A mesh carries values that vary over its surface, such as colors,
+// or the position in an image that each point takes its texture from. USD calls
+// each one a primvar. Its interpolation says how many values it has, and what
+// lies between them. umbra turns it into the rate that devices read
 // (include/umbra/contract/prim/primvar.h):
 //
-//   interpolation  values                          rate
-//   constant       one for the whole mesh          kConstant
-//   uniform        one per face, for its triangles kPerFace
-//   vertex         one per point                   kPerVertex
-//   varying        one per point                   kPerVertex
-//   faceVarying    one per face-vertex             kPerCorner
+//   interpolation   values                          rate
+//   constant        one for the whole mesh          kConstant
+//   uniform         one per face, for its triangles kPerFace
+//   vertex          one per point                   kPerVertex
+//   varying         one per point                   kPerVertex
+//   faceVarying     one per face-vertex             kPerCorner
 //
-// A vertex primvar is interpolated across each triangle by its barycentric
-// coordinates. On a polygon mesh, a varying primvar interpolates as a vertex
-// primvar does. A faceVarying primvar may differ on either side of an edge,
-// as at a seam in the texture coordinates. Its rate holds three indices per
-// triangle into the values.
+// - With one value per point, the faces around a point agree there, and the
+//   value changes smoothly across the mesh.
+// - With one value per face-vertex, they may differ. A texture has a seam where
+//   the image was cut, and there the two faces of an edge take their colors
+//   from different parts of it.
+// - A vertex and a varying primvar differ only on a subdivision surface. Vertex
+//   values are smoothed along with the points, and varying values change
+//   linearly over each face
+//   (include/umbra/render/frontend/subdivision/subdivision.h).
 //
-// An indexed primvar gives distinct values and an index per element. umbra
-// resolves the indices into elements. A faceVarying primvar is the
-// exception: its indices become the indices per corner. On a subdivision
-// surface, vertex and varying differ. Vertex values are smoothed as the
-// points are. Varying values vary linearly over each face
-// (include/umbra/render/frontend/subdivision/subdivision.h).
+// Within a triangle, a value is a mix of those at the three corners. The nearer
+// a corner, the more it counts. The three weights of a place are its
+// barycentric coordinates, and add up to 1. Take corners with the values 0, 10
+// and 40. At the center each weight is ⅓, and the value is 16.7. Halfway
+// between the first two, the weights are ½, ½ and 0, and the value is 5.
 //
-// Normals. A polygon mesh's shading normal is its authored `normals` primvar,
-// when it has a usable one. Otherwise umbra computes smooth normals per
-// point, over the triangles around p:
+// A primvar may also be indexed: it lists each distinct value once, and an
+// index for each face, point or face-vertex. umbra replaces the indices by the
+// values, except for a faceVarying primvar. That one keeps them, as three
+// indices per triangle.
+//
+// Smooth normals. A ball made of triangles would look like a cut gem if each
+// triangle were shaded by its own normal. So a mesh has a shading normal at
+// each point, mixed across each triangle like any other value. Light then
+// changes smoothly from one triangle to the next. umbra takes the normals that
+// the scene gives, if they are usable. Otherwise it computes the normal of a
+// point p, by adding up the cross products of all the triangles around p and
+// scaling the sum to length 1:
 //
 //   N(p) = normalize(Σ (p₁ − p₀) × (p₂ − p₀))
 //
-// The cross product's length is twice its triangle's area. So larger
-// triangles weigh more. A fan's triangles add up to their face's normal,
-// weighted by its area. A subdivision surface's normals are its limit
-// surface's.
+// The length of a cross product is twice its triangle's area. So large
+// triangles count more. The triangles of a fan add up to the normal of their
+// face, weighted by its area. A subdivision surface takes the normals of its
+// smooth surface instead.
 
 #pragma once
 
@@ -103,7 +142,8 @@ namespace umbra::render::frontend::delegate {
 namespace pxr = PXR_NS;
 
 // A mesh, as Hydra gives it: its topology, its points and its primvars. The
-// primvars include the normals when they are authored.
+// topology is how the faces connect the points, without where the points are.
+// The primvars include the normals when they are authored.
 struct SourceMesh {
   // The path of the mesh's prim, for messages.
   std::string path;
@@ -125,8 +165,9 @@ struct SourceMesh {
 };
 
 // Whether a mesh's topology asks for subdivision: a subdivisionScheme that is
-// neither none nor empty. Such a mesh stands for its limit surface.
-// RefineMesh converts it.
+// neither none nor empty. Such a mesh stands for a smooth surface, its limit
+// surface (include/umbra/render/frontend/subdivision/subdivision.h). RefineMesh
+// converts it.
 [[nodiscard]] bool IsSubdivided(const pxr::HdMeshTopology& topology);
 
 // Where the normals of a mesh's host copy come from.
@@ -196,8 +237,8 @@ struct Polygons {
   std::vector<std::uint32_t> indices;
 };
 
-// The count of `points`, a mesh's points at one time. Fails beyond the 2³²
-// points that devices index in 32 bits.
+// The count of `points`, a mesh's points at one time. Fails for more points
+// than 32 bits count, 2³² − 1.
 [[nodiscard]] std::expected<contract::prim::PointCount, std::string>
 CountPoints(std::span<const scene::Float3> points);
 

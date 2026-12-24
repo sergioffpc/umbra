@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How an asset path is read as the file it names: see
-// src/render/frontend/delegate/asset.h.
+// Finds the file on disk that an asset path names.
+// src/render/frontend/delegate/asset.h says what an asset is.
 
 #include "asset.h"
 

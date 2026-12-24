@@ -1,33 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file syncs a Mesh prim. What the host copy holds, and when, is in
-// include/umbra/render/frontend/delegate/mesh_prim.h. The conversion itself is
-// in include/umbra/render/frontend/delegate/mesh.h.
+// How a mesh prim syncs. include/umbra/render/frontend/delegate/mesh_prim.h
+// says what the host copy holds after each sync, and
+// include/umbra/render/frontend/delegate/mesh.h explains the conversion.
 //
-// 1. Sync updates the mesh's visibility, instancer and material. It then
-//    converts the mesh whole when it is not placed yet. Otherwise it updates
-//    the mesh from its dirty bits.
-// 2. A whole conversion reads the source: topology, subdivision tags,
-//    primvars, and the points at the frame and over the shutter. A skinned
-//    mesh takes its points from its ext computation. Points whose count
-//    changes within the shutter give no motion. They still the instances
-//    too.
-// 3. A polygon mesh is converted, then placed. A subdivided mesh is placed
-//    first, since its dicing is measured on its closest instance. Then it is
-//    refined. The dicing is timed into the counter, with the triangles
-//    before and after, and logged at trace level.
-// 4. The displayColor, the MeshLightAPI emission and the GeomSubsets'
-//    materials are read. Each triangle takes the material of its source
-//    face.
-// 5. An update maps dirty bits to change flags:
-//    a. It converts only the points when nothing else changed and their
-//       count holds.
-//    b. Otherwise it converts the geometry again.
-//    c. It refines a subdivided mesh again for any change that alters its
-//       limit surface or its closest instance.
-// 6. The members that the change flags do not name are freed. The host copy
-//    then holds only what the commit hands over.
+// 1. Sync reads whether the mesh is visible, its instancer and its material. A
+//    mesh that is not placed yet is then converted whole. Any other is updated
+//    from its dirty bits.
+// 2. A whole conversion starts by reading the mesh: its faces, its subdivision
+//    tags, its primvars, and its points at the frame and over the shutter. When
+//    the number of points changes while the shutter is open, no point can be
+//    blended with its next place. The mesh then has no blur, and neither have
+//    its instances.
+// 3. A mesh of polygons is converted, and then placed. A smooth surface is
+//    placed first, because its triangles are sized for its closest instance.
+//    Then it is refined. The refinement is timed into the counter, with the
+//    number of triangles before and after, and logged at trace level.
+// 4. The sync reads the displayColor, the light of a mesh that glows, and the
+//    materials of parts of the mesh. Each triangle takes the material of its
+//    source face.
+// 5. An update turns dirty bits into change flags:
+//    a. When only the points changed, and not their number, it converts the
+//       points alone.
+//    b. For any other change of the geometry, it converts all of it again.
+//    c. A smooth surface is refined again when the change alters the surface or
+//       its closest instance.
+// 6. The arrays that the change flags do not name are freed. The host copy then
+//    holds only what the commit hands over.
 
 #include "umbra/render/frontend/delegate/mesh_prim.h"
 

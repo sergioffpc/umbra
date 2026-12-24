@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// RefineMesh turns a mesh that stands for its limit surface into its host
-// copy. It reads the cage, refines it (subdivision::Refine) and assembles
-// the result. Subdivision surfaces are explained in
-// include/umbra/render/frontend/subdivision/subdivision.h.
+// How a mesh that stands for a smooth surface becomes its host copy. The mesh
+// gives a coarse cage, and
+// include/umbra/render/frontend/subdivision/subdivision.h explains how the
+// surface follows from it.
 //
-// 1. RefineMesh reads the cage and checks it as a polygon mesh's topology.
-//    It keeps the holes, creases and corners that name a face or a point.
-// 2. It sorts the primvars:
-//    a. Constant and uniform primvars are kept as they are, per whole mesh
-//       and per source face.
-//    b. Vertex, varying and faceVarying primvars of floats are refined.
-//    c. Authored normals, skinning inputs, and integer primvars that would
-//       need refining are left out.
-// 3. It dices the cage for the view of its closest instance, and refines it
+// 1. Read the cage. It is checked like any mesh made of polygons. Creases and
+//    corners, the places that stay sharp, are kept when they name points that
+//    exist, and holes when they name faces that exist.
+// 2. Sort the primvars (include/umbra/render/frontend/delegate/mesh.h):
+//    a. One value for the mesh, or one per face, needs no work. It is kept.
+//    b. Values per point or per face-vertex need values at the new points
+//       between. Those made of floats are refined with the surface.
+//    c. The scene's normals are left out, since the smooth surface has its own.
+//       So are the inputs of skinning, and integers that would need refining:
+//       there is no value between two integers.
+// 3. Refine the cage into triangles small enough for the closest instance
 //    (subdivision::Refine).
-// 4. It assembles the refinement into the host copy. The normals and the
-//    faceVarying primvars are per corner.
+// 4. Put the result together as a host copy. The normals and the faceVarying
+//    primvars have one value per corner of a triangle.
 
 #include "subdivided_mesh.h"
 

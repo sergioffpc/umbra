@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The sync and the placement of a Camera prim.
-// include/umbra/render/frontend/delegate/camera_prim.h summarizes the physical
-// camera, and include/umbra/render/backend/camera/camera_rays.h explains it.
+// How a camera is read, and placed over the shutter.
+// include/umbra/render/frontend/delegate/camera_prim.h says what a camera is,
+// and why the two are apart.
 //
-// 1. Sync lets HdCamera read the camera's attributes: focal length and
-//    apertures, already in the stage's units, f-stop, focus distance,
-//    clipping range and exposure scale. Sync then samples the camera's
-//    transform over its own shutter.
-// 2. Once the render's shutter is known, Place resamples those samples to
-//    equally spaced times over it (see
-//    include/umbra/render/frontend/delegate/motion_samples.h).
-// 3. Converted scales every length into meters, the translations of the
-//    transforms among them. The f-number and the exposure scale have no
-//    unit, and stay as they are. An exposure scale that is not finite and
-//    positive becomes 1 (ExposureFault).
+// 1. Sync has HdCamera, Hydra's class, read the camera's attributes: focal
+//    length and aperture, f-number, focus distance, clipping planes and
+//    exposure scale. It then reads the camera's transform at the times that
+//    Hydra gives over the camera's own shutter.
+// 2. Once the render's shutter is known, Place computes the transform at
+//    equally spaced times over it
+//    (include/umbra/render/frontend/delegate/motion_samples.h).
+// 3. Converted turns every length into meters, also the moves of the
+//    transforms. The f-number and the exposure scale have no unit, and stay as
+//    they are. An exposure scale that is not finite and positive becomes 1
+//    (ExposureFault).
 
 #include "umbra/render/frontend/delegate/camera_prim.h"
 
@@ -104,9 +104,10 @@ scene::Camera CameraPrim::Converted(
     std::span<
         const base::math::Transformd<base::math::Camera, base::math::World>>
         camera_to_world) const {
-  // Lengths are in the stage's units. So are the apertures and focal length
-  // once Hydra has read them. UsdGeomCamera authors those in tenths of a
-  // stage unit, and usdImaging divides them by 10 for Hydra.
+  // Lengths are in the stage's units. So are the aperture and the focal length,
+  // once Hydra has read them. A stage gives those two in tenths of its unit,
+  // since a camera's are usually told in millimeters. usdImaging divides them
+  // by 10 for Hydra.
   const auto meters = [this](float units) {
     return ToMeters(SceneUnits<float>(units), meters_per_unit_);
   };

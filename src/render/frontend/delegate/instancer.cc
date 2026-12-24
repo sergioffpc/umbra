@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How instancers are synced and flattened. Instancing, the order of the
-// placement parts and nesting are in
-// include/umbra/render/frontend/delegate/instancer.h.
+// How an instancer is read, and how nested instancers become one list of
+// instances. include/umbra/render/frontend/delegate/instancer.h explains
+// instancing, and the four parts that place an instance: transform, scale,
+// rotation and translation.
 //
-// 1. An instancer's sync samples each placement part over the shutter. The
-//    parts are transforms, scales, rotations and translations. Each sample
-//    is an array of one matrix per instance. Each rotation becomes a unit
-//    quaternion first. If any part's count of instances changes among its
-//    samples, the whole instancer is sampled at the frame alone.
-// 2. The motion sample count is the largest that the instancer's transform
-//    and its parts need. At each equally spaced time:
-//    a. BlendTransformArrays reads each part between its two bracketing
-//       samples.
-//    b. The parts multiply in order into one transform per instance.
+// 1. An instancer's sync reads each part at the times that Hydra gives over the
+//    shutter. At each time, a part is an array with one matrix per instance. If
+//    the number of instances changes while the shutter is open, there is
+//    nothing to blend a new instance with. The whole instancer is then read at
+//    the frame alone, without blur.
+// 2. The instancer's transform and its four parts share one count of motion
+//    samples, the largest that any of them needs. At each equally spaced time:
+//    a. BlendTransformArrays blends each part between the two times on either
+//       side (include/umbra/render/frontend/delegate/motion.h).
+//    b. The parts multiply, in order, into one transform per instance.
 //    An instance whose samples are all equal keeps one.
-// 3. The sync reads the per-instance primvars flattened, as one constant
-//    value array each. It converts displayColor into ACEScg.
-// 4. Placing a prim syncs its instancer and the instancer's parents. It
-//    takes the instances of this level and flattens them through each
-//    parent. Every instance of the level below goes under every instance
-//    of the parent that places that level.
-// 5. Each flat instance composes with the prim's own transform, motion
-//    sample by motion sample. A still result collapses to one sample.
+// 3. The sync reads the values that the instances have of their own, one array
+//    per primvar. It converts displayColor into ACEScg.
+// 4. Placing a prim first syncs its instancer and the instancers above. Then it
+//    takes the instances of the innermost one and goes up. At each level, every
+//    instance below is repeated for every instance of the level.
+// 5. Each instance is multiplied with the prim's own transform, motion sample
+//    by motion sample. One that does not move keeps one sample.
 
 #include "umbra/render/frontend/delegate/instancer.h"
 
@@ -138,25 +138,22 @@ const pxr::TfToken& NameOf(Part part) {
   return pxr::HdInstancerTokens->instanceTranslations;
 }
 
-// `value`, the instanceRotations of the instancer at `prim_id`, as the
-// rotation matrix of each instance's quaternion. Each quaternion is made
-// unit length first.
+// `value`, the instanceRotations of the instancer at `prim_id`, as the rotation
+// matrix of each instance's quaternion (include/umbra/base/math/rotation.h).
 //
-// A quaternion q = w + xi + yj + zk rotates a vector v as q v q⁻¹. That does
-// not depend on |q|, so q and q/|q| are the same rotation. The matrix of q
-// does depend on |q|. Its diagonal terms, such as 1 − 2(y² + z²), assume
-// w² + x² + y² + z² = 1 to drop w². So the matrix is that rotation only for
-// |q| = 1. Take q = s·u, with u a unit quaternion and s = |q|. The matrix's
-// upper 3 × 3 is then
+// Each quaternion is first brought to length 1. A quaternion q and any multiple
+// of it stand for the same rotation, but the formula of the matrix counts on
+// the length 1. For a quaternion s times as long, the formula gives the matrix
 //
-//   (1 − s²)·I + s²·R(u)
+//   (1 − s²) · I + s² · R
 //
-// This blend of the identity and the rotation R(u) scales and shears as well
-// as rotates. USD asks for unit quaternions, but an authored one need not be
-// unit length. A GfQuath's half-precision components rarely give exactly 1.
-// Dividing q by |q| first keeps the rotation alone. A zero quaternion is no
-// rotation at all. It is taken as the identity, and a warning counts such
-// quaternions.
+// where R is the rotation meant, and I the matrix that changes nothing. That
+// mix also stretches the instance. USD asks for quaternions of length 1, but a
+// scene may break that. And the 16-bit numbers of a GfQuath rarely give exactly
+// 1.
+//
+// A quaternion of zeros has no length to divide by, and stands for no rotation.
+// It is taken as the identity, and a warning counts them.
 PartTransforms RotationsOf(const pxr::VtValue& value,
                            const pxr::SdfPath& prim_id) {
   std::size_t zeros = 0;

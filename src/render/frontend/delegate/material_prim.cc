@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Syncs a Material prim. include/umbra/render/frontend/delegate/material_prim.h
-// describes the prim.
+// How a material prim syncs.
+// include/umbra/render/frontend/delegate/material_prim.h says what it is.
 
 #include "umbra/render/frontend/delegate/material_prim.h"
 

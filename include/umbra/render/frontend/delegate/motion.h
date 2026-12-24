@@ -1,68 +1,61 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Motion within the shutter, as the host copies hold it
-// (docs/adr/0012-umbra-is-a-hydra-renderer.md). This file reads the samples
-// Hydra gives of a transform or of points, and resamples them to equally
-// spaced times over the shutter. It converts each transform to umbra's,
-// typed by the spaces it joins
-// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md). This
-// file owns motion blur and the blend of transforms.
+// Things that move while the camera's shutter is open, as the host copies hold
+// them. This file owns what motion blur is, and how a transform is blended
+// between two others.
 //
-// Motion blur. A real camera's sensor gathers light while its shutter is
-// open. An object that moves meanwhile smears across the image. A pixel's
-// value is then the time average of the radiance L that reaches it.
-// Radiance is the flux a ray carries per unit projected area and solid
-// angle, in W/(m²·sr) (see include/umbra/render/frontend/delegate/light.h).
-// Over the shutter [t₀, t₁]
-// (include/umbra/contract/product/frame_parameters.h), the pixel's value is
+// Motion blur. A real camera opens its shutter for a moment, and its film
+// gathers light all that time. A ball that flies past meanwhile is in many
+// places while the shutter is open, and leaves a smear on the image. That smear
+// is motion blur. Without it, a film looks like a row of still pictures. A
+// pixel's value is the average, over the time that the shutter is open, of the
+// light that reaches the pixel.
 //
-//   I = (1 / (t₁ − t₀)) · ∫ L(t) dt
+// The renderer finds that average by sampling
+// (include/umbra/render/backend/sampler/sampler.h). Each camera ray draws a
+// time at random within the shutter, and meets the scene as it stands at that
+// time (include/umbra/render/backend/camera/camera_rays.h). Over many rays, the
+// ball is hit in all of its places:
 //
-// with t in frames relative to the frame. L(t) is the radiance the pixel
-// would see if the stage were frozen at t.
+//    shutter opens                 shutter closes
+//         ○    ·    ·    ·    ·    ○
+//         └── each ray sees one of these ──┘
 //
-// A renderer estimates the integral by Monte Carlo
-// (include/umbra/render/backend/sampler/sampler.h). Each camera ray carries a
-// time drawn within the shutter. The ray traces the render data as it stands at
-// that time (include/umbra/render/backend/camera/camera_rays.h). So the render
-// data holds every time within the shutter, not only the frame.
+// So the devices need to know where everything is at any time while the shutter
+// is open, and not only at the frame. The shutter is an interval of time,
+// counted in frames from the frame that is rendered
+// (include/umbra/contract/product/frame_parameters.h).
 //
-// Motion samples. USD authors values at times of its own choosing. Hydra
-// gives the times within the shutter, and the two just outside that bracket
-// it. umbra turns them into motion samples: values at n equally spaced
-// times,
+// Motion samples. A device cannot hold a position for every time. It holds a
+// few, at times equally far apart, and blends the two on either side of a ray's
+// time. They are motion samples.
+// include/umbra/render/frontend/delegate/motion_samples.h says how many there
+// are, and how they come from the times that the scene gives.
 //
-//   tᵢ = t₀ + i·(t₁ − t₀) / (n − 1),   i = 0 … n − 1
+// Blending points. A point is taken to move along a straight line from one
+// sample to the next. A quarter of the way in time, it is a quarter of the way
+// along the line.
 //
-// Embree and OptiX take these samples as they are. A device interpolates
-// between them at a ray's time.
-// include/umbra/render/frontend/delegate/motion_samples.h says how umbra
-// chooses n and reads a value at tᵢ.
+// Blending transforms. For a transform (include/umbra/base/math/transform.h),
+// that is wrong as soon as something turns. Suppose a wheel makes half a turn
+// between two samples. The mix of the two matrices, half of each, is not a
+// wheel turned by a quarter. It squashes the wheel onto its axis. So umbra
+// splits each transform into three parts, and blends each part in its own way
+// (include/umbra/base/math/decomposition.h):
 //
-// Interpolating transforms. Points move along straight lines between
-// samples, so they blend linearly. A transform does not. Two rotation
-// matrices blended element by element give a matrix that is no longer a
-// rotation. A spinning object then shrinks halfway through its turn. For
-// example, the average of the rotations by 0 and by π about z is
-// diag(0, 0, 1), which flattens the object onto the axis.
+// - S, how it stretches. It blends number by number.
+// - R, how it turns. It blends by slerp, which turns at an even speed along the
+//   shorter way (include/umbra/base/math/rotation.h).
+// - t, how it moves. It blends number by number. It is a length, in the stage's
+//   units (include/umbra/render/frontend/delegate/meters.h).
 //
-// So umbra splits each affine transform by its polar decomposition into
-// three parts:
+// Then it puts the three together again. A quarter of the way through its half
+// turn, the wheel is turned by 45° and is as large as before.
 //
-// - a symmetric stretch S, the scale and shear, unitless;
-// - a rotation R;
-// - a translation t, a length (see
-//   include/umbra/render/frontend/delegate/meters.h).
-//
-// include/umbra/base/math/decomposition.h owns the decomposition. It also says
-// how a mirror and a singular transform are handled. Between two
-// transforms, at a weight w ∈ [0, 1] from the first, umbra blends S and t
-// linearly. It blends R by spherical linear interpolation, slerp
-// (include/umbra/base/math/rotation.h). Slerp turns at a constant angular rate
-// along the shorter great arc between the two rotations. Blending the
-// stretch and the rotation apart is Shoemake and Duff's method, which
-// include/umbra/base/math/decomposition.h cites.
+// Each transform keeps the names of the two spaces that it joins, such as an
+// object's own and the world
+// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 
 #pragma once
 
@@ -89,14 +82,14 @@ namespace umbra::render::frontend::delegate {
 
 namespace pxr = PXR_NS;
 
-// The transform `weight` of the way from `start` to `end`. `weight` runs
-// from 0, at `start`, to 1, at `end`. The stretch and translation blend
-// linearly, and the rotation by slerp along the shortest arc. When either
-// transform is singular, the blend is linear per element. Equal transforms
-// return `start` exactly, so a still transform stays what Hydra gave. It is
-// defined for the transforms the render delegate samples. Those are an
-// object's, a light's and a camera's into the world, and an instancer's
-// within it.
+// The transform `weight` of the way from `start` to `end`. `weight` runs from
+// 0, at `start`, to 1, at `end`. The stretch and translation blend number by
+// number, and the rotation by slerp, the shorter way. A singular transform,
+// which flattens space, cannot be split. When either is singular, the matrices
+// blend number by number. Equal transforms return `start` exactly, so a still
+// transform stays what Hydra gave. It is defined for the transforms the render
+// delegate samples. Those are an object's, a light's and a camera's into the
+// world, and an instancer's within it.
 template <typename From, typename To>
 [[nodiscard]] base::math::Transformd<From, To> BlendTransforms(
     const base::math::Transformd<From, To>& start,

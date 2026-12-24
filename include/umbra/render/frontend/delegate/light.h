@@ -1,157 +1,169 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Syncs UsdLux lights, as Hydra gives them, into their host copies. This
-// file owns the units of light: radiometry, photometry, UsdLux's emission
-// and the blackbody. The sync converts each light as follows:
+// The lights of a scene, and how each one is read into its host copy. This file
+// owns the units that light is measured in, how a scene says how bright a light
+// is, and what a blackbody is.
 //
-// - its shape into meters;
-// - its color into ACEScg (docs/adr/0007-spectral-rendering-from-acescg.md);
-// - its textures into absolute files, each with its color space;
-// - its IES profile into a candela table;
-// - its transform into samples over the shutter;
-// - each instance's tilt factor, from the profile's TILT data at the
-//   instance's inclination at the frame.
+// The problem. A scene says "a lamp of intensity 3". A renderer has to turn
+// that into an amount of light that arrives at each point of a table. For that
+// it needs to know what the 3 measures. Is it all the light the lamp sends out,
+// the light it sends one way, or how bright it looks? These are different
+// quantities, and mixing them up gives an image that is wrong by a factor and
+// still looks plausible.
 //
-// The sync does not take controls without a physical counterpart. It only
-// notes them (docs/adr/0010-lights-are-physical.md).
+// Four quantities. Each one answers a question about light:
 //
-// Radiometry measures light as energy:
+//   How much light is there in all?            flux         Φ
+//   How much goes this way?                    intensity    I
+//   How much lands on each square meter?       irradiance   E
+//   How bright does it look from here?         radiance     L
 //
-// - The radiant flux Φ is the power a source emits or a surface receives,
-//   in watts (W).
-// - The radiant intensity I = dΦ/dω is the flux that a point source sends
-//   into a small solid angle dω around a direction, in W/sr.
-// - The irradiance E = dΦ/dA is the flux that falls on a small area dA of
-//   a surface, in W/m².
-// - The radiance L is the flux carried by the rays that cross dA within
-//   dω, per unit of area seen from their direction, in W/(m² sr). The
-//   angle θ lies between the rays and the surface's normal:
+// - Flux is the light that a lamp sends out, or that a surface receives, each
+//   second.
+// - Intensity is the flux that a small lamp sends one way. It counts the flux
+//   per unit of solid angle, which measures how wide a bundle of directions is,
+//   in steradians (include/umbra/render/backend/density/density.h).
+// - Irradiance is the flux that lands on a surface, per square meter.
+// - Radiance is the flux that one narrow bundle of rays carries. It is counted
+//   per steradian, and per square meter of the surface as seen from the
+//   direction of the rays. A surface seen from the side looks narrower, by the
+//   cosine of the angle to its normal (include/umbra/base/math/direction.h).
 //
-//     L = d²Φ / (dA cos θ dω)
+// An example. A small lamp has an intensity of 1 in every direction. All the
+// directions together are 4π steradians, so its flux is 4π, about 12.6. On a
+// surface that faces it from 1 m away, the irradiance is 1. From 2 m away it is
+// ¼, because the same light spreads over four times the area.
 //
-// Radiance is the quantity a path tracer transports. Radiance stays
-// constant along a ray in a vacuum. A pixel of the film integrates the
-// radiance that reaches it. Irradiance is radiance integrated over the
-// hemisphere above a surface:
+// Radiance is what a path tracer follows. In empty space it is the same all
+// along a ray, so it needs no correction for distance. Take a glowing panel
+// seen from twice as far. A quarter of its light reaches the eye, but it also
+// fills a quarter of the view. Each part of the panel looks as bright as
+// before. The irradiance on a surface is the radiance from every direction
+// above it, added up. Each direction is weighted by its cosine
+// (include/umbra/render/backend/integrator/direct_light.h).
 //
-//   E = ∫ L(ω) cos θ dω
+// Two sets of units. The same four quantities can be measured in two ways:
 //
-// Photometry measures the same quantities as the human eye perceives them.
-// Each photometric quantity weights the radiometric one, per wavelength λ,
-// by the CIE photopic luminous efficiency function V(λ). V is
-// dimensionless, and 1 at 555 nm. For the flux:
+//                  as energy         as seen by the eye
+//   flux           W                 lumen (lm)
+//   intensity      W/sr              candela (cd), lm/sr
+//   irradiance     W/m²              lux (lx), lm/m²
+//   radiance       W/(m² sr)         nit, cd/m²
 //
-//   Φ_v = K_m ∫ Φ_λ(λ) V(λ) dλ
+// - Radiometry measures light as energy, in watts (W).
+// - Photometry measures it as a human eye sees it. The eye sees green well,
+//   deep red poorly, and infrared not at all. So each wavelength is weighted by
+//   how well the eye sees it, a curve called V(λ). It is 1 at 555 nm, a green,
+//   and less everywhere else. One watt of light at 555 nm is 683 lumens, and
+//   one watt of any other light is fewer. The number comes from the definition
+//   of the candela, which fixes it at the frequency 540 × 10¹² Hz.
 //
-// Φ_λ is the spectral flux, in W/nm. K_m = 683 lm/W is the maximum luminous
-// efficacy. The SI fixes K_m by its definition of the candela at
-// 540 × 10¹² Hz, about 555 nm. The photometric units are:
+// The measures as seen by the eye have names of their own: luminous flux,
+// luminous intensity, illuminance and luminance. A scene gives its lights in
+// nits.
 //
-// - the lumen (lm), for luminous flux;
-// - the candela (cd = lm/sr), for luminous intensity;
-// - the lux (lx = lm/m²), for illuminance;
-// - the nit (cd/m²), for luminance, the photometric radiance.
+// How bright a light is. UsdLux is the part of USD that describes lights. It
+// gives the luminance of a light by several numbers, which multiply:
 //
-// The luminous efficacy of a spectrum, Φ_v / Φ in lm/W, is at most
-// 683 lm/W. Only light at 555 nm reaches it. A spectrum spread over the
-// visible range has a lower efficacy.
+// - intensity is the luminance in nits of a white light. A light of intensity 1
+//   that the camera sees head-on gives a pixel the value 1.
+// - exposure is a number of stops, a photographer's measure. Each stop doubles
+//   the light. So 0 changes nothing, 2 gives four times the light, and −1 gives
+//   half.
+// - color is a color that multiplies the light, in a color space that the scene
+//   names. The sync converts it into ACEScg
+//   (include/umbra/base/bridge/ocio/ocio.h).
+// - the color temperature, when it is enabled, tints the light (see below).
+// - normalize, when it is on, divides by the size of the light.
 //
-// UsdLux's emission. UsdLux states a light's emission photometrically, as a
-// luminance in nits:
+// The size of a light. Without normalize, a panel of 4 m² sends twice the light
+// of a panel of 2 m² that looks as bright. So making a lamp larger also lights
+// the room more. With normalize, the luminance is divided by the area in square
+// meters, as the transform has stretched it. The light it sends out then stays
+// the same. For an intensity of 10:
 //
-//   L = intensity · 2ᴱ · color / sizeFactor
+//   area    luminance             flux of a flat panel, π · area · luminance
+//   2 m²    10 / 2 = 5   nits     31.4 lm
+//   4 m²    10 / 4 = 2.5 nits     31.4 lm
 //
-// - intensity, dimensionless, is the luminance in nits of a white light of
-//   exposure 0. A camera exposed at EV 0 sees a light of intensity 1,
-//   head-on, as a pixel value of 1.
-// - E, the exposure, in stops, scales the luminance by powers of 2.
-// - color multiplies the luminance per channel, in a color space the light
-//   authors. umbra converts it into ACEScg at the sync. An enabled color
-//   temperature multiplies the luminance further (see below).
-// - sizeFactor is 1 unless normalize is on. Then it depends on the light's
-//   shape, as the next paragraphs say. A dome light ignores normalize.
+// This holds for spheres, rects, disks, cylinders and glowing meshes. A dome
+// light, which stands for the sky, ignores normalize.
 //
-// For an area light, the normalized sizeFactor is the world-space area A,
-// in m², with the transform's scale. Area lights are spheres, rects, disks,
-// cylinders and the meshes of mesh lights. Dividing by A keeps the light's
-// flux the same whatever its size. A one-sided emitter of uniform luminance
-// L and area A emits Φ_v = π · L · A lumens. π is ∫ cos θ dω over the
-// hemisphere. So L / A gives π · intensity · 2ᴱ lumens, whatever A is.
+// A distant light stands for the sun. It has no area, only an angle: how wide
+// it looks, in degrees, from edge to edge. With θ half that angle, clamped to 0
+// to 180°, normalize divides by
 //
-// For a distant light, the normalized sizeFactor depends on its angle. The
-// angle is the angular diameter in degrees. It gives a half-angle θ_max, in
-// radians, clamped to [0, π]. Then sizeFactor is:
+//   1                   for θ = 0
+//   π sin² θ            for 0 < θ ≤ 90°
+//   (2 − sin² θ) π      for θ > 90°
 //
-// - π sin²θ_max, for 0 < θ_max ≤ π/2;
-// - (2 − sin²θ_max) π, beyond π/2;
-// - 1, for θ_max = 0.
+// Up to θ = 90°, the intensity of a normalized distant light is then the
+// illuminance, in lux, on a surface that faces it, whatever the angle is.
+// Beyond, part of the light comes from behind that surface, and the surface
+// receives less than that (include/umbra/render/backend/light/emitter.h).
 //
-// A disk of luminance L, seen within the half-angle θ_max, gives a surface
-// facing it this illuminance:
+// The luminance in nits is all of this in one formula, where s is the number
+// that normalize divides by, or 1:
 //
-//   E_v = ∫ L cos θ dω = π L sin²θ_max
+//   L = intensity · 2^exposure · color / s
 //
-// So the normalized intensity is that illuminance, in lux, whatever the
-// angle.
+// Shaping. Three more things change the light by its direction or by how the
+// lamp is mounted:
 //
-// Shaping then shapes this luminance by direction:
+// - The cone cuts the light off beyond an angle from the light's −Z axis, as
+//   the shade of a lamp does.
+// - An IES profile is a measured table of how a real lamp shines in each
+//   direction (src/render/frontend/delegate/ies_profile.h).
+// - The tilt factor is for a lamp whose light depends on how far it is tilted
+//   (include/umbra/render/frontend/ies/ies_tilt.h). Each instance of the light
+//   has its own.
 //
-// - The cone, shaping:cone:angle, is the half-angle in degrees around the
-//   light's -Z axis. The light emits nothing beyond it.
-// - The IES profile's candelas scale the luminance. A normalized profile's
-//   candelas are first divided by the profile's mean intensity (see
-//   src/render/frontend/delegate/ies_profile.h).
-// - Each instance's tilt factor scales it too (see
-//   include/umbra/render/frontend/ies/ies_tilt.h).
+// The blackbody. Heat a piece of iron, and it glows: first red, then orange,
+// then nearly white. A blackbody is an ideal body that sends out light only
+// because it is hot, and reflects none. The spectrum of that light, how much
+// there is at each wavelength, depends on the temperature alone. So one number
+// names a whole spectrum. That number is the color temperature, in kelvins (K).
+// A kelvin is as large as a degree Celsius, and 0 K is the lowest temperature
+// there is. A candle is near 1900 K and looks orange. 6500 K looks white.
+// Higher temperatures look blue.
 //
-// The blackbody. The color temperature T, in kelvin, names the spectrum of
-// a blackbody. A blackbody is a body that emits only by its heat. Planck's
-// law gives its spectral radiance, in W/(m² sr m):
+// Planck's law gives the spectrum. For the wavelength λ and the temperature T,
+// it gives the radiance per meter of wavelength, in W/(m² sr m):
 //
 //   B(λ, T) = (2 h c² / λ⁵) · 1 / (exp(h c / (λ k_B T)) − 1)
 //
-// - λ is the wavelength, in m;
 // - h = 6.62607015 × 10⁻³⁴ J s is the Planck constant;
 // - c = 299792458 m/s is the speed of light;
 // - k_B = 1.380649 × 10⁻²³ J/K is the Boltzmann constant.
 //
-// Lower temperatures are redder, and higher ones bluer. A candle is near
-// 1900 K. UsdLux turns T into an RGB color with a D65 white point,
-// normalized so that 6500 K is white. UsdLux then multiplies the light's
-// color by that RGB color.
+// umbra departs from UsdLux here. UsdLux turns the temperature into an RGB
+// color, white at 6500 K, and multiplies the light's color by it. It also
+// limits the temperature to 1000 to 10000 K. umbra keeps the temperature
+// itself, any above 0 K, because it renders with spectra
+// (docs/adr/0007-spectral-rendering-from-acescg.md).
+// include/umbra/render/backend/spectrum/blackbody.h turns it into a tint.
 //
-// umbra departs from UsdLux here. It carries T itself, in kelvin, which
-// names a blackbody's spectrum rather than an RGB color
-// (docs/adr/0007-spectral-rendering-from-acescg.md). It also keeps any T
-// above 0 K, where UsdLux limits T to 1000 to 10000 K.
+// What the sync does. It reads the shape in meters, the color in ACEScg, the
+// texture's file with its color space, the IES profile as a table, and where
+// each instance of the light is over the shutter. It keeps the intensity, the
+// exposure, normalize and the color temperature as the scene gives them, each
+// with its unit (include/umbra/base/quantity/quantity.h). It cannot divide by
+// the size yet, since each instance may be stretched differently. Host code
+// computes the light of each instance as each device commits
+// (include/umbra/render/backend/light/emitter.h).
 //
-// What umbra converts, and where:
-//
-// - The sync scales the shape's lengths into meters (see
-//   include/umbra/render/frontend/delegate/meters.h).
-// - The sync converts the color into ACEScg (see
-//   include/umbra/base/bridge/ocio/ocio.h).
-// - The host copy holds intensity, exposure, normalize and the color
-//   temperature as UsdLux authors them. So does the render data (see
-//   include/umbra/contract/prim/render_data.h). They stay unconverted because
-//   the size factor depends on each instance's world-space transform. Each
-//   is typed by its unit: nits, stops and kelvins
-//   (include/umbra/base/quantity/quantity.h). Only
-//   base::quantity::ToLinearScale turns the stops into the factor 2ᴱ.
-// - A CPU device turns them into radiance at each commit, for the lights
-//   with a shape (include/umbra/render/backend/light/emitter.h).
-// - include/umbra/render/backend/spectrum/blackbody.h owns the tint of the
-//   blackbody.
+// UsdLux also has controls that no real lamp has, such as one for the light
+// that shines on the matte part of a surface alone. umbra does not follow them.
+// It notes each one for a warning (docs/adr/0010-lights-are-physical.md).
 //
 // Sources:
-// - Pixar, the UsdLux schema, third_party/OpenUSD/pxr/usd/usdLux/
-//   schema.usda. It documents LightAPI's inputs:intensity,
-//   inputs:exposure, inputs:normalize, inputs:color and
-//   inputs:colorTemperature.
-// - BIPM, "The International System of Units (SI)", SI Brochure, 9th
-//   edition, 2019, https://www.bipm.org/en/publications/si-brochure.
-//   Section 2.2 gives the value of K_m and the constants of Planck's law.
+// - Pixar, the UsdLux schema, third_party/OpenUSD/pxr/usd/usdLux/schema.usda;
+//   the meaning of inputs:intensity, inputs:exposure, inputs:normalize,
+//   inputs:color and inputs:colorTemperature of LightAPI.
+// - BIPM, "The International System of Units (SI)", SI Brochure, 9th edition,
+//   2019, https://www.bipm.org/en/publications/si-brochure; the 683 lm/W and
+//   the constants of Planck's law, in section 2.2.
 
 #pragma once
 
@@ -184,9 +196,9 @@ namespace umbra::render::frontend::delegate {
 
 namespace pxr = PXR_NS;
 
-// The light sprim types the delegate syncs. They are UsdLux's six kinds,
-// the generic light type and the plugin light type. Of the last two, umbra
-// takes only the PortalLights, and counts the others.
+// The types of light that the delegate syncs. They are UsdLux's six shapes, the
+// generic light type and the plugin light type. Of the last two, umbra takes
+// only the PortalLights, and counts the others.
 [[nodiscard]] const pxr::TfTokenVector& LightPrimTypes();
 
 // What the sync of a light gave.
@@ -245,9 +257,10 @@ enum class LightIssue : std::uint8_t {
   kIesSpread,
 };
 
-// Whether a light links geometry. A light links geometry when hdsi gave its
-// lightLink or its shadowLink a category. hdsi does so for any collection
-// but the default one of every prim. umbra does not build linking
+// Whether a light links geometry. To link is to say which prims a light shines
+// on (lightLink), or which prims cast its shadows (shadowLink). By default each
+// of the two is every prim. Hydra gives a light a category for any other
+// choice, and the light then links geometry. umbra does not build linking
 // (docs/adr/0041-lights-link-and-prims-choose-their-rays.md).
 enum class LightLinking : std::uint8_t {
   // Neither collection has a category. The light lights every instance,
@@ -268,12 +281,12 @@ struct LightNote {
   std::string detail;
 };
 
-// Reads the emission of the mesh light at `prim_id`, as a light's emission.
-// The emission is the intensity, exposure, normalize, color and color
-// temperature that the file description explains. The color converts into
-// ACEScg. `notes` gains what the mesh light authors that umbra does not
-// take (docs/adr/0010-lights-are-physical.md). Returns none when the mesh
-// is not a mesh light.
+// Reads the emission of the mesh at `prim_id`, a mesh that glows
+// (MeshLightAPI). The emission is the intensity, exposure, normalize, color and
+// color temperature that the file description explains. The color converts into
+// ACEScg. `notes` gains what the mesh light authors that umbra does not take
+// (docs/adr/0010-lights-are-physical.md). Returns none when the mesh is not a
+// mesh light.
 [[nodiscard]] std::optional<scene::Emission> ReadMeshLight(
     pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
     std::vector<LightNote>& notes);

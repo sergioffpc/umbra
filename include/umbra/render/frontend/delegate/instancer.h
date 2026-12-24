@@ -1,65 +1,72 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Instancing as Hydra 2.0 delivers it, for native instances and
-// PointInstancers alike. An instancer prim places its prototypes, which are
-// rprims or other instancers. Each prototype stays held once
-// (docs/adr/0013-devices-render-from-their-own-memory.md). umbra composes
-// nested instancers into one level of instances. This file owns instancing
-// in the render delegate. GLOSSARY.md defines prototype and instance.
+// Instancing: one mesh or light, shown in many places. This file owns what a
+// prototype and an instance are, and where an instance is.
 //
-// Instancing. A forest of a million trees need not hold a million trees. It
-// holds one tree, the prototype, and a million instances. Each instance is
-// only a transform and a few primvars of its own. A device builds the
-// prototype's acceleration structure once, and a TLAS over the instances. A
-// ray that reaches an instance moves into the prototype's object space by
-// the inverse of the instance's transform. There it intersects the one
-// prototype. Memory grows with the instances' transforms, not their
-// triangles.
+// The problem. A forest has a million trees. If each were a mesh of its own,
+// the points of a million trees would have to fit in memory, and no machine has
+// room for them. Yet most of the trees are the same tree, moved and turned.
 //
-// Where an instance is. Transforms are affine, for row vectors (see
-// include/umbra/base/math/transform.h), so p M₁ M₂ applies M₁ first. An
-// instancer places each instance by four per-instance primvars, applied in
-// this order:
+// The solution. The tree is held once, as the prototype. Each place it is shown
+// in is an instance: a transform (include/umbra/base/math/transform.h), and a
+// few values of its own, such as a color.
 //
-// 1. hydra:instanceTransforms, X;
-// 2. instanceScales, S;
-// 3. instanceRotations, R, as quaternions;
-// 4. instanceTranslations, T.
+//    prototype               instances
+//                       ┌─ transform 0 ─▶ a tree here
+//    one tree  ─────────┼─ transform 1 ─▶ a taller one there
+//                       └─ transform 2 ─▶ one turned around
+//                          ...
 //
-// A quaternion that is not unit length is normalized. A zero quaternion is
-// the identity, with a warning. A part the instancer does not give is the
-// identity. The instance's placement is
+// A device builds the search structure of the tree once, and a small one over
+// the instances (include/umbra/device/memory/accel_update.h). When a ray
+// reaches an instance, the instance's transform is undone on the ray. The ray
+// is then in the prototype's own space, and is tested against the one tree. So
+// a million more trees cost a million transforms, and no more triangles.
 //
-//   Mᵢ = X · S · R · T
+// Instancers. In Hydra, an instancer is a prim that places its prototypes.
+// Those are rprims, lights or other instancers. USD has two ways to ask for
+// instances, and both reach umbra as instancers: prims that are marked as
+// copies of each other, and the PointInstancer, which lists the places of many.
 //
-// The instance's object-to-world transform is then
+// Where an instance is. An instancer gives up to four values for each instance.
+// They apply to the prototype in this order:
 //
-//   P · Mᵢ · I · (the same for each instancer above, innermost first)
+// 1. hydra:instanceTransforms, X, any transform;
+// 2. hydra:instanceScales, S, a factor for each axis;
+// 3. hydra:instanceRotations, R, a turn, as a quaternion
+//    (include/umbra/base/math/rotation.h);
+// 4. hydra:instanceTranslations, T, a move.
 //
-// with P the prototype prim's own transform and I the instancer's.
+// A value that the instancer does not give changes nothing. A quaternion is
+// scaled to length 1, and one of all zeros stands for no turn, with a warning.
+// The whole way from the prototype to the world is
 //
-// Nesting. An instancer placed by another instancer is nested. Each
-// instance of the outer instancer places every instance of the inner one.
-// So a prototype under nested instancers of n₁, n₂, … instances has
-// n₁ · n₂ · … instances. Devices take one level of instances. So umbra
-// flattens the nesting into one level, and each flat instance carries its
-// composed transform.
+//   P · X · S · R · T · I
 //
-// In which space. P places the prim's object, or its light, in the world,
-// as Hydra gives it. P is a transform from the object's space to the world.
-// Mᵢ, I and the transforms of the instancers above then move what P placed,
-// once per instance, without leaving the world. The spaces between them are
-// no coordinate space a value is ever in
-// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md). So each
-// of them is typed from the world to the world. The composition ends in a
-// transform from the object's space to the world.
+// where P is the prototype's own transform and I the instancer's. The leftmost
+// applies first. A tree of 5 m with a scale of 2 and a move by (10, 0, 0) is
+// thus 10 m tall and stands at x = 10. In the other order, the move would
+// double too, and it would stand at x = 20. The code calls X · S · R · T the
+// placement Mᵢ of the instance i.
 //
-// Each of these transforms may move within the shutter. The render delegate
-// composes them motion sample by motion sample (see
-// include/umbra/render/frontend/delegate/motion.h). An instance's own primvars
-// replace its prototype's primvars of the same name. Among instancers, the
-// innermost one's primvar wins.
+// Nesting. An instancer can place another instancer. Say a lamppost holds 2
+// lamps, and a street holds 10 lampposts. Then there are 2 · 10 = 20 lamps.
+// Devices take one level of instances, so umbra flattens the two into one list
+// of 20. The transform of each is the lamp's place on its post, followed by the
+// post's place in the street.
+//
+// Values with the same name. An instance's value replaces the prototype's
+// primvar of that name. Among nested instancers, the innermost one's counts.
+//
+// Motion. Any of these transforms may change while the shutter is open. umbra
+// multiplies them one motion sample at a time
+// (include/umbra/render/frontend/delegate/motion.h).
+//
+// The types. A transform's type names the spaces that it joins. P goes from the
+// object's space to the world. The others then move what is already in the
+// world, so each goes from the world to the world
+// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 
 #pragma once
 
@@ -90,8 +97,8 @@ namespace umbra::render::frontend::delegate {
 
 namespace pxr = PXR_NS;
 
-// A transform within the world: an instancer's, an instance's, or a part of
-// an instance's placement (see "In which space" above).
+// A transform within the world: an instancer's, an instance's, or a part of an
+// instance's placement (see the end of the file's description).
 using WorldToWorld =
     base::math::Transformd<base::math::World, base::math::World>;
 
@@ -112,8 +119,8 @@ struct FlatInstance {
 
 // An instancer prim, synced. It holds its transform and its instances'
 // transforms, both sampled over the shutter, and its instances' primvars.
-// Hydra syncs it, and its parents, under its own lock. The sync happens
-// before the first rprim it places reads it.
+// Several meshes that sync in parallel may share an instancer. Hydra syncs the
+// instancer and its parents under a lock, before the first of them reads it.
 class InstancerPrim final : public pxr::HdInstancer {
  public:
   // Counts its sync into `counter`. The render delegate chooses `shutter`

@@ -1,18 +1,33 @@
 # delegate
 
-umbra's render delegate: umbra's side of Hydra. Through it, a render node
-renders as a Hydra renderer (`docs/adr/0012-umbra-is-a-hydra-renderer.md`,
-`docs/adr/0035-only-the-render-node-renders.md`). The module holds what
-Hydra creates and calls. That is the render delegate, its prims, and the
-render settings, render passes and render buffers. Its prims convert what
-they sync into host copies, which `scene` declares
-(`include/umbra/render/frontend/scene/host_copy.h`). It renders each render
-product through a render pass of its own. The coordinator node hands out the
-passes, and the device films go back to it as partial films.
+umbra's render delegate: it takes the scene from Hydra, and turns it into
+data that umbra's devices can render.
 
-The module commits nothing itself. Once Hydra has synced the prims, the
-render delegate calls a committer, a function that the session gives it.
-`commit` builds the change set there, and `session` drives the frames
+A scene is a USD stage. Hydra, a part of OpenUSD, reads the stage and tells a
+renderer what there is to render: meshes, lights, cameras, materials and the
+render settings. For each of them it creates an object of the renderer's, a
+prim, and calls the prim again when the thing changes. The render delegate is
+the renderer's side of this. `hydra.h` explains Hydra, and how a frame runs.
+
+In each frame, the module does three things:
+
+1. Each prim that changed converts its data into a host copy, in umbra's own
+   types: lengths in meters, colors in ACEScg, faces cut into triangles.
+   `scene` declares the host copies
+   (`include/umbra/render/frontend/scene/host_copy.h`).
+2. Once every prim is done, the render delegate has the host copies committed,
+   so that every device can take its own copy of them.
+3. A render pass prepares each image of the frame for the devices, and
+   gathers what they rendered. The coordinator node hands out the work, and
+   gets the result back as partial films.
+
+Only a render node has a render delegate
+(`docs/adr/0012-umbra-is-a-hydra-renderer.md`,
+`docs/adr/0035-only-the-render-node-renders.md`).
+
+The module does not build the commit itself. The render delegate calls a
+committer, a function that the session gives it. `commit` builds the change
+set there, the list of what changed, and `session` drives the frames
 (`src/render/frontend/commit/README.md`,
 `src/render/frontend/session/README.md`).
 
@@ -33,8 +48,8 @@ products, films, passes, render data and figures are the types of `product`,
 Public headers (`include/umbra/render/frontend/delegate/`):
 
 - Hydra and its objects:
-  - `hydra.h`: the render delegate. It owns the theory of Hydra and of the
-    sync, then commit. It creates the prims, chooses the shutter and the
+  - `hydra.h`: the render delegate. It explains Hydra, and why a frame has a
+    sync and then a commit. It creates the prims, chooses the shutter and the
     dicing view, and places the lights. Its `CommitResources` calls the
     committer.
   - `edge.h`: the render delegate's edge. Every public function that
@@ -61,7 +76,7 @@ Public headers (`include/umbra/render/frontend/delegate/`):
   - `primvar.h`: reads a primvar into numbers at a rate, for meshes and
     instancers.
   - `instancer.h`, `light.h`: the sync of instancers and lights into their
-    host copies. `light.h` owns the units of light.
+    host copies. `light.h` explains the units of light.
   - `material.h`: translates a Hydra material network into umbra's neutral
     material network.
   - `material_prim.h`: the Material prim, which translates its network at
@@ -85,7 +100,7 @@ Public headers (`include/umbra/render/frontend/delegate/`):
 - Motion:
   - `motion.h`: motion within the shutter. It reads the samples Hydra gives
     of a transform or of points, and resamples them over the shutter. It
-    owns motion blur and the blend of transforms.
+    explains motion blur and the blend of transforms.
   - `motion_samples.h`: how many motion samples a value gets over the
     shutter, and the value at each of them. A sample's time is a
     `FrameOffset`. Hydra's own time, a float, converts at its two named
@@ -105,6 +120,6 @@ Sources (`src/render/frontend/delegate/`):
   file on disk it names.
 - `ies_profile.h`: IES profiles. It reads a profile's file through Ar, and
   fills the light's host copy from what the two parsers of `ies` give
-  (`src/render/frontend/ies/README.md`). It owns what a profile is.
+  (`src/render/frontend/ies/README.md`). It explains what a profile is.
 
 The tests are in `tests/render/frontend/delegate/`.

@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How an unsupported rprim is counted.
+// How a prim that umbra does not render is counted.
 //
-// 1. It asks Hydra for a first sync with every scene dirty bit set.
-// 2. Its Sync reads nothing from the scene.
-//    a. Sync clears those bits, so Hydra does not sync the prim again until
-//       something changes.
-//    b. Sync records that the prim synced, and counts the sync into the
-//       phase.
-// 3. If Hydra never synced the prim, the render delegate counts it at the
-//    first commit (see src/render/frontend/delegate/hydra.cc). So every prim
-//    created is counted exactly once.
+// 1. It asks Hydra for a first sync, by setting every dirty bit.
+// 2. Its Sync reads nothing from the scene. It clears the bits, so that Hydra
+//    does not sync the prim again until something changes. It notes that the
+//    prim synced, and counts the sync into the phase.
+// 3. Hydra may never sync the prim, as when the settings leave out its purpose.
+//    The render delegate then counts it at the first commit
+//    (src/render/frontend/delegate/hydra.cc). So the progress reaches its
+//    total.
 
 #include "umbra/render/frontend/delegate/unsupported_prim.h"
 
