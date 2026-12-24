@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The out-of-line members of the pass counter. Every device takes a render
-// product's sample passes from it, in batches. See
-// include/umbra/contract/pass/pass_counter.h.
+// The parts of the pass counter that run rarely: how a counter is made, how it
+// is stopped, and how it hands out passes with gaps.
+// include/umbra/contract/pass/pass_counter.h says what the counter is, and
+// holds the parts that run for every batch.
 //
-// 1. The counter holds the product's samples per pixel, at least one. It
-//    hands out batches with PassCounter::Take, inline in the header.
-// 2. A resumed counter checks the passes its checkpoint misses:
-//    a. When they are one range up to the end, the counter starts at that
-//       range's first pass. It takes batches as any counter does.
-//    b. When they have gaps, the counter cuts each batch from the gap at
-//       its next pass, with a compare-and-swap loop.
-// 3. A stopped counter hands out nothing. It tells its feed, if any, which
-//    then gives nothing either.
+// 1. A counter made from a checkpoint first lists the passes that the
+//    checkpoint lacks, as ranges:
+//    a. When they are one range that goes up to the last pass, the counter
+//       starts at the range's first pass. It then takes batches as any counter
+//       does.
+//    b. When there are gaps, the counter keeps the list. Each batch comes from
+//       the first range that is not used up. A compare-and-swap loop takes it:
+//       when another device has moved the counter meanwhile, the loop cuts the
+//       batch again from there.
+// 2. A stopped counter hands out nothing. It tells its feed, if any, which then
+//    gives nothing either.
 
 #include "umbra/contract/pass/pass_counter.h"
 

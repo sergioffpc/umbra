@@ -14,8 +14,9 @@
 // 4. A product frame resumed from a checkpoint hands out only the passes it
 //    lacks.
 //
-// The types check a fifth property, as the file compiles. A block is taken
-// for a render node, then a count of passes. No other arguments take one.
+// The types check a fifth property, as the file compiles. Take accepts a render
+// node, then a count of passes, and nothing else. So the two cannot be swapped
+// by mistake.
 
 #include "umbra/contract/pass/pass_ledger.h"
 
@@ -78,9 +79,9 @@ PassBatch Batch(std::uint32_t first, std::uint32_t end) {
   return {.first = PassIndex(first), .end = PassIndex(end)};
 }
 
-// The ledger cuts blocks in order from the passes it has not handed out.
-// Of 5 passes, blocks of 2 and of 4 take passes 0 to 5. The next block is
-// empty.
+// The ledger cuts blocks in order from the passes it has not handed out. Of 5
+// passes, a block of 2 takes passes 0 and 1. A block of 4 finds only passes 2,
+// 3 and 4. The next block is empty.
 TEST(PassLedgerTest, CutsBlocksInOrderUntilNoPassIsLeft) {
   PassLedger ledger(SampleCount(5));
   EXPECT_EQ(PassesOf(ledger.Take(RenderNode(1), PassCount(2))), (Passes{0, 2}));
@@ -89,9 +90,9 @@ TEST(PassLedgerTest, CutsBlocksInOrderUntilNoPassIsLeft) {
   EXPECT_EQ(ledger.PassesLeft(), PassCount(0));
 }
 
-// A render node holds the passes of its blocks that no partial film has
-// folded. Render node 1 takes passes 0 to 4 and 6 to 8, and passes 0 to 3
-// fold. It returns pass 3 and passes 6 and 7.
+// A render node holds the passes of its blocks that no partial film has folded.
+// Render node 1 takes passes 0 to 3, 6 and 7, and a film with passes 0 to 2
+// folds. When the render node goes, passes 3, 6 and 7 return.
 TEST(PassLedgerTest, ARenderNodeHoldsWhatNoFilmOfItHasFolded) {
   PassLedger ledger(SampleCount(8));
   static_cast<void>(ledger.Take(RenderNode(1), PassCount(4)));
@@ -104,11 +105,11 @@ TEST(PassLedgerTest, ARenderNodeHoldsWhatNoFilmOfItHasFolded) {
   EXPECT_EQ(ledger.Return(RenderNode(3)), PassRanges());
 }
 
-// A render node holds the ranges of a film when it holds each of their
-// passes. Render node 1 takes passes 0 to 4 and 6 to 8, and render node 2
-// takes passes 4 to 6. Render node 1 holds 1 to 3 and 6 to 8 together, but
-// not 3 to 5, nor any pass of render node 2. Once 0 to 2 folds, render
-// node 1 no longer holds pass 0.
+// A render node holds the ranges of a film when it holds each of their passes.
+// Render node 1 takes passes 0 to 3, 6 and 7, and render node 2 takes 4 and 5.
+// So render node 1 holds passes 1, 2, 6 and 7 together. It does not hold 3 and
+// 4 together, since 4 is render node 2's. Once passes 0 and 1 fold, render node
+// 1 no longer holds pass 0.
 TEST(PassLedgerTest, ARenderNodeHoldsRangesWhenItHoldsEachOfTheirPasses) {
   PassLedger ledger(SampleCount(10));
   static_cast<void>(ledger.Take(RenderNode(1), PassCount(4)));
@@ -129,9 +130,9 @@ TEST(PassLedgerTest, ARenderNodeHoldsRangesWhenItHoldsEachOfTheirPasses) {
   EXPECT_TRUE(ledger.IsHolding(RenderNode(1), PassRanges{Batch(2, 4)}));
 }
 
-// A render node that is gone returns the passes it held, and they count as
-// left. Render node 1 holds passes 1 to 4 after pass 0 folds. Those 3
-// passes return.
+// A render node that is gone returns the passes it held, and they count as left
+// to hand out. Render node 1 takes passes 0 to 3, and pass 0 folds. The other 3
+// return.
 TEST(PassLedgerTest, ARenderNodeGoneReturnsWhatItHeld) {
   PassLedger ledger(SampleCount(8));
   static_cast<void>(ledger.Take(RenderNode(1), PassCount(4)));
@@ -153,8 +154,8 @@ TEST(PassLedgerTest, ReturnedPassesGoBeforeNewOnes) {
   static_cast<void>(ledger.Take(RenderNode(2), PassCount(2)));
   ledger.Folded(RenderNode(1), PassRanges{Batch(1, 3)});
   static_cast<void>(ledger.Return(RenderNode(1)));
-  // Render node 1 returns passes 0 and 3. Passes 6 to 10 are not handed
-  // out yet.
+  // Render node 1 returns passes 0 and 3. Passes 6 to 9 are not handed out
+  // yet.
   EXPECT_EQ(PassesOf(ledger.Take(RenderNode(2), PassCount(4))), (Passes{0, 1}));
   EXPECT_EQ(PassesOf(ledger.Take(RenderNode(2), PassCount(4))), (Passes{3, 4}));
   EXPECT_EQ(PassesOf(ledger.Take(RenderNode(2), PassCount(4))),
@@ -164,10 +165,11 @@ TEST(PassLedgerTest, ReturnedPassesGoBeforeNewOnes) {
             (PassRanges{Batch(0, 1), Batch(3, 10)}));
 }
 
-// A render node that lost some of its passes returns those alone, and
-// keeps holding the rest. Render node 1 holds passes 0 to 6, and says it
-// lost 2 to 4, then 3 to 8. Only the passes it holds return: 2 to 4, then 4
-// to 6. The next block takes them first. Render node 1 then holds 0 to 2.
+// A render node that lost some of its passes returns those alone, and keeps
+// holding the rest. Render node 1 holds passes 0 to 5. It says that it lost 2
+// and 3, and they return. It then says that it lost 3 to 7. Only 4 and 5
+// return, since it holds no other of those. The next block takes passes 2 to 5
+// first. Render node 1 still holds 0 and 1.
 TEST(PassLedgerTest, ARenderNodeReturnsTheLostPassesItHolds) {
   PassLedger ledger(SampleCount(10));
   static_cast<void>(ledger.Take(RenderNode(1), PassCount(6)));
@@ -181,9 +183,9 @@ TEST(PassLedgerTest, ARenderNodeReturnsTheLostPassesItHolds) {
   EXPECT_EQ(ledger.Return(RenderNode(1)), (PassRanges{Batch(0, 2)}));
 }
 
-// A product frame resumed from a checkpoint hands out only the passes it
-// lacks. Of 10 passes, the checkpoint holds 0 to 3 and 5 to 7. The blocks
-// take passes 3 to 5, then 7 to 10.
+// A product frame resumed from a checkpoint hands out only the passes it lacks.
+// Of 10 passes, the checkpoint holds 0 to 2, 5 and 6. The blocks take passes 3
+// and 4, then 7 to 9.
 TEST(PassLedgerTest, AResumedProductFrameHandsOutOnlyThePassesItLacks) {
   PassLedger ledger(SampleCount(10), PassRanges{Batch(0, 3), Batch(5, 7)});
   EXPECT_EQ(PassesOf(ledger.Take(RenderNode(1), PassCount(4))), (Passes{3, 5}));

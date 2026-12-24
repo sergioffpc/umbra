@@ -1,52 +1,64 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The counter from which every device takes a render product's sample
-// passes (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
-// This file owns the theory of sample passes. See
-// include/umbra/device/pipeline/device.h for devices and frames, and
-// include/umbra/contract/pass/pass_feed.h for the feed that stands in for
-// the counter on a render node.
+// The counter from which every device takes its work while a render product
+// renders. This file owns what a sample pass is, and how the devices share the
+// passes of a product
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 //
-// Sample passes. The devices that render one product work on different
-// samples of every pixel. A sample pass is one sample of every pixel of the
-// data window. Pass s draws sample s of each pixel's sequence
-// (include/umbra/render/backend/sampler/sampler.h). So a pass computes the same
-// values whichever device renders it.
+// Sample passes. A render product is one image file. The color of each of its
+// pixels is the mean of many samples, and a sample is what one path of light
+// brings to the pixel (include/umbra/render/backend/sampler/sampler.h). A
+// sample pass is one sample of every pixel of the product's data window, the
+// part of the image that is rendered. A product of 16 samples per pixel is thus
+// 16 passes, numbered from 0 to 15. Pass s draws sample s of each pixel. The
+// random numbers of that sample depend on s, and not on who draws it. So a pass
+// computes the same values on any device
+// (include/umbra/device/pipeline/device.h).
 //
-// The counter. The devices take passes from one shared atomic counter,
-// which holds the next pass to render:
+// The problem. Several devices render one product together, and some are much
+// faster than others. Say that a product has 16 passes, that gpu0 takes 1 ms
+// per pass, and that cpu0 takes 3 ms. With 8 passes each, gpu0 is done after
+// 8 ms, and then waits for cpu0 until 24 ms. A fair split would need the speeds
+// beforehand, and they change with the scene.
 //
-// 1. A device takes a batch of consecutive passes with one fetch_add of the
-//    batch's size.
-// 2. The device renders the batch, then comes back for more.
-// 3. The devices stop when the counter reaches the product's samples per
-//    pixel. The counter cuts the last batch there. So the product renders
-//    exactly the samples it asks for.
+// The solution. Nobody splits the passes beforehand. The devices share one
+// counter, which holds the number of the next pass to render:
 //
-// The counter balances the load. A device twice as fast has rendered twice
-// the passes when it comes back. So the devices finish within about one
-// batch of each other.
+// 1. A device takes a batch: a few consecutive passes. It adds the size of the
+//    batch to the counter, and gets back the number that the counter held. That
+//    is the batch's first pass. The addition is atomic, so two devices that ask
+//    at the same moment get different passes.
+// 2. The device renders the batch, then comes back for the next one.
+// 3. The device stops when the counter has reached the number of passes. The
+//    counter cuts the last batch there, so the product gets exactly the samples
+//    it asks for.
 //
-// A batch spreads the one atomic operation over every pixel of several
-// passes. So a device touches the counter once per batch, outside the hot
-// path. So does everything else the devices share while a product renders:
-// the counter's stop flag, the product's progress, a checkpoint's copy
-// request, and the host film that a copy writes. Within a
-// batch, a device reads only its own memory
-// (docs/adr/0013-devices-render-from-their-own-memory.md).
+// Here gpu0 takes 3 passes at a time, and cpu0 takes 1. Each box is a batch,
+// with the passes it holds:
 //
-// Each device takes batches that last about as long as every other
-// device's. Their passes follow the time the device measures per pass, and
-// they shrink near the end. A slower device leaves the last passes to the
-// faster ones. So no device keeps the others waiting
+//   ms    0       3       6       9       12
+//   cpu0  │ 0     │ 4     │ 8     │ 12    │
+//   gpu0  │ 1–3   │ 5–7   │ 9–11  │ 13–15 │
+//
+// Both are done after 12 ms. The faster device came back with 3 times the
+// passes rendered, and no one had to know its speed. With 15 passes, gpu0 would
+// ask for 3 at the end, and get 13 and 14.
+//
+// The size of a batch. Each device sizes its own batches, so that each lasts
+// about as long as every other device's. Near the end of the product the
+// batches shrink, and a slow device leaves the last passes to the faster ones
 // (include/umbra/contract/pass/batch_size.h).
 //
-// Every device renders a product with the loop PassCounter::ForEachBatch.
-// The loop takes each batch from the counter and times it. That time sizes
-// the next batch. The loop records the batch into the device's BatchLog
-// (include/umbra/contract/pass/batch_log.h), and counts it into the product's
-// progress.
+// What the devices share. They touch the counter once per batch, never per
+// sample. The same goes for all else that they share while a product renders:
+// the stop flag, the progress, the request for a copy of the films, and the
+// host's copy of each film. Within a batch, a device reads only its own memory
+// (docs/adr/0013-devices-render-from-their-own-memory.md).
+//
+// On a render node, the passes come from another process, the coordinator node.
+// A feed then stands in for the counter's own number
+// (include/umbra/contract/pass/pass_feed.h).
 
 #pragma once
 
@@ -75,46 +87,33 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 
-// The passes of a render product, and the counter the devices take them
-// from (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
-// The passes are numbered from 0 to the product's samples per pixel. The
-// devices take them in batches, one atomic add a batch, until none is left.
-// Each rendered batch counts into the product's progress. One counter
-// serves one render product. The render pass makes it as the product
-// starts, and gives it to every device. The counter takes no lock. A device
-// that finds every pass taken is done with the product.
+// The passes of one render product, and the counter that the devices take them
+// from, as the file description says. The render pass makes one per product as
+// it prepares the product, and gives it to every device. The counter takes no
+// lock.
 //
-// On a render node, a PassFeed feeds the counter instead. The devices take
-// their batches from the blocks the coordinator node hands out
-// (include/umbra/contract/pass/pass_ledger.h).
+// In a distributed render, two users each need one half of the class:
+// - The coordinator node's ledger takes blocks from the count (Take), and never
+//   runs ForEachBatch (include/umbra/contract/pass/pass_ledger.h).
+// - A render node's devices run ForEachBatch over a feed, and never touch the
+//   count.
 //
-// In a distributed render, the two halves of the counter serve two users:
+// The halves are one type for the tests and the benchmarks of the devices.
+// Those render a product with no coordinator node. Each device takes its
+// batches from the count, through the same ForEachBatch as in a real render.
+// With two types, each of them would need a feed in place of the count.
 //
-// - The coordinator node's ledger takes blocks from the count (Take). It never
-//   runs ForEachBatch.
-// - A render node's devices run ForEachBatch over a feed. They never touch
-//   the count.
-//
-// The halves stay one type for the devices' tests and benchmarks. These
-// render a product with no render node and no coordinator node. Each device
-// takes its batches from the count, through the same ForEachBatch that a
-// render node's devices run. So the tests check and measure the loop of a
-// real render. Split in two, each of them would need a feed in place of the
-// count.
-//
-// A resumed run takes up a product from its checkpoint
-// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). The checkpoint's
-// film holds some passes already. The counter hands out only the missing
-// passes, in order:
-//
-// - After a suspend, the devices finished each batch they took. So the
-//   missing passes are every pass from some pass on. The counter starts
-//   there, and takes them with one add per batch, as any counter does.
-// - After a crash, the periodic checkpoint missed the batches in progress.
-//   So the missing passes have gaps. Each Take cuts its batch from the
-//   missing range at the counter's next pass. It uses a compare-and-swap
-//   in place of an add. So a batch never spans a pass the checkpoint holds,
-//   and no pass is skipped.
+// A run that was suspended or that crashed goes on from its checkpoint, a file
+// that holds some passes of the product already
+// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). The counter then hands
+// out only the missing passes, in order. They come in one of two shapes:
+// - All the passes from some pass on. The counter starts there, and takes
+//   batches with one addition, as any counter does.
+// - Ranges with gaps between them, such as 4 to 6 and 9 to 15. Passes 7 and 8
+//   were in the checkpoint, and the passes before and after them were still at
+//   another render node. Take cuts each batch from the first range that is not
+//   used up, and never past its end. One addition cannot do that, so Take uses
+//   a compare-and-swap.
 class PassCounter {
  public:
   // The counter of `samples_per_pixel` passes, at least 1. Its devices count
@@ -122,10 +121,10 @@ class PassCounter {
   explicit PassCounter(
       base::quantity::SampleCount samples_per_pixel,
       base::diagnostic::ProgressPhase* UMBRA_NULLABLE progress = nullptr);
-  // The counter of a product of `samples_per_pixel` passes, at least 1.
-  // The checkpoint holds the passes `held` already. The counter hands out
-  // only the others, and counts `held` into `progress`, if any, at once. It
-  // allocates, as the product starts.
+  // The counter of a product of `samples_per_pixel` passes, at least 1, of
+  // which a checkpoint holds the passes `held`. The counter hands out only the
+  // others, and counts `held` into `progress`, if any, at once. It allocates,
+  // before any device renders the product.
   PassCounter(base::quantity::SampleCount samples_per_pixel,
               const film::PassRanges& held,
               base::diagnostic::ProgressPhase* UMBRA_NULLABLE progress);
@@ -188,12 +187,12 @@ class PassCounter {
     };
   }
 
-  // Has the counter count its devices' passes into `progress`, which
-  // outlives it. A resumed product's held passes count at once. It serves
-  // a counter made before its product's phase. An example is a product that
-  // starts on the first device to reach it, while another product's phase
-  // shows its line. Called once, before any device takes a pass. The call
-  // happens before every device's first Take, as std::call_once ensures.
+  // Has the counter count its devices' passes into `progress`, which outlives
+  // it. The passes that a checkpoint holds count at once. It serves a counter
+  // made before the product's phase: the render pass makes the counter as it
+  // prepares the product, and the phase as the first device starts it. Called
+  // once, before any device takes a pass. The call happens before every
+  // device's first Take, as std::call_once ensures.
   void SetProgress(base::diagnostic::ProgressPhase& progress
                        UMBRA_LIFETIME_CAPTURE_BY_THIS) {
     progress_ = &progress;
@@ -213,23 +212,22 @@ class PassCounter {
   // thread, once or more.
   void Stop();
 
-  // Whether ForEachBatch, once it returns, is done with the product for
-  // good. Always true for a counter of its own. For a fed counter, the feed
-  // says (PassFeed::IsOver).
+  // Whether ForEachBatch, once it returns, is done with the product for good.
+  // Always true for a counter with no feed. With one, the feed says
+  // (PassFeed::IsOver).
   [[nodiscard]] bool IsOver() const {
     return feed_ == nullptr || feed_->IsOver();
   }
 
-  // Whether the feed holds passes that ForEachBatch would take at once.
-  // Never true for a counter of its own, whose devices take until none is
-  // left.
+  // Whether the feed holds passes that ForEachBatch would take at once. Never
+  // true without a feed: the devices then take passes until none is left.
   [[nodiscard]] bool HasAtHand() const {
     return feed_ != nullptr && feed_->HasAtHand();
   }
 
-  // Whether the passes a device loses go back, to be handed out again. They
-  // go back only through a feed that takes them back
-  // (PassFeed::CanTakeBack). A counter of its own hands out no pass twice.
+  // Whether the passes that a device loses go back, to be handed out again.
+  // That takes a feed that accepts them (PassFeed::CanTakeBack). A counter with
+  // no feed hands out no pass twice.
   [[nodiscard]] bool CanTakeBack() const {
     return feed_ != nullptr && feed_->CanTakeBack();
   }
@@ -264,11 +262,10 @@ class PassCounter {
   //    progress. Tells the feed, if any (PassFeed::Rendered). Then goes back
   //    to step 2.
   //
-  // When `size` gives no pass, the device steps aside, as when none is at
-  // hand
-  // (docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md).
-  // It leaves a counter of its own. On a feed, it waits in
-  // PassFeed::AwaitChange, then sizes its batch again.
+  // When `size` gives no pass, the device steps aside: it leaves the last
+  // passes to faster devices (include/umbra/contract/pass/takers.h). With no
+  // feed, it leaves the product. With one, it waits in PassFeed::AwaitChange,
+  // then sizes its batch again.
   template <typename Render>
   [[nodiscard]] std::invoke_result_t<const Render&, film::PassBatch>
   ForEachBatch(BatchSize& size, BatchLog& log, const Render& render) {
@@ -416,10 +413,12 @@ class PassCounter {
   [[nodiscard]] film::PassBatch TakeMissing(base::quantity::PassCount size)
       [[clang::nonblocking]];
 
-  // The next pass to take, as its raw number, on a cache line of its own. Every
-  // device's thread writes it. The devices read count_, progress_ and feed_
-  // with every batch. If next_ shared their line, each of those reads would
-  // miss the cache after every Take (false sharing).
+  // The next pass to take, as its raw number. A core reads and writes memory in
+  // cache lines, small pieces of fixed size. Every device's thread writes
+  // next_, and a write takes the line away from every other core's cache. The
+  // devices read count_, progress_ and feed_ with every batch. On the line of
+  // next_, those fields would have to be fetched again after every Take (false
+  // sharing). So next_ has a line of its own.
   alignas(std::hardware_destructive_interference_size)
       std::atomic<std::uint32_t> next_{0};
   // The passes of the product. This field, progress_ and feed_ are only

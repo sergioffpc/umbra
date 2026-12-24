@@ -1,21 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The trace of the batches of passes that one device renders of a render
-// product. It records where each batch began and how long it took. The
-// device records it in its own memory while it renders. The host reads it
-// once the device returns, for the trace the render pass writes and for the
-// time of the render (docs/adr/0023-phases-are-timed-and-reported.md).
+// What one device did for one render product: how many batches of sample passes
+// it rendered, and how its time went.
+// include/umbra/contract/pass/pass_counter.h says what passes and batches are.
 //
-// Traced or not, the log also counts the batches, their passes and their
-// time. It counts the time the device waited for passes its feed did not
-// have yet, too, the samples it dropped as not finite
-// (include/umbra/render/backend/integrator/pixel_sums.h), and the rays it
-// traced (include/umbra/contract/pass/ray_counts.h). A render node reports
-// them all to its coordinator node for each device
-// (include/umbra/network/protocol/render_node_figures.h). See
-// include/umbra/contract/pass/pass_counter.h for sample passes and the batches
-// devices take them in.
+// What it is for. When a render is slow, the user wants to know which device
+// was slow, and whether it rendered or waited. So the device writes a log, in
+// its own memory, while it renders. The host reads the log once the device is
+// done (docs/adr/0023-phases-are-timed-and-reported.md).
+//
+// The log holds two things:
+//
+// - Sums, always. They are the batches, their passes and their time, the time
+//   the device waited for passes, the rays it traced
+//   (include/umbra/contract/pass/ray_counts.h), and the samples it dropped
+//   because they were not finite numbers
+//   (include/umbra/render/backend/integrator/pixel_sums.h). A render node
+//   reports them to the coordinator node for each device
+//   (include/umbra/network/protocol/render_node_figures.h).
+// - One record per batch, only when someone traces the render: which passes the
+//   batch held, and how long it took. The render pass writes them to the log of
+//   umbra at trace level.
 
 #pragma once
 
@@ -34,39 +40,35 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 
-// One batch of passes a device rendered, as the device recorded it. A trace
-// of the render lists these records once the render returns.
+// One batch of passes that a device rendered, as the device recorded it.
 struct BatchRecord {
   // The batch's first pass.
   base::quantity::PassIndex first;
   // The number of passes in the batch.
   base::quantity::PassCount passes;
-  // The batch's time on the device's thread, from taking the batch to the
-  // end of its render. It includes a copy of the film that a copy request
-  // asked for after the batch.
+  // The batch's time on the device's thread, from when the device has the batch
+  // to the end of its render. When the host asked for a copy of the film, the
+  // copy after the batch counts too.
   std::chrono::steady_clock::duration time{};
 };
 
-// The batches one device renders of a product. The log records them into
-// records allocated before the first batch, in the device's own memory. A
-// batch holds at least one pass, so a device renders at most one batch per
-// pass. So a log as large as the product's samples per pixel never fills.
+// The log of the batches that one device renders of a product.
 //
-// The host sizes the log. The device allocates its records as
-// PassCounter::ForEachBatch starts, on the thread that drives the device.
-// On a CPU device, that thread runs in the device's arena. So the records
-// lie on the device's NUMA node
+// The records. The host says how many records the log has room for. A batch
+// holds at least one pass, so a log with room for one record per pass never
+// fills. A log with less room keeps the first batches. A log with no room keeps
+// none, for a render that nobody traces. The sums count every batch in all
+// cases.
+//
+// The memory. The device allocates the records itself, before its first batch,
+// as PassCounter::ForEachBatch starts. That is on the thread that drives the
+// device. On a CPU device, this thread runs on the cores of the device's NUMA
+// node, so the records lie in that node's memory
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
 //
-// Recording a batch is a few adds and a store into the records. The host
-// reads them once the device returns
-// (docs/adr/0023-phases-are-timed-and-reported.md). The loop reads the
-// clock for each batch, recorded or not, to size the next batch
+// The cost. Recording a batch is a few additions and one store. The loop reads
+// the clock for each batch anyway, to size the next one
 // (include/umbra/contract/pass/batch_size.h).
-//
-// A log of no capacity keeps no record, for a render nobody traces. A log
-// smaller than the batches keeps the first ones. Both still count every
-// batch, its passes and its time.
 class BatchLog {
  public:
   // A log that keeps no record, only its counts.
@@ -103,10 +105,9 @@ class BatchLog {
     return std::span(records_).first(count_.Value());
   }
 
-  // Adds `wait` to the time the device waited for passes while its feed was
-  // empty (PassFeed::TakeOrIdle).
-  // The wait ends on the device's WaitClock too, when CountWaitsIn gave
-  // one.
+  // Adds `wait` to the time the device waited for passes while its feed had
+  // none for it (PassFeed::TakeOrIdle, PassFeed::AwaitChange). When
+  // CountWaitsIn gave a WaitClock, the wait ends there too.
   void Waited(std::chrono::steady_clock::duration wait) {
     waited_ += wait;
     if (clock_ != nullptr) {

@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the devices that take a product's passes show each other their
-// times. See include/umbra/contract/pass/takers.h.
+// How the devices that take a product's passes write and read their seats.
+// include/umbra/contract/pass/takers.h says what seats are, and why a device
+// steps aside.
 //
-// 1. A Taker joins: it adds one to the count, and holds the first free
-//    seat, by a compare-and-swap from free.
-// 2. As it renders a batch, the device stores when the batch should end,
-//    from its time per pass. After the batch, it stores its new time per
-//    pass in its seat, and that it renders none.
-// 3. Before each batch, the device reads every other seat that shows a
-//    time, and how long its device still renders (OtherDevices).
-//    A device also sees whether devices it expects are still to come.
-// 4. A step aside takes one from the count only while the count is above
-//    one, in a compare-and-swap loop. The seat then shows no time.
-// 5. The Taker leaves: it frees its seat, and takes one from the count
-//    unless it stepped aside.
-// 6. A step aside and a leave wake the devices that wait on the feed, after
-//    the count and the seat change. So a device woken sees the change.
+// 1. A device joins. It adds one to the count, and takes the first free seat. A
+//    compare-and-swap takes it, so two devices never get the same seat. A
+//    device that finds no seat free takes passes without one.
+// 2. Before it renders a batch, the device writes when the batch should end,
+//    from its time per pass. After the batch, it writes its new time per pass,
+//    and that it renders none.
+// 3. Each time it sizes a batch, the device reads every other seat that shows a
+//    time, and how long that seat's device is still busy (OtherDevices). It
+//    also reads whether devices are still to come.
+// 4. A device steps aside. It takes one from the count, only while the count is
+//    above one, in a compare-and-swap loop. Its seat then shows no time.
+// 5. A device leaves. It frees its seat, and takes one from the count unless it
+//    had stepped aside.
+// 6. A device that steps aside or leaves wakes the devices that wait on the
+//    feed. It does so after it has changed the count and the seat, so a device
+//    that wakes sees the change.
 
 #include "umbra/contract/pass/takers.h"
 

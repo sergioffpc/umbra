@@ -4,26 +4,26 @@
 // How a render node's feed hands the passes of its blocks to its devices.
 // include/umbra/contract/pass/blocks.h explains blocks.
 //
-// 1. BlockFeed::Take cuts a batch from the front of the first block, under
-//    the feed's lock. TakeFromFront drops the block once it is empty.
-//    When the feed holds nothing and has not ended, Take waits to be woken:
-//    by Give, Stop, Leave or Nudge.
-// 2. Leave, like Stop, has every Take give nothing. Leave keeps the blocks,
-//    though. The first block is cut where the devices stopped.
-// 3. TakeOrIdle is about to wait for the first time. It releases the lock
-//    and has the device hand its film over (FeedIdle). Then it
-//    looks again, since a block may have come meanwhile.
-// 4. With a board, a feed that holds nothing and has not ended looks at the
-//    board before it waits:
-//    a. While another feed of the frame holds passes, Take gives none. The
-//       device then renders that product meanwhile. The device first hands
-//       its film over, as before a wait.
-//    b. The feed posts each change of what it holds on the board. It takes
-//       its own lock, then the board's.
-//    c. Nudge wakes a waiting Take, which looks at the board again.
-// 5. A device that refuses the passes at hand waits in AwaitChange. It
-//    hands its film over first, as before any wait. Give, OnTakersChanged,
-//    the end of the feed, and the take of the last pass held wake it.
+// 1. A device takes a batch (Take). Under the feed's lock, it cuts the batch
+//    from the front of the first block, and drops the block once it is empty.
+//    When the feed holds nothing and has not ended, the device waits. Give,
+//    Stop, Leave and Nudge wake it, and it looks again.
+// 2. Before its first wait, the device hands its film over (TakeOrIdle). It
+//    lets go of the lock for that. Then it looks again, since a block may have
+//    come meanwhile.
+// 3. The feeds of a frame may share a board. Then:
+//    a. Each feed writes on the board how many passes it holds, each time that
+//       changes. It takes its own lock, then the board's.
+//    b. A device that finds its feed empty reads the board before it waits. If
+//       another feed holds passes, Take gives none, and the device goes on to
+//       that product. It hands its film over first, as before a wait.
+//    c. Nudge wakes the devices that wait, so that they read the board again.
+// 4. A device that stepped aside waits in AwaitChange. It hands its film over
+//    first, as before any wait. It wakes when a block comes, when the devices
+//    that take change, when the feed ends, and when the last pass held is
+//    taken.
+// 5. Stop and Leave both end the feed at once. Stop drops the blocks, and Leave
+//    keeps them.
 
 #include "umbra/contract/pass/blocks.h"
 

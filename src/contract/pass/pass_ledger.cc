@@ -1,27 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the pass ledger of a product frame moves its passes. Where each pass
-// is, and why, is in include/umbra/contract/pass/pass_ledger.h.
+// How the pass ledger moves passes from place to place.
+// include/umbra/contract/pass/pass_ledger.h says what the places are.
 //
-// 1. A block comes from the first returned range, cut to the block's size.
-//    With no returned range, the block comes from the counter. The counter
-//    cuts it as it cuts a device's batch.
-// 2. The ledger moves the passes:
-//    a. the render node that receives a block adds it to what it holds;
-//    b. a folded film takes its ranges off what its render node holds;
-//    c. a render node that is gone moves all it holds to the returned
-//       ranges.
-// 3. Taking ranges off a list cuts each range by the ranges that overlap it.
-//    Both lists are sorted and disjoint.
-// 4. A film's ranges are held when each of them lies inside one range the
-//    render node holds. Held ranges never touch, so no range of a film
-//    spans two of them. One walk over both sorted lists checks every
-//    range, so the check costs the sum of their lengths.
-// 5. A pass is in one place at a time. So a block handed out adds all its
-//    passes to what the render node holds. The passes a render node returns
-//    all add to the returned ranges too. The code asserts both, since a pass
-//    counted twice would weigh its samples twice.
+// 1. Handing out a block. The block comes from the first range of returned
+//    passes, cut to the block's size. With none returned, it comes from the
+//    counter, which cuts it as it cuts a device's batch.
+// 2. Moving the passes:
+//    a. A block handed out is added to what its render node holds.
+//    b. The passes of a folded film are taken off what their render node holds.
+//    c. All that a lost render node holds goes to the returned passes.
+//    d. When a render node loses only some passes, those of them that it holds
+//       go to the returned passes.
+// 3. Checking a film (IsHolding). Does the render node hold every pass that the
+//    film names? Both are sorted lists of ranges. Two ranges that the render
+//    node holds never touch, or they would be one. So each range of the film
+//    has to lie inside a single range held. One walk along both lists checks
+//    them all, and its cost is the two lengths added up.
+// 4. Checking the ledger itself. A pass is in one place at a time. So a block
+//    adds all its passes to those its render node holds, and the passes that a
+//    render node gives back all add to the returned ones. The code asserts
+//    both. A pass that was in two places would be rendered twice, and its
+//    samples would count twice in the image.
 
 #include "umbra/contract/pass/pass_ledger.h"
 

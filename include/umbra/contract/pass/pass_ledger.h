@@ -1,51 +1,64 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The pass ledger records where every sample pass of a product frame is,
-// while the coordinator node hands the passes out. This file owns the held and
-// returned passes.
+// Where every sample pass of a product frame is, while the coordinator node
+// hands the passes out. A product frame is one render product of one frame, and
+// a pass is one sample of every pixel
+// (include/umbra/contract/pass/pass_counter.h). This file owns the pass ledger.
 //
-// A pass leaves the product frame's counter in a block of passes, to one
-// render node (include/umbra/contract/pass/pass_counter.h). The render node
-// holds the pass until a partial film holding it folds into the product film
-// (include/umbra/contract/film/product_film.h). Only then is the pass safe
-// from the loss of the render node.
+// The problem. The coordinator node hands the passes to render nodes, which are
+// other processes, often on other machines. A machine may lose its power or its
+// network at any time. The passes it had are then rendered by nobody, and the
+// image would lack them. If they are handed out again, no pass may count twice.
 //
-// A render node that is lost, or that leaves, renders nothing more. So every
-// pass it holds returns to the ledger:
+// The solution. The coordinator node writes down where each pass is. A pass is
+// in exactly one of four places:
 //
-// - the passes of its blocks that it has not rendered;
-// - the passes it rendered and sent in no partial film;
-// - the passes of a partial film cut short, which the double-buffered fold
-//   discards.
+// 1. Not handed out: still in the counter.
+// 2. Held by one render node. The coordinator node gave it the pass in a block
+//    (include/umbra/contract/pass/blocks.h), and no film with it has folded.
+// 3. Returned: the render node that held it is lost, and no other has it yet.
+// 4. Folded: a film that holds the pass has reached the coordinator node, which
+//    added it to the product film (include/umbra/contract/film/product_film.h).
+//    Only now is the pass safe.
 //
-// A GPU of a render node may fail as it renders, while the render node
-// renders on
-// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md). The
-// passes lost with that device's film return the same way, and the render node
-// keeps holding its others.
+//   counter ──block──▶ held by a render node ──film folds──▶ folded
+//                        ▲              │
+//                      block            │ render node lost, or leaves
+//                        │              ▼
+//                        └── returned ◀─┘
 //
-// The coordinator node hands out a returned pass before any new one. The other
-// render nodes then render the lost passes while they render the product
-// frame. A returned pass renders once, because it leaves the ledger again
-// only after it is back.
+// For example, a product of 8 passes goes to two render nodes, 1 and 2, and 1
+// is lost:
 //
-//   counter ──block──► held by render node r ──film folds──► folded
-//      ▲                     │
-//      └──── returned ◄──────┘ r lost, or leaves
+//   what happens                counter   node 1   node 2   returned   folded
+//   the start                   0–7
+//   a block of 4 for node 1     4–7       0–3
+//   a block of 4 for node 2               0–3      4–7
+//   a film with pass 0 folds              1–3      4–7                 0
+//   render node 1 is lost                          4–7      1–3        0
+//   the next block, for node 2                     1–7                 0
 //
-// A pass is in exactly one place at a time:
+// What returns. A lost render node renders nothing more, and so does one that
+// leaves. So all that it holds returns:
 //
-// 1. not yet handed out;
-// 2. held by one render node;
-// 3. returned;
-// 4. folded.
+// - the passes that it has not rendered;
+// - the passes that it rendered, and sent in no film;
+// - the passes of a film that was cut short on its way. The coordinator node
+//   drops such a film whole.
 //
-// So when nothing is left to hand out and no render node holds a pass,
-// every pass is folded. No pass can come back after that.
+// A GPU of a render node may fail while the rest of that render node goes on
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md). Then
+// only the passes that the GPU lost return.
 //
-// A product frame resumed from a checkpoint starts with the passes of the
-// checkpoint's film folded. Its counter hands out only the others.
+// Returned passes go out before new ones, so the other render nodes render them
+// while they are still at work on the product.
+//
+// The end. When nothing is left to hand out, and no render node holds a pass,
+// all passes are folded. None can return after that.
+//
+// A product frame that goes on from a checkpoint starts with the passes of the
+// checkpoint's film folded.
 
 #pragma once
 
@@ -63,9 +76,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 
-// The passes of one product frame, as the file description says. A render
-// node is named by its id in the run. The class is not thread-safe.
-// Only the coordinator node's receiving thread calls it.
+// The ledger of one product frame, as the file description says. A render node
+// is named by its id in the run. The class is not thread-safe: only the
+// coordinator node's receiving thread calls it.
 class PassLedger {
  public:
   // The ledger of a product frame of `samples_per_pixel` passes, with none
@@ -80,9 +93,9 @@ class PassLedger {
       : counter_(samples_per_pixel, folded, nullptr) {}
 
   // Hands `render_node` a block of at most `size` passes, and `size` is at
-  // least 1. The render node then holds the block. The block is consecutive
-  // passes of the first returned range, if any, or else the counter's next.
-  // The block is empty when neither has a pass.
+  // least 1. The render node then holds them. The block comes from the first
+  // range of returned passes, or from the counter when none are returned. It is
+  // empty when neither has a pass.
   [[nodiscard]] film::PassBatch Take(base::identity::RenderNodeId render_node,
                                      base::quantity::PassCount size);
 

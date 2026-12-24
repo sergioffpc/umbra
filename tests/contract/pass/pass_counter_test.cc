@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests the counter that devices take their sample passes from
-// (include/umbra/contract/pass/pass_counter.h). The counter is right when
-// these hold:
+// Tests of the loop that devices take their sample passes with
+// (PassCounter::ForEachBatch, include/umbra/contract/pass/pass_counter.h).
+// Every pass has to be rendered once, even when a device fails or steps aside.
+// So these have to hold:
 //
-// - A device that fails to hand its film over before a wait renders no
-//   batch it takes after, and that batch goes back to the feed. So no pass
-//   a failed device took is held for good.
-// - A slower device that refuses the passes left leaves them to the faster
-//   one. On a counter of its own, it leaves the product. On a feed, it
-//   hands its film over, as when no pass is at hand, and waits.
-// - A device that refused takes the passes once the faster device leaves.
-// - A device that starts a product ahead of the devices the counter expects
-//   takes one pass first.
+// - When a device fails to hand its film over before a wait, it renders no
+//   batch after. A batch that it took meanwhile goes back to the feed, so no
+//   pass stays with a failed device.
+// - A slower device leaves the last passes to a faster one. With no feed, it
+//   leaves the product. With one, it hands its film over, as when it finds no
+//   pass, and waits.
+// - A device that waits so takes the passes once the faster device leaves.
+// - A device that starts a product before the others takes one pass first.
 //
-// The tests give the devices their times per pass before they render. The
-// batches' own times, read from the clock, change no decision.
+// The tests set the devices' times per pass before they render. The times of
+// the batches themselves come from the clock, and change no decision.
 
 #include "umbra/contract/pass/pass_counter.h"
 
@@ -187,9 +187,9 @@ TEST(PassCounterTest, ASlowerDeviceLeavesTheTailToTheFasterOne) {
   EXPECT_EQ(fast.log().passes(), PassCount(16));
 }
 
-// A refused batch on a feed counts as none at hand. The slower device hands
-// its film over, and waits. It takes nothing of what the faster device
-// renders, and leaves once the feed ends.
+// On a feed, a device that steps aside does as one that finds no pass: it hands
+// its film over, and waits. The slower device takes nothing of what the faster
+// device renders, and leaves once the feed ends.
 TEST(PassCounterTest, ARefusedBatchOnAFeedCountsAsNoneAtHand) {
   BlockFeed feed;
   feed.Give(Passes(0, 16));
@@ -219,8 +219,9 @@ TEST(PassCounterTest, ARefusedBatchOnAFeedCountsAsNoneAtHand) {
   EXPECT_EQ(fast.log().passes(), PassCount(16));
 }
 
-// The limit goes when the faster device leaves. The faster device fails on
-// its first pass. The slower device, alone, then takes the other 15.
+// A device that stepped aside takes the passes once the faster device leaves.
+// The faster device fails on its first pass. The slower device, alone, then
+// takes the other 15.
 TEST(PassCounterTest, ADeviceThatRefusedTakesOnceTheFasterLeaves) {
   BlockFeed feed;
   feed.Give(Passes(0, 16));
