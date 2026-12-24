@@ -2366,8 +2366,9 @@ LINT = Command(
                 " runs it too. comment-only reads"
                 " --since, origin/develop by default, and compares HEAD with"
                 " its merge base. It fails when a C++ file's tokens change, or"
-                " a Python file's syntax tree without its docstrings. A change"
-                " to any file but Markdown fails it too. The other checks"
+                " a Python file's syntax tree without its docstrings, or a"
+                " CMake file's code without its comments. A change to any"
+                " other file but Markdown fails it too. The other checks"
                 " ignore --since."
             ),
         ),
@@ -2599,8 +2600,8 @@ AUDIT = Command(
                 ),
             ),
             details=(
-                "The debug and release trees have the GPU module, except on"
-                " arm64, which does not build it; no ELF file needs a GCC"
+                "The debug and release trees have the GPU module; no ELF"
+                " file needs a GCC"
                 " runtime; none needs the CUDA driver unless it is a module"
                 " loaded at run time."
             ),

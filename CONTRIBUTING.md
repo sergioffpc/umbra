@@ -1402,14 +1402,14 @@ say what the code used to do.
 - String literals are code, such as the messages of logs, errors and
   asserts. A pull request that only rewrites prose leaves them as they are.
 - Comments in CMake, shell, Docker and YAML follow their own rules above.
-  The comment-only guard does not accept a change to them.
+  Of these, the comment-only guard accepts a change to CMake comments alone.
 
 **Checks.**
 
 | Command | What it does | Fails |
 |---|---|---|
 | `python3 -m forge lint --only tense` | Finds issue numbers in code, phrases about the past or the future, and `TODO` markers ([Style and lint](#style-and-lint)). The pre-commit hook and CI run it too. | Yes |
-| `python3 -m forge lint --only comment-only --since origin/develop` | Compares the branch with its merge base. Any change to code fails it: a C++ file's tokens, or a Python file's syntax tree without its docstrings. So does a change to any file but Markdown. | Yes |
+| `python3 -m forge lint --only comment-only --since origin/develop` | Compares the branch with its merge base. Any change to code fails it: a C++ file's tokens, a Python file's syntax tree without its docstrings, or a CMake file's code without its comments. So does a change to any other file but Markdown. | Yes |
 
 A pull request that only rewrites prose runs the comment-only guard. Its
 description lists each concept it explains, with its drawing if it has one.

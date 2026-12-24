@@ -299,8 +299,8 @@ CI's `bench-umbra` job runs in the `nightly` and `release` profiles (see
 [Continuous integration](../docs/maintaining.md#continuous-integration)).
 Those are the nightly run on `develop`, a release or hotfix pull request into
 `main`, and the dispatched runs of both profiles. It runs on no pull request
-into `develop` and on no push. So the history of `develop` holds at most one
-point per day. The job runs these steps:
+into `develop` and on no push. So the history of `develop` gains one point
+per nightly run, and one per run dispatched on it. The job runs these steps:
 
 1. It runs the smoke suite, which finds a case that crashes.
 2. It runs the quick suite.

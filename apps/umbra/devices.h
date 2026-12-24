@@ -37,7 +37,6 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/cpu_topology.h"
-#include "umbra/coordinator/image/denoiser.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/frontend/session/session.h"
@@ -120,10 +119,6 @@ struct CreatedDevices {
   std::vector<std::unique_ptr<device::pipeline::Device>> owned;
   // The devices of `owned`, in its order. The render commits to them.
   std::vector<device::pipeline::Device*> devices;
-  // The GPUs among the devices, in the form that the denoiser takes
-  // (include/umbra/coordinator/image/denoiser.h). Nothing reads them: the
-  // coordinator node denoises on the CPU.
-  std::vector<coordinator::image::Gpu> gpus;
 };
 
 // Creates the devices that `chosen` names, in its order, for a render to

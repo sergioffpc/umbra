@@ -217,11 +217,6 @@ std::expected<CreatedDevices, Error> CreateDevices(
       return std::unexpected(made.error());
     }
     Own(*std::move(made), created);
-    // Keeps the GPU in the form that the denoiser takes.
-    if (const auto* const ordinal =
-            std::get_if<base::identity::CudaOrdinal>(&device.id)) {
-      created.gpus.push_back({.cuda_ordinal = *ordinal, .name = device.name});
-    }
   }
   return created;
 }
