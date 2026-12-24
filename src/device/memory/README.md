@@ -1,16 +1,24 @@
 # memory
 
-The `memory` module holds how a device keeps, by id, the prims that its
-commits give it. Every device applies the ids of a change set the same way,
-and words what goes wrong in the same message. The module also holds two
-things a device derives from the prims it keeps. One is the decision to
-keep, refit or rebuild an acceleration structure. The other is the camera
-model of a render product.
+The `memory` module keeps what a device was given of the scene. Each device
+holds a copy of every prim in its own memory. A prim is one thing of the scene,
+such as a mesh, a light or a camera. A number, its id, names it. At each commit,
+a device receives a change set: the prims added, updated and removed. The module
+says how a change set applies to what the device holds, so that every device
+does it in the same way, and fails with the same message.
 
-The CPU and GPU devices share the module. `cpu` links it. The GPU module
-sees its headers, and builds `held_prims.cc` and `accel_update.cc` in.
-`validation` holds what it checks in the module's id tables. The module
-depends on these modules:
+The module also holds two things that a device works out from its prims:
+
+- what to do with a mesh's acceleration structure when the mesh changes. This
+  structure is a tree of boxes around the triangles, through which a ray finds
+  what it meets without testing every triangle;
+- the camera model of a render product, which says how rays leave the camera.
+
+The CPU and GPU devices share the module. `cpu` links it. The GPU module is a
+library of its own, and links no other module of umbra. It includes the headers,
+and compiles `held_prims.cc` and `accel_update.cc` for itself. `validation`
+keeps its records of the prims in the module's tables. The module depends on
+these modules:
 
 - `prim`, for the ids, the change sets and the cameras;
 - `product`, for the frame parameters that name a product's camera;
@@ -21,43 +29,44 @@ depends on these modules:
 
 Public headers (`include/umbra/device/memory/`):
 
-- `id_table.h`: header-only, for the GPU module too.
-  - `IdTable` holds the prims of one kind that a device holds, by id. Each
-    prim stays at one address until its id is removed.
-  - `ApplyIds` is how every device applies the ids of a change set to an
-    `IdTable`. It drops the ids removed. It checks that the table holds each
-    id updated, once. It then holds each id added, which must be free, with
-    a value made anew for the device to fill. Every id is below the count
-    of its kind, an `IdCount`.
-  - `ApplyIds` fails with an `IdError`: the rule broken, an `IdFault`, and
-    the id.
-- `held_prims.h`: how the CPU and GPU devices word what goes wrong with the
-  prims they hold, and find and tabulate them by id.
-  - `MessageOf` words an `IdError` as the prim's kind, its id and the rule
-    it breaks ("prototype 7 is updated twice").
-  - `ApplyKindIds` applies a kind's ids with that message.
-  - `HeldIn` finds a held prim, or says it is not held.
-  - `ValuesById` lays out a value per id, such as each light's color. It
-    takes a fallback for an id that nothing holds.
+- `id_table.h`: header-only, for the GPU module too. It explains how the ids of
+  a change set apply.
+  - `IdTable` holds the prims of one kind by id. The value of a prim stays at
+    one address until its id is removed.
+  - `ApplyIds` applies the ids of a change set to an `IdTable`, in three steps:
+    1. It drops the ids removed.
+    2. It checks that the table holds each id updated, and that none comes
+       twice.
+    3. It holds each id added, which must be free, with a new value for the
+       device to fill.
 
-  A change set whose ids do not apply fails the CPU and GPU devices with the
-  same message. The GPU module builds `held_prims.cc` in.
-- `accel_update.h`: `PlanAccelUpdate`, how every device decides, at an
-  update, to keep, refit or rebuild a prototype's acceleration structure,
-  and why. It rebuilds the structure in four cases:
-  - the topology changes;
-  - the structure was built for tracing alone;
-  - the number of motion samples or of points changes;
-  - the structure was refitted `kMaxRefits` times in a row, 8. Every refit
-    loosens its bounds.
+    Every id must be below the count of its kind, an `IdCount`.
+  - `ApplyIds` fails with an `IdError`: the rule broken, an `IdFault`, and the
+    id.
+- `held_prims.h`: what the CPU and GPU devices share when they use their tables.
+  - `MessageOf` puts an `IdError` into words: "prototype 7 is updated twice".
+  - `ApplyKindIds` applies the ids of one kind, and fails with that message.
+  - `HeldIn` finds a held prim, or fails with the message that it is not held.
+  - `ValuesById` makes a list with one value per id, such as each light's color.
+    It takes a value for the ids that no prim holds.
+- `accel_update.h`: `PlanAccelUpdate`, which decides whether a device keeps,
+  refits or rebuilds a prototype's acceleration structure. A refit resizes the
+  boxes of the tree. A rebuild sorts the triangles into boxes afresh. The file
+  explains all three, and what an acceleration structure is. A device keeps the
+  structure when neither the triangles nor the points changed. It rebuilds the
+  structure in four cases, and otherwise refits it:
+  - the topology changed, that is, the triangles;
+  - the points changed, and the structure was built for tracing alone;
+  - the number of motion samples or of points changed;
+  - the structure was refitted `kMaxRefits` times in a row, which is 8. The
+    boxes may become looser with each refit.
 
-  Each device builds, refits and logs in its own way. The GPU module builds
-  `accel_update.cc` in.
-- `frame_camera.h`: `FrameCameraModel`, the camera model of a render
-  product. It finds the frame's camera in a device's id table, by the id
-  that the frame parameters name. A device makes the model once per product,
-  before it renders the product. `MakeCameraModel` of `camera` makes the
-  model of one camera (`include/umbra/render/backend/camera/camera_model.h`).
-  The header is host code, and no single-source file includes it.
+  Each device builds, refits and logs in its own way.
+- `frame_camera.h`: `FrameCameraModel`, which makes the camera model of a render
+  product. It finds the product's camera in a device's table, by the id that the
+  frame parameters give. A device calls it once per product, before it renders
+  the product. `MakeCameraModel` of `camera` does the work for one camera
+  (`include/umbra/render/backend/camera/camera_model.h`). The header is host
+  code, and no single-source file includes it.
 
 The tests are in `tests/device/memory/`.

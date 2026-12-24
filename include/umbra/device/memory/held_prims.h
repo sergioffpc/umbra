@@ -1,39 +1,50 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the devices that render word what goes wrong with the prims they
-// hold, and how they find and tabulate those prims by id. The CPU devices
-// and the GPU module both call this file. So a change set whose ids do not
-// apply fails both with the same message, and both lay out their tables by
-// id alike. The GPU module links no umbra module, so it builds
-// held_prims.cc in.
+// Three things that every device that renders does with the prims it holds: it
+// looks one up by id, it says in words what is wrong with an id, and it makes
+// lists with one value per id. A prim is one thing of the scene, such as a mesh
+// or a light, and an id is the number that names it
+// (include/umbra/device/memory/id_table.h).
 //
-// The committer runs the change set check on a change set before any
-// device commits it. That check words what it finds in its own messages
-// (include/umbra/device/validation/change_set_check.h). The rules by which a
-// change set's ids apply, and the faults that break them, are in
-// include/umbra/device/memory/id_table.h.
+// Why they are shared. A CPU device and a GPU device each hold a copy of the
+// same prims, and receive the same changes. When an id does not fit, both
+// should say the same thing, and both should lay out their lists alike. So both
+// call this file. The part of umbra that runs the GPUs is a library of its own,
+// the GPU module, and links no other module of umbra. It compiles held_prims.cc
+// for itself (src/device/gpu/README.md).
 //
-// Messages. A device names a prim in a message by its kind and its id, as
-// "prototype 7". An id is meaningful only within its kind
-// (include/umbra/contract/prim/change_set.h). An id fault reads as the kind,
-// the id and the rule it breaks: "prototype 7 is updated twice". Each device
-// that renders fails its commit at the first fault. The messages are
-// strings, which cross the GPU module's ABI as they are. A CPU device fails
-// with them as kInternal errors. A fault means that the render delegate and
-// the device disagree on what the device holds.
+// Messages. A device names a prim by its kind and its id, as "prototype 7". The
+// id alone would not do: each kind counts its ids from 0, so there may be a
+// light 7 too. When an id breaks a rule of
+// include/umbra/device/memory/id_table.h, the message is the kind, the id and
+// the rule: "prototype 7 is updated twice". The device fails its commit at the
+// first such id. The message is a string, because a string is all that the GPU
+// module returns for an error. A CPU device makes an error of kind kInternal
+// from it, which stands for a fault in umbra itself.
 //
-// Tables by id. A device's render reads some values by id, such as the
-// color of each light or the base color of each material. The device lays
-// them out at the commit as one value per id, indexed by the id. So a
-// lookup is an index, with no search. The ids are dense, so the table is
-// about as long as the prims of the kind. An id that no prim holds keeps a
-// value that stands for none.
+// When the device component logs at debug level, the change set check finds
+// such a fault before any device does, and words it in its own way
+// (include/umbra/device/validation/change_set_check.h). Otherwise the device is
+// the first to notice.
 //
-// This file does not count the bytes a device holds, since no walk of the
-// tables sees them all. A CPU device sums its copies, its BVHs and what
-// Embree holds for it (src/device/cpu/commit.h). A GPU device takes the
-// count that the CUDA bridge keeps of every buffer it allocated
+// Lists by id. While it renders, a device needs a few values of a prim again
+// and again, such as the color of a light. The device copies them, at each
+// commit, into a list with one value per id. A lookup is then one step: the
+// color of light 2 is entry 2. An id that no prim holds gets a value that
+// stands for none. For example, with four light ids, of which 0 and 2 are held:
+//
+//   id       0      1       2       3
+//   color    red    black   white   black
+//
+// Black stands for no light. Ids are reused, so the list is about as long as
+// the number of prims of the kind.
+//
+// Memory. This file does not count the bytes that a device holds, since the
+// tables do not show them all. A CPU device adds up its copies and its
+// acceleration structures, with what Embree, the library that traces its rays,
+// holds for it (src/device/cpu/commit.h). A GPU device takes the count that
+// umbra's CUDA bridge keeps of every buffer it allocated
 // (src/device/gpu/backend/device.h).
 
 #pragma once
@@ -54,7 +65,7 @@ namespace umbra::device::memory {
 
 // The kinds of prims a change set gives, each with ids of its own.
 enum class PrimKind : std::uint8_t {
-  // A mesh with its instances, a Prototype.
+  // A mesh with the instances that place it, a Prototype.
   kPrototype,
   // A UsdLux light, a Light.
   kLight,
@@ -102,10 +113,10 @@ template <typename T, typename Id>
   return &value;
 }
 
-// A value per id below `count`, indexed by id. The value is `value_of` of
-// what `table` holds under the id, called as Value(const T&). It is `none`
-// for an id the table holds nothing under. An id held at or past `count`
-// is left out.
+// Makes a list with one value per id below `count`, indexed by id. For an id
+// that `table` holds, the value is what `value_of` returns for the held T. It
+// is called as Value(const T&). For any other id, the value is `none`. An id
+// held at or past `count` is left out.
 template <typename Value, typename T, typename Id, typename ValueOf>
 [[nodiscard]] std::vector<Value> ValuesById(const IdTable<T, Id>& table,
                                             contract::prim::IdCount<Id> count,

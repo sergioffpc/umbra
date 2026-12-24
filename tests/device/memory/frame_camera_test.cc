@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a device finds the camera model of a render product among
-// the cameras it holds (include/umbra/device/memory/frame_camera.h). The device
-// makes the model from the frame's camera when its table holds that camera.
-// The device makes no model when the table does not.
+// Tests of how a device finds the camera of a render product among the cameras
+// it holds, and makes its camera model, which says how rays leave the camera
+// (include/umbra/device/memory/frame_camera.h). When the device holds the
+// camera, the model is of that camera. When it does not, there is no model, so
+// the device cannot render through the wrong one.
 
 #include "umbra/device/memory/frame_camera.h"
 
@@ -49,8 +50,9 @@ contract::product::FrameParameters FrameOf(contract::prim::CameraId camera) {
   };
 }
 
-// The model comes from the frame's camera. The table holds an
-// orthographic camera, so the model is orthographic.
+// The model comes from the frame's camera. The table holds an orthographic
+// camera, whose rays all run side by side, so the model is orthographic. A
+// model made from nothing would not be.
 TEST(FrameCameraModelTest, MakesTheModelOfTheFramesCamera) {
   IdTable<contract::prim::Camera, contract::prim::CameraId> cameras;
   cameras.Reserve(contract::prim::IdCount<contract::prim::CameraId>(2));

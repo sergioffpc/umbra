@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The words of the messages the CPU and GPU devices fail a commit with. See
-// include/umbra/device/memory/held_prims.h for how a device names a prim.
+// The words of the messages with which the CPU and GPU devices fail a commit
+// when an id does not fit. See include/umbra/device/memory/held_prims.h for how
+// a device names a prim.
 //
-// 1. One word names a kind, in the singular.
-// 2. An id fault reads as the kind, the id and the phrase of its IdFault.
-//    The phrase ends the sentence. Each rule of
-//    include/umbra/device/memory/id_table.h has one phrase.
+// A message is one sentence in three parts:
+//
+//   prototype    7     is updated twice
+//   the kind     id    the rule that the id breaks
+//
+// Each kind has one word, in the singular. Each rule, an IdFault of
+// include/umbra/device/memory/id_table.h, has one phrase, which ends the
+// sentence.
 
 #include "umbra/device/memory/held_prims.h"
 

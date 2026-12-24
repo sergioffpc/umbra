@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the table that a device holds its prims in by id, and of how a
-// change set's ids apply to it (include/umbra/device/memory/id_table.h). A
-// device's copy matches the render delegate's prims only if every id applies by
-// the rules:
+// Tests of the table in which a device keeps its prims by id, and of how the
+// ids of a change set apply to it (include/umbra/device/memory/id_table.h). A
+// device renders the right scene only when its table holds the same prims as
+// the render delegate, which reads the scene. That holds when every id applies
+// by the rules:
 //
 // - removals first;
 // - then updates of held ids, each once;
@@ -12,8 +13,8 @@
 // - every id below its kind's count;
 // - values that stay at their addresses as the table grows.
 //
-// The tests check each rule on its own. They check both the change it makes
-// and the fault it reports when broken, with the id the fault names.
+// The tests check each rule on its own. They check the change it makes, and
+// the fault it reports when broken, with the id that the fault names.
 
 #include "umbra/device/memory/id_table.h"
 
@@ -97,8 +98,9 @@ void ExpectFault(const IdStatus& status, IdFault fault, std::uint32_t key) {
 }
 
 // Expects `table` to have room for the ids below `count`, and for no other.
-// Adding to a copy of the table finds it out. The last id below `count` is
-// no fault of range, and `count` is.
+// The table does not tell its size, so the function tries to add to a copy of
+// it. The last id below `count` must not fail with kOutOfRange, and the id
+// `count` must.
 void ExpectRoomFor(Table table, std::uint32_t count) {
   if (count > 0) {
     const IdStatus last = table.Add(contract::prim::LightId{count - 1}, "last");
