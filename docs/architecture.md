@@ -1977,318 +1977,508 @@ destroys them once it is finished
 
 ### A distributed render
 
+Rendering an image may take one machine hours. Several machines finish it
+sooner when each renders some of its samples. But they share no memory, so
+something has to say who renders what, and add the results up.
+
+umbra gives that work to one process, the **coordinator node**, which renders
+nothing itself. The others, the **render nodes**, render. Together they are a
+**cluster**. It works the same on one machine and on several:
+
+- `umbra render` is the coordinator node. It also forks a render node of its
+  own, unless `--devices=none`.
+- With `--cluster=<name>`, every `umbra join --cluster=<name>` that finds it
+  joins the run too, at any time.
+
+The two exchange few things:
+
+- **The scene** does not cross the network. The coordinator node sends its
+  path, and each render node opens the files itself. An open scene is a
+  **stage**. Its **stage identity** tells whether both ends opened the same
+  scene.
+- **The work** is cut into sample passes. A **sample pass** is one sample of
+  every pixel of a product, one image file of a frame. A **block** is a range
+  of passes.
+- **The results** come back as partial films. A **partial film** is the mean,
+  for each pixel, of the passes that a render node rendered since its last
+  one. A render node sends one about every **T**, its film interval.
+
 ```text
- coordinator node: umbra render --cluster=studio   render node: umbra join --cluster=studio
- ───────────────────────────────────────────────   ───────────────────────────────────────────────
- listen on every address, or --interface's         search for the coordinator node of studio by mDNS
-   and the loopback; announce studio               (see Finding the coordinator node); one at an
-                                                     address of its own: connect to 127.0.0.1
- accept: welcome, number 1, 2, ...  ◄───────────── hello: build, host
- challenge: has a token, nonce Nc   ─────────────► answer: has a token, nonce Nr,
- check the proof in constant time   ◄─────────────   HMAC(token, Nc ‖ Nr ‖ hello)
- verdict: accepted, HMAC(token,     ─────────────► check the coordinator node's proof
-   Nr ‖ Nc); or refused, saying why
- kRun: scene, settings, frames,     ─────────────► open the stage by the same path [load]
-   the frame in progress
- accept when its stage is the       ◄─kReady────── devices, the stage's identity
-   coordinator node's (kAccepted), refuse
-   saying what differs (kRefused)
- kFrame N, its products' paths      ─────────────► commit N, synced ahead, on each device
-                                    ◄─kCommitted────── each device fit or sat out; each
-                                                     product's view of N
- blocks of rate × T passes, and T,  ◄─request────── while it holds fewer passes than its
-   T chosen from its films' costs   ──block───────► devices that fit; devices render them
- kFilmSend once the product film   ◄─ready──────── a partial film due every T of its
-   is free                          ──send────────► last block, by swap and zero, header
- fold it; its cost, from kFilmSend  ◄─chunks───────   then chunks
-   to its fold, chooses T again
- kFrame N+1, and N's write          ─────────────► commit N+1, sync N+2
-                                    ◄─kFigures────── N's figures
- heartbeats both ways, every second
- kEnd, after the last frame         ─────────────► its last figures; destroy the devices;
-                                                     search for the next coordinator node
- SIGINT or SIGTERM on the render node: its devices finish their batches, its
-   films go out, then kBye with its figures; it exits
+ coordinator node                        render node
+ umbra render --cluster=studio           umbra join --cluster=studio
+ ─────────────────────────────           ───────────────────────────
+ connecting
+   listen on TCP; announce studio        search for studio by mDNS
+                                  ◄────  connect; hello: build, host
+   check the build
+   welcome: build, number 1, 2 …  ────►  check the build
+   challenge: nonce Nc            ────►
+                                  ◄────  answer: nonce Nr, proof
+   check the proof
+   verdict: accepted, proof       ────►  check the proof
+                                         create the devices
+ joining
+   kRun: scene, settings, frames  ────►  open the stage
+                                  ◄────  kReady: devices, stage identity
+   compare the identities
+   kAccepted, or kRefused: why    ────►
+ each frame N
+   kFrame: the products of N      ────►  commit N on each device;
+                                           sync N+1 meanwhile
+                                  ◄────  kCommitted: the devices that fit
+                                  ◄────  kBlockRequest: more passes
+   kBlock: passes, and T          ────►  render them
+                                  ◄────  kFilmReady: a partial film is due
+   kFilmSend, once the product
+     film is free                 ────►
+                                  ◄────  kFilmHeader, kFilmChunk …
+   fold the film; choose T again
+   kFrame: the products of N+1    ────►  commit N+1; sync N+2
+   denoise and write N            ◄────  kFigures: what N took
+ the end
+   kEnd, after the last frame     ────►
+                                  ◄────  kFigures: of the last frame
+   close the connection           ────►  free the stage and the devices;
+                                           search for the next one
+
+ both ways, from kRun on: kHeartbeat, every second
 ```
 
-A distributed render is one coordinator node and the render nodes that join
-it. It works the same on one machine and on several. `umbra render` forks a
-render node of its own, unless `--devices=none`. Every render node of its
-cluster, `umbra join`, joins it too. [Level 2: a coordinator node and its
-render nodes](#level-2-a-coordinator-node-and-its-render-nodes) tells what
-each side does. It covers the identity check, the blocks, the films and
-their fold, losses and leaving, and figures and progress. The messages are
-in `include/umbra/network/protocol/protocol.h`.
+A name such as `kRun` is a kind of message. The exchange from
+`kBlockRequest` to `kFilmChunk` repeats until the frame has every pass.
+`include/umbra/network/protocol/protocol.h` owns the messages. [Level 2: a
+coordinator node and its render
+nodes](#level-2-a-coordinator-node-and-its-render-nodes) tells what each side
+does with them: the identity check, the blocks, the films and their fold,
+losses and leaving, and the figures.
 
-Before the run, a cluster with a cluster token admits only the machines
-that hold it
-([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)):
+**The cluster token.** Any machine that reaches the coordinator node can open
+a connection to it. A stranger could send back wrong pixels, or play the
+coordinator node. So the machines of a cluster may hold a secret, the cluster
+token
+([ADR 0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)).
+Each end proves to the other that it holds the token, before the run crosses:
 
-- After the welcome, each end proves it holds the cluster token. The proof
-  is the HMAC-SHA-256 of the other end's nonce, drawn for this connection
-  (`include/umbra/network/transport/token.h`).
-- So the token never crosses the network. An answer recorded on one
-  connection is worthless on the next.
-- Both ends refuse a token on one end alone, or a wrong proof. Each names
-  why.
-- Without a token on either end, the cluster is open. Both commands warn
-  of it at startup.
+1. Each end draws a **nonce**, 32 random bytes for this one connection, and
+   sends it to the other.
+2. Each end answers with the HMAC-SHA-256, keyed with the token, of a label
+   that says which end it is and of both nonces. The render node's covers its
+   hello too. Only a holder of the token can compute it.
+3. Each end computes the other's proof itself, and compares the two in
+   constant time.
+
+So the token never crosses the network, and a proof recorded on one
+connection is wrong on the next. When only one end holds a token, or a proof
+is wrong, both ends refuse, and each says why. When neither holds one, the
+cluster is open to any machine. `umbra render --cluster` and `umbra join` warn
+of it as they start.
 
 The token comes from `UMBRA_CLUSTER_TOKEN`, or from the file of
-`--cluster-token-file`. Only the file's owner may access it. `umbra render`
-reads the token before its fork, so its render node holds it too. The
-traffic after the handshake is neither encrypted nor authenticated per
-message. A cluster on an untrusted network runs inside a private network or
-VPN. [apps/umbra/README.md](../apps/umbra/README.md#clusters) tells how a
-cluster is set up and what its commands print.
+`--cluster-token-file`, which only its owner may access. `umbra render` reads
+it before its fork, so its render node holds it too.
 
-`umbra join` (`apps/umbra/commands/join.h`) runs until SIGINT or SIGTERM.
-For each coordinator node it finds, it does these steps:
+The token proves who connects, and no more. The traffic after the handshake
+is not encrypted, and no message of it is authenticated. So a cluster on an
+untrusted network runs inside a private network or a VPN.
+`include/umbra/network/transport/token.h` owns the exchange, and
+[apps/umbra/README.md](../apps/umbra/README.md#clusters) tells how a cluster is
+set up and what its commands print.
 
-1. It connects, and creates its devices.
-2. It opens the stage through the render delegate
-   (`apps/umbra/node_stage.h`).
-3. It serves the run (`include/umbra/network/service/render_node.h`).
-4. It destroys its devices with the stage, which frees the run's render
-   data.
-5. It searches again. It does so whether the run ended, it left, or its
-   coordinator node was lost.
+**The life of a render node.** `umbra join` (`apps/umbra/commands/join.h`)
+serves one coordinator node after another, until SIGINT or SIGTERM. For each,
+it takes these steps:
 
-[Finding the coordinator node](#finding-the-coordinator-node) tells which
-coordinator node it tries next, and which it does not try again. A signal
-during a run asks the render node to leave cleanly. Its films go out first.
-The coordinator node then hands out again what no film holds. A second
-signal ends the render node at once.
+1. It finds the coordinator node ([Finding the coordinator
+   node](#finding-the-coordinator-node)) and connects to it.
+2. It creates its devices.
+3. It serves the run (`include/umbra/network/service/render_node.h`). It opens
+   the stage through the render delegate (`apps/umbra/node_stage.h`), and
+   renders the frames that the coordinator node announces.
+4. It frees the stage and the devices, and with them the run's render data.
+5. It searches again. It does so whether the run ended, the render node left
+   it or was refused, or the coordinator node was lost.
+
+SIGINT or SIGTERM during a run asks the render node to leave cleanly. It acts
+on the request once the coordinator node has accepted it. Its devices finish
+the batch that each renders, its partial films go out, and it says that it
+leaves, with its figures (`kBye`). Then it exits. The coordinator node hands
+out again the passes that no film held. A second signal ends the render node
+at once.
 
 ### Encoding a movie
 
+A render leaves one image file per frame, in the run directories of the runs
+that rendered them. Nobody can play those. `umbra encode` joins the frames of
+each render product into one movie, without rendering anything again
+([ADR 0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). A movie is
+an MP4 file, compressed with the video codec AV1. Its colors are HDR10, a
+format for screens that show very bright light. PQ is the curve by which HDR10
+stores brightness.
+
+An encode takes long, so the command first checks what the headers of the
+files can tell:
+
 ```text
-umbra encode scene.usda                                     apps/umbra
-  read the render settings and the products' names from     delegate
-    the stage's layers, without payloads
-  the run directories of frames in                          resume
-    <root>/<scene>/<settings>: none, or one holding a
-    checkpoint: usage error
-  for each product with a frame token: its frames in        apps/umbra
-    every run directory, the files its productName gives
-    for some frame, refused when two run directories hold
-    one; its layer (its denoised var, else its color
-    var); and its movie <product>.mp4 beside the run
-    directories; any movie that exists: usage error,
-    naming each
-  for each movie: read every frame's header; one rate,   movie, bridge::oiio
-    window and aspect ratio, even size, evenly spaced,
-    the layer present
-  for each movie:
-    each frame: read its layer into the     [measuring]  movie, bridge::oiio
-      display window, convert it through                 bridge::ocio
-      the ACES 2.0 HDR view to PQ, and
-      measure its light levels
-    open <product>.mp4.tmp with MaxCLL and MaxFALL       bridge::ffmpeg
-    each frame: read and convert it again,  [encoding]   movie, bridge::ocio
-      into Y′CbCr 4:2:0, and append it                   bridge::ffmpeg
-    finish the movie, renamed over <product>.mp4         bridge::ffmpeg
-    the movie's summary line                             apps/umbra
+umbra encode scene.usda
+
+ step                                                    module
+ ─────────────────────────────────────────────────────   ─────────────────
+ plan
+   read the render settings and the products' names      render/frontend/
+     from the stage's layers                               session
+   list the run directories of frames in                 coordinator/
+     <root>/<scene>/<settings>; refuse if there is         directory
+     none, or if one holds a checkpoint
+   for each product with a frame token in its name:      apps/umbra
+     gather its frames from every run directory;           (movies.h)
+     refuse a frame that two of them hold;
+     choose its layer: the denoised var, else the
+     color var, unless --layer names one
+   refuse if any <product>.mp4 exists, and name each     apps/umbra
+   for each movie: read the header of every frame;       movie,
+     refuse frames that differ in rate, display            bridge::oiio
+     window or pixel shape, have an odd size, lack
+     the layer, or are not evenly spaced
+ encode each movie
+   [measuring] for each frame: read its layer into       movie,
+     the display window, convert it to PQ, and             bridge::oiio,
+     measure its light                                     bridge::ocio
+   open <product>.mp4.tmp with MaxCLL and MaxFALL        bridge::ffmpeg
+   [encoding] for each frame: read and convert it        movie, and the
+     again, into Y′CbCr 4:2:0, and append it               three bridges
+   finish the movie, and rename it <product>.mp4         bridge::ffmpeg
+   log the movie's summary line                          apps/umbra
 ```
 
-Every check runs before the first frame is converted. So a usage error
-costs only a read of the headers. The frames are read twice rather than
-kept. The movie's static metadata must be in its header, before the first
-picture. That metadata is known only once every picture is seen. So a long
-movie needs the memory of one picture.
+What the plan refuses is a usage error. It costs no more than a read of the
+headers, and nothing is encoded. One mistake shows only as the first frame is
+read in full: a layer without the channels R, G and B, such as a depth. That
+encode fails.
 
-The rate is `framesPerSecond` over the time codes between two frames, as
-exact fractions. The command lists the frames missing between the first and
-the last. libaom encodes on its own threads, at a fixed constant quality.
-The two bracketed steps are phases of the progress, "Measuring <movie>" and
-"Encoding <movie>" ([0023](adr/0023-phases-are-timed-and-reported.md)).
+- **Converting.** A frame holds the light of the scene, which has no upper
+  limit. A screen has one. OpenColorIO's ACES 2.0 HDR view maps the first to
+  the second, at most 1000 cd/m².
+- **Two passes.** The movie tells the player two numbers: how bright its
+  brightest pixel is (MaxCLL), and the highest average brightness of a picture
+  (MaxFALL). Both stand before the first picture, and are known only once
+  every picture is converted. So
+  umbra goes over the frames twice. It reads each frame twice rather than keep
+  the converted pictures, so a long movie needs the memory of one picture.
+- **The rate.** The movie shows `framesPerSecond` / spacing pictures per
+  second. `framesPerSecond` counts the stage's time codes per second, and the
+  spacing is the number of time codes between two files. Both are exact
+  fractions. The command refuses a sequence with missing frames, and lists
+  those between the first and the last.
+- **The encoder.** libaom, the AV1 encoder, uses every hardware thread. Its
+  quality and its speed are the same for every movie.
+
+The two bracketed steps are phases of the progress, `Measuring <movie>` and
+`Encoding <movie>` ([ADR 0023](adr/0023-phases-are-timed-and-reported.md)).
+`include/umbra/movie/encode.h` owns what a movie is and how it is encoded, and
+`apps/umbra/movies.h` how the frames are gathered.
 [apps/umbra/README.md](../apps/umbra/README.md#making-a-movie) gives the
-command's options, and what makes a sequence of frames a movie.
+command's options and every reason to refuse.
 
 ### Finding the coordinator node
 
+A render node starts with the name of its cluster. To connect, it needs the
+coordinator node's address and port. Nobody wants to type them on every
+machine, and the port may change from run to run.
+
+**Discovery** finds them from the name. It uses mDNS, multicast DNS, whose
+messages reach every machine of the local network, so no server keeps a list.
+The coordinator node announces its cluster. A render node hears the
+announcement, or asks for it when it starts later
+([ADR 0024](adr/0024-workers-find-their-coordinator-by-mdns.md)):
+
 ```text
- coordinator node: umbra render --cluster=studio   render node: umbra join --cluster=studio
- ────────────────────────────────────────────────  ───────────────────────────────────────────────
- open the mDNS sockets, listen on a TCP port       open the mDNS sockets
-   and on the loopback
- probe for studio._umbra._tcp.local ×3, 250 ms     query _umbra._tcp.local after
-   an answer: fatal, naming its machine              20-120 ms, then 1, 2, 4 s ... 1 h
- announce ×2, 1 s apart (SRV port, A, TXT) ──────► found: SRV host and port,
- answer queries from a thread of its own             the source address to connect to,
- while the frames render                             127.0.0.1 when it is its own
-                                                   refresh at 80-95% of the SRV's TTL
- the run ends: goodbye, TTL 0 ───────────────────► withdrawn; search for the next
+ coordinator node                        render node
+ umbra render --cluster=studio           umbra join --cluster=studio
+ ─────────────────────────────           ───────────────────────────
+ listen on a TCP port, open the          open the mDNS sockets
+   mDNS sockets
+ probe for the name: ask 3 times,        ask for _umbra._tcp.local after
+   250 ms apart, who has                   20-120 ms, then 1, 2, 4 s …
+   studio._umbra._tcp.local                1 h later
+   an answer: refuse to start, and
+   name the machine that has it
+ announce it twice, 1 s apart     ────►  found: the port and the host of
+   (PTR, SRV, TXT, A)                      the SRV record, at the address
+                                           that the message came from
+ answer whoever asks, from a             ask again at 80-95% of the SRV
+   thread of its own                       record's TTL, 120 s
+ the run ends: goodbye, TTL 0     ────►  withdrawn: search for the next
 ```
 
-Both halves live in `discovery`
-([0024](adr/0024-workers-find-their-coordinator-by-mdns.md),
-[0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)).
-Each half is a state machine. It takes the time and the messages heard as
-arguments, and says what to send and when. A driver runs it over the
-sockets of `bridge::mdns`.
+A **TTL** is how long a listener may believe a record. A coordinator node that
+crashes says no goodbye, and the render node forgets it when the TTL runs out.
 
-The coordinator node probes on the main thread, before it opens the stage.
-So a taken name stops it early. Then the announcer's thread announces and
-answers until the render returns. The goodbye leaves as the announcer is
-destroyed, whether the render succeeded or not. Probing follows RFC 6762.
-Two coordinator nodes that probe at once break the tie by comparing their
-records. The loser probes again, and draws the winner's answer.
+The module `network/discovery` holds both halves. Each half is a state
+machine and a driver. The state machine takes the time and the messages heard
+as arguments, and says what to send and when. So a test plays hours in an
+instant. The driver runs it over the sockets of `bridge::mdns`:
 
-The finder is the render node's search. It runs on the render node's main
-thread until SIGINT or SIGTERM. It hands back a coordinator node once one is
-known and its wait has passed:
+| Side | State machine | Driver |
+|---|---|---|
+| Coordinator node | `Responder` (`responder.h`) | `Announcer` (`announcer.h`) |
+| Render node | `Browser` (`browser.h`) | `Finder` (`finder.h`) |
 
-- After a failed try, the finder waits 1 s, then 2 s, 4 s and so on up to
-  30 s. It listens on meanwhile.
-- A new coordinator node is tried at once.
-- A coordinator node the render node joined is not offered again until the
-  render node leaves it, or the coordinator node withdraws or expires.
+**Claiming the name.** Two coordinator nodes of one name would split the
+render nodes between them. So the coordinator node probes for the name first,
+as RFC 6762 describes. It does so on the main thread, before `Coordinate`
+opens the stage, so a taken name stops it early. When two probe at once, both
+compare their records, and agree on the winner. The loser waits a second,
+probes again and draws the winner's answer.
 
-The records do not say which build of umbra a coordinator node is. So the
-render node tries every coordinator node of its cluster. The handshake tells
-builds apart. A coordinator node of another build refuses the render node
-there, and each end names both builds
-([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md),
-[0057](adr/0057-the-protocol-has-no-version-of-its-own.md)). A coordinator
-node of another cluster token refuses it too. So does a coordinator node
-whose stage differs from the render node's, once the render node has opened
-it. The render node then warns once. It does not offer that coordinator node
-again until the coordinator node withdraws or expires, or another takes its
-place.
+Once the name is its own, the announcer's thread announces and answers while
+the frames render. The goodbye goes out as the announcer is destroyed, whether
+the render succeeded or not.
 
-The coordinator node always listens on the loopback, 127.0.0.1
-(`transport::TcpListener`):
+**When to connect.** The finder runs on the render node's main thread, between
+runs. It hands back a coordinator node once one is known and its wait is over:
 
-- Without `--cluster`, it listens there alone, at a port the system
-  chooses, for the render node of its fork.
-- With `--interface`, it listens on the loopback on a second socket, at the
-  port it announces.
-- Otherwise it listens on every address, which includes the loopback.
+- It hands back a new coordinator node at once.
+- After a failed try, it waits 1 s, then 2 s, 4 s and so on, up to 30 s. It
+  listens on meanwhile.
+- After the render node leaves a run, it waits 1 s. A coordinator node that
+  ended its run says goodbye in that time, and is not tried in vain.
+- It leaves alone a coordinator node that refused the render node, until that
+  one withdraws or expires, or another takes its place.
 
-A render node may find the coordinator node at one of its own machine's
-addresses. It then connects to 127.0.0.1 instead. So a render node beside
-its coordinator node is reached over the loopback, forked or started by
-hand.
+**Who refuses.** Finding a coordinator node is not joining it. No program
+reads the build in the TXT record, which is for people. So the render node
+tries every coordinator node of its cluster that it finds. The coordinator
+node refuses the render node, and each end says why, in three cases:
+
+- The two are of different builds. The handshake finds it, and each end names
+  both builds ([ADR 0031](adr/0031-a-cluster-runs-one-build-of-umbra.md),
+  [ADR 0057](adr/0057-the-protocol-has-no-version-of-its-own.md)).
+- They do not hold the same cluster token. The handshake finds that too.
+- Their stages differ. That shows once the render node has opened its own.
+
+The render node warns once per refusal, since the finder does not offer that
+coordinator node again.
+
+**The loopback.** A machine reaches itself at 127.0.0.1, its loopback. The
+coordinator node always listens there
+(`include/umbra/network/transport/tcp_transport.h`):
+
+| Options | The coordinator node listens on |
+|---|---|
+| none | the loopback alone, at a port the system chooses, for the render node of its fork |
+| `--cluster` | every address, the loopback included |
+| `--cluster --interface` | the interface's address, and the loopback at the same port, on a second socket |
+
+With `--cluster`, `--port` names the port, or else the system chooses it. A
+render node that finds the coordinator node at an address of its own machine
+connects to 127.0.0.1 instead. So a render node beside its coordinator node
+always reaches it over the loopback, whether it was forked or started by hand
+([ADR 0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)).
 
 ### The farm's engine
 
-penumbra's engine holds a render farm's queue
-([0054](adr/0054-penumbra-is-umbras-render-farm-manager.md),
-[0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)). A job
-comes to the engine resolved. Its image digest, its tasks, their frames and
-their run directories are given. The engine refuses only what its own state
-shows: a job whose run directories belong to a job still in the queue.
-Every change to its state is one transaction under one lock, in one
-process. Nothing else connects to its database.
-[apps/penumbra/README.md](../apps/penumbra/README.md) tells how a farm is
-set up and used.
+A cluster shares one render between machines. A **render farm** shares a queue
+of renders between machines, each of which renders its own frames. penumbra is
+umbra's render farm manager
+([ADR 0054](adr/0054-penumbra-is-umbras-render-farm-manager.md)). These are its
+parts and its words:
+
+- The **engine** is the one process that knows the whole farm.
+- A **host** is a machine that renders. Its **agent** asks the engine for work
+  over HTTP. The engine never connects to a host
+  ([ADR 0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)).
+- A **job** is the render of a scene's frames. It is split into **tasks**, each
+  a range of frames with a run directory of its own.
+- An **invocation** is one run of umbra for a task, on one host.
 
 ```text
-client                       engine (penumbra/engine/)                 agent of a host
-  POST /jobs ──────────────►  refuse busy run directories (409)
-                              insert the job and its tasks, queued
-                                                     ◄──────────────── introduce: name, CPUs,
-                              refuse another version (409)               GPUs, memory, version
-                              welcome: H, F, grace, mounts ──────────►
-                                                     ◄──────────────── take
-                              the first queued task: oldest job,
-                                front first, then frame order;
-                              none if the host is disabled,
-                                quarantined, lacks a mount or runs
-                                one already
-                              an invocation, running; the task's
-                                umbra arguments and image ──────────►
-                                                     ◄──────────────── heartbeat every H: the
-                              append its output to                       invocation's new output,
-                                <data>/output/<invocation>.log           the mounts it lacks
-                              answer: stop it?, the active images ───►
-                                                     ◄──────────────── report: exit status, or
-                              0 completed; 75 queued again first         the host's own fault
-                                (or stopped); 1, a signal: retried
-                                up to 2 times, then failed; 2 failed;
-                                130 cancelled; a fault: queued again
-                                first, the host quarantined at K
-                              acknowledge ───────────────────────────►  remove the container
-every second: sweep
-  an invocation whose host was silent for L: lost, its task queued
-    again first of its job, no retry counted
-  a job finished longer than the retention ago: forgotten, its output
-    deleted
+ client                 engine                    agent of a host
+ ──────                 ──────                    ───────────────
+ POST /jobs     ────►   queue the job's tasks
+                                          ◄────   introduce: host, version
+                        H, F, grace,      ────►
+                          the mounts
+                                          ◄────   take
+                        the first queued  ────►   start umbra
+                          task: arguments,
+                          image
+                                          ◄────   heartbeat, every H:
+                        keep the output             new output
+                        stop it? images   ────►   stop umbra, if told to
+                          in use
+                                          ◄────   report: exit status,
+                        decide the task's           or the host's fault
+                          state
+                        acknowledge       ────►   remove the container
+
+ every second, the engine sweeps:
+   a host silent for more than L   its task is lost, and queued again
+   a job finished for longer       forgotten, with its events and output
+     than the retention period
 ```
 
-A task's queue position orders by three keys:
+H is the heartbeat period, the time between two steps of an agent. F is how
+long an agent goes on without the engine, and L how long the engine waits for
+a silent host. The grace period is the time that umbra gets to stop. [A host's
+agent](#a-hosts-agent) tells why the four belong together. The retention
+period is 7 days by default.
 
-1. Its job's id.
-2. Whether it was queued again after a suspend or a loss. That puts it
-   first of its job.
-3. Its place in the job's frames.
+**The queue.** The queue is first in, first out, with no priorities and no
+preemption. A host that asks gets the first queued task by three keys:
 
-There are no priorities and no preemption.
+1. The oldest job comes first.
+2. Within a job, a task whose render was cut short comes first: it was
+   suspended, its host was lost, or its host had a fault.
+3. Then the tasks go in the order of the job's frames.
 
-A stop takes a job's queued tasks out of the queue, and marks its running
-ones. Their agents learn of the stop from the answer to their next
-heartbeat. Each agent then suspends its task with SIGTERM. It sends SIGKILL
-if the task still runs after the grace period. Whatever the exit status
-then, the task is stopped and never queued again, unless it completed.
+A host gets nothing while it is disabled, quarantined, lacks a mount of the
+farm or runs a task already.
 
-A job's state follows its tasks' states, in this order:
+**What becomes of a task.** The exit status of umbra decides
+(`apps/penumbra/penumbra/exit_status.py`):
 
-- running while one task runs;
-- queued while one waits;
-- completed when all completed;
-- failed when one failed or was cancelled;
-- stopped otherwise.
+```text
+            take
+   queued ───────► running ──┬── 0 ───────────────────────► completed
+     ▲                       ├── 2, a usage error ────────► failed
+     │                       ├── 130, cancelled ──────────► cancelled
+     │                       ├── 1, a signal, any other:
+     │                       │     no retry left ─────────► failed
+     ├── to its own place ───┤     a retry left (2 by default)
+     └── first of its job ───┴── 75, suspended; the host lost or at fault
+```
 
-A job is finished once no task is queued or running. Only a finished job is
-forgotten.
+- **A fault of the host** is an image that it could not pull, or a container
+  that it could not start. A lost host and a fault count as no retry. After K
+  faults in a row, 3 by default, the engine **quarantines** the host. It then
+  takes no task until a person enables it.
+- **A stop** takes the queued tasks of a job out of the queue, and marks its
+  running ones. An agent learns of the mark in the answer to its next
+  heartbeat. It suspends umbra with SIGTERM, and podman sends SIGKILL if umbra
+  still runs after the grace period. The task is then stopped, however its
+  invocation ended, unless umbra had exited with 0, which completes it.
 
-The engine records events, each with its job, task and host. Every task
-done, retried, lost, stopped or refused is an event. So is every host
-joined, quarantined, disabled or enabled. `GET /api/v1/output` streams the
-invocations' output and those events as they come. It reads what the farm
-recorded every half second.
+**The state of a job** follows from its tasks. The first rule that holds
+decides:
+
+1. It is running while a task runs.
+2. It is queued while a task waits.
+3. It is completed when every task completed.
+4. It has failed when a task failed or was cancelled.
+5. It is stopped otherwise.
+
+A job is finished once no task of it is queued or running. The engine forgets
+finished jobs only.
+
+**What the engine trusts.** A job comes to the engine resolved. The client has
+checked the scene, and gives the image's digest, the tasks, their frames and
+their run directories. The engine refuses only what it can see by itself: a
+malformed job, two tasks with one name or run directory, and a run directory
+that a queued or running task has already. It also refuses an agent of another
+version.
+
+**How the state is kept.** Every change of the farm's state is one transaction
+of the database, under one lock, in one process. So two requests never give
+one task to two hosts. Nothing else connects to the database. The output of
+invocation 31 is a file, `<data>/output/31.log`.
+
+**Events.** The engine records what happens as events, one line each: a job
+queued or stopped, a task started, ended, lost or stopped, a host that joined,
+left, had a fault, or was quarantined, disabled or enabled.
+`GET /api/v1/output` streams the invocations' output and the events from the
+moment of the call on. It looks for new ones every half second.
+
+`apps/penumbra/penumbra/engine/farm.py` owns these rules, and
+[apps/penumbra/README.md](../apps/penumbra/README.md) tells how a farm is set
+up and used.
 
 ### A host's agent
 
-`penumbra agent` runs on each host, as a container of its own. It uses the
-rootless podman socket of a user of the host's own
-([0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)). It
-speaks podman's libpod REST API over that socket, at version 4.0.0
-([0079](adr/0079-the-agent-drives-podman-through-its-rest-api.md)). The
-engine never connects to the agent. The agent calls the engine every
-heartbeat period H, one step at a time.
+Something on each host has to start umbra, pass on what it prints, stop it on
+request, and tell the engine how it ended. That is the agent,
+`penumbra agent`. It runs umbra in containers, so a host needs only podman. The
+agent is a container itself, and drives the podman of one of the host's users
+through its socket. It speaks podman's libpod REST API, at version 4.0.0
+([ADR 0079](adr/0079-the-agent-drives-podman-through-its-rest-api.md)).
+
+The agent always calls, and nobody calls the agent. It repeats one step, and
+waits the heartbeat period H between two of them:
 
 ```text
-agent (penumbra/agent/agent.py)          podman (/v4.0.0/libpod)          engine
-  introduce, until the engine answers ────────────────────────────────────► refuse another version
-  every H:
-    list its containers by label  ───► GET containers/json, label filter
-      exited: report the status ────────────────────────────────────────► acknowledge
-              remove it ─────────────► DELETE containers/<name>
-      running: the invocation it runs (one an agent restarted finds)
-    heartbeat: its new output ───────► GET containers/<name>/logs ───────► append; stop?
-      stop ordered ──────────────────► POST containers/<name>/stop: SIGTERM, then SIGKILL
-      images no active job uses ─────► DELETE images/<image>
-    no answer for F: fenced; stop ───► POST containers/<name>/stop
-    runs none, not fenced, no mount
-      missing: take ───────────────────────────────────────────────────────► an assignment
-        pull the job's image by digest ► POST images/pull (failed: a fault) ► report the fault
-        start it ────────────────────► POST containers/create: host network and UTS,
-                                         CDI nvidia.com/gpu=all, <mount> at <mount>,
-                                         labels, <image> render ...
-                                       POST containers/<name>/start
-  SIGTERM: stop the invocation (75), report it, goodbye ──────────────────► the host offline
+ podman                     agent                      engine
+ ──────                     ─────                      ──────
+                            introduce, once    ────►   refuse another version
+ list the containers ◄────  report
+                              each that ended: ────►   record its exit status
+ remove it           ◄────    once acknowledged
+ read its output     ◄────  heartbeat:         ────►   append the output
+                              new output,
+                              missing mounts   ◄────   stop it? images in use
+ stop                ◄────    if told to stop
+ remove old images   ◄────
+ stop                ◄────  fence, if the engine
+                              is silent for F
+                            take, if the host  ────►   the first queued task
+                              is free
+ pull the image,     ◄────  start it
+   create and start           if podman fails  ────►   a fault of the host
+   the container
 ```
 
-A container keeps its exit status until it is removed. The agent removes
-it only once the engine has acknowledged its report. So an agent that
-restarts loses no exit status. An agent that cannot reach the engine
-reports the status later. An invocation runs as the container's root.
-Rootless podman maps that root to the host's user. So the files umbra
-writes on the farm's mounts are that user's.
+**No exit status is lost.** podman keeps the exit status of a container until
+somebody removes the container. The agent removes it only once the engine has
+acknowledged the report. An agent that cannot reach the engine reports later.
+An agent that restarts finds its containers again by their labels, and goes on
+with one that still runs.
+
+**Fencing.** Suppose that a host loses the network. The engine has to give its
+task to another host. But the first host may still render, and two umbra would
+write into one run directory. The engine cannot reach the first one to stop
+it. So the agent stops its own invocation once it has had no answer for F
+seconds, and takes nothing until the engine answers again. That is fencing.
+The engine takes the task as lost only after L seconds of silence. L has to be
+longer than F, H and the grace period together, so umbra has ended by then.
+The engine refuses a configuration where it is not. With the defaults, F is
+60 s, H 10 s, the grace period 300 s, and L 420 s.
+`apps/penumbra/penumbra/agent/agent.py` draws the timeline, and says what
+fencing does not cover.
+
+**The container of an invocation** runs `umbra render` in the job's image, by
+its digest. It has:
+
+- the host's network and the host's name, so umbra's messages name the host;
+- the farm's mounts, at the same paths as on the host, so a path in a job
+  means the same everywhere;
+- the host's GPUs, if it has any, through their CDI name,
+  `nvidia.com/gpu=all`. CDI is a file on the host that says what a GPU needs
+  in a container;
+- labels with its invocation, job and task;
+- root as its user. podman is rootless: it runs as a plain user, and the
+  container's root is that user on the host. So the files that umbra writes on
+  the farm's mounts belong to that user.
+
+**The end.** On SIGTERM or SIGINT, the agent stops its invocation, reports it
+and says goodbye. umbra writes a checkpoint and exits with 75. So the engine
+queues the task again at once, without the wait of L.
+
+The agent also frees the disk. It removes the images that no unfinished job
+uses, and touches only the repositories that jobs take their images from.
 
 ## 7. Deployment view
+
+umbra needs many libraries, each at one version. Nobody installs them by hand.
+Each release is a **container image**: a package that holds the program and
+everything it needs. A **container** is the program running from that package,
+apart from the rest of the machine. A machine needs only a tool that runs
+containers, such as podman.
+
+These are the pieces that a release delivers, and where each one runs:
+
+| Piece | What it runs | Where |
+|---|---|---|
+| The release image, `ghcr.io/sergioffpc/umbra` | umbra | Any machine that renders |
+| The penumbra image, `ghcr.io/sergioffpc/penumbra` | The engine and the agents of a render farm | One machine for the engine, and every host |
+| penumbra's wheel, an asset of the GitHub Release | penumbra's command line | The machines that submit jobs |
 
 ```text
  ghcr.io/sergioffpc/umbra:X.Y.Z  (tags X.Y.Z, X.Y, X, latest)
@@ -2300,21 +2490,23 @@ writes on the farm's mounts are that user's.
  │ signed, provenance, SBOM         │ signed, provenance, SBOM         │
  └────────────────┬─────────────────┴────────────────┬─────────────────┘
                   │                                  │
-                  ▼ pulled on Linux x86-64 hosts     ▼ pulled on Linux arm64 hosts,
-                                                       and by Podman on Macs
+                  ▼ pulled on Linux x86-64 hosts     ▼ pulled on Linux arm64
+                                                       hosts, and on Macs
 
- host: Linux x86-64-v3 ─────────────────────────────────────────────────┐
+ host: Linux x86-64-v3, or arm64 ───────────────────────────────────────┐
  │                                                                      │
- │  container of the linux/amd64 image  (chiseled Ubuntu)               │
+ │  container of the host's platform image  (chiseled Ubuntu)           │
  │  ┌────────────────────────────────────────────────────────────────┐  │
  │  │ /opt/umbra/bin/umbra   (entrypoint, UID 65532, workdir /work)  │  │
- │  │ /opt/umbra/lib/        libumbra-gpu.so, OpenUSD and plugins,   │  │
- │  │                        libc++, oneTBB, Embree, OIDN, ...       │  │
+ │  │ /opt/umbra/lib/        libumbra-gpu.so, OpenUSD, libc++,       │  │
+ │  │                        oneTBB, Embree, OIDN, ...               │  │
+ │  │ /opt/umbra/plugin/usd/          OpenUSD's other plugins        │  │
  │  │ /opt/umbra/share/licenses/                                     │  │
  │  │ /opt/umbra/share/source/FFmpeg.tar.gz                          │  │
  │  │ /usr/share/bash-completion/completions/umbra                   │  │
  │  └───────────────┬──────────────────────────────┬─────────────────┘  │
- │                  │ -v "$PWD:/work"              │ --gpus all         │
+ │                  │ -v "$PWD:/work"              │ --device           │
+ │                  │                              │ nvidia.com/gpu=all │
  │                  ▼                              ▼                    │
  │   scenes and outputs on the host     NVIDIA driver: libcuda,         │
  │                                      OptiX runtime (mounted by the   │
@@ -2328,7 +2520,7 @@ writes on the farm's mounts are that user's.
  │  ┌────────────────────────────────────────────────────────────────┐  │
  │  │ container of the linux/arm64 image  (chiseled Ubuntu)          │  │
  │  │ /opt/umbra/bin/umbra, /opt/umbra/lib/ with libumbra-gpu.so,    │  │
- │  │ which finds no GPU: the VM passes none through                 │  │
+ │  │ which finds no GPU: a Mac has no NVIDIA GPU                    │  │
  │  └───────────────┬────────────────────────────────────────────────┘  │
  │                  │ -v "$PWD:/work"                                   │
  │                  ▼                                                   │
@@ -2336,147 +2528,167 @@ writes on the farm's mounts are that user's.
  └──────────────────────────────────────────────────────────────────────┘
 ```
 
-- **A render farm** is run by penumbra
-  ([0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)). It
-  has these parts:
-  - One engine, `penumbra engine`, on any machine the hosts reach over
-    HTTP. Its data directory holds its database and its invocations'
-    output.
-  - One agent, `penumbra agent`, on every host. The agent is a container.
-    It gets the rootless podman socket of one of the host's users, the
-    host's GPUs and the farm's mounts.
-  - The agent runs each invocation as a container of the release image
-    above, pinned by digest. The container runs on the host's network. It
-    gets its GPUs through their CDI specification, and the farm's mounts
-    at the same paths.
-  - The users submit with penumbra's command line. They install it from
-    the release's wheel with pipx. Their machines need podman for the
-    job's dry-run.
-- **The penumbra image**, `ghcr.io/sergioffpc/penumbra`, holds the engine
-  and the agent (`docker/penumbra.Dockerfile`). Its tags are those of the
-  release image: `X.Y.Z`, `X.Y`, `X` and `latest`.
-  - The image is chiseled from Ubuntu, as the release image is: Python and
-    the libraries it loads, with no shell, no package manager and no
-    podman ([0079](adr/0079-the-agent-drives-podman-through-its-rest-api.md)).
-  - penumbra comes from the release's wheel. It lives in a virtual
-    environment whose dependencies are pinned by hash.
-  - penumbra runs as UID 65532 from `/var/lib/penumbra`, the engine's data
-    directory.
-  - The image compiles nothing. So the release workflow builds its
-    `linux/amd64` and `linux/arm64` images in one build, the arm64 one
-    under QEMU. [0029](adr/0029-linux-arm64-is-a-native-target.md) allows
-    QEMU for an image that compiles nothing.
-  - The image index is signed with cosign. It carries its SLSA provenance
-    and SPDX SBOM.
-- **The release image** holds umbra, the libraries it loads and their
-  license texts. It has no shell and no package manager.
+[README.md](../README.md#install) gives the commands that install, run and
+verify the image. The rest of this section tells what is in each piece, and
+what a machine gives it.
+
+- **The release image** holds umbra, the libraries it loads and their license
+  texts (`docker/umbra.Dockerfile`). It is **chiseled**: Chisel cuts out of
+  Ubuntu's packages only the files that umbra needs. So the image has no shell
+  and no package manager
+  ([ADR 0005](adr/0005-releases-are-a-chiseled-image.md)).
+  - The image is two platform images, `linux/amd64` and `linux/arm64`, and a
+    **manifest list** that names them. The tags name the manifest list, and
+    `podman run` pulls the image of its machine. The release workflow builds
+    each platform image natively, on a runner of its architecture
+    ([ADR 0029](adr/0029-linux-arm64-is-a-native-target.md)).
+  - Each platform image is signed with cosign. It carries its SLSA build
+    provenance, which says what it was built from, and its SPDX SBOM, the list
+    of the software in it. The manifest list is signed too, and carries its
+    build provenance.
+  - Both platform images carry the GPU module
+    ([ADR 0062](adr/0062-gpu-devices-on-both-architectures.md)).
   - FFmpeg's libraries come with their source, as their LGPL asks.
-  - umbra comes with its bash completion, for an image built on this one
-    that has a shell.
-  - Chisel slices cut its Ubuntu libraries
-    ([0005](adr/0005-releases-are-a-chiseled-image.md)).
-  - The image is a manifest list of two platform images, `linux/amd64` and
-    `linux/arm64`. The release workflow builds each natively, on a runner
-    of its architecture. `podman run` pulls the one of its machine
-    ([0029](adr/0029-linux-arm64-is-a-native-target.md)).
-  - Each platform image is signed with cosign. It carries its SLSA
-    provenance and SPDX SBOM.
-  - The manifest list, which the tags name, is signed too. It carries its
-    SLSA provenance.
-  - Both platform images carry the GPU module. The CUDA runtime is linked
-    into the module ([0062](adr/0062-gpu-devices-on-both-architectures.md)).
-- **The GitHub Release** of each `vX.Y.Z` tag carries no build of umbra.
-  Its notes are the version's section of `CHANGELOG.md`. Its assets are:
-  - for the manifest list, the Sigstore bundles of its build provenance
-    (`umbra-X.Y.Z.intoto.jsonl`) and its cosign signature
-    (`umbra-X.Y.Z.sigstore.json`);
-  - for each platform image, the bundles of its build provenance
-    (`umbra-X.Y.Z-<arch>.intoto.jsonl`) and signature
-    (`umbra-X.Y.Z-<arch>.sigstore.json`), and its SBOM
-    (`umbra-X.Y.Z-<arch>.spdx.json`);
-  - for the penumbra image, the same three (`penumbra-X.Y.Z.intoto.jsonl`,
-    `penumbra-X.Y.Z.sigstore.json`, `penumbra-X.Y.Z.spdx.json`);
-  - penumbra's command line, the one binary asset. It is the wheel
-    `penumbra-X.Y.Z-py3-none-any.whl`, which `pipx install <url>`
-    installs.
-- **Targets**: umbra and its toolchain and dependency layers build natively
-  for two targets
-  ([0029](adr/0029-linux-arm64-is-a-native-target.md),
-  [0060](adr/0060-linux-arm64-is-built-for-armv8-2-a.md)). The processor
-  of the build machine chooses the target. Each target has one baseline:
-  - x86-64 at `x86-64-v3`;
-  - arm64 at `armv8.2-a+fp16+dotprod+rcpc`. These are the Neoverse N1's
-    features, with generic tuning. ISPC gets them as `--cpu=cortex-a78`
-    for Open Image Denoise's kernels.
+  - umbra comes with its bash completion, for an image built on this one that
+    has a shell.
+- **Targets.** A CPU that meets an instruction it does not know ends the
+  program. So umbra fixes, per architecture, the instructions it may use, its
+  baseline. It builds for two targets, umbra and its toolchain and dependency
+  layers alike, and the processor of the build machine chooses which
+  ([ADR 0029](adr/0029-linux-arm64-is-a-native-target.md),
+  [ADR 0060](adr/0060-linux-arm64-is-built-for-armv8-2-a.md)):
 
-  The arm64 baseline lacks SVE, and the arm64 runners have it. The deps
-  workflow fails when a library of the arm64 image uses SVE outside the
-  functions it selects at run time.
+  | Target | Baseline | What it asks of the CPU |
+  |---|---|---|
+  | amd64 | `x86-64-v3` | AVX2, FMA and BMI2 |
+  | arm64 | `armv8.2-a+fp16+dotprod+rcpc` | the features of the Neoverse N1, with generic tuning |
 
-  The toolchain, deps and release images are each a manifest list of a
-  `linux/amd64` and a `linux/arm64` image. Runners of each architecture
-  build them. The devcontainer pulls the one of its host. CI builds and
-  tests umbra on the hosted runners of both architectures.
-
-  Before any library initializes, umbra checks that the CPU has every
-  feature of the baseline. It reads CPUID on x86-64 and the kernel's HWCAP
-  bits on arm64. A missing feature stops umbra with a fatal line that
-  names it, instead of an illegal instruction.
-
-  The toolchain image carries the NVIDIA development stack on both
-  architectures. The stack comes from the redist archives of
-  `linux-x86_64` and `linux-sbsa`, with LLVM's NVPTX backend. The GPU
-  module and the dependencies' GPU backends are built on both. CI
-  compiles them on both without running them
-  ([0062](adr/0062-gpu-devices-on-both-architectures.md)).
-- **CPU devices**: one per NUMA node. Each device binds the memory policy
-  of its oneTBB arena's threads to its node. So its copies, BVHs, film and
-  everything else its batches read live in the node's memory. In a
-  container, the default seccomp profile allows the binding only with
-  `--cap-add SYS_NICE`. Without it, umbra warns and renders with its
-  memory where the kernel places it.
-- **GPU devices**: one per usable GPU. umbra links only the loader.
+  - **The CPU check.** umbra checks that the CPU has the baseline before any
+    library initializes. It reads CPUID on amd64, and the kernel's HWCAP bits
+    on arm64. If a feature is missing, umbra stops with a fatal line instead of
+    an illegal instruction. On arm64 the line names the features
+    (`apps/umbra/cpu_check.h`).
+  - **No SVE.** The arm64 baseline lacks SVE, a family of vector
+    instructions, but the arm64 runners have it. So a library that uses SVE
+    would pass CI, and end umbra elsewhere. The deps workflow fails when a
+    library of the arm64 image uses SVE outside the functions that it selects
+    at run time. For the same reason, ISPC, which compiles Open Image Denoise's
+    kernels, gets the core `--cpu=cortex-a78`: it knows no Neoverse, and that
+    core has the baseline's features.
+  - **The images of the build.** The toolchain and deps images are each a
+    manifest list of the two platforms too, built on runners of each
+    architecture. The devcontainer pulls the one of its host. CI builds and
+    tests umbra on the hosted runners of both.
+  - **The GPU code.** The toolchain image carries NVIDIA's development stack
+    on both architectures, from the redist archives of `linux-x86_64` and
+    `linux-sbsa`, with LLVM's NVPTX backend. CI compiles the GPU module and
+    the dependencies' GPU backends on both, without running them
+    ([ADR 0062](adr/0062-gpu-devices-on-both-architectures.md)).
+- **CPU devices.** A large machine has several NUMA nodes: groups of cores,
+  each with memory of its own, which they read faster than the others'. umbra
+  makes one CPU device per NUMA node. The device binds the memory policy of its
+  oneTBB arena's threads to its node. So its copies, its BVHs, its film and
+  everything else its batches read live in the node's memory
+  (`include/umbra/device/cpu/cpu_device.h`). In a container, the default
+  seccomp profile allows the binding only with `--cap-add SYS_NICE`. Without
+  it, umbra warns once per device, and its memory lies where the kernel places
+  it.
+- **GPU devices.** umbra has to start on machines without a GPU, where
+  NVIDIA's driver is missing. So the code for GPUs is in a library of its own,
+  the GPU module, and umbra links only its loader
+  (`include/umbra/device/gpu/module.h`). umbra makes one GPU device per usable
+  GPU:
   1. The loader opens `libumbra-gpu.so` with `dlopen`, from `lib/` next to
-     umbra's `bin/`. It does so when the module is installed and a usable
-     GPU exists.
-  2. The loader refuses a module whose ABI version is not its own. The ABI
-     version is a hash of the headers that define the ABI: `module_abi.h`
-     and every header of umbra's it includes. The build computes it
-     (`cmake/UmbraModuleAbi.cmake`). So a module from another build, or
-     from before a change to one of those headers, is not loaded.
-  3. The module links the CUDA runtime statically. It calls the driver's
-     OptiX, which compiles the module's embedded PTX when a device first
-     renders.
+     umbra's `bin/`. Without the file, or without a driver, umbra has no GPU
+     devices.
+  2. The loader refuses a module whose ABI version is not its own. The ABI is
+     how the two lay out what crosses between them. Its version is a hash of
+     `module_abi.h` and of every header of umbra's that it includes, which the
+     build computes (`cmake/UmbraModuleAbi.cmake`). So umbra does not load a
+     module built from other versions of those headers.
+  3. The module says which GPUs the machine has, and which of them umbra can
+     use.
+  4. The module links the CUDA runtime statically. OptiX comes with the
+     host's driver. It compiles the module's embedded PTX, an assembly
+     language for GPUs, when a device first renders.
 
-  No other binary needs the CUDA driver.
-- **tev** runs outside umbra. It runs on the host (`--display=tev`) or
-  wherever a URL in `--display` points, `--display=tev://<host>[:<port>]`.
-  No image carries it ([0082](adr/0082-viewers-run-on-the-host.md)).
-- **Clusters**: a coordinator node, `umbra render --cluster=<name>`, and its
-  render nodes, `umbra join --cluster=<name>`, each run umbra on their own
-  machine. All the machines are on one local network that carries
-  multicast.
-  - The coordinator node's machine also runs the render node of its fork, a
-    second process, unless `--devices=none`.
-  - mDNS runs on UDP port 5353, to the group 224.0.0.251. It runs on every
-    interface with IPv4 multicast but the loopback, or on the one
-    `--interface` names.
-  - The mDNS sockets set `SO_REUSEPORT`. So umbra shares the port with an
-    `avahi-daemon` on the same machine.
-  - The coordinator node listens on the TCP port `--port` names, or on one
-    the system chooses. It listens on every address, or on the address of
-    `--interface`, and always on the loopback. It announces the port.
-  - Each render node opens one connection to the coordinator node there.
-    From the coordinator node's own machine, it connects on the loopback.
-  - Each render node renders on its own machine's devices. It creates them
-    for each run and destroys them at the run's end.
-  - Every render node opens the scene itself, by the path the coordinator
-    node gives. So the scene's files must be at the same paths on every
-    machine, on a file system they share.
-  - The coordinator node alone writes the images.
-  - Multicast does not cross a container's own network. So umbra in a
-    container joins a cluster with `--network host`. It runs with
+  Only libraries that load at run time need the CUDA driver: the GPU module,
+  and the CUDA device of Open Image Denoise. `python3 -m forge audit` fails
+  when any other does.
+- **Clusters.** The coordinator node, `umbra render --cluster=<name>`, and each
+  render node, `umbra join --cluster=<name>`, are processes of umbra on
+  machines of one local network that carries multicast. [A distributed
+  render](#a-distributed-render) and [Finding the coordinator
+  node](#finding-the-coordinator-node) tell how they work together. This is
+  what they ask of the machines:
+  - **mDNS** runs on UDP port 5353, to the group 224.0.0.251. It runs on every
+    interface with IPv4 multicast but the loopback, or on the one that
+    `--interface` names. Its sockets set `SO_REUSEPORT`, so umbra shares the
+    port with an `avahi-daemon` on the same machine.
+  - **TCP.** Each render node opens one connection to the coordinator node, at
+    the port of `--port` or one that the system chooses. A firewall must let it
+    through.
+  - **The scene.** Every render node opens the scene by the path that the
+    coordinator node gives. So the scene's files are at the same paths on every
+    machine, on a file system they share. The coordinator node alone writes the
+    images.
+  - **The devices.** Each render node renders on its own machine's devices. It
+    creates them for each run, and destroys them at the run's end. The
+    coordinator node's machine also runs the render node of its fork, a second
+    process, unless `--devices=none`.
+  - **Containers.** Multicast does not cross a container's own network. So
+    umbra in a container joins a cluster with `--network host`. It runs with
     `--uts host` too, so that its render node takes the machine's name.
+- **tev**, the viewer that shows a render as it goes, runs outside umbra, and
+  no image carries it ([ADR 0082](adr/0082-viewers-run-on-the-host.md)). umbra
+  connects to it over TCP: on the loopback with `--display=tev`, or wherever
+  `--display=tev://<host>[:<port>]` points. umbra in a container has a loopback
+  of its own, so it reaches a tev on the host by the second form.
+- **A render farm** is run by penumbra
+  ([ADR 0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)). [The
+  farm's engine](#the-farms-engine) and [A host's agent](#a-hosts-agent) tell
+  how it works. It has these parts:
+  - One engine, `penumbra engine`, on a machine that the hosts reach over
+    HTTP. Its data directory holds its database, unless the configuration
+    names another, and the output of the invocations.
+  - One agent, `penumbra agent`, on every host. It runs in a container that
+    gets the rootless podman socket of one of the host's users, the host's
+    GPUs, to count them, and the farm's mounts, to check that they are there.
+  - One container of the release image per invocation, pinned by digest, which
+    the agent starts beside its own.
+  - penumbra's command line, on the machines that submit jobs. The users
+    install the release's wheel with pipx. Those machines need podman too: the
+    command line checks each job with a dry run of umbra before it queues it.
+- **The penumbra image** holds the engine and the agent
+  (`docker/penumbra.Dockerfile`). Its tags are those of the release image:
+  `X.Y.Z`, `X.Y`, `X` and `latest`.
+  - The image is chiseled from Ubuntu, as the release image is. It holds
+    Python and the libraries it loads, with no shell, no package manager and no
+    podman
+    ([ADR 0079](adr/0079-the-agent-drives-podman-through-its-rest-api.md)).
+  - penumbra comes from the release's wheel. It lives in a virtual environment
+    whose dependencies are pinned by hash.
+  - penumbra runs as UID 65532 from `/var/lib/penumbra`, the engine's data
+    directory. An agent is started as root of its container instead, since the
+    podman socket belongs to the host's user.
+  - The image compiles nothing. So the release workflow builds both platforms
+    in one build, the arm64 one under QEMU, which emulates an arm64 processor.
+    [ADR 0029](adr/0029-linux-arm64-is-a-native-target.md) allows QEMU for an
+    image that compiles nothing.
+  - The image index, its manifest list, is signed with cosign. It carries its
+    SLSA build provenance and its SPDX SBOM.
+- **The GitHub Release** of each `vX.Y.Z` tag carries no build of umbra. Its
+  notes are the version's section of `CHANGELOG.md`. Its assets are the proofs
+  of the images, and penumbra's wheel:
+
+  | Of | Build provenance | Signature | SBOM |
+  |---|---|---|---|
+  | the manifest list | `umbra-X.Y.Z.intoto.jsonl` | `umbra-X.Y.Z.sigstore.json` | none: each platform image has its own |
+  | each platform image | `umbra-X.Y.Z-<arch>.intoto.jsonl` | `umbra-X.Y.Z-<arch>.sigstore.json` | `umbra-X.Y.Z-<arch>.spdx.json` |
+  | the penumbra image | `penumbra-X.Y.Z.intoto.jsonl` | `penumbra-X.Y.Z.sigstore.json` | `penumbra-X.Y.Z.spdx.json` |
+
+  The wheel, `penumbra-X.Y.Z-py3-none-any.whl`, is the one program among the
+  assets. `pipx install <url>` installs it.
 
 ## 8. Crosscutting concepts
 
