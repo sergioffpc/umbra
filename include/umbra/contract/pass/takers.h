@@ -1,22 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The devices that take a product's passes now, and the time each takes
-// for a pass. A device sizes its batch from the others' times
-// (include/umbra/contract/pass/batch_size.h): a slower device leaves the
-// product's last passes to the faster ones
+// The devices that take passes of a product now, and what each shows the
+// others. This file owns how a slow device steps aside.
+//
+// Why devices look at each other. A device sizes its batch by the other
+// devices' speeds, so that no slow device ends long after the rest
+// (include/umbra/contract/pass/batch_size.h). Only a device itself knows how
+// long its passes take. So it has to show that to the others.
+//
+// Seats. Each product has 63 seats, places in memory that every device can
+// read. A device that starts to take passes joins: it takes a free seat, and is
+// a taker. It writes two things into its seat:
+//
+// - its time per pass, after each batch;
+// - when the batch that it now renders should end, before each batch.
+//
+// It reads the other seats each time it sizes a batch. The values are atomics,
+// and nobody locks. So a device may read a time that is one batch old. That
+// makes one batch a little too large or too small, and nothing else.
+//
+// Stepping aside. A device may find that the faster devices will render the
+// last passes sooner than it could
 // (docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md).
+// It then steps aside: it takes none, and no longer counts among the takers. It
+// has two ways to go on:
 //
-// Each device that renders the product holds a Taker while it takes. The
-// Taker holds a seat, where the device publishes its time per pass after
-// each batch. The other devices read the seats before each of their
-// batches. The seats are atomics, so nothing locks: a device reads a time a
-// batch old at worst, which sizes one batch a little off.
+// - On a render node, a feed brings the passes, and the device waits on it.
+//   More passes may come, or a faster device may leave or fail. The device then
+//   steps back in, and sizes a batch again (PassFeed::AwaitChange,
+//   include/umbra/contract/pass/pass_feed.h).
+// - With no feed, it leaves the product.
 //
-// A device that refuses the passes left steps aside. It no longer counts
-// among the devices that take, nor among the others' times. The last device
-// that takes never steps aside. So some device always takes the passes left,
-// whatever the times the devices read.
+// The last taker. Two devices could each read that the other is faster, since
+// the times they read may be old. If both stepped aside, nobody would render
+// the last passes. So a device may step aside only while another taker is left.
+// The takers' count decides that in one atomic step. So the last taker always
+// stays, and takes the passes.
 
 #pragma once
 
@@ -36,7 +56,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 
-// The devices that take a product's passes now. One PassCounter holds one.
+// The devices that take a product's passes now. Each PassCounter holds one.
 // Thread-safe, and lock-free.
 class Takers {
  public:
@@ -47,9 +67,10 @@ class Takers {
   Takers& operator=(Takers&&) = delete;
   ~Takers() = default;
 
-  // Says that `devices` devices take the product's passes, unless some sit
-  // out. Called once, before any device joins. A device that starts the
-  // product while others are still to come sizes its first batch for that.
+  // Says that `devices` devices are to take the product's passes. Called once,
+  // before any device joins. Until as many have joined, a device that starts
+  // the product takes one pass first
+  // (include/umbra/contract/pass/batch_size.h).
   void Expect(base::quantity::DeviceCount devices) {
     expected_.store(devices.Value(), std::memory_order_relaxed);
   }
@@ -63,27 +84,28 @@ class Takers {
  private:
   friend class Taker;
 
-  // Each seat's time per pass, in seconds. 0 marks a seat no device holds,
-  // and a negative time one whose device shows no time. A seat starts free.
-  // The seats hold a raw double because no duration is an atomic the
-  // standard makes lock-free. Taker converts at its boundary. Relaxed: a
-  // time sizes a batch, and publishes no data.
+  // Each seat's time per pass, in seconds. 0 marks a free seat, as all are at
+  // the start. A negative time marks a seat whose device shows no time. The
+  // seats hold a raw double, because the standard promises no lock-free atomic
+  // of a duration. Taker converts at its boundary. Relaxed: a time sizes a
+  // batch, and publishes no data.
   std::array<std::atomic<double>, kMostTimedTakers.Value()> seats_{};
   // When each seat's device ends the batch it renders, as ticks of
   // std::chrono::steady_clock. 0 when it renders none, or none it timed.
   // Raw ticks for the same reason as the seats.
   std::array<std::atomic<std::int64_t>, kMostTimedTakers.Value()> ends_{};
-  // See count(), as the raw number an atomic adds to. Relaxed: a step aside
-  // reads and writes it in one read-modify-write. So two devices never both
-  // see themselves as the last.
+  // See count(), as the raw number an atomic adds to. Relaxed: a device that
+  // steps aside checks the count and lowers it in one read-modify-write. So two
+  // devices never both find another taker left when there are only the two of
+  // them.
   std::atomic<std::uint32_t> count_{0};
-  // The devices Expect says, and those that ever joined, as raw numbers an
-  // atomic adds to. Relaxed: they size a batch, and publish no data.
+  // The devices that Expect says, and those that ever joined, as raw numbers
+  // that an atomic adds to. Relaxed: they size a batch, and publish no data.
   std::atomic<std::uint32_t> expected_{0};
   std::atomic<std::uint32_t> joined_{0};
 };
 
-// What a device's step aside did. See Taker::StepAside.
+// What came of a device that asked to step aside. See Taker::StepAside.
 enum class Aside : std::uint8_t {
   // The device stepped aside. Another device still takes.
   kSteppedAside,
@@ -95,10 +117,10 @@ enum class Aside : std::uint8_t {
 // destruction. It runs on the device's thread.
 class Taker {
  public:
-  // Joins `takers` with `pass_time`, the device's time per pass, if it has
-  // one. As it leaves or steps aside, it wakes the devices that wait on
-  // `feed`, if any (PassFeed::OnTakersChanged): the passes they refused may
-  // now be theirs. `feed` outlives the Taker.
+  // Joins `takers` with `pass_time`, the device's time per pass, if it has one.
+  // As the device leaves or steps aside, it wakes the devices that wait on
+  // `feed`, if any (PassFeed::OnTakersChanged), since the passes that they left
+  // may now be theirs. `feed` outlives the Taker.
   Taker(Takers& takers UMBRA_LIFETIME_CAPTURE_BY_THIS,
         std::optional<std::chrono::duration<double>> pass_time,
         PassFeed* UMBRA_NULLABLE feed = nullptr);

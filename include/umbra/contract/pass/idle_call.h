@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What PassCounter::ForEachBatch has a device do before its feed waits: hand
-// its film over, through the loop's idle callable, and time the wait. See
-// include/umbra/contract/pass/pass_counter.h for the loop, and
-// include/umbra/contract/pass/pass_feed.h for FeedIdle.
+// What a device does as it is about to wait for passes: it hands its film over,
+// and notes when the wait begins. PassCounter::ForEachBatch
+// (include/umbra/contract/pass/pass_counter.h) gives an IdleCall to the feed,
+// and the feed calls it before it waits.
+// include/umbra/contract/pass/pass_feed.h says why the film has to go first.
 
 #pragma once
 
@@ -19,9 +20,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 
-// A FeedIdle that calls a copy of `Idle`, a callable that returns a
-// Result. It keeps the first failure. Once a call fails, it calls `Idle`
-// no more.
+// A FeedIdle that calls a copy of `Idle`, the callable that hands the film
+// over. `Idle` returns a Result. Once a call fails, IdleCall keeps the failure
+// and calls `Idle` no more.
 template <typename Result, typename Idle>
 class IdleCall final : public FeedIdle {
  public:
@@ -46,8 +47,9 @@ class IdleCall final : public FeedIdle {
     return result_;
   }
 
-  // The time since the first BeforeWait after the last call, when the
-  // feed waited since. Zero otherwise. Reads the clock only after a wait.
+  // How long the device has waited since the last TakeWait: from the first
+  // BeforeWait after it until now. Zero when the feed did not wait. Reads the
+  // clock only after a wait.
   [[nodiscard]] std::chrono::steady_clock::duration TakeWait() {
     if (!wait_start_.has_value()) {
       return {};

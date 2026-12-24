@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the devices that take a product's passes, and the times they
-// show each other (include/umbra/contract/pass/takers.h). The takers are
-// right when these hold:
+// Tests of how the devices that take a product's passes see each other
+// (include/umbra/contract/pass/takers.h). A slow device leaves the last passes
+// only if it sees the faster ones, and somebody must always render them. So
+// these have to hold:
 //
-// - Each device sees the summed rate and the fastest time of the others,
-//   never its own.
-// - A device that has no time, that left, or that stepped aside, counts in
-//   neither. So the limit of a slower device goes when the faster ones go.
+// - Each device sees the others' speed together and the fastest time among
+//   them, never its own.
+// - A device that shows no time, that left, or that stepped aside, counts in
+//   neither. So a slower device takes passes again when the faster ones go.
 // - The last device that takes never steps aside.
-// - A device shows how long it still renders its batch, until it is back.
+// - While a device renders a batch, the others see when the batch should end.
 //
-// The tests give the times. The one test of a batch in flight reads the
-// clock, with margins of minutes.
+// The tests make the times up. One test reads the clock, that of a batch being
+// rendered. Its times are more than a minute apart, so a slow machine does not
+// change its result.
 
 #include "umbra/contract/pass/takers.h"
 
@@ -52,9 +54,9 @@ Seen SeenBy(const Taker& taker) {
   };
 }
 
-// A CPU of 10 ms per pass beside GPUs of 1 and 2 ms. The GPUs render 1.5
-// passes a millisecond together: one pass in 2/3 ms. Each device sees the
-// others only.
+// Each device sees the others only. A CPU of 10 ms per pass is beside GPUs of 1
+// and 2 ms. The GPUs render 1.5 passes per millisecond together, one pass every
+// 2/3 ms.
 TEST(TakersTest, EachDeviceSeesTheOthersTimes) {
   Takers takers;
   const Taker cpu(takers, milliseconds(10));
@@ -87,9 +89,9 @@ TEST(TakersTest, ADeviceShowsItsNewestTime) {
   EXPECT_DOUBLE_EQ(SeenBy(cpu).fastest, 4.0);
 }
 
-// The limit goes when the faster device leaves. A CPU of 10 ms per pass,
-// beside a GPU of 1 ms, takes none of 10 passes. Once the GPU leaves, the
-// CPU is alone, and takes them.
+// A slower device takes the last passes once the faster one has left. A CPU of
+// 10 ms per pass, beside a GPU of 1 ms, takes none of 10 passes. Once the GPU
+// leaves, the CPU is alone, and takes them.
 TEST(TakersTest, TheLimitGoesWhenTheOthersLeave) {
   Takers takers;
   BatchSize size;
@@ -160,10 +162,9 @@ TEST(TakersTest, TakersThatExpectNothingSeeNoneToCome) {
   EXPECT_EQ(cpu.Others().company(), Company::kHere);
 }
 
-// A device shows how long it still renders its batch. A GPU renders 100
-// passes of 1 s from now. So before 10 s, the others have not ended its
-// batch, and a device ends its own in time. Once the GPU is back, its batch
-// has ended.
+// A device shows how long it still renders its batch. A GPU starts a batch of
+// 100 passes of 1 s. So the others see that it is not done before 10 s. Once
+// the GPU is back from the batch, they see it free.
 TEST(TakersTest, ADeviceShowsTheBatchItRenders) {
   Takers takers;
   const Taker cpu(takers, std::chrono::seconds(10));

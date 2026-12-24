@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of what a device reads of the other devices' times
-// (include/umbra/contract/pass/other_devices.h). The figures are right when
-// these hold:
+// Tests of what a device computes from the other devices' times
+// (include/umbra/contract/pass/other_devices.h). A device sizes its last
+// batches by these numbers. A wrong one makes the device take a batch that ends
+// after all others, or leave passes that it should take. The numbers are right
+// when these hold:
 //
-// - The fastest time and the time for a pass together come of the times
-//   added, and are zero with none.
-// - The others finish whole passes: k passes take at least one pass of the
-//   fastest, and as long as the k-th end among all their passes.
-// - A pass that ends with the time ends in time.
-// - A batch a device renders delays its passes. A batch that ends after the
-//   time keeps the others from finishing before it.
+// - The fastest time, and the time per pass of the others together, follow from
+//   the times added. Both are zero with none.
+// - The others finish whole passes. List the ends of all their passes in order:
+//   the others have finished k passes at the k-th end.
+// - A pass that ends at the time itself is not finished before it.
+// - A batch that a device renders delays its passes. A batch that ends after
+//   the time keeps the others from being finished before it.
 // - Times of zero or less, and devices past the most seats, count in none.
 
 #include "umbra/contract/pass/other_devices.h"
@@ -35,8 +37,8 @@ double Millis(std::chrono::duration<double> time) {
   return std::chrono::duration<double, std::milli>(time).count();
 }
 
-// GPUs of 1 and 2 ms per pass render 1.5 passes a millisecond together: one
-// pass in 2/3 ms. The fastest renders a pass in 1 ms.
+// GPUs of 1 and 2 ms per pass render 1.5 passes per millisecond together, which
+// is one pass every 2/3 ms. The fastest renders a pass in 1 ms.
 TEST(OtherDevicesTest, TheFiguresComeOfTheTimes) {
   OtherDevices others;
   EXPECT_EQ(others.timed(), DeviceCount());
@@ -49,9 +51,9 @@ TEST(OtherDevicesTest, TheFiguresComeOfTheTimes) {
   EXPECT_NEAR(Millis(others.PassTimeTogether()), 2.0 / 3.0, 1e-9);
 }
 
-// Two GPUs of 1 ms render 2 passes a millisecond together. A rate would see
-// 3 passes done at 1.5 ms. But each GPU renders whole passes: they end at 1
-// and 2 ms. So the third pass ends at 2 ms. Before 1.9 ms, the GPUs finish
+// Two GPUs of 1 ms render 2 passes per millisecond together. At that rate, 3
+// passes would be done at 1.5 ms. But each GPU renders whole passes, which end
+// at 1 and 2 ms, so the third pass ends at 2 ms. Before 1.9 ms, the GPUs finish
 // 2 passes, not 3.
 TEST(OtherDevicesTest, TheOthersFinishWholePasses) {
   OtherDevices others;
@@ -63,8 +65,9 @@ TEST(OtherDevicesTest, TheOthersFinishWholePasses) {
   EXPECT_TRUE(others.CanFinishBefore(PassCount(3), milliseconds(3)));
 }
 
-// The k-th end among the passes of all the others. GPUs of 1 and 3 ms end
-// passes at 1, 2, 3, 3, 4 ms... The fourth ends at 3 ms, the fifth at 4 ms.
+// The others have finished k passes at the k-th end among all their passes.
+// GPUs of 1 and 3 ms end passes at 1, 2, 3, 3, 4 ms and so on. The fourth ends
+// at 3 ms, and the fifth at 4 ms.
 TEST(OtherDevicesTest, KPassesTakeTheKthEnd) {
   OtherDevices others;
   others.Add(milliseconds(1));
@@ -74,8 +77,8 @@ TEST(OtherDevicesTest, KPassesTakeTheKthEnd) {
   EXPECT_FALSE(others.CanFinishBefore(PassCount(5), just_after));
 }
 
-// A pass that ends just as the time does ends in time, not before it. A GPU
-// of 1 ms finishes 2 passes before 3 ms, not 3.
+// A pass that ends at the time itself is not finished before it. A GPU of 1 ms
+// finishes 2 passes before 3 ms, not 3.
 TEST(OtherDevicesTest, APassThatEndsWithTheTimeIsNotBefore) {
   OtherDevices others;
   others.Add(milliseconds(1));
@@ -83,9 +86,9 @@ TEST(OtherDevicesTest, APassThatEndsWithTheTimeIsNotBefore) {
   EXPECT_FALSE(others.CanFinishBefore(PassCount(3), milliseconds(3)));
 }
 
-// A batch in flight delays the passes after it. A GPU of 1 ms that ends
-// its batch in 2 ms ends its next passes at 3, 4 ms... Before 3.5 ms it
-// finishes one, not two.
+// A batch that a device renders delays the passes after it. A GPU of 1 ms that
+// ends its batch in 2 ms ends its next passes at 3 ms, 4 ms and so on. Before
+// 3.5 ms it finishes one, not two.
 TEST(OtherDevicesTest, ABatchInFlightDelaysThePasses) {
   OtherDevices others;
   others.Add(milliseconds(1), milliseconds(2));
@@ -105,8 +108,9 @@ TEST(OtherDevicesTest, ABatchThatEndsAfterTheTimeIsNotFinished) {
   EXPECT_TRUE(others.CanFinishBefore(PassCount(), milliseconds(6)));
 }
 
-// No other device with a time finishes no pass. Nor does a device of no
-// time count. Of no passes, the others are done at once.
+// When no other device shows a time, the others finish no pass, however long
+// they have. A device added with a time of zero shows none. No passes at all
+// are finished at once.
 TEST(OtherDevicesTest, NoOtherDeviceFinishesNoPass) {
   OtherDevices others;
   others.Add(milliseconds(0));

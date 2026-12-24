@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A render node's partial films. See
-// include/umbra/contract/pass/product_passes.h.
+// How a render node takes a partial film, and how it counts what the next one
+// will hold. include/umbra/contract/pass/product_passes.h says what a partial
+// film is.
 //
-// A take holds one lock while it sizes the count plane for the layout,
-// merges the device films, and sends the merge. So no other take writes the
-// render buffers or the counts while they are sent.
-//
-// HandedOver sums each film's count of passes, which the film keeps beside
-// its lock (HostFilm::passes). It takes no lock. So a thread that holds
-// another lock may call it, and waits for no device's hand-over.
+// 1. Take holds one lock from start to end. It sizes the count plane for the
+//    layout, merges the device films, and sends the merge. So no other take
+//    writes the render buffers or the counts while they are sent.
+// 2. HandedOver adds up the passes of each device's film. A film keeps that
+//    count beside its lock (HostFilm::passes), so HandedOver takes no lock. A
+//    thread that holds another lock may call it, and waits for no device's
+//    hand-over.
 
 #include "umbra/contract/pass/product_passes.h"
 

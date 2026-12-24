@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The figures a device reads of the other devices' times. See
-// include/umbra/contract/pass/other_devices.h.
+// How a device computes what it wants to know of the others from their times.
+// include/umbra/contract/pass/other_devices.h says what the numbers are for.
 //
-// CanFinishBefore adds up the passes each other device ends before the time,
-// at most those asked from each. It reads every other device once, since
-// any of them may render a batch that ends after the time.
+// CanFinishBefore goes through the other devices one by one, and adds up the
+// passes that each finishes before the time. It counts at most the passes asked
+// for from each device. That keeps the numbers small, whatever the time. It
+// looks at every device even after it has enough passes, because any of them
+// may render a batch that ends too late.
 
 #include "umbra/contract/pass/other_devices.h"
 
@@ -22,8 +24,8 @@ namespace umbra::contract::pass {
 
 namespace {
 
-// A thousandth of a pass. A pass that ends this close to a time ends with
-// it: the rounding of the times is far below.
+// A thousandth of a pass. A pass that ends this close to a time counts as
+// ending with it. The rounding errors of the times are far smaller.
 constexpr double kRounding = 1e-3;
 
 }  // namespace
@@ -66,8 +68,9 @@ bool OtherDevices::CanFinishBefore(base::quantity::PassCount passes,
   const auto wanted = static_cast<double>(passes.Value());
   double finished = 0.0;
   for (std::size_t device = 0; device < timed_.Value(); ++device) {
-    // The passes that end strictly before `time`, at most those wanted: the
-    // m-th pass ends at e_j + m·t_j.
+    // (T − e) / t: how many passes long the time is that the device has left
+    // once its batch has ended. It stops at one more than the passes wanted,
+    // which is enough to finish them all.
     const double ends = std::min(
         (time - busy_.at(device)) / pass_times_.at(device), wanted + 1.0);
     if (ends <= kRounding) {

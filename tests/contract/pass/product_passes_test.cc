@@ -75,6 +75,9 @@ class PartialFilmsTest : public ::testing::Test {
   PartialFilms partial_{films_, layout_, {}, requests_};
 };
 
+// HandedOver counts the passes of every device film until a take sends them.
+// Two devices hand over 2 and 3 passes, so it gives 5. The take sends those 5,
+// and HandedOver gives 0. One more pass handed over makes it 1.
 TEST_F(PartialFilmsTest, HandedOverCountsEveryFilmUntilTheTake) {
   ASSERT_TRUE(films_.at(0).Add(layout_, Passes(0, 2), OneSample).has_value());
   ASSERT_TRUE(films_.at(1).Add(layout_, Passes(2, 5), OneSample).has_value());
@@ -92,6 +95,10 @@ TEST_F(PartialFilmsTest, HandedOverCountsEveryFilmUntilTheTake) {
   EXPECT_EQ(partial_.HandedOver(), PassCount(1));
 }
 
+// HandedOver never waits for a hand-over in progress. The first device has
+// handed over 2 passes. The second is held in the middle of handing over 3.
+// HandedOver returns meanwhile, and gives 2. Once the second is done, it gives
+// 5.
 TEST_F(PartialFilmsTest, HandedOverWaitsForNoHandOver) {
   ASSERT_TRUE(films_.at(0).Add(layout_, Passes(0, 2), OneSample).has_value());
   std::latch copying(1);

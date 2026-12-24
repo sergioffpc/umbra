@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests the blocks of passes that a distributed render hands out
-// (include/umbra/contract/pass/blocks.h). A distributed render renders exactly
-// its samples per pixel only when each pass of the product's counter goes to
-// exactly one device of one render node. A render node asks the coordinator
-// node for blocks, cut from the product frame's one counter. The render node's
-// feed holds the blocks, and its devices take their batches from the feed.
+// Tests of the blocks of passes that a render node gets
+// (include/umbra/contract/pass/blocks.h). An image has exactly the samples it
+// asks for only when each pass goes to exactly one device of one render node. A
+// pass goes through two hands: the coordinator node's counter cuts it into a
+// block, and the render node's feed cuts it into a device's batch. The tests
+// check that neither drops a pass or gives it twice. They also check that a
+// device leaves an empty feed for another, and can come back.
 
 #include "umbra/contract/pass/blocks.h"
 
@@ -68,11 +69,10 @@ PassBatch Passes(std::uint32_t first, std::uint32_t end) {
 // nor a multiple of the batch size.
 constexpr PassCount kBlockSize{7};
 
-// A render node without the network. When its feed holds no passes at
-// hand, the render node takes a block from the coordinator node's counter. The
-// block goes straight to its feed. The render node asks for one block at a
-// time, as over its one connection to the coordinator node. Once the counter
-// runs out, the block is empty, and the empty block ends the feed.
+// A render node without the network. When its feed holds no passes, the render
+// node takes a block from the coordinator node's counter, and gives it straight
+// to the feed. It takes one block at a time, as a real one does. Once the
+// counter has no pass left, the block is empty, and ends the feed.
 class RenderNode {
  public:
   // A render node of the coordinator node whose counter is `passes`. The

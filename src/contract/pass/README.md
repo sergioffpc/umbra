@@ -1,104 +1,85 @@
 # pass
 
-The `pass` module holds how the sample passes of a render product are
-handed out, and where each pass is. A sample pass is one sample of every
-pixel of the data window
-(`docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md`).
+How the devices share the work of a render product. A product's samples are cut
+into sample passes, and a pass is one sample of every pixel. The devices take
+passes a few at a time, render them, and come back for more. So a fast device
+renders more of them than a slow one, and all end at about the same time
+([ADR 0021](../../../docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md)).
 
-On one machine, every device takes its batches of passes from one counter.
-Across machines, the coordinator node's ledger hands each render node blocks
-of passes, and the render node's feeds hand them to its devices. A pass is
-the same computation on any device. So a block changes where a pass
-renders, not what it computes.
+## From the counter to the image
 
-The module depends on `core`, `quantity`, `identity`, `diagnostic`,
-`machine`, `product` and `film`. The devices take their batches through it.
-`service` holds a render node's feeds, and `run` holds the coordinator
-node's ledgers.
+The passes of a product are counted on the coordinator node, the process that
+directs the render. The devices that render them are on the render nodes, which
+are other processes. A pass goes this way:
+
+1. The coordinator node's ledger gives a render node a block of passes, and
+   writes down who holds them (`PassLedger`).
+2. The render node's feed holds the block (`BlockFeed`).
+3. A device takes a batch of passes from the feed, and renders it
+   (`PassCounter::ForEachBatch`). The device chooses the batch's size
+   (`BatchSize`).
+4. The render node merges what its devices rendered into a partial film, and
+   sends it (`PartialFilms`).
+5. The coordinator node folds the partial film into the image. The ledger
+   writes down that the passes are safe. If the render node is lost before
+   that, its passes go to another.
+
+Tests and benchmarks render without a coordinator node. Their devices take the
+batches straight from a `PassCounter`.
+
+A pass computes the same values on any device. So none of this changes the
+image, only who renders what.
+
+## The module
+
+The devices take their batches through this module. `service`, of the network,
+holds a render node's feeds. `run`, of the coordinator, holds the ledgers. The
+module depends on `core`, `quantity`, `identity`, `diagnostic`, `machine`,
+`product` and `film`.
 
 Public headers (`include/umbra/contract/pass/`):
 
-- `pass_counter.h`: `PassCounter`, the counter every device takes a
-  product's sample passes from, in batches. The last batch stops at the
-  samples per pixel.
-  - `PassCounter::ForEachBatch` is the loop every device takes its batches
-    with. It times each batch and sizes the next one from that time. It
-    counts each batch in the product's progress phase and in the device's
-    `BatchLog`.
-  - The counter takes no lock. A device that finds every pass taken is done.
-  - `Stop` ends the product early, as a device's failure does.
-  - A `PassFeed` (`pass_feed.h`) can stand between the counter and the
-    devices. A counter made over a feed hands out the feed's passes instead
-    of its own. A render node feeds its devices the blocks of passes it
-    receives this way (`blocks.h`).
-  - A counter made from the passes a checkpoint holds hands out only the
-    other passes.
-  - Before a feed waits for passes, the device hands its device film over
-    (`FeedIdle`, `FilmHandOff::BeforeWait`). On a render node, the passes
-    the device rendered then leave while it waits.
-  - A device that fails tells the counter the passes it lost (`Lose`,
-    `FilmHandOff::Lost`). A feed that can take them back (`CanTakeBack`)
-    sends them to the coordinator node. A GPU whose passes go back sits the
-    run out, and the render goes on.
-- `pass_feed.h`: `PassFeed`, where a render node's devices take their
-  passes in place of the counter's own, and `FeedIdle`, what a device does
-  before its feed waits.
+- `pass_counter.h`: `PassCounter`, the counter that every device takes a
+  product's passes from. This file owns what a sample pass is.
+  - `ForEachBatch` is the loop that every device renders with. It takes a
+    batch, has it rendered and times it, and sizes the next one from that time.
+  - `Stop` ends the product early, for instance when a device fails.
+  - A counter made from a checkpoint hands out only the passes that the
+    checkpoint lacks.
+  - `Lose` says which passes a failed device lost. A feed that can take them
+    back (`CanTakeBack`) sends them to the coordinator node. A GPU that fails
+    may then sit out the rest of the run, while the other devices render on.
 - `batch_size.h`: `BatchSize`, how many passes a device's next batch takes.
-  Each device keeps one for the whole run. A batch lasts about
-  `kBatchTarget`, 100 ms. The run's first batch is one pass. Each later
-  batch is the target over the device's time per pass: its time per
-  sample, smoothed over its batches, times the product's pixels. A batch
-  takes no more than the device's share of the passes left while other
-  devices take from them. The share follows the device's rate once every
-  device shows a time, and is one part in 2D before
-  (`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`).
-  Nor does it take more than the device finishes before the others finish
-  the rest, which may be none
-  (`docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md`).
-- `other_devices.h`: `OtherDevices`, what a device sees of the others'
-  times: their summed rate, the fastest, and the time they need for k
-  passes. That time counts whole passes, after the batches the others
-  render.
-- `takers.h`: `Takers`, the devices that take a product's passes now, and
-  the time per pass each shows the others, and when its batch ends,
-  lock-free. A device the limit
-  gives no pass steps aside: it leaves a counter of its own, and waits on a
-  feed (`PassFeed::AwaitChange`). The last device that takes never steps
-  aside. A device that starts a product before every device the counter
-  expects has joined (`ExpectDevices`) takes one pass first.
-- `idle_call.h`: `IdleCall`, what the loop has a device do before its feed
-  waits: hand its film over, and time the wait.
-- `batch_log.h`: `BatchLog`, a device's record of the batches it renders of
-  a product. It records each batch's first pass, passes and time, for the
-  trace that the render pass writes after the render. It also sums their
-  counts and times, and the samples the device dropped as not finite, for
-  the frame's figures. It sums the rays the device traced too, for
-  `BM_Render`.
+  This file owns the rule, and what the tail of a product is. A batch is the
+  least of three numbers:
+  - the passes that the device renders in 100 ms;
+  - the device's share of the passes left, by its speed;
+  - the passes that it finishes before the other devices finish the rest
+    ([ADR 0078](../../../docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md)).
+- `takers.h`: `Takers`, the devices that take a product's passes now, and the
+  times they show each other without a lock. This file owns how a slow device
+  steps aside, and why the last one never does.
+- `other_devices.h`: `OtherDevices`, what a device computes from the others'
+  times: how fast they are together, and whether they finish some passes before
+  a given time.
+- `pass_feed.h`: `PassFeed`, where a render node's devices take their passes,
+  and `FeedIdle`, what a device does before it waits for some.
+- `idle_call.h`: `IdleCall`, the `FeedIdle` of the loop. It hands the device's
+  film over, and times the wait.
+- `blocks.h`: `BlockFeed`, the feed that holds a render node's blocks of
+  passes, and `FeedBoard`, which tells a device that finds its feed empty
+  whether another feed of the frame holds passes. This file owns what a block
+  is.
+- `pass_ledger.h`: `PassLedger`, where each pass of a product frame is: not
+  handed out, held by a render node, returned, or folded.
+- `product_passes.h`: `PartialFilms`, which merges the devices' films into the
+  partial films that a render node sends, and `ProductPasses`, through which a
+  render gets its feeds and sends its films. This file owns what a partial film
+  is.
+- `batch_log.h`: `BatchLog`, what a device did for a product: its batches,
+  their passes and times, its waits, the rays it traced and the samples it
+  dropped. The frame's statistics and `BM_Render` read it.
 - `ray_counts.h`: `RayCounts`, the rays a device traced, by kind: camera,
-  bounce and shadow rays. Each device counts them per batch, and adds them
-  to its `BatchLog`.
-- `product_passes.h`: where a frame's render products take their passes when
-  another machine hands the passes out, as on a render node.
-  `ProductPasses` gives each product's feed of passes, and receives its
-  device films. `PartialFilms` merges the device films that a render node's
-  devices hand over into the render node's partial films. Each device hands
-  its film over by swap and zero.
-- `blocks.h`: the blocks of passes. The coordinator node cuts each block
-  from a product's counter, sized to the render node's T
-  (`docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md`).
-  - `BlockFeed`: how a render node hands the passes of its blocks to its
-    devices, and stops handing them out when the render node leaves.
-  - `FeedBoard`: the passes each feed of a frame holds. It tells a device
-    whose feed holds nothing whether another feed holds passes.
-- `pass_ledger.h`: `PassLedger`, where each pass of a product frame is. A
-  pass is in one of four places:
-  - In the counter, handed to no render node.
-  - Held by the render node it is handed to, until a film of it folds. A
-    film begins to fold only when its render node holds every pass it
-    names (`IsHolding`).
-  - Returned by a render node lost or gone, or by one whose failed GPU
-    lost them. The next block takes returned passes first.
-  - Folded. A resumed product frame starts with its checkpoint's passes
-    folded.
+  bounce and shadow rays.
 
 The tests are in `tests/contract/pass/`.

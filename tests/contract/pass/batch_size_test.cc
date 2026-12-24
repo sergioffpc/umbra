@@ -2,26 +2,27 @@
 // Copyright The Umbra Authors
 //
 // Tests of how many passes a device's next batch takes
-// (include/umbra/contract/pass/batch_size.h). The rule is right when these
-// hold:
+// (include/umbra/contract/pass/batch_size.h). The rule keeps batches near the
+// target, and keeps devices from waiting for each other at the end of a
+// product. It does so when these hold:
 //
 // - The first batch is one pass, which measures the device.
-// - Every later batch lasts about the target, at the device's smoothed time
-//   per pass.
-// - While other devices take passes too, a batch takes at most its share of
-//   the passes left: by its rate once every device shows a time, one part
-//   in 2D before.
-// - Neither a pass longer than the target nor one too short to measure takes
-//   the size out of its bounds. The bounds are one pass and the most a film
-//   counts.
+// - Every later batch lasts about the target, at the device's smoothed time per
+//   pass.
+// - While other devices take passes too, a batch takes at most the device's
+//   share of those left. The share follows the devices' speeds once every
+//   device shows a time. Before, it is one part in 2D for D devices.
 // - A slower device takes no more passes than it finishes before the others
-//   finish the rest, in whole passes, which may be none. The fastest
-//   device, and a device alone, take on.
-// - The time per sample lasts the run. Only the run's first batch is one
-//   pass, and a product of another resolution starts from the kept time.
+//   finish the rest, which may be none. The fastest device, and a device alone,
+//   have no such limit.
+// - A batch is never less than one pass because of the target, however long a
+//   pass takes. It is never more than a film counts, however short.
+// - The time per sample lasts the run. Only the run's first batch is one pass,
+//   and a product of another resolution starts from the kept time.
 //
-// The tests tell the rule how long each batch took. So they read no clock,
-// and give the same sizes on any machine.
+// The tests tell the rule how long each batch took. So they read no clock, and
+// give the same sizes on any machine. The last two run the loop of a real
+// device, and check only what holds at any speed.
 
 #include "umbra/contract/pass/batch_size.h"
 
@@ -172,7 +173,7 @@ TEST(BatchSizeTest, SharesNothingAloneNorBeforeAnyPassIsAtHand) {
             PassCount(40));
 }
 
-// Other devices of `pass_times` a pass.
+// Other devices of `pass_times` per pass.
 OtherDevices OthersOf(
     std::initializer_list<std::chrono::duration<double>> pass_times) {
   OtherDevices others;
@@ -182,7 +183,7 @@ OtherDevices OthersOf(
   return others;
 }
 
-// The passes `left` shared with other devices of `pass_times` a pass.
+// The passes `left` shared with other devices of `pass_times` per pass.
 SharedPasses SharedWith(
     PassCount left,
     std::initializer_list<std::chrono::duration<double>> pass_times) {
@@ -242,7 +243,7 @@ TEST(BatchSizeTest, EveryOtherDeviceRendersSomeOfTheRest) {
       PassCount(2));
 }
 
-// The others render whole passes. Two GPUs of 1 ms render 2 passes a
+// The others render whole passes. Two GPUs of 1 ms render 2 passes per
 // millisecond together, so a rate would see 3 passes done in 1.5 ms. Yet the
 // third ends at 2 ms. A device of 1.9 ms then takes one of 4 passes: it
 // ends before the GPUs end the other 3.
