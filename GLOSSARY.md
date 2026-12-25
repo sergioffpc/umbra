@@ -353,8 +353,8 @@ _Owner:_ `include/umbra/contract/film/product_film.h`
 
 **Frame pipeline**:
 In the frame pipeline, each device goes on to the next product of the frame as
-soon as it runs out of passes. A frame starts only once the frame before is
-finished (docs/adr/0036-frames-render-one-after-another.md).
+soon as it runs out of passes. The devices start a frame only once the frame
+before is finished (docs/adr/0036-frames-render-one-after-another.md).
 _Owner:_ `include/umbra/device/pipeline/frame_render.h`
 
 **Device sitting out**:
@@ -1392,8 +1392,8 @@ Raster space is the image's grid of pixels, counted from the top left.
 _Owner:_ `include/umbra/base/math/spaces.h`
 
 **Unit square**:
-The unit square is where a pair of uniform numbers lies, before it is
-mapped onto a lens or a light.
+The unit square is where a pair of uniform numbers (see **Inversion**) lies,
+before it is mapped onto a lens or a light.
 _Owner:_ `include/umbra/base/math/spaces.h`
 
 **Interpolation**:

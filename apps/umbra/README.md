@@ -1005,9 +1005,9 @@ The IO lines compare the time blocked and the bytes of the loads and of the
 writes, and the bytes received in films. Each is summed over the render nodes
 and the products. A figure that either run lacks, or that is zero in both, is
 left out. A base of another scene or of other render settings is named beside
-its build, with a warning, and the comparison goes on. Another warning says so
-when the two builds are of different types, such as Debug and Release: a Debug
-build renders many times slower, whatever the scene.
+its build, with a warning, and the comparison goes on. When the two builds are
+of different types, such as Debug and Release, a warning names both types: a
+Debug build renders many times slower, whatever the scene.
 
 `--json` writes one JSON object:
 

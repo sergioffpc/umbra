@@ -265,6 +265,15 @@ void WriteReport(int signal, const siginfo_t& info, const ucontext_t& context) {
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
 std::atomic<int> reported_signal{0};
 
+// Unblocks `signal` on the calling thread. The kernel delivers at once one that
+// waits there.
+void Unblock(int signal) {
+  sigset_t unblocked;
+  sigemptyset(&unblocked);
+  sigaddset(&unblocked, signal);
+  pthread_sigmask(SIG_UNBLOCK, &unblocked, nullptr);
+}
+
 // The watchdog's handler, on whichever thread SIGALRM reaches. Ends the process
 // with the default action of the reported signal, or with its exit status where
 // the kernel ignores that action. Does not return.
@@ -276,10 +285,7 @@ std::atomic<int> reported_signal{0};
 void EndReport(int /*alarm*/) {
   const int signal = reported_signal.load(std::memory_order_acquire);
   RaiseDefault(signal);
-  sigset_t unblocked;
-  sigemptyset(&unblocked);
-  sigaddset(&unblocked, signal);
-  pthread_sigmask(SIG_UNBLOCK, &unblocked, nullptr);
+  Unblock(signal);
   // Reached by process 1 of a container alone.
   _exit(kSignalStatus + signal);
 }
@@ -291,24 +297,25 @@ void EndReport(int /*alarm*/) {
 // umbra may have started with SIGALRM blocked. One sent to it since then still
 // waits, and would end the report before its first line once the signal is
 // unblocked. So the steps go in this order:
-// 1. Set the alarm. It replaces any that the parent set before it started
-//    umbra, which would come at a time of its own.
+// 1. Cancel any alarm that the parent set before it started umbra. It would
+//    come at a time of its own.
 // 2. Ignore SIGALRM. The kernel then drops the one that waits.
-// 3. Install EndReport, and unblock SIGALRM on this thread.
+// 3. Install EndReport.
+// 4. Set the alarm. EndReport is there already, so the alarm reaches it even
+//    when the process is paused here for longer than kWatchdog.
+// 5. Unblock SIGALRM on this thread.
 void StartWatchdog(int signal) {
   reported_signal.store(signal, std::memory_order_release);
-  // alarm takes its time as whole seconds.
-  alarm(static_cast<unsigned>(kWatchdog.count()));
+  alarm(0);
   struct sigaction action{};
   sigemptyset(&action.sa_mask);
   action.sa_handler = SIG_IGN;
   sigaction(SIGALRM, &action, nullptr);
   action.sa_handler = EndReport;
   sigaction(SIGALRM, &action, nullptr);
-  sigset_t unblocked;
-  sigemptyset(&unblocked);
-  sigaddset(&unblocked, SIGALRM);
-  pthread_sigmask(SIG_UNBLOCK, &unblocked, nullptr);
+  // alarm takes its time as whole seconds.
+  alarm(static_cast<unsigned>(kWatchdog.count()));
+  Unblock(SIGALRM);
 }
 
 // Waits up to two seconds for the reporting thread to end the process.

@@ -439,7 +439,8 @@ the queue, first of its job, and this does not count as a retry:
   it crashed or lost the network.
 - **The host does not have the task.** The engine gave it out, but umbra never
   started, as when the agent was killed before that, or the network lost the
-  engine's answer. Or someone removed its container, as with `podman rm -f`.
+  engine's answer. The host does not have it either once someone removes its
+  container, as with `podman rm -f`.
 - **The host has a fault.** It could not download the job's image, could not
   start its container, or went down while the container ran and came back
   within L. After K faults in a row, the engine puts the host in
