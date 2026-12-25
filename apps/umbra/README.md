@@ -266,8 +266,11 @@ The scene says what to render in prims of the types that OpenUSD's
   | Token | Becomes | Example |
   | --- | --- | --- |
   | `$F` | the whole part | `12` |
-  | `$F4` | the whole part, with zeros in front to 4 digits | `0012` |
+  | `$F4` | the whole part, with zeros in front to 4 characters | `0012` |
   | `$FF` | the exact time code | `12.5` |
+
+  A negative time code keeps its sign, which is one of the 4 characters of
+  `$F4`. At -0.5, `$F4` becomes `-000`.
 
   With a `--step` that is not a whole number, use `$FF`. Frames 1 and 1.5
   both have the name `0001` with `$F4`, and the later one would replace the

@@ -41,7 +41,10 @@ namespace umbra::contract::product {
 //
 // - $FF gives the time code as it is, "12.5";
 // - $F gives its whole part, "12";
-// - $F4 gives that part with zeros in front, to 4 digits, "0012".
+// - $F4 gives that part with zeros in front, to 4 characters, "0012".
+//
+// A negative time code keeps its sign, also when its whole part is 0. So -0.5
+// gives "-0.5", "-0" and "-000", and 0.5 gives "0.5", "0" and "0000".
 //
 // `time_code` is none at the default time, that of a scene without animation.
 // The tokens then give the time code 0.
@@ -51,8 +54,9 @@ namespace umbra::contract::product {
 
 // The number in the names of the files that umbra names itself, for the frame
 // at `time_code`: the implicit product's image and the stats report. It is the
-// time code's whole part with zeros in front, to 4 digits, and its fraction, if
-// any ("0012", "0012.5").
+// time code's whole part with zeros in front, to 4 characters, and its
+// fraction, if any ("0012", "0012.5"). The sign of a negative time code is one
+// of the 4 characters, and stays when the whole part is 0: -0.5 gives "-000.5".
 [[nodiscard]] std::string FrameNumber(base::quantity::TimeCode time_code);
 
 // The file of the implicit product, the one image of settings that name no

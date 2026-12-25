@@ -7,7 +7,7 @@
 //    it looks for the longest token first: $FF, then $F4, then $F. So $FF is
 //    never read as $F followed by an F.
 // 2. FrameNumber, for ImplicitProductFile, pads the time code's whole part
-//    to 4 digits. It keeps the fraction as the shortest decimal text of the
+//    to 4 characters. It keeps the fraction as the shortest decimal text of the
 //    time code gives it.
 // 3. PrepareOutput checks the extension and creates the missing
 //    directories. It refuses a file that is a directory.
@@ -25,7 +25,6 @@
 #include <cerrno>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -43,11 +42,15 @@ namespace {
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 
-// The whole part of `time_code`, toward zero: 12 for 12.5. A file's name
-// holds it as a bare number.
-// NOLINTNEXTLINE(umbra-unit-identity): the whole part of a time code.
-std::int64_t WholeFrame(base::quantity::TimeCode time_code) {
-  return static_cast<std::int64_t>(std::trunc(time_code.Value()));
+// `time_code` without its fraction, toward zero: 12 for 12.5. An integer has
+// no negative zero, but a double does. So the result keeps the sign of a time
+// code between -1 and 0: -0.5 gives -0, whose text is "-0". The time code -0 is
+// 0 itself, and gives 0.
+base::quantity::TimeCode WholeFrame(base::quantity::TimeCode time_code) {
+  if (time_code == base::quantity::TimeCode()) {
+    return {};
+  }
+  return base::quantity::TimeCode(std::trunc(time_code.Value()));
 }
 
 // `time_code` as given, in its shortest form: "12", "12.5".
@@ -95,10 +98,10 @@ std::string ExpandFrame(std::string_view product_name,
       expanded += FrameText(value);
       index += 2;
     } else if (rest.starts_with("$F4")) {
-      expanded += std::format("{:04}", WholeFrame(value));
+      expanded += std::format("{:04.0f}", WholeFrame(value));
       index += 2;
     } else if (rest.starts_with("$F")) {
-      expanded += std::format("{}", WholeFrame(value));
+      expanded += std::format("{:.0f}", WholeFrame(value));
       index += 1;
     } else {
       expanded += rest.front();
@@ -112,7 +115,7 @@ std::string FrameNumber(base::quantity::TimeCode time_code) {
   const std::size_t point = text.find('.');
   const std::string fraction =
       point == std::string::npos ? std::string() : text.substr(point);
-  return std::format("{:04}{}", WholeFrame(time_code), fraction);
+  return std::format("{:04.0f}{}", WholeFrame(time_code), fraction);
 }
 
 std::string ImplicitProductFile(
