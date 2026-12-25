@@ -849,6 +849,28 @@ measured of it. The words of the lines are these:
   sample mean longer paths.
 - `waiting`: the time that the device had no pass to render.
 
+Two more lines show only when there is something to say. Here a checkpoint was
+written during the frame, and the GPU got too hot:
+
+```text
+  checkpoints: 1 in 4.00 s, blocked 3.00 s, 0 major faults, 0 B read, 256 MiB written, 89.5 MB/s while blocked
+...
+  Device gpu0 (gpu): fits
+    throttled: 5.00 s, thermal
+```
+
+- `checkpoints`: the files from which the run can go on after it stops (see
+  [Resuming a render](#resuming-a-render)). The line comes after the frame's
+  times. It gives how many the coordinator node wrote during the frame, the
+  time that took, and their IO, as `write IO` does. A periodic
+  checkpoint does not hold up the render: umbra writes it while the render goes
+  on. Only one written when the run suspends or fails makes the run wait. So a
+  slow checkpoint tells of a slow disk, and seldom explains a slow frame.
+- `throttled`, under a device: how long the device ran slower than it could,
+  and what slowed it down longest. `thermal` says that it was too hot, and
+  `power` that it reached its power limit. The `throttled` of the `system` line
+  is something else: the time that a CPU limit stopped the render node.
+
 On a terminal, the figures that say something waited or went wrong are drawn
 in reverse video, so that the eye finds them first. Here `[...]` stands for
 it:
@@ -877,8 +899,8 @@ they show how the times of the frames spread:
 
 The times of the renders alone follow the same way. Then come the slowest
 frame, the largest peak memory of the coordinator node, and the IO summed
-over the frames: the loads, the writes and the bytes received in films. The
-hints end the text:
+over the frames: the loads, the writes, the checkpoints when there are any, and
+the bytes received in films. The hints end the text:
 
 ```text
 Run: shot010.usda, /Render/final, umbra 0.5.0 (a1b2c3d4e5f6, Release)
@@ -915,7 +937,7 @@ frame's time is in `--json`.
 
 `--frame` takes a frame's time code, such as `12.5` or `100000`, or `default`
 for a run of the default time. `--node` takes a render node's number, and needs
-one frame.
+one frame. It leaves out the checkpoints, which the coordinator node writes.
 
 `--json` writes one JSON object. `frames` holds the reports of the files as
 they are. `totals` holds these figures over the frames, without those that no
@@ -1002,6 +1024,9 @@ detail:
   rays it traced, the rays per sample, and the rays per second. As many rays
   per sample at a higher rate mean a faster device, or more devices of that
   name. More rays per sample mean that the scene has longer paths.
+- A device that heat or a power cap slowed down in either run has a line with
+  the time and the reason: `throttled: 5.00 s, thermal (was 0 ms)`. The time is
+  `unknown` for a device that cannot tell.
 - A device that only one of the runs has is named, with that run.
 
 **Several frames.** The comparison shows the totals of the frames that both
@@ -1019,7 +1044,8 @@ render never takes exactly the same time twice.
 The IO lines compare the time blocked and the bytes of the loads and of the
 writes, and the bytes received in films. Each is summed over the render nodes
 and the products. A figure that either run lacks, or that is zero in both, is
-left out. A base of another scene or of other render settings is named beside
+left out. The checkpoints have no line: their number follows how long a run
+lasts, and not how fast it is. A base of another scene or of other render settings is named beside
 its build, with a warning, and the comparison goes on. When the two builds are
 of different types, such as Debug and Release, a warning names both types: a
 Debug build renders many times slower, whatever the scene.

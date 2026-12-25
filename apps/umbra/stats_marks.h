@@ -24,18 +24,23 @@
 //      the wait                                       its phase
 //      a device's `waiting`                           the frame's render
 //      the time a load or a write blocked on IO       that load or write
+//      the time the checkpoints blocked on IO         writing them
 //      a render node's memory stalled and throttled   its time on the frame
 //
 //    The report does not change once it is written. So one limit is enough,
 //    without the second, lower limit by which the live progress keeps a mark
 //    from blinking.
 // 2. It says that something went wrong, whatever its size: a lost render node,
-//    a device that the frame did not fit, or passes that were returned.
+//    a device that the frame did not fit, a device that heat or a power cap
+//    slowed down, or passes that were returned.
 // 3. A hint names it, whatever its share. A hint is umbra's advice on what held
 //    the render back (include/umbra/contract/metric/hints.h). This table gives
 //    the figure of each rule:
 //
 //      load-io, write-io   the time that the load or the write was blocked
+//      checkpoint-io       the time that the checkpoints were blocked
+//      device-throttled    the time that the device was slowed down, which
+//                          reason 2 marks already
 //      memory-limit        how often the memory limit was reached
 //      memory-stall        the time that the render node's memory stalled
 //      cpu-limit           the time that the render node was throttled

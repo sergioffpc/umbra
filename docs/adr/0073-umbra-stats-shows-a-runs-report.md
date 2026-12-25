@@ -41,9 +41,23 @@ keeps both apart. Two render nodes on one host have the same name in a hint. Its
 figures tell which one it is about, and it marks nothing when they cannot.
 
 Through a pipe or into a file, the text has no escape sequence. `NO_COLOR`
-leaves the marks, as in the progress. The text shows no checkpoint and no
-slowed clocks of a device, so neither has a mark. A hint about them still ends
-the text.
+leaves the marks, as in the progress.
+
+Revised by #1403: the text shows the checkpoints that the coordinator node
+wrote, and how long heat or a power cap slowed a device down, with the reason.
+The stats file held both, and a hint about one of them named a figure that the
+text did not show. Neither adds a line when there is nothing to say.
+
+- One frame shows both. `--node` leaves out the checkpoints, which are the
+  coordinator node's.
+- The totals of a run sum the checkpoints. They have no line per device, so
+  they leave out the slowed clocks.
+- A comparison shows the slowed clocks, which explain why a device became
+  slower. It leaves out the checkpoints: their number follows how long a run
+  lasts, and not how fast it is.
+
+The checkpoints' time blocked on IO is marked as that of a write is. Slowed
+clocks are marked whenever they show. The totals in `--json` do not change.
 
 This decision builds on docs/adr/0023-phases-are-timed-and-reported.md and
 docs/adr/0030-a-run-writes-into-its-own-directory.md. Under them, every

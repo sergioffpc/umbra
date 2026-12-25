@@ -43,7 +43,8 @@
 //    sparkline (apps/umbra/stats_spread.h).
 // 3. The frames that took over 1.5 times the median, the slowest frame, and the
 //    frame with the largest peak memory.
-// 4. The IO, summed (apps/umbra/stats_io.h).
+// 4. The IO, summed, that of the checkpoints included
+//    (apps/umbra/stats_io.h).
 // 5. The hints, one per rule. A hint gives figures of its frame, so the same
 //    rule says something different in each frame. The text shows the hint of
 //    the slowest frame that fired the rule, and in how many frames it fired.
@@ -51,7 +52,10 @@
 // Missing figures. A figure that is absent or null leaves out its line, or its
 // part of a line. So a render node that was lost shows only what the
 // coordinator node measured of it, and a product that is not denoised shows no
-// denoise.
+// denoise. Two lines show only when there is something to say: the checkpoints
+// written during the frame, and how long heat or a power cap slowed a device
+// down. With one render node chosen, the checkpoints do not show, since the
+// coordinator node writes them.
 //
 // The numbers are written as in the log
 // (include/umbra/base/diagnostic/number_format.h).
