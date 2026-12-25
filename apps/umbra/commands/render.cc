@@ -578,6 +578,7 @@ int CoordinateRender(const RenderRequest& request, Listening& listening,
   }
   const umbra::RunIdentity identity{
       .build = base::core::ThisBuild(),
+      .build_type = std::string(base::core::GetBuildInfo().build_type),
       .scene = std::string(request.scene),
       .settings = plan->settings_path,
   };

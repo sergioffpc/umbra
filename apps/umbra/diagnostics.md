@@ -493,15 +493,18 @@ does not need it, but `umbra stats` refuses an empty one: remove it then. When
 a file cannot be written, umbra says so on stderr, and the render goes on. No
 file holds the totals of a run: add up those of its frames.
 
-Each file says which run it measured. `render_nodes` holds the figures that
-each render node sent, one entry per render node. Those of the load of the
-stage come with the first frame that the render node rendered. Here is one
-file, on several lines and without some of its fields:
+Each file says which run it measured, in `run`: umbra's version, commit and
+build type, the scene and the render settings. `build_type` is `Release` for a
+released umbra. A `Debug` build renders many times slower, so its times say
+nothing of a release's. `render_nodes` holds the figures that each render node
+sent, one entry per render node. Those of the load of the stage come with the
+first frame that the render node rendered. Here is one file, on several lines
+and without some of its fields:
 
 ```json
 {"schema": 1,
- "run": {"umbra": "0.1.0", "commit": "0fcdbdb02ceb", "scene": "shot.usda",
-         "settings": "/Render/final"},
+ "run": {"umbra": "0.1.0", "commit": "0fcdbdb02ceb", "build_type": "Release",
+         "scene": "shot.usda", "settings": "/Render/final"},
  "frame": 1001, "seconds": 31.2, "end_seconds": 40.6, "render_seconds": 30.1,
  "peak_rss_bytes": 1073741824,
  "system": {"major_faults": 0, "memory_stalled_seconds": 0,

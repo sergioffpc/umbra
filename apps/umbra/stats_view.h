@@ -18,7 +18,7 @@
 // the render nodes, the machines that rendered it, each with its devices. The
 // hints, umbra's advice, end it (include/umbra/contract/metric/hints.h):
 //
-//   Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0
+//   Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0 (Release)
 //   Frame default: 9.34 s
 //     render: 8.50 s (91%)
 //     denoise: 750 ms (8%)

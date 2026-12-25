@@ -130,8 +130,14 @@ Child(const base::bridge::json::Value& object, std::string_view name);
 // "examples/cornell_box.usda, /Render/final", or "unknown".
 [[nodiscard]] std::string SceneOf(const base::bridge::json::Value& report);
 
-// The build of umbra that measured `report`: "umbra 0.5.0 (a1b2c3d4e5f6)",
-// without the commit when the report lacks it.
+// The build type of the umbra that measured `report`, such as "Release". Empty
+// when the report lacks it.
+[[nodiscard]] std::string_view BuildTypeOf(
+    const base::bridge::json::Value& report);
+
+// The build of umbra that measured `report`, with its commit and its build
+// type: "umbra 0.5.0 (a1b2c3d4e5f6, Release)". One that the report lacks is
+// left out, and the parentheses too when it lacks both.
 [[nodiscard]] std::string BuildOf(const base::bridge::json::Value& report);
 
 // The text being laid out, one line at a time.

@@ -194,15 +194,23 @@ std::string SceneOf(const Value& report) {
                                       Text(*run, "settings"));
 }
 
+std::string_view BuildTypeOf(const Value& report) {
+  const Value* const run = Child(report, "run");
+  return run == nullptr ? std::string_view() : Text(*run, "build_type");
+}
+
 std::string BuildOf(const Value& report) {
   const Value* const run = Child(report, "run");
   if (run == nullptr) {
     return "umbra unknown";
   }
-  const std::string_view commit = Text(*run, "commit");
-  return commit.empty()
+  const std::string details = Joined({
+      std::string(Text(*run, "commit")),
+      std::string(BuildTypeOf(report)),
+  });
+  return details.empty()
              ? std::format("umbra {}", Text(*run, "umbra"))
-             : std::format("umbra {} ({})", Text(*run, "umbra"), commit);
+             : std::format("umbra {} ({})", Text(*run, "umbra"), details);
 }
 
 Rays& Rays::operator+=(const Rays& other) {

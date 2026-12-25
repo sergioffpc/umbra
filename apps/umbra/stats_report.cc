@@ -12,7 +12,8 @@
 // or cut short to `...`:
 //
 //   {"schema": 1,
-//    "run": {"umbra": "0.1.0", "commit": "a027d35c41f2", "scene": "shot.usda",
+//    "run": {"umbra": "0.1.0", "commit": "a027d35c41f2",
+//            "build_type": "Release", "scene": "shot.usda",
 //            "settings": "/Render/Settings"},
 //    "frame": 1001, "seconds": 78.6, "end_seconds": 79.1,
 //    "render_seconds": 72.0, "peak_rss_bytes": 1052266987,
@@ -107,6 +108,7 @@ Value RunOf(const RunIdentity& run) {
   return Object{
       {.name = "umbra", .value = build.version},
       {.name = "commit", .value = contract::metric::TextOrNull(build.commit)},
+      {.name = "build_type", .value = run.build_type},
       {.name = "scene", .value = run.scene},
       {.name = "settings", .value = run.settings},
   };

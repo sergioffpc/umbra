@@ -293,8 +293,23 @@ std::string PhaseText(Seconds now, Seconds was) {
   return DurationsCompared(now, was) + (IsMarked(now, was) ? " *" : "");
 }
 
+// Adds a warning when the two runs come from builds of different types. A Debug
+// build renders many times slower than a Release one, so the change between
+// them says nothing of the scene. There is none when a report lacks its type.
+void AddBuildTypes(Lines& lines, const Value& base, const Value& current) {
+  const std::string_view was = BuildTypeOf(base);
+  const std::string_view now = BuildTypeOf(current);
+  if (!was.empty() && !now.empty() && was != now) {
+    lines.Add(1, "warning",
+              std::format("the build types differ: the base is {}, and the new "
+                          "run {}",
+                          was, now));
+  }
+}
+
 // Adds the runs' heading: the new run's scene, and each run's build. The
-// base's scene follows its build, with a warning, when it differs.
+// base's scene follows its build, with a warning, when it differs. Another
+// warning follows when the build types differ.
 void AddRuns(Lines& lines, const Value& base, const Value& current) {
   const std::string scene = SceneOf(current);
   const std::string base_scene = SceneOf(base);
@@ -302,11 +317,13 @@ void AddRuns(Lines& lines, const Value& base, const Value& current) {
   if (base_scene == scene) {
     lines.Add(1, "base", BuildOf(base));
     lines.Add(1, "new", BuildOf(current));
+    AddBuildTypes(lines, base, current);
     return;
   }
   lines.Add(1, "base", std::format("{}, {}", BuildOf(base), base_scene));
   lines.Add(1, "new", BuildOf(current));
   lines.Add(1, "warning", "the base rendered another scene or other settings");
+  AddBuildTypes(lines, base, current);
 }
 
 // Adds the peak memory of the coordinator node, compared, when both runs have
