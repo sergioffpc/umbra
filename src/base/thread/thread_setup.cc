@@ -12,11 +12,11 @@
 //    name to the kernel, which shows it in /proc/self/task/<tid>/comm.
 //
 // A thread of oneTBB's pool. oneTBB starts these threads itself, so umbra has
-// no first line of theirs in which to name them. But oneTBB takes an observer
+// no first line of theirs in which to set them up. But oneTBB takes an observer
 // (tbb::task_scheduler_observer): an object whose function it calls on each
 // thread that enters an arena, a group of threads that works together. umbra's
-// observer watches the arena of the main thread, and names each pool thread the
-// first time it enters.
+// observer watches the arena of the main thread. It sets up each pool thread
+// that enters, and names it the first time.
 
 #include "umbra/base/thread/thread_setup.h"
 
@@ -49,15 +49,18 @@ void NameThread(std::string_view name) {
   static_cast<void>(pthread_setname_np(pthread_self(), text.data()));
 }
 
-// The observer that names the oneTBB pool threads as they enter an arena.
-class WorkerNames final : public tbb::task_scheduler_observer {
+// The observer that sets up and names the oneTBB pool threads as they enter an
+// arena. The thread whose arena it is enters too, and is left as it is: it set
+// itself up as it started.
+class WorkerSetup final : public tbb::task_scheduler_observer {
  public:
   // Starts observing the arena of the calling thread.
-  WorkerNames() { observe(true); }
+  WorkerSetup() { observe(true); }
 
   // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
   void on_scheduler_entry(bool is_worker) override {
     if (is_worker) {
+      ConfigureThread();
       NameThreadPoolWorker();
     }
   }
@@ -86,13 +89,13 @@ void NameThreadPoolWorker() {
                          next.fetch_add(1, std::memory_order_relaxed)));
 }
 
-void NameThreadPoolWorkers() {
+void ConfigureThreadPoolWorkers() {
   // The observer is never destroyed. It observes until the process ends. A
   // destructor would run as the process exits, and tell oneTBB to stop
   // observing when oneTBB may already have shut down.
   // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): above.
-  [[maybe_unused]] static const WorkerNames* const kWorkerNames =
-      new WorkerNames();
+  [[maybe_unused]] static const WorkerSetup* const kWorkerSetup =
+      new WorkerSetup();
 }
 
 }  // namespace umbra::base::thread

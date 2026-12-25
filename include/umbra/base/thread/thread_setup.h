@@ -54,9 +54,10 @@ namespace umbra::base::thread {
 //
 // It is for two kinds of thread:
 // - the main thread, before anything else, in tests and benchmarks too;
-// - each thread that enters the arena of a CPU device, as it enters. An arena
+// - each thread that enters an arena that umbra watches, as it enters. An arena
 //   is a group of threads in which oneTBB runs one body of work
-//   (src/device/cpu/arena.h).
+//   (src/device/cpu/arena.h). ConfigureThreadPoolWorkers says which arenas
+//   umbra watches.
 //
 // A thread that umbra starts calls the overload that names it. After the
 // first call on a thread, a call is cheap and harmless.
@@ -72,21 +73,22 @@ void ConfigureThread(std::string_view name);
 // as it moves between arenas.
 void NameThreadPoolWorker();
 
-// From now until the process ends, names every oneTBB pool thread that comes to
-// help the calling thread (NameThreadPoolWorker). It only names them, and does
-// not set them up. The main thread calls it once, before it starts any parallel
-// work. Later calls do nothing.
+// From now until the process ends, sets up every oneTBB pool thread that comes
+// to help the calling thread (ConfigureThread), and names it
+// (NameThreadPoolWorker). It does both as the thread enters, before the thread
+// runs any of the work. The main thread calls it once, before it starts any
+// parallel work. Later calls do nothing.
 //
-// A pool thread gets its name in one of two arenas:
+// A pool thread is set up and named in one of two arenas:
 // - The main thread's own. oneTBB gives each thread that starts parallel work
 //   an arena, its implicit arena. This function watches the caller's.
-// - A CPU device's. The device names the pool threads that enter it
+// - A CPU device's. The device sets up and names the pool threads that enter it
 //   (src/device/cpu/arena.h).
 //
 // Nothing watches the implicit arenas of the other threads, or the arenas that
 // a library makes. A pool thread that has only been in those is still called
-// "umbra".
-void NameThreadPoolWorkers();
+// "umbra", and has no alternate signal stack.
+void ConfigureThreadPoolWorkers();
 
 }  // namespace umbra::base::thread
 

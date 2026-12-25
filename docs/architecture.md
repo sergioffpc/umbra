@@ -3130,6 +3130,7 @@ The threads of a render node:
 | `films` | Merges and sends the partial films |
 | `heartbeat` | Posts a heartbeat every second, from the start of the run |
 | `outbox` | Sends every small message posted, such as a request for passes |
+| `stop watch` | Turns SIGINT and SIGTERM into a request to leave the run, in `umbra join` |
 
 No device waits for the network. A device that needs passes leaves word, and
 goes on: the outbox sends the request. The feeds of a frame share one lock,
@@ -3168,16 +3169,16 @@ Two more run in either process:
   0077](adr/0077-a-hello-names-the-render-nodes-host.md)).
 
 **What a thread does first.** Some state belongs to one thread alone. So each
-thread that umbra starts, and each thread that enters a CPU device's arena,
-sets it up (`include/umbra/base/thread/thread_setup.h`):
+thread that umbra starts, and each thread that enters the arena of a CPU device
+or of the main thread, sets it up (`include/umbra/base/thread/thread_setup.h`):
 
 - how it computes with numbers very close to zero: they become zero, since
   they are slow;
 - the stack on which a crash is reported;
 - its name, which `top -H`, a debugger and the thread stacks show. The threads
   of oneTBB's pool are `tbb-worker-<n>`. One that has only served an arena
-  that umbra does not watch, such as a library's, keeps the name `umbra`. The
-  main thread keeps the program's name.
+  that umbra does not watch, such as a library's, keeps the name `umbra`, and
+  has no stack for a crash report. The main thread keeps the program's name.
 
 `umbra render` forks its render node before any thread starts, oneTBB's
 included. Each of the two processes starts its own threads after the fork.

@@ -313,6 +313,7 @@ class StopWatch {
  public:
   StopWatch()
       : watching_([this](const std::stop_token& stop) {
+          base::thread::ConfigureThread("stop watch");
           while (!stop.stop_requested()) {
             if (stop_requested.load()) {
               leave_.request_stop();
@@ -495,7 +496,7 @@ void ReportNotJoined(const Error& error) {
 //    writes takes the pipe;
 // 2. ignores the terminal's signals;
 // 3. hides its progress, which would only repeat its coordinator node's;
-// 4. names oneTBB's pool threads, and initializes the libraries.
+// 4. has oneTBB's pool threads set up, and initializes the libraries.
 //
 // Fails as each step does.
 std::expected<void, Error> StartForkedRenderNode(
@@ -510,7 +511,7 @@ std::expected<void, Error> StartForkedRenderNode(
     return ignored;
   }
   diagnostics::ConfigureProgress(diagnostics::ProgressDisplay::kHidden);
-  base::thread::NameThreadPoolWorkers();
+  base::thread::ConfigureThreadPoolWorkers();
   return InitializeLibraries();
 }
 
