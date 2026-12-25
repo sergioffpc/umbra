@@ -10,6 +10,11 @@
 // listens on the loopback. So a render node on the same machine always reaches
 // it there.
 //
+// The two addresses share one port. When the system chooses the port, it finds
+// one that is free at the given address. Another program may have that port on
+// the loopback. The coordinator node then closes its sockets and asks for
+// another port, at most kPortAttempts times in all.
+//
 // The coordinator node's Accept:
 // 1. Wait until one of the listening sockets has a connection, or until the
 //    time is up. Take the connection from the first socket that has one.
@@ -35,6 +40,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <memory>
@@ -50,6 +56,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/quantity/index.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -61,6 +68,17 @@ namespace {
 using base::core::Error;
 using base::identity::Port;
 using Clock = std::chrono::steady_clock;
+
+// The tag of a count of tries to listen, each at one port.
+struct PortAttempt {
+  using Rep = std::uint32_t;
+};
+using PortAttemptCount = base::quantity::Count<PortAttempt>;
+
+// How many ports a listener tries when the system chooses the port. The system
+// picks each at random from thousands. Even with half of them taken on the
+// loopback, all the tries fail once in 2¹⁶ = 65,536 times.
+constexpr PortAttemptCount kPortAttempts(16);
 
 // Whether an accept that failed with `error` ran out of descriptors or
 // memory. The connection then waits in the queue until some are freed.
@@ -79,6 +97,74 @@ bool IsOutOfResources(int error) {
 bool IsTransient(int error) {
   return error == EAGAIN || error == EWOULDBLOCK || error == EINTR ||
          error == ECONNABORTED || error == EPROTO || IsOutOfResources(error);
+}
+
+// The sockets of a listener, all listening at one port.
+struct ListeningSockets {
+  // The descriptors: at the listener's address, and perhaps on the loopback.
+  std::vector<int> sockets;
+  // The port of every socket.
+  Port port{};
+};
+
+// Opens a socket that listens at `where`, and adds it to `listening`, with its
+// port. The socket is in `listening` even after a failure to listen.
+std::expected<void, ListenFailure> AddSocket(ListeningSockets& listening,
+                                             const Endpoint& where) {
+  const auto socket = OpenSocket();
+  if (!socket.has_value()) {
+    return std::unexpected(ListenFailure{.error = socket.error()});
+  }
+  listening.sockets.push_back(*socket);
+  const auto port = Listen(*socket, where);
+  if (!port.has_value()) {
+    return std::unexpected(port.error());
+  }
+  listening.port = *port;
+  return {};
+}
+
+// Tries once to listen at `where`, and on the loopback at the same port when
+// `where` does not cover it. After a failure, no socket stays open.
+std::expected<ListeningSockets, ListenFailure> TryToListen(
+    const Endpoint& where) {
+  ListeningSockets listening;
+  auto added = AddSocket(listening, where);
+  // The wildcard address 0.0.0.0 covers the loopback already.
+  if (added.has_value() && where.address != kEveryAddress &&
+      !IsLoopback(where)) {
+    const Endpoint loopback{.address = kLoopback, .port = listening.port};
+    added = AddSocket(listening, loopback);
+    if (added.has_value()) {
+      UMBRA_LOG_DEBUG(kCluster, "listening for render nodes on {} too",
+                      FormatEndpoint(loopback));
+    }
+  }
+  if (!added.has_value()) {
+    std::ranges::for_each(listening.sockets, close);
+    return std::unexpected(std::move(added.error()));
+  }
+  return listening;
+}
+
+// Listens as TryToListen does. When the port of `where` is kAnyPort and the
+// system's choice is taken, tries again with another, kPortAttempts times in
+// all.
+std::expected<ListeningSockets, Error> ListenAt(const Endpoint& where) {
+  const PortAttemptCount attempts =
+      where.port == kAnyPort ? kPortAttempts : PortAttemptCount(1);
+  for (PortAttemptCount attempt(1);; attempt += PortAttemptCount(1)) {
+    auto listening = TryToListen(where);
+    if (listening.has_value()) {
+      return std::move(*listening);
+    }
+    const ListenFailure& failure = listening.error();
+    if (failure.fault != ListenFault::kPortTaken || attempt == attempts) {
+      return std::unexpected(failure.error);
+    }
+    UMBRA_LOG_DEBUG(kCluster, "choosing another port: {}",
+                    failure.error.message());
+  }
 }
 
 // Opens a connection to `coordinator_node`, with the socket options of a render
@@ -140,38 +226,16 @@ OpenGreeted(const Endpoint& coordinator_node, const Greeting& hello,
 std::expected<std::unique_ptr<TcpListener>, Error> TcpListener::Open(
     const Endpoint& where, std::optional<ClusterToken> token,
     base::core::Build build) {
-  // The sockets opened so far. They all close when one step fails.
-  std::vector<int> sockets;
-  const auto fail = [&sockets](Error error) {
-    std::ranges::for_each(sockets, close);
-    return std::unexpected(std::move(error));
-  };
-  const auto listen_at =
-      [&sockets](const Endpoint& address) -> std::expected<Port, Error> {
-    const auto socket = OpenSocket();
-    if (!socket.has_value()) {
-      return std::unexpected(socket.error());
-    }
-    sockets.push_back(*socket);
-    return Listen(*socket, address);
-  };
-  const auto port = listen_at(where);
-  if (!port.has_value()) {
-    return fail(port.error());
+  auto listening = ListenAt(where);
+  if (!listening.has_value()) {
+    return std::unexpected(std::move(listening.error()));
   }
-  // The wildcard address 0.0.0.0 covers the loopback already.
-  const Endpoint loopback{.address = kLoopback, .port = *port};
-  if (where.address != kEveryAddress && !IsLoopback(where)) {
-    if (auto also = listen_at(loopback); !also.has_value()) {
-      return fail(also.error());
-    }
-    UMBRA_LOG_DEBUG(kCluster, "listening for render nodes on {} too",
-                    FormatEndpoint(loopback));
-  }
-  UMBRA_LOG_DEBUG(kCluster, "listening for render nodes on {}",
-                  FormatEndpoint({.address = where.address, .port = *port}));
-  return std::make_unique<TcpListener>(Key(), std::move(sockets), *port,
-                                       std::move(token), std::move(build));
+  UMBRA_LOG_DEBUG(
+      kCluster, "listening for render nodes on {}",
+      FormatEndpoint({.address = where.address, .port = listening->port}));
+  return std::make_unique<TcpListener>(Key(), std::move(listening->sockets),
+                                       listening->port, std::move(token),
+                                       std::move(build));
 }
 
 TcpListener::TcpListener(Key /*key*/, std::vector<int> sockets, Port port,
