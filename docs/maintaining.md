@@ -622,6 +622,15 @@ push to `develop` or `main` lints nothing.
   - A push runs only the analyses of the languages it changes, which its
     `ci-changes` job tells with `ci --changes`. A merge of documents alone
     runs none, and the weekly analysis covers every language.
+  - Only a newer analysis of the same language, on the same branch or pull
+    request, cancels an analysis. It reads the whole tree, so it covers what
+    the older one would find. After several merges in a row, the last one that
+    changes a language gets its analysis. Each analysis job has a concurrency
+    group of its own for this, and the workflow has none. Of two pushes a few
+    seconds apart, the older one's analysis may start last and cancel the
+    newer one's. The weekly analysis covers that case.
+  - Code scanning also lists an analysis for a cancelled job. It holds the
+    error "unsuccessful execution" and no rule, and is no finished analysis.
 - The `scorecard` workflow rates the supply-chain practices of the
   repository with OpenSSF Scorecard. It runs every week, when a branch
   protection rule changes, and on demand. No push starts it: a merge seldom
