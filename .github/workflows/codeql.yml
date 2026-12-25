@@ -13,6 +13,22 @@ name: codeql
 # analysis covers it. The weekly analysis, a dispatched run and a pull
 # request into main analyze every language.
 #
+# What cancels an analysis. An analysis reads the whole tree of its commit. So
+# a newer analysis of a language covers all that an older one of the same
+# branch or pull request would find, and cancels it. Nothing else cancels an
+# analysis. Each analysis job has a concurrency group of its language and its
+# ref for this, and the workflow has none. If the group were the workflow's, a
+# merge that changes only Python would cancel the C++ analysis of the merge
+# before it, and put none in its place. After several merges in a row, the last
+# one that changes a language gets its analysis, which holds the others'
+# changes.
+# A job that its `if` skips does not enter its group, and cancels nothing.
+#
+# GitHub cancels the job that entered the group first, whichever commit is
+# newer. Each analysis starts once the ci-changes job of its push has ended.
+# So of two pushes a few seconds apart, the older one's analysis may start
+# last and cancel the newer one's. The weekly analysis covers that case.
+#
 # The workflow analyzes no pull request into develop. A run on each one
 # costs three runners and requests to the GitHub API, whose rate limit
 # every workflow shares. The workflow analyzes the push that the merge
@@ -40,10 +56,6 @@ on:
   workflow_dispatch:
 
 permissions: {}
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   # The languages whose code the push changes. A depth of 2 holds the commit
@@ -73,12 +85,16 @@ jobs:
         run: python3 -m forge ci --changes
 
   # One job per language. On a push, each runs when ci-changes finds its
-  # code among the files; on any other event, always.
+  # code among the files; on any other event, always. A newer job of the same
+  # language and ref cancels it.
   analyze-actions:
     needs: ci-changes
     if: >-
       !cancelled() && needs.ci-changes.result != 'failure'
       && (github.event_name != 'push' || needs.ci-changes.outputs.actions == 'true')
+    concurrency:
+      group: codeql-actions-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -110,6 +126,9 @@ jobs:
     if: >-
       !cancelled() && needs.ci-changes.result != 'failure'
       && (github.event_name != 'push' || needs.ci-changes.outputs.cpp == 'true')
+    concurrency:
+      group: codeql-cpp-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -139,6 +158,9 @@ jobs:
     if: >-
       !cancelled() && needs.ci-changes.result != 'failure'
       && (github.event_name != 'push' || needs.ci-changes.outputs.python == 'true')
+    concurrency:
+      group: codeql-python-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
