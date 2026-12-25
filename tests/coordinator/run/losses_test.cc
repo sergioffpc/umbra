@@ -45,6 +45,9 @@
 // 9. A render node that connects and reads nothing holds up no other render
 //    node. Each has an outbox of its own (src/coordinator/run/member_outbox.h),
 //    so only the sends to it stall.
+// 10. The coordinator node warns of a render node that is still opening its
+//    stage after 30 s, 1 min, 2 min and so on. The render node is not lost, and
+//    may still join.
 
 #include <gtest/gtest.h>
 
@@ -53,8 +56,10 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -94,6 +99,45 @@ class LossesTest : public testing::Test {
     ASSERT_TRUE(StageRender::Initialize().has_value());
   }
 };
+
+// How long BeatFor pauses, in real time, at each second of the clock. Two
+// things of the coordinator node go by real time, and must keep up with the
+// clock:
+//
+// - It looks at its render nodes every millisecond when it is idle.
+// - It looks every 100 ms whether its sends move, and loses a render node when
+//   they do not for 5 s of the clock. So the clock must move much less than 5 s
+//   between two of these looks.
+constexpr std::chrono::milliseconds kLook{40};
+
+// Moves the clock of `run` on by `seconds`, one second at a time. Each render
+// node of `nodes` sends a heartbeat at each second, so none is ever silent. A
+// short pause in real time after each second lets the coordinator node look at
+// its render nodes before the clock moves again.
+void BeatFor(CoordinatorNodeRun& run, std::chrono::seconds seconds,
+             std::initializer_list<FakeRenderNode*> nodes) {
+  for (std::int64_t second = 0; second < seconds.count(); ++second) {
+    run.clock().Advance(std::chrono::seconds(1));
+    for (FakeRenderNode* const node : nodes) {
+      node->Beat(0);
+    }
+    std::this_thread::sleep_for(kLook);
+  }
+}
+
+// The warnings of `logged` that a render node is still opening its stage, in
+// order.
+std::vector<std::string> SlowStages(
+    const base::diagnostic::testing::LogCapture& logged) {
+  std::vector<std::string> lines;
+  for (const auto& message : logged.Messages()) {
+    if (message.level == LogLevel::kWarning &&
+        message.message.contains("still opening the stage")) {
+      lines.push_back(message.message);
+    }
+  }
+  return lines;
+}
 
 // Has `node`, the only render node left, render the rest of frame 0. The one
 // product has `samples` passes, and `folded` of them are folded. The render
@@ -772,6 +816,107 @@ TEST_F(LossesTest, TheCoordinatorNodeSendsHeartbeatsToAJoiningRenderNode) {
   RenderTheRest(joining, 2, 0);
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
+}
+
+// The coordinator node warns of a render node that is slow to open its stage,
+// and loses nobody. The time that the render node has been joining doubles from
+// one line to the next: 30 s, 1 min, 2 min. Two render nodes join at once here,
+// the second 10 s after the first, and nobody renders. Each has lines of its
+// own, counted from its own run.
+//
+// Each line gives the time when it is logged, so one that comes too early shows
+// in its text. At each time when a line is due, the test waits for it before it
+// moves the clock on.
+TEST_F(LossesTest, EachRenderNodeSlowToOpenItsStageIsWarnedOfEverMoreRarely) {
+  const base::diagnostic::testing::LogCapture logged;
+  CoordinatorNodeRun run(1, 1);
+  FakeRenderNode first(run, 1, 0, "render-01");
+  FakeRenderNode second(run, 1, 0, "render-02");
+  ASSERT_TRUE(first.Connect().has_value());
+  BeatFor(run, std::chrono::seconds(10), {&first});
+  ASSERT_TRUE(second.Connect().has_value());
+
+  // How long the clock moves until each line, and the line.
+  const std::vector<std::pair<std::chrono::seconds, std::string>> due = {
+      {std::chrono::seconds(20),
+       "render node 1 (render-01) is still opening the stage after 30.00 s"},
+      {std::chrono::seconds(10),
+       "render node 2 (render-02) is still opening the stage after 30.00 s"},
+      {std::chrono::seconds(20),
+       "render node 1 (render-01) is still opening the stage after 1 min 0 s"},
+      {std::chrono::seconds(10),
+       "render node 2 (render-02) is still opening the stage after 1 min 0 s"},
+      {std::chrono::seconds(50),
+       "render node 1 (render-01) is still opening the stage after 2 min 0 s"},
+      {std::chrono::seconds(10),
+       "render node 2 (render-02) is still opening the stage after 2 min 0 s"},
+  };
+  std::vector<std::string> expected;
+  for (const auto& [wait, line] : due) {
+    BeatFor(run, wait, {&first, &second});
+    EXPECT_TRUE(logged.HasLoggedWithin(line, kPatience)) << line;
+    expected.push_back(line);
+  }
+
+  second.Vanish();
+  ASSERT_TRUE(first.Ready());
+  ASSERT_EQ(first.AwaitFrame(), 0U);
+  RenderTheRest(first, 1, 0);
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(SlowStages(logged), expected);
+}
+
+// A render node that joins after its first line gives no other, and renders.
+// The first render node is in the run meanwhile. It holds a pass, and lets the
+// slow one render the other.
+TEST_F(LossesTest, ARenderNodeThatJoinsAfterItsFirstLineGivesNoOther) {
+  const base::diagnostic::testing::LogCapture logged;
+  CoordinatorNodeRun run(2, 1);
+  FakeRenderNode rendering(run, 1, 0, "render-01");
+  FakeRenderNode slow(run, 1, 0, "render-02");
+  ASSERT_TRUE(rendering.Join().has_value());
+  ASSERT_EQ(rendering.AwaitFrame(), 0U);
+  EXPECT_EQ(rendering.Ask(0), (Passes{0, 1}));
+  ASSERT_TRUE(slow.Connect().has_value());
+
+  const std::string line =
+      "render node 2 (render-02) is still opening the stage after 30.00 s";
+  BeatFor(run, std::chrono::seconds(30), {&rendering, &slow});
+  EXPECT_TRUE(logged.HasLoggedWithin(line, kPatience));
+  ASSERT_TRUE(slow.Ready());
+  ASSERT_EQ(slow.AwaitFrame(), 0U);
+  BeatFor(run, std::chrono::seconds(40), {&rendering, &slow});
+
+  EXPECT_EQ(slow.Ask(0), (Passes{1, 2}));
+  slow.SendFilm(0, 1, 2);
+  rendering.SendFilm(0, 0, 1);
+  EXPECT_TRUE(slow.NextBlock().IsEmpty());
+  EXPECT_TRUE(rendering.NextBlock().IsEmpty());
+  EXPECT_EQ(slow.Next().kind, MessageKind::kEnd);
+  EXPECT_EQ(rendering.Next().kind, MessageKind::kEnd);
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectFoldedOnce(*figures, 2);
+  EXPECT_EQ(SlowStages(logged), std::vector<std::string>{line});
+}
+
+// The coordinator node never warns of a render node that opens its stage in
+// less than 30 s, however long the run goes on.
+TEST_F(LossesTest, AStageThatOpensWithin30SecondsGivesNoLine) {
+  const base::diagnostic::testing::LogCapture logged;
+  CoordinatorNodeRun run(1, 1);
+  FakeRenderNode node(run, 1, 0, "render-01");
+  ASSERT_TRUE(node.Connect().has_value());
+  BeatFor(run, std::chrono::seconds(29), {&node});
+  ASSERT_TRUE(node.Ready());
+  ASSERT_EQ(node.AwaitFrame(), 0U);
+  BeatFor(run, std::chrono::seconds(40), {&node});
+  RenderTheRest(node, 1, 0);
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_TRUE(SlowStages(logged).empty()) << logged.Text();
 }
 
 // A render node that was asked to stop may leave before it is accepted. The

@@ -913,7 +913,9 @@ any time:
 3. The render node opens the stage, which may take minutes. The other render
    nodes render on. It sends heartbeats meanwhile, so it is not taken for lost.
    One whose process stops falls silent, and is lost after 5 s as any other.
-   The coordinator node sends it heartbeats too, from the run on.
+   The coordinator node sends it heartbeats too, from the run on. It warns of a
+   render node that is still opening the stage after 30 s, then after 1 min,
+   2 min, 4 min and so on.
 4. The render node says that it is ready (`kReady`), with the identity of the
    stage that it opened.
 5. The coordinator node accepts it (`kAccepted`) only when that identity equals
@@ -1153,6 +1155,15 @@ folded stay.
 A render node that is only slow is never lost. It is heard, and the run waits,
 however long a pass takes. A device that hangs while the heartbeats go on is a
 bug of umbra. The render node's thread stacks show it (`SIGUSR1`).
+
+A render node that hangs while it opens the stage is not lost either. Its
+heartbeats come from a thread of their own, and go on. The coordinator node
+cannot tell it from one whose stage is slow to open. So it warns, ever more
+rarely, that the render node is still opening the stage
+(`src/coordinator/run/members.h`), and goes on waiting. SIGUSR1, sent to the
+render node, shows where it hangs. A limit on the time of the whole run belongs
+to the scheduler or to penumbra ([ADR
+0053](adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md)).
 
 **Leaving.** A render node leaves before the end of the run for one of two
 causes (`protocol::LeaveCause`):
@@ -1458,7 +1469,8 @@ fails the run in two cases:
 
 A child that is slow to open its stage is neither. A thread of its own sends
 its heartbeats, and goes on while the stage opens. For the same reason, a child
-that hangs as it opens the stage is not found: the run waits for it.
+that hangs as it opens the stage is not lost: the run waits for it, and the
+coordinator node warns that it is still opening the stage.
 
 **`--devices=none`** forks no render node. The coordinator node then renders
 only with the render nodes that join its cluster, so `--devices=none` without

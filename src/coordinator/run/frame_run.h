@@ -248,10 +248,10 @@ class FrameRun {
   // Abandons the run when it waits for a render node that never comes. That can
   // happen in a run without a cluster, which counts on the one render node that
   // it started (RunRequest::awaited). That one may end before it connects, and
-  // no connection closes to say so. Or it was lost before it joined, as when it
-  // hangs while it opens its stage. Its process may still be there, but its
-  // connection is closed. Nothing happens while a render node is in the run or
-  // joining.
+  // no connection closes to say so. Or it was lost before it joined, as when
+  // its whole process is stopped while it opens its stage. Its process may
+  // still be there, but its connection is closed. Nothing happens while a
+  // render node is in the run or joining.
   void AbandonIfTheAwaitedIsGone();
 
   // Writes the periodic checkpoint when it is due. It waits until the frame

@@ -44,10 +44,27 @@
 // heard nothing from it for more than 5 s (kSilence). It judges that only when
 // no message of the render node is waiting to be read. A render node sends
 // heartbeats from the moment that it has the run, also while it opens its
-// stage. So a stage that takes minutes to open loses nobody, and a render node
-// that hangs while it opens it is found out. The other way round, the heartbeat
-// thread starts with a render node as soon as the run is posted to it. So a
-// render node that is not accepted yet notices a coordinator node that hangs.
+// stage. So a stage that takes minutes to open loses nobody. The other way
+// round, the heartbeat thread starts with a render node as soon as the run is
+// posted to it. So a render node that is not accepted yet notices a coordinator
+// node that hangs.
+//
+// Slow stages. The coordinator node warns of a render node that is slow to open
+// its stage, and goes on waiting for it. The render node may be hanging, for
+// example on a file that never answers. But its heartbeats come from a thread
+// of their own, and go on, so it is never silent. The coordinator node cannot
+// tell it from a render node whose stage is only large. So it loses nobody for
+// this. The first line comes once the render node has been joining for 30 s.
+// The next ones come each time that the time joining has doubled, so that a
+// stage that takes an hour does not fill the log:
+//
+//   the run
+//   0    30 s  1 min       2 min                   4 min
+//   ├─────┼─────┼───────────┼───────────────────────┼───▶ time joining
+//        line  line        line                    line
+//
+// The signal SIGUSR1, sent to the render node, shows where it hangs
+// (apps/umbra/thread_stacks.h).
 
 #pragma once
 
@@ -83,6 +100,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::run {
 
+// How long a render node may be joining before the coordinator node first warns
+// that it is still opening its stage.
+inline constexpr std::chrono::seconds kSlowStage{30};
+
 // A render node of the run, from its connection on.
 struct Member {
   // The render node's connections. The run uses the first, `control`.
@@ -107,6 +128,12 @@ struct Member {
   // When the render node was last heard from. It starts as the moment when the
   // coordinator node posted it the run.
   std::chrono::steady_clock::time_point heard;
+  // When the coordinator node posted the render node the run. The render node
+  // is joining from then on.
+  std::chrono::steady_clock::time_point joining_since;
+  // How long the render node is joining when the next warning of its slow stage
+  // is due: kSlowStage, doubled until it is later than the last warning.
+  std::chrono::seconds slow_after = kSlowStage;
   // What sends to the render node. It is there from the moment that the render
   // node is admitted. It is declared after `link`, so it stops before the
   // connection is destroyed.
@@ -159,8 +186,8 @@ class Members {
  public:
   // The render nodes that connect to `listener`. It accepts and greets them
   // from now on, although the run is not known yet. They wait for the run until
-  // Begin. `clock` times the heartbeats and the silence. `listener` and `clock`
-  // outlive Members.
+  // Begin. `clock` times the heartbeats, the silence and the slow stages.
+  // `listener` and `clock` outlive Members.
   Members(network::transport::Listener& listener UMBRA_LIFETIME_CAPTURE_BY_THIS,
           const network::protocol::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS);
   Members(const Members&) = delete;
@@ -199,6 +226,8 @@ class Members {
   //       kJoined when the render node is accepted, and kNone otherwise.
   //    c. An accepted render node whose connection closed, or that was silent
   //       for more than kSilence, is lost (kLost). A joining one is forgotten.
+  //    d. A joining render node that is slow to open its stage gives no event.
+  //       Next warns of it when a line is due.
   // 3. When no connection gives an event, rests 1 ms.
   // Fails with the listener's error when the listener fails.
   [[nodiscard]] std::expected<MemberEvent, base::core::Error> Next();
@@ -342,7 +371,7 @@ class Members {
   // Looks at the connection of the render node at `position` of members_.
   // Gives what it means for the run when the connection has a message, is
   // closed, or is of a render node silent too long. Gives nothing when the
-  // connection has nothing.
+  // connection has nothing, and warns then of a stage that is slow to open.
   [[nodiscard]] std::optional<MemberEvent> Look(std::size_t position);
   // Watches the outbox of each render node of reached_, until stopped
   // (MemberOutbox::Watch).
