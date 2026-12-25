@@ -19,8 +19,8 @@
 //   two directions.
 // - A value of unit length is told from the zero and the NaN that a
 //   normalization may give.
-// - In a Release build, AboutAxis turns +Z to the axis. It keeps the length of
-//   what it turns, and its angle to the axis.
+// - AboutAxis turns +Z to the axis. It keeps the length of what it turns, and
+//   its angle to the axis.
 // - The checked construction aborts on a vector not of unit length in a
 //   debug build. It checks nothing in Release.
 
@@ -172,8 +172,6 @@ TEST(DirectionTest, TellsAValueOfUnitLength) {
       IsUnitLength(Normalized(WorldVector(kInfinity, 0.0F, 0.0F)).direction));
 }
 
-#ifdef NDEBUG
-
 // AboutAxis turns +Z to the axis, and keeps a vector's length and its angle
 // to the axis. The axes tried are +Z, −Z, +X and a slanted one, so both signs
 // of the axis's z are taken. The vector's cosine with +Z is its z. The turned
@@ -194,6 +192,8 @@ TEST(DirectionTest, TurnsZToAnAxis) {
     EXPECT_NEAR(Dot(turned.AsVector(), axis), local.z(), 1e-6F);
   }
 }
+
+#ifdef NDEBUG
 
 // The checked construction checks nothing in Release. A vector of length 2
 // comes through as it is.
