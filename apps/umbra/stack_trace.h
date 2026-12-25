@@ -274,9 +274,10 @@ void WalkStack(Walk& walk, const ucontext_t& context);
 void WriteFrames(ReportText& text, const Walk& walk);
 
 // Restores the default action of `signal` and raises it on the calling
-// thread, from inside the signal's handler. The kernel delivers the signal
-// once the handler returns and unblocks it. The signal then ends the
-// process as it would have without the handler. It dumps core when its
+// thread. If the thread does not block the signal, the process ends inside
+// this call. In the signal's own handler, the signal is blocked, and the kernel
+// delivers it once the handler returns and unblocks it. The signal then ends
+// the process as it would have without the handler. It dumps core when its
 // default action does.
 void RaiseDefault(int signal);
 

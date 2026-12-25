@@ -2866,10 +2866,12 @@ lock. That decides how it works:
    the core dump and the exit status are those of a crash without a report.
 
 A few of these calls, `dladdr` and the unwinder among them, may wait for a lock
-that another thread holds. A watchdog, SIGALRM after ten seconds, ends the
-process then. It has a gap. The kernel chooses the thread that takes the alarm.
-When that is the thread that reports, the alarm does not cut the report short,
-because the fatal signals are blocked there. Nothing else bounds such a wait.
+that another thread holds. A watchdog, SIGALRM ten seconds after the report
+starts, ends the process then, with the exit status of the fatal signal. The
+kernel chooses the thread that takes the alarm, and it may be the one that
+reports. The fatal signals are blocked there, so the alarm's handler unblocks
+the fatal signal that it raises. The kernel ignores such a signal in the first
+process of a container, so the handler then exits with the same status.
 
 **The thread stacks.** A render that seems stuck has not crashed. SIGUSR1 has
 umbra write the stacks of all its threads on stderr, and carry on. SIGQUIT

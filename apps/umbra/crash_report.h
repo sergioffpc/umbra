@@ -58,9 +58,8 @@
 // A report that hangs. A handler may only use calls that never wait for the
 // thread it stopped. The report keeps to them, except for the few that
 // stack_trace.h lists. Those may wait for another thread. So a watchdog, a
-// timer of ten seconds, ends a process whose report hangs. It cannot when the
-// timer's signal lands on the reporting thread itself. crash_report.cc says
-// why.
+// timer of ten seconds, ends a process whose report hangs. The exit status is
+// that of the fatal signal, as after a whole report. crash_report.cc says how.
 
 #pragma once
 

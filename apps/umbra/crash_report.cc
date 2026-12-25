@@ -8,14 +8,21 @@
 // use signal-safe calls (stack_trace.h). The report makes a few others, and
 // those may wait for a lock that another thread holds. A watchdog bounds the
 // wait. It is the signal SIGALRM, which the kernel sends the process ten
-// seconds after the report starts. Its handler raises the fatal signal again,
-// with its default action, and the process ends.
+// seconds after the report starts. Its handler, EndReport, raises the fatal
+// signal again, with its default action, and the process ends.
 //
-// The kernel picks the thread that the alarm stops. The watchdog ends the
-// process if that thread is not in the handler of a fatal signal. In that
-// handler the fatal signals are blocked, so the raised signal waits until the
-// handler returns. So an alarm that lands on the reporting thread does not cut
-// the report short.
+// The kernel picks the thread that the alarm stops, and it prefers the main
+// thread. That may be the very thread whose report hangs. The fatal signals are
+// blocked there while the report runs. A fatal signal raised there waits until
+// the report returns, which a hung report never does. So EndReport also
+// unblocks the signal on its own thread. The kernel then delivers it at once,
+// whichever thread the alarm stopped.
+//
+// One process outlives even that: the first process of a container, whose
+// process ID is 1. The kernel ignores the default action of a signal that this
+// process sends itself. umbra is that process in its own image. So EndReport
+// last exits with 128 plus the signal's number, the status a shell shows for
+// the signal.
 //
 // Installing the report:
 // 1. Prepare what writing a stack needs and a handler cannot do
@@ -84,6 +91,10 @@ constexpr int kWaitSteps = 200;
 // How long a report may take before its watchdog goes off (StartWatchdog).
 // The report may wait for a dlopen in another thread (stack_trace.h).
 constexpr std::chrono::seconds kWatchdog{10};
+
+// What a shell adds to a signal's number for the exit status of a process that
+// the signal ended.
+constexpr int kSignalStatus = 128;
 
 // Whether a thread has claimed the report. The first thread that reports
 // sets it. It is global, since the handler reaches nothing but globals.
@@ -247,11 +258,23 @@ void WriteReport(int signal, const siginfo_t& info, const ucontext_t& context) {
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
 std::atomic<int> reported_signal{0};
 
-// The watchdog's handler, on whichever thread SIGALRM reaches. Raises the
-// reported signal with its default action, which ends the process. On the
-// reporting thread, that signal is blocked until the report ends.
+// The watchdog's handler, on whichever thread SIGALRM reaches. Ends the process
+// with the default action of the reported signal, or with its exit status where
+// the kernel ignores that action. Does not return.
+//
+// RaiseDefault comes before the unblock, because it also restores the default
+// action. A signal of the same number may already be waiting on this thread. If
+// the unblock came first, the kernel would deliver that signal to Report, which
+// is still its handler.
 void EndReport(int /*alarm*/) {
-  RaiseDefault(reported_signal.load(std::memory_order_acquire));
+  const int signal = reported_signal.load(std::memory_order_acquire);
+  RaiseDefault(signal);
+  sigset_t unblocked;
+  sigemptyset(&unblocked);
+  sigaddset(&unblocked, signal);
+  pthread_sigmask(SIG_UNBLOCK, &unblocked, nullptr);
+  // Reached by process 1 of a container alone.
+  _exit(kSignalStatus + signal);
 }
 
 // Has the kernel send SIGALRM in kWatchdog, for EndReport to end the process
