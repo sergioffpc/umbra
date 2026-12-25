@@ -2438,6 +2438,8 @@ waits the heartbeat period H between two of them:
                               new output,
                               missing mounts   ◄────   stop it? images in use
  stop                ◄────    if told to stop
+ create and start    ◄────    if the image has
+   the container                just arrived
  remove old images   ◄────
  stop                ◄────  fence, if the engine
                               is silent for F
@@ -2447,6 +2449,14 @@ waits the heartbeat period H between two of them:
    create and start           if podman fails  ────►   a fault of the host
    the container
 ```
+
+**A long pull.** The download of an image can take longer than L. It goes on
+beside the steps, and the heartbeats name the invocation meanwhile, so the
+engine does not take the host for lost. The container starts only right after
+an answer of the engine that leaves the invocation to this host: the answer to
+`take` if the host has the image already, or else the answer to the first
+heartbeat after the download. `apps/penumbra/penumbra/agent/agent.py` says what
+happens if the engine says to stop meanwhile.
 
 **No exit status is lost.** podman keeps the exit status of a container until
 somebody removes the container. The agent removes it only once the engine has

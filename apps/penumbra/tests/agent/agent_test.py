@@ -3,12 +3,14 @@
 """Tests of the agent: what it does with its host's containers, and when.
 
 Everything around the agent is in the test's process, and nothing waits. The
-containers are those of a fake podman, which run until the test ends them. The
-engine is a farm of the test, and the test may cut the agent off from it. The
-clock moves only when the test moves it.
+containers are those of a fake podman, which run until the test ends them. Its
+downloads end at once, unless the test holds them back. The engine is a farm of
+the test, and the test may cut the agent off from it. The clock moves only when
+the test moves it.
 """
 
 import unittest
+import unittest.mock
 
 from penumbra import models
 from penumbra.agent import agent as agent_module
@@ -31,6 +33,23 @@ class FakeContainer:
         self.output: list[str] = []
 
 
+class FakePull:
+    """A download of the fake podman, which ends when the test lets it."""
+
+    def __init__(self, podman, image):
+        self._podman = podman
+        self._image = image
+
+    def wait(self, seconds):
+        del seconds  # Unused by the fake, which never waits.
+        if self._podman.pulls_held:
+            return False
+        if self._podman.pull_error:
+            raise podman_module.PodmanError(self._podman.pull_error)
+        self._podman.images_present.add(self._image)
+        return True
+
+
 class FakePodman:
     """podman, as the agent sees it.
 
@@ -40,6 +59,8 @@ class FakePodman:
     def __init__(self):
         self.containers_by_name: dict[str, FakeContainer] = {}
         self.images_present: set[str] = set()
+        # Whether the downloads go on, or else end.
+        self.pulls_held = False
         self.pull_error: str | None = None
         self.run_error: str | None = None
         # The exit status of a container on SIGTERM, where umbra suspends.
@@ -47,9 +68,7 @@ class FakePodman:
         self.stops: list[str] = []
 
     def pull(self, image):
-        if self.pull_error:
-            raise podman_module.PodmanError(self.pull_error)
-        self.images_present.add(image)
+        return FakePull(self, image)
 
     def run(self, invocation, job, task, image, arguments, mounts, gpus):
         del job, task, gpus  # Unused by the fake.
@@ -232,6 +251,161 @@ class InvocationTest(AgentTestCase):
         self.agent.step()
         self.assertEqual(self.podman.images_present, set())
         self.assertEqual(self.state(job, "1-1"), models.TaskState.COMPLETED)
+
+
+class PullTest(AgentTestCase):
+    """An invocation whose image is still being downloaded."""
+
+    def setUp(self):
+        """Has h1 take the task of a job, and holds back its download."""
+        super().setUp()
+        self.podman.pulls_held = True
+        self.job = self.farm.submit(fixtures.job(frames=(1,))).id
+        self.agent.step()
+
+    def test_a_pull_longer_than_l_keeps_its_invocation(self):
+        """A pull longer than L keeps its invocation.
+
+        The heartbeats go on during the pull, so the engine never takes the
+        host for lost. Once the pull ends, the container of the same
+        invocation starts.
+        """
+        steps = round(
+            2 * self.configuration.loss / self.configuration.heartbeat
+        )
+        for _ in range(steps):
+            self.clock.advance(self.configuration.heartbeat)
+            self.agent.step()
+            self.farm.sweep()
+        self.assertEqual(self.podman.containers_by_name, {})
+        self.podman.pulls_held = False
+        self.agent.step()
+        invocations = self.farm.invocations(self.job)
+        self.assertEqual(
+            [invocation.id for invocation in invocations],
+            [self.container().invocation],
+        )
+        self.assertEqual(invocations[0].state, models.InvocationState.RUNNING)
+
+    def test_a_pull_that_fails_late_is_the_hosts_fault(self):
+        """A pull that fails after some steps is still the host's fault."""
+        self.agent.step()
+        self.podman.pulls_held = False
+        self.podman.pull_error = "no space left on device"
+        self.agent.step()
+        invocation = self.farm.invocations(self.job)[0]
+        self.assertEqual(invocation.state, models.InvocationState.FAULTED)
+        self.assertIn("no space left on device", invocation.fault)
+
+    def test_a_task_stopped_during_the_pull_starts_no_container(self):
+        """A task that is stopped during the pull starts no container.
+
+        The task is stopped while the pull still runs. It counts no fault of
+        the host, which takes the next task at once.
+        """
+        self.farm.stop_job(self.job)
+        following = self.farm.submit(fixtures.job("shot020", frames=(1,))).id
+        self.agent.step()
+        self.assertEqual(self.state(self.job, "1-1"), models.TaskState.STOPPED)
+        self.assertEqual(
+            self.farm.invocations(self.job)[0].state,
+            models.InvocationState.EXITED,
+        )
+        self.podman.pulls_held = False
+        self.agent.step()
+        self.assertEqual(
+            self.container().invocation, self.farm.invocations(following)[0].id
+        )
+
+    def test_a_stop_during_the_pull_keeps_the_hosts_faults(self):
+        """A stop during the pull leaves the host's count of faults alone.
+
+        The host faults twice in one step: its pull fails, and so does the
+        one of the task that it takes next. The pull after that is stopped.
+        No umbra ran, so the stop does not show that the host can run one.
+        With K at 3, one more fault quarantines the host.
+        """
+        self.podman.pull_error = "no space left on device"
+        self.podman.pulls_held = False
+        self.agent.step()
+        self.podman.pulls_held = True
+        self.agent.step()
+        self.farm.stop_job(self.job)
+        self.agent.step()
+        self.assertEqual(self.state(self.job, "1-1"), models.TaskState.STOPPED)
+        self.podman.pulls_held = False
+        self.farm.submit(fixtures.job("shot020", frames=(1,)))
+        self.assertEqual(self.farm.hosts()[0].state, models.HostState.ENABLED)
+        self.agent.step()
+        self.assertEqual(
+            self.farm.hosts()[0].state, models.HostState.QUARANTINED
+        )
+
+    def test_a_stop_whose_report_is_lost_is_reported_again(self):
+        """A stop during the pull is reported until the engine hears of it."""
+        self.farm.stop_job(self.job)
+        with unittest.mock.patch.object(
+            self.engine, "report", side_effect=engine_module.Unreachable("lost")
+        ):
+            self.agent.step()
+        self.assertEqual(self.state(self.job, "1-1"), models.TaskState.RUNNING)
+        self.podman.pulls_held = False
+        self.agent.step()
+        self.assertEqual(self.state(self.job, "1-1"), models.TaskState.STOPPED)
+        self.assertEqual(self.podman.containers_by_name, {})
+
+    def test_an_invocation_lost_during_the_pull_starts_no_container(self):
+        """An invocation that the engine lost during the pull never starts.
+
+        The host is cut off for longer than L, and another host takes the
+        task. The pull ends, and the engine answers again. The host starts no
+        container, and leaves the other host's invocation alone.
+        """
+        self.engine.reachable = False
+        self.clock.advance(self.configuration.loss + 1)
+        self.agent.step()
+        self.farm.sweep()
+        self.introduce("h2")
+        other = self.take("h2")
+        self.podman.pulls_held = False
+        self.agent.step()
+        self.engine.reachable = True
+        self.agent.step()
+        self.assertEqual(self.podman.containers_by_name, {})
+        self.assertEqual(self.farm.task(self.job, "1-1").host, "h2")
+        self.assertEqual(
+            self.farm.invocation(other.invocation).state,
+            models.InvocationState.RUNNING,
+        )
+
+    def test_a_pull_that_ends_during_a_cut_waits_for_the_engine(self):
+        """A pull that ends while the engine is silent starts no container.
+
+        The container starts once the engine answers that the invocation is
+        still the host's, even if the agent was fenced meanwhile.
+        """
+        self.engine.reachable = False
+        self.podman.pulls_held = False
+        self.agent.step()
+        self.assertEqual(self.podman.containers_by_name, {})
+        self.clock.advance(self.configuration.fence + 1)
+        self.agent.step()
+        self.assertTrue(self.agent.fenced)
+        self.assertEqual(self.podman.containers_by_name, {})
+        self.engine.reachable = True
+        self.agent.step()
+        self.assertEqual(
+            self.container().invocation, self.farm.invocations(self.job)[0].id
+        )
+
+    def test_shutdown_during_the_pull_queues_the_task_again(self):
+        """Shutdown during the pull queues the task again, and does not wait
+        for the pull.
+        """
+        self.agent.shutdown()
+        self.assertEqual(self.state(self.job, "1-1"), models.TaskState.QUEUED)
+        self.assertFalse(self.farm.hosts()[0].online)
+        self.assertEqual(self.podman.containers_by_name, {})
 
 
 class FencingTest(AgentTestCase):

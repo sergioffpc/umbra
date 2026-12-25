@@ -50,6 +50,8 @@ class Answer:
     status: int = 200
     body: bytes = b""
     content_type: str = "application/json"
+    # The service answers once this is set. None answers at once.
+    held_by: threading.Event | None = None
 
 
 def answer_json(value, status: int = 200) -> Answer:
@@ -126,6 +128,8 @@ def handler_of(libpod: FakeLibpod) -> type[http.server.BaseHTTPRequestHandler]:
                 (self.command, url.path),
                 podman_error(404, f"no answer for {url.path}"),
             )
+            if answer.held_by is not None:
+                answer.held_by.wait(10)
             self.send_response(answer.status)
             self.send_header("Content-Type", answer.content_type)
             self.send_header("Content-Length", str(len(answer.body)))
@@ -191,7 +195,7 @@ class PullTest(PodmanTestCase):
         The request names the image, with the policy ``missing``.
         """
         self.libpod.answer("POST", "/images/pull", answer_json({"id": "0a"}))
-        self.podman.pull("ghcr.io/x/umbra@sha256:00")
+        self.assertTrue(self.podman.pull("ghcr.io/x/umbra@sha256:00").wait(10))
         request = self.libpod.requests[0]
         self.assertEqual(request.path, f"{PREFIX}/images/pull")
         self.assertEqual(
@@ -212,7 +216,25 @@ class PullTest(PodmanTestCase):
         with self.assertRaisesRegex(
             podman_module.PodmanError, "manifest unknown"
         ):
-            self.podman.pull("ghcr.io/x/umbra@sha256:00")
+            self.podman.pull("ghcr.io/x/umbra@sha256:00").wait(10)
+
+    def test_other_calls_go_on_during_a_pull(self):
+        """podman answers other calls while a pull is under way.
+
+        The wait for the pull gives up when its time is over. Once podman
+        answers the pull, the wait says that the image is here.
+        """
+        ended = threading.Event()
+        self.addCleanup(ended.set)
+        self.libpod.answer(
+            "POST", "/images/pull", Answer(body=b'{"id": "0a"}', held_by=ended)
+        )
+        self.libpod.answer("GET", "/containers/json", answer_json([]))
+        pull = self.podman.pull("ghcr.io/x/umbra@sha256:00")
+        self.assertFalse(pull.wait(0.01))
+        self.assertEqual(self.podman.containers(), [])
+        ended.set()
+        self.assertTrue(pull.wait(10))
 
 
 class RunTest(PodmanTestCase):

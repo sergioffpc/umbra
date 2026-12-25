@@ -30,9 +30,11 @@ heartbeat period, 10 by default:
    container.
 3. **Beat.** The agent sends its heartbeat, with what umbra printed since the
    last one, and the mounts that the host lacks. The answer may say to stop
-   the invocation, the container that runs the host's task. The answer also
-   lists the images of the jobs that have not finished. The agent removes
-   the other images of the same repositories, to free the disk.
+   the invocation, the one run of umbra that the host has. If its image was
+   still being downloaded, this is also when the agent may start its container
+   (see "A pull" below). The answer also lists the images of the jobs that
+   have not finished. The agent removes the other images of the same
+   repositories, to free the disk.
 4. **Fence.** If the engine has not answered for more than F seconds, the
    agent stops its invocation.
 5. **Take.** The agent asks for a task, if the host runs none, is not fenced
@@ -40,6 +42,25 @@ heartbeat period, 10 by default:
    the host has it, and starts the container. If either fails, the fault is
    the host's own and not the task's. The agent reports it as such, and the
    engine counts it (penumbra.engine.farm, on quarantine).
+
+A pull. The download of an image can take longer than L, the time after which
+the engine takes a silent host for lost. So the download goes on beside the
+steps, and the agent does not wait for its end. Each heartbeat meanwhile names
+the invocation, as it does once the container runs. That tells the engine that
+the host has the task.
+
+The engine may have ended the invocation during the download. The task may
+even run on another host by then. So the agent starts the container only right
+after the engine has answered a call, and only if that answer leaves the
+invocation to this host:
+
+- the answer that gave the task, if the pull ends within PULL_WAIT, 1 s. It
+  does when the host has the image already;
+- otherwise, the answer to the first heartbeat after the download has ended.
+
+If the answer says to stop, no container starts. The agent reports the
+invocation with 75, the status of an umbra that was suspended
+(penumbra.exit_status), since the task can go on later in the same way.
 
 Stopping an invocation. podman sends umbra the signal SIGTERM. umbra then
 writes a checkpoint, the file from which it can go on later, and exits with
@@ -98,16 +119,12 @@ What fencing does not cover:
 - An agent that is not running stops nothing. If it is killed, and stays
   away longer than L, its container goes on while another host takes the
   task.
-- The agent does one thing at a time. While it pulls an image, it sends no
-  heartbeat. If a pull takes longer than L, the engine gives the task to
-  another host, and the first agent still starts its container. The next
-  heartbeat's answer then has it stopped.
 - A call that gets no answer takes time too, which the 370 s leave out
   (TIMEOUT in penumbra.agent.engine).
 
 The end. On SIGTERM, the agent shuts down (shutdown): it stops its
 invocation, reports it, and says goodbye. The engine then queues the task
-again without waiting for L.
+again without waiting for L. The agent does not wait for a pull to end.
 """
 
 from collections.abc import Callable
@@ -116,6 +133,7 @@ import logging
 import os
 
 import penumbra
+from penumbra import exit_status
 from penumbra import models
 from penumbra.agent import engine as engine_module
 from penumbra.agent import podman as podman_module
@@ -126,6 +144,10 @@ log = logging.getLogger("penumbra.agent")
 # of the farm. They are the defaults of the configuration (penumbra.config).
 DEFAULT_FENCE = 60.0
 DEFAULT_GRACE = 300.0
+# How long a step waits for a pull to end, in seconds. It is enough for podman
+# to say that the host has the image already, so the container then starts in
+# the step that took the task.
+PULL_WAIT = 1.0
 # The fault of an invocation whose container does not run, and has no exit
 # status.
 NO_EXIT_STATUS = (
@@ -165,6 +187,14 @@ class Running:
     stopped: bool = False
 
 
+@dataclasses.dataclass(frozen=True)
+class Pulling:
+    """The invocation whose image the host downloads. It has no container."""
+
+    assignment: models.Assignment
+    pull: podman_module.Pull
+
+
 class Agent:
     """An agent. Its caller runs each step."""
 
@@ -200,6 +230,9 @@ class Agent:
         self._fenced = False
         # The farm's mounts that the host lacks, as of the last step.
         self._missing: list[str] = []
+        # The host's one invocation is in one of these two: in the first until
+        # its container starts, and then in the second.
+        self._pulling: Pulling | None = None
         self._current: Running | None = None
         # The repositories whose images the agent may remove.
         self._repositories: set[str] = set()
@@ -219,7 +252,7 @@ class Agent:
 
     @property
     def current(self) -> Running | None:
-        """The invocation the host runs, if any."""
+        """The invocation whose container the host runs, if any."""
         return self._current
 
     def step(self) -> None:
@@ -246,8 +279,11 @@ class Agent:
         """Stops the invocation, reports it, and says goodbye.
 
         umbra writes its checkpoint as it stops. If the engine cannot be
-        reached, the container stays. The host's next agent reports it.
+        reached, the container stays. The host's next agent reports it. An
+        invocation whose image is still being downloaded never starts.
         """
+        if self._pulling is not None:
+            self._cut_short()
         if self._current is not None and not self._current.stopped:
             self._stop()
         try:
@@ -390,8 +426,17 @@ class Agent:
         return True
 
     def _beat(self) -> None:
-        """Sends a heartbeat, and follows the orders of its answer."""
+        """Sends a heartbeat, and follows the orders of its answer.
+
+        The heartbeat names the host's invocation, whether its container runs
+        or its image is still being downloaded.
+        """
         current = self._current
+        invocation: int | None = None
+        if current is not None:
+            invocation = current.invocation
+        elif self._pulling is not None:
+            invocation = self._pulling.assignment.invocation
         output: list[str] = []
         if current is not None:
             try:
@@ -404,7 +449,7 @@ class Agent:
             answer = self._engine.heartbeat(
                 models.Heartbeat(
                     host=self._host.name,
-                    invocation=None if current is None else current.invocation,
+                    invocation=invocation,
                     output=output,
                     missing=self._missing,
                 )
@@ -426,6 +471,11 @@ class Agent:
                 )
                 self._stop()
                 self._report_exited()
+        elif self._pulling is not None:
+            if answer.stop:
+                self._cut_short()
+            else:
+                self._start_if_pulled()
         self._remove_images(answer.images)
 
     def _fence(self) -> None:
@@ -433,7 +483,8 @@ class Agent:
 
         A fenced agent stops its invocation. It starts nothing until the
         engine answers. If podman cannot stop the container, the next step
-        tries again.
+        tries again. A download goes on, since it writes nothing into the
+        run directory.
         """
         fence = self._welcome.fence if self._welcome else DEFAULT_FENCE
         if self._clock() - self._contact <= fence:
@@ -451,11 +502,15 @@ class Agent:
     def _take(self) -> None:
         """Takes a task and starts its invocation, if the host may take one.
 
-        The host may when it is not fenced, lacks no mount, and has no
-        container of an invocation, not even one that exited and is still to
-        be reported.
+        The host may when it is not fenced, lacks no mount, downloads no image
+        for an invocation, and has no container of one, not even one that
+        exited and is still to be reported.
         """
-        if self._fenced or self._current is not None:
+        if (
+            self._fenced
+            or self._pulling is not None
+            or self._current is not None
+        ):
             return
         if self._missing:
             log.warning(
@@ -475,21 +530,35 @@ class Agent:
             log.warning("cannot take a task: %s", error)
             return
         self._reached()
-        if assignment is not None:
-            self._start(assignment)
-
-    def _start(self, assignment: models.Assignment) -> None:
-        """Pulls an assignment's image and starts its container.
-
-        The agent reports a failure as a fault of the host's own. The method
-        returns only when the pull has ended, however long it takes.
-        """
+        if assignment is None:
+            return
         self._repositories.add(podman_module.repository_of(assignment.image))
+        self._pulling = Pulling(assignment, self._podman.pull(assignment.image))
+        self._start_if_pulled()
+        if self._pulling is not None:
+            log.info(
+                "downloading %s for invocation %d",
+                assignment.image,
+                assignment.invocation,
+            )
+
+    def _start_if_pulled(self) -> None:
+        """Starts the container of the host's invocation, if the download of
+        its image has ended.
+
+        The caller calls it right after an answer of the engine that leaves
+        the invocation to this host. The agent reports a pull that failed, or
+        a container that cannot start, as a fault of the host's own.
+        """
+        assignment = self._pulling.assignment
         try:
-            self._podman.pull(assignment.image)
+            if not self._pulling.pull.wait(PULL_WAIT):
+                return
         except podman_module.PodmanError as error:
+            self._pulling = None
             self._fault(assignment, f"cannot pull {assignment.image}: {error}")
             return
+        self._pulling = None
         try:
             self._podman.run(
                 assignment.invocation,
@@ -519,6 +588,35 @@ class Agent:
             assignment.job,
             assignment.task,
         )
+
+    def _cut_short(self) -> None:
+        """Ends the invocation whose image is being downloaded.
+
+        Its container never starts, and the agent reports it as suspended. If
+        the engine does not acknowledge the report, the agent keeps the
+        invocation. The answer to the next heartbeat, if there is one, then
+        says to stop it again. After a shutdown there is none, and the engine
+        takes the invocation as lost.
+        """
+        invocation = self._pulling.assignment.invocation
+        try:
+            self._engine.report(
+                models.Report(
+                    host=self._host.name,
+                    invocation=invocation,
+                    exit_status=exit_status.SUSPENDED,
+                    started=False,
+                )
+            )
+        except (engine_module.Unreachable, engine_module.Refused) as error:
+            log.warning(
+                "cannot report that invocation %d stopped: %s",
+                invocation,
+                error,
+            )
+            return
+        self._pulling = None
+        log.info("invocation %d stopped before its container", invocation)
 
     def _fault(self, assignment: models.Assignment, fault: str) -> None:
         """Reports an invocation that the host could not run, and why."""
@@ -553,7 +651,7 @@ class Agent:
 
         The agent touches only the repositories of images that it was given
         to run, or that an unfinished job uses. Other images of the host's
-        user stay. So does the image of the current invocation.
+        user stay. So does the image of the host's invocation.
 
         Args:
             active: The images of the unfinished jobs, by digest.
@@ -561,6 +659,8 @@ class Agent:
         keep = set(active)
         if self._current is not None and self._current.image:
             keep.add(self._current.image)
+        if self._pulling is not None:
+            keep.add(self._pulling.assignment.image)
         self._repositories |= {
             podman_module.repository_of(image) for image in active
         }

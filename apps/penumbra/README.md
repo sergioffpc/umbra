@@ -166,9 +166,9 @@ gives the task away. The engine refuses a configuration unless:
   that is 420 s against 60 + 10 + 300 = 370 s;
 - F is longer than H, so that one lost heartbeat does not stop a task.
 
-An agent sends no heartbeat while it downloads an image. On a slow network,
-give `loss` more time than a download takes. Otherwise, the engine gives the
-task to another host before the first one has begun it.
+An agent also sends heartbeats while it downloads an image. So a download may
+take longer than L, and the host keeps its task. The download itself has no
+time limit. If one hangs, stop the task with `penumbra stop`.
 
 **The database.** The engine keeps the queue in a file of SQLite. `database`
 is a URL as SQLAlchemy takes it. The penumbra image holds a driver for SQLite
@@ -344,7 +344,7 @@ number that every program ends with, decides what comes next:
 | umbra's exit status | The task |
 | --- | --- |
 | 0 | is completed |
-| 75 | was suspended: umbra wrote a checkpoint. The task goes back into the queue, first of its job |
+| 75 | was suspended: umbra wrote a checkpoint, or had not started yet. The task goes back into the queue, first of its job |
 | 1, a signal, or any other | goes back into the queue, up to `retries` times, and then has failed |
 | 2 | has failed: a usage error, which another try would repeat |
 | 130 | is cancelled, by someone on its host |
@@ -421,7 +421,8 @@ The tasks that wait leave the queue at once. A task that runs hears of the stop
 with the next heartbeat of its host. umbra then gets the signal SIGTERM,
 writes its checkpoint, and exits with 75. If it takes longer than the grace
 period, podman ends it at once. The task then resumes from its last periodic
-checkpoint. penumbra deletes nothing.
+checkpoint. If the host still downloads the image, umbra does not start.
+penumbra deletes nothing.
 
 To resume the job, render it again with the same options and the same
 `--chunk`. These give the same run directories, and what each holds says
