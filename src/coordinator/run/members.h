@@ -120,6 +120,12 @@ struct Member {
   [[nodiscard]] bool IsLive() const { return state == State::kAccepted; }
 };
 
+// Logs that `member`, accepted, leaves the run as `bye` says. Warns when it
+// leaves for a problem, and logs at info when it was asked to leave. Gives why
+// it leaves: the reason, then the error if there is one.
+std::string LogLeave(const Member& member,
+                     const network::protocol::NodeBye& bye);
+
 // What happened among the render nodes, as Members::Next gives it.
 struct MemberEvent {
   // The kind of event.

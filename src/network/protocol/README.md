@@ -56,7 +56,10 @@ Public headers (`include/umbra/network/protocol/`):
   - A render node's heartbeat, which also carries its progress, its devices'
     live figures and its waits for files
     ([ADR 0077](../../../docs/adr/0077-a-hello-names-the-render-nodes-host.md)).
-  - A render node's figures of a frame (`kFigures`), and its leave (`kBye`).
+  - A render node's figures of a frame (`kFigures`).
+  - A render node's leave (`kBye`). Its `LeaveCause` says whether the render
+    node was asked to leave, or has a problem and cannot go on. The coordinator
+    node warns of every leave for a problem.
   - `FilmSender`: sends a partial film a message at a time, a header and then
     chunks, so that other messages go in between.
 - `liveness.h`: how each end knows that the other is still there. This file owns

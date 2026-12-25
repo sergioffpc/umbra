@@ -249,8 +249,8 @@ class FrameService {
   [[nodiscard]] std::expected<void, base::core::Error> Render(
       base::quantity::FrameIndex number, base::quantity::ProductCount products);
 
-  // Leaves the run for `reason`. Says why (kBye), and has the calling
-  // thread end the run.
+  // Leaves the run for a problem that gives no error, `reason`. Says why
+  // (kBye), and has the calling thread end the run.
   void Leave(const std::string& reason);
 
   // Leaves the run because the render failed, for `reason`, as `message`

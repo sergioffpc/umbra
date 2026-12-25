@@ -49,9 +49,12 @@
 // - kPassesLost, from a render node. One of its GPUs failed and lost passes,
 //   which the coordinator node hands out again.
 // - kStop, from the coordinator node. It asks the render node to leave.
-// - kBye, from a render node. It leaves, and says why: it was asked to, a
-//   device failed, or it cannot open the scene. A render node that was asked
-//   to leave first sends the films of what it rendered.
+// - kBye, from a render node. It leaves, and says why. Either it was asked to,
+//   or it has a problem and cannot go on: it cannot open the scene, its
+//   products differ from those announced, or it failed to sync or render a
+//   frame. The coordinator node warns of every leave for a problem. It logs a
+//   leave that was asked for at info. A render node that was asked to leave
+//   first sends the films of what it rendered.
 //
 // Blocks. A product frame is one image file, or render product, of one frame.
 // Its work is cut into sample passes, and a block is a range of them
@@ -353,9 +356,23 @@ struct PassesLost {
   base::quantity::PassCount finished;
 };
 
+// Whether a render node was asked to leave its run, or had to.
+enum class LeaveCause : std::uint8_t {
+  // It was asked to: by the coordinator node (kStop), or by a request to its
+  // own process to stop.
+  kAsked,
+  // It has a problem, and cannot go on. It cannot open the stage, its products
+  // differ from those announced, or it failed to sync, commit or render a
+  // frame.
+  kProblem,
+};
+
 // kBye: the render node leaves the run.
 struct NodeBye {
-  // Why the render node leaves, for the coordinator node's warning.
+  // What makes the render node leave. The coordinator node warns of every
+  // kProblem, and logs a kAsked at info.
+  LeaveCause cause = LeaveCause::kProblem;
+  // Why the render node leaves, in words, for the coordinator node's log.
   std::string reason;
   // The error that made the render node leave, as a failed device gave it.
   // Empty for none.

@@ -142,10 +142,12 @@
 // folded stay. So a loss costs time, and no pass. A render node that is only
 // slow is never lost: it is heard, and the run waits for it.
 //
-// A render node may also leave (kBye), when it is asked to stop or a device
-// fails. It sends its films first, and only the passes in no film come back.
-// When a GPU fails and the render node goes on without it, the passes that the
-// GPU lost come back (kPassesLost).
+// A render node may also leave (kBye). It was asked to stop, or it has a
+// problem and cannot go on (network::protocol::LeaveCause). The coordinator
+// node warns of every leave for a problem. The films of what the render node
+// rendered come first, and only the passes in no film come back. When a GPU
+// fails and the render node goes on without it, the passes that the GPU lost
+// come back (kPassesLost).
 //
 // With no render node left, a run of a cluster (--cluster) waits for another to
 // join. A run without one fails.
@@ -421,9 +423,10 @@ struct RunFigures {
 // the checkpoints. The function logs:
 //
 // - at debug, each T that changes;
-// - at info, each render node that joins or leaves, and each product written;
+// - at info, each render node that joins, or leaves as it was asked to, and
+//   each product written;
 // - at warning, each render node that is refused, cannot open the stage, is
-//   lost, or leaves for a failure.
+//   lost, or leaves for a problem.
 //
 // It fails with:
 //

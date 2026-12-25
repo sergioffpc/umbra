@@ -473,7 +473,7 @@ TEST(RenderNodeFramesTest, ReportsEachDeviceThatFitOrSatOutAFrame) {
 // A render node leaves, naming both lists, when the announced products
 // differ from its own. The render node evaluates /Render/beauty and
 // /Render/aux. The coordinator node announces /Render/beauty alone. The render
-// node leaves without a commit, and its run fails.
+// node leaves without a commit, for a problem, and its run fails.
 TEST(RenderNodeFramesTest, LeavesNamingBothListsWhenTheProductsDiffer) {
   transport::InMemoryNetwork network;
   StageLog log;
@@ -484,6 +484,7 @@ TEST(RenderNodeFramesTest, LeavesNamingBothListsWhenTheProductsDiffer) {
   Announce(connection, 0, {"/Render/beauty"});
   const auto left = protocol::ReadBye(Expect(connection, MessageKind::kBye));
   ASSERT_TRUE(left.has_value());
+  EXPECT_EQ(left->cause, protocol::LeaveCause::kProblem);
   EXPECT_NE(left->reason.find("/Render/beauty, /Render/aux"), std::string::npos)
       << left->reason;
   EXPECT_NE(left->reason.find("announced /Render/beauty"), std::string::npos)

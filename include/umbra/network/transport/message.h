@@ -151,8 +151,10 @@ enum class MessageKind : std::uint32_t {
   // closes the connection.
   kEnd = 12,
   // A render node leaves the run, once it has sent the films of the passes
-  // it rendered. The message says why, and holds the render node's figures.
-  // It closes the dialog that kHello and kWelcome open.
+  // it rendered, if any. The message says why, and whether the render node was
+  // asked to leave or has a problem. A render node that was asked to leave
+  // gives its figures too. The message closes the dialog that kHello and
+  // kWelcome open.
   kBye = 13,
   // The coordinator node's run, sent to a render node it has welcomed: the
   // scene, the settings, the frames and the frame in progress.

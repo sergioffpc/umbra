@@ -551,12 +551,29 @@ class FakeRenderNode {
         .has_value();
   }
 
-  // Leaves the run, for `reason`, with `message` as the error, if any.
-  void Leave(const std::string& reason, const std::string& message = {}) {
+  // Leaves the run as it was asked to, for `reason`.
+  void Leave(const std::string& reason) {
     EXPECT_TRUE(network::protocol::Send(
                     *control(),
                     network::protocol::NodeBye{
-                        .reason = reason, .message = message, .figures = {}})
+                        .cause = network::protocol::LeaveCause::kAsked,
+                        .reason = reason,
+                        .message = {},
+                        .figures = {}})
+                    .has_value());
+  }
+
+  // Leaves the run for a problem, `reason`, with `message` as the error, if
+  // any.
+  void LeaveForAProblem(const std::string& reason,
+                        const std::string& message = {}) {
+    EXPECT_TRUE(network::protocol::Send(
+                    *control(),
+                    network::protocol::NodeBye{
+                        .cause = network::protocol::LeaveCause::kProblem,
+                        .reason = reason,
+                        .message = message,
+                        .figures = {}})
                     .has_value());
   }
 

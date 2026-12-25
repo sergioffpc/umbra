@@ -38,7 +38,7 @@
 // report is what the coordinator node measured on its side: the passes in its
 // films, the bytes that it sent, its rate, the passes that came back, and why
 // it was lost. A render node that leaves because it was asked to sends its
-// figures as it leaves. One that leaves for a failure sends none.
+// figures as it leaves. One that leaves for a problem sends none.
 //
 // The summary. Its first line says how many passes the frame has, how many
 // render nodes and devices rendered them, and how long that took. The lines

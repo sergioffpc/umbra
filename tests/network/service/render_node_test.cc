@@ -1256,11 +1256,13 @@ protocol::RunMessage OneFrameRun() {
   };
 }
 
-// A stage of `identity` that opens and renders nothing.
+// A stage of `identity` that opens and renders nothing. Each frame finishes as
+// `finished` says.
 class IdentifiedStage final : public NodeStage {
  public:
-  explicit IdentifiedStage(contract::provenance::StageIdentity identity)
-      : identity_(std::move(identity)) {}
+  explicit IdentifiedStage(contract::provenance::StageIdentity identity,
+                           std::expected<void, base::core::Error> finished = {})
+      : identity_(std::move(identity)), finished_(std::move(finished)) {}
 
   std::expected<contract::provenance::StageIdentity, base::core::Error>
   Identity() const override {
@@ -1275,10 +1277,13 @@ class IdentifiedStage final : public NodeStage {
   CommitFrame() override {
     return std::vector<protocol::DeviceCommit>{};
   }
-  std::expected<void, base::core::Error> FinishFrame() override { return {}; }
+  std::expected<void, base::core::Error> FinishFrame() override {
+    return finished_;
+  }
 
  private:
   contract::provenance::StageIdentity identity_;
+  std::expected<void, base::core::Error> finished_;
 };
 
 // A render node joins with the stage identity of the stage it opened. The
@@ -1320,8 +1325,8 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
 }
 
 // A render node that cannot open the stage leaves and says why. The
-// stage's file does not exist. The leave names the scene and the error,
-// and the run fails.
+// stage's file does not exist. The leave is for a problem, and names the scene
+// and the error. The run fails.
 TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   transport::ConnectionPair pair = transport::MakeConnectionPair();
   transport::Link link{
@@ -1344,7 +1349,57 @@ TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   ASSERT_EQ(leave.kind, MessageKind::kBye);
   const auto read = protocol::ReadBye(leave.payload);
   ASSERT_TRUE(read.has_value()) << read.error().message();
+  EXPECT_EQ(read->cause, protocol::LeaveCause::kProblem);
   EXPECT_EQ(read->reason, "cannot open /scene.usda: no such file");
+  EXPECT_EQ(node.End(), RunEnd::kFailed);
+}
+
+// A render node whose device fails leaves for a problem. The stage's only
+// device fails as it renders frame 0. The leave names the frame, and gives the
+// error of the device. It holds no figures, and the run fails.
+TEST(RenderNodeTest, LeavesForAProblemWhenItsDeviceFails) {
+  transport::ConnectionPair pair = transport::MakeConnectionPair();
+  transport::Connection& coordinator_node = *pair.coordinator_node;
+  transport::Link link{
+      .render_node = base::identity::RenderNodeId{2},
+      .peer = {},
+      .host = base::identity::HostName("render-02"),
+      .control = std::move(pair.render_node),
+  };
+  OpenedBy node(
+      link,
+      [](std::string_view, std::string_view, contract::pass::ProductPasses&)
+          -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
+        return std::make_unique<IdentifiedStage>(
+            contract::provenance::StageIdentity{},
+            std::unexpected(base::core::Error(base::core::ErrorCode::kInternal,
+                                              "cpu0: out of luck")));
+      });
+  ASSERT_TRUE(protocol::Send(coordinator_node, OneFrameRun()).has_value());
+  ASSERT_EQ(FirstOf(coordinator_node).kind, MessageKind::kReady);
+  ASSERT_TRUE(coordinator_node.Send(MessageKind::kAccepted, {}).has_value());
+  ASSERT_TRUE(protocol::Send(coordinator_node,
+                             protocol::FrameAnnouncement{
+                                 .frame = base::quantity::FrameIndex(0),
+                                 .time_code = std::nullopt,
+                                 .products = {},
+                             })
+                  .has_value());
+
+  Message leave = FirstOf(coordinator_node);
+  while (leave.kind == MessageKind::kHeartbeat ||
+         leave.kind == MessageKind::kCommitted) {
+    leave = FirstOf(coordinator_node);
+  }
+  ASSERT_EQ(leave.kind, MessageKind::kBye);
+  const auto left = protocol::ReadBye(leave.payload);
+  ASSERT_TRUE(left.has_value()) << left.error().message();
+  EXPECT_EQ(left->cause, protocol::LeaveCause::kProblem);
+  EXPECT_EQ(left->reason, "it failed to render frame 0");
+  EXPECT_EQ(left->message, "cpu0: out of luck");
+  EXPECT_FALSE(left->figures.has_value());
+  // The coordinator node closes the connection of a render node that left.
+  coordinator_node.Close();
   EXPECT_EQ(node.End(), RunEnd::kFailed);
 }
 
@@ -1431,8 +1486,8 @@ TEST(RenderNodeTest, AFilmHandedOverWaitingAfterTheFilmBeforeWentGoesToo) {
 //
 // 1. The feeds hand out no more passes.
 // 2. The render node sends the partial film of the 3 passes rendered.
-// 3. The render node leaves. It says why, and gives its figures of the
-//    frame.
+// 3. The render node leaves. It says that it was asked to, and gives its
+//    figures of the frame.
 // 4. The run ends as left.
 TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
   RenderNodeRun run(
@@ -1456,6 +1511,7 @@ TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
   ASSERT_EQ(leave.kind, MessageKind::kBye);
   const auto left = protocol::ReadBye(leave.payload);
   ASSERT_TRUE(left.has_value());
+  EXPECT_EQ(left->cause, protocol::LeaveCause::kAsked);
   EXPECT_EQ(left->reason, "the coordinator node asked it to stop");
   EXPECT_TRUE(left->message.empty());
   // A clean leave carries the figures of the frame it leaves.

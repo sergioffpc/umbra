@@ -341,8 +341,11 @@ void Run::KeepFigures(Member& member,
       book_.Keep(*std::move(figures), member.figures.number);
     }
   } else if (received.kind == MessageKind::kBye) {
-    if (auto left = network::protocol::ReadBye(received.payload);
-        left.has_value() && left->figures.has_value()) {
+    auto left = network::protocol::ReadBye(received.payload);
+    if (left.has_value()) {
+      LogLeave(member, *left);
+    }
+    if (left.has_value() && left->figures.has_value()) {
       book_.Keep(*std::move(left->figures), member.figures.number);
     }
     members_->Remove(member);

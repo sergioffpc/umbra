@@ -197,7 +197,8 @@ class Run {
   [[nodiscard]] std::expected<void, base::core::Error> AwaitLastFigures();
 
   // Keeps the figures that `received`, from `member`, may carry. They come in
-  // kFigures, or in the kBye of a render node that leaves.
+  // kFigures, or in the kBye of a render node that leaves. Logs a leave
+  // (LogLeave), and takes that render node out of the run.
   void KeepFigures(Member& member,
                    const network::transport::Received& received);
 
