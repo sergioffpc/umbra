@@ -753,7 +753,7 @@ Product output/cornell_box/final/default/cornell_box.exr
   write IO: blocked 0 ms, 0 major faults, 0 B read, 1.84 MiB written
 Render node 1 (render-01)
   passes: 256, 30.2 passes/s
-  films: 9 films, 108 MiB received, 13.3 MB/s, every 1.00 s, cost 21 ms
+  films: 9 films, 108 MiB received, 13.3 MB/s, every 944 ms, target 1.00 s, cost 21 ms
   film wait: 5 ms
   aside wait: 0 ms
   time: 9.33 s
@@ -784,9 +784,15 @@ coordinator node measured of it. The words of the lines are these:
 
 - `films`: each render node sends what it rendered to the coordinator node
   from time to time, as a **partial film**. The line gives how many it sent,
-  their bytes, the bytes per second over the render's time (not for a lost
-  render node), how often it sent one, and the coordinator node's time for
-  each. The product's own `films` line counts them all.
+  their bytes, and the bytes per second over the render's time. After `every`
+  comes how often it sent one, as measured: the render's time over the count
+  of films. A lost render node has neither of these two. After `target` comes
+  how often the coordinator node asked for one: the mean of the **film
+  intervals** that it chose (see [Clusters](#clusters)). The two differ. A film
+  goes early when a device runs out of passes. And the many short intervals at
+  the start of a run make the target smaller than the time that later films
+  took. Last comes the coordinator node's time for each film. The product's own
+  `films` line counts the films of all the render nodes.
 - `film wait` and `aside wait`: the time that the render node's devices
   waited for passes while a partial film of theirs was being sent. In a film
   wait, they had nothing to do. In an aside wait, a slow device had left the
@@ -1346,7 +1352,8 @@ Render node 2 (render-02) joined, with 2 devices
 Each render node asks the coordinator node for sample passes as its devices
 need them. From time to time, it sends back what they rendered, as a
 **partial film**: for each pixel, the mean of the samples that it rendered
-since the last one. The time between two is its **film interval**.
+since the last one. How often the coordinator node asks for one is the render
+node's **film interval**.
 
 The interval is a choice between two costs. With a short one, the images in
 tev and the checkpoint follow the render closely. But the coordinator node
@@ -1365,9 +1372,12 @@ costs it, the network included. For example:
 - Partial films of a few milliseconds, as on one machine: each render node
   sends one every second.
 
-Each frame's stats file reports the film interval of each render node. A
-cluster whose partial films would need more than a minute ends with the
-`film-interval` hint (see
+Each frame's stats file reports the mean film interval that the coordinator
+node chose for each render node. That is a target: a film goes early when a
+device runs out of passes. `umbra stats` shows it next to how often the films
+came (see [Reading a run's figures](#reading-a-runs-figures)). A cluster whose
+partial films would need more than a minute ends with the `film-interval` hint
+(see
 [Hints at the end of a run](diagnostics.md#hints-at-the-end-of-a-run)).
 
 The coordinator node joins the partial films of each product into one image,
