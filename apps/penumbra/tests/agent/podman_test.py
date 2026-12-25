@@ -351,12 +351,14 @@ class ContainersTest(PodmanTestCase):
                         "Names": ["penumbra-7"],
                         "Labels": {"penumbra.invocation": "7"},
                         "State": "running",
+                        "Exited": False,
                         "ExitCode": 0,
                     },
                     {
                         "Names": ["penumbra-8"],
                         "Labels": {"penumbra.invocation": "8"},
                         "State": "exited",
+                        "Exited": True,
                         "ExitCode": 75,
                     },
                 ]
@@ -374,6 +376,47 @@ class ContainersTest(PodmanTestCase):
         self.assertEqual(
             json.loads(query["filters"][0]), {"label": ["penumbra.invocation"]}
         )
+
+    def test_only_a_container_that_ended_has_an_exit_status(self):
+        """Only a container that ended has an exit status.
+
+        podman gives an ExitCode of 0 to every other. One that never started
+        has no exit status, and does not run. One that stops or is paused still
+        runs. One that was running when its host went down is "exited" once
+        the host is back, with no exit status.
+        """
+        for state, exited, code, running, status in (
+            ("created", False, 0, False, None),
+            ("initialized", False, 0, False, None),
+            ("running", False, 0, True, None),
+            ("paused", False, 0, True, None),
+            ("stopping", False, 0, True, None),
+            ("stopped", True, 0, False, 0),
+            ("exited", True, 137, False, 137),
+            ("exited", False, 0, False, None),
+            ("removing", True, 75, False, 75),
+            ("removing", False, 0, False, None),
+        ):
+            with self.subTest(state=state, exited=exited):
+                self.libpod.answer(
+                    "GET",
+                    "/containers/json",
+                    answer_json(
+                        [
+                            {
+                                "Names": ["penumbra-7"],
+                                "Labels": {"penumbra.invocation": "7"},
+                                "State": state,
+                                "Exited": exited,
+                                "ExitCode": code,
+                            }
+                        ]
+                    ),
+                )
+                self.assertEqual(
+                    self.podman.containers(),
+                    [podman_module.Container("penumbra-7", 7, running, status)],
+                )
 
 
 class LogsTest(PodmanTestCase):

@@ -87,7 +87,10 @@ class FakePodman:
         self.images_present.discard(image)
 
     def exit(self, name, status):
-        """Ends a container with an exit status."""
+        """Ends a container with an exit status.
+
+        A status of None stands for a container that never started.
+        """
         container = self.containers_by_name[name]
         container.running = False
         container.exit_status = status
@@ -279,6 +282,26 @@ class RestartTest(AgentTestCase):
         self.new_agent().step()
         self.assertEqual(self.state(job, "1-1"), models.TaskState.COMPLETED)
         self.assertEqual(self.podman.containers_by_name, {})
+
+    def test_a_container_that_never_started_is_the_hosts_fault(self):
+        """A container that never started does not complete its task.
+
+        The agent before this one died between the container's creation and
+        its start. The new agent reports a fault of the host, and removes the
+        container. The task is queued again with no retry counted, and the
+        same step takes it.
+        """
+        job = self.farm.submit(fixtures.job(frames=(1,))).id
+        self.agent.step()
+        name = self.name()
+        self.podman.exit(name, None)
+        self.new_agent().step()
+        self.assertNotIn(name, self.podman.containers_by_name)
+        first, again = self.farm.invocations(job)
+        self.assertEqual(first.state, models.InvocationState.FAULTED)
+        self.assertIn("no exit status", first.fault)
+        self.assertEqual(again.state, models.InvocationState.RUNNING)
+        self.assertEqual(self.farm.task(job, "1-1").attempts, 0)
 
     def test_a_restart_adopts_a_running_container(self):
         """An agent that restarts adopts a container that still runs.
