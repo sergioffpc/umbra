@@ -26,6 +26,13 @@
 // and no thread waits for a lock. Adding allocates nothing, writes nothing and
 // calls nobody.
 //
+// Earlier work. A phase may start with some of its work done by an earlier run,
+// as when a render goes on from a checkpoint. That work counts in the counter,
+// since it is not left to do. But the phase spent no time on it. So the phase
+// also remembers how much of the counter it is, and the rate leaves it out. For
+// example, a phase starts with 90 of 100 units done, and does 1 more in 60 s.
+// It shows 91%. Its rate is 1 unit per 60 s, so the 9 units left take 9 min.
+//
 // Reporting. The phase speaks to a sink (ProgressSink), an object that shows
 // the progress to somebody. It calls the sink at most twice: as it begins, and
 // as it ends. In between, the sink reads the counter whenever it likes. For
@@ -99,8 +106,9 @@ namespace umbra::base::diagnostic {
 enum class ProgressRate : std::uint8_t {
   // The sink shows the work done and the total only.
   kHidden,
-  // The sink also shows the mean rate: the work done, divided by the time
-  // since the phase was constructed. It shows the time left at that rate.
+  // The sink also shows the mean rate: the work the phase itself did
+  // (DoneSinceStart), divided by the time since the phase was constructed. It
+  // shows the time left at that rate.
   kShown,
 };
 
@@ -207,8 +215,8 @@ void SetProgressNotice(std::string_view notice);
 //
 // One thread at a time owns the phase: the thread that constructs it, or a
 // thread that it is handed to with a happens-before. Only the owner thread
-// calls ShowLine, Finish, FinishAt, Fail and Stop. Any thread adds work and
-// reads the counters.
+// calls AddEarlier, ShowLine, Finish, FinishAt, Fail and Stop. Any thread adds
+// work with Add and reads the counters.
 class ProgressPhase {
  public:
   // The total of a phase that does not know its total yet.
@@ -242,9 +250,15 @@ class ProgressPhase {
     done_.fetch_add(count, std::memory_order_relaxed);
   }
 
+  // Adds `count` to the work done, as work that an earlier run did. The rate
+  // leaves it out. The owner thread calls this before the phase begins for the
+  // sink, so the sink never takes that work for the phase's own. A phase that
+  // reports therefore has to be of ProgressLine::kLater, before ShowLine.
+  void AddEarlier(std::uint64_t count);
+
   // Takes `count` back off the work done, for work that runs again.
-  // `count` is at most what Add counted. Any thread may call this. It
-  // neither allocates nor locks.
+  // `count` is at most what Add counted, so an earlier run's work stays. Any
+  // thread may call this. It neither allocates nor locks.
   void Remove(std::uint64_t count) [[clang::nonblocking]] {
     done_.fetch_sub(count, std::memory_order_relaxed);
   }
@@ -264,10 +278,15 @@ class ProgressPhase {
   [[nodiscard]] std::chrono::steady_clock::time_point start() const {
     return start_;
   }
-  // The work Add counted so far, less what Remove took back. Any thread may
-  // read it, relaxed.
+  // The work done so far: what Add and AddEarlier counted, less what Remove
+  // took back. Any thread may read it, relaxed.
   [[nodiscard]] std::uint64_t Done() const {
     return done_.load(std::memory_order_relaxed);
+  }
+  // The work the phase itself did so far: Done(), without the work of an
+  // earlier run. The rate comes from it. Any thread may read it, relaxed.
+  [[nodiscard]] std::uint64_t DoneSinceStart() const {
+    return Done() - earlier_.load(std::memory_order_relaxed);
   }
   // The total so far, or kUnknownTotal while the total is unknown. Any
   // thread may read it, relaxed.
@@ -275,7 +294,7 @@ class ProgressPhase {
     return total_.load(std::memory_order_relaxed);
   }
   // The work a finished phase did. That is its total when it knows one,
-  // and otherwise what Add counted.
+  // and otherwise Done().
   [[nodiscard]] std::uint64_t Work() const;
 
   // Begins a phase of ProgressLine::kLater, with the work counted so far.
@@ -352,6 +371,9 @@ class ProgressPhase {
   std::chrono::duration<double> elapsed_{};
   // The work done, added from any thread. Relaxed, since it orders nothing.
   std::atomic<std::uint64_t> done_{0};
+  // The part of done_ that an earlier run did. It is fixed once the phase
+  // begins for the sink. Relaxed, as done_ is.
+  std::atomic<std::uint64_t> earlier_{0};
   // The total work, or kUnknownTotal. Relaxed, as done_ is.
   std::atomic<std::uint64_t> total_;
 };

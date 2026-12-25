@@ -10,7 +10,7 @@
 //    constructor then reports that the phase began, unless the phase reports
 //    nothing or waits for ShowLine.
 // 2. Add, Remove and SetTotal, in the header, change only the relaxed counters.
-//    The sink reads the counters at its own pace.
+//    So does AddEarlier, here. The sink reads the counters at its own pace.
 // 3. Finish reads the clock before it calls the sink. So the phase's time
 //    leaves out what the sink does with the report.
 // 4. Finish, Fail and Stop each end the phase. The first of them reports to the
@@ -70,6 +70,13 @@ ProgressPhase::ProgressPhase(std::string_view name, std::string_view unit,
     reported_ = Reported::kBegan;
     sink_->Began(*this);
   }
+}
+
+void ProgressPhase::AddEarlier(std::uint64_t count) {
+  UMBRA_ASSERT(reported_ == Reported::kNotYet,
+               "a phase counts earlier work before the sink sees it");
+  earlier_.fetch_add(count, std::memory_order_relaxed);
+  Add(count);
 }
 
 void ProgressPhase::ShowLine() {

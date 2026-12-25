@@ -73,7 +73,7 @@ void ProductProgress::Lost(base::identity::RenderNodeId render_node) {
 void ProductProgress::Resumed(base::quantity::PassCount passes) {
   folded_ += passes;
   if (phase_ != nullptr) {
-    phase_->Add(passes.Value());
+    phase_->AddEarlier(passes.Value());
   }
 }
 
