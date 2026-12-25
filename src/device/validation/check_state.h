@@ -13,7 +13,9 @@
 //   triangles it keeps still name them;
 // - the ids of the prims that it must not lose, a prototype's materials and a
 //   dome light's portals;
-// - a digest of its values (src/device/validation/check_digest.h).
+// - a digest of its values (src/device/validation/check_digest.h). It comes
+//   with the ids of the prims that the values refer to. The ids of the textures
+//   that a material or a light must not lose are among them.
 //
 // A light, a material or a camera has one digest, since an update replaces it
 // whole. An update of a prototype replaces only some of its members, and gives

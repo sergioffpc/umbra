@@ -18,6 +18,7 @@
 //   of every rate, materials and instances, and with its updates;
 // - materials and their nodes;
 // - textures and cameras;
+// - materials and lights that lose a texture that they read;
 // - lights, with their IES profiles, tilt factors and portals.
 //
 // Two more properties are tested:
@@ -1114,6 +1115,141 @@ TEST_F(LightCheckTest, FailsAPortalRemovedThatADomeKeptReads) {
   changes.lights.removed = std::span(portals);
   ExpectInconsistent(check_.Check(changes),
                      "light 0 (/dome): its portal 1 is not a portal held");
+}
+
+// The parameter of a texture reader that names `texture`.
+std::array<contract::prim::Parameter, 1> FileParameter(
+    contract::prim::TextureId texture) {
+  return {contract::prim::Parameter{.name = "file", .value = texture}};
+}
+
+// An image node, which reads the texture that `parameters` name.
+std::array<contract::prim::MaterialNode, 1> ImageNode(
+    std::span<const contract::prim::Parameter> parameters) {
+  return {contract::prim::MaterialNode{
+      .name = "image",
+      .kind = contract::prim::ShaderKind::kMaterialX,
+      .shader = "ND_image_color3",
+      .parameters = parameters,
+      .connections = {}}};
+}
+
+// Tests of the textures a change set removes. The check starts with textures 0
+// and 1 held. Three prims read texture 0: material 0, the rect light 0 and the
+// dome light 1. A test of one reader removes the others together with the
+// texture.
+class TextureRemovalTest : public LightCheckTest {
+ protected:
+  void SetUp() override {
+    const std::array<contract::prim::Texture, 2> textures = {
+        contract::prim::Texture{.id = contract::prim::TextureId{0},
+                                .file = "/textures/wood.exr",
+                                .color_space = "ACEScg"},
+        contract::prim::Texture{.id = contract::prim::TextureId{1},
+                                .file = "/textures/stone.exr",
+                                .color_space = "ACEScg"}};
+    const std::array<contract::prim::Light, 2> lights = {
+        RectReading(contract::prim::TextureId{0}),
+        DomeReading(contract::prim::TextureId{0})};
+    contract::prim::ChangeSet changes = NoChange();
+    changes.textures.added = textures;
+    changes.materials.added = wood_;
+    changes.lights.added = lights;
+    ExpectPassed(check_.Check(changes));
+  }
+
+  // A change set that changes nothing, with the number of ids of each kind.
+  [[nodiscard]] static contract::prim::ChangeSet NoChange() {
+    contract::prim::ChangeSet changes;
+    changes.ids.textures =
+        contract::prim::IdCount<contract::prim::TextureId>(2);
+    changes.ids.materials =
+        contract::prim::IdCount<contract::prim::MaterialId>(1);
+    changes.ids.lights = contract::prim::IdCount<contract::prim::LightId>(2);
+    return changes;
+  }
+
+  // A change set that removes texture 0, and `materials` and `lights`.
+  [[nodiscard]] static contract::prim::ChangeSet RemovingTextureAnd(
+      std::span<const contract::prim::MaterialId> materials,
+      std::span<const contract::prim::LightId> lights) {
+    contract::prim::ChangeSet changes = NoChange();
+    changes.textures.removed = kTexture;
+    changes.materials.removed = materials;
+    changes.lights.removed = lights;
+    return changes;
+  }
+
+  // The rect light 0, which reads `texture`.
+  [[nodiscard]] contract::prim::Light RectReading(
+      contract::prim::TextureId texture) const {
+    return LightAt(
+        contract::prim::LightId{0}, "/rect",
+        contract::prim::Light::Rect{
+            .width = Meters(1.0), .height = Meters(1.0), .texture = texture});
+  }
+
+  // The dome light 1, which reads `texture`.
+  [[nodiscard]] contract::prim::Light DomeReading(
+      contract::prim::TextureId texture) const {
+    contract::prim::Light::Dome dome = DomeGuidedBy({});
+    dome.texture = texture;
+    return LightAt(contract::prim::LightId{1}, "/dome", dome);
+  }
+
+  // The texture that the tests remove.
+  static constexpr std::array kTexture = {contract::prim::TextureId{0}};
+  // The material that reads it.
+  static constexpr std::array kWood = {contract::prim::MaterialId{0}};
+  // The lights that read it: the rect, and then the dome.
+  static constexpr std::array kLights = {contract::prim::LightId{0},
+                                         contract::prim::LightId{1}};
+
+  // Material 0, whose one node reads texture 0.
+  std::array<contract::prim::Parameter, 1> wood_file_ =
+      FileParameter(contract::prim::TextureId{0});
+  std::array<contract::prim::MaterialNode, 1> wood_nodes_ =
+      ImageNode(wood_file_);
+  std::array<contract::prim::MaterialNetwork, 1> wood_ = {
+      MaterialAt(contract::prim::MaterialId{0}, "/Looks/wood", wood_nodes_)};
+};
+
+// A material keeps its textures. Removing texture 0, and not the material that
+// reads it, fails.
+TEST_F(TextureRemovalTest, FailsATextureRemovedThatAMaterialKeptReads) {
+  ExpectInconsistent(check_.Check(RemovingTextureAnd({}, kLights)),
+                     "material 0 (/Looks/wood): reads texture 0, not held");
+}
+
+// A light keeps its texture. Removing texture 0, and not the rect or the dome
+// that reads it, fails.
+TEST_F(TextureRemovalTest, FailsATextureRemovedThatALightKeptReads) {
+  const std::span<const contract::prim::LightId> lights = kLights;
+  ExpectInconsistent(check_.Check(RemovingTextureAnd(kWood, lights.last(1))),
+                     "light 0 (/rect): reads texture 0, not held");
+  ExpectInconsistent(check_.Check(RemovingTextureAnd(kWood, lights.first(1))),
+                     "light 1 (/dome): reads texture 0, not held");
+}
+
+// A texture may go together with everything that reads it.
+TEST_F(TextureRemovalTest, PassesATextureRemovedWithItsReaders) {
+  ExpectPassed(check_.Check(RemovingTextureAnd(kWood, kLights)));
+}
+
+// A texture may go once its readers read another. The change set that removes
+// texture 0 updates the material and the two lights to read texture 1.
+TEST_F(TextureRemovalTest, PassesATextureRemovedWhoseReadersReadAnother) {
+  const auto file = FileParameter(contract::prim::TextureId{1});
+  const auto nodes = ImageNode(file);
+  const std::array<contract::prim::MaterialNetwork, 1> materials = {
+      MaterialAt(contract::prim::MaterialId{0}, "/Looks/wood", nodes)};
+  const std::array<contract::prim::Light, 2> lights = {
+      RectReading(contract::prim::TextureId{1}),
+      DomeReading(contract::prim::TextureId{1})};
+  contract::prim::ChangeSet changes = RemovingTextureAnd({}, {});
+  changes.materials.updated = materials;
+  changes.lights.updated = lights;
+  ExpectPassed(check_.Check(changes));
 }
 
 // A change set updates a light at most once. Light 0 updated twice fails.

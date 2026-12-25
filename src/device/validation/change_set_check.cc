@@ -32,8 +32,9 @@
 //       against its record too.
 // 4. Check again the prims that the change set may have left without something
 //    they need. A prototype that the change set does not mention may read a
-//    material that it removes. In the same way, a dome light may name a portal
-//    that it removes. So this step goes through every prototype and every light
+//    material that it removes. In the same way, a material or a light may read
+//    a texture that it removes, and a dome light may name a portal that it
+//    removes. So this step goes through every prototype, material and light
 //    held.
 // 5. Make the copy the state. Log how many prims of each kind it holds, and its
 //    digest.
@@ -51,7 +52,9 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
+#include "check_digest.h"
 #include "check_prototype.h"
 #include "check_replaced_prims.h"
 #include "check_result.h"
@@ -87,9 +90,11 @@ using internal::PrototypeName;
 using internal::PrototypeRecord;
 using internal::Record;
 using internal::RecordOf;
+using internal::Reference;
 using internal::State;
 using internal::StateDigest;
 using internal::TextureRecord;
+using internal::Textures;
 
 // Puts `error` in words: an id of a prim of `kind` that does not apply. `count`
 // is the number of ids of that kind.
@@ -354,13 +359,48 @@ Checked CheckHeldPortals(const State& state) {
 
 // Checks the materials of every prototype that `state` holds, those that the
 // change set does not mention included. This is part of step 4 of a check.
-Checked CheckHeldReferences(const State& state) {
+Checked CheckHeldMaterials(const State& state) {
   Checked checked;
   state.prototypes.ForEach(
       [&](contract::prim::PrototypeId key, const PrototypeRecord& held) {
         checked = checked.and_then(
             [&] { return CheckReadsHeld(held, key, state.materials); });
       });
+  return checked;
+}
+
+// Checks that `reader`, a material or a light, reads only textures of
+// `textures`. `name` is the reader's kind and id, such as "material 0". The ids
+// of the textures are among those that the digest of the reader met.
+template <typename Record>
+Checked CheckTexturesHeld(const Record& reader, std::string_view name,
+                          const Textures& textures) {
+  for (const Reference& reference : reader.digest.references) {
+    const auto* const texture =
+        std::get_if<contract::prim::TextureId>(&reference);
+    if (texture != nullptr && !textures.Contains(*texture)) {
+      return Inconsistent(std::format("{} ({}): reads texture {}, not held",
+                                      name, reader.path,
+                                      std::to_underlying(*texture)));
+    }
+  }
+  return {};
+}
+
+// Checks the textures of every material or light of `readers`, those that the
+// change set does not mention included. `kind` is "material" or "light". This
+// is part of step 4 of a check.
+template <typename Record, typename Id>
+Checked CheckHeldTextures(std::string_view kind,
+                          const memory::IdTable<Record, Id>& readers,
+                          const Textures& textures) {
+  Checked checked;
+  readers.ForEach([&](Id key, const Record& held) {
+    checked = checked.and_then([&] {
+      return CheckTexturesHeld(
+          held, std::format("{} {}", kind, std::to_underlying(key)), textures);
+    });
+  });
   return checked;
 }
 
@@ -389,7 +429,13 @@ Checked CheckAll(const contract::prim::ChangeSet& changes, State& state) {
             state.lights);
       })
       .and_then([&] { return CheckPrototypes(changes.prototypes, state); })
-      .and_then([&] { return CheckHeldReferences(state); })
+      .and_then([&] { return CheckHeldMaterials(state); })
+      .and_then([&] {
+        return CheckHeldTextures("material", state.materials, state.textures);
+      })
+      .and_then([&] {
+        return CheckHeldTextures("light", state.lights, state.textures);
+      })
       .and_then([&] { return CheckHeldPortals(state); });
 }
 
