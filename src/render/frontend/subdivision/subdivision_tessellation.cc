@@ -447,7 +447,7 @@ Pixels<double> Refiner::LongestEdge(
   for (const contract::prim::Triangle& triangle :
        std::span(out_.triangles)
            .subspan(tessellation.first_triangle, tessellation.triangles)) {
-    // The corners in world space, in meters, through the closest
+    // The corners in world space, in meters, through the
     // viewpoint's transform.
     std::array<base::math::Pointd<base::math::World>, 3> world{};
     for (std::size_t vertex = 0; vertex < 3; ++vertex) {

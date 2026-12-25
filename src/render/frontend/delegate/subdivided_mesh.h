@@ -29,8 +29,8 @@ namespace umbra::render::frontend::delegate {
 // Its lengths are scaled by `meters_per_unit`. The host copy is the mesh's
 // limit surface, refined through OpenSubdiv (subdivision::Refine). The
 // triangles' edges look shorter than the dicing rate of `view`, on the
-// closest of `instances`. The refinement honors the creases, corners, holes
-// and interpolation rules. In the host copy:
+// one of `instances` that looks largest. The refinement honors the creases,
+// corners, holes and interpolation rules. In the host copy:
 // - the points are one array per motion sample;
 // - the normals are the limit surface's, at the frame, at each corner of a
 //   face's tessellation;

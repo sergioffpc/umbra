@@ -215,7 +215,7 @@ class Refiner {
                      std::span<std::uint32_t> rates) const;
   // The length in pixels of edge `edge` of `workspace`'s bound vertex
   // surface. The edge is a curve on the limit surface, taken as kEdgeSamples
-  // straight steps. The closest viewpoint's transform carries them to world
+  // straight steps. The viewpoint's transform carries them to world
   // space, and PixelLength measures each. `edge` is the edge's index within
   // the face, from 0.
   [[nodiscard]] Pixels<double> EdgePixels(FaceWorkspace& workspace,
@@ -284,7 +284,7 @@ class Refiner {
                       std::span<const int> facets);
   // The longest edge in pixels of the triangles of `tessellation`. It is
   // measured on the evaluated points as the dicing rate is: from the
-  // closest viewpoint, at the frame.
+  // viewpoint, at the frame.
   [[nodiscard]] Pixels<double> LongestEdge(
       const FaceTessellation& tessellation) const;
   // The points at the frame, in object space. These are frame_, or the

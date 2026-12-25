@@ -86,11 +86,31 @@
 // once, and all instances share the triangles. The instances and the camera may
 // also move while the shutter is open. umbra pairs every position of the camera
 // with every place of every instance over the shutter. It measures from the
-// pair where the eye is closest to the box around the instance. The other
-// instances are farther away, so they get finer triangles than they need. The
-// exception is a farther instance that its transform makes larger. Its segments
-// may look longer than r. Where the points of the mesh itself move, the edges
-// are measured at the frame alone.
+// pair that shows the instance largest. The other instances look smaller, so
+// they get finer triangles than they need.
+//
+// Two things make an instance look large: it is close, or its transform makes
+// it large. The scale s of a transform is the most that it stretches a length.
+// It may stretch each direction by a different factor, and then the largest
+// counts. Let d be the distance from the eye to the box around the instance.
+// The instance with the largest s / d is the one that looks largest. For
+// example, take one instance at 2 m with a scale of 1, and one at 4 m with a
+// scale of 10:
+//
+//   instance    s     d      s / d
+//   near        1     2 m    0.5
+//   large      10     4 m    2.5       looks 5 times as large
+//
+// As for an edge, d is never less than the near clipping distance. For an
+// orthographic camera the distance plays no part, and the largest s alone
+// decides.
+//
+// This picks one instance for the whole mesh, and each edge is then measured
+// there. A single edge may still look longer than r on another instance. That
+// can happen where a transform stretches one direction more than another, and
+// where another instance brings a different part of the mesh close to the eye.
+// Where the points of the mesh itself move, the edges are measured at the frame
+// alone.
 
 #pragma once
 
@@ -161,10 +181,10 @@ struct ImageScale {
   friend bool operator==(const ImageScale&, const ImageScale&) = default;
 };
 
-// Where a surface is seen from: the transform of its closest instance, and
-// the camera's position that is closest to it. The two may come from two
-// times within the shutter. The subdivision carries the surface's points to
-// world space by `object_to_world`, and measures edges from `eye`.
+// Where a surface is seen from: the transform of the instance that looks
+// largest, and the camera's position that is closest to it. The two may come
+// from two times within the shutter. The subdivision carries the surface's
+// points to world space by `object_to_world`, and measures edges from `eye`.
 struct Viewpoint {
   // In meters. The identity by default.
   base::math::Transformd<base::math::Object, base::math::World> object_to_world;
@@ -192,15 +212,18 @@ struct Viewpoint {
 [[nodiscard]] SegmentCount EdgeRate(Pixels<double> length,
                                     Pixels<double> dicing_rate);
 
-// The viewpoint of the instance closest to the camera over the shutter.
-// `instances` gives the motion samples of each instance's transform. `eyes`
-// gives the camera's positions over the shutter. Of every transform and
-// every eye, the function picks the pair with the least distance from the
-// eye to the box around `points`, in world space. With no eye, the result is
-// the identity and the eye at the origin. With no instance, it is the
-// identity and the first eye.
-[[nodiscard]] Viewpoint ClosestViewpoint(
-    std::span<const contract::prim::Float3> points,
+// The viewpoint of the instance that looks largest through `scale` over the
+// shutter. `instances` gives the motion samples of each instance's transform.
+// `eyes` gives the camera's positions over the shutter. Of every transform and
+// every eye, the function picks the pair with the largest s / d. s is the
+// largest scale of the transform. d is the distance from the eye to the box
+// around `points`, in world space, no less than the near clipping distance. An
+// orthographic camera compares s alone. Of pairs that are equal, the function
+// picks the one with the least distance. With no eye, the result is the
+// identity and the eye at the origin. With no instance, it is the identity and
+// the first eye.
+[[nodiscard]] Viewpoint LargestViewpoint(
+    const ImageScale& scale, std::span<const contract::prim::Float3> points,
     std::span<const std::span<
         const base::math::Transformd<base::math::Object, base::math::World>>>
         instances,

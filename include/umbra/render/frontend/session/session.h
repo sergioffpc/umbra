@@ -249,7 +249,7 @@ class Session {
   //   faceVaryingLinearInterpolation. It stops once the mesh's edges span at
   //   most umbra:dicingRate pixels: a float from the settings, else 1. The
   //   edges are seen from the settings' camera, on the mesh's instance
-  //   closest to the camera over the shutter. A mesh is refined again at a
+  //   that looks largest over the shutter. A mesh is refined again at a
   //   frame when that view, its instances or what it is refined from
   //   changed.
   // - Materials. Every Material prim is committed from its first sync to its

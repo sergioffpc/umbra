@@ -117,7 +117,8 @@ void MapEmissionToDirtyBit();
 // - Emission. A mesh light's emission is read as a Light's is, and every
 //   instance emits it.
 // - Subdivision. A mesh that asks for subdivision is placed first. Then it is
-//   refined for the dicing view, on its closest instance (RefineMesh).
+//   refined for the dicing view, on the instance that looks largest
+//   (RefineMesh).
 //
 // A sync may find the mesh placed and visible, with one instance or more. That
 // sync converts only what Hydra marked dirty, and records it as change flags:

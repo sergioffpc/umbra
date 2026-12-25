@@ -16,8 +16,8 @@ A surface near the camera gets many triangles, and a distant one gets few.
 
 1. `DicingViewOf` makes the dicing view of a frame, from the camera and the
    images.
-2. `ClosestViewpoint` finds the instance of the mesh that is closest to the
-   camera.
+2. `LargestViewpoint` finds the instance of the mesh that looks largest from
+   the camera.
 3. `Refine` cuts the mesh into triangles, for that instance.
 
 The module includes OpenSubdiv and no OpenUSD. It is built without
@@ -39,7 +39,8 @@ Public headers (`include/umbra/render/frontend/subdivision/`):
 
 Sources (`src/render/frontend/subdivision/`):
 
-- `dicing.cc` measures edges on screen, and finds the closest viewpoint.
+- `dicing.cc` measures edges on screen, and finds the viewpoint that shows the
+  mesh largest.
 - `subdivision.cc` finds how many segments each edge is cut into, in rounds.
 - `subdivision_tessellation.cc` cuts each face into triangles on the limit
   surface, with no crack between two faces.

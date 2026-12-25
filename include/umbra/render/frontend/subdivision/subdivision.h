@@ -361,7 +361,7 @@ struct FaceVaryingValues {
 };
 
 // What a surface is diced for: the image of the active camera, the viewpoint
-// of the surface's closest instance, and the dicing rate in pixels. See
+// of the instance that looks largest, and the dicing rate in pixels. See
 // include/umbra/render/frontend/subdivision/dicing.h.
 struct Dicing {
   // How a length in meters becomes pixels.
@@ -438,7 +438,7 @@ struct Refinement {
   // The values of each FaceVaryingValues, at each corner.
   std::vector<std::vector<float>> face_varying;
   // The longest edge of a triangle on screen. It is measured as the dicing
-  // rate is: on the closest instance, at the frame.
+  // rate is: on the instance that looks largest, at the frame.
   Pixels<double> longest_edge{0.0};
   // How the surface was refined.
   RefineStatistics statistics;

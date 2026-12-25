@@ -14,9 +14,9 @@
 //    blended with its next place. The mesh then has no blur, and neither have
 //    its instances.
 // 3. A mesh of polygons is converted, and then placed. A smooth surface is
-//    placed first, because its triangles are sized for its closest instance.
-//    Then it is refined. The refinement is timed into the counter, with the
-//    number of triangles before and after, and logged at trace level.
+//    placed first, because its triangles are sized for the instance that looks
+//    largest. Then it is refined. The refinement is timed into the counter,
+//    with the number of triangles before and after, and logged at trace level.
 // 4. The sync reads the displayColor, the light of a mesh that glows, and the
 //    materials of parts of the mesh. Each triangle takes the material of its
 //    source face.
@@ -25,7 +25,7 @@
 //       points alone.
 //    b. For any other change of the geometry, it converts all of it again.
 //    c. A smooth surface is refined again when the change alters the surface or
-//       its closest instance.
+//       the instance that looks largest.
 // 6. The arrays that the change flags do not name are freed. The host copy then
 //    holds only what the commit hands over.
 
@@ -345,8 +345,8 @@ constexpr pxr::HdDirtyBits kPlacementBits =
     pxr::HdChangeTracker::DirtyInstanceIndex;
 
 // The dirty bits that have a subdivided mesh refined again. They are
-// anything that changes its limit surface, its primvars on it, or its
-// closest instance. A new closest instance changes the dicing.
+// anything that changes its limit surface, its primvars on it, or the
+// instance that looks largest. Another such instance changes the dicing.
 constexpr pxr::HdDirtyBits kRefineBits =
     kPlacementBits | pxr::HdChangeTracker::DirtyTopology |
     pxr::HdChangeTracker::DirtySubdivTags | pxr::HdChangeTracker::DirtyPoints |
@@ -523,8 +523,8 @@ void MeshPrim::ConvertGeometry(pxr::HdSceneDelegate& delegate) {
   subdivision_scheme_ = IsSubdivided(source.topology)
                             ? source.topology.GetScheme().GetString()
                             : std::string();
-  // Dicing measures a subdivided mesh on its closest instance. So the mesh
-  // is placed before it is refined.
+  // Dicing measures a subdivided mesh on the instance that looks largest.
+  // So the mesh is placed before it is refined.
   if (!subdivision_scheme_.empty()) {
     Place(delegate);
   }
