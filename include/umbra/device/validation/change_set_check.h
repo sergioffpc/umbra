@@ -83,9 +83,8 @@ struct ChangeSetTag {
 // 2. References. A prim that the change set gives refers only to held prims.
 //    Those that the change set adds count as held, and those that it removes do
 //    not. The prims that the change set leaves alone must stay right too: a
-//    prototype keeps its materials, and a dome light keeps its portals. The
-//    check does not look at the textures of the materials and lights left
-//    alone.
+//    prototype keeps its materials, a material or a light keeps its textures,
+//    and a dome light keeps its portals.
 // 3. Sizes. Every array has as many elements as the prim's other arrays ask,
 //    and an index never points past the end of what it indexes. For example, a
 //    triangle of a mesh of 4 points names only the points 0 to 3. The arrays of

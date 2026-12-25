@@ -22,8 +22,9 @@ debug level (`include/umbra/render/frontend/commit/ledger.h`).
    free.
 3. **Values.** It checks each prim that the change set gives. The arrays have
    the right sizes and are aligned, and the prims that it reads are there.
-4. **References.** It checks that no prototype has lost a material, and that no
-   dome light has lost a portal.
+4. **References.** It checks that no prototype has lost a material, that no
+   material or light has lost a texture, and that no dome light has lost a
+   portal.
 5. **Keep.** When all of this holds, the copy becomes the record. The check logs
    how many prims it holds, with a digest of them: one number, which is equal
    for two renders of the same scene.
