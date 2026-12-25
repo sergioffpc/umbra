@@ -594,6 +594,7 @@ anything, when:
   searched;
 - the frames lack the layer to show (see below), or the product has neither
   a denoised nor a color var and there is no `--layer`;
+- the layer to show lacks one of the channels R, G and B, as `depth` does;
 - a movie it would write exists. umbra never replaces one. The error names
   each movie there and says to remove it to encode it again.
 

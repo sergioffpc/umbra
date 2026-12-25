@@ -306,14 +306,6 @@ std::expected<std::unique_ptr<OIIO::ImageInput>, Error> OpenExr(
   return input;
 }
 
-// The layer of the channel `channel`: its name before the last dot. A name
-// without a dot is in the layer "".
-std::string_view LayerOf(std::string_view channel) {
-  const std::size_t dot = channel.rfind('.');
-  return dot == std::string_view::npos ? std::string_view()
-                                       : channel.substr(0, dot);
-}
-
 // The `name` attribute of `spec`, a double or a float, if it has one.
 std::optional<double> NumberAttribute(const OIIO::ImageSpec& spec,
                                       std::string_view name) {
@@ -346,27 +338,35 @@ std::optional<quantity::Rational> RateAttribute(const OIIO::ImageSpec& spec) {
   return quantity::Rational(rational.at(0), rational.at(1));
 }
 
+// The layers of `spec`, each with its channels. See ExrHeader::layers.
+std::vector<ExrHeaderLayer> HeaderLayersOf(const OIIO::ImageSpec& spec) {
+  std::vector<ExrHeaderLayer> layers;
+  for (const std::string& full : spec.channelnames) {
+    const std::size_t dot = full.rfind('.');
+    const auto name = dot == std::string::npos ? "" : full.substr(0, dot);
+    auto layer = std::ranges::find(layers, name, &ExrHeaderLayer::name);
+    if (layer == layers.end()) {
+      layer = layers.insert(layer, {.name = name, .channels = {}});
+    }
+    layer->channels.push_back(name.empty() ? full : full.substr(dot + 1));
+  }
+  return layers;
+}
+
 // The header of `spec`, an OpenEXR file's first part.
 ExrHeader HeaderOf(const OIIO::ImageSpec& spec) {
-  ExrHeader header{
+  return {
       .display_origin = {spec.full_x, spec.full_y},
       .display_size = {spec.full_width, spec.full_height},
       .data_origin = {spec.x, spec.y},
       .data_size = {spec.width, spec.height},
       .pixel_aspect_ratio = spec.get_float_attribute("PixelAspectRatio", 1.0F),
-      .layers = {},
+      .layers = HeaderLayersOf(spec),
       .time_code = NumberAttribute(spec, "frame").transform([](double frame) {
         return quantity::TimeCode(frame);
       }),
       .frames_per_second = RateAttribute(spec),
   };
-  for (const std::string& channel : spec.channelnames) {
-    const std::string_view layer = LayerOf(channel);
-    if (std::ranges::find(header.layers, layer) == header.layers.end()) {
-      header.layers.emplace_back(layer);
-    }
-  }
-  return header;
 }
 
 // The index in `spec` of the channel "<layer>.<name>", or "<name>" in the

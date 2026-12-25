@@ -10,8 +10,9 @@ of them, in HDR10 and compressed with AV1, for people to watch
 
 1. **Check.** The module reads the headers of the files. They have to be the
    frames of one animation: the same size, the same rate, evenly spaced, and
-   none missing. From the rate and the spacing it finds how fast the movie
-   plays.
+   none missing. Each has to have the layer that the movie shows, with the
+   channels R, G and B. From the rate and the spacing it finds how fast the
+   movie plays.
 2. **Measure.** It reads each frame and tone-maps it, which squeezes its light
    into what a screen can show. It measures how bright the pictures get, since a
    player needs to know. The two measures are MaxCLL and MaxFALL.

@@ -2146,7 +2146,8 @@ umbra encode scene.usda
    for each movie: read the header of every frame;       movie,
      refuse frames that differ in rate, display            bridge::oiio
      window or pixel shape, have an odd size, lack
-     the layer, or are not evenly spaced
+     the layer or its channels R, G and B, or are
+     not evenly spaced
  encode each movie
    [measuring] for each frame: read its layer into       movie,
      the display window, convert it to PQ, and             bridge::oiio,
@@ -2159,9 +2160,8 @@ umbra encode scene.usda
 ```
 
 What the plan refuses is a usage error. It costs no more than a read of the
-headers, and nothing is encoded. One mistake shows only as the first frame is
-read in full: a layer without the channels R, G and B, such as a depth. That
-encode fails.
+headers, and nothing is encoded. A layer without the channels R, G and B, such
+as a depth, is refused here too.
 
 - **Converting.** A frame holds the light of the scene, which has no upper
   limit. A screen has one. OpenColorIO's ACES 2.0 HDR view maps the first to

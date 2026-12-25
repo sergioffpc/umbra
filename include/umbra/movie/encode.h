@@ -166,7 +166,8 @@ inline constexpr base::bridge::ffmpeg::Speed kSpeed{6};
 struct Sequence {
   // The files, in the order of their frames.
   std::vector<std::string> files;
-  // The layer that every file has and the movie shows.
+  // The layer that every file has and the movie shows. It has the channels R, G
+  // and B.
   std::string layer;
   // The display window that every file shares, which is the movie's picture, in
   // pixels. `origin` is its top left pixel: its column, then its row. `size` is
@@ -188,13 +189,11 @@ struct Sequence {
 // - each file has `frame` and `framesPerSecond`;
 // - the files share the rate, the display window and the pixel aspect ratio;
 // - the display window's width and height are even;
-// - each file has the layer;
+// - each file has the layer, with the channels R, G and B, which a layer of
+//   depths lacks;
 // - the frames are distinct and evenly spaced, with none missing;
 // - the movie's rate and pixel aspect ratio are fractions that a movie holds.
 // A single file has no neighbor, and counts as 1 time code from the next.
-//
-// ReadSequence does not check that the layer has the channels R, G and B.
-// Encode fails on a layer without them, such as a depth.
 //
 // Fails with kInvalidArgument when a check fails. The message names the file
 // and what is wrong, or lists the missing frames. Fails with kNotFound when a
