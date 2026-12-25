@@ -38,7 +38,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <future>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -427,6 +429,67 @@ TEST(TcpTransportTest, ListensOnTheLoopbackTooWhenGivenAnotherAddress) {
   ASSERT_TRUE(link.has_value()) << link.error().message();
   ASSERT_TRUE(accepted.has_value() && accepted->has_value());
   EXPECT_TRUE(IsLoopback((*accepted)->peer));
+}
+
+// How many loopback ports a test holds, so that the system soon picks one of
+// them for another address.
+constexpr int kHeldPorts = 512;
+
+// How many listeners a test opens while it holds kHeldPorts. The system picks
+// each port at random from thousands. With the range of ports that Linux has by
+// default, a few picks in a hundred are held ports. So some of this many
+// listeners meet one in nearly every run.
+constexpr int kOpenedListeners = 256;
+
+// How many descriptors this process has open. The count includes the one that
+// reads the directory, in every call alike.
+std::ptrdiff_t OpenDescriptors() {
+  return std::ranges::distance(
+      std::filesystem::directory_iterator("/proc/self/fd"),
+      std::filesystem::directory_iterator());
+}
+
+// A listener at any port opens even when the port that the system picks is
+// taken on the loopback. The test holds many ports on the loopback alone, and
+// opens and closes one listener after another. All of them open, and none
+// leaves a socket behind.
+TEST(TcpTransportTest, ListensOnAnyPortWhenTheLoopbackHasPortsTaken) {
+  const auto other = OtherAddress();
+  if (!other.has_value()) {
+    GTEST_SKIP() << "this machine has no address but the loopback";
+  }
+  std::vector<RawSocket> held;
+  for (int i = 0; i < kHeldPorts; ++i) {
+    held.push_back(ListenRaw().first);
+    ASSERT_GE(held.back().get(), 0);
+  }
+  const auto descriptors = OpenDescriptors();
+  for (int i = 0; i < kOpenedListeners; ++i) {
+    const auto listener =
+        TcpListener::Open({.address = *other, .port = kAnyPort});
+    ASSERT_TRUE(listener.has_value()) << listener.error().message();
+  }
+  EXPECT_EQ(OpenDescriptors(), descriptors);
+}
+
+// A listener at a port that the caller names does not open when the loopback
+// has the port taken. The error names the loopback and the port, and no socket
+// stays open.
+TEST(TcpTransportTest, RefusesANamedPortThatTheLoopbackHasTaken) {
+  const auto other = OtherAddress();
+  if (!other.has_value()) {
+    GTEST_SKIP() << "this machine has no address but the loopback";
+  }
+  const auto [held, port] = ListenRaw();
+  ASSERT_GE(held.get(), 0);
+  const auto descriptors = OpenDescriptors();
+  const auto listener = TcpListener::Open({.address = *other, .port = port});
+  ASSERT_FALSE(listener.has_value());
+  EXPECT_EQ(listener.error().code(), ErrorCode::kUnavailable);
+  EXPECT_TRUE(listener.error().message().contains(
+      FormatEndpoint({.address = kLoopback, .port = port})))
+      << listener.error().message();
+  EXPECT_EQ(OpenDescriptors(), descriptors);
 }
 
 // Both ends refuse a render node of another commit over TCP, as in memory:

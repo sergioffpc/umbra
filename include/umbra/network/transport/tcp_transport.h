@@ -178,8 +178,11 @@ class TcpListener final : public Listener {
   // The listener then listens on the loopback too, at the same port. So a
   // coordinator node always accepts the render nodes of its own machine on the
   // loopback. The port kAnyPort lets the system choose one, and port() says
-  // which. Fails with kUnavailable when the address is not the machine's,
-  // or the port is taken on either address.
+  // which. If another program has the system's choice, on either address, Open
+  // asks for another, a few times at most. Open fails with kUnavailable when:
+  // - the address is not the machine's;
+  // - the port that the caller names is taken on either address;
+  // - the caller names none, and every port that Open tries is taken.
   [[nodiscard]] static std::expected<std::unique_ptr<TcpListener>,
                                      base::core::Error>
   Open(const Endpoint& where, std::optional<ClusterToken> token = std::nullopt,

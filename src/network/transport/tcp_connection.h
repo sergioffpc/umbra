@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <optional>
 #include <span>
@@ -35,9 +36,25 @@ namespace umbra::network::transport {
 // nonblocking and closes on exec.
 [[nodiscard]] std::expected<int, base::core::Error> OpenSocket();
 
+// Why a socket cannot listen, for a caller that may choose another port.
+enum class ListenFault : std::uint8_t {
+  // Another socket has the port at that address (EADDRINUSE).
+  kPortTaken,
+  // Anything else. Another port may not help.
+  kOther,
+};
+
+// A failure to listen: why, and the error that explains it.
+struct ListenFailure {
+  // Why the socket cannot listen.
+  ListenFault fault = ListenFault::kOther;
+  // The error, for a person.
+  base::core::Error error;
+};
+
 // Binds `socket` to `where`, listens on it, and returns the bound port.
 // When the port of `where` is kAnyPort, the system chooses the port.
-[[nodiscard]] std::expected<base::identity::Port, base::core::Error> Listen(
+[[nodiscard]] std::expected<base::identity::Port, ListenFailure> Listen(
     int socket, const Endpoint& where);
 
 // Waits at most `wait` for `socket` to have something to read. For a

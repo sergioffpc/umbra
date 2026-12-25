@@ -317,6 +317,16 @@ bool IsPeerGone(int error) {
   return error == ECONNREFUSED || error == ECONNRESET || error == EPIPE;
 }
 
+// Says why a socket cannot listen. The socket call `what` failed with errno
+// `error`.
+std::unexpected<ListenFailure> ListenFailed(std::string_view what, int error) {
+  return std::unexpected(ListenFailure{
+      .fault =
+          error == EADDRINUSE ? ListenFault::kPortTaken : ListenFault::kOther,
+      .error = SocketError(what, error),
+  });
+}
+
 }  // namespace
 
 Error SocketError(std::string_view what, int error) {
@@ -337,27 +347,30 @@ std::expected<int, Error> OpenSocket() {
   return socket;
 }
 
-std::expected<Port, Error> Listen(int socket, const Endpoint& where) {
+std::expected<Port, ListenFailure> Listen(int socket, const Endpoint& where) {
   // After a connection closes, Linux keeps its port in use for a while, in the
   // state TIME_WAIT, in case late packets of it arrive. SO_REUSEADDR lets a
   // coordinator node that starts again at once take its port all the same.
   if (setsockopt(socket, SOL_SOCKET, SO_REUSEADDR, &kOn, sizeof(kOn)) != 0) {
-    return std::unexpected(SocketError("setsockopt", errno));
+    return ListenFailed("setsockopt", errno);
   }
   sockaddr_in address = ToSockaddr(where);
   socklen_t length = sizeof(address);
   // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): the sockets
   // API takes every address family's address as a sockaddr.
   if (bind(socket, reinterpret_cast<const sockaddr*>(&address), length) != 0) {
-    return std::unexpected(
-        SocketError(std::format("bind to {}", FormatEndpoint(where)), errno));
+    const int error = errno;
+    return ListenFailed(std::format("bind to {}", FormatEndpoint(where)),
+                        error);
   }
   if (listen(socket, kBacklog) != 0) {
-    return std::unexpected(SocketError("listen", errno));
+    const int error = errno;
+    return ListenFailed(std::format("listen at {}", FormatEndpoint(where)),
+                        error);
   }
   if (getsockname(socket, reinterpret_cast<sockaddr*>(&address), &length) !=
       0) {
-    return std::unexpected(SocketError("getsockname", errno));
+    return ListenFailed("getsockname", errno);
   }
   // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
   return ToEndpoint(address).port;
