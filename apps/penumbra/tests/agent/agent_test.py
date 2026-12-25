@@ -548,8 +548,111 @@ class FencingTest(AgentTestCase):
 class RestartTest(AgentTestCase):
     """An agent that restarts finds the containers of the one before it.
 
-    So no exit status is lost.
+    So no exit status is lost, and each line of output reaches the engine
+    once.
     """
+
+    def run_with_output(self) -> tuple[int, int]:
+        """Runs a task that printed two lines, both sent, then a third.
+
+        Returns:
+            The job and the invocation.
+        """
+        job = self.farm.submit(fixtures.job(frames=(1,))).id
+        self.agent.step()
+        self.container().output += ["line 1", "line 2"]
+        self.agent.step()
+        self.container().output.append("line 3")
+        return job, self.container().invocation
+
+    def assert_output(self, invocation: int, lines: int) -> None:
+        """Checks that the engine holds lines 1 to a number, each once."""
+        self.assertEqual(
+            self.farm.output.read(invocation).decode().splitlines(),
+            [f"line {number}" for number in range(1, lines + 1)],
+        )
+
+    def test_a_restart_goes_on_with_the_output_of_a_running_container(self):
+        """The output of a container that still runs shows once.
+
+        The new agent does not send again the two lines that the one before it
+        sent, and it sends the ones after them.
+        """
+        job, invocation = self.run_with_output()
+        restarted = self.new_agent()
+        restarted.step()
+        self.container().output.append("line 4")
+        restarted.step()
+        self.assert_output(invocation, 4)
+        self.container().output.append("line 5")
+        self.podman.exit(self.name(), 0)
+        restarted.step()
+        self.assert_output(invocation, 5)
+        self.assertEqual(self.state(job, "1-1"), models.TaskState.COMPLETED)
+
+    def test_a_restart_sends_the_rest_of_an_exited_container(self):
+        """The output of a container that exited meanwhile shows once.
+
+        The new agent sends the last line before it removes the container.
+        """
+        job, invocation = self.run_with_output()
+        self.podman.exit(self.name(), 0)
+        self.new_agent().step()
+        self.assert_output(invocation, 3)
+        self.assertEqual(self.state(job, "1-1"), models.TaskState.COMPLETED)
+        self.assertEqual(self.podman.containers_by_name, {})
+
+    def test_a_restart_whose_report_is_lost_sends_the_rest_once(self):
+        """The rest of the output goes once, however often its report does."""
+        job, invocation = self.run_with_output()
+        self.podman.exit(self.name(), 0)
+        restarted = self.new_agent()
+        with unittest.mock.patch.object(
+            self.engine, "report", side_effect=engine_module.Unreachable("lost")
+        ):
+            restarted.step()
+            restarted.step()
+        restarted.step()
+        self.assert_output(invocation, 3)
+        self.assertEqual(self.state(job, "1-1"), models.TaskState.COMPLETED)
+
+    def test_a_restart_without_a_welcome_sends_the_rest(self):
+        """An exited container keeps its output if the introduction is lost.
+
+        The engine knows the host from the agent before, so it takes the
+        report of an agent that it has not welcomed.
+        """
+        _, invocation = self.run_with_output()
+        self.podman.exit(self.name(), 0)
+        restarted = self.new_agent()
+        with unittest.mock.patch.object(
+            self.engine,
+            "introduce",
+            side_effect=engine_module.Unreachable("lost"),
+        ):
+            restarted.step()
+        restarted.step()
+        self.assert_output(invocation, 3)
+
+    def test_a_lost_answer_does_not_repeat_the_output(self):
+        """Lines whose acknowledgement is lost are not sent again.
+
+        The engine holds them, and the agent asks before it goes on.
+        """
+        _, invocation = self.run_with_output()
+
+        def beat_and_lose_the_answer(beat):
+            self.farm.heartbeat(beat)
+            raise engine_module.Unreachable("lost")
+
+        with unittest.mock.patch.object(
+            self.engine, "heartbeat", side_effect=beat_and_lose_the_answer
+        ):
+            self.agent.step()
+        self.container().output.append("line 4")
+        self.podman.exit(self.name(), 0)
+        self.agent.step()
+        self.assert_output(invocation, 4)
 
     def test_a_restart_reports_an_exited_container(self):
         """An agent that restarts reports a container that exited.

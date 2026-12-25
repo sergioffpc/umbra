@@ -381,6 +381,11 @@ class HeartbeatAnswer(Model):
         description="The invocation that runs on the host, as far as the"
         " engine knows, if any."
     )
+    lines: int = pydantic.Field(
+        description="How many lines of output the engine holds of the"
+        " heartbeat's invocation, those of the heartbeat included. 0 if the"
+        " heartbeat names none, or one that the engine does not know."
+    )
     images: list[str] = pydantic.Field(
         description="The images of the active jobs, which the host keeps."
     )

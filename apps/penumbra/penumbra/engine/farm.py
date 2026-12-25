@@ -610,8 +610,9 @@ class Farm:
 
         An invocation that the host says it does not have ends as lost. The
         answer carries what the engine wants of the agent. It says whether to
-        stop the invocation, which one the engine counts on the host, and
-        which images to keep: those of the jobs that have not finished.
+        stop the invocation, how many lines of its output the engine holds,
+        which invocation the engine counts on the host, and which images to
+        keep: those of the jobs that have not finished.
 
         Raises:
             NotFound: The host has not introduced itself.
@@ -623,9 +624,9 @@ class Farm:
                 .where(schema.hosts.c.id == host.id)
                 .values(last_seen=self._clock(), missing=",".join(beat.missing))
             )
-            stop = False
+            stop, lines = False, 0
             if beat.invocation is not None:
-                stop = self._beat_invocation(c, host.id, beat)
+                stop, lines = self._beat_invocation(c, host.id, beat)
             running = self._running_on(c, host.id)
             if running is not None and running.id == beat.absent:
                 self._lose(
@@ -641,6 +642,7 @@ class Farm:
             return models.HeartbeatAnswer(
                 stop=stop,
                 running=None if running is None else running.id,
+                lines=lines,
                 images=list(images),
             )
 
@@ -924,14 +926,15 @@ class Farm:
 
     def _beat_invocation(
         self, c: sa.Connection, host_id: int, beat: models.Heartbeat
-    ) -> bool:
+    ) -> tuple[bool, int]:
         """Records the output of a heartbeat's invocation.
 
         Returns:
-            Whether the invocation has to stop. It has to if someone stopped
-            its task, if the engine does not know it, or if it has ended for
-            the engine. The last happens when the host was lost and comes
-            back: its task may run on another host by now.
+            Whether the invocation has to stop, and how many lines of its
+            output the engine holds. It has to stop if someone stopped its
+            task, if the engine does not know it, or if it has ended for the
+            engine. The last happens when the host was lost and comes back:
+            its task may run on another host by now.
         """
         invocation = c.execute(
             schema.invocations.select().where(
@@ -940,16 +943,17 @@ class Farm:
             )
         ).first()
         if invocation is None:
-            return True
+            return True, 0
         self._output.append(invocation.id, beat.output)
+        lines = self._output.lines(invocation.id)
         if invocation.state != models.InvocationState.RUNNING:
-            return True
+            return True, lines
         stop = c.execute(
             sa.select(schema.tasks.c.stop).where(
                 schema.tasks.c.id == invocation.task_id
             )
         ).scalar()
-        return bool(stop)
+        return bool(stop), lines
 
     def _fault(
         self,

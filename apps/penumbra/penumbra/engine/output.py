@@ -10,9 +10,10 @@ An agent sends the new lines of its invocation with each heartbeat. Each
 line starts with the time that podman noted. The engine adds the lines at the
 end of the file, as they came. ``penumbra log`` shows the file.
 
-The file holds the whole output, unless the agent restarted while the
-invocation ran. Some lines may then be there twice, or the last ones be
-missing (penumbra.agent.agent, on a restart).
+The file holds each line once, even if the agent restarted while the invocation
+ran. The engine tells the agent how many lines the file has, and the agent
+sends those after them (penumbra.agent.agent, on a restart). The last lines are
+missing if podman cannot give them to the agent, or if the engine refuses them.
 
 The engine deletes the file when it forgets the job, after the retention
 period.
@@ -57,6 +58,10 @@ class Output:
                 return file.read()
         except FileNotFoundError:
             return b""
+
+    def lines(self, invocation: int) -> int:
+        """Returns how many lines of an invocation's output the file holds."""
+        return self.read(invocation).count(b"\n")
 
     def size(self, invocation: int) -> int:
         """Returns the size in bytes of an invocation's output."""

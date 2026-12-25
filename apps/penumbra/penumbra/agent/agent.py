@@ -29,7 +29,8 @@ heartbeat period, 10 by default:
    instead. Once the engine has acknowledged the report, the agent removes the
    container.
 3. **Beat.** The agent sends its heartbeat, with what umbra printed since the
-   last one, and the mounts that the host lacks. The answer may say to stop
+   last one, and the mounts that the host lacks. The answer says how much of
+   the output the engine holds (see "A restart" below). It may say to stop
    the invocation, the one run of umbra that the host has. If its image was
    still being downloaded, this is also when the agent may start its container
    (see "A pull" below). The answer also names the invocation that the engine
@@ -78,12 +79,22 @@ After it, podman sends SIGKILL, which ends umbra at once.
 A restart. podman keeps a container, and its exit status, until someone
 removes it. The labels on the container say which invocation it is. So an
 agent that restarts finds its containers again, and no exit status is lost.
-It does not know how much of the output the agent before it had sent:
 
-- if umbra still runs, the agent sends the output from the start again, so
-  the engine holds some lines twice;
-- if umbra ended meanwhile, the agent sends the exit status alone, and the
-  engine misses the last lines.
+It does not know how much of the output the agent before it had sent. The
+engine does: the answer to a heartbeat says how many lines of the invocation's
+output the engine holds. podman gives the agent the whole output each time. So
+the agent first sends a heartbeat without output, and then goes on after the
+lines that the engine holds:
+
+- if umbra still runs, with the next heartbeat;
+- if umbra ended meanwhile, at once, before it reports the exit status and
+  removes the container.
+
+For example, umbra has printed 5 lines, and the engine holds 3 of them. The
+new agent hears 3, and sends lines 4 and 5.
+
+The agent asks in the same way after a heartbeat that failed. The engine may
+have kept its lines, and only the answer was lost.
 
 The agent before it may also have died after it created the container, and
 before it started it. Or the whole host went down while umbra ran. Then the
@@ -181,16 +192,17 @@ class Host:
 
 @dataclasses.dataclass
 class Running:
-    """The invocation the host runs."""
+    """An invocation that has a container on the host, running or ended."""
 
     invocation: int
     # The name of its container.
     name: str
-    # Its image, by digest. None when the agent found the container running,
-    # as it does after a restart.
+    # Its image, by digest. None when the agent found the container, as it does
+    # after a restart.
     image: str | None
-    # How many lines of its output this agent has sent to the engine.
-    sent: int = 0
+    # How many lines of its output the engine holds. None when the agent does
+    # not know: it found the container, or its last heartbeat failed.
+    held: int | None = None
     # Whether this agent has stopped it.
     stopped: bool = False
 
@@ -274,13 +286,15 @@ class Agent:
         """
         if self._welcome is None:
             self._introduce()
-        self._report_exited()
+        # First, since every heartbeat carries it, and the reports send some.
         if self._welcome is not None:
             self._missing = [
                 mount
                 for mount in self._welcome.mounts
                 if not self._exists(mount)
             ]
+        self._report_exited()
+        if self._welcome is not None:
             self._beat()
         self._fence()
         if self._welcome is not None:
@@ -337,11 +351,12 @@ class Agent:
     def _report_exited(self) -> None:
         """Reports each container that does not run, and adopts a running one.
 
-        A container without an exit status is a fault of the host. The agent
-        removes a reported container once the engine acknowledges its report.
-        Until then the container stays, and the next step tries again. A
-        running container becomes the current invocation, if there is none:
-        an agent before this one started it.
+        The rest of a container's output goes before its report, even if an
+        agent before this one started it. A container without an exit status is
+        a fault of the host. The agent removes a reported container once the
+        engine acknowledges its report. Until then the container stays, and
+        the next step tries again. A running container becomes the current
+        invocation, if there is none: an agent before this one started it.
         """
         try:
             containers = self._podman.containers()
@@ -353,8 +368,6 @@ class Agent:
                 self._current is not None
                 and self._current.invocation == container.invocation
             )
-            if current and not container.running and not self._send_rest():
-                continue
             if container.running:
                 if self._current is None:
                     self._current = Running(
@@ -363,6 +376,13 @@ class Agent:
                     log.info(
                         "found invocation %d running", container.invocation
                     )
+                continue
+            ended = (
+                self._current
+                if current
+                else Running(container.invocation, container.name, None)
+            )
+            if not self._send_rest(ended):
                 continue
             fault = NO_EXIT_STATUS if container.exit_status is None else None
             try:
@@ -398,12 +418,15 @@ class Agent:
             if current:
                 self._current = None
 
-    def _send_rest(self) -> bool:
-        """Sends the output an exited invocation wrote since the last
-        heartbeat.
+    def _send_rest(self, ended: Running) -> bool:
+        """Sends the output of an exited invocation that the engine lacks.
 
         The agent sends it before it reports the invocation, since the
-        output goes away with the container.
+        output goes away with the container. If it does not know how much the
+        engine holds, it asks first.
+
+        Args:
+            ended: The invocation, which this agent or one before it started.
 
         Returns:
             Whether the report may follow. It may not while the engine cannot
@@ -411,30 +434,64 @@ class Agent:
             podman cannot give the output, or the engine refuses it: to wait
             would not help, and the exit status matters more.
         """
-        current = self._current
         try:
-            output = self._podman.logs(current.name)[current.sent :]
+            output = self._podman.logs(ended.name)
         except podman_module.PodmanError as error:
-            log.warning("cannot read the output of %s: %s", current.name, error)
-            return True
-        if not output or self._welcome is None:
+            log.warning("cannot read the output of %s: %s", ended.name, error)
             return True
         try:
-            self._engine.heartbeat(
-                models.Heartbeat(
-                    host=self._host.name,
-                    invocation=current.invocation,
-                    output=output,
-                    missing=self._missing,
-                )
-            )
+            if output and ended.held is None:
+                self._send_heartbeat(ended.invocation, ended, output)
+            if output[ended.held :]:
+                self._send_heartbeat(ended.invocation, ended, output)
         except engine_module.Unreachable:
             return False
         except engine_module.Refused as error:
             log.warning("the engine refused the last output: %s", error.message)
-            return True
-        current.sent += len(output)
         return True
+
+    def _send_heartbeat(
+        self,
+        invocation: int | None,
+        running: Running | None,
+        output: list[str],
+    ) -> models.HeartbeatAnswer:
+        """Sends a heartbeat, with the output that the engine lacks.
+
+        It carries no output while the agent does not know how much the engine
+        holds. The answer says how much that is, and the agent notes it in
+        ``running``.
+
+        Args:
+            invocation: The invocation that the heartbeat names, if any.
+            running: The same invocation, if it has a container.
+            output: All that the container printed.
+
+        Returns:
+            The engine's orders.
+
+        Raises:
+            Unreachable: The engine did not answer.
+            Refused: The engine answered with an error.
+        """
+        lacking: list[str] = []
+        if running is not None:
+            if running.held is not None:
+                lacking = output[running.held :]
+            # If the call fails, the engine may hold the new lines or not.
+            running.held = None
+        answer = self._engine.heartbeat(
+            models.Heartbeat(
+                host=self._host.name,
+                invocation=invocation,
+                absent=self._absent,
+                output=lacking,
+                missing=self._missing,
+            )
+        )
+        if running is not None:
+            running.held = answer.lines
+        return answer
 
     def _beat(self) -> None:
         """Sends a heartbeat, and follows the orders of its answer.
@@ -452,21 +509,13 @@ class Agent:
         output: list[str] = []
         if current is not None:
             try:
-                output = self._podman.logs(current.name)[current.sent :]
+                output = self._podman.logs(current.name)
             except podman_module.PodmanError as error:
                 log.warning(
                     "cannot read the output of %s: %s", current.name, error
                 )
         try:
-            answer = self._engine.heartbeat(
-                models.Heartbeat(
-                    host=self._host.name,
-                    invocation=invocation,
-                    absent=self._absent,
-                    output=output,
-                    missing=self._missing,
-                )
-            )
+            answer = self._send_heartbeat(invocation, current, output)
         except engine_module.Unreachable:
             return
         except engine_module.Refused as error:
@@ -477,7 +526,6 @@ class Agent:
         self._reached()
         self._note_absent(answer.running, invocation)
         if current is not None:
-            current.sent += len(output)
             if answer.stop and not current.stopped:
                 log.info(
                     "stopping invocation %d, as the engine asks",
@@ -616,6 +664,7 @@ class Agent:
             assignment.invocation,
             podman_module.container_name(assignment.invocation),
             assignment.image,
+            held=0,
         )
         log.info(
             "started invocation %d of task %d/%s",
