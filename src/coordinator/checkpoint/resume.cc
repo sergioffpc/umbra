@@ -421,12 +421,11 @@ std::string NamedConfig(const contract::provenance::ColorConfig& config) {
              : std::format("{} (SHA-1 {})", config.source, config.sha1);
 }
 
-// Checks that the color configuration of `now` has the digest of that of
-// `stored`. Where each was read from does not matter. Fails as CheckSameRun
-// does, naming both.
+// Checks that the color configuration of `now` is that of `stored`: the same
+// digest, read from the same place. Fails as CheckSameRun does, naming both.
 std::expected<void, Error> CheckColorConfig(const CheckpointIdentity& stored,
                                             const CheckpointIdentity& now) {
-  if (stored.color_config.sha1 != now.color_config.sha1) {
+  if (stored.color_config != now.color_config) {
     return std::unexpected(Changed("the color configuration",
                                    NamedConfig(stored.color_config),
                                    NamedConfig(now.color_config)));

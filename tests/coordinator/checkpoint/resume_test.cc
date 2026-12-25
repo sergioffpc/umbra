@@ -10,12 +10,9 @@
 // its identity changes, even alone. Each test changes one part, and expects an
 // error that names that part. The parts are umbra's version, the commit, the
 // scene, the render settings prim, a layer's contents, a layer gone or added,
-// the color configuration's contents, and a texture's size or time.
-//
-// The check also accepts two runs that are the same under another spelling. In
-// one, the checkpoint holds the commit abbreviated, and the run has the whole
-// hash of the same commit. In the other, the same color configuration is at
-// another path.
+// the color configuration's contents or path, and a texture's size or time. The
+// checkpoint holds the commit abbreviated, so one test gives the run the whole
+// hash of the same commit.
 //
 // The search. The resumed run starts at the checkpoint's frame among the frames
 // to render. The tests look for a frame in the middle, for the last one, and
@@ -250,16 +247,18 @@ TEST(CheckSameRunTest, RefusesAColorConfigurationEditedInPlace) {
       "the color configuration changed");
 }
 
-// The check accepts the same color configuration at another path. Only the
-// contents decide the colors.
-TEST(CheckSameRunTest, AcceptsTheSameColorConfigurationAtAnotherPath) {
+// The check refuses the same color configuration at another path. A run resumes
+// only as it was started.
+TEST(CheckSameRunTest, RefusesTheSameColorConfigurationAtAnotherPath) {
   CheckpointIdentity now = RunIdentity();
   now.color_config.source = "/mnt/configs/aces.ocio";
 
-  const auto same = CheckSameRun(
-      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now);
-
-  EXPECT_TRUE(same.has_value()) << same.error().message();
+  ExpectRefused(
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
+      "the color configuration changed: the checkpoint's run had "
+      "/configs/aces.ocio (SHA-1 84983e441c3bd26ebaae4aa1f95129e5e54670f1), "
+      "this one has /mnt/configs/aces.ocio "
+      "(SHA-1 84983e441c3bd26ebaae4aa1f95129e5e54670f1)");
 }
 
 // The check refuses a texture whose size changed. The case keeps the

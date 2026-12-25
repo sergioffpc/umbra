@@ -26,10 +26,11 @@
 // 3. the digest of every layer, the files that make up the scene
 //    (include/umbra/contract/provenance/stage_identity.h). A layer added or
 //    gone counts as a change too;
-// 4. the digest of the color configuration, the OpenColorIO config that says
-//    how to convert the scene's colors
-//    (include/umbra/contract/provenance/stage_identity.h). Its path is not
-//    compared: the same config at another path converts the same colors;
+// 4. the color configuration, the OpenColorIO config that says how to convert
+//    the scene's colors: its digest, and where it was read from
+//    (include/umbra/contract/provenance/stage_identity.h). The same config at
+//    another path counts as a change, since a run resumes only as it was
+//    started;
 // 5. the size and modification time of every texture that the checkpoint lists,
 //    read again from the disk.
 //

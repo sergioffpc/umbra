@@ -1190,7 +1190,8 @@ checkpoint:
 - the RenderSettings prim;
 - a layer of the stage: changed, added or removed;
 - the color configuration that `$OCIO` names, or the built-in one without
-  `$OCIO`. The same configuration at another path is no change;
+  `$OCIO`: its content, or the value of `$OCIO`. The same configuration at
+  another path counts as a change;
 - the frames. They are part of the run directory's name, so this happens
   only when someone renamed or copied the directory.
 
