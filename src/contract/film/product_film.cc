@@ -229,13 +229,14 @@ std::expected<bool, Error> ProductFilm::Fold(
   Arriving& arriving = *arriving_;
   const FilmFloatCount count(bytes.size() / sizeof(float));
   const FilmFloatIndex start = FilmFloatIndex() + arriving.folded_floats;
+  if (count > layout_.floats - arriving.folded_floats) {
+    return std::unexpected(Refused(std::format(
+        "a chunk of {} bytes beyond the film's floats", bytes.size())));
+  }
   if (bytes.size() % sizeof(float) != 0 ||
-      count > layout_.floats - arriving.folded_floats ||
       !IsPixelBoundary(layout_, start + count)) {
-    return std::unexpected(
-        Refused(std::format("a chunk of {} bytes beyond the film's floats, or "
-                            "ending within a pixel",
-                            bytes.size())));
+    return std::unexpected(Refused(std::format(
+        "a chunk of {} bytes ending within a pixel", bytes.size())));
   }
   CopyChunk(bytes);
   FoldChunk(start);
