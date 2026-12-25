@@ -28,10 +28,10 @@
 //    The coordinator node waits for a render node it hears, however long it
 //    goes without a partial film.
 // 5. A render node at fault is lost, as if its connection closed. It is at
-//    fault when its message does not decode, when a chunk of its partial film
-//    ends in the middle of a pixel, or when its partial film holds a pass that
-//    was not handed to it. The run goes on, and the other render nodes keep
-//    their passes.
+//    fault when its message does not decode, or when a chunk goes beyond its
+//    partial film or ends in the middle of a pixel. It is also at fault when
+//    its partial film holds a pass that was not handed to it. The run goes on,
+//    and the other render nodes keep their passes.
 // 6. Once the last render node is gone, a run with a cluster waits for another.
 //    A run without a cluster fails.
 // 7. A render node may lose one device and stay in the run. It returns the
@@ -59,6 +59,7 @@
 #include <initializer_list>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -236,29 +237,24 @@ TEST_F(LossesTest, ARenderNodeThatSendsAMalformedMessageIsLost) {
   EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
 }
 
-// A render node that sends a chunk of a partial film that does not fit is lost.
-// The first of two render nodes sends the header of its partial film, then a
-// chunk of 17 floats.
-//
-// The whole partial film has 20 floats: a count for each of its 4 pixels, then
-// 4 channels for each. A chunk must end on a whole pixel. This one holds the 4
-// counts and 13 channels, so it ends in the middle of the last pixel. The
-// coordinator node loses the render node and discards the partial film. The
-// pass answers the second render node's next request, which completes the run.
-TEST_F(LossesTest, ARenderNodeThatSendsAChunkBeyondItsFilmIsLost) {
+// Runs two render nodes, of which the first sends the header of its partial
+// film, then a chunk of `floats` floats. Checks that the coordinator node loses
+// the first for a reason that contains `reason`, and discards its partial film.
+// Checks too that the second completes the run, and that each pass folds once.
+void ExpectLostByChunk(std::size_t floats, std::string_view reason) {
   CoordinatorNodeRun run(2, 1);
-  FakeRenderNode beyond(run, 1, 0, "render-01");
+  FakeRenderNode faulty(run, 1, 0, "render-01");
   FakeRenderNode other(run, 1, 0, "render-02");
-  ASSERT_TRUE(beyond.Join().has_value());
-  ASSERT_EQ(beyond.AwaitFrame(), 0U);
+  ASSERT_TRUE(faulty.Join().has_value());
+  ASSERT_EQ(faulty.AwaitFrame(), 0U);
   ASSERT_TRUE(other.Join().has_value());
   ASSERT_EQ(other.AwaitFrame(), 0U);
 
-  EXPECT_EQ(beyond.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(faulty.Ask(0), (Passes{0, 1}));
   EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
-  beyond.SendFilmHead(0, 0, 1);
-  beyond.SendChunk(0, scripted::kFloats + 1);
-  EXPECT_EQ(beyond.Next().kind, MessageKind::kNone);
+  faulty.SendFilmHead(0, 0, 1);
+  faulty.SendChunk(0, floats);
+  EXPECT_EQ(faulty.Next().kind, MessageKind::kNone);
   other.SendFilm(0, 1, 2);
   const std::vector<Passes> blocks = RenderTheRest(other, 2, 1);
   EXPECT_EQ(blocks, (std::vector<Passes>{{0, 1}}));
@@ -267,9 +263,36 @@ TEST_F(LossesTest, ARenderNodeThatSendsAChunkBeyondItsFilmIsLost) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ExpectFoldedOnce(*figures, 2);
   ASSERT_EQ(figures->render_nodes.size(), 2U);
-  EXPECT_TRUE(figures->render_nodes.at(0).gone.contains("beyond"))
+  EXPECT_TRUE(figures->render_nodes.at(0).gone.contains(reason))
       << figures->render_nodes.at(0).gone;
   EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
+}
+
+// A render node that sends more floats than its partial film has is lost. The
+// first of two render nodes sends the header of its partial film, then a chunk
+// of 24 floats.
+//
+// The whole partial film has 20 floats: a count for each of its 4 pixels, then
+// 4 channels for each. The chunk holds one pixel of 4 channels too many. It
+// ends on a whole pixel, so its length is all that is wrong with it. The
+// coordinator node loses the render node and discards the partial film. The
+// pass answers the second render node's next request, which completes the run.
+TEST_F(LossesTest, ARenderNodeThatSendsAChunkBeyondItsFilmIsLost) {
+  ExpectLostByChunk(scripted::kPixels + scripted::kFloats + 4,
+                    "beyond the film's floats");
+}
+
+// A render node that sends a chunk that ends in the middle of a pixel is lost.
+// The first of two render nodes sends the header of its partial film, then a
+// chunk of 17 floats.
+//
+// The partial film has 20 floats, so the chunk does not go beyond it. But a
+// chunk must end on a whole pixel. This one holds the 4 counts and 13 channels,
+// so it ends after the first channel of the last pixel. The coordinator node
+// loses the render node, and the second render node completes the run.
+TEST_F(LossesTest, ARenderNodeThatSendsAChunkThatEndsWithinAPixelIsLost) {
+  ExpectLostByChunk(scripted::kPixels + scripted::kFloats - 3,
+                    "ending within a pixel");
 }
 
 // A render node that sends a pass it does not hold is lost, and no other is.

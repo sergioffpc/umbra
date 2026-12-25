@@ -662,8 +662,13 @@ TEST_F(CoordinatorNodeTest, FoldsEveryPassOfEveryProductFrameOnce) {
 
 // The coordinator node creates the directory of a product's file, under the
 // directory of the run's products. In this stage, the beauty's file is in a
-// directory of its own. After the run, the file is there. No directory of that
-// name is under "node", the directory that stands for the render node's.
+// directory of its own. After the run, the file is there.
+//
+// A render node is given no directory for the products. It reads the file's
+// path from the stage, where the path is relative. If it prepared the file, the
+// directory would appear under the working directory of its process, which here
+// is the test's. The directory's name holds the process's number, so no other
+// test creates it.
 TEST_F(CoordinatorNodeTest, ARenderNodePreparesNoProductFile) {
   const std::string directory =
       std::format("coordinator-test-{}-node-output", ::getpid());
@@ -695,7 +700,7 @@ TEST_F(CoordinatorNodeTest, ARenderNodePreparesNoProductFile) {
 
   EXPECT_TRUE(std::filesystem::exists(out / directory / "beauty.exr"));
   EXPECT_FALSE(
-      std::filesystem::exists((*local)->directory() / "node" / directory));
+      std::filesystem::exists(std::filesystem::current_path() / directory));
 }
 
 // kStage with a ball that moves from frame 1 to frame 3. Each file's name holds
@@ -1239,7 +1244,7 @@ void TakePasses(network::transport::Connection& connection,
 // one is ready while it still sends the first. The grant comes only after the
 // first one's last chunk.
 TEST_F(CoordinatorNodeTest,
-       LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
+       GrantsASecondFilmOfAProductFrameOnlyOnceTheFirstFolds) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -1358,7 +1363,7 @@ TEST_F(CoordinatorNodeTest,
 // sees that the second frame's partial film waits. Once the test lets the write
 // go on, the grant comes.
 TEST_F(CoordinatorNodeTest,
-       LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
+       GrantsNoFilmOfAProductWhileTheFrameBeforeIsWritten) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
