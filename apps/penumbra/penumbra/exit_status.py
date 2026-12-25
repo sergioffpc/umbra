@@ -27,6 +27,10 @@ A signal ended umbra if the status is 128 plus the signal's number. For
 example, 137 is 128 + 9, and signal 9 is SIGKILL. Such a status, and any
 other that the table lacks, counts as 1.
 
+An agent may be told to stop while it still downloads umbra's image. No umbra
+has run then, so there is no exit status. The agent reports 75 in its place,
+since the task can go on later in the same way.
+
 If someone stopped the task, every status but 0 leaves it stopped.
 penumbra.engine.farm applies these rules.
 

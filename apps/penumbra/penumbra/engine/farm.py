@@ -66,6 +66,7 @@ What ends an invocation. One of three things does:
 A stop. A user may stop a job, or one task. A queued task leaves the queue at
 once. For a task that runs, the engine notes the stop, and tells the agent in
 the answer to its next heartbeat. umbra then writes its checkpoint and exits.
+If the host still downloads the image, umbra never starts.
 The task is stopped however its invocation ends, unless umbra had rendered
 every frame: with exit status 0 it is completed. A stop deletes nothing, and
 rendering the job again resumes it.
@@ -711,6 +712,8 @@ class Farm:
                 self._fault(c, host, invocation.id, task, report.fault)
             else:
                 self._exit(c, host, invocation.id, task, report.exit_status)
+                if report.started:
+                    self._clear_faults(c, host)
             self._update_finished(c, task.job_id)
             return models.Acknowledgement()
 
@@ -972,22 +975,12 @@ class Farm:
         task: sa.Row,
         status: int,
     ) -> None:
-        """Records an invocation's exit status, which decides its task's
-        state.
-
-        umbra ran, so the host can run it. The host's count of faults goes
-        back to 0.
-        """
+        """Records an exit status, which decides the state of its task."""
         self._end_invocation(
             c,
             invocation,
             state=models.InvocationState.EXITED,
             exit_status=status,
-        )
-        c.execute(
-            schema.hosts.update()
-            .where(schema.hosts.c.id == host.id)
-            .values(faults=0)
         )
         state, front, attempts, text = self._after_exit(task, status)
         self._set_task(c, task.id, state=state, front=front, attempts=attempts)
@@ -998,6 +991,14 @@ class Farm:
             job=task.job_id,
             task=task.name,
             host=host.name,
+        )
+
+    def _clear_faults(self, c: sa.Connection, host: sa.Row) -> None:
+        """Sets a host's count of faults back to 0, since umbra ran on it."""
+        c.execute(
+            schema.hosts.update()
+            .where(schema.hosts.c.id == host.id)
+            .values(faults=0)
         )
 
     def _after_exit(

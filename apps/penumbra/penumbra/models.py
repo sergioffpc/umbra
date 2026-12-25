@@ -121,7 +121,8 @@ class InvocationState(enum.StrEnum):
     # The engine gave it to the host, and has not heard that it ended. The
     # host may still be downloading the image.
     RUNNING = "running"
-    # It exited, with its exit status.
+    # It exited, with its exit status. Or it was stopped before its container
+    # started, which counts as 75 (penumbra.exit_status).
     EXITED = "exited"
     # Its host sent no heartbeat for more than L seconds. The task is queued
     # again, unless someone stopped it.
@@ -353,7 +354,11 @@ class Heartbeat(Model):
     """An agent's heartbeat."""
 
     host: str
-    invocation: int | None = None
+    invocation: int | None = pydantic.Field(
+        default=None,
+        description="The invocation of the host, if it has one. Its container"
+        " runs, or the host still downloads its image.",
+    )
     output: list[str] = []
     missing: list[str] = pydantic.Field(
         default=[], description="The farm's mounts the host lacks."
@@ -395,7 +400,14 @@ class Report(Model):
     host: str
     invocation: int
     exit_status: int | None = pydantic.Field(
-        default=None, description="Its exit status, when it ran."
+        default=None,
+        description="Its exit status, when it ran. 75 when it was stopped"
+        " before its container started.",
+    )
+    started: bool = pydantic.Field(
+        default=True,
+        description="Whether its container started, for one with an exit"
+        " status.",
     )
     fault: str | None = pydantic.Field(
         default=None,

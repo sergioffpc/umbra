@@ -66,9 +66,10 @@ podman loses track of a container that runs when its host goes down. podman 4
 then lists it as ``created``, and podman 5 as ``exited``.
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 import dataclasses
 import json
+import threading
 from typing import Any
 import urllib.parse
 
@@ -192,6 +193,61 @@ def log_lines(body: bytes) -> list[str]:
     return text.decode("utf-8", errors="replace").splitlines()
 
 
+class Pull:
+    """A download of an image, which goes on while the agent does other work.
+
+    podman answers a pull only once the download has ended, which can take
+    many minutes. So a thread of its own waits for the answer. A thread is a
+    part of a program that runs beside the others. The agent's own thread
+    looks from time to time whether the download has ended.
+
+    Nothing cancels a download. If the agent no longer wants the image, the
+    download goes on, and the agent removes the image later, as it does any
+    other that no job uses.
+    """
+
+    def __init__(self, download: Callable[[], None]):
+        """Starts a download.
+
+        Args:
+            download: Downloads the image, and returns once the host has it.
+                It raises PodmanError if it fails.
+        """
+        self._download = download
+        self._ended = threading.Event()
+        # Why the download failed. None once the host has the image. The
+        # first value stays only if the thread dies of an error in the code.
+        self._error: str | None = "the download ended on an unexpected error"
+        # Python ends a program without waiting for its daemon threads. So
+        # the agent can end while a download goes on.
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        """Downloads the image, in the thread, and notes how it ended."""
+        try:
+            self._download()
+            self._error = None
+        except PodmanError as error:
+            self._error = str(error)
+        finally:
+            self._ended.set()
+
+    def wait(self, seconds: float) -> bool:
+        """Waits for the end of the download, for so many seconds at most.
+
+        Returns:
+            Whether the host has the image. False while the download goes on.
+
+        Raises:
+            PodmanError: The download failed.
+        """
+        if not self._ended.wait(seconds):
+            return False
+        if self._error is not None:
+            raise PodmanError(self._error)
+        return True
+
+
 class Podman:
     """podman's libpod API, on the service at a URL."""
 
@@ -257,8 +313,16 @@ class Podman:
         except ValueError as error:
             raise PodmanError(f"podman's answer is no JSON: {error}") from error
 
-    def pull(self, image: str) -> None:
-        """Downloads an image, unless the host has it already.
+    def pull(self, image: str) -> Pull:
+        """Starts to download an image, unless the host has it already.
+
+        The method returns at once. The pull that it returns tells when the
+        host has the image, and whether the download failed.
+        """
+        return Pull(lambda: self._download(image))
+
+    def _download(self, image: str) -> None:
+        """Downloads an image, and returns once the host has it.
 
         podman answers a pull that failed with 200, the status of success.
         The error is in the reports of the answer's body.
