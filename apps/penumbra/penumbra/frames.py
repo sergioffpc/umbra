@@ -28,7 +28,6 @@ frame is complete (docs/adr/0056-a-tasks-run-directory-decides-its-state.md).
 
 from collections.abc import Sequence
 import decimal
-import math
 
 
 def time_code_text(time_code: float) -> str:
@@ -73,12 +72,11 @@ def frame_number(time_code: float) -> str:
 
     Returns:
         The whole part, filled with zeros to 4 characters, the sign among
-        them, then the fraction: ``0001``, ``0012.5``, ``-005``.
+        them, then the fraction: ``0001``, ``0012.5``, ``-005``. The sign
+        stays when the whole part is 0: ``-000.5``.
     """
-    text = time_code_text(time_code)
-    point = text.find(".")
-    fraction = "" if point < 0 else text[point:]
-    return f"{math.trunc(time_code):04d}{fraction}"
+    whole, point, fraction = time_code_text(time_code).partition(".")
+    return f"{whole.zfill(4)}{point}{fraction}"
 
 
 def stats_file(time_code: float | None) -> str:

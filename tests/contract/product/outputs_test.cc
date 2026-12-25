@@ -27,6 +27,16 @@ TEST(FrameNumberTest, PadsTheWholePartAndKeepsTheFraction) {
   EXPECT_EQ(FrameNumber(base::quantity::TimeCode(123456.0)), "123456");
 }
 
+// The time codes on the two sides of 0 have different numbers. The sign takes
+// one of the 4 characters, also when the whole part is 0. Zero has no sign.
+TEST(FrameNumberTest, KeepsTheSignOfANegativeTimeCode) {
+  EXPECT_EQ(FrameNumber(base::quantity::TimeCode(-0.5)), "-000.5");
+  EXPECT_EQ(FrameNumber(base::quantity::TimeCode(0.5)), "0000.5");
+  EXPECT_EQ(FrameNumber(base::quantity::TimeCode(-1.5)), "-001.5");
+  EXPECT_EQ(FrameNumber(base::quantity::TimeCode(0.0)), "0000");
+  EXPECT_EQ(FrameNumber(base::quantity::TimeCode(-0.0)), "0000");
+}
+
 // The implicit product's file carries the frame number after the scene's
 // stem, and no number at the default time.
 TEST(FrameNumberTest, IsTheNumberOfTheImplicitProduct) {
@@ -50,6 +60,15 @@ TEST(ExpandFrameTest, ExpandsEachToken) {
   EXPECT_EQ(ExpandFrame("beauty.$FF.exr", base::quantity::TimeCode(12.5)),
             "beauty.12.5.exr");
   EXPECT_EQ(ExpandFrame("beauty.$F4.exr", std::nullopt), "beauty.0000.exr");
+}
+
+// The tokens that drop the fraction keep the sign, so -0.5 and 0.5 give two
+// names. Zero has no sign.
+TEST(ExpandFrameTest, KeepsTheSignOfANegativeTimeCode) {
+  EXPECT_EQ(ExpandFrame("$F.$F4", base::quantity::TimeCode(-0.5)), "-0.-000");
+  EXPECT_EQ(ExpandFrame("$F.$F4", base::quantity::TimeCode(0.5)), "0.0000");
+  EXPECT_EQ(ExpandFrame("$F.$F4", base::quantity::TimeCode(-1.5)), "-1.-001");
+  EXPECT_EQ(ExpandFrame("$F.$F4", base::quantity::TimeCode(0.0)), "0.0000");
 }
 
 }  // namespace

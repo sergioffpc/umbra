@@ -39,12 +39,16 @@ class FramesTest(unittest.TestCase):
     def test_a_stats_file_is_named_after_its_frame(self):
         """A stats file is named after its frame's number.
 
-        The whole part is padded to four digits, a fraction follows, and the
-        default time has no number.
+        The whole part is padded to 4 characters, a fraction follows, and the
+        default time has no number. The sign stays when the whole part is 0.
         """
         self.assertEqual(frames.stats_file(1), "stats.0001.json")
         self.assertEqual(frames.stats_file(12.5), "stats.0012.5.json")
         self.assertEqual(frames.stats_file(-5), "stats.-005.json")
+        self.assertEqual(frames.stats_file(-0.5), "stats.-000.5.json")
+        self.assertEqual(frames.stats_file(0.5), "stats.0000.5.json")
+        self.assertEqual(frames.stats_file(-1.5), "stats.-001.5.json")
+        self.assertEqual(frames.stats_file(0), "stats.0000.json")
         self.assertEqual(frames.stats_file(None), "stats.json")
 
     def test_chunks_are_consecutive_frames(self):
