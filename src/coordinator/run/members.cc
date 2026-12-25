@@ -14,7 +14,8 @@
 //    b. The join of a joining render node is checked against the coordinator
 //       node's stage identity, and accepted or refused.
 //    c. A heartbeat of a joining render node says that it is alive. One that
-//       does not decode turns it away, and so does any other message.
+//       does not decode turns it away, and so does any other message. A leave
+//       that it was asked for is no refusal: the render node is forgotten.
 //    d. A joining render node that is lost is forgotten.
 //    Every heartbeat carries the time that the render node waited on files. It
 //    goes on the process's board, for the IO line of the progress, until the
@@ -28,9 +29,9 @@
 //    when the run is posted to it
 //    (docs/adr/0077-a-hello-names-the-render-nodes-host.md).
 // 5. Heartbeats. The heartbeat thread reads the clock every kBeatPoll. When a
-//    second has passed since the last heartbeat, it posts one to each accepted
-//    render node. It finds them in in_run_, which has a lock of its own. So it
-//    never reads the state of the round.
+//    second has passed since the last heartbeat, it posts one to each render
+//    node that was sent the run. It finds them in reached_, which has a lock of
+//    its own. So it never reads the state of the round.
 // 6. Watching the sends. Every kWatch, the send watch looks at each outbox. An
 //    outbox closes its connection when nothing of its sends has moved for more
 //    than kSilence. The next look at the connection finds it closed.
@@ -148,6 +149,13 @@ void PostHeartbeatWaits(const Member& member,
   }
 }
 
+// Why the render node of `bye` leaves: its reason, then the error if there is
+// one.
+std::string WhyOf(const network::protocol::NodeBye& bye) {
+  return bye.message.empty() ? bye.reason
+                             : std::format("{}: {}", bye.reason, bye.message);
+}
+
 }  // namespace
 
 std::string Member::Name() const {
@@ -165,10 +173,7 @@ MemberOutbox& Member::Outbox() {
 
 std::string LogLeave(const Member& member,
                      const network::protocol::NodeBye& bye) {
-  std::string why = bye.reason;
-  if (!bye.message.empty()) {
-    why += ": " + bye.message;
-  }
+  std::string why = WhyOf(bye);
   switch (bye.cause) {
     case network::protocol::LeaveCause::kAsked:
       UMBRA_LOG_INFO(kCluster, "{} left the run: {}", member.Name(), why);
@@ -315,12 +320,17 @@ void Members::ForgetJoining(std::size_t position, std::string_view why) {
   const Member& member = *members_.at(position);
   UMBRA_LOG_WARNING(kCluster, "Lost {} before it joined: {}", member.Name(),
                     why);
-  Unwatch(member);
+  Forget(position);
+  lost_joining_ = LostJoining::kYes;
+}
+
+void Members::Forget(std::size_t position) {
+  const Member& member = *members_.at(position);
+  Unreach(member);
   // The close ends a send under way, which the outbox's end waits for.
   member.link.control->Close();
   base::machine::ForgetLiveWaits(member.figures.number);
   members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(position));
-  lost_joining_ = LostJoining::kYes;
 }
 
 MemberEvent Members::Received(std::size_t position,
@@ -353,8 +363,8 @@ void Members::Admit(network::transport::Link link) {
   // The render node beats from the run on, so its silence counts from now.
   member->heard = (*clock_)();
   {
-    const std::scoped_lock lock(in_run_mutex_);
-    watched_.push_back(member.get());
+    const std::scoped_lock lock(reached_mutex_);
+    reached_.push_back(member.get());
   }
   members_.push_back(std::move(member));
 }
@@ -363,11 +373,7 @@ MemberEvent Members::Joining(std::size_t position,
                              const network::transport::Received& received) {
   const Member& member = *members_.at(position);
   if (received.kind == MessageKind::kBye) {
-    const auto left = network::protocol::ReadBye(received.payload);
-    std::string reason = left.has_value() ? left->reason : "no reason";
-    UMBRA_LOG_WARNING(kCluster, "{} cannot take part in the run: {}",
-                      member.Name(), reason);
-    TurnAway(position, std::move(reason));
+    LeaveJoining(position, received);
     return {};
   }
   if (received.kind == MessageKind::kHeartbeat) {
@@ -390,6 +396,23 @@ MemberEvent Members::Joining(std::size_t position,
     return {};
   }
   return Join(position, *std::move(ready));
+}
+
+void Members::LeaveJoining(std::size_t position,
+                           const network::transport::Received& bye) {
+  const Member& member = *members_.at(position);
+  const auto left = network::protocol::ReadBye(bye.payload);
+  std::string reason = left.has_value() ? WhyOf(*left) : "no reason";
+  if (left.has_value() &&
+      left->cause == network::protocol::LeaveCause::kAsked) {
+    UMBRA_LOG_INFO(kCluster, "{} left before it joined: {}", member.Name(),
+                   reason);
+    Forget(position);
+    return;
+  }
+  UMBRA_LOG_WARNING(kCluster, "{} cannot take part in the run: {}",
+                    member.Name(), reason);
+  TurnAway(position, std::move(reason));
 }
 
 MemberEvent Members::HearJoining(
@@ -429,10 +452,6 @@ MemberEvent Members::Join(std::size_t position,
                  base::diagnostic::Plural(devices, "device", "devices"));
   member.state = Member::State::kAccepted;
   accepted_.push_back(&member);
-  {
-    const std::scoped_lock lock(in_run_mutex_);
-    in_run_.push_back(&member);
-  }
   return {
       .kind = MemberEvent::Kind::kJoined,
       .member = &member,
@@ -450,8 +469,8 @@ void Members::Refuse(std::size_t position, std::string reason) {
   Send(member, network::protocol::Refusal{.reason = reason});
   std::unique_ptr<Member> refused = Release(position, std::move(reason));
   {
-    const std::scoped_lock lock(in_run_mutex_);
-    watched_.push_back(refused.get());
+    const std::scoped_lock lock(reached_mutex_);
+    reached_.push_back(refused.get());
   }
   leaving_.push_back(std::move(refused));
 }
@@ -467,7 +486,7 @@ std::unique_ptr<Member> Members::Release(std::size_t position,
   const auto slot = members_.begin() + static_cast<std::ptrdiff_t>(position);
   std::unique_ptr<Member> member = std::move(*slot);
   members_.erase(slot);
-  Unwatch(*member);
+  Unreach(*member);
   turned_away_.push_back({
       .number = member->figures.number,
       .host = member->figures.host,
@@ -482,15 +501,15 @@ void Members::ReapLeaving() {
     if (!member->Outbox().HasSent()) {
       return false;
     }
-    Unwatch(*member);
+    Unreach(*member);
     member->link.control->Close();
     return true;
   });
 }
 
-void Members::Unwatch(const Member& member) {
-  const std::scoped_lock lock(in_run_mutex_);
-  std::erase(watched_, &member);
+void Members::Unreach(const Member& member) {
+  const std::scoped_lock lock(reached_mutex_);
+  std::erase(reached_, &member);
 }
 
 Member* UMBRA_NULLABLE
@@ -525,11 +544,7 @@ void Members::Remove(Member& member) {
   UMBRA_ASSERT(member.state == Member::State::kAccepted,
                "only a render node in the run leaves it: Next gives events "
                "of accepted render nodes alone, and looks at none gone");
-  {
-    const std::scoped_lock lock(in_run_mutex_);
-    std::erase(in_run_, &member);
-    std::erase(watched_, &member);
-  }
+  Unreach(member);
   member.state = Member::State::kGone;
   member.link.control->Close();
   base::machine::ForgetLiveDevices(member.figures.number);
@@ -544,16 +559,18 @@ void Members::Beat(const std::stop_token& stop) {
     if (now < next) {
       continue;
     }
-    for (Member* const member : InRun()) {
-      SendEmpty(*member, MessageKind::kHeartbeat);
-    }
+    PostHeartbeats();
     next = now + network::protocol::kHeartbeatInterval;
   }
 }
 
-std::vector<Member*> Members::InRun() {
-  const std::scoped_lock lock(in_run_mutex_);
-  return in_run_;
+void Members::PostHeartbeats() {
+  // A joining or leaving Member goes once it is out of reached_. So the
+  // heartbeats are posted under the lock. A post never waits on a send.
+  const std::scoped_lock lock(reached_mutex_);
+  for (Member* const member : reached_) {
+    SendEmpty(*member, MessageKind::kHeartbeat);
+  }
 }
 
 void Members::SendEmpty(Member& member, MessageKind kind) {
@@ -569,10 +586,10 @@ void Members::Post(Member& member, MemberOutbox::Message message) {
 void Members::Watch(const std::stop_token& stop) {
   base::thread::ConfigureThread("send watch");
   while (ShouldLookAgain(stop, kWatch)) {
-    // A joining or leaving Member goes once it is out of watched_. So the
+    // A joining or leaving Member goes once it is out of reached_. So the
     // look runs under the lock. Watch never waits on a send.
-    const std::scoped_lock lock(in_run_mutex_);
-    for (Member* const member : watched_) {
+    const std::scoped_lock lock(reached_mutex_);
+    for (Member* const member : reached_) {
       member->Outbox().Watch();
     }
   }
@@ -595,9 +612,8 @@ void Members::End() {
 
 void Members::Close() {
   {
-    const std::scoped_lock lock(in_run_mutex_);
-    in_run_.clear();
-    watched_.clear();
+    const std::scoped_lock lock(reached_mutex_);
+    reached_.clear();
   }
   for (const std::unique_ptr<Member>& member : members_) {
     member->link.control->Close();

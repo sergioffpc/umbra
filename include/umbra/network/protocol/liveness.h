@@ -41,14 +41,17 @@
 // When it starts. A render node sends heartbeats from the moment it has the run
 // (kRun, include/umbra/network/protocol/protocol.h), so also while it opens its
 // stage. The coordinator node counts its silence from the moment it sends the
-// run. The coordinator node sends heartbeats to a render node that it has
-// accepted, and the render node counts its silence from then on.
+// run. The coordinator node's heartbeats to a render node follow the run, also
+// before the render node is accepted. The render node counts the coordinator
+// node's silence from the moment the run arrives.
 //
 // Whose silence. An end hears a message only when it reads it. Say the
 // coordinator node spends 8 s on one piece of work. When it comes back, the
 // heartbeats of those 8 s have arrived, and wait to be read. If it looked at
 // the clock first, it would hold every render node lost. So an end judges the
-// silence only when it has tried to read, and nothing was there.
+// silence only when it has tried to read, and nothing was there. In the same
+// way, a render node reads nothing while it opens its stage, and first reads
+// the heartbeats of that time once the stage is open.
 //
 // Sends that do not move. A program may be heard and still be broken. Its
 // thread for heartbeats runs, but the thread that should read has stopped. What

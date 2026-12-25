@@ -108,6 +108,19 @@ process may still run, hung, but it joins no more. So the run fails, as it
 does once the forked render node ends before it joins, and the parent
 kills the child.
 
+### Amended: a joining render node judges the silence too
+
+The coordinator node first sent its heartbeats only to the render nodes that
+it had accepted. So a render node could not tell a coordinator node that hung
+before the acceptance from one that was busy, and waited for it without a
+limit (#1328).
+
+The record now says: **the coordinator node beats from the run on, as the
+render node does.** The render node counts the silence from the moment it has
+the run. It reads nothing while its stage opens. So it judges the silence once
+the stage is open, after it has read the heartbeats that came meanwhile, and a
+slow stage loses no coordinator node.
+
 ## What each build makes of the other's hello
 
 Builds 0.5.0 and earlier read a greeting as the magic, two 32-bit fields

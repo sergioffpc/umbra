@@ -913,6 +913,7 @@ any time:
 3. The render node opens the stage, which may take minutes. The other render
    nodes render on. It sends heartbeats meanwhile, so it is not taken for lost.
    One whose process stops falls silent, and is lost after 5 s as any other.
+   The coordinator node sends it heartbeats too, from the run on.
 4. The render node says that it is ready (`kReady`), with the identity of the
    stage that it opened.
 5. The coordinator node accepts it (`kAccepted`) only when that identity equals
@@ -1173,14 +1174,17 @@ steps:
 4. It waits, 5 s at most, for the coordinator node to close the connection.
 
 The other problems come up before the frame renders. So there is no film to
-send, and the render node goes straight to steps 3 and 4. One that cannot open
-the stage has not joined yet, and closes the connection itself. A frame that
-syncs ahead and fails is no problem yet: the render node finishes the frame that
-it renders, and leaves once the next is announced.
+send, and the render node goes straight to steps 3 and 4. So does one that is
+asked to stop before it is accepted. It looks at the request while it waits for
+the run and for the acceptance. Opening the stage cannot be interrupted, so a
+request that comes meanwhile takes effect as soon as the stage is open.
+
+A frame that syncs ahead and fails is no problem yet: the render node finishes
+the frame that it renders, and leaves once the next is announced.
 
 The coordinator node hands out again the passes that no film holds. It warns of
 every leave for a problem, with the reason, and the error if there is one. It
-logs at info a leave that was asked for.
+logs at info a leave that was asked for, also before the acceptance.
 
 Once the last render node is lost or has left, a run with `--cluster` waits for
 another (`RunRequest::cluster`), and says so. A run without it fails.
@@ -1196,8 +1200,10 @@ of memory as it renders, and a CPU device that fails, which is a bug of umbra.
 
 **Losing the coordinator node.** A render node holds its coordinator node lost
 when the connection closes. It does so too after more than 5 s without a
-message, counted from its acceptance. The coordinator node sends heartbeats
-only to the render nodes that it has accepted. The run ends for the render node
+message, counted from the run. The coordinator node's heartbeats follow the run,
+so they come before the acceptance too. While the stage opens, the render node reads
+nothing. So it judges the silence only once the stage is open, and once it has
+read what came meanwhile. The run ends for the render node
 (`RunEnd::kCoordinatorNodeLost`). Its caller frees the stage and the devices,
 and `umbra join` searches for a coordinator node again.
 
@@ -2123,11 +2129,12 @@ it takes these steps:
 5. It searches again. It does so whether the run ended, the render node left
    it, was refused or was unable to go on, or the coordinator node was lost.
 
-SIGINT or SIGTERM during a run asks the render node to leave cleanly. It acts
-on the request once the coordinator node has accepted it. Its devices finish
-the batch that each renders, its partial films go out, and it says that it
-leaves, with its figures (`kBye`). Then it exits. The coordinator node hands
-out again the passes that no film held. A second signal ends the render node
+SIGINT or SIGTERM during a run asks the render node to leave cleanly. Its
+devices finish the batch that each renders, its partial films go out, and it
+says that it leaves, with its figures (`kBye`). Then it exits. The coordinator
+node hands out again the passes that no film held. A render node that is not
+accepted yet has rendered nothing, and only says that it leaves. If its stage is
+opening, it does so once the stage is open. A second signal ends the render node
 at once.
 
 ### Encoding a movie

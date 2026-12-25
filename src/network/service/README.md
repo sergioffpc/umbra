@@ -10,7 +10,7 @@ This module is the render node's side of their talk.
 ## A run, seen from the render node
 
 1. The render node receives the run, and opens the scene itself. From here on,
-   it sends a heartbeat every second.
+   it sends a heartbeat every second, and judges the coordinator node's silence.
 2. It says that it is ready, and which scene it opened. The coordinator node
    accepts it, or refuses it when its own scene is another.
 3. For each frame announced, it commits the frame on its devices. It asks for
@@ -23,7 +23,9 @@ This module is the render node's side of their talk.
    problem and cannot go on. Its products differ from those announced, for
    example, or a device fails in a way that halts the render. A GPU that fails as it renders sits
    out instead, while another device is left. The render node then sends back
-   the passes that the GPU lost.
+   the passes that the GPU lost. A render node that is asked to stop before the
+   coordinator node accepts it leaves without waiting for that. If its scene is
+   opening, it leaves once the scene is open.
 
 `docs/architecture.md` gives the exchange message by message, under **Level 2:
 a coordinator node and its render nodes**.

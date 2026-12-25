@@ -24,6 +24,11 @@
 //   it posts the frame's figures.
 // - The heartbeat's thread sends a heartbeat every second. It starts earlier
 //   than the other two jobs, with the run.
+//
+// The file also holds what the start of the run, in
+// src/network/service/render_node.cc, shares with the service: how the render
+// node finds its coordinator node silent, and how it waits for it to close the
+// connection.
 
 #pragma once
 
@@ -37,6 +42,7 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -64,6 +70,10 @@ namespace umbra::network::service {
 // thread sees whether the render node is to leave, and whether the coordinator
 // node is silent. The heartbeat's thread looks at its clock as often.
 inline constexpr std::chrono::milliseconds kPoll{250};
+
+// Why a render node leaves once its own process is asked to stop, as its kBye
+// says.
+inline constexpr std::string_view kAskedToStop = "it was asked to stop";
 
 // How the frames have gone so far:
 // - kRendering: they still render;
@@ -102,6 +112,20 @@ struct BeatSources {
 void Beat(const std::stop_token& stop, Outbox& outbox,
           const BeatSources& sources, const protocol::Clock& clock);
 
+// Whether the coordinator node on `connection` has been silent for kSilence, as
+// a receive of `status` heard it. A silent coordinator node is lost: the
+// function logs it and closes the connection. A message heard restarts
+// `silence`.
+[[nodiscard]] bool IsSilent(transport::Connection& connection,
+                            transport::ReceiveStatus status,
+                            protocol::SilenceWatch& silence);
+
+// Waits for the coordinator node to close `connection`, once the render node
+// has sent its last message. The coordinator node closes it once it has read
+// that message. If this end closed first, the message could be lost on the way.
+// What arrives meanwhile is read and dropped. After kSilence, this end closes.
+void AwaitCoordinatorNodeClose(transport::Connection& connection);
+
 // The frames of a run on the render node, as the file's description says: the
 // calling thread receives, and the frame's thread goes through the frames on
 // the stage, one synced ahead.
@@ -139,23 +163,12 @@ class FrameService {
   // or once the coordinator node has been silent for kSilence.
   [[nodiscard]] std::optional<RunEnd> Step();
 
-  // Whether the coordinator node has been silent for kSilence, as a receive of
-  // `status` heard it. A silent coordinator node is lost: the service logs it
-  // and closes the connection. A message heard restarts the silence.
-  [[nodiscard]] bool IsSilent(transport::ReceiveStatus status);
-
   // Has the coordinator node close the connection, once the render node has
   // posted its kBye. The coordinator node closes it once it has read the kBye.
   // If this end closed first, the kBye could be lost on the way. Gives none
   // while the wait goes on. After kSilence, this end closes, and the run ends
   // as `left`.
   [[nodiscard]] std::optional<RunEnd> AwaitClose(RunEnd left);
-
-  // Waits for the coordinator node to close the connection, once the run has
-  // ended and the last frame's figures are posted. The coordinator node closes
-  // it once it has read them. If this end closed first, they could be lost on
-  // the way. After kSilence, this end closes.
-  void AwaitCoordinatorNodeClose();
 
   // How the run ends, once the frame's thread has left it. Gives none
   // while the frames render.

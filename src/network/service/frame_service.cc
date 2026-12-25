@@ -177,6 +177,33 @@ void Beat(const std::stop_token& stop, Outbox& outbox,
   base::machine::ForgetLiveDevices(base::identity::kNoRenderNode);
 }
 
+bool IsSilent(transport::Connection& connection, ReceiveStatus status,
+              protocol::SilenceWatch& silence) {
+  if (status == ReceiveStatus::kMessage) {
+    silence.Heard();
+    return false;
+  }
+  if (!silence.IsLong()) {
+    return false;
+  }
+  UMBRA_LOG_WARNING(kCluster,
+                    "Lost the coordinator node: it was silent for {} s",
+                    protocol::kSilence.count());
+  connection.Close();
+  return true;
+}
+
+void AwaitCoordinatorNodeClose(transport::Connection& connection) {
+  const auto until = std::chrono::steady_clock::now() + protocol::kSilence;
+  while (std::chrono::steady_clock::now() < until) {
+    const auto received = connection.Receive(kPoll);
+    if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
+      return;
+    }
+  }
+  connection.Close();
+}
+
 RunEnd FrameService::Run() {
   rendering_.emplace([this] {
     base::thread::ConfigureThread("frame");
@@ -191,7 +218,7 @@ RunEnd FrameService::Run() {
 
 std::optional<RunEnd> FrameService::Step() {
   if (leave_.stop_requested()) {
-    StartLeaving("it was asked to stop");
+    StartLeaving(std::string(kAskedToStop));
   }
   const auto received = connection_->Receive(kPoll);
   if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
@@ -202,7 +229,7 @@ std::optional<RunEnd> FrameService::Step() {
     return RunEnd::kCoordinatorNodeLost;
   }
   const std::optional<RunEnd> left = Left();
-  if (!left.has_value() && IsSilent(received->status)) {
+  if (!left.has_value() && IsSilent(*connection_, received->status, silence_)) {
     return RunEnd::kCoordinatorNodeLost;
   }
   if (received->status == ReceiveStatus::kMessage && !left.has_value()) {
@@ -217,21 +244,6 @@ std::optional<RunEnd> FrameService::Step() {
   return AwaitClose(*left);
 }
 
-bool FrameService::IsSilent(ReceiveStatus status) {
-  if (status == ReceiveStatus::kMessage) {
-    silence_.Heard();
-    return false;
-  }
-  if (!silence_.IsLong()) {
-    return false;
-  }
-  UMBRA_LOG_WARNING(kCluster,
-                    "Lost the coordinator node: it was silent for {} s",
-                    protocol::kSilence.count());
-  connection_->Close();
-  return true;
-}
-
 std::optional<RunEnd> FrameService::AwaitClose(RunEnd left) {
   const auto now = std::chrono::steady_clock::now();
   if (!left_at_.has_value()) {
@@ -241,17 +253,6 @@ std::optional<RunEnd> FrameService::AwaitClose(RunEnd left) {
     return left;
   }
   return std::nullopt;
-}
-
-void FrameService::AwaitCoordinatorNodeClose() {
-  const auto until = std::chrono::steady_clock::now() + protocol::kSilence;
-  while (std::chrono::steady_clock::now() < until) {
-    const auto received = connection_->Receive(kPoll);
-    if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
-      return;
-    }
-  }
-  connection_->Close();
 }
 
 std::optional<RunEnd> FrameService::Left() const {
@@ -614,7 +615,7 @@ RunEnd FrameService::End(RunEnd how) {
   changed_.notify_all();
   rendering_.reset();
   if (how == RunEnd::kRunEnded) {
-    AwaitCoordinatorNodeClose();
+    AwaitCoordinatorNodeClose(*connection_);
   }
   return how;
 }

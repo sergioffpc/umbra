@@ -1440,6 +1440,11 @@ leaves the run cleanly:
 3. The coordinator node hands out the rest again, so the image loses nothing.
 4. The render node exits.
 
+A render node that has not joined yet has nothing to send. It leaves at once,
+unless it is opening the scene, which may take minutes. Then it leaves as soon
+as the scene is open. A coordinator node that is busy or hangs may hold it for
+5 seconds more.
+
 A second Ctrl-C or SIGTERM, while it leaves, ends it at once.
 
 A device may fail as it renders, or have too little memory for the scene. If
