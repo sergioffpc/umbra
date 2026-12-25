@@ -196,7 +196,7 @@ class Lines {
 
 // How long heat or a power cap slowed a device down, or several devices summed.
 struct Throttle {
-  // The time slowed down. Absent when the device cannot tell.
+  // The time slowed down. Absent when it is not known.
   std::optional<Seconds> time;
   // What slowed it down longest, "thermal" or "power". Several devices give
   // each of their reasons once: "thermal and power". Empty without any.
@@ -207,7 +207,14 @@ struct Throttle {
     return time.value_or(Seconds()) > Seconds::zero();
   }
 
-  // Adds the slowdown of another device.
+  // Adds the slowdown of another device. A device that cannot tell adds no
+  // time. The sum is then the time that is known, when that is more than zero.
+  // Otherwise it is not known, since zero would say that no device was slowed
+  // down:
+  //
+  //   5 s and 2 s       7 s
+  //   5 s and unknown   5 s
+  //   0 s and unknown   unknown
   Throttle& operator+=(const Throttle& other);
 };
 
@@ -216,9 +223,6 @@ struct Throttle {
 
 // The time and the reason of `throttle`: "5.00 s, thermal".
 [[nodiscard]] std::string ThrottleText(const Throttle& throttle);
-
-// Whether `throttle` is marked: always, when the device was slowed down.
-[[nodiscard]] Attention AttentionOf(const Throttle& throttle);
 
 // The denoise and the write of a frame's products, summed.
 struct ProductTimes {

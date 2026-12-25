@@ -62,7 +62,7 @@ std::string RunLine(const Value& report) {
 
 // Adds the frame's heading, its time split by phase, and what else the
 // coordinator node measured of itself: its peak memory and its checkpoints.
-void AddFrameTimes(Lines& lines, const Value& report) {
+void AddFrameFigures(Lines& lines, const Value& report) {
   const Seconds whole = TimeOf(report, "seconds").value_or(Seconds());
   const Seconds render = TimeOf(report, "render_seconds").value_or(Seconds());
   const ProductTimes times = ProductTimesOf(report);
@@ -708,7 +708,7 @@ std::expected<std::string, Error> FrameText(const Value& report,
     AddRenderNode(lines, report, **chosen);
     return lines.Take();
   }
-  AddFrameTimes(lines, report);
+  AddFrameFigures(lines, report);
   for (const Value& product : Elements(report, "products")) {
     AddProduct(lines, report, product);
   }

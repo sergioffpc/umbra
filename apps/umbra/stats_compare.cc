@@ -223,8 +223,8 @@ std::vector<DeviceFigures> DevicesOf(const Value& report) {
 }
 
 // The slowdowns of a device compared, each with its mark as `lines` draws it:
-// "5.00 s, thermal (was 2.00 s, power, +150%)". A run that cannot tell is
-// "unknown". Empty when neither run's device was slowed down.
+// "5.00 s, thermal (was 2.00 s, power, +150%)". A time that is not known
+// is "unknown". Empty when neither run's device was slowed down.
 std::string ThrottlesCompared(const Lines& lines, const Throttle& now,
                               const Throttle& was) {
   if (!now.IsThrottled() && !was.IsThrottled()) {

@@ -849,8 +849,8 @@ measured of it. The words of the lines are these:
   sample mean longer paths.
 - `waiting`: the time that the device had no pass to render.
 
-Two more lines show only when there is something to say. Here a checkpoint was
-written during the frame, and the GPU got too hot:
+Two more lines show only when there is something to say. Here umbra wrote a
+checkpoint, and the GPU got too hot:
 
 ```text
   checkpoints: 1 in 4.00 s, blocked 3.00 s, 0 major faults, 0 B read, 256 MiB written, 89.5 MB/s while blocked
@@ -860,12 +860,13 @@ written during the frame, and the GPU got too hot:
 ```
 
 - `checkpoints`: the files from which the run can go on after it stops (see
-  [Resuming a render](#resuming-a-render)). The line comes after the frame's
-  times. It gives how many the coordinator node wrote during the frame, the
-  time that took, and their IO, as `write IO` does. A periodic
-  checkpoint does not hold up the render: umbra writes it while the render goes
-  on. Only one written when the run suspends or fails makes the run wait. So a
-  slow checkpoint tells of a slow disk, and seldom explains a slow frame.
+  [Resuming a render](#resuming-a-render)). The coordinator node writes one
+  every 15 minutes, while the render goes on. The line comes after the frame's
+  times. It gives how many it finished since the report of the frame before,
+  the time that took, and their IO, as `write IO` does. They do not hold up the
+  render, so a slow one tells of a slow disk, and seldom explains a slow frame.
+  The checkpoint that a run writes as it suspends or fails is in no stats file,
+  so it does not show.
 - `throttled`, under a device: how long the device ran slower than it could,
   and what slowed it down longest. `thermal` says that it was too hot, and
   `power` that it reached its power limit. The `throttled` of the `system` line
@@ -1025,9 +1026,13 @@ detail:
   per sample at a higher rate mean a faster device, or more devices of that
   name. More rays per sample mean that the scene has longer paths.
 - A device that heat or a power cap slowed down in either run has a line with
-  the time and the reason: `throttled: 5.00 s, thermal (was 0 ms)`. The time is
-  `unknown` for a device that cannot tell.
-- A device that only one of the runs has is named, with that run.
+  the time and the reason: `throttled: 5.00 s, thermal (was 0 ms)`. Devices of
+  one name add up their times, and give each reason once:
+  `7.00 s, thermal and power`. The time is `unknown` when a device cannot tell and no other of its
+  name was slowed down. With one that was, the line gives the time that is
+  known.
+- A device that only one of the runs has is named, with that run, and without
+  its figures.
 
 **Several frames.** The comparison shows the totals of the frames that both
 runs hold, with the mean per frame: render, denoise, write, sync and commit.
@@ -1045,10 +1050,10 @@ The IO lines compare the time blocked and the bytes of the loads and of the
 writes, and the bytes received in films. Each is summed over the render nodes
 and the products. A figure that either run lacks, or that is zero in both, is
 left out. The checkpoints have no line: their number follows how long a run
-lasts, and not how fast it is. A base of another scene or of other render settings is named beside
-its build, with a warning, and the comparison goes on. When the two builds are
-of different types, such as Debug and Release, a warning names both types: a
-Debug build renders many times slower, whatever the scene.
+lasts, and not how fast it is. A base of another scene or of other render
+settings is named beside its build, with a warning, and the comparison goes on.
+When the two builds are of different types, such as Debug and Release, a warning
+names both types: a Debug build renders many times slower, whatever the scene.
 
 `--json` writes one JSON object:
 

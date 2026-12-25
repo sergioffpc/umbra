@@ -88,6 +88,10 @@ namespace umbra::stats {
 [[nodiscard]] Attention WaitingOf(std::optional<Seconds> waited,
                                   std::optional<Seconds> phase);
 
+// kMarked when `throttle` says that heat or a power cap slowed a device down,
+// for however long.
+[[nodiscard]] Attention AttentionOf(const Throttle& throttle);
+
 // kMarked when the frame that `report` reports fired the rule `rule`, whatever
 // the hint is about.
 [[nodiscard]] Attention HintOn(const base::bridge::json::Value& report,

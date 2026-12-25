@@ -24,11 +24,13 @@
 //   which the run can go on after its process has ended
 //   (include/umbra/coordinator/checkpoint/checkpoint.h).
 //
-// Checkpoints stand apart. A thread of its own writes a checkpoint every 15
-// minutes, while the render goes on (src/coordinator/run/checkpoints.h). So a
-// slow one tells of a slow disk, and seldom explains a slow frame. Only one
-// written when a run suspends or fails makes the run wait. FrameIo leaves them
-// out, and so do the comparison and the JSON of the totals.
+// Checkpoints stand apart. A thread of its own writes one every 15 minutes,
+// while the render goes on (src/coordinator/run/checkpoints.h). So a slow one
+// tells of a slow disk, and seldom explains a slow frame. FrameIo leaves them
+// out, and so do the comparison and the JSON of the totals. A report holds
+// those whose write ended since the report of the frame before. The checkpoint
+// that a run writes as it suspends or fails comes after its last report, so no
+// report holds it.
 //
 // Adding up. The IO of a frame is the sum of its loads, the sum of its writes
 // and the sum of its received bytes. The IO of a run is the sum of its frames'.
@@ -55,10 +57,9 @@
 //
 // The mark. The time blocked is marked when it is a large part of its phase, or
 // when a hint names it (apps/umbra/stats_marks.h). For a sum, both times are
-// summed: the time blocked, and the time of the phases. A mark
-// asks for a phase of a second or more. For a sum, that is the mean time of a
-// load, a write or a checkpoint. So many short writes earn no mark by adding
-// up:
+// summed: the time blocked, and the time of the phases. A mark asks for a phase
+// of a second or more. For a sum, that is the mean time of a load, a write or a
+// checkpoint. So many short writes earn no mark by adding up:
 //
 //   4 writes of 0.4 s, each blocked 0.15 s
 //     38% of the time is blocked, but the mean write takes 0.4 s: no mark
@@ -92,8 +93,8 @@ struct PhaseIo {
   std::optional<Seconds> time;
   // How many phases `time` sums.
   std::uint64_t phases = 0;
-  // Whether a hint says that the phase was blocked on IO. Over a
-  // sum, whether a hint says so of any of them.
+  // Whether a hint says that the phase was blocked on IO. Over a sum,
+  // whether a hint says so of any of them.
   Attention hinted = Attention::kNormal;
   // The bytes read from the disk.
   std::optional<base::quantity::Bytes> read_bytes;
@@ -115,7 +116,8 @@ struct FrameIo {
   std::optional<base::quantity::Bytes> received_bytes;
 };
 
-// The checkpoints written during a frame, or during several frames summed.
+// The checkpoints that the report of a frame holds, or those of several frames
+// summed.
 struct Checkpoints {
   // How many there are.
   std::uint64_t count = 0;
@@ -156,7 +158,7 @@ inline constexpr std::size_t kIoFigures = 11;
 // The IO of the frame that `report` reports.
 [[nodiscard]] FrameIo FrameIoOf(const base::bridge::json::Value& report);
 
-// The checkpoints of the frame that `report` reports.
+// The checkpoints that `report` holds.
 [[nodiscard]] Checkpoints CheckpointsOf(
     const base::bridge::json::Value& report);
 

@@ -5,10 +5,9 @@
 // are is in apps/umbra/stats_io.h.
 //
 // 1. Reading. A load, a write and a checkpoint have the same four figures of
-//    bytes. One
-//    table, kBytesFields, holds for each its name in a report, its label on a
-//    line and its place in PhaseIo. The code that reads, adds or writes them
-//    goes through the table.
+//    bytes. One table, kBytesFields, holds for each its name in a report, its
+//    label on a line and its place in PhaseIo. The code that reads, adds or
+//    writes them goes through the table.
 // 2. Adding up. A sum starts out absent. It becomes present with the first
 //    figure that is added to it.
 // 3. The rate of a phase. It takes all the bytes that the phase moved: read and

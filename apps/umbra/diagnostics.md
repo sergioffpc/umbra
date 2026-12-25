@@ -516,8 +516,8 @@ has them. When both have them, or neither, it marks none. It finds the product
 of a `write-io` hint in the same way.
 
 The text does not show the figures of the other rules, such as `cpu-pressure`
-and `retransmissions`. Nor does it show the coordinator node's own machine. A hint about one of them marks nothing, and its text still
-ends the figures.
+and `retransmissions`. Nor does it show the coordinator node's own machine. A
+hint about one of them marks nothing, and its text still ends the figures.
 
 A value that is high and normal is never marked: the shares of the render, the
 denoise and the write, the memory in use, the uncounted memory, and the
@@ -532,9 +532,9 @@ bytes of such a mount, so the line has no rate when it shows no bytes. `--json`
 keeps the figures apart, and its totals sum `blocked_seconds` alone.
 
 **Several frames** show the time blocked of all their loads, of all their writes
-and of all their checkpoints. It is marked when it is 25% of their summed time or more, and they took
-1 s or more on average. Four writes of 0.4 s, each blocked 0.15 s, have no mark.
-A hint of any of the frames marks it too.
+and of all their checkpoints. It is marked when it is 25% of their summed time
+or more, and they took 1 s or more on average. Four writes of 0.4 s, each
+blocked 0.15 s, have no mark. A hint of any of the frames marks it too.
 
 **A comparison** marks `load blocked` and `write blocked` in the same way, over
 every render node and product. It marks a device's `waiting` when one of the
@@ -673,7 +673,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products[].write.network_read_bytes`, `network_written_bytes` | The bytes the coordinator node's machine read from and wrote to its NFS and SMB servers during the write. They are the whole machine's, summed over every such mount. They are null when the machine has no NFS or SMB mount. See below. |
 | `products[].write.sampled_disk_blocked_seconds` | The sampled time of the write during which a thread of umbra's waited in a read, a write or a sync on a virtiofs mount. It is 0 when no sample caught such a wait. It is null when umbra cannot sample its threads. See [Sampled waits](#sampled-waits). |
 | `products[].write.sampled_network_blocked_seconds` | The same for a FUSE network mount, such as `fuse.sshfs`. |
-| `checkpoints` | Each checkpoint the coordinator node wrote since the report of the frame before, in the order it wrote them. It is empty when it wrote none. Each gives its `seconds` and the `bytes` of its file on disk. It then gives its `blocked_seconds`, `major_faults`, `read_bytes`, `written_bytes`, `network_read_bytes`, `network_written_bytes`, `sampled_disk_blocked_seconds` and `sampled_network_blocked_seconds`, as `products[].write` gives them. The `checkpoint-io` hint reads them. |
+| `checkpoints` | Each checkpoint the coordinator node wrote since the report of the frame before, in the order it wrote them. These are the periodic ones: the one written when a run suspends or fails comes after the last report. It is empty when it wrote none. Each gives its `seconds` and the `bytes` of its file on disk. It then gives its `blocked_seconds`, `major_faults`, `read_bytes`, `written_bytes`, `network_read_bytes`, `network_written_bytes`, `sampled_disk_blocked_seconds` and `sampled_network_blocked_seconds`, as `products[].write` gives them. The `checkpoint-io` hint reads them. |
 | `render_nodes` | Each render node that took part in the frame, in the order they joined. |
 | `render_nodes[].number`, `host` | The render node's number in the run, and its host's name. |
 | `render_nodes[].passes`, `films` | The passes the coordinator node folded from the render node's partial films of the frame, and the count of those films. |

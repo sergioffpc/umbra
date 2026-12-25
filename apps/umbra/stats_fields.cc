@@ -175,9 +175,9 @@ std::string BytesRatePart(std::optional<base::quantity::Bytes> bytes,
 }
 
 Throttle& Throttle::operator+=(const Throttle& other) {
-  if (other.time.has_value()) {
-    time = time.value_or(Seconds()) + *other.time;
-  }
+  const bool known = time.has_value() && other.time.has_value();
+  const Seconds sum = time.value_or(Seconds()) + other.time.value_or(Seconds());
+  time = known || sum > Seconds::zero() ? std::optional(sum) : std::nullopt;
   if (reason.empty()) {
     reason = other.reason;
   } else if (!other.reason.empty() && !reason.contains(other.reason)) {
@@ -195,10 +195,6 @@ Throttle ThrottleOf(const Value& device) {
 
 std::string ThrottleText(const Throttle& throttle) {
   return Joined({DurationPart(throttle.time), throttle.reason});
-}
-
-Attention AttentionOf(const Throttle& throttle) {
-  return throttle.IsThrottled() ? Attention::kMarked : Attention::kNormal;
 }
 
 ProductTimes ProductTimesOf(const Value& report) {

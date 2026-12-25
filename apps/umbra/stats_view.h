@@ -53,9 +53,9 @@
 // part of a line. So a render node that was lost shows only what the
 // coordinator node measured of it, and a product that is not denoised shows no
 // denoise. Two lines show only when there is something to say: the checkpoints
-// written during the frame, and how long heat or a power cap slowed a device
-// down. With one render node chosen, the checkpoints do not show, since the
-// coordinator node writes them.
+// whose write ended since the report of the frame before, and how long heat or
+// a power cap slowed a device down. With one render node chosen, the
+// checkpoints do not show, since the coordinator node writes them.
 //
 // The numbers are written as in the log
 // (include/umbra/base/diagnostic/number_format.h).

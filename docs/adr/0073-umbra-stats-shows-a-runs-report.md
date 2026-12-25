@@ -50,11 +50,15 @@ text did not show. Neither adds a line when there is nothing to say.
 
 - One frame shows both. `--node` leaves out the checkpoints, which are the
   coordinator node's.
-- The totals of a run sum the checkpoints. They have no line per device, so
-  they leave out the slowed clocks.
+- The totals of a run sum the checkpoints. The totals have no line per device,
+  so the slowed clocks do not show there.
 - A comparison shows the slowed clocks, which explain why a device became
   slower. It leaves out the checkpoints: their number follows how long a run
   lasts, and not how fast it is.
+
+The checkpoints are the periodic ones, written while the render goes on. The one
+that a run writes as it suspends or fails comes after its last report, so no
+stats file holds it.
 
 The checkpoints' time blocked on IO is marked as that of a write is. Slowed
 clocks are marked whenever they show. The totals in `--json` do not change.
