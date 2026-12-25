@@ -139,10 +139,24 @@ std::string RenderNodeHeading(const Value& node) {
   return heading;
 }
 
+// How often a render node sent a partial film: the render's time, `render`,
+// over the count of its films. With 4 films in 26 s, it is 26 / 4 = 6.5 s. None
+// without a film, or over no time.
+std::optional<Seconds> TimePerFilm(std::optional<std::uint64_t> films,
+                                   std::optional<Seconds> render) {
+  if (!films.has_value() || *films == 0 || !render.has_value() ||
+      *render <= Seconds::zero()) {
+    return std::nullopt;
+  }
+  return *render / static_cast<double>(*films);
+}
+
 // Adds what the coordinator node measured of a render node: its passes, and its
-// partial films, whose rate is over the render's time, `render`. The caller
-// gives no time for a lost render node, which stopped sending before the render
-// ended. Its films then have no rate.
+// partial films. The rate of the films, and how often one came, are over the
+// render's time, `render`. The caller gives no time for a lost render node,
+// which stopped sending before the render ended. Its films then have neither.
+// The target is the film interval that the coordinator node chose
+// (include/umbra/coordinator/run/film_interval.h).
 void AddRenderNodeFilms(Lines& lines, const Value& node,
                         std::optional<Seconds> render) {
   const std::optional<double> rate = Number(node, "rate");
@@ -156,12 +170,14 @@ void AddRenderNodeFilms(Lines& lines, const Value& node,
     lines.Add(1, "returned",
               CountPart(Count(node, "passes_returned"), "pass", "passes"));
   }
+  const std::optional<std::uint64_t> films = Count(node, "films");
   lines.Add(1, "films",
             Joined({
-                CountPart(Count(node, "films"), "film", "films"),
+                CountPart(films, "film", "films"),
                 BytesPart(Size(node, "received_bytes"), "received"),
                 BytesRatePart(Size(node, "received_bytes"), render),
-                DurationPart(TimeOf(node, "film_interval_seconds"), "every"),
+                DurationPart(TimePerFilm(films, render), "every"),
+                DurationPart(TimeOf(node, "film_interval_seconds"), "target"),
                 DurationPart(TimeOf(node, "film_seconds"), "cost"),
             }));
 }

@@ -12,8 +12,9 @@
 //   spread, with a sparkline each, and the frames whose time stands out;
 // - the IO lines show the bytes of network mounts, when not zero, and a
 //   rate over the time blocked, when that time is not zero;
-// - the films line shows the bytes received per second of the render, but
-//   not for a lost render node or a render of no time;
+// - the films line shows the bytes received per second of the render, and the
+//   render's time per film, but not for a lost render node or a render of no
+//   time. A render node that sent no film has no time per film;
 // - a run's totals sum the IO of its frames, network bytes included;
 // - the hints of a rule show once, the slowest frame's, with how many
 //   frames fired it;
@@ -159,8 +160,8 @@ TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
            "  write IO: 0 major faults, 0 B read, 1.79 MiB written",
            "Render node 1 (render-01)",
            "  passes: 256, 30.2 passes/s",
-           "  films: 9 films, 108 MiB received, 13.3 MB/s, every 1.00 s, "
-           "cost 21 ms",
+           "  films: 9 films, 108 MiB received, 13.3 MB/s, every 944 ms, "
+           "target 1.00 s, cost 21 ms",
            "  film wait: 5 ms",
            "  aside wait: 12 ms",
            "  time: 9.33 s",
@@ -312,7 +313,7 @@ TEST(StatsViewTest, AnIoLineShowsItsThroughputWhileBlocked) {
       << *text;
 }
 
-// A render of no time gives its films no rate.
+// A render of no time gives its films no rate, and no time per film.
 TEST(StatsViewTest, TheFilmsLineHasNoRateOverNoTime) {
   const std::string report =
       Replaced(Report("null", 9.34), R"("render_seconds":8.5,)",
@@ -320,13 +321,27 @@ TEST(StatsViewTest, TheFilmsLineHasNoRateOverNoTime) {
   const auto text = FrameText(Parsed(report), std::nullopt);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(HasLine(*text,
-                      "  films: 9 films, 108 MiB received, every 1.00 s, "
+                      "  films: 9 films, 108 MiB received, target 1.00 s, "
                       "cost 21 ms"))
       << *text;
 }
 
+// A render node that sent no film has no time per film.
+TEST(StatsViewTest, TheFilmsLineHasNoTimePerFilmWithoutFilms) {
+  const std::string report = Replaced(
+      Replaced(Report("null", 9.34), R"("films":9,"received_bytes":113256833,)",
+               R"("films":0,"received_bytes":1024,)"),
+      R"("film_seconds":0.021,)", R"("film_seconds":null,)");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(HasLine(*text,
+                      "  films: 0 films, 1 KiB received, 120.5 B/s, "
+                      "target 1.00 s"))
+      << *text;
+}
+
 // A render node that was lost sent no figures of its own. It shows its passes,
-// those that came back, and its films, without a rate.
+// those that came back, and its films, without a rate or a time per film.
 TEST(StatsViewTest, ALostRenderNodeShowsTheCoordinatorNodesMeasuresAlone) {
   const auto text =
       FrameText(Parsed(Report("1001", 9.34, kLostNode)), std::nullopt);
