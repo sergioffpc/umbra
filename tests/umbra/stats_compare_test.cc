@@ -37,6 +37,7 @@
 #include <variant>
 #include <vector>
 
+#include "stats_fields.h"
 #include "stats_files.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
@@ -49,6 +50,7 @@ using ::umbra::base::core::ErrorCode;
 using ::umbra::stats::ComparedReport;
 using ::umbra::stats::CompareText;
 using ::umbra::stats::FrameFile;
+using ::umbra::stats::MarkStyle;
 
 // The figures of one frame of a run, as its report holds them.
 struct Figures {
@@ -145,7 +147,7 @@ const Figures kFaster{
 TEST(StatsCompareTest, AFrameShowsEachPhaseNewFirstThenTheBaseAndTheChange) {
   const std::vector<FrameFile> base = {Frame(kBase)};
   const std::vector<FrameFile> current = {Frame(kFaster)};
-  const auto text = CompareText(base, current);
+  const auto text = CompareText(base, current, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_EQ(*text,
             "Run: examples/cornell_box.usda, /Render/final\n"
@@ -181,7 +183,7 @@ Figures WithRays(Figures figures) {
 TEST(StatsCompareTest, ADeviceAndTheTotalsCompareTheirRays) {
   const std::vector<FrameFile> base = {Frame(WithRays(kBase))};
   const std::vector<FrameFile> current = {Frame(WithRays(kFaster))};
-  const auto text = CompareText(base, current);
+  const auto text = CompareText(base, current, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(text->contains(
       "\n  rays: 153,600 (was 153,600), 4.0 per sample (was 4.0, 0%), "
@@ -196,7 +198,7 @@ TEST(StatsCompareTest, ADeviceAndTheTotalsCompareTheirRays) {
                                         Frame(second_base)};
   const std::vector<FrameFile> currents = {Frame(WithRays(kFaster)),
                                            Frame(second)};
-  const auto totals = CompareText(bases, currents);
+  const auto totals = CompareText(bases, currents, MarkStyle::kNone);
   ASSERT_TRUE(totals.has_value()) << totals.error().message();
   EXPECT_TRUE(totals->contains(
       "\n  rays: 307,200 (was 307,200), 4.0 per sample (was 4.0, 0%), "
@@ -229,7 +231,7 @@ TEST(StatsCompareTest, FramesShowTheTotalsOfThoseInBothAndALineEach) {
       FrameAt("2", 10.0, 8.0),
       FrameAt("4", 9.0, 7.0),
   };
-  const auto text = CompareText(base, current);
+  const auto text = CompareText(base, current, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_EQ(*text,
             "Run: examples/cornell_box.usda, /Render/final\n"
@@ -266,7 +268,7 @@ TEST(StatsCompareTest, ATotalIsMarkedByItsTimeAFrame) {
       FrameAt("2", 0.7, 0.3),
       FrameAt("3", 0.7, 0.3),
   };
-  const auto text = CompareText(base, current);
+  const auto text = CompareText(base, current, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(text->contains(
       "\n  render: 900 ms (was 1.80 s, −50%), 300 ms per frame (was 600 ms)\n"))
@@ -281,7 +283,7 @@ TEST(StatsCompareTest, ConsecutiveFramesOfOneRunAreNamedAsARange) {
     base.push_back(FrameAt(frame, 1.0, 0.6));
   }
   const std::vector<FrameFile> current = {FrameAt("1", 1.0, 0.6)};
-  const auto text = CompareText(base, current);
+  const auto text = CompareText(base, current, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(text->ends_with("\nOnly in the base: frames 5, 25 to 28\n"))
       << *text;
@@ -322,7 +324,7 @@ FrameFile TwoRenderNodes(std::uint64_t passes, std::string_view device) {
 TEST(StatsCompareTest, DevicesAreSummedOverTheRenderNodesByTheirName) {
   const std::vector<FrameFile> base = {TwoRenderNodes(100, "gpu0")};
   const std::vector<FrameFile> current = {TwoRenderNodes(150, "")};
-  const auto text = CompareText(base, current);
+  const auto text = CompareText(base, current, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(
       text->ends_with("Device cpu0\n"
@@ -383,7 +385,7 @@ TEST(StatsCompareTest, ARenderNodeMoreDoublesBothRatesOfItsDevice) {
   const std::vector<Cpu> two = {kCpu, kCpu};
   const std::vector<FrameFile> base = {FrameOfCpus(one)};
   const std::vector<FrameFile> current = {FrameOfCpus(two)};
-  const auto text = CompareText(base, current);
+  const auto text = CompareText(base, current, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(text->ends_with(
       "Device cpu0\n"
@@ -406,7 +408,7 @@ TEST(StatsCompareTest, DevicesOfDifferentSpeedsAddUpEachItsOwnRate) {
   };
   const std::vector<FrameFile> base = {FrameOfCpus(one)};
   const std::vector<FrameFile> current = {FrameOfCpus(two)};
-  const auto text = CompareText(base, current);
+  const auto text = CompareText(base, current, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(text->ends_with(
       "Device cpu0\n"
@@ -428,7 +430,7 @@ TEST(StatsCompareTest, ADeviceThatWasNeverBusyAddsNoRaysPerSecond) {
   };
   const std::vector<FrameFile> base = {FrameOfCpus(one)};
   const std::vector<FrameFile> current = {FrameOfCpus(two)};
-  const auto text = CompareText(base, current);
+  const auto text = CompareText(base, current, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(text->contains(
       "\n  rays: 80,000 (was 40,000, +100%), 4.0 per sample (was 4.0, 0%), "
@@ -442,7 +444,7 @@ TEST(StatsCompareTest, RunsThatShareNoFrameAreRefused) {
   const std::vector<FrameFile> base = {FrameAt("1", 10.0, 8.0),
                                        FrameAt("2", 10.0, 8.0)};
   const std::vector<FrameFile> current = {FrameAt("3", 9.0, 7.0)};
-  const auto text = CompareText(base, current);
+  const auto text = CompareText(base, current, MarkStyle::kNone);
   ASSERT_FALSE(text.has_value());
   EXPECT_EQ(text.error().code(), ErrorCode::kInvalidArgument);
   EXPECT_EQ(text.error().message(),
@@ -457,7 +459,7 @@ TEST(StatsCompareTest, ABaseOfAnotherSceneIsNamedWithAWarning) {
   other.scene = "examples/other.usda";
   const std::vector<FrameFile> base = {Frame(other)};
   const std::vector<FrameFile> current = {Frame(kFaster)};
-  const auto text = CompareText(base, current);
+  const auto text = CompareText(base, current, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(text->starts_with(
       "Run: examples/cornell_box.usda, /Render/final\n"
@@ -494,7 +496,7 @@ TEST(StatsCompareTest, AFrameComparesItsIo) {
       FrameWithIo("1001", 0.4, 1073741824, 1048576)};
   const std::vector<FrameFile> current = {
       FrameWithIo("1001", 0.5, 1288490188, 2097152)};
-  const auto text = CompareText(base, current);
+  const auto text = CompareText(base, current, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(
       text->contains("  peak RSS: 1 GiB (was 1 GiB), coordinator node\n"
@@ -517,7 +519,7 @@ TEST(StatsCompareTest, TheTotalsCompareTheIoSummed) {
       FrameWithIo("1", 0.5, 1288490188, 1048576),
       FrameWithIo("2", 0.5, 1288490188, 1048576),
   };
-  const auto text = CompareText(base, current);
+  const auto text = CompareText(base, current, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(
       text->contains("  peak RSS: 1 GiB (was 1 GiB), coordinator node\n"

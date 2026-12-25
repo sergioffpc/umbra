@@ -78,6 +78,8 @@
 //
 //   waiting: [3.00 s] (was 200 ms, +1400%)
 //
+// The times blocked on IO are sums, marked as apps/umbra/stats_io.h says.
+//
 // A device of the comparison may add up the waits of several render nodes. Its
 // wait is marked when that of one of them is.
 
@@ -105,7 +107,7 @@ namespace umbra::stats {
 // that deserve attention are drawn.
 [[nodiscard]] std::expected<std::string, base::core::Error> CompareText(
     std::span<const FrameFile> base, std::span<const FrameFile> current,
-    MarkStyle marks = MarkStyle::kNone);
+    MarkStyle marks);
 
 // The comparison of the run `current` with the run `base`, as one JSON
 // object for a script. It holds:

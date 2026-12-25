@@ -15,6 +15,7 @@
 
 #include "stats_io.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -79,7 +80,9 @@ void AddTo(std::optional<T>& sum, std::optional<T> value) {
 // Adds `phase` to `sum`.
 void AccumulatePhase(PhaseIo& sum, const PhaseIo& phase) {
   AddTo(sum.blocked, phase.blocked);
+  AddTo(sum.waited, phase.waited);
   AddTo(sum.time, phase.time);
+  sum.phases += phase.phases;
   sum.hinted = Either(sum.hinted, phase.hinted);
   for (const BytesField& field : kBytesFields) {
     AddTo(sum.*field.member, phase.*field.member);
@@ -104,9 +107,33 @@ std::optional<base::quantity::Bytes> NonZero(
              : std::nullopt;
 }
 
-// Whether the time that `phase` was blocked is marked.
+// Whether the time that `phase` was blocked is marked. A sum goes by the means
+// of its loads or writes, since the mean has to reach a second.
 Attention BlockedAttention(const PhaseIo& phase) {
-  return Either(phase.hinted, WaitingOf(phase.blocked, phase.time));
+  const double phases =
+      static_cast<double>(std::max<std::uint64_t>(phase.phases, 1));
+  const auto mean = [phases](Seconds sum) { return sum / phases; };
+  return Either(phase.hinted, WaitingOf(phase.waited.transform(mean),
+                                        phase.time.transform(mean)));
+}
+
+// The time that `phase`, a load or a write of a report, was blocked on IO: what
+// Linux gives, or the larger of the sampled times when that is larger still.
+std::optional<Seconds> WaitedOf(const Value& phase) {
+  const std::optional<Seconds> blocked = TimeOf(phase, "blocked_seconds");
+  const Seconds sampled = std::max(
+      TimeOf(phase, "sampled_disk_blocked_seconds").value_or(Seconds()),
+      TimeOf(phase, "sampled_network_blocked_seconds").value_or(Seconds()));
+  return sampled > blocked.value_or(Seconds()) ? sampled : blocked;
+}
+
+// The rate of the bytes that `phase` moved over the time it was blocked. Empty
+// when it moved none and the time is a sampled one: the bytes then went over a
+// mount that no counter covers, and a rate of zero would be false.
+std::string BlockedRate(const PhaseIo& phase) {
+  const std::optional<base::quantity::Bytes> moved = MovedBytes(phase);
+  return BytesRatePart(phase.waited == phase.blocked ? moved : NonZero(moved),
+                       phase.waited, "while blocked");
 }
 
 // The names and the labels of a phase's figures: its time blocked, then
@@ -163,6 +190,7 @@ void PhaseFigures(const PhaseNames& names, const PhaseIo& phase,
       .name = names.names.front(),
       .label = names.labels.front(),
       .time = phase.blocked,
+      .text_time = phase.waited,
       .bytes = std::nullopt,
       .attention = BlockedAttention(phase),
   };
@@ -171,6 +199,7 @@ void PhaseFigures(const PhaseNames& names, const PhaseIo& phase,
         .name = names.names.at(field + 1),
         .label = names.labels.at(field + 1),
         .time = std::nullopt,
+        .text_time = std::nullopt,
         .bytes = phase.*kBytesFields.at(field).member,
     };
   }
@@ -185,8 +214,10 @@ static_assert(kIoFigures == (2 * (kBytesFields.size() + 1)) + 1);
 PhaseIo PhaseIoOf(const Value& phase) {
   PhaseIo figures;
   figures.blocked = TimeOf(phase, "blocked_seconds");
-  if (figures.blocked.has_value()) {
+  figures.waited = WaitedOf(phase);
+  if (figures.waited.has_value()) {
     figures.time = TimeOf(phase, "seconds");
+    figures.phases = 1;
   }
   for (const BytesField& field : kBytesFields) {
     figures.*field.member = Size(phase, field.name);
@@ -207,10 +238,8 @@ FrameIo FrameIoOf(const Value& report) {
       AccumulatePhase(frame.write, PhaseIoOf(*write));
     }
   }
-  frame.load.hinted =
-      HintOn(report, {.rule = "load-io", .render_node = {}, .device = {}});
-  frame.write.hinted =
-      HintOn(report, {.rule = "write-io", .render_node = {}, .device = {}});
+  frame.load.hinted = HintOn(report, "load-io");
+  frame.write.hinted = HintOn(report, "write-io");
   return frame;
 }
 
@@ -231,6 +260,7 @@ std::array<IoFigure, kIoFigures> IoFiguresOf(const FrameIo& frame) {
       .name = "received_bytes",
       .label = "films received",
       .time = std::nullopt,
+      .text_time = std::nullopt,
       .bytes = frame.received_bytes,
   };
   return figures;
@@ -255,7 +285,7 @@ std::string IoLine(const Lines& lines, const PhaseIo& phase,
                    std::optional<std::uint64_t> major_faults) {
   const auto& [read, written, network_read, network_written] = kBytesFields;
   return Joined({
-      lines.Mark(DurationPart(phase.blocked, "blocked"),
+      lines.Mark(DurationPart(phase.waited, "blocked"),
                  BlockedAttention(phase)),
       CountPart(major_faults, "major fault", "major faults"),
       BytesPart(phase.*read.member, read.line_label),
@@ -263,7 +293,7 @@ std::string IoLine(const Lines& lines, const PhaseIo& phase,
       BytesPart(NonZero(phase.*network_read.member), network_read.line_label),
       BytesPart(NonZero(phase.*network_written.member),
                 network_written.line_label),
-      BytesRatePart(MovedBytes(phase), phase.blocked, "while blocked"),
+      BlockedRate(phase),
   });
 }
 

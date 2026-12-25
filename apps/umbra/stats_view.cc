@@ -116,7 +116,8 @@ void AddProduct(Lines& lines, const Value& report, const Value& product) {
   lines.Add(1, "pixels", NumberPart(Count(product, "pixels")));
   if (const Value* const render = Child(product, "render")) {
     lines.Add(1, "samples per pixel",
-              NumberPart(Count(*render, "samples_per_pixel")));
+              lines.Mark(NumberPart(Count(*render, "samples_per_pixel")),
+                         HintOnSamples(report)));
     lines.Add(1, "films", NumberPart(Count(*render, "films")));
   }
   if (const Value* const denoise = Child(product, "denoise")) {
@@ -127,7 +128,7 @@ void AddProduct(Lines& lines, const Value& report, const Value& product) {
               }));
   }
   if (const Value* const write = Child(product, "write")) {
-    AddWrite(lines, *write, WriteHintOn(report, Text(product, "file")));
+    AddWrite(lines, *write, HintOnWrite(report, product));
   }
 }
 
@@ -159,21 +160,12 @@ std::optional<Seconds> TimePerFilm(std::optional<std::uint64_t> films,
   return *render / static_cast<double>(*films);
 }
 
-// kMarked when a hint of the frame that `report` reports, of the rule `rule`,
-// is about the render node `node`.
-Attention HintOnNode(const Value& report, const Value& node,
-                     std::string_view rule) {
-  return HintOn(
-      report, {.rule = rule, .render_node = Text(node, "host"), .device = {}});
-}
-
 // Adds what the coordinator node measured of a render node: its passes, and its
 // partial films. `report` is that of its frame. The rate of the films, and how
 // often one came, are over the render's time, `render`. The caller gives no
-// time for a lost render node,
-// which stopped sending before the render ended. Its films then have neither.
-// The target is the film interval that the coordinator node chose
-// (include/umbra/coordinator/run/film_interval.h).
+// time for a lost render node, which stopped sending before the render ended.
+// Its films then have neither. The target is the film interval that the
+// coordinator node chose (include/umbra/coordinator/run/film_interval.h).
 void AddRenderNodeFilms(Lines& lines, const Value& report, const Value& node,
                         std::optional<Seconds> render) {
   const std::optional<double> rate = Number(node, "rate");
@@ -398,12 +390,7 @@ void AddDevice(Lines& lines, const Value& report, const Value& node,
     AddDeviceCommit(lines, *commit);
   }
   lines.Add(2, "passes",
-            BatchesLine(lines, device,
-                        HintOn(report, {
-                                           .rule = "device-share",
-                                           .render_node = Text(node, "host"),
-                                           .device = Text(device, "name"),
-                                       })));
+            BatchesLine(lines, device, HintOnDevice(report, node, device)));
   if (const auto rays = DeviceRaysOf(device, Elements(report, "products"))) {
     lines.Add(2, "rays",
               std::format("{} ({})", RaysText(*rays), RaySharesText(*rays)));

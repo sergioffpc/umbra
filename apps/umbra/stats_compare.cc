@@ -377,10 +377,11 @@ std::string IoFigureText(const Lines& lines, const IoFigure& was,
        *was.bytes > base::quantity::Bytes())) {
     return SizesCompared(*now.bytes, *was.bytes);
   }
-  if (now.time.has_value() && was.time.has_value() &&
-      (*now.time > Seconds::zero() || *was.time > Seconds::zero())) {
-    return WaitsCompared(lines, {.time = *now.time, .attention = now.attention},
-                         {.time = *was.time, .attention = was.attention});
+  if (now.text_time.has_value() && was.text_time.has_value() &&
+      (*now.text_time > Seconds::zero() || *was.text_time > Seconds::zero())) {
+    return WaitsCompared(lines,
+                         {.time = *now.text_time, .attention = now.attention},
+                         {.time = *was.text_time, .attention = was.attention});
   }
   return {};
 }

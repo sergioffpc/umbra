@@ -32,8 +32,8 @@
 // 2. It says that something went wrong, whatever its size: a lost render node,
 //    a device that the frame did not fit, or passes that were returned.
 // 3. A hint names it, whatever its share. A hint is umbra's advice on what held
-//    the render back (include/umbra/contract/metric/hints.h). HintOn finds the
-//    hint, and this table gives the figure of each rule:
+//    the render back (include/umbra/contract/metric/hints.h). This table gives
+//    the figure of each rule:
 //
 //      load-io, write-io   the time that the load or the write was blocked
 //      memory-limit        how often the memory limit was reached
@@ -42,10 +42,21 @@
 //      device-share        the device's passes
 //      network-buffer      the render node's film wait
 //      film-interval       the cost of each of the render node's films
+//      too-few-passes      the samples per pixel, in a frame of one product
 //
 //    The text does not show the figures of the other rules, so those mark
 //    nothing. Nor does it show the coordinator node's own machine, which some
 //    hints are about.
+//
+// The time blocked on IO is the larger of two measures, as for the hints
+// (apps/umbra/stats_io.h).
+//
+// Which render node a hint is about. A hint names a render node by its host.
+// Two render nodes may share a host, and then have devices of the same names.
+// The hint also holds the figures that its rule read. So the hint is about the
+// one whose own figures equal those. When several do, or none does, nothing is
+// marked, since a mark on the wrong render node misleads. The write-io hint
+// names no product, so its figures tell the products apart in the same way.
 //
 // Figures that are high and normal have no mark: the shares of the render, the
 // denoise and the write, the memory in use, and the throughputs.
@@ -63,17 +74,6 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::stats {
 
-// What a hint is about. An empty render node or device matches
-// any.
-struct HintSubject {
-  // The rule's name, such as "load-io".
-  std::string_view rule;
-  // The host of the render node that the hint names.
-  std::string_view render_node;
-  // The device that the hint names.
-  std::string_view device;
-};
-
 // kMarked when either of `one` and `other` is.
 [[nodiscard]] Attention Either(Attention one, Attention other);
 
@@ -83,17 +83,32 @@ struct HintSubject {
 [[nodiscard]] Attention WaitingOf(std::optional<Seconds> waited,
                                   std::optional<Seconds> phase);
 
-// kMarked when a hint of the frame that `report` reports is about `subject`.
-// Render nodes on one host share its name, so a hint about one matches all of
-// them.
+// kMarked when the frame that `report` reports fired the rule `rule`, whatever
+// the hint is about.
 [[nodiscard]] Attention HintOn(const base::bridge::json::Value& report,
-                               const HintSubject& subject);
+                               std::string_view rule);
 
-// kMarked when a write-io hint of the frame that `report` reports is about the
-// product whose file is `file`. The hint has no member for the product, so this
-// looks for the file at the start of the hint's finding.
-[[nodiscard]] Attention WriteHintOn(const base::bridge::json::Value& report,
-                                    std::string_view file);
+// kMarked when a hint of the rule `rule` is about the render node `node`, one
+// of those of `report`.
+[[nodiscard]] Attention HintOnNode(const base::bridge::json::Value& report,
+                                   const base::bridge::json::Value& node,
+                                   std::string_view rule);
+
+// kMarked when a device-share hint is about the device `device` of the render
+// node `node`, one of those of `report`.
+[[nodiscard]] Attention HintOnDevice(const base::bridge::json::Value& report,
+                                     const base::bridge::json::Value& node,
+                                     const base::bridge::json::Value& device);
+
+// kMarked when a write-io hint is about `product`, one of those of `report`.
+[[nodiscard]] Attention HintOnWrite(const base::bridge::json::Value& report,
+                                    const base::bridge::json::Value& product);
+
+// kMarked when a too-few-passes hint is about the samples per pixel of the
+// product of `report`. The hint counts the passes of the whole frame. They are
+// the samples per pixel of its product when it has one, and of no product when
+// it has several.
+[[nodiscard]] Attention HintOnSamples(const base::bridge::json::Value& report);
 
 }  // namespace umbra::stats
 
