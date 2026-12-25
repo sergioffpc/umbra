@@ -1534,13 +1534,14 @@ jobs:
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      # It starts from check-umbra-release's compiler cache, and saves none.
+      # It starts from check-umbra-release's compiler cache on amd64, the
+      # architecture of this job's runner, and saves none.
       - name: Restore the compiler cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image-deps.outputs.ref }}-release-
-          restore-keys: ccache-${{ needs.image-deps.outputs.ref }}-release-
+          key: ccache-amd64-${{ needs.image-deps.outputs.ref }}-release-
+          restore-keys: ccache-amd64-${{ needs.image-deps.outputs.ref }}-release-
 
       - name: Smoke run
         run: python3 -m forge bench --suite smoke
