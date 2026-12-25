@@ -660,9 +660,10 @@ TEST_F(CoordinatorNodeTest, FoldsEveryPassOfEveryProductFrameOnce) {
   }
 }
 
-// The coordinator node creates the directory of a product's file, under the
-// directory of the run's products. In this stage, the beauty's file is in a
-// directory of its own. After the run, the file is there.
+// A render node prepares no product file. The coordinator node alone creates
+// the directory of a product's file, under the directory of the run's products.
+// In this stage, the beauty's file is in a directory of its own. After the run,
+// the file is there.
 //
 // A render node is given no directory for the products. It reads the file's
 // path from the stage, where the path is relative. If it prepared the file, the

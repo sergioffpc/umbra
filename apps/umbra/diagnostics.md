@@ -567,6 +567,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `schema` | The version of these fields: 1. |
 | `run.umbra` | umbra's version. |
 | `run.commit` | The commit umbra was built from. It ends in `-dirty` when the tree had changes. It is null when unknown. |
+| `run.build_type` | The build type of umbra, such as `Debug` or `Release`. A Debug build renders many times slower. A file that an older umbra wrote lacks it. |
 | `run.scene` | The scene, as given on the command line. |
 | `run.settings` | The path of the RenderSettings prim the render used. |
 | `frame` | The frame's time code. It is null for the default time of a stage without time codes. |
