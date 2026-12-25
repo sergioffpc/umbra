@@ -53,7 +53,8 @@ class FakePull:
 class FakePodman:
     """podman, as the agent sees it.
 
-    Its containers run until the test ends them.
+    Its containers run until the test ends them. A call that names a container
+    it does not have fails, as podman's does.
     """
 
     def __init__(self):
@@ -86,14 +87,20 @@ class FakePodman:
             for name, c in self.containers_by_name.items()
         ]
 
+    def _container(self, name):
+        if name not in self.containers_by_name:
+            raise podman_module.PodmanError(f"no container {name}")
+        return self.containers_by_name[name]
+
     def logs(self, name):
-        return list(self.containers_by_name[name].output)
+        return list(self._container(name).output)
 
     def stop(self, name, grace):
         del grace  # Unused by the fake.
+        container = self._container(name)
         self.stops.append(name)
         # umbra prints that it suspended as it exits.
-        self.containers_by_name[name].output.append("Suspended")
+        container.output.append("Suspended")
         self.exit(name, self.on_stop)
 
     def remove(self, name):
@@ -513,6 +520,90 @@ class StrandedTest(AgentTestCase):
         self.assertEqual(
             self.state(self.job, "1-1"), models.TaskState.COMPLETED
         )
+
+
+class RemovedContainerTest(AgentTestCase):
+    """An invocation whose container someone removed under a live agent."""
+
+    def setUp(self):
+        """Has h1 run the task of a job."""
+        super().setUp()
+        self.job = self.farm.submit(fixtures.job(frames=(1,))).id
+        self.agent.step()
+
+    def test_a_removed_container_queues_the_task_again(self):
+        """A task whose container was removed is queued again.
+
+        The invocation ends as lost and counts no retry. The host is free, and
+        takes the task again. The agent's log names the invocation.
+        """
+        removed = self.container().invocation
+        self.podman.remove(self.name())
+        with self.assertLogs("penumbra.agent", "WARNING") as logged:
+            self.agent.step()
+        self.assertIn(f"invocation {removed}", "\n".join(logged.output))
+        self.agent.step()
+        first, again = self.farm.invocations(self.job)
+        self.assertEqual(first.id, removed)
+        self.assertEqual(first.state, models.InvocationState.LOST)
+        self.assertEqual(self.container().invocation, again.id)
+        self.assertEqual(self.farm.task(self.job, "1-1").attempts, 0)
+
+    def test_a_stopped_task_does_not_return_to_the_queue(self):
+        """A stopped task whose container was removed ends stopped."""
+        self.farm.stop_job(self.job)
+        self.podman.remove(self.name())
+        for _ in range(3):
+            self.agent.step()
+        self.assertEqual(self.state(self.job, "1-1"), models.TaskState.STOPPED)
+        self.assertEqual(len(self.farm.invocations(self.job)), 1)
+        self.assertEqual(self.podman.containers_by_name, {})
+
+    def test_a_podman_that_does_not_answer_loses_no_invocation(self):
+        """The agent keeps its invocation while podman does not answer.
+
+        The container runs all the while. Once podman answers, it exits, and
+        its task completes.
+        """
+        with unittest.mock.patch.object(
+            self.podman,
+            "containers",
+            side_effect=podman_module.PodmanError("busy"),
+        ):
+            for _ in range(3):
+                self.agent.step()
+        self.agent.step()
+        self.podman.exit(self.name(), 0)
+        self.agent.step()
+        (invocation,) = self.farm.invocations(self.job)
+        self.assertEqual(invocation.state, models.InvocationState.EXITED)
+        self.assertEqual(
+            self.state(self.job, "1-1"), models.TaskState.COMPLETED
+        )
+
+    def test_a_container_removed_while_the_engine_is_silent_is_lost(self):
+        """A container removed during a cut is lost once the engine answers."""
+        self.engine.reachable = False
+        self.podman.remove(self.name())
+        self.agent.step()
+        self.assertIsNone(self.agent.current)
+        self.engine.reachable = True
+        self.agent.step()
+        self.agent.step()
+        first, again = self.farm.invocations(self.job)
+        self.assertEqual(first.state, models.InvocationState.LOST)
+        self.assertEqual(self.container().invocation, again.id)
+
+    def test_shutdown_after_a_removal_queues_the_task_again(self):
+        """Shutdown says goodbye even if the container was removed.
+
+        The next sweep of the engine takes the invocation as lost.
+        """
+        self.podman.remove(self.name())
+        self.agent.shutdown()
+        self.farm.sweep()
+        self.assertEqual(self.state(self.job, "1-1"), models.TaskState.QUEUED)
+        self.assertFalse(self.farm.hosts()[0].online)
 
 
 class FencingTest(AgentTestCase):

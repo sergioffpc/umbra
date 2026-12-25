@@ -71,6 +71,13 @@ after that. It does so only if podman lists no container of the invocation. If
 podman does not answer, or if a container that ended is still to be reported,
 the agent says nothing of it.
 
+A removed container. Someone may remove the container of the host's
+invocation, as with `podman rm -f`. The agent sees it in step 2: podman
+answers, and does not list the container. The agent then lets go of the
+invocation, which is stranded from then on, and ends as the paragraph above
+says. While podman does not answer, the agent keeps the invocation, since its
+container may still run.
+
 Stopping an invocation. podman sends umbra the signal SIGTERM. umbra then
 writes a checkpoint, the file from which it can go on later, and exits with
 75. The grace period is the time that umbra gets for this, 300 s by default.
@@ -351,6 +358,9 @@ class Agent:
     def _report_exited(self) -> None:
         """Reports each container that does not run, and adopts a running one.
 
+        First, the agent lets go of its invocation if podman does not list the
+        container.
+
         The rest of a container's output goes before its report, even if an
         agent before this one started it. A container without an exit status is
         a fault of the host. The agent removes a reported container once the
@@ -363,6 +373,7 @@ class Agent:
         except podman_module.PodmanError as error:
             log.warning("cannot list the containers: %s", error)
             return
+        self._let_go_if_removed(containers)
         for container in containers:
             current = (
                 self._current is not None
@@ -417,6 +428,29 @@ class Agent:
             self._podman.remove(container.name)
             if current:
                 self._current = None
+
+    def _let_go_if_removed(
+        self, containers: list[podman_module.Container]
+    ) -> None:
+        """Lets go of the current invocation if its container is gone.
+
+        The engine still counts the invocation. The agent's heartbeats then
+        tell it that the host lacks the invocation, and it ends as lost.
+
+        Args:
+            containers: The containers that podman lists.
+        """
+        if self._current is None or any(
+            container.invocation == self._current.invocation
+            for container in containers
+        ):
+            return
+        log.warning(
+            "invocation %d: someone removed its container %s",
+            self._current.invocation,
+            self._current.name,
+        )
+        self._current = None
 
     def _send_rest(self, ended: Running) -> bool:
         """Sends the output of an exited invocation that the engine lacks.

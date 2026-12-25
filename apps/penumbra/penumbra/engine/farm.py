@@ -69,9 +69,10 @@ What ends an invocation. One of four things does:
 A stranded invocation. The engine records an invocation as running before its
 agent hears of it. If the answer to the agent's call is lost on the network,
 the engine counts an invocation that the host does not have. The same happens
-if the agent is killed before it creates the container, or if its report of a
-fault is lost. The host still sends heartbeats, so it is not silent. But the
-engine would give it no other task, since a host runs one at a time.
+if the agent is killed before it creates the container, if its report of a
+fault is lost, or if someone removes the container. The host still sends
+heartbeats, so it is not silent. But the engine would give it no other task,
+since a host runs one at a time.
 
 So the answer to each heartbeat names the invocation that the engine counts on
 the host. If the host does not have it, the agent's next heartbeat says so.

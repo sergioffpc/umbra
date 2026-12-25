@@ -2498,7 +2498,9 @@ happens if the engine says to stop meanwhile.
 an invocation that the host does not have, and gives the host no other task. So
 the answer to each heartbeat names the invocation that the engine counts on the
 host. If the host does not have it, the agent's next heartbeat says so. The
-engine then takes the task as lost, and queues it again.
+engine then takes the task as lost, and queues it again. The same happens when
+someone removes the container of a running invocation: podman no longer lists
+it, and the agent lets go of the invocation.
 `apps/penumbra/penumbra/engine/farm.py` lists what else strands an invocation,
 and says why a heartbeat that names none is not enough to end one
 ([ADR 0085](adr/0085-a-host-gives-up-an-invocation-it-does-not-have.md)).
