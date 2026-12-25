@@ -28,9 +28,20 @@
 //
 // Pairs of devices. The devices of a frame are paired by their name, such as
 // `cpu0`. The names of machines and the numbers of render nodes differ from one
-// run to the next, so they cannot pair anything. When several render nodes have
-// a `cpu0`, their rates add up, and so do their waits and their rays. Devices
-// show only when the runs share one frame.
+// run to the next, so they cannot pair anything. Devices show only when the
+// runs share one frame.
+//
+// Several render nodes may each have a `cpu0`. One entry then stands for all of
+// them together, and adds up their passes per second, their rays, their rays
+// per second and their waits. Each device's rays per second are its own rays
+// over its own busy time, the time it spent on its products less its waits
+// (apps/umbra/stats_fields.h). So a run on two equal render nodes shows twice
+// the rates of a run on one:
+//
+//                     passes per second   rays per second
+//   cpu0 of node 1    10                  5 million
+//   cpu0 of node 2    10                  5 million
+//   entry of cpu0     20                  10 million
 //
 // A line. Each figure shows its new value first. The base's value follows in
 // parentheses, with the change in percent of the base's value:
@@ -54,9 +65,9 @@
 // a second, so there is no mark.
 //
 // The rays and the IO. Rays have no mark. They come as a total, per sample and
-// per second, which tells a scene with longer paths from a slower device
-// (include/umbra/contract/pass/ray_counts.h). The IO comes last among a frame's
-// phases, summed over the render nodes and the products
+// per second, which tells a scene with longer paths from slower or fewer
+// devices (include/umbra/contract/pass/ray_counts.h). The IO comes last among a
+// frame's phases, summed over the render nodes and the products
 // (apps/umbra/stats_io.h). An IO figure shows when both runs hold it, unless it
 // is zero in both. It has no mark either.
 

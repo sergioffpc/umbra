@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
@@ -79,6 +80,28 @@ struct FrameFigures {
   std::optional<Rays> rays;
 };
 
+// The rays that a line shows.
+struct RayFigures {
+  // The rays of every kind.
+  std::uint64_t total = 0;
+  // The samples they were traced for.
+  std::uint64_t samples = 0;
+  // The rays per second.
+  double rate = 0.0;
+
+  // Adds the rays of a device that traced at the same time. Each rate is over
+  // its own device's busy time, so the sum is what the devices trace together
+  // in a second. Rays::operator+= adds the times too. That suits frames, which
+  // render one after another. For devices that trace together, it would give
+  // the rate of an average device.
+  RayFigures& operator+=(const RayFigures& other) {
+    total += other.total;
+    samples += other.samples;
+    rate += other.rate;
+    return *this;
+  }
+};
+
 // One device's figures over a frame, summed over the render nodes that
 // hold a device of its name.
 struct DeviceFigures {
@@ -88,8 +111,8 @@ struct DeviceFigures {
   double rate = 0.0;
   // Its time waiting for passes.
   Seconds waiting{};
-  // Its rays, over its busy time. Empty when it holds none.
-  std::optional<Rays> rays;
+  // Its rays, with the rate over its busy time. Empty when it holds none.
+  std::optional<RayFigures> rays;
 };
 
 // The figures of the frame that `report` reports.
@@ -125,6 +148,17 @@ double RateOf(const Value& device) {
   return rendering > Seconds::zero() ? passes / rendering.count() : 0.0;
 }
 
+// The figures of `rays`. The rate is 0 when they took no time.
+RayFigures RayFiguresOf(const Rays& rays) {
+  return {
+      .total = rays.Total(),
+      .samples = rays.samples,
+      .rate = rays.time > Seconds::zero()
+                  ? static_cast<double>(rays.Total()) / rays.time.count()
+                  : 0.0,
+  };
+}
+
 // The figures of `device` on one render node, in a frame whose products are
 // `products`.
 DeviceFigures DeviceOf(const Value& device, std::span<const Value> products) {
@@ -132,15 +166,17 @@ DeviceFigures DeviceOf(const Value& device, std::span<const Value> products) {
       .name = std::string(Text(device, "name")),
       .rate = RateOf(device),
       .waiting = TimeOf(device, "waiting_seconds").value_or(Seconds()),
-      .rays = DeviceRaysOf(device, products),
+      .rays = DeviceRaysOf(device, products).transform(RayFiguresOf),
   };
 }
 
-// `sum` with `rays` added, or `sum` alone without them.
-std::optional<Rays> Summed(std::optional<Rays> sum,
-                           const std::optional<Rays>& rays) {
+// `sum` with `rays` added, or `sum` alone without them. `Figures` is Rays over
+// frames, and RayFigures over devices.
+template <typename Figures>
+std::optional<Figures> Summed(std::optional<Figures> sum,
+                              const std::optional<Figures>& rays) {
   if (rays.has_value()) {
-    sum = sum.value_or(Rays()) += *rays;
+    sum = sum.value_or(Figures()) += *rays;
   }
   return sum;
 }
@@ -217,34 +253,30 @@ std::string SizesCompared(base::quantity::Bytes now,
 // Rays compared: their total, their rays per sample and their rays per second,
 // each "<now> (was <was>, <change>)". A figure that either run cannot give is
 // left out. There is no mark. More rays per sample mean longer paths, and
-// fewer rays per second a slower device. A mark would not tell the two apart.
-std::string RaysCompared(const Rays& now, const Rays& was) {
-  const auto per_sample = [](const Rays& rays) {
-    return rays.samples > 0 ? static_cast<double>(rays.Total()) /
+// fewer rays per second slower or fewer devices. A mark would not tell them
+// apart.
+std::string RaysCompared(const RayFigures& now, const RayFigures& was) {
+  const auto per_sample = [](const RayFigures& rays) {
+    return rays.samples > 0 ? static_cast<double>(rays.total) /
                                   static_cast<double>(rays.samples)
                             : 0.0;
-  };
-  const auto rate = [](const Rays& rays) {
-    return rays.time > Seconds::zero()
-               ? static_cast<double>(rays.Total()) / rays.time.count()
-               : 0.0;
   };
   const double now_per_sample = per_sample(now);
   const double was_per_sample = per_sample(was);
   return Joined({
-      Was(base::diagnostic::FormatCount(now.Total()),
-          base::diagnostic::FormatCount(was.Total()),
-          Change(static_cast<double>(now.Total()),
-                 static_cast<double>(was.Total()))),
+      Was(base::diagnostic::FormatCount(now.total),
+          base::diagnostic::FormatCount(was.total),
+          Change(static_cast<double>(now.total),
+                 static_cast<double>(was.total))),
       now_per_sample > 0.0 && was_per_sample > 0.0
           ? Was(std::format("{:.1f} per sample", now_per_sample),
                 std::format("{:.1f}", was_per_sample),
                 Change(now_per_sample, was_per_sample))
           : std::string(),
-      rate(now) > 0.0 && rate(was) > 0.0
-          ? Was(base::diagnostic::FormatRate(rate(now), "rays"),
-                base::diagnostic::FormatRate(rate(was), "rays"),
-                Change(rate(now), rate(was)))
+      now.rate > 0.0 && was.rate > 0.0
+          ? Was(base::diagnostic::FormatRate(now.rate, "rays"),
+                base::diagnostic::FormatRate(was.rate, "rays"),
+                Change(now.rate, was.rate))
           : std::string(),
   });
 }
@@ -539,7 +571,8 @@ void AddTotalPhases(Lines& lines, const PairTotals& totals,
   lines.Add(1, "sync", TotalText(now.sync, was.sync, frames));
   lines.Add(1, "commit", TotalText(now.commit, was.commit, frames));
   if (now.rays.has_value() && was.rays.has_value()) {
-    lines.Add(1, "rays", RaysCompared(*now.rays, *was.rays));
+    lines.Add(1, "rays",
+              RaysCompared(RayFiguresOf(*now.rays), RayFiguresOf(*was.rays)));
   }
 }
 

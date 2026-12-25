@@ -8,6 +8,8 @@
 // - a figure that shows the same in both runs shows no change;
 // - devices are matched by their name, summed over the render nodes, and a
 //   device of one run alone is named;
+// - the passes per second and the rays per second of the devices of one name
+//   are both sums, and a device that was never busy adds no rays per second;
 // - several frames show the totals of the frames in both runs, a line per
 //   frame, and the frames only one run holds;
 // - a total is marked by its time per frame, not by its sum;
@@ -28,6 +30,7 @@
 
 #include <cstdint>
 #include <format>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -326,6 +329,110 @@ TEST(StatsCompareTest, DevicesAreSummedOverTheRenderNodesByTheirName) {
                       "  rate: 30.0 passes/s (was 20.0 passes/s, +50%)\n"
                       "  waiting: 200 ms (was 200 ms)\n"
                       "Device gpu0: only in the base\n"))
+      << *text;
+}
+
+// What the cpu0 of one render node did over a frame of 100 pixels.
+struct Cpu {
+  // The passes it rendered.
+  std::uint64_t passes;
+  // The time it spent on them in seconds, its waits included.
+  double seconds;
+  // The part of that time it waited for passes, in seconds.
+  double waiting;
+  // The rays it traced, all from the camera.
+  std::uint64_t rays;
+};
+
+// A frame rendered by one render node for each of `cpus`, its cpu0.
+FrameFile FrameOfCpus(std::span<const Cpu> cpus) {
+  std::string nodes;
+  for (const Cpu& cpu : cpus) {
+    nodes += std::format(
+        R"({}{{"devices":[{{"name":"cpu0","kind":"cpu","passes":{},)"
+        R"("rays":{{"camera":{},"bounce":0,"shadow":0}},)"
+        R"("products":[{{"passes":{},"seconds":{},"waiting_seconds":{}}}],)"
+        R"("waiting_seconds":{}}}]}})",
+        nodes.empty() ? "" : ",", cpu.passes, cpu.rays, cpu.passes, cpu.seconds,
+        cpu.waiting, cpu.waiting);
+  }
+  const std::string text = std::format(
+      R"({{"schema":1,"run":{{"umbra":"0.5.0","commit":"a1b2c3d4e5f6",)"
+      R"("scene":"examples/cornell_box.usda","settings":"/Render/final"}},)"
+      R"("frame":null,"seconds":12.0,"render_seconds":10.0,)"
+      R"("products":[{{"file":"beauty.exr","pixels":100}}],)"
+      R"("render_nodes":[{}]}})",
+      nodes);
+  auto report = base::bridge::json::Parse(text);
+  EXPECT_TRUE(report.has_value()) << report.error().message();
+  return {.path = {},
+          .report = report.has_value() ? std::move(*report)
+                                       : base::bridge::json::Value()};
+}
+
+// A cpu0 that renders 10 passes per second. It is busy for 8 s of its 10 s, so
+// it traces its 40,000 rays at 5,000 per second.
+constexpr Cpu kCpu{
+    .passes = 100, .seconds = 10.0, .waiting = 2.0, .rays = 40000};
+
+// Both rates of a device are sums over the render nodes. The new run has one
+// render node more, with an equal cpu0, so both double. The rays per sample
+// stay, since the paths are as long.
+TEST(StatsCompareTest, ARenderNodeMoreDoublesBothRatesOfItsDevice) {
+  const std::vector<Cpu> one = {kCpu};
+  const std::vector<Cpu> two = {kCpu, kCpu};
+  const std::vector<FrameFile> base = {FrameOfCpus(one)};
+  const std::vector<FrameFile> current = {FrameOfCpus(two)};
+  const auto text = CompareText(base, current);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(text->ends_with(
+      "Device cpu0\n"
+      "  rate: 20.0 passes/s (was 10.0 passes/s, +100%)\n"
+      "  rays: 80,000 (was 40,000, +100%), 4.0 per sample (was 4.0, 0%), "
+      "10.0 krays/s (was 5.0 krays/s, +100%)\n"
+      "  waiting: 4.00 s (was 2.00 s, +100%)\n"))
+      << *text;
+}
+
+// Each device adds its own rays over its own busy time. The second cpu0 is busy
+// for 15 s and traces 120,000 rays, 8,000 per second. With the 5,000 of the
+// first, that is 13,000 per second. The rays of both over the busy time of both
+// would be about 7,000, which is no sum.
+TEST(StatsCompareTest, DevicesOfDifferentSpeedsAddUpEachItsOwnRate) {
+  const std::vector<Cpu> one = {kCpu};
+  const std::vector<Cpu> two = {
+      kCpu,
+      {.passes = 300, .seconds = 20.0, .waiting = 5.0, .rays = 120000},
+  };
+  const std::vector<FrameFile> base = {FrameOfCpus(one)};
+  const std::vector<FrameFile> current = {FrameOfCpus(two)};
+  const auto text = CompareText(base, current);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(text->ends_with(
+      "Device cpu0\n"
+      "  rate: 25.0 passes/s (was 10.0 passes/s, +150%)\n"
+      "  rays: 160,000 (was 40,000, +300%), 4.0 per sample (was 4.0, 0%), "
+      "13.0 krays/s (was 5.0 krays/s, +160%)\n"
+      "  waiting: 7.00 s (was 2.00 s, +250%)\n"))
+      << *text;
+}
+
+// A device with rays and no busy time adds nothing to the rays per second. The
+// second cpu0 waited for all of its time. Its rays count in the total, but no
+// time says how fast it traced them, so the rays per second are the first's.
+TEST(StatsCompareTest, ADeviceThatWasNeverBusyAddsNoRaysPerSecond) {
+  const std::vector<Cpu> one = {kCpu};
+  const std::vector<Cpu> two = {
+      kCpu,
+      {.passes = 100, .seconds = 2.0, .waiting = 2.0, .rays = 40000},
+  };
+  const std::vector<FrameFile> base = {FrameOfCpus(one)};
+  const std::vector<FrameFile> current = {FrameOfCpus(two)};
+  const auto text = CompareText(base, current);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(text->contains(
+      "\n  rays: 80,000 (was 40,000, +100%), 4.0 per sample (was 4.0, 0%), "
+      "5.0 krays/s (was 5.0 krays/s)\n"))
       << *text;
 }
 
