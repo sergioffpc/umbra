@@ -94,8 +94,9 @@
 // its passes, one that has not started has none, and its numbers are 0.
 //
 // A checkpoint never holds a frame while the frame before it is still being
-// written to its files. The coordinator node waits for that write to end. So
-// every frame before the checkpoint's own is already written.
+// written to its files. The coordinator node waits for that write to end, and a
+// write ends only once the disk has the image. So the images of every frame
+// before the checkpoint's own are on the disk before the checkpoint is.
 //
 // What a crash loses. A crash, or a power cut, gives no time to write anything.
 // The run goes on from the last checkpoint that was written. That one is up to
@@ -110,10 +111,12 @@
 //
 // A run that crashes before its first checkpoint has nothing to go on from.
 //
-// The checkpoint itself is safe from a power cut, because umbra waits until the
-// disk has it. It does not wait so for the images. A power cut soon after a
-// frame is written may spoil that frame's files
-// (include/umbra/base/bridge/oiio/oiio.h).
+// The files themselves are safe from a power cut. umbra waits until the disk
+// has a checkpoint or an image, and only then gives it its name. So a power cut
+// leaves each of them whole: the new one, or the one that it was to replace.
+// The resumed run skips the frames before the checkpoint's own, and their
+// images are all there. Only on a file system that cannot flush a directory may
+// the last ones be missing (include/umbra/base/bridge/oiio/oiio.h).
 //
 // Two other files own the rest. The layout of the file, and how a crash in the
 // middle of a write leaves the last checkpoint whole, are in

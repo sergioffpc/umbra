@@ -394,7 +394,8 @@ struct DenoiseStatistics {
 
 // The write of a product's file.
 struct WriteStatistics {
-  // The write's time: the OpenEXR file encoded and written.
+  // The write's time: the OpenEXR file encoded, written and flushed to the
+  // disk.
   PhaseTime time{};
   // The files written.
   WrittenFileCount files;

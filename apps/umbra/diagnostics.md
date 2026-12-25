@@ -480,12 +480,14 @@ file is written at the latest once the next frame has rendered, or 5 seconds
 after the last frame, with the figures there are.
 
 The coordinator node writes the whole file as `stats.<frame>.json.tmp`, then
-renames it. So a file with the final name is always complete, and a script
-can read the finished frames while the render goes on. They stay when a
-render is interrupted. A render killed while it writes one leaves at most the
-`.tmp` file. When a file cannot be written, umbra says so on stderr, and the
-render goes on. No file holds the totals of a run: add up those of its
-frames.
+renames it. So a file with the final name is always complete, and a script can
+read the finished frames while the render goes on. They stay when a render is
+interrupted. A render killed while it writes one leaves at most the `.tmp`
+file. umbra does not wait for the disk to have a stats file, so a power cut
+soon after a frame may spoil or lose the file of that frame. A resumed render
+does not need it, but `umbra stats` refuses an empty one: remove it then. When
+a file cannot be written, umbra says so on stderr, and the render goes on. No
+file holds the totals of a run: add up those of its frames.
 
 Each file says which run it measured. `render_nodes` holds the figures that
 each render node sent, one entry per render node. Those of the load of the
@@ -571,7 +573,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products[].render.films` | The partial films folded into the product film. |
 | `products[].denoise.seconds` | The time of denoising the product. `denoise` is absent for a product that does not denoise. |
 | `products[].denoise.device` | The device that denoised the product: `cpu`, on the coordinator node. |
-| `products[].write.seconds` | The time of writing the product's file. Each product writes one file. |
+| `products[].write.seconds` | The time of writing the product's file, until the disk has it. Each product writes one file. |
 | `products[].write.bytes` | The size of the file written, on disk. |
 | `products[].write.vars` | The product's render vars, each a layer of the file. |
 | `products[].write.channels` | The channels of every layer of the file. |

@@ -66,9 +66,28 @@
 //
 // The system keeps written bytes in memory for a while before they reach the
 // disk. If the machine loses power in that time, the file may have its new name
-// and not its content. A checkpoint may stand for hours of rendering. So its
-// writer, WriteMultipartExr, waits until the disk has the bytes, and only then
-// renames the file. WriteExr, which writes the render products, does not wait.
+// and not its content. An image or a checkpoint may stand for hours of
+// rendering. So WriteExr and WriteMultipartExr flush twice. To flush is to wait
+// until the disk has what the system holds in memory:
+//
+// 1. They flush the temporary file, before the rename. So a file never has its
+//    new name without its content.
+// 2. They flush the directory, after the rename. A directory holds the names of
+//    its files, and a file does not hold its own. So the disk has the new name
+//    once the function returns. The directory may be new as well, and its name
+//    is in the one above. So they flush every directory of the file's path.
+//
+// A loss of power then leaves one of these:
+//
+//   it comes                      beauty.exr after the machine starts again
+//   before the rename             the old image, whole
+//   between the rename and the
+//   end of the second flush       the old image or the new one, whole
+//   once the function returned    the new image, whole
+//
+// Some file systems cannot flush a directory, and umbra cannot flush one that
+// it may not read. There, a loss of power soon after the function returned may
+// still leave the old image.
 
 #pragma once
 
@@ -175,10 +194,15 @@ struct ExrWritten {
 
 // Writes `image`, its layers in order, compressed as kExrCompression says. It
 // creates the file's missing parent directories. It writes a temporary file,
-// the file's name with .tmp appended, then renames it over the file (see the
-// file's description). Fails with kInternal when a layer does not hold a value
-// per channel per pixel. Fails with kUnavailable when it cannot write, and then
-// the file stays as it was.
+// the file's name with .tmp appended, and flushes it to the disk. Then it
+// renames it over the file, and flushes its directories. So the disk has the
+// image once this returns, and a loss of power before that leaves the old file
+// or the new one whole (see the file's description). Fails with kInternal when
+// a layer does not hold a value per channel per pixel. Fails with kUnavailable
+// when it cannot write, and then the file stays as it was. The one exception is
+// a flush of a directory that fails: the new file is then in place, and may
+// not outlast a loss of power. On a file system that cannot flush a directory,
+// it succeeds, with the same doubt.
 [[nodiscard]] std::expected<ExrWritten, core::Error> WriteExr(
     const ExrImage& image);
 
@@ -247,10 +271,12 @@ struct ExrPart {
 // file is OpenEXR whatever its name, compressed as kExrCompression says. It
 // creates the file's missing parent directories. It writes a temporary file,
 // the file's name with .tmp appended, and flushes it to the disk. Then it
-// renames the temporary file over `file`. So even a machine that loses power
-// leaves either the old file or the new one whole. Fails with kInternal when no
-// part is given, or a layer does not hold a value per channel per pixel. Fails
-// with kUnavailable when it cannot write, and then the file stays as it was.
+// renames the temporary file over `file`, and flushes its directories. So the
+// disk has the file once this returns, and a loss of power before that leaves
+// the old file or the new one whole. Fails with kInternal when no part is
+// given, or a layer does not hold a value per channel per pixel. Fails with
+// kUnavailable when it cannot write, and then the file stays as it was, with
+// the one exception that WriteExr has.
 [[nodiscard]] std::expected<ExrWritten, core::Error> WriteMultipartExr(
     std::string_view file, std::span<const ExrPart> parts);
 

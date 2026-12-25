@@ -1085,8 +1085,10 @@ its run directory holds files, remove it and render again. A run that
 completes deletes its checkpoint. A run that fails keeps the last one it
 wrote.
 
-umbra does not wait for the disk to hold an image before it goes on. So after
-a power cut, check the last images written before it.
+A power cut spoils no image. umbra waits until the disk has an image before it
+gives the image its name. A checkpoint is written only once the disk has the
+images of every frame before its own, so the frames that a resumed run skips
+are all there.
 
 The checkpoint is one OpenEXR file of several parts, each an image. Its name
 has no `.exr`, so that `*.exr` lists only the run's images. It holds these

@@ -19,16 +19,16 @@
 // 4. Interleave the layers into one array. Write it as floats into the
 //    temporary file, the file's name with .tmp appended. OpenImageIO stores
 //    each channel in its format.
-// 5. Rename the temporary file over the file, so the file is never half
-//    written. On any failure, remove the temporary file.
+// 5. Flush the temporary file to the disk, and rename it over the file, so the
+//    file is never half written. On any failure, remove the temporary file.
 //
-// WriteThenRename does steps 2 and 5 for every kind of file. It also names the
-// temporary file of step 4.
+// WriteThenRename does steps 2 and 5 for every kind of file, and names the
+// temporary file of step 4. src/base/bridge/oiio/whole_file.cc lists its steps.
 //
 // A multipart file is written the same way, with one spec per part. Every
 // channel is float. Each spec carries the part's name and attributes. The
 // temporary file opens with every part's spec, and each part is appended in
-// turn. Then fsync flushes it, so the disk holds the file before the rename.
+// turn.
 //
 // How the R, G and B of a layer are read:
 // 1. Open the file. Find the channels "<layer>.R", "<layer>.G" and "<layer>.B",
@@ -67,7 +67,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -77,8 +76,9 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/rational.h"
 #include "umbra/base/quantity/time_code.h"
+#include "whole_file.h"
 
-// open, read, fsync and close are POSIX's.
+// open, read and close are POSIX's.
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -98,56 +98,6 @@ std::expected<void, Error> SetAttribute(std::string_view name, int value) {
                           OIIO::geterror())));
   }
   return {};
-}
-
-// The error "cannot write '<file>': <reason>", with kUnavailable.
-Error CannotWrite(std::string_view file, std::string_view reason) {
-  return {ErrorCode::kUnavailable,
-          std::format("cannot write '{}': {}", file, reason)};
-}
-
-// Writes the file `file` whole or not at all, and gives its size in bytes.
-// It creates the missing parent directories. `write` writes the temporary
-// file `<file>.tmp`, given as a path. Then the temporary file is renamed
-// over `file`. On any failure, the temporary file is removed and `file`
-// stays as it was. It catches what `write` throws. Fails with kUnavailable
-// and the reason, from `write` or from the system.
-template <typename Write>
-  requires std::is_invocable_r_v<std::expected<void, Error>, const Write&,
-                                 const std::filesystem::path&>
-std::expected<quantity::Bytes, Error> WriteThenRename(std::string_view file,
-                                                      const Write& write) {
-  const std::filesystem::path target(file);
-  const std::filesystem::path temporary(std::string(file) + ".tmp");
-  std::error_code error;
-  if (target.has_parent_path()) {
-    std::filesystem::create_directories(target.parent_path(), error);
-    if (error) {
-      return std::unexpected(CannotWrite(file, error.message()));
-    }
-  }
-  std::expected<void, Error> written;
-  try {
-    written = write(temporary);
-  } catch (const std::exception& exception) {
-    written = std::unexpected(CannotWrite(file, exception.what()));
-  }
-  auto bytes = written.and_then([&] -> std::expected<quantity::Bytes, Error> {
-    // The size is read before the rename, while no other process can have
-    // replaced the file. So it counts the bytes the rename puts in place.
-    const std::uintmax_t size = std::filesystem::file_size(temporary, error);
-    if (!error) {
-      std::filesystem::rename(temporary, target, error);
-    }
-    if (error) {
-      return std::unexpected(CannotWrite(file, error.message()));
-    }
-    return quantity::Bytes(size);
-  });
-  if (!bytes.has_value()) {
-    std::filesystem::remove(temporary, error);
-  }
-  return bytes;
 }
 
 // The channels of an image: their names, the spec's format, and each
@@ -551,28 +501,8 @@ std::vector<float> InterleavedOf(const ExrPart& part, std::size_t channels) {
   return Interleaved(image, channels);
 }
 
-// Flushes the file at `path` to the disk. `file` names it in an error.
-// Fails with kUnavailable and the system's reason.
-std::expected<void, Error> Flush(std::string_view file,
-                                 const std::filesystem::path& path) {
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX's open.
-  const int descriptor = open(path.c_str(), O_RDONLY | O_CLOEXEC);
-  if (descriptor < 0) {
-    return std::unexpected(
-        CannotWrite(file, std::system_category().message(errno)));
-  }
-  const bool flushed = fsync(descriptor) == 0;
-  const int error = errno;
-  close(descriptor);
-  if (!flushed) {
-    return std::unexpected(
-        CannotWrite(file, std::system_category().message(error)));
-  }
-  return {};
-}
-
-// Writes `parts` to `path`, the temporary file of `file`, and flushes it.
-// Fails with kUnavailable and the reason, from OpenImageIO or the system.
+// Writes `parts` to `path`, the temporary file of `file`. Fails with
+// kUnavailable and OpenImageIO's reason.
 std::expected<void, Error> WritePartsTo(std::string_view file,
                                         std::span<const ExrPart> parts,
                                         const std::filesystem::path& path) {
@@ -604,7 +534,7 @@ std::expected<void, Error> WritePartsTo(std::string_view file,
   if (!output->close()) {
     return std::unexpected(CannotWrite(file, output->geterror()));
   }
-  return Flush(file, path);
+  return {};
 }
 
 // The number of channels over every layer of `parts`.

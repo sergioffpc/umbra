@@ -93,7 +93,8 @@
 // end while it writes, and the last checkpoint must not be lost with the new
 // one. So WriteCheckpoint writes the new one into a second file,
 // `checkpoint.tmp`. It waits until the disk has all of it, and only then
-// renames it over `checkpoint` (include/umbra/base/bridge/oiio/oiio.h):
+// renames it over `checkpoint`. Then it waits until the disk has the new name
+// too (include/umbra/base/bridge/oiio/oiio.h):
 //
 //   crash                        checkpoint     checkpoint.tmp
 //   while it writes              the last one   part of the new one
@@ -101,9 +102,10 @@
 //   the rename                   the last one   the new one
 //   after the rename             the new one    none
 //
-// So `checkpoint` is always a whole one, also after a power cut. No resumed run
-// reads `checkpoint.tmp`. The next write starts it over, and RemoveCheckpoint
-// deletes it.
+// A power cut just after the rename, before the disk has the new name, may
+// bring back the last checkpoint. So `checkpoint` is always a whole one, also
+// after a power cut. No resumed run reads `checkpoint.tmp`. The next write
+// starts it over, and RemoveCheckpoint deletes it.
 
 #pragma once
 

@@ -12,8 +12,8 @@
 // 3. Give each part its channels and its attributes.
 // 4. Give every part the one display window that they share.
 // 5. Write the parts through the OpenImageIO bridge. The bridge writes them
-//    into a temporary file, flushes it to the disk, and renames it over the
-//    last checkpoint.
+//    into a temporary file, and renames it over the last checkpoint. It returns
+//    once the disk has the new one.
 
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 

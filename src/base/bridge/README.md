@@ -192,11 +192,14 @@ It writes and reads OpenEXR files of two kinds:
 A file's frame rate is a `quantity::Rational`, which the bridge converts to
 OpenEXR's own rational.
 
-The bridge writes every file to a temporary file, and renames it over the
-target. It also digests bytes and files with OpenImageIO's SHA-1 (`oiio.h`).
-`umbra::coordinator::image` writes the render products with the bridge.
-`umbra::coordinator::checkpoint` (`src/coordinator/checkpoint/`) writes the
-checkpoint. `umbra::movie` reads the frames it encodes.
+The bridge writes every file to a temporary file, flushes it to the disk, and
+renames it over the target. Then it flushes the directories of the file's
+path, which hold its name. So a loss of power leaves the old file or the new
+one whole (`whole_file.h`, inside the bridge). It also digests bytes and files
+with OpenImageIO's SHA-1 (`oiio.h`). `umbra::coordinator::image` writes the
+render products with the bridge. `umbra::coordinator::checkpoint`
+(`src/coordinator/checkpoint/`) writes the checkpoint. `umbra::movie` reads
+the frames it encodes.
 
 The Open Image Denoise bridge, `umbra::base::bridge::oidn`, logs OIDN's
 version (`oidn.h`). It owns OIDN's devices, buffers and filters, and makes the

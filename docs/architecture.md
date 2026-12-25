@@ -1673,7 +1673,7 @@ the last one, and a frame not yet in its files would then be nowhere. Two
 rules prevent that:
 
 - A periodic checkpoint waits until every product of the frame before is in
-  its file.
+  its file, and the disk has that file.
 - The other checkpoints wait until that write has ended. A product of the next
   frame whose product film the write still held has no pass then. If the run
   was resumed at that frame, the product has the passes of the checkpoint it
@@ -1696,8 +1696,10 @@ A write may also fail, as on a full disk:
 **The file.** It is an OpenEXR file named `checkpoint`, in the run directory,
 written through `bridge::oiio`
 (`include/umbra/coordinator/checkpoint/checkpoint_file.h`). The new one is
-written beside the last one and renamed over it, so there is always a whole
-one. Every part names the run it is of:
+written beside the last one, flushed to the disk and renamed over it, so there
+is always a whole one, also after a loss of power. The images are written the
+same way (`include/umbra/base/bridge/oiio/oiio.h`). Every part names the run
+it is of:
 
 - umbra's version and commit;
 - the scene and the render settings;
