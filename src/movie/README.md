@@ -41,6 +41,7 @@ Public headers (`include/umbra/movie/`):
   of OpenColorIO, and the quality and the speed of the encoder.
 - `hdr10.h`: the numbers that a movie stores for a picture, and how bright the
   movie gets. This file owns chroma subsampling, which keeps one color for each
-  block of 2 × 2 pixels, and how MaxCLL and MaxFALL are measured.
+  block of 2 × 2 pixels, where that color lies, and how MaxCLL and MaxFALL are
+  measured.
 
 The tests are in `tests/movie/`.

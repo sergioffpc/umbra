@@ -1529,7 +1529,7 @@ _Owner:_ `include/umbra/base/bridge/ffmpeg/movie.h`
 
 **Chroma subsampling**:
 Chroma subsampling keeps a brightness for every pixel, and a color for each
-block of four.
+block of four. The color lies on the block's top left pixel.
 _Owner:_ `include/umbra/movie/hdr10.h`
 
 **Video coding**:
