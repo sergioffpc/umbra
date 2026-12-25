@@ -106,6 +106,10 @@ struct RunIdentity {
   //   with "-dirty" when umbra was built from changed files. It is null when
   //   unknown.
   base::core::Build build;
+  // The build type of that umbra, such as "Release"
+  // (include/umbra/base/core/build_info.h). A Debug build renders many times
+  // slower than a Release one, so the figures mean little without it.
+  std::string build_type;
   // The scene's path, as the command line gave it.
   std::string scene;
   // The path of the RenderSettings prim that the run renders with.

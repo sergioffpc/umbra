@@ -748,7 +748,7 @@ that frame in detail. Each line holds one figure, or one subject with its
 figures:
 
 ```text
-Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0
+Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0 (a1b2c3d4e5f6, Release)
 Frame default: 9.34 s
   render: 8.50 s (91%)
   denoise: 753 ms (8%)
@@ -786,11 +786,13 @@ Render node 1 (render-01)
     waiting: 853 ms (9%)
 ```
 
-The frame's time comes first, split by phase. Then come each product, each
-render node and each of its devices, and last the frame's hints (see [Hints
-at the end of a run](diagnostics.md#hints-at-the-end-of-a-run)). A line whose
-figures the file lacks is left out. A lost render node shows only what the
-coordinator node measured of it. The words of the lines are these:
+The first line names the run, and the build of umbra that rendered it: its
+version, its commit and its build type. The frame's time comes next, split by
+phase. Then come each product, each render node and each of its devices, and
+last the frame's hints (see [Hints at the end of a
+run](diagnostics.md#hints-at-the-end-of-a-run)). A line whose figures the file
+lacks is left out. A lost render node shows only what the coordinator node
+measured of it. The words of the lines are these:
 
 - `films`: each render node sends what it rendered to the coordinator node
   from time to time, as a **partial film**. The line gives how many it sent,
@@ -861,7 +863,7 @@ over the frames: the loads, the writes and the bytes received in films. The
 hints end the text:
 
 ```text
-Run: shot010.usda, /Render/final, umbra 0.5.0
+Run: shot010.usda, /Render/final, umbra 0.5.0 (a1b2c3d4e5f6, Release)
 Frames 1 to 48: 48 frames in 51.98 s
   render: 25.90 s (50%), 539 ms per frame
   denoise: 25.12 s (48%), 523 ms per frame
@@ -948,8 +950,8 @@ Each figure shows the run's value first, then the base's and the change:
 
 ```text
 Run: shot010.usda, /Render/final
-  base: umbra 0.5.0 (a1b2c3d4e5f6)
-  new: umbra 0.6.0 (0fcdbdb02ceb)
+  base: umbra 0.5.0 (a1b2c3d4e5f6, Release)
+  new: umbra 0.6.0 (0fcdbdb02ceb, Release)
 Frame 1001: 27.80 s (was 31.20 s, −11%)
   render: 26.70 s (was 30.10 s, −11%) *
   denoise: 851 ms (was 845 ms, +1%)
@@ -999,7 +1001,9 @@ The IO lines compare the time blocked and the bytes of the loads and of the
 writes, and the bytes received in films. Each is summed over the render nodes
 and the products. A figure that either run lacks, or that is zero in both, is
 left out. A base of another scene or of other render settings is named beside
-its build, with a warning, and the comparison goes on.
+its build, with a warning, and the comparison goes on. Another warning says so
+when the two builds are of different types, such as Debug and Release: a Debug
+build renders many times slower, whatever the scene.
 
 `--json` writes one JSON object:
 
