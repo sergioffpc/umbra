@@ -50,10 +50,11 @@
 // such as "Ctrl-C again within 3 s to cancel"
 // (base::diagnostic::SetProgressNotice). A log line would scroll away. So on a
 // terminal, the notice ends the line drawn in place, after " | ", whichever
-// phase draws the line. Off a terminal, or with progress hidden, there is no
-// such line. The notice is then one info line of the log's cluster component.
-// It is written when a notice is set and none was set before. So a countdown,
-// which changes the notice every second, writes one line.
+// phase draws the line. While no phase draws one, the notice is that line. Off
+// a terminal, or with progress hidden, there is no such line. The notice is
+// then one info line of the log's cluster component. It is written when a
+// notice is set and none was set before. So a countdown, which changes the
+// notice every second, writes one line.
 
 #pragma once
 

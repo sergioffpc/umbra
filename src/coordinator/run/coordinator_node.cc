@@ -8,7 +8,8 @@
 //
 // 1. Listen for render nodes first (Members), since the steps below may take
 //    minutes. A render node that connects is greeted at once, and then waits
-//    for the run. Without that, it would give up.
+//    for the run. Without that, it would give up. Look for a Ctrl-C from here
+//    on too, on another thread (cancel_watch.h).
 // 2. Open the stage, and read from it:
 //    a. the path of the RenderSettings prim, which describes the images;
 //    b. the products of every frame;
@@ -37,6 +38,7 @@
 #include <utility>
 #include <vector>
 
+#include "cancel_watch.h"
 #include "checkpoints.h"
 #include "members.h"
 #include "product_frame_state.h"
@@ -56,6 +58,7 @@
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/coordinator/checkpoint/resume.h"
+#include "umbra/coordinator/run/cancel_confirmation.h"
 #include "umbra/coordinator/run/products.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/transport/transport.h"
@@ -272,6 +275,12 @@ std::expected<RunFigures, Error> Coordinate(
   // run. Opening the stage may take longer than a render node waits for a
   // greeting.
   Members members(listener, clock);
+  // The user may cancel from now on too. The prompt goes away as the run ends.
+  CancelConfirmation confirmation;
+  std::optional<CancelWatch> watch;
+  if (request.control != nullptr) {
+    watch.emplace(*request.control, confirmation, clock);
+  }
   // ReadStage closes the stage once read, before the run begins.
   auto read = ReadStage(request);
   if (!read.has_value()) {
@@ -294,8 +303,10 @@ std::expected<RunFigures, Error> Coordinate(
           .current_frame = start.frame,
       },
       read->identity);
+  // The rounds of the frames look for a cancel from here on.
+  watch.reset();
   return Run(request, *read, members, *std::move(product_films), clock,
-             std::move(start), std::move(checkpoints))
+             std::move(start), std::move(checkpoints), confirmation)
       .Render();
 }
 

@@ -1086,8 +1086,9 @@ Three moments differ:
 
 - Until the run directory is ready, a signal ends umbra as it ends any
   program, and nothing is written.
-- While the scene opens, umbra does not look at the time between two Ctrl-C.
-  Two of them cancel, however far apart.
+- While the scene opens, umbra asks for the second Ctrl-C in the same way. But
+  it stops only once the scene is open. On a terminal, there is no progress line
+  yet, so the countdown stands on a line of its own.
 - Once the last frame has rendered, umbra writes its files and completes. A
   Ctrl-C changes nothing.
 

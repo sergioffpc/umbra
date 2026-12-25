@@ -1628,8 +1628,9 @@ and what a checkpoint holds. What the user sends and sees is in
 
 **From a signal to a decision.** A signal interrupts a thread anywhere, even
 while it holds a lock. So its handler may do very little. It only changes an
-atomic of the `RunControl`, and the coordinator node's thread reads that once
-per round. A round takes one message from the render nodes, or rests 1 ms:
+atomic of the `RunControl`. While frames render, the coordinator node's thread
+reads that once per round. A round takes one message from the render nodes, or
+rests 1 ms:
 
 ```text
  signal handler                       coordinator node, each round
@@ -1642,14 +1643,17 @@ per round. A round takes one message from the render nodes, or rests 1 ms:
 - SIGQUIT (Ctrl-\) ends umbra at once, at any time.
 - The handlers are in place once the run directory exists. A request made while
   the coordinator node still opens the stage waits for the first round.
+- The count of SIGINT does not wait. Opening the stage may take minutes, so a
+  thread of its own, `cancel watch`, reads the count until the first round
+  (`src/coordinator/run/cancel_watch.h`).
 
 **The second Ctrl-C.** One slip must not throw hours of render away. So
 `CancelConfirmation` (`include/umbra/coordinator/run/cancel_confirmation.h`)
 looks at the count of SIGINT with the coordinator node's clock:
 
 1. A first SIGINT starts a pending cancel of 5 s. A notice counts down, at the
-   end of the progress line, or as one log line off a terminal
-   (`diagnostic::SetProgressNotice`).
+   end of the progress line, on a line of its own while no progress line shows,
+   or as one log line off a terminal (`diagnostic::SetProgressNotice`).
 2. A second one in that time requests the cancel.
 3. Without a second one, the cancel lapses, and the next SIGINT asks anew.
 
@@ -3209,6 +3213,7 @@ The threads of a coordinator node:
 | --- | --- |
 | The one that runs the render | Answers the render nodes, and folds their films |
 | `accept` | Accepts the connections of render nodes |
+| `cancel watch` | Looks for Ctrl-C while the stage opens, until the first round |
 | `heartbeat` | Posts the heartbeats to the outboxes |
 | `outbox`, one per render node | Sends what is posted to that render node, so that no other thread waits on a send |
 | `send watch` | Finds a send that no longer moves |

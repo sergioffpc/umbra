@@ -470,7 +470,7 @@ std::expected<Run::FrameRan, Error> Run::RunFrame(
                    .cluster = request_->cluster,
                    .awaited = &request_->awaited,
                    .control = request_->control,
-                   .confirmation = &confirmation_,
+                   .confirmation = confirmation_,
                    .checkpoints = checkpoints_.get(),
                    .book = &book_,
                    .settle = &settle_,

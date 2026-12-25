@@ -21,9 +21,11 @@
 //    last line. A phase may end before its line was ever to show
 //    (ProgressLine::kLater). Such a phase has no timer thread, and writes only
 //    its last line.
-// 4. On a terminal, a notice ends the line drawn in place, through the writer's
-//    suffix (stderr_output.h). Off a terminal or with progress hidden, a notice
-//    set where none was set is logged once, at info.
+// 4. On a terminal, a notice ends the line drawn in place, or is that line
+// while
+//    no phase draws one, through the writer's suffix (stderr_output.h). Off a
+//    terminal or with progress hidden, a notice set where none was set is
+//    logged once, at info.
 
 #include "progress_output.h"
 

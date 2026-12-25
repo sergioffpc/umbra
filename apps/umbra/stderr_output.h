@@ -89,7 +89,9 @@ void DrawProgressLine(std::string_view line,
 void EndProgressLine(std::string_view line);
 
 // Ends every progress line drawn from this call on with " | " and `suffix`.
-// An empty suffix adds nothing. The line shown is drawn again at once.
+// An empty suffix adds nothing. The line shown is drawn again at once. When no
+// line is shown, `suffix` shows as a line of its own, until it is empty or a
+// line is drawn.
 void SetProgressSuffix(std::string_view suffix);
 
 }  // namespace umbra::diagnostics

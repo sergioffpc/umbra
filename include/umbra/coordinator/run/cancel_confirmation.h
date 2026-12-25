@@ -27,7 +27,7 @@
 // anything, and runs a function there, the signal handler. So a handler may do
 // very little. This one only adds 1 to a count (RunControl,
 // include/umbra/coordinator/checkpoint/checkpoint.h). The coordinator node
-// decides. It looks at the count once per round, with its own clock at hand.
+// decides. It looks at the count again and again, with its own clock at hand.
 // Say that n interrupts are new since the last look:
 //
 //   no cancel is pending:
@@ -44,13 +44,14 @@
 //
 // Rounds. A round takes one message, or rests 1 ms when there is none
 // (src/coordinator/run/members.h). So the coordinator node looks many times per
-// second while frames render. There are two times when it does not look:
+// second while frames render. Two other times differ:
 //
-// - Before the first frame, while it opens the stage. The handler counts
-//   already. Two Ctrl-C in that time are both new at the first look, and cancel
-//   the run, however far apart they came.
-// - After the last frame has rendered, while its write ends. A Ctrl-C then
-//   changes nothing, and the run completes.
+// - Before the first frame, it opens the stage, which may take minutes. Another
+//   thread looks in its place, a hundred times per second
+//   (src/coordinator/run/cancel_watch.h). So the prompt and the 5 s are the
+//   same. A run that is cancelled then ends once the stage is open.
+// - After the last frame has rendered, while its write ends, nobody looks. A
+//   Ctrl-C then changes nothing, and the run completes.
 //
 // Once the run stops, for a suspend or a cancel, no cancel is pending any more.
 // So a suspend never turns into a cancel. The handler counts no interrupt from
@@ -59,8 +60,9 @@
 // The prompt. It is the progress notice, a message that stays in view
 // (base::diagnostic::SetProgressNotice). The app decides how it looks
 // (apps/umbra/progress_output.h). On a terminal, it ends the progress line,
-// where log lines cannot scroll it away. In a log file or a pipe, one line says
-// it once.
+// where log lines cannot scroll it away. While no progress line shows, as when
+// the stage opens, it is a line of its own. In a log file or a pipe, one line
+// says it once.
 
 #pragma once
 
@@ -94,9 +96,10 @@ enum class CancelState : std::uint8_t {
 // within 3 s to cancel". The seconds round up, and are at least 1.
 std::string CancelPrompt(std::chrono::steady_clock::duration left);
 
-// Decides about the cancel of a run, as the file description says. The
-// coordinator node's thread calls it once per round. It requests the cancel,
-// and shows and takes away the prompt.
+// Decides about the cancel of a run, as the file description says. It requests
+// the cancel, and shows and takes away the prompt. One thread at a time calls
+// it: the cancel watch before the first frame, then the coordinator node's
+// thread, once per round.
 class CancelConfirmation {
  public:
   // No cancel is pending, and no interrupt is seen.
