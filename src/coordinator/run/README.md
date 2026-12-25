@@ -85,6 +85,8 @@ They are in `src/coordinator/run/`.
   - `product_frame_state.h`: `ProductFrameState` holds one image of one frame:
     its passes and its result so far. It also goes into a checkpoint from here,
     and comes back from one.
+  - `cancel_watch.h`: `CancelWatch` looks for a Ctrl-C on a thread of its own,
+    while the stage opens and no frame has begun.
 - The render nodes:
   - `members.h`: `Members` holds the render nodes, from their connection until
     they are gone. It finds those that are lost, and has the threads that keep

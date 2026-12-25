@@ -27,6 +27,11 @@
 //
 // These tests also record the prompts and the log. So the test can wait for the
 // prompt before it sends the second interrupt.
+//
+// The last tests interrupt a coordinator node that still prepares its run,
+// before any frame. HeldPreparation holds it there for as long as the test
+// needs. The tests step the coordinator node's clock by hand, so none waits
+// for real time to pass.
 
 #include "umbra/coordinator/run/cancel_confirmation.h"
 
@@ -37,14 +42,17 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <latch>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "diagnostics_capture.h"
 #include "fake_render_node.h"
 #include "stage_render.h"
+#include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -325,6 +333,109 @@ TEST_F(CancelConfirmationRunTest, AnInterruptDuringASuspendLeavesASuspend) {
       << logged.Text();
   EXPECT_EQ(Occurrences(shown.Notices(), kPrompt), 0U);
   ExpectRenderingStopped(shown, base::diagnostic::PhaseStop::kSuspended);
+}
+
+// Holds up the coordinator node as it prepares a run, until Release. It is the
+// log's sink. Once the coordinator node has read the stage, it logs how much
+// memory it reserved for the films. This sink returns from that message only
+// after Release, so the coordinator node's thread waits there. A stage that
+// takes long to open holds the same thread at the step before.
+class HeldPreparation final : public base::diagnostic::LogSink {
+ public:
+  HeldPreparation() { base::diagnostic::SetLogSink(this); }
+  HeldPreparation(const HeldPreparation&) = delete;
+  HeldPreparation& operator=(const HeldPreparation&) = delete;
+  HeldPreparation(HeldPreparation&&) = delete;
+  HeldPreparation& operator=(HeldPreparation&&) = delete;
+  ~HeldPreparation() override { base::diagnostic::SetLogSink(nullptr); }
+
+  void Write(base::diagnostic::LogLevel /*level*/,
+             base::diagnostic::LogComponent /*component*/,
+             std::string_view message,
+             base::diagnostic::LogOrigin /*origin*/) override {
+    if (message.starts_with("Reserved ")) {
+      released_.wait();
+    }
+  }
+
+  // Lets the coordinator node go on. The test calls it once.
+  void Release() { released_.count_down(); }
+
+ private:
+  std::latch released_{1};
+};
+
+// Configures a run to take its stops from `control`.
+scripted::Configure StoppedBy(RunControl& control) {
+  return [&control](RunRequest& request) { request.control = &control; };
+}
+
+// Waits at most kPatience until `shown` has recorded `notices`, and no others.
+// Returns whether it has.
+bool HasRecorded(const base::diagnostic::testing::ProgressCapture& shown,
+                 const std::vector<std::string>& notices) {
+  const auto start = std::chrono::steady_clock::now();
+  while (shown.Notices() != notices) {
+    if (std::chrono::steady_clock::now() - start > scripted::kPatience) {
+      return false;
+    }
+    std::this_thread::sleep_for(milliseconds(1));
+  }
+  return true;
+}
+
+// The prompt shows while the coordinator node still prepares the run, and goes
+// away after 5 s. An interrupt that comes 6 s after the first asks again, and
+// cancels nothing. That second one is still pending as the frame begins, so a
+// third within 5 s of it cancels the run.
+TEST_F(CancelConfirmationRunTest,
+       InterruptsFarApartBeforeTheFirstFrameOnlyAsk) {
+  RunControl control;
+  HeldPreparation held;
+  const base::diagnostic::testing::ProgressCapture shown;
+  const std::string prompt(kPrompt);
+  CoordinatorNodeRun run(64, 1, Cluster::kYes, StoppedBy(control));
+
+  control.Signal(StopSignal::kInterrupt);
+  EXPECT_TRUE(HasRecorded(shown, {prompt}));
+  run.clock().Advance(seconds(6));
+  EXPECT_TRUE(HasRecorded(shown, {prompt, ""}));
+  control.Signal(StopSignal::kInterrupt);
+  EXPECT_TRUE(HasRecorded(shown, {prompt, "", prompt}));
+  EXPECT_EQ(control.requested(), RunStop::kNone);
+  EXPECT_TRUE(RenderingEvents(shown).empty());
+
+  held.Release();
+  EXPECT_FALSE(run.EndsWithin(milliseconds(200)));
+  EXPECT_FALSE(RenderingEvents(shown).empty());
+  EXPECT_EQ(control.requested(), RunStop::kNone);
+  control.Signal(StopSignal::kInterrupt);
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->stopped, RunStop::kCancel);
+}
+
+// A second interrupt within 5 s of the first cancels the run while the
+// coordinator node still prepares it. The run ends once it is prepared.
+TEST_F(CancelConfirmationRunTest,
+       TwoInterruptsWithinFiveSecondsBeforeTheFirstFrameCancel) {
+  RunControl control;
+  HeldPreparation held;
+  const base::diagnostic::testing::ProgressCapture shown;
+  CoordinatorNodeRun run(64, 1, Cluster::kYes, StoppedBy(control));
+
+  control.Signal(StopSignal::kInterrupt);
+  EXPECT_TRUE(shown.HasNoticedWithin(kPrompt, scripted::kPatience));
+  run.clock().Advance(milliseconds(4999));
+  control.Signal(StopSignal::kInterrupt);
+  EXPECT_TRUE(shown.HasNoticedWithin("", scripted::kPatience));
+  EXPECT_EQ(control.requested(), RunStop::kCancel);
+  EXPECT_TRUE(RenderingEvents(shown).empty());
+
+  held.Release();
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->stopped, RunStop::kCancel);
 }
 
 }  // namespace

@@ -5,6 +5,7 @@ umbra_add_module(
   coordinator/run
   SOURCES
   cancel_confirmation.cc
+  cancel_watch.cc
   checkpoints.cc
   cluster_map.cc
   coordinator_node.cc

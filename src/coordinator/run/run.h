@@ -93,15 +93,17 @@ class Run {
   // - `product_films` holds the product film of each product;
   // - `clock` times it;
   // - it starts at `from`;
-  // - `checkpoints` writes its checkpoints, or is null for none.
-  // `request`, `read`, `members` and `clock` outlive the run.
+  // - `checkpoints` writes its checkpoints, or is null for none;
+  // - `confirmation` confirms its cancel. One may be pending already.
+  // `request`, `read`, `members`, `clock` and `confirmation` outlive the run.
   // NOLINTNEXTLINE(readability-function-size): the run's inputs, each its own.
   Run(const RunRequest& request UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const StageRead& read UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
       std::vector<contract::film::ProductFilm> product_films,
       const network::protocol::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      RunStartAt from, std::unique_ptr<Checkpoints> checkpoints)
+      RunStartAt from, std::unique_ptr<Checkpoints> checkpoints,
+      CancelConfirmation& confirmation UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : request_(&request),
         read_(&read),
         members_(&members),
@@ -112,7 +114,8 @@ class Run {
         },
         from_(std::move(from)),
         checkpoints_(std::move(checkpoints)),
-        settle_([this] { return Settled(); }) {}
+        settle_([this] { return Settled(); }),
+        confirmation_(&confirmation) {}
 
   // Renders every frame. Then ends the run for the render nodes, waits for
   // their figures of the last frame, reports it, and closes the connections.
@@ -311,9 +314,8 @@ class Run {
       std::chrono::steady_clock::now();
   // Settled, as the rounds of a frame call it.
   Settle settle_;
-  // Whether a cancel is pending. It lasts from frame to frame. Its prompt goes
-  // away as the run ends.
-  CancelConfirmation confirmation_;
+  // Whether a cancel is pending. It lasts from frame to frame.
+  CancelConfirmation* confirmation_;
 };
 
 }  // namespace umbra::coordinator::run

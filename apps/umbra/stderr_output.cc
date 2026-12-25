@@ -33,7 +33,9 @@
 //    line. Later output starts below it.
 // 5. A suffix. While a suffix is set, it ends every line drawn, after " | ".
 //    The line is cut first, so the suffix shows whole on a terminal wide enough
-//    for it. Setting a suffix draws the line shown again at once.
+//    for it. Setting a suffix draws the line shown again at once. While no
+//    phase draws a line, the suffix is the whole line, without the " | ".
+//    Taking the suffix away then clears it.
 // 6. Lines below. Lines may follow the progress line, each cut to the
 //    terminal's width. The cursor then rests at the end of the last one. A
 //    redraw, a diagnostic or an end first moves the cursor up to the progress
@@ -264,7 +266,7 @@ class ProgressLine {
   void SetSuffix(std::string_view suffix) UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
     suffix_ = suffix;
-    if (!base_.empty()) {
+    if (!base_.empty() || !suffix_.empty() || !line_.empty()) {
       Redraw();
     }
   }
@@ -281,16 +283,18 @@ class ProgressLine {
   }
 
   // Draws the phase's line, with the suffix, and the lines below it, in
-  // place of those shown.
+  // place of those shown. Without a phase's line, draws the suffix alone, or
+  // clears the line when there is no suffix either.
   void Redraw() UMBRA_REQUIRES(mutex_) {
     std::string output = ReturnUp(below_.size());
     const std::size_t shown_below = below_.size();
-    line_ = FitTerminal(base_, suffix_);
+    line_ =
+        base_.empty() ? FitTerminal(suffix_, {}) : FitTerminal(base_, suffix_);
     below_.clear();
     for (const std::string& below : below_base_) {
       below_.push_back(FitTerminal(below, {}));
     }
-    output.append(Block());
+    output.append(line_.empty() ? std::string(kClearToEnd) : Block());
     if (below_.size() < shown_below) {
       output.append(kClearBelow);
     }
@@ -319,7 +323,8 @@ class ProgressLine {
   // The line of the phase drawn, as the phase gave it. It is empty when no
   // line is drawn.
   std::string base_ UMBRA_GUARDED_BY(mutex_);
-  // What ends every line drawn, after " | ". It is empty for no suffix.
+  // What ends every line drawn, after " | ", or shows alone. It is empty for
+  // no suffix.
   std::string suffix_ UMBRA_GUARDED_BY(mutex_);
   // The progress line shown, with its suffix, already cut to the
   // terminal's width. It is empty when no line is shown.
