@@ -100,7 +100,9 @@ class ProductProgress {
   void Lost(base::identity::RenderNodeId render_node);
 
   // Records that the product frame resumes from a checkpoint whose film holds
-  // `passes` passes. They count as folded, by no render node.
+  // `passes` passes. They count as folded, by no render node. The phase counts
+  // them as an earlier run's work, so its rate leaves them out. Call it before
+  // the phase shows its line.
   void Resumed(base::quantity::PassCount passes);
 
  private:

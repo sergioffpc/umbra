@@ -20,7 +20,8 @@
 //
 // - On a terminal, it draws the line again in place, over the old one. The line
 //   adds the phase's rate, and the time left at that rate (ETA), when the phase
-//   asks for them.
+//   asks for them. A render that goes on from a checkpoint shows the
+//   checkpoint's work in the percentage, and leaves it out of the rate.
 // - To a file or a pipe, nothing can be drawn over. So it writes a new line at
 //   every 10% of the work.
 //

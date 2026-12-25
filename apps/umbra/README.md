@@ -1162,6 +1162,8 @@ The resumed run does this:
 1. It skips the frames written before the checkpoint.
 2. It goes on with the frame in progress, from the samples the checkpoint
    holds. It renders only those that are missing.
+   The progress line starts at the checkpoint's percentage. Its rate and its
+   ETA come only from the samples that this run renders.
 3. It renders the frames after it.
 
 A run may fail to write an image, on a disk that is full or a network mount

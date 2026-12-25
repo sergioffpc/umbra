@@ -161,15 +161,18 @@ TEST(ProductProgressTest, TakesALostRenderNodesUnsentPassesOff) {
 
 // The passes of the checkpoint a product frame resumes from count as
 // folded, and are no render node's. Each render node's passes count whole
-// on top of them, and a lost render node takes none of them off.
+// on top of them, and a lost render node takes none of them off. The phase
+// knows them as an earlier run's work, which its rate leaves out.
 TEST(ProductProgressTest, CountsACheckpointsPassesAsNoRenderNodes) {
   base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
   ProductProgress progress(&phase);
   progress.Resumed(Passes(5));
   EXPECT_EQ(phase.Work(), 5U);
+  EXPECT_EQ(phase.DoneSinceStart(), 0U);
   // Render node 1 finishes 2 passes of its own, then sends them.
   progress.Heard(kNode1, Passes(2));
   EXPECT_EQ(phase.Work(), 7U);
+  EXPECT_EQ(phase.DoneSinceStart(), 2U);
   progress.Folded(kNode1, Passes(2));
   EXPECT_EQ(phase.Work(), 7U);
   // Render node 2 is lost with 3 finished passes unsent. Only they leave.
