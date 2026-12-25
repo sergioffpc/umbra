@@ -1,5 +1,10 @@
 # A host gives up an invocation it does not have
 
+Revised by #1389: the host also gives up an invocation whose container someone
+removed while the agent ran. When podman answers and does not list the
+container, the agent lets go of the invocation, and the rules below then end
+it.
+
 This decision revises
 docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md. That record
 said that the engine takes a task as lost only after L seconds without a
