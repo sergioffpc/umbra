@@ -957,12 +957,14 @@ detail:
 
 - Its sync and its commit are those of the slowest render node.
 - Devices are matched by their name, since the machines may differ between
-  the runs. All the devices of one name, such as the `cpu0` of each render
-  node, are summed.
+  the runs. One entry adds up all the devices of one name, such as the `cpu0`
+  of each render node, with their waits. Its passes per second and its rays
+  per second are both sums. So a run on two equal render nodes shows twice the
+  rates of a run on one.
 - A device's `rate` is its passes per second. Its `rays` line compares the
   rays it traced, the rays per sample, and the rays per second. As many rays
-  per sample at a higher rate mean a faster device. More rays per sample mean
-  that the scene has longer paths.
+  per sample at a higher rate mean a faster device, or more devices of that
+  name. More rays per sample mean that the scene has longer paths.
 - A device that only one of the runs has is named, with that run.
 
 **Several frames.** The comparison shows the totals of the frames that both
