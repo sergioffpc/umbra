@@ -292,9 +292,10 @@ _Avoid:_ the product's film, global film, coordinator film
 
 **Fold kind**:
 A fold kind says how a render var's plane of a film folds with another
-film's, pixel by pixel. Running means fold each float alone. Ranked entries
-combine a pixel's K keys and their means by key, and keep the K highest. Each
-var of a product's layout declares its fold kind. No fold splits a pixel
+film's, pixel by pixel. Running means fold each float alone, and every var that
+umbra renders is of this kind. Ranked entries combine a pixel's K keys and their
+means by key, and keep the K highest, but no film holds a plane of this kind.
+Each var of a product's layout declares its fold kind. No fold splits a pixel
 (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
 _Owner:_ `include/umbra/contract/film/film_layout.h`
 
@@ -351,8 +352,9 @@ the partial film is whole.
 _Owner:_ `include/umbra/contract/film/product_film.h`
 
 **Frame pipeline**:
-In the frame pipeline, each device goes on to the next product or frame as
-soon as it runs out of passes.
+In the frame pipeline, each device goes on to the next product of the frame as
+soon as it runs out of passes. A frame starts only once the frame before is
+finished (docs/adr/0036-frames-render-one-after-another.md).
 _Owner:_ `include/umbra/device/pipeline/frame_render.h`
 
 **Device sitting out**:
@@ -701,7 +703,9 @@ Light.
 _Owner:_ `src/render/frontend/delegate/light.cc`
 
 **Emitter**:
-An emitter is anything that emits light: a Light or an emissive mesh.
+An emitter is anything that emits light. The table of emitters, from which a
+device samples light, holds one emitter for each instance of a Light. It holds
+no emissive mesh, since no device samples one.
 _Owner:_ `include/umbra/render/backend/light/emitter.h`
 
 **Limit surface**:
@@ -856,10 +860,9 @@ _Avoid:_ ID matte, object ID pass
 
 **Projection**:
 A projection is how a camera maps the directions it sees to points of its
-image. A thin lens projects in perspective or orthographically. A panoramic
-projection is latlong or fisheye. Its rays leave one point in every direction
-it covers
-(docs/adr/0049-a-camera-is-a-thin-lens-or-a-lens-prescription.md).
+image. There are two. In perspective, the rays leave one place and spread, so
+far things look smaller. In an orthographic projection, the rays run side by
+side, so a thing has one size at any distance.
 _Owner:_ `include/umbra/render/backend/camera/camera_rays.h`
 
 **Omni-directional stereo**:
@@ -986,11 +989,13 @@ _Owner:_ `include/umbra/base/diagnostic/progress.h`
 _Avoid:_ stage or step for a phase
 
 **Hint**:
-A hint is advice that umbra gives at the end of a run. umbra gives one when
-the run's figures show that the render waited on the system. A hint says what
-was measured, and the state of the system that explains it. It gives the
-setting that would lift the wait, as a value or as the commands that measure
-one (docs/adr/0025-a-run-ends-with-measured-hints.md).
+A hint is advice that umbra gives at the end of a run, on what held the render
+back. Most hints find a cause in the system, such as a slow disk or a CPU limit.
+The others find a choice of the run itself, such as a device that renders too
+little to pay for itself, or fewer passes than devices. A hint says what was
+measured, what explains it, and the remedy: what to change, with the value to
+give it or the commands that measure one
+(docs/adr/0025-a-run-ends-with-measured-hints.md).
 _Owner:_ `include/umbra/contract/metric/hints.h`
 _Avoid:_ suggestion, tip, recommendation
 
@@ -1139,6 +1144,19 @@ A solid angle is how much of all directions a thing covers, seen from a point.
 Its unit is the steradian.
 _Owner:_ `include/umbra/render/backend/density/density.h`
 
+**Integral**:
+An integral is a sum over a continuous range, such as all the light that
+reaches a pixel. Cut the range into many small pieces, and add up the value on
+each piece times the size of the piece. The thinner the pieces, the closer the
+sum comes to the integral.
+_Owner:_ `include/umbra/render/backend/sampler/sampler.h`
+
+**Expected value**:
+An expected value is what random draws give on average: the mean to which many
+draws come closer and closer. It is each result times its probability, added
+up. A single draw may never give it.
+_Owner:_ `include/umbra/render/backend/density/density.h`
+
 **Monte Carlo estimation**:
 Monte Carlo estimation finds a total too complex to compute from the mean of
 random samples.
@@ -1184,8 +1202,10 @@ weighted by how well its strategy suits it.
 _Owner:_ `include/umbra/render/backend/density/mis_weight.h`
 
 **Inversion**:
-Inversion turns an even random number into an uneven choice, by laying the
-choices end to end and seeing where the number falls.
+Inversion turns a uniform number into an uneven choice. A uniform number is a
+random number from 0 to 1, where every part of the range is as likely as any
+other of its size. Inversion lays the choices end to end over that range, each
+as wide as its probability, and takes the one where the number falls.
 _Owner:_ `include/umbra/render/backend/density/discrete_choice.h`
 
 **Uniform sampling of a shape**:
@@ -1372,7 +1392,7 @@ Raster space is the image's grid of pixels, counted from the top left.
 _Owner:_ `include/umbra/base/math/spaces.h`
 
 **Unit square**:
-The unit square is where a pair of even random numbers lies, before it is
+The unit square is where a pair of uniform numbers lies, before it is
 mapped onto a lens or a light.
 _Owner:_ `include/umbra/base/math/spaces.h`
 
