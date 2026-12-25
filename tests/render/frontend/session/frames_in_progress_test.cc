@@ -16,13 +16,14 @@
 // begin while two are in progress, until the oldest has ended.
 //
 // The tests need no scene. The devices are up to two CPU devices, which commit
-// an empty change set. A vector, or a count, stands for the host copies of
-// every prim. The frames free it through the function they are given, so a test
-// sees when they do.
+// an empty change set. A vector, mapped memory, or a count stands for the host
+// copies of every prim. The frames free it through the function they are given,
+// so a test sees when they do.
 
 #include "frames_in_progress.h"
 
 #include <gtest/gtest.h>
+#include <sys/mman.h>
 
 #include <array>
 #include <cstddef>
@@ -43,6 +44,42 @@
 
 namespace umbra::render::frontend::session {
 namespace {
+
+// Memory that is in RAM from when the object is made until it is destroyed.
+//
+// The test of the RSS needs memory that leaves the RSS when it is freed. An
+// allocator does not promise that: it may keep freed memory for later, as
+// AddressSanitizer's does to catch a use after the free. So the object asks the
+// kernel for its pages with mmap, and munmap gives them back at once.
+//
+// The kernel normally puts a page in RAM only once the process first uses it.
+// MAP_POPULATE puts them all there from the start.
+class ResidentMemory {
+ public:
+  explicit ResidentMemory(std::size_t bytes)
+      : bytes_(bytes),
+        mapping_(mmap(nullptr, bytes, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0)) {}
+
+  ResidentMemory(const ResidentMemory&) = delete;
+  ResidentMemory& operator=(const ResidentMemory&) = delete;
+  ResidentMemory(ResidentMemory&&) = delete;
+  ResidentMemory& operator=(ResidentMemory&&) = delete;
+
+  ~ResidentMemory() {
+    if (IsMapped()) {
+      munmap(mapping_, bytes_);
+    }
+  }
+
+  // Whether the kernel gave the memory.
+  [[nodiscard]] bool IsMapped() const { return mapping_ != MAP_FAILED; }
+
+ private:
+  std::size_t bytes_;
+  // Where the memory starts, or MAP_FAILED when the kernel refused it.
+  void* mapping_;
+};
 
 // The host copies live until every device has committed the frame. With two
 // devices, they outlive the first device's commit and go with the last.
@@ -104,8 +141,8 @@ TEST(FramesInProgressTest, ReadsTheRssWhileTheHostCopiesAreHeld) {
   device::cpu::CpuDevice cpu0(base::identity::NumaNode{0});
   const std::array<device::pipeline::Device*, 1> devices{&cpu0};
   constexpr std::size_t kHostCopyBytes = std::size_t{64} << 20U;
-  std::optional<std::vector<std::byte>> host_copies(
-      std::in_place, kHostCopyBytes, std::byte{1});
+  std::optional<ResidentMemory> host_copies(std::in_place, kHostCopyBytes);
+  ASSERT_TRUE(host_copies->IsMapped());
   FramesInProgress frames(devices, [&host_copies] { host_copies.reset(); });
   const auto frame = frames.Begin(base::quantity::TimeCode(1.0));
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
