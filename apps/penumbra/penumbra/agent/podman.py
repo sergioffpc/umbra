@@ -43,6 +43,27 @@ An invocation's container. Invocation 31 runs in the container
 podman keeps the exit status of a container that ended until somebody
 removes the container. The agent removes it only once the engine has
 acknowledged the report. So no exit status is lost on the way.
+
+A container without an exit status. podman lists every container with a
+number for its exit status, and that number is 0 until the container ends. 0
+is also the status of an umbra that rendered every frame. So the number alone
+does not tell a finished task from a container that never started. podman
+gives two more facts, and the agent reads both:
+
+- ``State``, the word for what the container does now. ``running``,
+  ``paused`` and ``stopping`` say that its program has not ended;
+- ``Exited``, whether podman recorded the end of its program. Only then does
+  the number mean anything.
+
+    State                         Exited   the container
+    ───────────────────────────   ──────   ─────────────────────────────────
+    running, paused, stopping     any      runs
+    any other                     true     ended, with its exit status
+    created, initialized          false    never started
+    exited, stopped               false    ran, and podman lost track of it
+
+podman loses track of a container that runs when its host goes down. podman 4
+then lists it as ``created``, and podman 5 as ``exited``.
 """
 
 from collections.abc import Iterator, Sequence
@@ -68,6 +89,9 @@ API_VERSION = "4.0.0"
 # How long a call may wait for podman's answer, in seconds. A pull has no
 # limit, since it downloads an image. A stop may take its grace period more.
 TIMEOUT = 60.0
+# The states of a container whose program has not ended. A stopping one got
+# SIGTERM, and umbra may still write its checkpoint.
+RUNNING_STATES = frozenset({"running", "paused", "stopping"})
 
 
 class PodmanError(Exception):
@@ -81,7 +105,8 @@ class Container:
     name: str
     invocation: int
     running: bool
-    # Its exit status. None while it runs.
+    # Its exit status. None while it runs, and None if podman recorded no end
+    # of it: it never started, or podman lost track of it.
     exit_status: int | None
 
 
@@ -322,13 +347,14 @@ class Podman:
         )
         containers = []
         for entry in listed or ():
-            running = entry.get("State") == "running"
+            running = entry.get("State") in RUNNING_STATES
+            ended = not running and entry.get("Exited", False)
             containers.append(
                 Container(
                     name=entry["Names"][0],
                     invocation=int(entry["Labels"][INVOCATION_LABEL]),
                     running=running,
-                    exit_status=None if running else entry.get("ExitCode"),
+                    exit_status=entry["ExitCode"] if ended else None,
                 )
             )
         return containers

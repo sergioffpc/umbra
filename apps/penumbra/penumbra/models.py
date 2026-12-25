@@ -126,8 +126,9 @@ class InvocationState(enum.StrEnum):
     # Its host sent no heartbeat for more than L seconds. The task is queued
     # again, unless someone stopped it.
     LOST = "lost"
-    # It never ran, by a fault of its host's own: the host could not download
-    # the image, or could not start the container.
+    # It gave no exit status, by a fault of its host's own: the host could not
+    # download the image, could not start the container, or went down while the
+    # container ran.
     FAULTED = "faulted"
 
 
@@ -275,7 +276,7 @@ class InvocationView(Model):
     state: InvocationState
     exit_status: int | None
     fault: str | None = pydantic.Field(
-        description="Why its host could not run it, for a faulted one."
+        description="The fault of its host that ended it, for a faulted one."
     )
 
 
@@ -398,7 +399,7 @@ class Report(Model):
     )
     fault: str | None = pydantic.Field(
         default=None,
-        description="Why it could not run, a fault of the host's own.",
+        description="The fault of the host that ended it, if one did.",
     )
 
 

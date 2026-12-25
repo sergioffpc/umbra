@@ -2356,10 +2356,11 @@ farm or runs a task already.
      └── first of its job ───┴── 75, suspended; the host lost or at fault
 ```
 
-- **A fault of the host** is an image that it could not pull, or a container
-  that it could not start. A lost host and a fault count as no retry. After K
-  faults in a row, 3 by default, the engine **quarantines** the host. It then
-  takes no task until a person enables it.
+- **A fault of the host** is an image that it could not pull, a container
+  that it could not start, or a container that was running when the host went
+  down. A lost host and a fault count as no retry. After K faults in a row, 3
+  by default, the engine **quarantines** the host. It then takes no task until
+  a person enables it.
 - **A stop** takes the queued tasks of a job out of the queue, and marks its
   running ones. An agent learns of the mark in the answer to its next
   heartbeat. It suspends umbra with SIGTERM, and podman sends SIGKILL if umbra
@@ -2437,7 +2438,9 @@ waits the heartbeat period H between two of them:
 somebody removes the container. The agent removes it only once the engine has
 acknowledged the report. An agent that cannot reach the engine reports later.
 An agent that restarts finds its containers again by their labels, and goes on
-with one that still runs.
+with one that still runs. A container that does not run and has no exit status
+never started, or its host went down while it ran. The agent reports it as a
+fault of the host, never as a completed task.
 
 **Fencing.** Suppose that a host loses the network. The engine has to give its
 task to another host. But the first host may still render, and two umbra would

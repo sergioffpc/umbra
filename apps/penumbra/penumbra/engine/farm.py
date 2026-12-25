@@ -24,9 +24,10 @@ would run through the whole queue, and fail it all. So the engine tells two
 kinds of failure apart:
 
 - umbra ran, and failed. That is the task's failure.
-- The host could not download the image, or could not start the container.
-  That is a fault of the host. The task goes back into the queue, and the
-  fault does not count as one of its retries.
+- The host could not download the image, could not start the container, or
+  went down while the container ran. That is a fault of the host. The task
+  goes back into the queue, and the fault does not count as one of its
+  retries.
 
 After K faults in a row, 3 by default, the engine quarantines the host. It
 takes no task until someone enables it again. An invocation whose umbra ran
@@ -924,7 +925,7 @@ class Farm:
         task: sa.Row,
         fault: str | None,
     ) -> None:
-        """Records an invocation that its host could not run.
+        """Records an invocation that a fault of its host ended.
 
         The task is queued again, first of its job, and no retry is counted.
         If someone stopped the task, it is stopped instead. The host is
@@ -943,7 +944,7 @@ class Farm:
         values: dict[str, object] = {"faults": faults}
         self._event(
             c,
-            f"task {reference} could not run on {host.name}: {fault}",
+            f"task {reference} faulted on {host.name}: {fault}",
             job=task.job_id,
             task=task.name,
             host=host.name,

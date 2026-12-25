@@ -356,8 +356,9 @@ the queue, first of its job, and this does not count as a retry:
 
 - **The host is lost.** It sent no heartbeat for more than L seconds, because
   it crashed or lost the network.
-- **The host has a fault.** It could not download the job's image, or could not
-  start its container. After K faults in a row, the engine puts the host in
+- **The host has a fault.** It could not download the job's image, could not
+  start its container, or went down while the container ran and came back
+  within L. After K faults in a row, the engine puts the host in
   **quarantine**: the host takes no work until someone enables it (see
   [Taking a host out](#taking-a-host-out)).
 

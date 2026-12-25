@@ -24,8 +24,10 @@ heartbeat period, 10 by default:
    explained below, and the mounts of the farm. A mount is a directory of a
    shared disk, which every host sees at the same path.
 2. **Report.** The agent asks podman for its containers. For one that ended,
-   it sends the last lines of output, then the exit status. Once the engine
-   has acknowledged the exit status, the agent removes the container.
+   it sends the last lines of output, then the exit status. If a container
+   neither runs nor has an exit status, the agent reports a fault of the host
+   instead. Once the engine has acknowledged the report, the agent removes the
+   container.
 3. **Beat.** The agent sends its heartbeat, with what umbra printed since the
    last one, and the mounts that the host lacks. The answer may say to stop
    the invocation, the container that runs the host's task. The answer also
@@ -53,6 +55,11 @@ It does not know how much of the output the agent before it had sent:
   the engine holds some lines twice;
 - if umbra ended meanwhile, the agent sends the exit status alone, and the
   engine misses the last lines.
+
+The agent before it may also have died after it created the container, and
+before it started it. Or the whole host went down while umbra ran. Then the
+container has no exit status, and the agent reports a fault of the host. The
+engine queues the task again.
 
 Fencing. Suppose the network of a host fails. The engine hears nothing, and
 has to give the host's task to another host. But the first host may be well,
@@ -119,6 +126,12 @@ log = logging.getLogger("penumbra.agent")
 # of the farm. They are the defaults of the configuration (penumbra.config).
 DEFAULT_FENCE = 60.0
 DEFAULT_GRACE = 300.0
+# The fault of an invocation whose container does not run, and has no exit
+# status.
+NO_EXIT_STATUS = (
+    "its container has no exit status: it never started, or podman lost track"
+    " of it, as when the host goes down"
+)
 
 
 class AgentError(Exception):
@@ -275,12 +288,13 @@ class Agent:
         log.info("introduced %s to the engine", self._host.name)
 
     def _report_exited(self) -> None:
-        """Reports each container that exited, and adopts a running one.
+        """Reports each container that does not run, and adopts a running one.
 
-        The agent removes an exited container once the engine acknowledges
-        its report. Until then the container stays, and the next step tries
-        again. A running container becomes the current invocation, if there
-        is none: an agent before this one started it.
+        A container without an exit status is a fault of the host. The agent
+        removes a reported container once the engine acknowledges its report.
+        Until then the container stays, and the next step tries again. A
+        running container becomes the current invocation, if there is none:
+        an agent before this one started it.
         """
         try:
             containers = self._podman.containers()
@@ -303,12 +317,14 @@ class Agent:
                         "found invocation %d running", container.invocation
                     )
                 continue
+            fault = NO_EXIT_STATUS if container.exit_status is None else None
             try:
                 self._engine.report(
                     models.Report(
                         host=self._host.name,
                         invocation=container.invocation,
                         exit_status=container.exit_status,
+                        fault=fault,
                     )
                 )
             except engine_module.Unreachable:
@@ -323,11 +339,14 @@ class Agent:
                 )
                 continue
             self._reached()
-            log.info(
-                "invocation %d exited with %s",
-                container.invocation,
-                container.exit_status,
-            )
+            if fault is None:
+                log.info(
+                    "invocation %d exited with %d",
+                    container.invocation,
+                    container.exit_status,
+                )
+            else:
+                log.warning("invocation %d: %s", container.invocation, fault)
             self._podman.remove(container.name)
             if current:
                 self._current = None

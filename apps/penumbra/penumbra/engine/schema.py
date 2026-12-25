@@ -93,8 +93,7 @@ hosts = sa.Table(
     # The fault that quarantined the host. Null before a quarantine, and once
     # someone enables the host.
     sa.Column("reason", sa.String, nullable=True),
-    # The host's faults in a row: images it could not download, containers it
-    # could not start.
+    # The host's faults in a row (penumbra.engine.farm, on quarantine).
     sa.Column("faults", sa.Integer, nullable=False, default=0),
     # The farm's mounts the host lacks, comma-separated. Empty when it
     # lacks none.

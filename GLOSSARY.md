@@ -627,7 +627,8 @@ An invocation is one process of a task on one host: a container that the
 host's agent starts. A task has several invocations when it is suspended and
 resumed, retried, or lost with its host and queued again. An invocation ends
 exited, with its exit status, or lost. It ends faulted when its host could not
-run it (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+start it, or went down while it ran
+(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
 _Owner:_ `apps/penumbra/penumbra/models.py`
 _Avoid:_ attempt, execution
 
