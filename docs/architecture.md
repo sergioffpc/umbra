@@ -2454,7 +2454,8 @@ the answer to each heartbeat names the invocation that the engine counts on the
 host. If the host does not have it, the agent's next heartbeat says so. The
 engine then takes the task as lost, and queues it again.
 `apps/penumbra/penumbra/engine/farm.py` lists what else strands an invocation,
-and says why a heartbeat that names none is not enough to end one.
+and says why a heartbeat that names none is not enough to end one
+([ADR 0085](adr/0085-a-host-gives-up-an-invocation-it-does-not-have.md)).
 
 **No exit status is lost.** podman keeps the exit status of a container until
 somebody removes the container. The agent removes it only once the engine has

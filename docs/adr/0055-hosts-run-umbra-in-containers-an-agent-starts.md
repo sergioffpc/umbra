@@ -4,6 +4,10 @@ Revised by docs/adr/0079-the-agent-drives-podman-through-its-rest-api.md.
 The agent speaks podman's REST API over the host's socket, and the penumbra
 image is chiseled, with no podman in it.
 
+Revised by docs/adr/0085-a-host-gives-up-an-invocation-it-does-not-have.md.
+The engine waits L seconds only for a silent host. A host that says it does
+not have an invocation loses it without that wait.
+
 This decision revises docs/adr/0005-releases-are-a-chiseled-image.md. A
 release also carries the `penumbra` image and the wheel of penumbra's
 command line.
