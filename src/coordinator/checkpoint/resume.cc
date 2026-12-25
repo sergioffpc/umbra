@@ -18,7 +18,7 @@
 //    - a part whose header lacks one of the figures of its product.
 // 4. Compare the identity with the run's identity now. The order is the one in
 //    which a user would look for the change: umbra, the scene, the settings,
-//    the layers, then each texture the file lists.
+//    the layers, the color configuration, then each texture the file lists.
 // 5. Look for the frame in progress among the frames to render, from the first
 //    on.
 //
@@ -166,6 +166,20 @@ std::optional<std::vector<contract::provenance::LayerDigest>> LayersOf(
   return layers;
 }
 
+// The color configuration of `text`: "<sha1>  <source>". Returns none when
+// `text` does not read as such.
+std::optional<contract::provenance::ColorConfig> ColorConfigOf(
+    std::string_view text) {
+  const std::size_t gap = text.find("  ");
+  if (gap == std::string_view::npos) {
+    return std::nullopt;
+  }
+  return contract::provenance::ColorConfig{
+      .source = std::string(text.substr(gap + 2)),
+      .sha1 = std::string(text.substr(0, gap)),
+  };
+}
+
 // The textures of `text`, one per line: "<bytes> <modified ns> <path>".
 // Returns none when `text` does not read as such.
 std::optional<std::vector<FileStamp>> FilesOf(std::string_view text) {
@@ -302,18 +316,21 @@ std::expected<void, std::string> AddPart(base::bridge::oiio::ExrReadPart part,
 
 // The identity of the run and the frame's textures, from the header of
 // `part`, the first part. Returns why it cannot, when the header lacks one
-// of them.
+// of them. A header without a color configuration gives an empty one
+// (include/umbra/coordinator/checkpoint/checkpoint_file.h).
 std::expected<StoredCheckpoint, std::string> RunOf(
     const base::bridge::oiio::ExrReadPart& part) {
   auto layers =
       LayersOf(AttributeOf<std::string>(part, "umbra:layers").value_or(""));
+  auto color_config = ColorConfigOf(
+      AttributeOf<std::string>(part, "umbra:colorConfig").value_or("  "));
   auto files =
       FilesOf(AttributeOf<std::string>(part, "umbra:files").value_or(""));
   auto version = AttributeOf<std::string>(part, "umbra:version");
   auto scene = AttributeOf<std::string>(part, "umbra:scene");
   auto settings = AttributeOf<std::string>(part, "umbra:settings");
-  if (!layers.has_value() || !files.has_value() || !version.has_value() ||
-      !scene.has_value() || !settings.has_value()) {
+  if (!layers.has_value() || !color_config.has_value() || !files.has_value() ||
+      !version.has_value() || !scene.has_value() || !settings.has_value()) {
     return std::unexpected("its header lacks the identity of its run");
   }
   StoredCheckpoint stored;
@@ -327,6 +344,7 @@ std::expected<StoredCheckpoint, std::string> RunOf(
       .scene = *std::move(scene),
       .settings = *std::move(settings),
       .layers = *std::move(layers),
+      .color_config = *std::move(color_config),
   };
   stored.frame.files = *std::move(files);
   return stored;
@@ -390,6 +408,28 @@ std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
                 std::format("the stage has a layer it did not have: {}",
                             layer.identifier)));
     }
+  }
+  return {};
+}
+
+// `config` as a refusal names it: where it was read from, and its digest. The
+// digest tells two versions of one file apart. Without a configuration, the
+// text is empty, so that Changed says "none".
+std::string NamedConfig(const contract::provenance::ColorConfig& config) {
+  return config.sha1.empty()
+             ? std::string()
+             : std::format("{} (SHA-1 {})", config.source, config.sha1);
+}
+
+// Checks that the color configuration of `now` has the digest of that of
+// `stored`. Where each was read from does not matter. Fails as CheckSameRun
+// does, naming both.
+std::expected<void, Error> CheckColorConfig(const CheckpointIdentity& stored,
+                                            const CheckpointIdentity& now) {
+  if (stored.color_config.sha1 != now.color_config.sha1) {
+    return std::unexpected(Changed("the color configuration",
+                                   NamedConfig(stored.color_config),
+                                   NamedConfig(now.color_config)));
   }
   return {};
 }
@@ -463,8 +503,9 @@ std::expected<void, Error> CheckSameRun(const StoredCheckpoint& stored,
     return std::unexpected(
         Changed("the render settings", run.settings, now.settings));
   }
-  return CheckLayers(run, now).and_then(
-      [&stored] { return CheckFiles(stored.frame.files); });
+  return CheckLayers(run, now)
+      .and_then([&run, &now] { return CheckColorConfig(run, now); })
+      .and_then([&stored] { return CheckFiles(stored.frame.files); });
 }
 
 std::expected<base::quantity::FrameIndex, Error> FirstFrameToRender(

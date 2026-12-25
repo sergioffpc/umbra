@@ -70,9 +70,9 @@
 // differs between two machines, their identities are still the same.
 //
 // Checkpoints. A checkpoint is the file from which a stopped render goes on. It
-// records the digests of the layers, and not the color configuration. A render
-// goes on from it only while the layers are the same
-// (include/umbra/coordinator/checkpoint/checkpoint_file.h).
+// records the stage identity of its run. A render goes on from it only while
+// the layers and the config have the same digests
+// (include/umbra/coordinator/checkpoint/resume.h).
 
 #pragma once
 
@@ -125,7 +125,9 @@ struct ColorConfig {
   // Where the config was read from: the value of $OCIO, or
   // "ocio://cg-config-latest", OpenColorIO's built-in config, when $OCIO is
   // unset or empty. It is for people. IdentityDifference does not compare it,
-  // since two machines may keep the same config at two paths.
+  // and neither does the check of a resumed run
+  // (include/umbra/coordinator/checkpoint/resume.h), since the same config may
+  // be at two paths.
   std::string source;
   // The SHA-1 of the config's text, as OpenColorIO writes it, in 40 hexadecimal
   // digits.

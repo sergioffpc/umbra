@@ -263,6 +263,7 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
       .layers = {},
+      .color_config = {},
   };
   ASSERT_TRUE(checkpoint::WriteCheckpoint(checkpoint.string(), identity, frame)
                   .has_value());

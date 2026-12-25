@@ -45,6 +45,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/film_value.h"
+#include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -355,7 +356,8 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
           {.build = {.version = "another", .commit = {}},
            .scene = "shot.usda",
            .settings = "/Render/final",
-           .layers = {{.identifier = "shot.usda", .sha1 = "0"}}},
+           .layers = {{.identifier = "shot.usda", .sha1 = "0"}},
+           .color_config = {}},
           checkpoint::CheckpointFrame{
               .time_code = base::quantity::TimeCode(1.0),
               .products =
@@ -385,6 +387,55 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
       << figures.error().message();
   // umbra never deletes a checkpoint it cannot use.
   EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint"));
+}
+
+// A run refuses to resume under another color configuration, and keeps the
+// checkpoint. The passes before and after would hold different colors for one
+// scene.
+//
+// The test takes a real checkpoint of this run. It must record the color
+// configuration of this process. The test changes only the digest of the
+// configuration there, and resumes.
+TEST_F(CheckpointsTest, RefusesToResumeUnderAnotherColorConfiguration) {
+  auto opened = StageRender::Open(scripted::StageOf(8));
+  ASSERT_TRUE(opened.has_value());
+  const std::shared_ptr<StageRender> stage = *std::move(opened);
+  const std::filesystem::path directory = stage->directory();
+  const std::string checkpoint = (directory / "checkpoint").string();
+  {
+    CoordinatorNodeRun run(stage, 1, Cluster::kNo,
+                           WithCheckpoints(directory, std::chrono::hours(1)));
+    FakeRenderNode node(run, 1);
+    ASSERT_TRUE(node.Join().has_value());
+    EXPECT_EQ(node.AwaitFrame(), 0U);
+    EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
+    node.SendFilm(0, 0, 1);
+    EXPECT_EQ(node.Ask(0), (Passes{1, 2}));
+    node.Vanish();
+    ASSERT_FALSE(run.Result().has_value());
+  }
+  auto stored = checkpoint::ReadCheckpoint(checkpoint);
+  ASSERT_TRUE(stored.has_value()) << stored.error().message();
+  const auto config = contract::provenance::ThisColorConfig();
+  ASSERT_TRUE(config.has_value()) << config.error().message();
+  EXPECT_EQ(stored->identity.color_config, *config);
+  stored->identity.color_config.sha1 =
+      "da39a3ee5e6b4b0d3255bfef95601890afd80709";
+  ASSERT_TRUE(
+      checkpoint::WriteCheckpoint(checkpoint, stored->identity, stored->frame)
+          .has_value());
+
+  CoordinatorNodeRun resumed(
+      stage, 1, Cluster::kNo,
+      WithCheckpoints(directory, std::chrono::hours(1), RunStart::kResume));
+  const auto figures = resumed.Result();
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kFailedPrecondition)
+      << figures.error().message();
+  EXPECT_NE(figures.error().message().find("the color configuration changed"),
+            std::string::npos)
+      << figures.error().message();
+  EXPECT_TRUE(std::filesystem::exists(checkpoint));
 }
 
 // A run refuses a checkpoint whose color is not held as umbra holds it. The

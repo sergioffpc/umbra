@@ -596,7 +596,7 @@ its headers. In the order of the drawing:
 | `contract/film` | The film: its layout, the running mean, the ranges of passes that it holds, and how films join. | [src/contract/film/README.md](../src/contract/film/README.md) |
 | `contract/pass` | The sample passes of a product ([ADR 0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)): the counter that devices take batches from, the size of a batch, the blocks that a render node is handed, and the ledger of who holds which pass. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
 | `contract/metric` | What a run measures of itself: the figures of each frame and their JSON, and the hints drawn from them ([ADR 0025](adr/0025-a-run-ends-with-measured-hints.md)). It also names the kinds of device. | [src/contract/metric/README.md](../src/contract/metric/README.md) |
-| `contract/provenance` | A stage's identity: a digest of each of its layers, and one of the OpenColorIO config. A coordinator node compares it with each render node's. A checkpoint records the layers' digests alone. | [src/contract/provenance/README.md](../src/contract/provenance/README.md) |
+| `contract/provenance` | A stage's identity: a digest of each of its layers, and one of the OpenColorIO config. A coordinator node compares it with each render node's. A checkpoint records it too, and a resumed run compares it with its own. | [src/contract/provenance/README.md](../src/contract/provenance/README.md) |
 | `contract/prim` | The render data and the change sets that a device is handed, as views: geometry, instances, cameras, lights, material networks and textures, each prim under its id. | [src/contract/prim/README.md](../src/contract/prim/README.md) |
 | `base/core` | What every file is written with: errors, the safety macros, the marks of single-source code, the owner of a library's handle, and the build. | [src/base/core/README.md](../src/base/core/README.md) |
 | `base/quantity` | The numbers that carry their unit or their role, and how they are written ([ADR 0069](adr/0069-quantities-carry-their-unit.md)). | [src/base/quantity/README.md](../src/base/quantity/README.md) |
@@ -1701,11 +1701,12 @@ one. Every part names the run it is of:
 
 - umbra's version and commit;
 - the scene and the render settings;
-- the SHA-1 of every layer of the stage.
+- the SHA-1 of every layer of the stage;
+- the SHA-1 of the OpenColorIO config, and where it was read from.
 
-It records neither the color configuration nor, since the coordinator node
-reads none, any texture. So a resumed run does not notice when one of them has
-changed.
+It records no texture, since the coordinator node reads none, and no file that
+the OpenColorIO config names. So a resumed run does not notice when one of them
+has changed.
 
 `RunRequest` and `RunFigures` carry all this between the app and the
 coordinator node: `RunRequest::checkpoints` says where and how often,

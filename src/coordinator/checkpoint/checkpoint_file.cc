@@ -5,7 +5,7 @@
 // include/umbra/coordinator/checkpoint/checkpoint_file.h.
 //
 // 1. Write the texts of the header that every part shares: the program, its
-//    commit, the layers and the textures.
+//    commit, the layers, the color configuration and the textures.
 // 2. List the parts. Each product gives one for its counts, then one per var.
 //    Each holds its name, its product's passes and resolution as text, and a
 //    view of its numbers in the frame. No pixel is copied here.
@@ -97,6 +97,13 @@ std::string LayersText(const CheckpointIdentity& identity) {
   return text;
 }
 
+// The color configuration of `identity`: its SHA-1, two spaces, and where it
+// was read from.
+std::string ColorConfigText(const CheckpointIdentity& identity) {
+  return std::format("{}  {}", identity.color_config.sha1,
+                     identity.color_config.source);
+}
+
 // The texture files of `frame`, one line each: size, modification time
 // and path.
 std::string FilesText(const CheckpointFrame& frame) {
@@ -123,8 +130,22 @@ struct RunTexts {
   // (include/umbra/base/core/build.h).
   std::string commit;
   std::string layers;
+  std::string color_config;
   std::string files;
 };
+
+// The texts that every part of the checkpoint of `frame` shares. `identity` is
+// the run.
+RunTexts RunTextsOf(const CheckpointIdentity& identity,
+                    const CheckpointFrame& frame) {
+  return {
+      .software = std::format("umbra {}", identity.build.version),
+      .commit = base::core::Abbreviated(identity.build).commit,
+      .layers = LayersText(identity),
+      .color_config = ColorConfigText(identity),
+      .files = FilesText(frame),
+  };
+}
 
 // What one part holds: a product's var, or its counts, with the texts of
 // the part's header.
@@ -185,6 +206,8 @@ std::vector<base::bridge::oiio::ExrAttribute> AttributesOf(
   attributes.push_back({.name = "umbra:scene", .value = identity.scene});
   attributes.push_back({.name = "umbra:settings", .value = identity.settings});
   attributes.push_back({.name = "umbra:layers", .value = run.layers});
+  attributes.push_back(
+      {.name = "umbra:colorConfig", .value = run.color_config});
   attributes.push_back({.name = "umbra:files", .value = run.files});
   return attributes;
 }
@@ -247,12 +270,7 @@ std::string CanonicalScenePath(std::string_view path) {
 std::expected<base::bridge::oiio::ExrWritten, Error> WriteCheckpoint(
     std::string_view path, const CheckpointIdentity& identity,
     const CheckpointFrame& frame) {
-  const RunTexts run{
-      .software = std::format("umbra {}", identity.build.version),
-      .commit = base::core::Abbreviated(identity.build).commit,
-      .layers = LayersText(identity),
-      .files = FilesText(frame),
-  };
+  const RunTexts run = RunTextsOf(identity, frame);
   // The vectors below view one another: a layer views its var, and a part views
   // its layer and its attributes. A vector that grows may move its elements,
   // and a view of them would then point at freed memory. So each vector is

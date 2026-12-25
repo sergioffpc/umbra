@@ -26,9 +26,10 @@ write it (`src/coordinator/run/checkpoints.h`).
 A run that crashes skips steps 1 to 3. It goes on from the last checkpoint
 written while it rendered.
 
-The identity covers umbra's build, the scene, its render settings and its
-layers. It does not cover the textures or the color configuration, so a change
-to one of them between the two runs goes unnoticed (`resume.h`).
+The identity covers umbra's build, the scene, its render settings, its layers
+and the color configuration. It does not cover the textures, nor the files
+that the color configuration names. A change to one of them between the two runs
+goes unnoticed (`resume.h`).
 
 ## The module
 
@@ -51,7 +52,7 @@ Public headers (`include/umbra/coordinator/checkpoint/`):
   disk.
   - `WriteCheckpoint` writes the file, and `RemoveCheckpoint` removes it.
   - `CheckpointIdentity` is what the file says of its run. The digests of the
-    layers come from `provenance`
+    layers and of the color configuration come from `provenance`
     (`include/umbra/contract/provenance/stage_identity.h`).
   - `CanonicalScenePath` gives every spelling of a scene's path the same path.
 - `resume.h` owns how a run goes on.

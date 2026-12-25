@@ -55,6 +55,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/product/render_product.h"
+#include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/device/pipeline/device.h"
@@ -96,7 +97,8 @@ std::size_t PixelsOf(const std::array<std::int32_t, 2>& size) {
          static_cast<std::size_t>(size.at(1));
 }
 
-// The identity of a run of two layers, one a file and one anonymous.
+// The identity of a run of two layers, one a file and one anonymous. The path
+// of its color configuration holds spaces, which the file must keep.
 CheckpointIdentity RunIdentity() {
   return {
       .build = {.version = "1.4.0", .commit = "8bf805a"},
@@ -109,6 +111,8 @@ CheckpointIdentity RunIdentity() {
               {.identifier = "anon:0x5634:session.usda",
                .sha1 = "a9993e364706816aba3e25717850c26c9cd0d89d"},
           },
+      .color_config = {.source = "/color configs/show  a/aces.ocio",
+                       .sha1 = "84983e441c3bd26ebaae4aa1f95129e5e54670f1"},
   };
 }
 
@@ -214,6 +218,7 @@ void ExpectSameIdentity(const CheckpointIdentity& read,
               written.layers.at(index).identifier);
     EXPECT_EQ(read.layers.at(index).sha1, written.layers.at(index).sha1);
   }
+  EXPECT_EQ(read.color_config, written.color_config);
 }
 
 // A checkpoint reads back exactly as written: the run's identity, and the
@@ -511,9 +516,11 @@ TEST(CheckpointFileTest, RefusesPartsOfTwoFrames) {
 }
 
 // Writes a checkpoint of one part at `path`. The part is of the product
-// `product`. Its header gives the textures as the text `files`.
+// `product`. Its header gives the textures as the text `files`, and the color
+// configuration as the text `color_config`, or not at all when that is none.
 void WriteOnePart(const std::string& path, std::int32_t product,
-                  std::string_view files) {
+                  std::string_view files,
+                  std::optional<std::string_view> color_config) {
   const std::array<std::string_view, 1> channels = {"R"};
   const std::vector<float> pixels(1, 0.5F);
   const std::array<base::bridge::oiio::ExrLayer, 1> layers = {{{
@@ -522,7 +529,7 @@ void WriteOnePart(const std::string& path, std::int32_t product,
       .format = base::bridge::oiio::ChannelFormat::kFloat,
       .pixels = pixels,
   }}};
-  const std::vector<base::bridge::oiio::ExrAttribute> attributes = {
+  std::vector<base::bridge::oiio::ExrAttribute> attributes = {
       {.name = "umbra:product", .value = product},
       {.name = "umbra:var", .value = "depth"},
       {.name = "umbra:resolution", .value = "1 1"},
@@ -533,6 +540,9 @@ void WriteOnePart(const std::string& path, std::int32_t product,
       {.name = "umbra:settings", .value = "/Render/final"},
       {.name = "umbra:files", .value = files},
   };
+  if (color_config.has_value()) {
+    attributes.push_back({.name = "umbra:colorConfig", .value = *color_config});
+  }
   const std::array<base::bridge::oiio::ExrPart, 1> parts = {{{
       .name = "depth",
       .resolution = {1, 1},
@@ -544,17 +554,21 @@ void WriteOnePart(const std::string& path, std::int32_t product,
   ASSERT_TRUE(base::bridge::oiio::WriteMultipartExr(path, parts).has_value());
 }
 
+// A color configuration as a checkpoint's header gives it.
+constexpr std::string_view kColorConfig =
+    "84983e441c3bd26ebaae4aa1f95129e5e54670f1  /configs/aces.ocio";
+
 // A file holds no more products than parts. So a product's index beyond
 // the parts is refused, rather than given room. The memory of two billion
 // products is more than any machine has.
 TEST(CheckpointFileTest, RefusesAProductBeyondItsParts) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
-  WriteOnePart(path, 0, "");
+  WriteOnePart(path, 0, "", kColorConfig);
   EXPECT_TRUE(ReadCheckpoint(path).has_value());
 
   for (const std::int32_t product : {1, 2'000'000'000}) {
-    WriteOnePart(path, product, "");
+    WriteOnePart(path, product, "", kColorConfig);
 
     const auto stored = ReadCheckpoint(path);
 
@@ -572,13 +586,40 @@ TEST(CheckpointFileTest, RefusesATextureWithoutItsSizeAndTime) {
   const std::string path = (scratch.path() / "checkpoint").string();
   for (const std::string_view files :
        {"/textures/wood.exr", "1048576 /textures/wood.exr"}) {
-    WriteOnePart(path, 0, files);
+    WriteOnePart(path, 0, files, kColorConfig);
 
     const auto stored = ReadCheckpoint(path);
 
     ASSERT_FALSE(stored.has_value()) << files;
     EXPECT_EQ(stored.error().code(), ErrorCode::kUnavailable);
   }
+}
+
+// A checkpoint whose header names no color configuration is of another build.
+// It still reads, so that the resume can be refused by naming that build.
+TEST(CheckpointFileTest, ReadsACheckpointWithoutAColorConfiguration) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  WriteOnePart(path, 0, "", std::nullopt);
+
+  const auto stored = ReadCheckpoint(path);
+
+  ASSERT_TRUE(stored.has_value()) << stored.error().message();
+  EXPECT_EQ(stored->identity.build.version, "1.4.0");
+  EXPECT_EQ(stored->identity.color_config, contract::provenance::ColorConfig());
+}
+
+// The text of a color configuration must give the digest before the source. A
+// text of the source alone is refused.
+TEST(CheckpointFileTest, RefusesAColorConfigurationWithoutItsDigest) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  WriteOnePart(path, 0, "", "/configs/aces.ocio");
+
+  const auto stored = ReadCheckpoint(path);
+
+  ASSERT_FALSE(stored.has_value());
+  EXPECT_EQ(stored.error().code(), ErrorCode::kUnavailable);
 }
 
 // RemoveCheckpoint removes the checkpoint and its temporary file, and keeps

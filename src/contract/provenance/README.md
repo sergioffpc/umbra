@@ -21,8 +21,8 @@ These modules use the identity:
 - `protocol` holds the message that carries the identity;
 - `run` compares the identity with the coordinator node's, and refuses the
   render node when they differ;
-- `checkpoint` records the digests of the layers, and not the color
-  configuration. A stopped render goes on only when the layers are the same.
+- `checkpoint` records the digests of the layers and of the color
+  configuration. A stopped render goes on only when they are the same.
 
 Public headers (`include/umbra/contract/provenance/`):
 
