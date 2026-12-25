@@ -1324,6 +1324,26 @@ joins, with its devices:
 Render node 2 (render-02) joined, with 2 devices
 ```
 
+When a render node needs 30 s or more to open the scene, the coordinator node
+warns of it. It warns again after 1 min, 2 min, 4 min and so on, until the
+render node joins:
+
+```text
+warning: render node 2 (render-02) is still opening the stage after 30.00 s
+```
+
+The scene may be large, or its files may come from a slow disk or network. Or
+the render node may hang, for example on a file that never answers. The
+coordinator node cannot tell the two apart. So it goes on waiting, and gives up
+on nobody for this. The render node that `umbra render` starts on its own
+machine is no exception.
+
+To see where the render node hangs, send SIGUSR1 to its process, on its machine
+(see [Where umbra is working](diagnostics.md#where-umbra-is-working)). If an
+`umbra join` hangs there, end it with two Ctrl-C or two SIGTERM. At the first,
+it still waits for the scene to open. When other render nodes are in the run,
+they render on without it.
+
 Each render node asks the coordinator node for sample passes as its devices
 need them. From time to time, it sends back what they rendered, as a
 **partial film**: for each pixel, the mean of the samples that it rendered

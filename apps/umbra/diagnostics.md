@@ -882,7 +882,9 @@ then says that it lost the render node.
 
 A render may seem stuck, or slower than it should be. Send it the signal
 SIGUSR1 to see what it is doing. umbra writes on stderr where each of its
-threads is, and goes on as if nothing had happened:
+threads is, and goes on as if nothing had happened. It is also how to see where
+a render node hangs, when the coordinator node warns that it `is still opening
+the stage` (see [Clusters](README.md#clusters)):
 
 ```sh
 kill -USR1 <pid>

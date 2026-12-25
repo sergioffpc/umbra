@@ -28,14 +28,17 @@
 //    and it was last heard more than kSilence ago. That counts from the moment
 //    when the run is posted to it
 //    (docs/adr/0077-a-hello-names-the-render-nodes-host.md).
-// 5. Heartbeats. The heartbeat thread reads the clock every kBeatPoll. When a
+// 5. Slow stages. The same look warns of a joining render node that is not
+//    silent, when a line is due. It does so only when nothing is waiting to be
+//    read, since a kReady that waits says that the stage is open.
+// 6. Heartbeats. The heartbeat thread reads the clock every kBeatPoll. When a
 //    second has passed since the last heartbeat, it posts one to each render
 //    node that was sent the run. It finds them in reached_, which has a lock of
 //    its own. So it never reads the state of the round.
-// 6. Watching the sends. Every kWatch, the send watch looks at each outbox. An
+// 7. Watching the sends. Every kWatch, the send watch looks at each outbox. An
 //    outbox closes its connection when nothing of its sends has moved for more
 //    than kSilence. The next look at the connection finds it closed.
-// 7. States. A render node goes from joining to accepted in Join, and from
+// 8. States. A render node goes from joining to accepted in Join, and from
 //    accepted to gone in Remove, and never back:
 //
 //   joining ──Join──▶ accepted ──Remove──▶ gone
@@ -65,6 +68,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/plural.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
@@ -146,6 +150,22 @@ void PostHeartbeatWaits(const Member& member,
   if (const auto heartbeat = network::protocol::ReadHeartbeat(received.payload);
       heartbeat.has_value()) {
     PostWaits(member, *heartbeat);
+  }
+}
+
+// Warns that `member` is still opening its stage, when it is joining and a line
+// is due at `now`. Sets when the next line is due: the first doubling of
+// kSlowStage that is still to come.
+void WarnOfSlowStage(Member& member,
+                     std::chrono::steady_clock::time_point now) {
+  const auto joining = now - member.joining_since;
+  if (member.state != Member::State::kJoining || joining < member.slow_after) {
+    return;
+  }
+  UMBRA_LOG_WARNING(kCluster, "{} is still opening the stage after {}",
+                    member.Name(), base::diagnostic::FormatDuration(joining));
+  while (member.slow_after <= joining) {
+    member.slow_after *= 2;
   }
 }
 
@@ -271,10 +291,12 @@ std::optional<MemberEvent> Members::Look(std::size_t position) {
       member.link.control->Receive(std::chrono::milliseconds(0));
   if (received.has_value() && received->status == ReceiveStatus::kTimedOut) {
     // Silence is judged only once nothing is waiting. See liveness.h.
-    if ((*clock_)() - member.heard <= network::protocol::kSilence) {
-      return std::nullopt;
+    const auto now = (*clock_)();
+    if (now - member.heard > network::protocol::kSilence) {
+      return Silent(position);
     }
-    return Silent(position);
+    WarnOfSlowStage(member, now);
+    return std::nullopt;
   }
   if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
     return Lost(position);
@@ -354,14 +376,16 @@ void Members::Admit(network::transport::Link link) {
   member->figures.number = member->link.render_node;
   member->figures.host = member->link.host;
   member->outbox.emplace(*member->link.control, *clock_, member->Name());
+  // The render node beats from the run on, so its silence counts from now. So
+  // does the time that it is joining.
+  member->heard = (*clock_)();
+  member->joining_since = member->heard;
   // A send of the run that fails closes the connection. The next look at it
   // then forgets the render node, with the outbox's reason.
   Send(*member, run_);
   UMBRA_LOG_DEBUG(kCluster, "join: {} connected from {}, posted the run",
                   member->Name(),
                   network::transport::FormatEndpoint(member->link.peer));
-  // The render node beats from the run on, so its silence counts from now.
-  member->heard = (*clock_)();
   {
     const std::scoped_lock lock(reached_mutex_);
     reached_.push_back(member.get());

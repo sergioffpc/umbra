@@ -60,7 +60,10 @@
 //    settings and the frames.
 // 3. The render node opens the stage, which may take minutes. It sends
 //    heartbeats meanwhile, so it is not taken for lost. So does the coordinator
-//    node, from the run on.
+//    node, from the run on. The coordinator node warns of a render node that is
+//    still opening the stage after 30 s, and ever more rarely after that. The
+//    run waits for that render node all the same
+//    (src/coordinator/run/members.h).
 // 4. The render node says that it is ready, with the identity of the stage that
 //    it opened (kReady).
 // 5. The coordinator node compares the identity with its own. If they are
@@ -421,14 +424,14 @@ struct RunFigures {
 // write does, and gives up the frame that renders meanwhile. The checkpoint
 // holds the frame that failed, so the run resumes there.
 //
-// `clock` times the films, the silence of the render nodes and the interval of
-// the checkpoints. The function logs:
+// `clock` times the films, the silence of the render nodes, their slow stages
+// and the interval of the checkpoints. The function logs:
 //
 // - at debug, each T that changes;
 // - at info, each render node that joins, or leaves as it was asked to, and
 //   each product written;
 // - at warning, each render node that is refused, cannot open the stage, is
-//   lost, or leaves for a problem.
+//   lost, leaves for a problem, or is slow to open the stage.
 //
 // It fails with:
 //
