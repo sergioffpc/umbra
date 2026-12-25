@@ -36,6 +36,22 @@
 //   counts too.
 // - For the received bytes, it is the render's time, because the partial films
 //   arrive all along it.
+//
+// Sampled waits. Linux misses most waits on a FUSE or virtiofs mount, so umbra
+// also samples those of its own threads
+// (include/umbra/base/machine/thread_wait.h). A report holds the sampled times
+// beside the time that Linux gives. They may count the same wait, so they do
+// not add up. The text shows the largest of them as the time blocked. The JSON
+// of the totals keeps the time that Linux gives, as the report names it.
+//
+// The mark. The time blocked is marked when it is a large part of its phase, or
+// when a hint names it (apps/umbra/stats_marks.h). For a sum, both times are
+// summed: the time blocked, and the time of the loads or the writes. A mark
+// asks for a phase of a second or more. For a sum, that is the mean time of a
+// load or a write. So many short writes earn no mark by adding up:
+//
+//   4 writes of 0.4 s, each blocked 0.15 s
+//     38% of the time is blocked, but the mean write takes 0.4 s: no mark
 
 #pragma once
 
@@ -57,8 +73,18 @@ namespace umbra::stats {
 // The IO of a load or a write, or their sum. Each figure is absent when no
 // report holds it.
 struct PhaseIo {
-  // The time blocked on IO.
+  // The time blocked on IO, as Linux gives it. The JSON of the totals holds it.
   std::optional<Seconds> blocked;
+  // The time blocked on IO that the text shows: `blocked`, or a sampled time
+  // that is larger.
+  std::optional<Seconds> waited;
+  // The time of the loads or the writes whose `waited` is known.
+  std::optional<Seconds> time;
+  // How many loads or writes `time` sums.
+  std::uint64_t phases = 0;
+  // Whether a hint says that the load or the write was blocked on IO. Over a
+  // sum, whether a hint says so of any of them.
+  Attention hinted = Attention::kNormal;
   // The bytes read from the disk.
   std::optional<base::quantity::Bytes> read_bytes;
   // The bytes written to the disk.
@@ -86,17 +112,22 @@ struct IoFigure {
   std::string_view name;
   // Its label on a line of text: "load read".
   std::string_view label;
-  // Its value, when it is a time.
+  // Its value in the JSON, when it is a time.
   std::optional<Seconds> time;
+  // Its value on a line of text, when it is a time (PhaseIo::waited).
+  std::optional<Seconds> text_time;
   // Its value, when it is a size.
   std::optional<base::quantity::Bytes> bytes;
+  // Whether it is marked. A size never is.
+  Attention attention = Attention::kNormal;
 };
 
 // How many figures a FrameIo has: the 5 of the load, the 5 of the write, and
 // the bytes received.
 inline constexpr std::size_t kIoFigures = 11;
 
-// The IO of `phase`, a `load` or a `write` of a report.
+// The IO of `phase`, a `load` or a `write` of a report. The phase does not hold
+// the frame's hints, so `hinted` stays kNormal.
 [[nodiscard]] PhaseIo PhaseIoOf(const base::bridge::json::Value& phase);
 
 // The IO of the frame that `report` reports.
@@ -123,7 +154,11 @@ void Accumulate(FrameIo& sum, const FrameIo& frame);
 //
 //   blocked 312 ms, 1,204 major faults, 41 MiB read, 0 B written,
 //   137.8 MB/s while blocked
-[[nodiscard]] std::string IoLine(const PhaseIo& phase,
+//
+// The time blocked is marked as `lines` draws its marks. No counter holds the
+// bytes of a FUSE or virtiofs mount. So a phase that was blocked there and
+// moved no byte that is counted has no rate either.
+[[nodiscard]] std::string IoLine(const Lines& lines, const PhaseIo& phase,
                                  std::optional<std::uint64_t> major_faults);
 
 }  // namespace umbra::stats

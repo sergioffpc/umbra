@@ -472,6 +472,78 @@ jq '.render_seconds' output/scene/final/1-24/stats.*.json   # each frame's rende
 jq -s 'map(.render_seconds) | add' output/scene/final/*/stats.*.json   # over every run
 ```
 
+### The marks of `umbra stats`
+
+On a terminal, `umbra stats` draws in reverse video the figures that say
+something waited or went wrong. It is the mark of the live progress (see [The
+bottleneck's mark](#the-bottlenecks-mark)). A figure is marked for one of
+three reasons.
+
+**It waited for a large part of its phase.** The wait took 25% of the phase or
+more, and the phase took 1 s or more:
+
+| Figure | Its phase |
+| --- | --- |
+| A device's `waiting` | The frame's render, `render_seconds`. The percentage on the line is of the render node's time on the frame, which also holds the sync and the commit, so it may be a little lower. |
+| `blocked` of a `load IO` line | That load. |
+| `blocked` of a `write IO` line | That product's write. |
+| `memory stalled` and `throttled` of a render node's `system` line | The render node's time on the frame. `throttled` adds up the CPUs that the limit stopped, so it may reach 25% with each CPU stopped for less. |
+
+**Something went wrong.** These are marked whenever they show: a lost render
+node, a device that sat out, and the passes returned.
+
+**A hint names it**, whatever its share (see [Hints at the end of a
+run](#hints-at-the-end-of-a-run)):
+
+| Rule | Figure marked |
+| --- | --- |
+| `load-io`, `write-io` | `blocked`, of the load or the write |
+| `memory-limit` | the memory limits reached |
+| `memory-stall` | `memory stalled` |
+| `cpu-limit` | `throttled` |
+| `device-share` | the device's passes |
+| `network-buffer` | `film wait` |
+| `film-interval` | `cost`, on the render node's `films` line |
+| `too-few-passes` | `samples per pixel`, in a frame of one product, where they are the frame's passes |
+
+Two render nodes on one host have the same name in a hint. umbra then compares
+the figures of the hint with those of each render node, and marks the one that
+has them. When both have them, or neither, it marks none. It finds the product
+of a `write-io` hint in the same way.
+
+The text does not show the figures of the other rules, such as those of a
+checkpoint or of a device's slowed clocks. Nor does it show the coordinator
+node's own machine. A hint about one of them marks nothing, and its text still
+ends the figures.
+
+A value that is high and normal is never marked: the shares of the render, the
+denoise and the write, the memory in use, the uncounted memory, and the
+throughputs.
+
+**The time blocked** on these lines is the larger of `blocked_seconds` and the
+two sampled times, `sampled_disk_blocked_seconds` and
+`sampled_network_blocked_seconds` (see [Sampled waits](#sampled-waits)). A load
+from a FUSE or virtiofs mount may have 0 s of the first and 4 s of the others.
+The text then says `blocked 4.00 s`, with or without marks. No counter holds the
+bytes of such a mount, so the line has no rate when it shows no bytes. `--json`
+keeps the figures apart, and its totals sum `blocked_seconds` alone.
+
+**Several frames** show the time blocked of all their loads, and of all their
+writes. It is marked when it is 25% of their summed time or more, and they took
+1 s or more on average. Four writes of 0.4 s, each blocked 0.15 s, have no mark.
+A hint of any of the frames marks it too.
+
+**A comparison** marks `load blocked` and `write blocked` in the same way, over
+every render node and product. It marks a device's `waiting` when one of the
+devices of that name waited for 25% of the render or more. Each run's value has
+its own mark: `waiting: [3.00 s] (was 200 ms, +1400%)`. The `*` of a comparison
+means something else: the time of a phase changed.
+
+The marks show only when stdout is a terminal. Through a pipe or into a file,
+the text is the same without them. `NO_COLOR` does not turn them off.
+
+### When the file is written
+
 The coordinator node writes the report of a frame while the next frame
 renders. It writes the file once both of these hold:
 
@@ -492,6 +564,8 @@ soon after a frame may spoil or lose the file of that frame. A resumed render
 does not need it, but `umbra stats` refuses an empty one: remove it then. When
 a file cannot be written, umbra says so on stderr, and the render goes on. No
 file holds the totals of a run: add up those of its frames.
+
+### The fields of the file
 
 Each file says which run it measured, in `run`: umbra's version, commit and
 build type, the scene and the render settings. `build_type` is `Release` for a

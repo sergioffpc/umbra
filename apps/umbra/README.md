@@ -816,13 +816,15 @@ measured of it. The words of the lines are these:
   node loads the stage. It converts the prims that changed into its own form,
   which is the sync. Then each device copies them into its memory, which is
   the commit.
-- `load IO` and `write IO`: the time blocked on reads and writes, and the
-  bytes they moved. A major fault is a part of a file that the program needed
-  in memory and that had to come from the disk. When the machine has network
-  mounts (NFS or SMB) that moved bytes, the line ends with them:
-  `1.2 GiB read from network mounts, 4 MiB written to network mounts`. They
-  are the machine's, so another process's bytes on the same mounts count too.
-  A line may also end with a rate: the bytes moved over the time blocked.
+- `load IO` and `write IO`: the time blocked on reads and writes, and the bytes
+  they moved. The time is the larger of what Linux measures and what umbra
+  samples itself on some mounts (see [Sampled
+  waits](diagnostics.md#sampled-waits)). A major fault is a part of a file that
+  the program needed in memory and that had to come from the disk. When the
+  machine has network mounts (NFS or SMB) that moved bytes, the line ends with
+  them: `1.2 GiB read from network mounts, 4 MiB written to network mounts`.
+  They are the machine's, so another process's bytes on the same mounts count
+  too. A line may also end with a rate: the bytes moved over the time blocked.
 - `prims`: the prims synced of each type, each with its work summed over the
   threads that work at once. A type with no prim synced is left out.
 - `peak RSS`: the most memory that the process has held since it started. RSS
@@ -846,6 +848,19 @@ measured of it. The words of the lines are these:
   after a bounce off a surface, and toward a light (`shadow`). More rays per
   sample mean longer paths.
 - `waiting`: the time that the device had no pass to render.
+
+On a terminal, the figures that say something waited or went wrong are drawn
+in reverse video, so that the eye finds them first. Here `[...]` stands for
+it:
+
+```text
+  Device gpu0 (gpu): fits
+    waiting: [3.00 s (30%)]
+```
+
+[The marks of `umbra stats`](diagnostics.md#the-marks-of-umbra-stats) lists the
+figures, and says when each is marked. Through a pipe or into a file, the text
+has no marks.
 
 A rate over no time is left out. [Reporting a render's
 figures](diagnostics.md#reporting-a-renders-figures) says exactly what each

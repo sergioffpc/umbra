@@ -23,6 +23,7 @@
 #include <string_view>
 #include <variant>
 
+#include "figure_marks.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/number_format.h"
@@ -211,6 +212,14 @@ std::string BuildOf(const Value& report) {
   return details.empty()
              ? std::format("umbra {}", Text(*run, "umbra"))
              : std::format("umbra {} ({})", Text(*run, "umbra"), details);
+}
+
+std::string Lines::Mark(std::string figure, Attention attention) const {
+  if (figure.empty() || style_ == MarkStyle::kNone ||
+      attention == Attention::kNormal) {
+    return figure;
+  }
+  return diagnostics::Marked(figure);
 }
 
 Rays& Rays::operator+=(const Rays& other) {

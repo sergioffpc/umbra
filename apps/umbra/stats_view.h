@@ -55,6 +55,10 @@
 //
 // The numbers are written as in the log
 // (include/umbra/base/diagnostic/number_format.h).
+//
+// On a terminal, the text marks the figures that say something waited or went
+// wrong (apps/umbra/stats_marks.h). With MarkStyle::kNone, it is the same
+// text without the marks.
 
 #pragma once
 
@@ -65,6 +69,7 @@
 #include <string>
 #include <string_view>
 
+#include "stats_fields.h"
 #include "stats_files.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
@@ -77,19 +82,21 @@ namespace umbra::stats {
 // The text of the frame that `report` reports, ending with a newline. `node` is
 // the number of a render node. With it, the text shows the run, the frame's
 // heading and that render node alone. Fails with kInvalidArgument, naming the
-// render nodes there are, when the frame has no render node `node`.
+// render nodes there are, when the frame has no render node `node`. `marks`
+// says how the figures that deserve attention are drawn.
 [[nodiscard]] std::expected<std::string, base::core::Error> FrameText(
-    const base::bridge::json::Value& report, std::optional<std::uint64_t> node);
+    const base::bridge::json::Value& report, std::optional<std::uint64_t> node,
+    MarkStyle marks);
 
 // The text of a run of several frames, ending with a newline: the run's
 // totals, the spread of its frames' times, and one hint for each rule the
 // frames fired. `frames` holds one frame at least. Under the frames'
 // heading, one line names each of `not_completed`, with the frames it has
 // written: "runs not completed: 25-48 (12 of 24 frames)". There is no
-// such line when `not_completed` is empty.
+// such line when `not_completed` is empty. `marks` is as for FrameText.
 [[nodiscard]] std::string RunText(
     std::span<const FrameFile> frames,
-    std::span<const RunNotCompleted> not_completed);
+    std::span<const RunNotCompleted> not_completed, MarkStyle marks);
 
 // The reports of `frames` joined into one object, for a script. It holds
 // `frames`, the reports as they were read, in order, and `totals`:

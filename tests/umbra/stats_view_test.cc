@@ -35,6 +35,7 @@
 #include <utility>
 #include <vector>
 
+#include "stats_fields.h"
 #include "stats_files.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
@@ -48,6 +49,7 @@ using ::umbra::base::quantity::FrameCount;
 using ::umbra::stats::FrameFile;
 using ::umbra::stats::FrameText;
 using ::umbra::stats::JoinedReport;
+using ::umbra::stats::MarkStyle;
 using ::umbra::stats::RunNotCompleted;
 using ::umbra::stats::RunText;
 
@@ -142,7 +144,8 @@ bool HasLine(std::string_view text, std::string_view line) {
 // One frame shows every section, and each figure in its place. What is zero or
 // absent shows no line: the frame synced no instancer, and diced no mesh.
 TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
-  const auto text = FrameText(Parsed(Report("null", 9.34)), std::nullopt);
+  const auto text =
+      FrameText(Parsed(Report("null", 9.34)), std::nullopt, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   for (const std::string_view line : {
            "Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0",
@@ -208,7 +211,7 @@ TEST(StatsViewTest, ADeviceWithoutRaysShowsNoRaysLine) {
           ""),
       R"(,"rays":{"camera":67108864,"bounce":134217728,"shadow":67108864}})",
       "}");
-  const auto text = FrameText(Parsed(report), std::nullopt);
+  const auto text = FrameText(Parsed(report), std::nullopt, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_FALSE(text->contains("rays")) << *text;
   EXPECT_TRUE(HasLine(*text, "    waiting: 933 ms (10%)")) << *text;
@@ -230,7 +233,7 @@ TEST(StatsViewTest, TheIoLinesShowTheBytesOfNetworkMounts) {
       report, kWriteIo,
       R"("read_bytes":0,"written_bytes":1875968,"network_read_bytes":0,)"
       R"("network_written_bytes":1875968})");
-  const auto text = FrameText(Parsed(report), std::nullopt);
+  const auto text = FrameText(Parsed(report), std::nullopt, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   for (const std::string_view line : {
            "  load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written, "
@@ -254,7 +257,7 @@ TEST(StatsViewTest, TheDicingLineCountsTheCageTriangles) {
                R"("cpu_seconds":0.0,"cage_triangles":0,"triangles":0})",
                R"("dicing":{"meshes":2,"work_seconds":0.0,"seconds":0.0,)"
                R"("cpu_seconds":0.0,"cage_triangles":1536,"triangles":24576})");
-  const auto text = FrameText(Parsed(report), std::nullopt);
+  const auto text = FrameText(Parsed(report), std::nullopt, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_NE(text->find("2 meshes"), std::string::npos) << *text;
   EXPECT_NE(text->find("1,536 cage triangles, 24,576 triangles"),
@@ -269,7 +272,7 @@ TEST(StatsViewTest, TheScenesFileSystemShowsItsKind) {
                R"("scene_file_system":null,"scene_file_system_kind":null)",
                R"("scene_file_system":"virtiofs",)"
                R"("scene_file_system_kind":"other")");
-  const auto text = FrameText(Parsed(report), std::nullopt);
+  const auto text = FrameText(Parsed(report), std::nullopt, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(HasLine(*text, "  scene file system: virtiofs, other mount"))
       << *text;
@@ -286,7 +289,7 @@ TEST(StatsViewTest, TheIoLinesLeaveOutNullOrZeroNetworkBytes) {
       report, kWriteIo,
       R"("read_bytes":0,"written_bytes":1875968,"network_read_bytes":null,)"
       R"("network_written_bytes":null})");
-  const auto text = FrameText(Parsed(report), std::nullopt);
+  const auto text = FrameText(Parsed(report), std::nullopt, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(HasLine(*text,
                       "  load IO: blocked 0 ms, 0 major faults, 0 B read, "
@@ -305,7 +308,7 @@ TEST(StatsViewTest, AnIoLineShowsItsThroughputWhileBlocked) {
   const std::string report = Replaced(
       Report("null", 9.34), R"("compression":"zip","blocked_seconds":null,)",
       R"("compression":"zip","blocked_seconds":0.5,)");
-  const auto text = FrameText(Parsed(report), std::nullopt);
+  const auto text = FrameText(Parsed(report), std::nullopt, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(HasLine(*text,
                       "  write IO: blocked 500 ms, 0 major faults, 0 B read, "
@@ -318,7 +321,7 @@ TEST(StatsViewTest, TheFilmsLineHasNoRateOverNoTime) {
   const std::string report =
       Replaced(Report("null", 9.34), R"("render_seconds":8.5,)",
                R"("render_seconds":0.0,)");
-  const auto text = FrameText(Parsed(report), std::nullopt);
+  const auto text = FrameText(Parsed(report), std::nullopt, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(HasLine(*text,
                       "  films: 9 films, 108 MiB received, target 1.00 s, "
@@ -332,7 +335,7 @@ TEST(StatsViewTest, TheFilmsLineHasNoTimePerFilmWithoutFilms) {
       Replaced(Report("null", 9.34), R"("films":9,"received_bytes":113256833,)",
                R"("films":0,"received_bytes":1024,)"),
       R"("film_seconds":0.021,)", R"("film_seconds":null,)");
-  const auto text = FrameText(Parsed(report), std::nullopt);
+  const auto text = FrameText(Parsed(report), std::nullopt, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(HasLine(*text,
                       "  films: 0 films, 1 KiB received, 120.5 B/s, "
@@ -343,8 +346,8 @@ TEST(StatsViewTest, TheFilmsLineHasNoTimePerFilmWithoutFilms) {
 // A render node that was lost sent no figures of its own. It shows its passes,
 // those that came back, and its films, without a rate or a time per film.
 TEST(StatsViewTest, ALostRenderNodeShowsTheCoordinatorNodesMeasuresAlone) {
-  const auto text =
-      FrameText(Parsed(Report("1001", 9.34, kLostNode)), std::nullopt);
+  const auto text = FrameText(Parsed(Report("1001", 9.34, kLostNode)),
+                              std::nullopt, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(HasLine(*text, "Frame 1001: 9.34 s")) << *text;
   EXPECT_TRUE(
@@ -362,8 +365,8 @@ TEST(StatsViewTest, ALostRenderNodeShowsTheCoordinatorNodesMeasuresAlone) {
 // With --node=2, the text has the run, the frame and render node 2, and nothing
 // else.
 TEST(StatsViewTest, NodeKeepsOneRenderNode) {
-  const auto text =
-      FrameText(Parsed(Report("1001", 9.34, kLostNode)), std::uint64_t{2});
+  const auto text = FrameText(Parsed(Report("1001", 9.34, kLostNode)),
+                              std::uint64_t{2}, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_EQ(*text,
             "Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0\n"
@@ -377,8 +380,8 @@ TEST(StatsViewTest, NodeKeepsOneRenderNode) {
 // A --node that the frame does not have is refused, and the error lists those
 // it has.
 TEST(StatsViewTest, NodeNamesTheRenderNodesThereAre) {
-  const auto text =
-      FrameText(Parsed(Report("1001", 9.34, kLostNode)), std::uint64_t{3});
+  const auto text = FrameText(Parsed(Report("1001", 9.34, kLostNode)),
+                              std::uint64_t{3}, MarkStyle::kNone);
   ASSERT_FALSE(text.has_value());
   EXPECT_EQ(text.error().code(), ErrorCode::kInvalidArgument);
   EXPECT_EQ(text.error().message(),
@@ -393,7 +396,7 @@ TEST(StatsViewTest, ARunShowsItsTotalsAndTheSpreadOfItsFrames) {
       Report("1", 10.0, {}, kHint),
       Report("2", 12.0, {}, kHint),
   });
-  EXPECT_EQ(RunText(frames, {}),
+  EXPECT_EQ(RunText(frames, {}, MarkStyle::kNone),
             "Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0\n"
             "Frames 1 to 2: 2 frames in 22.00 s\n"
             "  render: 17.00 s (77%), 8.50 s per frame\n"
@@ -428,7 +431,7 @@ TEST(StatsViewTest, ARunNamesItsRunsNotCompleted) {
       {.name = "25-48", .written = FrameCount(12), .frames = FrameCount(24)},
       {.name = "49-49", .written = FrameCount(0), .frames = FrameCount(1)},
   };
-  const std::string text = RunText(frames, not_completed);
+  const std::string text = RunText(frames, not_completed, MarkStyle::kNone);
   EXPECT_TRUE(
       text.contains("Frames 1 to 25: 2 frames in 22.00 s\n"
                     "  runs not completed: 25-48 (12 of 24 frames), "
@@ -456,7 +459,7 @@ TEST(StatsViewTest, ARunShowsTheHintsOfARuleOnceFromItsSlowestFrame) {
                   Report("3", 11.0),
                   Report("4", 9.0, {}, PressureHint("50 ms")),
               }),
-              {});
+              {}, MarkStyle::kNone);
   EXPECT_TRUE(HasLine(text, "hint: umbra's threads waited for a CPU 700 ms"))
       << text;
   EXPECT_FALSE(text.contains("100 ms")) << text;
@@ -476,7 +479,7 @@ TEST(StatsViewTest, ARunNamesTheFramesOverOneAndAHalfTimesTheMedian) {
                                        Report("4", 15.0),
                                        Report("5", 10.0),
                                    }),
-                                   {});
+                                   {}, MarkStyle::kNone);
   EXPECT_TRUE(HasLine(text, "  frames over 1.5× the median: 2")) << text;
 }
 
@@ -487,7 +490,7 @@ TEST(StatsViewTest, ARunNamesEightOutliersAndCountsTheRest) {
   for (int frame = 1; frame <= 21; ++frame) {
     reports.push_back(Report(std::to_string(frame), frame <= 11 ? 1.0 : 9.0));
   }
-  const std::string text = RunText(Frames(reports), {});
+  const std::string text = RunText(Frames(reports), {}, MarkStyle::kNone);
   EXPECT_TRUE(
       HasLine(text,
               "  frames over 1.5× the median: 12, 13, 14, 15, 16, 17, 18, 19"
@@ -513,7 +516,8 @@ std::vector<FrameFile> FramesWithANetworkLoad() {
 // The total has the network bytes of the one frame that holds any. The rate is
 // over the 500 ms blocked: 1.2 GiB and 4 MiB in half a second are 2.6 GB/s.
 TEST(StatsViewTest, ARunSumsTheBytesOfNetworkMounts) {
-  const std::string text = RunText(FramesWithANetworkLoad(), {});
+  const std::string text =
+      RunText(FramesWithANetworkLoad(), {}, MarkStyle::kNone);
   EXPECT_TRUE(HasLine(text,
                       "  load IO: blocked 500 ms, 0 B read, 0 B written, "
                       "1.2 GiB read from network mounts, "

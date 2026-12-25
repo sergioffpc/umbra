@@ -15,6 +15,8 @@
 
 #include "commands/stats.h"
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
@@ -36,6 +38,7 @@
 #include "commands/command.h"
 #include "frames.h"
 #include "stats_compare.h"
+#include "stats_fields.h"
 #include "stats_files.h"
 #include "stats_view.h"
 #include "umbra/base/bridge/json/json.h"
@@ -311,6 +314,14 @@ std::expected<void, Error> PrintJson(std::span<const FrameFile> frames) {
   return {};
 }
 
+// How the text draws the figures that deserve attention. It marks them when
+// stdout is a terminal. A pipe or a file gets no escape sequence. NO_COLOR,
+// which asks for no colors, leaves the marks, since they have none.
+stats::MarkStyle StdoutMarks() {
+  return isatty(STDOUT_FILENO) == 1 ? stats::MarkStyle::kReverse
+                                    : stats::MarkStyle::kNone;
+}
+
 // Prints `frames` of `joined`, as `request` asks. Fails with
 // kInvalidArgument for a --node with several frames, or a render node the
 // frame lacks.
@@ -321,7 +332,8 @@ std::expected<void, Error> PrintStats(const StatsRequest& request,
     return PrintJson(frames);
   }
   if (frames.size() == 1) {
-    const auto text = stats::FrameText(frames.front().report, request.node);
+    const auto text =
+        stats::FrameText(frames.front().report, request.node, StdoutMarks());
     if (!text.has_value()) {
       return std::unexpected(text.error());
     }
@@ -332,7 +344,7 @@ std::expected<void, Error> PrintStats(const StatsRequest& request,
     return std::unexpected(StatsUsage(
         "--node shows one frame; choose it with --frame among several"));
   }
-  std::print("{}", stats::RunText(frames, joined.not_completed));
+  std::print("{}", stats::RunText(frames, joined.not_completed, StdoutMarks()));
   return {};
 }
 
@@ -353,7 +365,7 @@ std::expected<void, Error> PrintComparison(const StatsRequest& request,
     std::print("{}\n", *text);
     return {};
   }
-  const auto text = stats::CompareText(base, current);
+  const auto text = stats::CompareText(base, current, StdoutMarks());
   if (!text.has_value()) {
     return std::unexpected(text.error());
   }
