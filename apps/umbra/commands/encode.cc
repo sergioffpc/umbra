@@ -146,7 +146,8 @@ struct EncodePlan {
 };
 
 // The plan of `request`. PlanEncode reads the scene's render settings. It
-// finds the completed run directories, and each product's frames in them.
+// finds the run directories, and each product's frames in them. A run that has
+// not completed is refused.
 // It checks all of them before anything is encoded. On failure, PlanEncode
 // reports the error and returns the exit status. Settings that the name
 // does not choose, and refused runs or frames, are usage errors. A scene or
@@ -159,7 +160,7 @@ std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
   const std::filesystem::path settings =
       coordinator::directory::SettingsDirectory(request.root, request.scene,
                                                 plan->settings);
-  const auto runs = coordinator::directory::CompletedRuns(
+  const auto runs = coordinator::directory::RunsWithoutCheckpoint(
       settings, request.root,
       SceneCommand("render", request.scene, request.settings, request.root));
   if (!runs.has_value()) {

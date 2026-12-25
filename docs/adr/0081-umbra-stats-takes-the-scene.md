@@ -37,8 +37,9 @@ frames. One frame joined shows its detail, and several show their totals.
   `umbra encode`'s: it lists the frames and the directories of each, and
   says to delete the run directory that does not belong. `umbra stats`
   never picks one.
-- A run that holds a checkpoint is suspended, failed or still rendering. It
-  joins with the frames whose stats files exist. One line of the totals
+- A run that holds a checkpoint is suspended, failed or still rendering. A
+  run that lacks the stats file of a frame has not completed either (#1335).
+  Each joins with the frames whose stats files exist. One line of the totals
   names each such run and how many of its frames have a stats file:
 
   ```text

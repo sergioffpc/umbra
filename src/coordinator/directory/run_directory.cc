@@ -31,8 +31,8 @@
 // How the runs of a settings' directory are listed. RunsIn goes through the
 // directory, and keeps the subdirectories that have a run directory's name. It
 // sorts them by their time codes, and not by their names. As text, "100-148"
-// comes before "25-99", because 1 comes before 2. CompletedRuns then takes the
-// runs of frames, and refuses if one of them holds a checkpoint.
+// comes before "25-99", because 1 comes before 2. RunsWithoutCheckpoint then
+// takes the runs of frames, and refuses if one of them holds a checkpoint.
 //
 // How two frames with one file name are found. A run of one frame passes at
 // once. Otherwise CheckFrameTokens takes the products in turn:
@@ -449,17 +449,17 @@ std::string HeldTwiceList(std::span<const FrameHeldTwice> twice) {
   return list;
 }
 
-std::expected<std::vector<std::filesystem::path>, Error> CompletedRuns(
+std::expected<std::vector<FoundRun>, Error> RunsWithoutCheckpoint(
     const std::filesystem::path& settings, std::string_view root,
     std::string_view render) {
-  const auto runs = RunsIn(settings);
+  auto runs = RunsIn(settings);
   if (!runs.has_value()) {
     return std::unexpected(
         Error(runs.error().code(),
               std::format("encode: {}", runs.error().message())));
   }
-  std::vector<std::filesystem::path> directories;
-  for (const FoundRun& run : *runs) {
+  std::vector<FoundRun> kept;
+  for (FoundRun& run : *runs) {
     if (!run.frames.has_value()) {
       continue;
     }
@@ -471,15 +471,15 @@ std::expected<std::vector<std::filesystem::path>, Error> CompletedRuns(
                       "rendering; continue it with 'umbra render'",
                       run.directory.string())));
     }
-    directories.push_back(run.directory);
+    kept.push_back(std::move(run));
   }
-  if (directories.empty()) {
+  if (kept.empty()) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
               std::format("encode: there is no run of frames in '{}'; {}",
                           settings.string(), RenderFirst(render, root))));
   }
-  return directories;
+  return kept;
 }
 
 }  // namespace umbra::coordinator::directory

@@ -583,6 +583,9 @@ anything, when:
 - there is no run directory of frames;
 - a run directory holds a `checkpoint`: its run is suspended, failed or
   still rendering, so it has not completed;
+- a run directory lacks a frame that its name gives, for a product that
+  `umbra encode` encodes. The error names the directory and the first frame
+  missing (see below);
 - no product has a frame token, or two products would make the same movie;
 - a product with a frame token has no frames, as after a rename in the
   scene;
@@ -594,18 +597,21 @@ anything, when:
 - the frames disagree on their rate, their size (the display window) or the
   shape of their pixels (the pixel aspect ratio);
 - the width or the height of the image is odd;
-- the frames are not evenly spaced, or some are missing between the first
-  and the last. The error lists the missing ones with the run directories it
-  searched;
+- the frames are not evenly spaced, or some are missing between two run
+  directories, such as `1-24/` and `49-72/`. The error lists the missing
+  ones with the run directories it searched;
 - the frames lack the layer to show (see below), or the product has neither
   a denoised nor a color var and there is no `--layer`;
 - a movie it would write exists. umbra never replaces one. The error names
   each movie there and says to remove it to encode it again.
 
-A run that was killed before its first checkpoint, or that has not written
-one yet, leaves no `checkpoint`. `umbra encode` cannot tell it from a run
-that completed, and makes a movie of the frames there are. Check that a run
-is over before you encode it.
+A run has completed when its directory holds no `checkpoint`, and holds every
+frame that its name gives. The directory `1-24/` has the frames 1 to 24, and
+`1-24x2/` has 1, 3, 5 and so on, up to 23. A run that was killed or cancelled
+may leave no `checkpoint`, and one that has just started has none yet. Each
+lacks its last frames, so `umbra encode` refuses it. It also refuses a run
+when somebody deleted one of its images. Once the run is over, remove its
+directory and render it again.
 
 The movie plays at `framesPerSecond` over the time codes between two frames.
 Take frames rendered with `--step=2` from a stage of 24 time codes per
@@ -720,9 +726,11 @@ that two run directories hold is a usage error. The error lists the frames
 and the directories of each, as `umbra encode`'s does: delete the run
 directory whose frames do not belong.
 
-A run that holds a checkpoint is suspended, failed or still rendering. It
-joins with the frames whose stats files exist. The totals name it, with how
-many frames it has written:
+A run that holds a checkpoint is suspended, failed or still rendering. A run
+without one has not completed either when it lacks the stats file of a frame
+that its directory's name gives. The run of the default time has one frame.
+Such runs join with the frames whose stats files exist. The totals name each,
+with how many frames it has written:
 
 ```text
   runs not completed: 25-48 (12 of 24 frames)

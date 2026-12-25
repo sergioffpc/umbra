@@ -24,12 +24,13 @@
 // 2. Read the render settings from the scene's layers. Then check that:
 //    a. no run directory holds a checkpoint, the sign of a run that has not
 //       completed;
-//    b. every product has each of its frames, in exactly one run directory;
+//    b. every product has its frames, each in one run directory only, and every
+//       frame that the name of a run directory gives is there;
 //    c. no movie's file exists.
 // 3. Encode each movie in two passes. A summary line ends each movie.
 //
-// A run that was killed before its first checkpoint has none either. The
-// command takes such a run as completed.
+// A run that was killed before its first checkpoint has none either. It lacks
+// frames that its directory's name gives, so 2b refuses it.
 
 #pragma once
 

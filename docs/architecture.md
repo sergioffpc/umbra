@@ -497,7 +497,7 @@ manual. Each command has its own file in `apps/umbra/commands/`:
 | --- | --- |
 | `umbra render` | It finds the run directory with `directory`, and has `run` direct the render. It forks the render node of its machine. With `--cluster`, it announces its cluster through `discovery`. It turns the stop signals into a suspend or a cancel, and the end of the run into an exit status ([A render](#a-render), [Suspending, cancelling and checkpoints](#suspending-cancelling-and-checkpoints)). |
 | `umbra join` | It searches for the coordinator node of its cluster through `discovery`, and renders its run through `service` ([A distributed render](#a-distributed-render)). |
-| `umbra encode` | It finds the completed run directories of a scene and settings with `directory`, gathers each product's frames, and has `movie` encode them ([Encoding a movie](#encoding-a-movie)). |
+| `umbra encode` | It finds the run directories of a scene and settings with `directory`, gathers each product's frames, refuses a run that has not completed, and has `movie` encode them ([Encoding a movie](#encoding-a-movie)). |
 | `umbra stats` | It finds every run directory of a scene and settings, those not completed included, and shows their figures ([apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures)). |
 | `umbra devices`, `version`, `help`, `completion` | They list the devices, the version, the help, and the completion script of bash. The help and the script are written from the tables that the parser reads (`program.h`). |
 
@@ -2139,7 +2139,8 @@ umbra encode scene.usda
      none, or if one holds a checkpoint
    for each product with a frame token in its name:      apps/umbra
      gather its frames from every run directory;           (movies.h)
-     refuse a frame that two of them hold;
+     refuse a frame that two of them hold, and a
+     directory that lacks a frame its name gives;
      choose its layer: the denoised var, else the
      color var, unless --layer names one
    refuse if any <product>.mp4 exists, and name each     apps/umbra
@@ -2175,8 +2176,8 @@ encode fails.
 - **The rate.** The movie shows `framesPerSecond` / spacing pictures per
   second. `framesPerSecond` counts the stage's time codes per second, and the
   spacing is the number of time codes between two files. Both are exact
-  fractions. The command refuses a sequence with missing frames, and lists
-  those between the first and the last.
+  fractions. The command refuses a sequence with missing frames. It names the
+  first that a run directory lacks, and lists those between two directories.
 - **The encoder.** libaom, the AV1 encoder, uses every hardware thread. Its
   quality and its speed are the same for every movie.
 

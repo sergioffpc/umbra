@@ -24,9 +24,12 @@
 //       a directory. The directories below are then listed too.
 // 3. Gather the frames of all the runs by their path below the directory. The
 //    same path from two runs is a frame that both hold, which is refused.
-// 4. Name the movie after the pattern. Two products with the same movie are
+// 4. Work out the frames that each run directory's name gives, and the name
+//    of the product's file at each. A name that is not among the frames
+//    gathered from that run is a frame that the run lacks, which is refused.
+// 5. Name the movie after the pattern. Two products with the same movie are
 //    refused.
-// 5. Once every movie is planned, check that none exists. The error names all
+// 6. Once every movie is planned, check that none exists. The error names all
 //    that do, so that the user deletes them at once.
 
 #include "movies.h"
@@ -47,8 +50,12 @@
 #include <utility>
 #include <vector>
 
+#include "frames.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
+#include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/product/outputs.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
 #include "umbra/render/frontend/session/session.h"
@@ -58,6 +65,7 @@ namespace {
 
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
+using ::umbra::coordinator::directory::FoundRun;
 
 // What a piece of a product's name matches.
 enum class Match : std::uint8_t {
@@ -178,7 +186,7 @@ bool IsFrameName(const std::vector<Piece>& pieces, std::string_view text) {
 
 // Where a product's frames are: the directory that is the same for all of them,
 // and the pattern of their paths below it.
-struct Frames {
+struct FrameFiles {
   // The directory, resolved against the run directory.
   std::filesystem::path directory;
   // The pattern, with '/' between its directories when it has any.
@@ -188,7 +196,7 @@ struct Frames {
 // Where the frames of the productName `name` are in the run directory
 // `run`. `name` holds a frame token. With the settings' directory as `run`, the
 // result's directory is where the movie goes.
-Frames FramesOf(std::string_view name, const std::filesystem::path& run) {
+FrameFiles FilesOf(std::string_view name, const std::filesystem::path& run) {
   const std::size_t token = name.find("$F");
   const std::size_t slash = name.rfind('/', token);
   if (slash == std::string_view::npos) {
@@ -205,7 +213,7 @@ Frames FramesOf(std::string_view name, const std::filesystem::path& run) {
 // matches. `pieces` are the pattern's pieces. Returns none when the directory
 // does not exist. Fails with kUnavailable when the directory cannot be read.
 std::expected<std::vector<std::string>, Error> FindFrames(
-    const Frames& frames, const std::vector<Piece>& pieces) {
+    const FrameFiles& frames, const std::vector<Piece>& pieces) {
   std::vector<std::string> found;
   std::error_code error;
   if (!std::filesystem::is_directory(frames.directory, error)) {
@@ -282,6 +290,9 @@ struct Product {
   std::string pattern;
   // The layer its movie shows by default; see PlannedMovie::layer.
   std::string layer;
+  // The scene's file, when umbra names the product's files after it: the
+  // implicit product. None for a product of the settings.
+  std::optional<std::string> scene;
 };
 
 // The layer that the movie of a product with `vars` shows by default. It is
@@ -316,6 +327,7 @@ std::vector<Product> ProductsWithFrames(
         .pattern = std::format("{}.$FF.exr",
                                std::filesystem::path(scene).stem().string()),
         .layer = "color",
+        .scene = std::string(scene),
     });
   }
   for (const render::frontend::session::PlannedProduct& product :
@@ -332,6 +344,7 @@ std::vector<Product> ProductsWithFrames(
         .name = product.path,
         .pattern = product.name,
         .layer = DefaultLayer(product.vars),
+        .scene = std::nullopt,
     });
   }
   return products;
@@ -379,10 +392,10 @@ struct Gathered {
 // when a directory cannot be read.
 std::expected<void, Error> Gather(std::string_view pattern,
                                   const std::vector<Piece>& pieces,
-                                  std::span<const std::filesystem::path> runs,
+                                  std::span<const FoundRun> runs,
                                   Gathered& gathered) {
-  for (const std::filesystem::path& run : runs) {
-    const Frames frames = FramesOf(pattern, run);
+  for (const FoundRun& run : runs) {
+    const FrameFiles frames = FilesOf(pattern, run.directory);
     if (std::ranges::contains(gathered.directories, frames.directory)) {
       continue;
     }
@@ -403,20 +416,64 @@ std::expected<void, Error> Gather(std::string_view pattern,
   return {};
 }
 
-// Plans the movie of `product` in `settings`, beside the run directories
-// `runs` that hold its frames. Fails with kInvalidArgument when the product
-// has no frames, or when two runs hold the same frame. Fails with
-// kUnavailable when a directory cannot be read.
-std::expected<PlannedMovie, Error> PlanMovie(
-    const Product& product, const std::filesystem::path& settings,
-    std::span<const std::filesystem::path> runs) {
-  const Frames movie = FramesOf(product.pattern, settings);
-  Gathered gathered;
-  if (auto added =
-          Gather(product.pattern, PiecesOf(movie.pattern), runs, gathered);
-      !added.has_value()) {
-    return std::unexpected(added.error());
+// The path of the frame of `product` at `time_code`, below the directory that
+// is the same for all its frames, as the render wrote it. `pattern` is the
+// part of the productName below that directory.
+std::string FrameFileName(const Product& product, std::string_view pattern,
+                          std::optional<base::quantity::TimeCode> time_code) {
+  return product.scene.has_value()
+             ? contract::product::ImplicitProductFile(*product.scene, time_code)
+             : contract::product::ExpandFrame(pattern, time_code);
+}
+
+// Checks that `gathered` holds, from the directory of `run`, every frame of
+// `product` that the directory's name gives. It stops at the first that is
+// missing. Fails with kInvalidArgument, naming the run directory and that
+// frame.
+std::expected<void, Error> CheckEveryFrame(const Product& product,
+                                           const FoundRun& run,
+                                           const Gathered& gathered) {
+  if (!run.frames.has_value()) {
+    return {};
   }
+  const auto frames = Frames::Of(
+      {.start = run.frames->first, .end = run.frames->last}, run.frames->step);
+  if (!frames.has_value()) {
+    return std::unexpected(
+        Error(frames.error().code(),
+              std::format("encode: '{}' names {}", run.directory.string(),
+                          frames.error().message())));
+  }
+  const FrameFiles files = FilesOf(product.pattern, run.directory);
+  for (std::uint64_t index = 0; index < frames->count(); ++index) {
+    const std::optional<base::quantity::TimeCode> time_code = frames->At(index);
+    const std::string name = FrameFileName(product, files.pattern, time_code);
+    const auto found = gathered.frames.find(name);
+    if (found == gathered.frames.end() || found->second != files.directory) {
+      return std::unexpected(Error(
+          ErrorCode::kInvalidArgument,
+          std::format(
+              "encode: the run in '{}' lacks frame {} of {}, '{}'. The run may "
+              "have been killed or cancelled, may still render, or may be "
+              "older than the product. If it ended too soon, {}",
+              run.directory.string(),
+              time_code.value_or(base::quantity::TimeCode()), product.name,
+              name,
+              coordinator::directory::RemoveToRenderAgain(run.directory))));
+    }
+  }
+  return {};
+}
+
+// Checks the frames `gathered` of `product` from `runs`, in `settings`.
+// `pattern` is the part of the productName below the directory that is the same
+// for all its frames. Fails with kInvalidArgument when there are no frames,
+// when two runs hold the same frame, and as CheckEveryFrame does.
+std::expected<void, Error> CheckGathered(const Product& product,
+                                         const std::filesystem::path& settings,
+                                         std::string_view pattern,
+                                         std::span<const FoundRun> runs,
+                                         const Gathered& gathered) {
   if (!gathered.twice.empty()) {
     return std::unexpected(FoundTwice(product.name, gathered.twice));
   }
@@ -424,9 +481,43 @@ std::expected<PlannedMovie, Error> PlanMovie(
     return std::unexpected(Error(
         ErrorCode::kInvalidArgument,
         std::format("encode: {} has no frames in the run directories of '{}': "
-                    "no file is named '{}' for any frame. Was it renamed since "
-                    "the run, or never rendered?",
-                    product.name, settings.string(), movie.pattern)));
+                    "no file is named '{}' for any frame, from frame {} in "
+                    "'{}' on. Was it renamed since the run? Or the run may "
+                    "have been killed, or may still render its first frame",
+                    product.name, settings.string(), pattern,
+                    runs.front()
+                        .frames.value_or(coordinator::directory::RunFrames{})
+                        .first,
+                    runs.front().directory.string())));
+  }
+  for (const FoundRun& run : runs) {
+    if (auto checked = CheckEveryFrame(product, run, gathered);
+        !checked.has_value()) {
+      return checked;
+    }
+  }
+  return {};
+}
+
+// Plans the movie of `product` in `settings`, beside the directories of `runs`
+// that hold its frames. Fails with kInvalidArgument when the product has no
+// frames, when two runs hold the same frame, or when a run lacks a frame that
+// its directory's name gives. Fails with kUnavailable when a directory cannot
+// be read.
+std::expected<PlannedMovie, Error> PlanMovie(
+    const Product& product, const std::filesystem::path& settings,
+    std::span<const FoundRun> runs) {
+  const FrameFiles movie = FilesOf(product.pattern, settings);
+  Gathered gathered;
+  if (auto added =
+          Gather(product.pattern, PiecesOf(movie.pattern), runs, gathered);
+      !added.has_value()) {
+    return std::unexpected(added.error());
+  }
+  if (auto checked =
+          CheckGathered(product, settings, movie.pattern, runs, gathered);
+      !checked.has_value()) {
+    return std::unexpected(checked.error());
   }
   std::vector<std::string> frames;
   frames.reserve(gathered.frames.size());
@@ -490,8 +581,7 @@ std::expected<void, Error> CheckNoMovieExists(
 
 std::expected<std::vector<PlannedMovie>, Error> PlanMovies(
     const render::frontend::session::RenderPlan& plan, std::string_view scene,
-    const std::filesystem::path& settings,
-    std::span<const std::filesystem::path> runs) {
+    const std::filesystem::path& settings, std::span<const FoundRun> runs) {
   const std::vector<Product> products = ProductsWithFrames(plan, scene);
   if (products.empty()) {
     return std::unexpected(

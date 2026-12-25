@@ -290,11 +290,11 @@ std::filesystem::path MakeRun(const std::filesystem::path& settings,
   return run;
 }
 
-// CompletedRuns lists the run directories of frames, sorted by their frames.
-// The case sorts "100-148" after "25-99x2", where a sort of the names as text
-// puts it before. It leaves out a run of the default time, a movie and a name
-// that FramesName does not write.
-TEST(CompletedRunsTest, AreTheRunDirectoriesOfFramesInTheirOrder) {
+// RunsWithoutCheckpoint lists the run directories of frames, sorted by their
+// frames. The case sorts "100-148" after "25-99x2", where a sort of the names
+// as text puts it before. It leaves out a run of the default time, a movie and
+// a name that FramesName does not write.
+TEST(RunsWithoutCheckpointTest, AreTheRunDirectoriesOfFramesInTheirOrder) {
   const checkpoint::ScratchDirectory scratch;
   const std::filesystem::path late = MakeRun(scratch.path(), "100-148");
   const std::filesystem::path early = MakeRun(scratch.path(), "1-24");
@@ -305,21 +305,28 @@ TEST(CompletedRunsTest, AreTheRunDirectoriesOfFramesInTheirOrder) {
   MakeRun(scratch.path(), "01-24");
   WriteFile(scratch.path() / "beauty.mp4");
 
-  const auto runs = CompletedRuns(scratch.path(), "output", "umbra render");
+  const auto runs =
+      RunsWithoutCheckpoint(scratch.path(), "output", "umbra render");
 
   ASSERT_TRUE(runs.has_value()) << runs.error().message();
-  EXPECT_EQ(*runs, (std::vector{early, middle, late}));
+  std::vector<std::filesystem::path> directories;
+  for (const FoundRun& run : *runs) {
+    EXPECT_TRUE(run.frames.has_value()) << run.directory;
+    directories.push_back(run.directory);
+  }
+  EXPECT_EQ(directories, (std::vector{early, middle, late}));
 }
 
-// CompletedRuns refuses a settings' directory with a run that has not
-// completed. The error names the run and suggests `umbra render`.
-TEST(CompletedRunsTest, RefusesARunThatHasNotCompleted) {
+// RunsWithoutCheckpoint refuses a settings' directory with a run that holds a
+// checkpoint. The error names the run and suggests `umbra render`.
+TEST(RunsWithoutCheckpointTest, RefusesARunWithACheckpoint) {
   const checkpoint::ScratchDirectory scratch;
   MakeRun(scratch.path(), "1-24");
   const std::filesystem::path suspended = MakeRun(scratch.path(), "25-48");
   WriteFile(suspended / kCheckpointFile);
 
-  const auto runs = CompletedRuns(scratch.path(), "output", "umbra render");
+  const auto runs =
+      RunsWithoutCheckpoint(scratch.path(), "output", "umbra render");
 
   ASSERT_FALSE(runs.has_value());
   EXPECT_EQ(runs.error().code(), ErrorCode::kInvalidArgument);
@@ -328,14 +335,14 @@ TEST(CompletedRunsTest, RefusesARunThatHasNotCompleted) {
   EXPECT_FALSE(runs.error().message().contains("--resume"));
 }
 
-// CompletedRuns refuses a settings' directory with no run of frames, and
-// names the command that renders it. The cases are a missing directory, and
+// RunsWithoutCheckpoint refuses a settings' directory with no run of frames,
+// and names the command that renders it. The cases are a missing directory, and
 // one that holds only the run of the default time.
-TEST(CompletedRunsTest, RefusesASettingsDirectoryWithoutARunOfFrames) {
+TEST(RunsWithoutCheckpointTest, RefusesASettingsDirectoryWithoutARunOfFrames) {
   const checkpoint::ScratchDirectory scratch;
 
-  const auto missing = CompletedRuns(scratch.path() / "none", "output",
-                                     "umbra render shot010.usda");
+  const auto missing = RunsWithoutCheckpoint(scratch.path() / "none", "output",
+                                             "umbra render shot010.usda");
   ASSERT_FALSE(missing.has_value());
   EXPECT_EQ(missing.error().code(), ErrorCode::kInvalidArgument);
   EXPECT_TRUE(missing.error().message().contains("output"));
@@ -343,14 +350,16 @@ TEST(CompletedRunsTest, RefusesASettingsDirectoryWithoutARunOfFrames) {
       missing.error().message().contains("with 'umbra render shot010.usda'"));
 
   MakeRun(scratch.path(), "default");
-  const auto still = CompletedRuns(scratch.path(), "output", "umbra render");
+  const auto still =
+      RunsWithoutCheckpoint(scratch.path(), "output", "umbra render");
   ASSERT_FALSE(still.has_value());
   EXPECT_EQ(still.error().code(), ErrorCode::kInvalidArgument);
 }
 
 // RunsIn lists every run directory, the default time's first, then the
-// runs of frames by their frames. Each says whether its run has completed.
-// A movie and a name FramesName would not write are left out.
+// runs of frames by their frames. Each says whether its run has completed, as
+// far as its checkpoint tells. A movie and a name FramesName would not write
+// are left out.
 TEST(RunsInTest, AreEveryRunDirectoryWithItsProgress) {
   const checkpoint::ScratchDirectory scratch;
   const std::filesystem::path late = MakeRun(scratch.path(), "100-148");

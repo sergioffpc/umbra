@@ -24,8 +24,8 @@ The module deletes nothing. It cannot tell the frames of an earlier run from a
 user's files, so the user decides.
 
 `include/umbra/coordinator/directory/run_directory.h` explains all of it: the
-parts of the path, the files, and what the absence of a checkpoint does not
-tell.
+parts of the path, the files, what the absence of a checkpoint does not tell,
+and how a completed run is told from another.
 
 The module names the checkpoint's file, and `checkpoint` owns what is in it
 (`include/umbra/coordinator/checkpoint/checkpoint_file.h`). The module depends
@@ -48,8 +48,9 @@ Public headers (`include/umbra/coordinator/directory/`):
   - `CreateRunDirectory` creates the run directory.
   - `RunsIn` lists every run directory of a settings' directory, each with
     whether it holds a checkpoint. `umbra stats` joins them all.
-  - `CompletedRuns` lists the run directories whose frames `umbra encode`
-    joins. It refuses when one of them holds a checkpoint.
+  - `RunsWithoutCheckpoint` lists the runs whose frames `umbra encode` joins.
+    It refuses when one of them holds a checkpoint. `umbra encode` then looks
+    for every frame that each directory's name gives.
   - `RemoveToRenderAgain`, `RemoveToEncodeAgain`, `RenderFirst` and
     `HeldTwiceList` give the words that the errors of the commands share.
 
