@@ -165,6 +165,11 @@
 // So no pass that it rendered is lost. The coordinator node hands out again the
 // passes that came back in no film, and the run goes on.
 //
+// A render node also leaves when it cannot open the stage, when its products
+// differ from those announced, or when it fails to sync or commit a frame. The
+// kBye says whether the render node was asked to leave or has a problem
+// (protocol::LeaveCause). The coordinator node warns of every problem.
+//
 // A GPU that fails as it renders halts nothing while another device is left
 // (include/umbra/device/pipeline/frame_render.h). The passes that only the GPU
 // held are lost. The render node says which they are (kPassesLost), and the

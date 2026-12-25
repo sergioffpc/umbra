@@ -21,7 +21,8 @@
 //    between two partial films. Every pass folds exactly once, and the other
 //    render nodes finish the run.
 // 3. A render node that leaves sends its partial films first. Only the passes
-//    that no partial film holds return.
+//    that no partial film holds return. The coordinator node warns of a leave
+//    for a problem, and logs a leave that was asked for at info.
 // 4. A render node silent for 5 s is lost, whether it is joining or accepted.
 //    The coordinator node waits for a render node it hears, however long it
 //    goes without a partial film.
@@ -55,10 +56,12 @@
 #include <utility>
 #include <vector>
 
+#include "diagnostics_capture.h"
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -71,6 +74,7 @@
 namespace umbra::coordinator::run {
 namespace {
 
+using ::umbra::base::diagnostic::LogLevel;
 using ::umbra::coordinator::run::scripted::BatchOf;
 using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::run::scripted::FakeRenderNode;
@@ -440,8 +444,11 @@ TEST_F(LossesTest, PassesReturnedAnswerARequestThatWaits) {
 
 // A render node that leaves returns only the passes no partial film holds. The
 // render node holds a block of 2 passes. It sends a partial film of the first,
-// then leaves. The second pass returns, and the other render node renders it.
+// then leaves, as it was asked to. The second pass returns, and the other
+// render node renders it. The log says at info that the render node left, and
+// does not warn of it.
 TEST_F(LossesTest, ALeaveReturnsOnlyWhatNoFilmHolds) {
+  const base::diagnostic::testing::LogCapture logged;
   CoordinatorNodeRun run(3, 1);
   FakeRenderNode leaving(run, 2, 0, "render-01");
   FakeRenderNode other(run, 1, 0, "render-02");
@@ -464,6 +471,11 @@ TEST_F(LossesTest, ALeaveReturnsOnlyWhatNoFilmHolds) {
   ExpectFoldedOnce(*figures, 3);
   ASSERT_EQ(figures->render_nodes.size(), 2U);
   EXPECT_EQ(figures->render_nodes.at(0).gone, "left: it was asked to stop");
+  EXPECT_TRUE(logged.TextAt(LogLevel::kInfo)
+                  .contains("(render-01) left the run: it was asked to stop\n"))
+      << logged.Text();
+  EXPECT_FALSE(logged.TextAt(LogLevel::kWarning).contains("left the run"))
+      << logged.Text();
 }
 
 // A render node whose device fails returns the passes the device lost, and
@@ -496,9 +508,10 @@ TEST_F(LossesTest, ARenderNodeReturnsThePassesItsFailedDeviceLost) {
 }
 
 // A render node that leaves because its device failed does not fail the run.
-// The run keeps the error it gave, and the other render node renders the pass
-// that returns.
+// The run keeps the error it gave and warns of it, and the other render node
+// renders the pass that returns.
 TEST_F(LossesTest, ARenderNodeLeavingForAFailedDeviceIsNoFailure) {
+  const base::diagnostic::testing::LogCapture logged;
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode failing(run, 1, 0, "render-01");
   FakeRenderNode other(run, 1, 0, "render-02");
@@ -509,7 +522,7 @@ TEST_F(LossesTest, ARenderNodeLeavingForAFailedDeviceIsNoFailure) {
 
   EXPECT_EQ(failing.Ask(0), (Passes{0, 1}));
   EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
-  failing.Leave("it failed to render frame 0", "cpu0: out of luck");
+  failing.LeaveForAProblem("it failed to render frame 0", "cpu0: out of luck");
   other.SendFilm(0, 1, 2);
   EXPECT_EQ(RenderTheRest(other, 2, 1), (std::vector<Passes>{{0, 1}}));
 
@@ -518,6 +531,64 @@ TEST_F(LossesTest, ARenderNodeLeavingForAFailedDeviceIsNoFailure) {
   ExpectFoldedOnce(*figures, 2);
   EXPECT_EQ(figures->render_nodes.at(0).gone,
             "left: it failed to render frame 0: cpu0: out of luck");
+  EXPECT_TRUE(logged.TextAt(LogLevel::kWarning)
+                  .contains("(render-01) left the run: it failed to render "
+                            "frame 0: cpu0: out of luck\n"))
+      << logged.Text();
+}
+
+// The coordinator node warns of a render node that leaves because its products
+// differ. That leave gives a reason and no error, and is a problem all the
+// same. The run goes on with the other render node.
+TEST_F(LossesTest, ARenderNodeLeavingForOtherProductsIsWarnedOf) {
+  const base::diagnostic::testing::LogCapture logged;
+  CoordinatorNodeRun run(1, 1);
+  FakeRenderNode differing(run, 1, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
+  ASSERT_TRUE(differing.Join().has_value());
+  ASSERT_EQ(differing.AwaitFrame(), 0U);
+  ASSERT_TRUE(other.Join().has_value());
+  ASSERT_EQ(other.AwaitFrame(), 0U);
+
+  differing.LeaveForAProblem("frame 0's products differ");
+  EXPECT_EQ(differing.Next().kind, MessageKind::kNone);
+  EXPECT_EQ(RenderTheRest(other, 1, 0), (std::vector<Passes>{{0, 1}}));
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectFoldedOnce(*figures, 1);
+  EXPECT_EQ(figures->render_nodes.at(0).gone,
+            "left: frame 0's products differ");
+  EXPECT_TRUE(
+      logged.TextAt(LogLevel::kWarning)
+          .contains("(render-01) left the run: frame 0's products differ\n"))
+      << logged.Text();
+}
+
+// The coordinator node warns of a leave for a problem that arrives once every
+// pass is folded, too. It then waits only for the last figures of the render
+// nodes. One render node renders the whole frame, and is told that the run
+// ends. The other fails before it hears that.
+TEST_F(LossesTest, ALeaveForAProblemAfterTheLastPassIsWarnedOf) {
+  const base::diagnostic::testing::LogCapture logged;
+  CoordinatorNodeRun run(1, 1);
+  FakeRenderNode failing(run, 1, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
+  ASSERT_TRUE(failing.Join().has_value());
+  ASSERT_EQ(failing.AwaitFrame(), 0U);
+  ASSERT_TRUE(other.Join().has_value());
+  ASSERT_EQ(other.AwaitFrame(), 0U);
+
+  EXPECT_EQ(RenderTheRest(other, 1, 0), (std::vector<Passes>{{0, 1}}));
+  failing.LeaveForAProblem("it failed to render frame 0", "cpu0: out of luck");
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectFoldedOnce(*figures, 1);
+  EXPECT_TRUE(logged.TextAt(LogLevel::kWarning)
+                  .contains("(render-01) left the run: it failed to render "
+                            "frame 0: cpu0: out of luck\n"))
+      << logged.Text();
 }
 
 // The coordinator node waits for a render node it hears, however long its first

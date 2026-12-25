@@ -19,8 +19,9 @@ This module is the render node's side of their talk.
 4. Every film interval, it merges what the devices rendered into a partial film
    per product, and sends it once the coordinator node grants it.
 5. Once a frame is over, it sends its figures of the frame.
-6. It leaves when the run ends, when it is asked to stop, or when a device
-   fails in a way that halts the render. A GPU that fails as it renders sits
+6. It leaves when the run ends, when it is asked to stop, or when it has a
+   problem and cannot go on. Its products differ from those announced, for
+   example, or a device fails in a way that halts the render. A GPU that fails as it renders sits
    out instead, while another device is left. The render node then sends back
    the passes that the GPU lost.
 

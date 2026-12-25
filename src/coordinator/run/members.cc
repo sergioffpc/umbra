@@ -163,6 +163,23 @@ MemberOutbox& Member::Outbox() {
   return *outbox;
 }
 
+std::string LogLeave(const Member& member,
+                     const network::protocol::NodeBye& bye) {
+  std::string why = bye.reason;
+  if (!bye.message.empty()) {
+    why += ": " + bye.message;
+  }
+  switch (bye.cause) {
+    case network::protocol::LeaveCause::kAsked:
+      UMBRA_LOG_INFO(kCluster, "{} left the run: {}", member.Name(), why);
+      break;
+    case network::protocol::LeaveCause::kProblem:
+      UMBRA_LOG_WARNING(kCluster, "{} left the run: {}", member.Name(), why);
+      break;
+  }
+  return why;
+}
+
 Members::Members(network::transport::Listener& listener,
                  const network::protocol::Clock& clock)
     : listener_(&listener),

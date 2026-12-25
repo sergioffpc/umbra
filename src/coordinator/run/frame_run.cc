@@ -347,14 +347,7 @@ std::expected<void, Fault> FrameRun::Left(Member& member,
   if (left->figures.has_value()) {
     book_->Keep(*std::move(left->figures), member.figures.number);
   }
-  std::string why = left->reason;
-  if (!left->message.empty()) {
-    why += ": " + left->message;
-    UMBRA_LOG_WARNING(kCluster, "{} left the run: {}", member.Name(), why);
-  } else {
-    UMBRA_LOG_INFO(kCluster, "{} left the run: {}", member.Name(), why);
-  }
-  Gone(member, "left: " + why, Loss::kLeft);
+  Gone(member, "left: " + LogLeave(member, *left), Loss::kLeft);
   return {};
 }
 

@@ -212,9 +212,13 @@ std::optional<RunEnd> AwaitAcceptance(transport::Connection& connection) {
 RunEnd LeaveBeforeJoining(transport::Connection& connection,
                           const std::string& reason) {
   UMBRA_LOG_WARNING(kCluster, "Cannot take part in the run: {}", reason);
-  if (auto sent = protocol::Send(
-          connection,
-          protocol::NodeBye{.reason = reason, .message = {}, .figures = {}});
+  if (auto sent = protocol::Send(connection,
+                                 protocol::NodeBye{
+                                     .cause = protocol::LeaveCause::kProblem,
+                                     .reason = reason,
+                                     .message = {},
+                                     .figures = {},
+                                 });
       !sent.has_value()) {
     UMBRA_LOG_DEBUG(kCluster, "the leave not sent: {}", sent.error().message());
   }

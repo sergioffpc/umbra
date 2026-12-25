@@ -39,7 +39,8 @@
 //    - a heartbeat with its sampled waits, one without them, and one of a
 //      render node not ready yet, with its sampled waits alone;
 //    - the figures of a frame;
-//    - a kBye with those figures, and a kBye without them.
+//    - a kBye of a render node that was asked to leave, with those figures,
+//      and a kBye of one with a problem, without them.
 // 4. ies_profile_fuzzer: an IES profile of each photometric type that umbra
 //    reads, and of each symmetry. One more profile includes TILT data.
 // 5. ies_tilt_fuzzer: a profile of each form of the TILT line, and a TILT
@@ -309,7 +310,9 @@ network::protocol::RenderNodeFigures FiguresOfAFrame() {
                     .batches = base::quantity::BatchCount(1),
                     .batch_time = {},
                     .time = {},
-                    .waiting = {}}},
+                    .waiting = {},
+                    .dropped_samples = base::quantity::SampleTotal(0),
+                    .rays = {}}},
       .waiting = {},
   });
   figures.scene_file_system = {
@@ -405,12 +408,16 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
   WriteRemoteSeed(dir, "figures", MessageKind::kFigures, FiguresOfAFrame());
   WriteRemoteSeed(
       dir, "bye", MessageKind::kBye,
-      network::protocol::NodeBye{
-          .reason = "suspended", .message = "", .figures = FiguresOfAFrame()});
+      network::protocol::NodeBye{.cause = network::protocol::LeaveCause::kAsked,
+                                 .reason = "suspended",
+                                 .message = "",
+                                 .figures = FiguresOfAFrame()});
   WriteRemoteSeed(dir, "bye-failed", MessageKind::kBye,
-                  network::protocol::NodeBye{.reason = "a device failed",
-                                             .message = "out of memory",
-                                             .figures = std::nullopt});
+                  network::protocol::NodeBye{
+                      .cause = network::protocol::LeaveCause::kProblem,
+                      .reason = "a device failed",
+                      .message = "out of memory",
+                      .figures = std::nullopt});
   const std::vector<float> counts(2, 4.0F);
   std::vector<float> means(8, 0.5F);
   const std::array planes = {contract::product::FilmVar{
@@ -500,7 +507,7 @@ coordinator::checkpoint::CheckpointVar CheckpointVarOf(std::string name,
                                                        std::size_t pixels) {
   coordinator::checkpoint::CheckpointVar var{
       .name = std::move(name),
-      .channels = channels,
+      .channels = base::quantity::ChannelCount(channels),
       .value = contract::product::FilmValue::kAsShown,
       .means = {}};
   for (std::size_t index = 0; index < pixels * channels; ++index) {
@@ -553,15 +560,17 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
   coordinator::checkpoint::CheckpointProduct waiting = depth;
   waiting.file.clear();
   waiting.ranges = {};
-  WriteCheckpointSeed(dir, "frame",
-                      {.time_code = base::quantity::TimeCode(1001.0),
-                       .products = {beauty, depth, waiting},
-                       .files = {{.path = "/textures/wood.exr",
-                                  .bytes = base::quantity::kMiB,
-                                  .modified_ns = 1'700'000'000'123'456'789},
-                                 {.path = "/textures/<UDIM>.exr",
-                                  .bytes = base::quantity::Bytes(0),
-                                  .modified_ns = 0}}});
+  WriteCheckpointSeed(
+      dir, "frame",
+      {.time_code = base::quantity::TimeCode(1001.0),
+       .products = {beauty, depth, waiting},
+       .files = {{.path = "/textures/wood.exr",
+                  .bytes = base::quantity::kMiB,
+                  .modified = std::chrono::sys_time<std::chrono::nanoseconds>(
+                      std::chrono::nanoseconds(1'700'000'000'123'456'789))},
+                 {.path = "/textures/<UDIM>.exr",
+                  .bytes = base::quantity::Bytes(0),
+                  .modified = {}}}});
   WriteCheckpointSeed(
       dir, "default-time",
       {.time_code = std::nullopt, .products = {depth}, .files = {}});

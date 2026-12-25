@@ -40,7 +40,7 @@
 //
 // Whose count. The passes of a render node are those in its films that the
 // coordinator node folded. The figures of its devices only say how to split
-// them. A render node that is lost, or leaves for a failure, sends no figures
+// them. A render node that is lost, or leaves for a problem, sends no figures
 // of the frame that it was in. The films that it had sent of that frame count
 // all the same. They are split between its devices as those of the frames
 // before. If it never sent any figures, nothing says how to split them, and the

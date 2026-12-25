@@ -294,8 +294,8 @@ class FrameRun {
 
   // Handles kBye: `member` leaves, after it has sent its films. Keeps the
   // figures that the message may carry, and takes the render node out of the
-  // run. Warns when it leaves for a failure. Fails when the message does not
-  // decode.
+  // run. Warns when it leaves for a problem (LogLeave). Fails when the message
+  // does not decode.
   [[nodiscard]] std::expected<void, Fault> Left(
       Member& member, std::span<const std::byte> payload);
 

@@ -14,9 +14,9 @@
 //   order, wherever its chunks cut them. So each number lands in its pixel.
 // - A payload that is cut short, has bytes left over, or holds a value that
 //   makes no sense is refused. So a broken message is never taken for another.
-// - A block and a heartbeat cross as the bytes that the wire format gives
-//   (src/network/protocol/wire.h). The tests write those bytes by hand. A
-//   writer and a reader that shared one mistake would agree with each other,
+// - A block, a heartbeat and a leave cross as the bytes that the wire format
+//   gives (src/network/protocol/wire.h). The tests write those bytes by hand.
+//   A writer and a reader that shared one mistake would agree with each other,
 //   and these tests would still catch them.
 
 #include "umbra/network/protocol/protocol.h"
@@ -33,6 +33,7 @@
 #include <optional>
 #include <span>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "in_memory_transport.h"
@@ -434,17 +435,20 @@ TEST(ProtocolTest, AHeartbeatWithAShareOutOfRangeIsMalformed) {
   EXPECT_FALSE(ReadHeartbeat(payload).has_value());
 }
 
-// A leave carries its reason and the error's message. A render node that
-// fails to render frame 2 leaves with both, and both read back.
+// A leave for a problem carries its cause, its reason and the error's message.
+// A render node that fails to render frame 2 leaves with all three, and they
+// read back.
 TEST(ProtocolTest, ALeaveCarriesItsReasonAndTheError) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.render_node,
-                   NodeBye{.reason = "it failed to render frame 2",
+                   NodeBye{.cause = LeaveCause::kProblem,
+                           .reason = "it failed to render frame 2",
                            .message = "gpu0: an illegal memory access",
                            .figures = {}})
                   .has_value());
   const auto left = ReadBye(Next(*pair.coordinator_node, MessageKind::kBye));
   ASSERT_TRUE(left.has_value()) << left.error().message();
+  EXPECT_EQ(left->cause, LeaveCause::kProblem);
   EXPECT_EQ(left->reason, "it failed to render frame 2");
   EXPECT_EQ(left->message, "gpu0: an illegal memory access");
 }
@@ -604,12 +608,14 @@ TEST(ProtocolTest, FiguresReadBackAsSent) {
 TEST(ProtocolTest, ACleanLeaveCarriesItsFigures) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.render_node,
-                   NodeBye{.reason = "the coordinator node asked it to stop",
+                   NodeBye{.cause = LeaveCause::kAsked,
+                           .reason = "the coordinator node asked it to stop",
                            .message = {},
                            .figures = SomeFigures()})
                   .has_value());
   const auto left = ReadBye(Next(*pair.coordinator_node, MessageKind::kBye));
   ASSERT_TRUE(left.has_value()) << left.error().message();
+  EXPECT_EQ(left->cause, LeaveCause::kAsked);
   ASSERT_TRUE(left->figures.has_value());
   ExpectSomeFigures(*left->figures);
 }
@@ -1073,6 +1079,52 @@ TEST(ProtocolTest, AHeartbeatWithMorePassesThan32BitsHoldIsMalformed) {
   const auto beat = ReadHeartbeat(bytes);
   ASSERT_FALSE(beat.has_value());
   EXPECT_EQ(beat.error().code(), base::core::ErrorCode::kInvalidArgument);
+}
+
+// The payload of a leave whose cause is the byte `cause`, for the reason "no",
+// with the error "io" and no figures.
+std::vector<std::byte> LeaveOfCause(std::uint8_t cause) {
+  return BytesOf({
+      cause,                                            // The cause.
+      0x02,  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // The reason's length.
+      'n',   'o',                                       // The reason.
+      0x02,  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // The error's length.
+      'i',   'o',                                       // The error.
+      0x00,                                             // No figures.
+  });
+}
+
+// A leave's payload starts with its cause, in one byte: 0 for a render node
+// that was asked to leave, 1 for one with a problem. The reason and the error
+// follow, each its length in 64 bits and its characters. The last byte says
+// whether figures follow.
+TEST(ProtocolTest, ALeaveCrossesWithItsCauseFirst) {
+  for (const auto& [cause, byte] :
+       {std::pair{LeaveCause::kAsked, std::uint8_t{0}},
+        std::pair{LeaveCause::kProblem, std::uint8_t{1}}}) {
+    const std::vector<std::byte> bytes = LeaveOfCause(byte);
+    const transport::ConnectionPair pair = transport::MakeConnectionPair();
+    ASSERT_TRUE(Send(*pair.render_node, NodeBye{.cause = cause,
+                                                .reason = "no",
+                                                .message = "io",
+                                                .figures = std::nullopt})
+                    .has_value());
+    EXPECT_EQ(Next(*pair.coordinator_node, MessageKind::kBye), bytes);
+
+    const auto left = ReadBye(bytes);
+    ASSERT_TRUE(left.has_value()) << left.error().message();
+    EXPECT_EQ(left->cause, cause);
+  }
+}
+
+// A leave has two causes, 0 and 1. A leave whose cause is any larger byte is
+// refused.
+TEST(ProtocolTest, ALeaveOfACauseOutOfRangeIsRefused) {
+  for (const std::uint8_t cause : {std::uint8_t{2}, std::uint8_t{255}}) {
+    const auto left = ReadBye(LeaveOfCause(cause));
+    ASSERT_FALSE(left.has_value()) << int{cause};
+    EXPECT_EQ(left.error().code(), base::core::ErrorCode::kInvalidArgument);
+  }
 }
 
 // A payload of the wrong length is refused. A block's payload reads back

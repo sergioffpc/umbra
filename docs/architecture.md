@@ -566,7 +566,7 @@ its headers. In the order of the drawing:
 | Block | Responsibility | Detail |
 | --- | --- | --- |
 | `network/protocol` | What a coordinator node and its render nodes say to each other: the messages, their order and their bytes. It also holds how each end notices that the other is gone, by heartbeats. The coordinator node links it, so it includes nothing of `render` or `device`. | [src/network/protocol/README.md](../src/network/protocol/README.md) |
-| `network/service` | How a render node serves a run. It joins with the identity of its stage. It asks for blocks of passes, feeds them to its devices, and sends back partial films and figures. It leaves when the run ends, when it is asked to stop, or when a device fails and halts its render. When a GPU fails and the others go on, it sends back the passes that the GPU lost ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/network/service/README.md](../src/network/service/README.md) |
+| `network/service` | How a render node serves a run. It joins with the identity of its stage. It asks for blocks of passes, feeds them to its devices, and sends back partial films and figures. It leaves when the run ends, when it is asked to stop, or when it has a problem and cannot go on, such as a device that fails and halts its render. When a GPU fails and the others go on, it sends back the passes that the GPU lost ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/network/service/README.md](../src/network/service/README.md) |
 | `network/transport` | The connection between the two, over TCP. It puts each message in a frame with its length and kind. Its handshake refuses another build, and has each end prove the cluster token, through `bridge::sodium` ([ADR 0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)). A coordinator node always listens on the loopback too. The tests run the transport in memory, with a double that no production target links. | [src/network/transport/README.md](../src/network/transport/README.md) |
 | `network/discovery` | How a render node finds its coordinator node by the cluster's name, over mDNS. Each side is a state machine with no network and no clock, and a driver that runs it over the sockets of `bridge::mdns`. | [src/network/discovery/README.md](../src/network/discovery/README.md) |
 | `render/frontend/delegate` | umbra's render delegate. Hydra calls its prims, which convert the stage into host copies. Its render pass prepares each product for the devices. It merges, denoises and writes nothing. | [src/render/frontend/delegate/README.md](../src/render/frontend/delegate/README.md) |
@@ -1153,20 +1153,34 @@ A render node that is only slow is never lost. It is heard, and the run waits,
 however long a pass takes. A device that hangs while the heartbeats go on is a
 bug of umbra. The render node's thread stacks show it (`SIGUSR1`).
 
-**Leaving.** A render node leaves before the end of the run in three cases: the
-coordinator node asks it to (`kStop`), its own process is asked to stop (SIGINT
-or SIGTERM on `umbra join`), or a device fails in a way that halts its render.
-It leaves in these steps:
+**Leaving.** A render node leaves before the end of the run for one of two
+causes (`protocol::LeaveCause`):
+
+- **It was asked to.** The coordinator node asks it (`kStop`), or its own
+  process is asked to stop (SIGINT or SIGTERM on `umbra join`).
+- **It has a problem.** It cannot open the stage, its products differ from those
+  announced, a frame fails to sync or commit, or a device fails in a way that
+  halts its render.
+
+A render node that was asked to leave, or whose device failed, leaves in these
+steps:
 
 1. Its feeds hand out no more passes, and its devices finish their batches.
 2. The last partial film of each product goes.
-3. It sends `kBye`, with the reason. A render node that was asked to leave adds
-   its figures of the frame that it was rendering, if any. One that leaves for
-   a failure adds the error of the device, and no figures.
+3. It sends `kBye`, with the cause and the reason. A render node that was asked
+   to leave adds its figures of the frame that it was rendering, if any. One
+   whose device failed adds the error of the device, and no figures.
 4. It waits, 5 s at most, for the coordinator node to close the connection.
 
+The other problems come up before the frame renders. So there is no film to
+send, and the render node goes straight to steps 3 and 4. One that cannot open
+the stage has not joined yet, and closes the connection itself. A frame that
+syncs ahead and fails is no problem yet: the render node finishes the frame that
+it renders, and leaves once the next is announced.
+
 The coordinator node hands out again the passes that no film holds. It warns of
-a leave that carries an error, and logs any other at info.
+every leave for a problem, with the reason, and the error if there is one. It
+logs at info a leave that was asked for.
 
 Once the last render node is lost or has left, a run with `--cluster` waits for
 another (`RunRequest::cluster`), and says so. A run without it fails.

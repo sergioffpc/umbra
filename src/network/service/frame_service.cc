@@ -538,7 +538,12 @@ std::expected<void, base::core::Error> FrameService::Render(
 void FrameService::Leave(const std::string& reason) {
   UMBRA_LOG_WARNING(kCluster, "Leaving the run: {}", reason);
   SetState(FrameState::kFailed);
-  PostLeave({.reason = reason, .message = {}, .figures = {}});
+  PostLeave({
+      .cause = protocol::LeaveCause::kProblem,
+      .reason = reason,
+      .message = {},
+      .figures = {},
+  });
 }
 
 void FrameService::LeaveFailed(const std::string& reason,
@@ -552,7 +557,12 @@ void FrameService::LeaveFailed(const std::string& reason,
   }
   UMBRA_LOG_WARNING(kCluster, "Leaving the run: {}: {}", reason, message);
   SetState(FrameState::kFailed);
-  PostLeave({.reason = reason, .message = message, .figures = {}});
+  PostLeave({
+      .cause = protocol::LeaveCause::kProblem,
+      .reason = reason,
+      .message = message,
+      .figures = {},
+  });
 }
 
 bool FrameService::IsLeaving() const {
@@ -572,6 +582,7 @@ void FrameService::SayLeaving(
   }
   SetState(FrameState::kLeft);
   PostLeave({
+      .cause = protocol::LeaveCause::kAsked,
       .reason = std::move(reason),
       .message = {},
       .figures = std::move(figures),

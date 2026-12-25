@@ -406,6 +406,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
 std::expected<void, Error> Send(transport::Connection& connection,
                                 const NodeBye& bye) {
   WireWriter out;
+  out.Put(bye.cause);
   out.PutString(bye.reason);
   out.PutString(bye.message);
   out.Put<std::uint8_t>(bye.figures.has_value() ? 1 : 0);
@@ -643,6 +644,7 @@ std::expected<PassesLost, Error> ReadPassesLost(
 std::expected<NodeBye, Error> ReadBye(std::span<const std::byte> payload) {
   WireReader wire(payload);
   NodeBye bye;
+  bye.cause = wire.GetEnum(LeaveCause::kProblem);
   bye.reason = wire.GetString();
   bye.message = wire.GetString();
   const auto has_figures = wire.Get<std::uint8_t>();
