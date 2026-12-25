@@ -58,8 +58,9 @@ Public headers (`include/umbra/base/quantity/`):
 - Typed numbers of the host:
   - `time_code.h`: `TimeCode`, a position on a stage's timeline, and
     `TimeCodeInterval`, the time codes between two of them.
-    `TimeCodesPerSecond` times a `std::chrono` duration is an interval. A
-    time code writes itself as its number.
+    `TimeCodesPerSecond` times a `std::chrono` duration is an interval.
+    `DecimalText` gives the text of a time code or an interval, which names
+    a frame and its files. It never has an exponent.
 - Rates, host-only:
   - `byte_rate.h`: `BytesPerSecond`, a rate of bytes, and `BytesIn`, the
     bytes a rate carries in a `std::chrono` duration.

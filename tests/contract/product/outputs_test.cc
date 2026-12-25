@@ -37,6 +37,15 @@ TEST(FrameNumberTest, KeepsTheSignOfANegativeTimeCode) {
   EXPECT_EQ(FrameNumber(base::quantity::TimeCode(-0.0)), "0000");
 }
 
+// A frame number holds every digit of a time code, and never an exponent. So
+// the time codes 0 and 0.00005 have different numbers.
+TEST(FrameNumberTest, HasNoExponent) {
+  EXPECT_EQ(FrameNumber(base::quantity::TimeCode(100000.0)), "100000");
+  EXPECT_EQ(FrameNumber(base::quantity::TimeCode(0.00005)), "0000.00005");
+  EXPECT_EQ(FrameNumber(base::quantity::TimeCode(0.000015)), "0000.000015");
+  EXPECT_EQ(FrameNumber(base::quantity::TimeCode(-0.00005)), "-000.00005");
+}
+
 // The implicit product's file carries the frame number after the scene's
 // stem, and no number at the default time.
 TEST(FrameNumberTest, IsTheNumberOfTheImplicitProduct) {
@@ -69,6 +78,14 @@ TEST(ExpandFrameTest, KeepsTheSignOfANegativeTimeCode) {
   EXPECT_EQ(ExpandFrame("$F.$F4", base::quantity::TimeCode(0.5)), "0.0000");
   EXPECT_EQ(ExpandFrame("$F.$F4", base::quantity::TimeCode(-1.5)), "-1.-001");
   EXPECT_EQ(ExpandFrame("$F.$F4", base::quantity::TimeCode(0.0)), "0.0000");
+}
+
+// $FF gives the time code as it is, with every digit and never an exponent.
+TEST(ExpandFrameTest, GivesTheTimeCodeWithoutAnExponent) {
+  EXPECT_EQ(ExpandFrame("$FF", base::quantity::TimeCode(100000.0)), "100000");
+  EXPECT_EQ(ExpandFrame("$FF", base::quantity::TimeCode(0.00005)), "0.00005");
+  EXPECT_EQ(ExpandFrame("$FF", base::quantity::TimeCode(0.000015)), "0.000015");
+  EXPECT_EQ(ExpandFrame("$FF", base::quantity::TimeCode(-0.5)), "-0.5");
 }
 
 }  // namespace

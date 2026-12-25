@@ -6,11 +6,8 @@
 //
 // How a run directory gets its name:
 // 1. FramesName writes the first and the last time code, and the step when it
-//    is not 1. A computer cannot hold most decimals exactly. The double
-//    closest to 0.1 is 0.1000000000000000055..., and a name with all those
-//    digits would be of no use to anyone. So FramesName asks std::to_chars for
-//    the shortest decimal that reads back to the same double. For that double
-//    it is "0.1".
+//    is not 1. Each is the text of a time code, the shortest decimal that reads
+//    back to the same number (include/umbra/base/quantity/time_code.h).
 // 2. RunDirectory joins the root, the scene file's name without its extension,
 //    the settings' name and the frames' name.
 //
@@ -45,16 +42,10 @@
 //    the table gives the time code of the earlier one.
 // Without products, step 2 alone checks the image that umbra names after the
 // scene.
-//
-// Source:
-// - ISO/IEC 14882, "Programming languages — C++", working draft,
-//   https://eel.is/c++draft/charconv.to.chars; section [charconv.to.chars],
-//   the shortest text that std::from_chars reads back to the same value.
 
 #include "umbra/coordinator/directory/run_directory.h"
 
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -90,20 +81,6 @@ Error CannotUse(const std::filesystem::path& directory,
   return {ErrorCode::kUnavailable,
           std::format("cannot use the run directory '{}': {}",
                       directory.string(), reason)};
-}
-
-// `value`, the number of a time code or of a step, as --frames takes it:
-// the shortest decimal that reads back to it, without an exponent. -0 gives
-// 0.
-std::string DecimalText(double value) {
-  // Room for the longest text, and more. The longest are numbers very close to
-  // zero, which have hundreds of zeros after the point. They take up to 324
-  // digits after it, so 327 characters with "-0." in front.
-  std::array<char, 400> text{};
-  const auto [end, error] =
-      std::to_chars(text.begin(), text.end(), value == 0.0 ? 0.0 : value,
-                    std::chars_format::fixed);
-  return error == std::errc() ? std::string(text.begin(), end) : std::string();
 }
 
 // The number at the start of `name`, as DecimalText writes it: an optional
@@ -270,10 +247,10 @@ std::string FramesName(const std::optional<RunFrames>& frames) {
   }
   // A run directory's name holds its time codes and its step as bare
   // numbers.
-  std::string name = DecimalText(frames->first.Value()) + "-" +
-                     DecimalText(frames->last.Value());
+  std::string name = base::quantity::DecimalText(frames->first) + "-" +
+                     base::quantity::DecimalText(frames->last);
   if (frames->step != base::quantity::TimeCodeInterval(1.0)) {
-    name += "x" + DecimalText(frames->step.Value());
+    name += "x" + base::quantity::DecimalText(frames->step);
   }
   return name;
 }

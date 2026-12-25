@@ -6,5 +6,6 @@ umbra_add_module(
   SOURCES
   apportion.cc
   quantity_format.cc
+  time_code.cc
   DEPENDS
   base::core)

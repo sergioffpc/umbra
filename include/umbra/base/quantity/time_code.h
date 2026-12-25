@@ -40,15 +40,23 @@
 // boundary: OpenUSD, the command line, the files and what machines send each
 // other. Value() reads the number back there.
 //
-// A person reads a time code as its number, "12" or "12.5", the way umbra names
-// a frame's files. This header is host-only, since std::chrono and std::format
-// are not on a GPU.
+// The text of a time code. umbra names the files of a frame by its time code,
+// and a message names the frame the same way: "12" or "12.5". The text is the
+// shortest decimal that reads back to the same number, without an exponent. By
+// default, C++ writes a double in whichever form is shorter, so 100000 would be
+// "1e+05", and nobody looks for frame 100000 under that name. DecimalText gives
+// the text, and std::format("{}", time_code) writes it.
+//
+// This header is host-only, since std::chrono and std::format are not on a GPU.
 
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <compare>
+#include <cstdint>
 #include <format>
+#include <string>
 #include <string_view>
 
 #include "umbra/base/core/safety.h"
@@ -113,6 +121,14 @@ class TimeCode {
   double value_{};
 };
 
+// The text of `time_code`: the shortest decimal that reads back to the same
+// number, without an exponent ("12", "12.5", "100000", "0.00005"). Negative
+// zero gives "0".
+[[nodiscard]] std::string DecimalText(TimeCode time_code);
+
+// The number of `interval`, without its unit, written as a time code is.
+[[nodiscard]] std::string DecimalText(TimeCodeInterval interval);
+
 // How many time codes of a stage pass in one second: the stage's
 // timeCodesPerSecond. A stage authored at one time code per frame holds its
 // frame rate here.
@@ -148,16 +164,42 @@ class TimeCodesPerSecond {
 
 }  // namespace umbra::base::quantity
 
-// Writes a time code as its number, with the options of a double.
+// Writes a time code as its number: "{}" as DecimalText does, and with options
+// as a double takes them ("{:04.0f}").
 template <>
 struct std::formatter<umbra::base::quantity::TimeCode, char>
     : std::formatter<double, char> {
+  // Reads the options, if there are any.
+  constexpr auto parse(std::format_parse_context& context) {
+    if (context.begin() == context.end() || *context.begin() == '}') {
+      return context.begin();
+    }
+    style_ = Style::kOptions;
+    return std::formatter<double, char>::parse(context);
+  }
+
   // Writes `time_code` into the context's output.
   template <typename Context>
   Context::iterator format(umbra::base::quantity::TimeCode time_code,
                            Context& context) const {
+    if (style_ == Style::kDecimal) {
+      return std::ranges::copy(umbra::base::quantity::DecimalText(time_code),
+                               context.out())
+          .out;
+    }
     return std::formatter<double, char>::format(time_code.Value(), context);
   }
+
+ private:
+  // How the time code is written.
+  enum class Style : std::uint8_t {
+    // As DecimalText writes it.
+    kDecimal,
+    // As a double with the options that parse read.
+    kOptions,
+  };
+  // See parse.
+  Style style_ = Style::kDecimal;
 };
 
 UMBRA_ASSUME_NONNULL_END

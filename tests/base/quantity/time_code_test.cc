@@ -54,6 +54,26 @@ TEST(TimeCodeTest, IsWrittenAsItsNumber) {
   EXPECT_EQ(std::format("{:.2f}", TimeCode(-3.0)), "-3.00");
 }
 
+// A time code is never written with an exponent, however large or small it is.
+// The shortest text of the double 100000 is "1e+05", and that of 0.00005 is
+// "5e-05". A time code writes all its digits instead. Negative zero is 0.
+TEST(TimeCodeTest, IsWrittenWithoutAnExponent) {
+  EXPECT_EQ(std::format("{}", TimeCode(100000.0)), "100000");
+  EXPECT_EQ(std::format("{}", TimeCode(-100000.0)), "-100000");
+  EXPECT_EQ(std::format("{}", TimeCode(1e20)), "100000000000000000000");
+  EXPECT_EQ(std::format("{}", TimeCode(0.00005)), "0.00005");
+  EXPECT_EQ(std::format("{}", TimeCode(0.000015)), "0.000015");
+  EXPECT_EQ(std::format("{}", TimeCode(-0.0)), "0");
+}
+
+// The distance between two time codes has the same text as a time code of its
+// number, so a step reads as the frames do.
+TEST(TimeCodeTest, GivesAnIntervalTheSameText) {
+  EXPECT_EQ(DecimalText(TimeCodeInterval(0.5)), "0.5");
+  EXPECT_EQ(DecimalText(TimeCodeInterval(100000.0)), "100000");
+  EXPECT_EQ(DecimalText(TimeCodeInterval(0.00005)), "0.00005");
+}
+
 // A stage that counts 24 time codes per second spans 12 of them in half a
 // second, and 36 in 1500 ms.
 TEST(TimeCodesPerSecondTest, TimesADurationIsAnInterval) {
