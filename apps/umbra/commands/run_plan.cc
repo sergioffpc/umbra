@@ -7,12 +7,10 @@
 
 #include "commands/run_plan.h"
 
-#include <algorithm>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <limits>
 #include <optional>
 #include <print>
 #include <string>
@@ -27,7 +25,6 @@
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -62,8 +59,8 @@ struct ResolvedRun {
 // returns the exit status:
 // - a usage error when the name or the stage chooses no single
 //   RenderSettings prim;
-// - a usage error when the run renders several frames, and a product's
-//   name has no frame token;
+// - a usage error when two frames of the run give a product the same file
+//   name, as when the name has no frame token;
 // - a failure when the scene cannot be read, or the frames are invalid.
 std::expected<ResolvedRun, int> ResolveRun(const RenderRequest& request) {
   auto read = ReadScenePlan(request.scene, request.settings);
@@ -74,13 +71,8 @@ std::expected<ResolvedRun, int> ResolveRun(const RenderRequest& request) {
   if (!frames.has_value()) {
     return std::unexpected(Failure(frames.error()));
   }
-  // The check asks only whether the run has several frames, so a count
-  // beyond 32 bits is clamped.
-  const base::quantity::FrameCount count(
-      static_cast<std::uint32_t>(std::min<std::uint64_t>(
-          frames->count(), std::numeric_limits<std::uint32_t>::max())));
-  if (auto checked =
-          coordinator::directory::CheckFrameTokens(read->products, count);
+  if (auto checked = coordinator::directory::CheckFrameTokens(
+          read->products, request.scene, TimeCodesOf(*frames));
       !checked.has_value()) {
     return std::unexpected(UsageError(checked.error()));
   }

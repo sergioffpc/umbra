@@ -274,7 +274,7 @@ The scene says what to render in prims of the types that OpenUSD's
 
   With a `--step` that is not a whole number, use `$FF`. Frames 1 and 1.5
   both have the name `0001` with `$F4`, and the later one would replace the
-  earlier.
+  earlier. umbra refuses such a run before anything renders.
 - **Render vars**: umbra renders the `RenderVar` prims whose `sourceType` is
   `raw` and whose `sourceName` is one of these. Without a `sourceName`, the
   prim's own name counts:
@@ -459,8 +459,10 @@ By default, a run covers the stage's start to end time codes. Put `$F4` in a
 product's name to write each frame to its own file (see
 [Preparing a scene](#preparing-a-scene)). A run of several frames needs a
 frame token in every product's name. Without one, each frame would replace
-the last. umbra then refuses with a usage error before anything renders. A
-run of one frame may name its product without a frame token.
+the last. The token must also tell the frames apart: with `--step=0.5`, use
+`$FF`, since `$F4` gives frames 1 and 1.5 the same file. When two frames give
+a product the same file, umbra refuses with a usage error before anything
+renders. A run of one frame may name its product without a frame token.
 
 A program that makes a movie of the images needs to know which moment each
 one shows, and how fast the moments pass. So each file of a frame holds two
@@ -509,8 +511,8 @@ is quick. It writes nothing and creates no directory. It checks:
 
 - the options of the command;
 - that the scene opens, and that its render settings exist;
-- the frames, and that a run of several frames has a frame token in every
-  product's name.
+- the frames, that a run of several frames has a frame token in every
+  product's name, and that no two frames give a product the same file.
 
 It does not check what belongs to the machine and the moment of the render:
 
@@ -1584,7 +1586,8 @@ These are usage errors:
 - an unknown command or option, or a bad value;
 - a `--render-settings` name that no RenderSettings prim has, or that several
   have, or a scene and command line that name no render settings;
-- a run of several frames with a product that has no frame token;
+- a run of several frames with a product that has no frame token, or that two
+  of the frames would write to the same file;
 - a run directory that holds files and no checkpoint (see
   [Where a render writes](#where-a-render-writes));
 - a checkpoint of a run that changed, or that cannot be read (see
