@@ -7,6 +7,9 @@ docs/adr/0030-a-run-writes-into-its-own-directory.md. Under ADR 0030,
 frames in the run's directory. It writes `<product>.mp4` there, with no
 pattern and no `-o`.
 
+Revised by docs/adr/0084-color-samples-lie-on-the-top-left-pixel.md. A movie's
+color samples lie on the top left pixel of their block, and the file says so.
+
 umbra renders a run of frames into one OpenEXR file per frame and render
 product. Those frames hold scene-linear ACEScg
 (docs/adr/0007-spectral-rendering-from-acescg.md). They are right for

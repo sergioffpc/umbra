@@ -46,28 +46,64 @@
 // color. So a movie keeps Y′ for every pixel, but one Cb and one Cr for each
 // block of 2 × 2 pixels. Cb and Cr together are the chroma, and keeping fewer
 // of them is chroma subsampling. The kind that keeps one for each 2 × 2 block
-// is named 4:2:0. A picture of 4 × 2 pixels has 8 numbers Y′, 2 Cb and 2 Cr:
+// is named 4:2:0. A picture of 4 × 2 pixels has 8 numbers Y′, 2 Cb and 2 Cr.
+// Each ■ is a number, drawn on the pixel that it stands for:
 //
-//        Y′              Cb          Cr
-//   ┌──┬──┬──┬──┐    ┌─────┬─────┐ ┌─────┬─────┐
-//   │■ │■ │■ │■ │    │     │     │ │     │     │
-//   ├──┼──┼──┼──┤    │  ■  │  ■  │ │  ■  │  ■  │
-//   │■ │■ │■ │■ │    │     │     │ │     │     │
-//   └──┴──┴──┴──┘    └─────┴─────┘ └─────┴─────┘
+//        Y′              Cb             Cr
+//   ┌──┬──┬──┬──┐   ┌──┬──┬──┬──┐  ┌──┬──┬──┬──┐
+//   │■ │■ │■ │■ │   │■ │  │■ │  │  │■ │  │■ │  │
+//   ├──┼──┼──┼──┤   ├──┼──┼──┼──┤  ├──┼──┼──┼──┤
+//   │■ │■ │■ │■ │   │  │  │  │  │  │  │  │  │  │
+//   └──┴──┴──┴──┘   └──┴──┴──┴──┘  └──┴──┴──┴──┘
 //
 // Four pixels take 12 numbers as R′, G′ and B′. They take 6 here: four Y′, one
 // Cb and one Cr. Half of the numbers are gone before the codec compresses
 // anything, and few viewers see a difference. The blocks have to cover the
 // picture, so its width and its height are even.
 //
-// The Cb of a block is the mean of the Cb of its four pixels, and Cr is alike.
-// In a block of two red pixels and two blue ones, Cb is the mean of −0.14,
-// −0.14, 0.5 and 0.5, which is 0.18. All four pixels count the same, so the
-// color stands for the center of the block, and not for one of its pixels.
+// Where the color samples lie. A player has to fill in a color for every pixel
+// again, and it takes the colors of the pixels between two samples from both.
+// For that it has to know the place that each sample stands for. A player that
+// takes the wrong place shifts all the colors against the brightness, by half a
+// pixel for example. That shows as a thin colored line along an edge. So the
+// place is a part of the format. In BT.2020, a sample stands for the top left
+// pixel of its block, as the drawing shows. The movie says so in the file
+// (ChromaSamplePosition in include/umbra/base/bridge/ffmpeg/movie.h).
+//
+// The filter. The Cb of a block could be the Cb of its top left pixel alone.
+// But then a color that only the other three pixels have would vanish from the
+// movie, and would flicker when it moves. So the Cb is a mean of that pixel and
+// of the eight around it, in which the near ones count more. Cr is alike. In
+// one direction, the pixel counts twice, and its two neighbors once each. For
+// both directions, multiply the two weights:
+//
+//             left   pixel   right
+//   above       1      2       1
+//   pixel       2      4       2        each divided by their sum, 16
+//   below       1      2       1
+//
+// The weights are the same on both sides of the pixel, so the mean stands for
+// the pixel itself, and the color does not shift. A mean of the four pixels of
+// the block would stand for the center of the block, half a pixel too far to
+// the right and too far down. The file cannot say that a sample lies there.
+//
+// For example, take a row of red pixels, then blue ones, with every row of the
+// picture the same. Red has a Cb of −0.14, and blue one of 0.5:
+//
+//   pixels             R     R     R     B     B     B
+//   Cb               −0.14 −0.14 −0.14  0.5   0.5   0.5
+//   samples            ■           ■           ■
+//   Cb of samples    −0.14        0.02        0.5
+//
+// The sample in the middle is (−0.14 − 2 · 0.14 + 0.5) / 4 = 0.02. It is mostly
+// red, as its own pixel is. The first pixel of a row has none on its left, and
+// the first row none above. There, the pixel at the border counts a second time
+// in place of the one that is missing. The other two borders need no such care,
+// since the last sample is never on the last pixel.
 //
 // umbra's OpenEXR files keep the color of every pixel. They are for artists who
 // go on working on the image. They cut a figure out along its color edges, for
-// example, and there a color spread over four pixels shows. A movie is for
+// example, and there a color spread over its neighbors shows. A movie is for
 // watching.
 //
 // The light levels. A player has to know how bright a movie gets, so that it
@@ -98,6 +134,10 @@
 //   Cb, Cr    D = round((224·E′ + 128)·4)
 //
 // Sources:
+// - ITU-R BT.2020-2, "Parameter values for ultra-high definition television
+//   systems for production and international programme exchange", 2015; the
+//   place of the color samples (table 5): the first of them, at the top left,
+//   is co-sited with the first Y′ sample.
 // - ITU-R BT.2100-2, "Image parameter values for high dynamic range
 //   television for use in production and international programme
 //   exchange", 2018; the Y′CbCr equations (table 6) and the 10-bit limited
@@ -137,7 +177,8 @@ namespace umbra::movie {
 struct YCbCrPicture {
   // Y′: width × height codes, from 64 (black) to 940 (white).
   std::vector<std::uint16_t> y;
-  // Cb: (width / 2) × (height / 2) codes, from 64 to 960. 512 is no color.
+  // Cb: (width / 2) × (height / 2) codes, from 64 to 960. 512 is no color. Each
+  // stands for the top left pixel of its block.
   std::vector<std::uint16_t> cb;
   // Cr: the same shape and range as Cb.
   std::vector<std::uint16_t> cr;
@@ -150,7 +191,8 @@ struct YCbCrPicture {
 };
 
 // Turns the picture `signal` into the codes that a movie stores, in `planes`.
-// It gives the planes the size that the picture needs.
+// It gives the planes the size that the picture needs. Cb and Cr are filtered
+// around the top left pixel of each block, as the file's description says.
 // - `signal` holds R′, G′ and B′ for each pixel, in BT.2020 and encoded with
 //   PQ. The pixels follow one another, row by row from the top.
 // - `size` is the picture's width, then its height. Both are even and above 0.

@@ -627,8 +627,10 @@ colors stay within those that a digital cinema projector shows (P3-D65).
 
 **What the file says of itself.** A player has to know how to read the
 numbers. The movie is 10-bit Y′CbCr 4:2:0 with BT.2020's matrix, in limited
-range. It is marked as having BT.2020's primaries, and PQ, the curve that
-turns a number into a brightness. It names the screen the view is made for
+range. In 4:2:0, each block of 2 by 2 pixels has one color sample. It lies on
+the block's top left pixel, as BT.2020 asks, and the file says so. The movie is
+marked as having BT.2020's primaries, and PQ, the curve that turns a number
+into a brightness. It names the screen the view is made for
 (P3-D65, 0.0001 to 1000 cd/m²). It also gives two brightnesses that umbra
 measures: MaxCLL, that of the brightest pixel, and MaxFALL, the mean of the
 brightest picture. An HDR screen shows the highlights. On an ordinary screen,
@@ -677,6 +679,9 @@ duration=10.000000
 
 `pix_fmt` is 10-bit 4:2:0. `color_range` is limited range (`tv`). The three
 lines after it are BT.2020's matrix, its primaries, and PQ (`smpte2084`).
+An ffprobe that can decode AV1 also gives `chroma_location=topleft`, the place
+of the color samples. The development image's ffprobe has no decoder, and gives
+`unspecified` for every AV1 file.
 `ffprobe -v error -show_streams <movie>` shows every figure of the stream.
 Its side data holds the screen that the movie is made for, MaxCLL and
 MaxFALL.

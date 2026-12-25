@@ -10,8 +10,9 @@
 // - ToYCbCr420 is right when black, white, red and blue get the codes that
 //   BT.2100 gives them. The codes are worked out by hand from the weights of
 //   red and blue, K_R = 0.2627 and K_B = 0.0593. Signals outside [0, 1] are
-//   brought into it. Each block of 2 × 2 pixels keeps the mean of its Cb and
-//   the mean of its Cr.
+//   brought into it. Each block of 2 × 2 pixels has one Cb and one Cr, filtered
+//   around its top left pixel. The tests put an edge between red and blue at
+//   several places, and work out by hand how much of each color a block gets.
 // - LightLevels is right when MaxCLL is the light of the brightest pixel, and
 //   MaxFALL the mean light of the brightest picture. The tests measure pictures
 //   whose light is known.
@@ -33,6 +34,10 @@ namespace {
 
 // The R′, G′ and B′ of a pixel: signals, encoded with PQ.
 using Rgb = std::array<float, 3>;
+
+// The brightest red and the brightest blue of BT.2020.
+constexpr Rgb kRed{1.0F, 0.0F, 0.0F};
+constexpr Rgb kBlue{0.0F, 0.0F, 1.0F};
 
 // The signals that stand for 100 and for 1000 cd/m² on the curve PQ (SMPTE ST
 // 2084), to six decimal places.
@@ -98,11 +103,11 @@ TEST(YCbCrTest, PutsBlackAndWhiteAtTheEndsOfTheLimitedRange) {
 //         Cr = −0.0593 / (2 · 0.7373) = −0.040214
 //                        476.0
 TEST(YCbCrTest, ConvertsThePrimariesWithTheBt2020Matrix) {
-  const Codes red = CodesOf({1.0F, 0.0F, 0.0F});
+  const Codes red = CodesOf(kRed);
   EXPECT_EQ(red.y, 294);
   EXPECT_EQ(red.cb, 387);
   EXPECT_EQ(red.cr, 960);
-  const Codes blue = CodesOf({0.0F, 0.0F, 1.0F});
+  const Codes blue = CodesOf(kBlue);
   EXPECT_EQ(blue.y, 116);
   EXPECT_EQ(blue.cb, 960);
   EXPECT_EQ(blue.cr, 476);
@@ -120,37 +125,121 @@ TEST(YCbCrTest, ClampsSignalsOutsideTheRangeAndNotANumber) {
   EXPECT_EQ(nan.cr, 512);
 }
 
-// Each pixel keeps its own Y′, and the four pixels of a block share the mean of
-// their Cb and the mean of their Cr. A block of two red and two blue pixels
-// gives:
-//
-//   Cb = (2 · −0.13963 + 2 · 0.5) / 4 = 0.18019    code 673.4
-//   Cr = (2 · 0.5 + 2 · −0.040214) / 4 = 0.22989   code 718.0
-TEST(YCbCrTest, AveragesTheColorDifferencesOfEachBlock) {
-  const Rgb red{1.0F, 0.0F, 0.0F};
-  const Rgb blue{0.0F, 0.0F, 1.0F};
-  const std::array<Rgb, 4> picture{red, blue, blue, red};
+// Each pixel keeps its own Y′, whatever the colors around it. Red has the code
+// 294, and blue 116.
+TEST(YCbCrTest, KeepsTheBrightnessOfEachPixel) {
+  const std::array<Rgb, 4> picture{kRed, kBlue, kBlue, kRed};
   YCbCrPicture planes;
   ToYCbCr420(picture, {2, 2}, planes);
   EXPECT_EQ(planes.y, (std::vector<std::uint16_t>{294, 116, 116, 294}));
-  EXPECT_EQ(planes.cb, (std::vector<std::uint16_t>{673}));
-  EXPECT_EQ(planes.cr, (std::vector<std::uint16_t>{718}));
 }
 
 // Cb and Cr have half the width and half the height of the picture. A picture
-// of 4 × 2 pixels has two blocks side by side, here a white one and a red one.
-// So it has 8 numbers Y′, 2 Cb and 2 Cr.
+// of 4 × 2 pixels has two blocks side by side. So it has 8 numbers Y′, 2 Cb and
+// 2 Cr.
 TEST(YCbCrTest, SubsamplesChromaToHalfTheWidthAndHeight) {
-  const Rgb white{1.0F, 1.0F, 1.0F};
-  const Rgb red{1.0F, 0.0F, 0.0F};
-  const std::array<Rgb, 8> picture{
-      white, white, red, red, white, white, red, red,
-  };
+  const std::array<Rgb, 8> picture{};
   YCbCrPicture planes;
   ToYCbCr420(picture, {4, 2}, planes);
   EXPECT_EQ(planes.y.size(), 8U);
-  EXPECT_EQ(planes.cb, (std::vector<std::uint16_t>{512, 387}));
-  EXPECT_EQ(planes.cr, (std::vector<std::uint16_t>{512, 960}));
+  EXPECT_EQ(planes.cb.size(), 2U);
+  EXPECT_EQ(planes.cr.size(), 2U);
+}
+
+// The planes of a picture of `size` whose pixels are blue from the column
+// `first_blue.at(0)` and the row `first_blue.at(1)` on, and red elsewhere.
+YCbCrPicture BlueFrom(std::array<std::int32_t, 2> first_blue,
+                      std::array<std::int32_t, 2> size) {
+  std::vector<Rgb> picture;
+  for (std::int32_t row = 0; row < size.at(1); ++row) {
+    for (std::int32_t column = 0; column < size.at(0); ++column) {
+      picture.push_back(
+          column >= first_blue.at(0) && row >= first_blue.at(1) ? kBlue : kRed);
+    }
+  }
+  YCbCrPicture planes;
+  ToYCbCr420(picture, size, planes);
+  return planes;
+}
+
+// The codes of the blocks along an edge between red and blue.
+struct EdgeCodes {
+  // The first blue column of a vertical edge, or the first blue row of a
+  // horizontal one.
+  std::int32_t first_blue;
+  // The Cb codes of the four blocks across the edge.
+  std::vector<std::uint16_t> cb;
+  // Their Cr codes.
+  std::vector<std::uint16_t> cr;
+};
+
+// The codes of a picture 8 pixels across an edge. The four blocks have their
+// top left pixels at 0, 2, 4 and 6, and each block takes 1/4, 2/4 and 1/4 of
+// the pixels before, at and after that place:
+//
+//   first blue    pixels           what the blocks mix
+//   0             B B B B B B B B  blue everywhere
+//   1             R B B B B B B B  block 0: R R B. The pixel before the border
+//                                  is the border's own, red.
+//   2             R R B B B B B B  block 1: R B B
+//   3             R R R B B B B B  block 1: R R B
+//   7             R R R R R R R B  block 3: R R B
+//
+// With the Cb and the Cr of red and blue worked out above, the codes are:
+//
+//   R R B    Cb = 3/4 · −0.13963 + 1/4 · 0.5 = 0.02028        530.2
+//            Cr = 3/4 · 0.5 + 1/4 · −0.040214 = 0.36495       839.0
+//   R B B    Cb = 1/4 · −0.13963 + 3/4 · 0.5 = 0.34009        816.7
+//            Cr = 1/4 · 0.5 + 3/4 · −0.040214 = 0.09484       597.0
+std::vector<EdgeCodes> EdgesOfRedAndBlue() {
+  return {
+      {.first_blue = 0, .cb = {960, 960, 960, 960}, .cr = {476, 476, 476, 476}},
+      {.first_blue = 1, .cb = {530, 960, 960, 960}, .cr = {839, 476, 476, 476}},
+      {.first_blue = 2, .cb = {387, 817, 960, 960}, .cr = {960, 597, 476, 476}},
+      {.first_blue = 3, .cb = {387, 530, 960, 960}, .cr = {960, 839, 476, 476}},
+      {.first_blue = 7, .cb = {387, 387, 387, 530}, .cr = {960, 960, 960, 839}},
+  };
+}
+
+// The color of a block is filtered around the column of its top left pixel. The
+// picture is 8 × 2, red on the left and blue on the right.
+TEST(YCbCrTest, FiltersAVerticalEdgeAroundTheTopLeftPixel) {
+  for (const EdgeCodes& edge : EdgesOfRedAndBlue()) {
+    const YCbCrPicture planes = BlueFrom({edge.first_blue, 0}, {8, 2});
+    EXPECT_EQ(planes.cb, edge.cb) << "blue from column " << edge.first_blue;
+    EXPECT_EQ(planes.cr, edge.cr) << "blue from column " << edge.first_blue;
+  }
+}
+
+// The color of a block is filtered around the row of its top left pixel, with
+// the same weights as across the columns. The picture is 2 × 8, red at the top
+// and blue at the bottom.
+TEST(YCbCrTest, FiltersAHorizontalEdgeAroundTheTopLeftPixel) {
+  for (const EdgeCodes& edge : EdgesOfRedAndBlue()) {
+    const YCbCrPicture planes = BlueFrom({0, edge.first_blue}, {2, 8});
+    EXPECT_EQ(planes.cb, edge.cb) << "blue from row " << edge.first_blue;
+    EXPECT_EQ(planes.cr, edge.cr) << "blue from row " << edge.first_blue;
+  }
+}
+
+// At a corner, the weight of a pixel is the product of its weight across the
+// columns and its weight across the rows. The picture is 4 × 4, blue from a
+// place (n, n) to the bottom right corner, and red elsewhere. Each case gives
+// the share of blue in the four blocks, and the Cb that it makes:
+//
+//   n = 1    1/16   1/4        422.7   530.2
+//            1/4    1          530.2   960
+//   n = 2    0      0          386.9   386.9
+//            0      9/16       386.9   709.3
+//   n = 3    0      0          386.9   386.9
+//            0      1/16       386.9   422.7
+TEST(YCbCrTest, FiltersACornerInBothDirections) {
+  EXPECT_EQ(BlueFrom({1, 1}, {4, 4}).cb,
+            (std::vector<std::uint16_t>{423, 530, 530, 960}));
+  EXPECT_EQ(BlueFrom({2, 2}, {4, 4}).cb,
+            (std::vector<std::uint16_t>{387, 387, 387, 709}));
+  EXPECT_EQ(BlueFrom({3, 3}, {4, 4}).cb,
+            (std::vector<std::uint16_t>{387, 387, 387, 423}));
 }
 
 // MaxCLL is the light of the brightest pixel, and MaxFALL the mean light of the

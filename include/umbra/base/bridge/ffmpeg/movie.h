@@ -107,7 +107,9 @@
 //
 // The file also says how its numbers map to color, so that no player has to
 // guess. It does so with the codes of ITU-T H.273: primaries 9 (BT.2020),
-// transfer 16 (PQ), matrix 9 (BT.2020 non-constant luminance).
+// transfer 16 (PQ), matrix 9 (BT.2020 non-constant luminance). And it says
+// which pixel of a block of 2 × 2 its Cb and its Cr stand for, with a code of
+// AV1's own: 2, the top left pixel.
 //
 // MP4. The coded pictures need a file that says when to show each one. An MP4
 // file is a tree of boxes. Each box holds its size, a type of four letters, and
@@ -118,7 +120,8 @@
 //     └── moov           what they are
 //           └── track    how long each sample shows, so the frame rate
 //                 └── av01      the format of the samples, AV1
-//                       ├── av1C    the sequence header, described below
+//                       ├── av1C    the sequence header, described below, and
+//                       │           a copy of the place of the color samples
 //                       ├── colr    the H.273 codes and the range
 //                       ├── pasp    a pixel's width over its height
 //                       ├── mdcv    the mastering display
@@ -126,9 +129,9 @@
 //
 // AV1's stream is a sequence of units named OBUs (open bitstream units). One of
 // them, the sequence header, says what holds for the whole movie: the size of a
-// picture, the bits per number, the chroma subsampling and the color codes. The
-// MP4 keeps it in av1C, so that a player can set itself up before it reads a
-// picture.
+// picture, the bits per number, the chroma subsampling with the place of its
+// samples, and the color codes. The MP4 keeps it in av1C, so that a player can
+// set itself up before it reads a picture.
 //
 // The formulas. umbra::movie computes the signal with these. R′, G′ and B′ are
 // the encoded red, green and blue. For BT.2020, K_R = 0.2627 and K_B = 0.0593:
@@ -168,7 +171,8 @@
 //   Association, 2016. Used: MaxCLL and MaxFALL.
 // - ITU-R BT.2020-2, "Parameter values for ultra-high definition television
 //   systems for production and international programme exchange", 2015. Used:
-//   the primaries and the non-constant-luminance matrix.
+//   the primaries, the non-constant-luminance matrix, and the place of the
+//   color samples (table 5).
 // - ITU-R BT.2100-2, "Image parameter values for high dynamic range television
 //   for use in production and international programme exchange", 2018. Used: PQ
 //   in Y′CbCr and the 10-bit limited range (table 9).
@@ -222,9 +226,20 @@ enum class ColorRange : std::uint8_t {
   kLimited,
 };
 
-// How the samples of the pictures map to color. The AV1 sequence header and
-// the MP4's colr box both flag it, so that players never guess. The defaults
-// are HDR10's.
+// The place in its block of 2 × 2 pixels that a Cb and a Cr stand for, as
+// AV1's code (chroma_sample_position, section 6.4.2 of the specification). The
+// samples have to be filtered around that place
+// (include/umbra/movie/hdr10.h).
+enum class ChromaSamplePosition : std::uint8_t {
+  // The top left pixel of the block, where BT.2020 puts it. AV1 names it
+  // CSP_COLOCATED.
+  kTopLeft = 2,
+};
+
+// How the samples of the pictures map to color. The AV1 sequence header flags
+// all of it, so that players never guess. The MP4 repeats the position of the
+// color samples in its av1C box, and the rest in its colr box. The defaults are
+// HDR10's.
 struct ColorDescription {
   // The chromaticities R′, G′ and B′ stand for.
   ColorPrimaries primaries = ColorPrimaries::kBt2020;
@@ -234,6 +249,8 @@ struct ColorDescription {
   MatrixCoefficients matrix = MatrixCoefficients::kBt2020NonConstantLuminance;
   // Which codes the samples use.
   ColorRange range = ColorRange::kLimited;
+  // Which pixel of its block a Cb and a Cr stand for.
+  ChromaSamplePosition chroma_position = ChromaSamplePosition::kTopLeft;
 };
 
 // A CIE 1931 xy chromaticity: which color a light is, without how bright it is
@@ -375,7 +392,8 @@ struct MovieSpec {
 struct Picture {
   // Y′: width × height samples.
   std::span<const std::uint16_t> y;
-  // Cb: (width / 2) × (height / 2) samples.
+  // Cb: (width / 2) × (height / 2) samples. Each lies where the movie's
+  // ChromaSamplePosition says.
   std::span<const std::uint16_t> cb;
   // Cr: (width / 2) × (height / 2) samples.
   std::span<const std::uint16_t> cr;

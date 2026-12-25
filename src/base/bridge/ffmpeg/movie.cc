@@ -24,7 +24,11 @@
 //    c. the sample aspect ratio, the color description and the threads;
 //    d. no bitrate, and libaom's cq-level (FFmpeg's crf), cpu-used and row-mt.
 //       With no bitrate, cq-level selects constant-quality mode;
-//    e. the global-header flag, which the MP4 muxer asks for. MP4 keeps the
+//    e. the position of the color samples. FFmpeg's encoder takes no notice of
+//       the position in its own fields, so it goes to libaom by libaom's name,
+//       through FFmpeg's option aom-params. libaom writes it into the sequence
+//       header, and the muxer copies it from there into the av1C box;
+//    f. the global-header flag, which the MP4 muxer asks for. MP4 keeps the
 //       sequence header in the sample entry's av1C box, not in the stream.
 // 4. Describe the stream. Copy the encoder's parameters to the stream. The
 //    muxer writes them into the av01 sample entry and the colr and pasp boxes.
@@ -201,6 +205,14 @@ AVColorRange RangeOf(ColorRange range) {
                                        : AVCOL_RANGE_UNSPECIFIED;
 }
 
+// libaom's option for `position`, as FFmpeg's aom-params takes it: a name and a
+// value. A position outside the enumeration maps to unknown.
+const char* PositionOptionOf(ChromaSamplePosition position) {
+  return position == ChromaSamplePosition::kTopLeft
+             ? "chroma-sample-position=colocated"
+             : "chroma-sample-position=unknown";
+}
+
 // Whether the bit `flag` is set in `flags`, a field of FFmpeg's flags.
 bool HasFlag(int flags, int flag) {
   return (static_cast<unsigned>(flags) & static_cast<unsigned>(flag)) != 0U;
@@ -212,10 +224,11 @@ int WithFlag(int flags, int flag) {
                           static_cast<unsigned>(flag));
 }
 
-// Sets libaom's options of `encoding` on the encoder `context`, which is
-// not yet open. The options are cq-level, cpu-used and row-mt. On failure it
-// returns FFmpeg's negative code.
-int SetEncoderOptions(const AVCodecContext& context, const Encoding& encoding) {
+// Sets libaom's options of `spec` on the encoder `context`, which is not yet
+// open. The options are cq-level, cpu-used, row-mt and the position of the
+// color samples. On failure it returns FFmpeg's negative code.
+int SetEncoderOptions(const AVCodecContext& context, const MovieSpec& spec) {
+  const Encoding& encoding = spec.encoding;
   int result =
       av_opt_set_int(context.priv_data, "crf", encoding.quality.Level(), 0);
   if (result >= 0) {
@@ -224,6 +237,10 @@ int SetEncoderOptions(const AVCodecContext& context, const Encoding& encoding) {
   }
   if (result >= 0) {
     result = av_opt_set_int(context.priv_data, "row-mt", 1, 0);
+  }
+  if (result >= 0) {
+    result = av_opt_set(context.priv_data, "aom-params",
+                        PositionOptionOf(spec.color.chroma_position), 0);
   }
   return result;
 }
@@ -480,7 +497,7 @@ std::expected<void, Error> Movie::Encoder::OpenCodec(const AVCodec& av1,
   if (HasFlag(format.get()->oformat->flags, AVFMT_GLOBALHEADER)) {
     context->flags = WithFlag(context->flags, AV_CODEC_FLAG_GLOBAL_HEADER);
   }
-  int result = SetEncoderOptions(*context, spec.encoding);
+  int result = SetEncoderOptions(*context, spec);
   if (result >= 0) {
     result = avcodec_open2(context, &av1, nullptr);
   }

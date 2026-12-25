@@ -4,12 +4,18 @@
 // How a picture becomes the numbers that a movie stores, and how its light is
 // measured. include/umbra/movie/hdr10.h explains both.
 //
-// ToYCbCr420 goes over the picture one block of 2 × 2 pixels at a time:
-// 1. For each of the four pixels:
+// ToYCbCr420 goes over the picture two rows at a time, since a row of blocks of
+// 2 × 2 pixels covers two:
+// 1. Go along each of the two rows. For each pixel:
 //    a. Bring R′, G′ and B′ into [0, 1]. A NaN becomes 0.
 //    b. Compute Y′, and store its code.
 //    c. Compute Cb and Cr.
-// 2. Average the four Cb, and the four Cr. Store the codes of the two means.
+// 2. Filter the Cb and the Cr of each row across the columns, around the left
+//    pixel of each block. That leaves one Cb and one Cr for each block.
+// 3. Filter those across three rows: the last row of the blocks above, and the
+//    two rows of step 1. The first row of the picture has no blocks above, and
+//    counts as its own row above. Store the codes of the results.
+// 4. Keep the lower of the two rows, as the row above of the next blocks.
 //
 // LightLevels::Add goes over the picture one pixel at a time:
 // 1. Bring R′, G′ and B′ into [0, 1], as above.
@@ -72,8 +78,8 @@ std::array<float, 3> UnitSignal(const std::array<float, 3>& signal) {
   return {Unit(signal.at(0)), Unit(signal.at(1)), Unit(signal.at(2))};
 }
 
-// The Cb and the Cr of a pixel, or their sum over several. They are not a point
-// of space, so they are not one of umbra's math types.
+// The Cb and the Cr of a pixel, or a weighted sum of them over several. They
+// are not a point of space, so they are not one of umbra's math types.
 struct ColorDifferences {
   // How much bluer the pixel is than its brightness, from B′ − Y′.
   float cb = 0.0F;
@@ -81,10 +87,19 @@ struct ColorDifferences {
   float cr = 0.0F;
 };
 
-// The sum of two pixels' Cb, and the sum of their Cr.
-ColorDifferences operator+(const ColorDifferences& left,
-                           const ColorDifferences& right) {
-  return {.cb = left.cb + right.cb, .cr = left.cr + right.cr};
+// The sum of the weights 1, 2 and 1 across the columns and across the rows:
+// 4 × 4. The filter divides by it.
+constexpr float kFilterWeight = 16.0F;
+
+// Three neighbors in a row or in a column, summed with the weights 1, 2 and 1.
+// The sum of three equal neighbors is exactly four times one of them.
+ColorDifferences WeightedSum(const ColorDifferences& before,
+                             const ColorDifferences& center,
+                             const ColorDifferences& after) {
+  return {
+      .cb = (before.cb + after.cb) + (2.0F * center.cb),
+      .cr = (before.cr + after.cr) + (2.0F * center.cr),
+  };
 }
 
 // The whole number nearest to `code`, which lies between 0 and 1023.
@@ -114,6 +129,32 @@ ColorDifferences CodePixel(std::span<const std::array<float, 3>> signal,
   return DifferencesOf(rgb, value);
 }
 
+// Goes along one row of the picture, whose first pixel is at the index
+// `row_start` of `signal`. It stores the codes of the row's Y′ in `luma`. It
+// leaves in `blocks`, for each block that the row crosses, the weighted sum of
+// Cb and Cr around the block's left pixel. The row is two pixels wide for each
+// element of `blocks`. The first pixel has no neighbor on its left, so it
+// counts as its own. The last block needs no such care: its left pixel has the
+// block's other pixel on its right.
+void CodeRow(std::span<const std::array<float, 3>> signal,
+             std::size_t row_start, std::vector<std::uint16_t>& luma,
+             std::vector<ColorDifferences>& blocks) {
+  ColorDifferences before;
+  std::size_t pixel = row_start;
+  for (ColorDifferences& block : blocks) {
+    const ColorDifferences left = CodePixel(signal, pixel, luma);
+    const ColorDifferences right = CodePixel(signal, pixel + 1, luma);
+    block = WeightedSum(pixel == row_start ? left : before, left, right);
+    before = right;
+    pixel += 2;
+  }
+}
+
+// The code of a Cb or a Cr, from its sum `sum` over the filter's nine pixels.
+std::uint16_t ChromaCode(float sum) {
+  return Code((kChromaScale * (sum / kFilterWeight)) + kChromaOffset);
+}
+
 }  // namespace
 
 base::quantity::Nits<float> PqDecode(float signal) {
@@ -134,22 +175,25 @@ void ToYCbCr420(std::span<const std::array<float, 3>> signal,
   planes.y.resize(width * height);
   planes.cb.resize((width / 2) * (height / 2));
   planes.cr.resize((width / 2) * (height / 2));
+  // The sums across the columns of three rows: the row above the blocks, and
+  // the upper and the lower row of the blocks.
+  std::vector<ColorDifferences> above(width / 2);
+  std::vector<ColorDifferences> upper(width / 2);
+  std::vector<ColorDifferences> lower(width / 2);
   for (std::size_t row = 0; row < height; row += 2) {
-    for (std::size_t column = 0; column < width; column += 2) {
-      // The block's top left pixel, and the one below it.
-      const std::size_t top = (row * width) + column;
-      const std::size_t bottom = top + width;
-      const ColorDifferences sum = CodePixel(signal, top, planes.y) +
-                                   CodePixel(signal, top + 1, planes.y) +
-                                   CodePixel(signal, bottom, planes.y) +
-                                   CodePixel(signal, bottom + 1, planes.y);
-      const std::size_t block = ((row / 2) * (width / 2)) + (column / 2);
-      // The block's mean.
-      planes.cb.at(block) =
-          Code((kChromaScale * (sum.cb / 4.0F)) + kChromaOffset);
-      planes.cr.at(block) =
-          Code((kChromaScale * (sum.cr / 4.0F)) + kChromaOffset);
+    CodeRow(signal, row * width, planes.y, upper);
+    CodeRow(signal, (row + 1) * width, planes.y, lower);
+    if (row == 0) {
+      above = upper;
     }
+    for (std::size_t column = 0; column < width / 2; ++column) {
+      const ColorDifferences sum =
+          WeightedSum(above.at(column), upper.at(column), lower.at(column));
+      const std::size_t block = ((row / 2) * (width / 2)) + column;
+      planes.cb.at(block) = ChromaCode(sum.cb);
+      planes.cr.at(block) = ChromaCode(sum.cr);
+    }
+    above.swap(lower);
   }
 }
 

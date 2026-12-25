@@ -212,8 +212,10 @@ and configuration (`ffmpeg.h`). It writes a movie (`movie.h`) in three steps:
 
 1. It opens an MP4 file with one AV1 stream. The caller gives the size, the
    sample aspect ratio, the frame rate, the color description and the HDR10
-   static metadata. Both ratios are a `quantity::Rational`, which the
-   bridge converts to FFmpeg's own.
+   static metadata. The color description says which pixel of its block a color
+   sample lies on, and the bridge writes that into the stream and the MP4
+   (`docs/adr/0084-color-samples-lie-on-the-top-left-pixel.md`). Both ratios are
+   a `quantity::Rational`, which the bridge converts to FFmpeg's own.
 2. It encodes each 10-bit Y′CbCr 4:2:0 picture appended to the movie, with
    libaom at constant quality. The encoder's `Quality` and `Speed` are two
    types, each asserted within libaom's range, so neither passes for the
