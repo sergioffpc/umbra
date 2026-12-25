@@ -39,6 +39,14 @@ A node meminfo that lacks one of these fields gives no figure. The kernel
 updates each field on its own, so a read whose fields pass the total gives
 0%.
 
+Revised by #1287: `throttled` on the CPU and memory line is no longer the
+growth of `throttled_usec` over the time. It is the growth of `nr_throttled`
+over that of `nr_periods`: the share of the quota's periods in which the
+quota stopped the cgroup. The kernel stops a cgroup on each CPU by itself,
+and `throttled_usec` adds up the times of all of them. With several CPUs
+stopped at once, it grows faster than the clock, so it gives no share of
+time. The `cpu-limit` hint reads the same share, and fires from 10% on.
+
 This decision builds on docs/adr/0023-phases-are-timed-and-reported.md and
 docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md. Under
 them, a phase drawn in place on a terminal shows one line: its name, its

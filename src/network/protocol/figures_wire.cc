@@ -193,6 +193,33 @@ contract::metric::CommitFigures GetCommit(WireReader& wire) {
   return commit;
 }
 
+// The periods of a CPU quota, when there are any: those that passed, then those
+// throttled.
+void PutQuotaPeriods(
+    WireWriter& out,
+    const std::optional<base::machine::QuotaPeriods>& periods) {
+  out.Put<std::uint8_t>(periods.has_value() ? 1 : 0);
+  if (periods.has_value()) {
+    out.Put(periods->passed);
+    out.Put(periods->throttled);
+  }
+}
+
+// The periods PutQuotaPeriods wrote. A byte above 1 fails the reader.
+std::optional<base::machine::QuotaPeriods> GetQuotaPeriods(WireReader& wire) {
+  const auto has = wire.Get<std::uint8_t>();
+  if (has > 1) {
+    wire.Fail();
+  }
+  if (has != 1) {
+    return std::nullopt;
+  }
+  base::machine::QuotaPeriods periods;
+  periods.passed = wire.Get<base::machine::QuotaPeriodCount>();
+  periods.throttled = wire.Get<base::machine::QuotaPeriodCount>();
+  return periods;
+}
+
 // The state of the machine over the frame.
 void PutSystem(WireWriter& out, const base::machine::SystemFigures& system) {
   out.Put(system.major_faults);
@@ -201,6 +228,7 @@ void PutSystem(WireWriter& out, const base::machine::SystemFigures& system) {
   out.Put(system.memory_limit_reached);
   PutOptional(out, system.cpu_limit);
   PutDuration(out, system.throttled);
+  PutQuotaPeriods(out, system.quota_periods);
   out.Put(system.cpus);
   PutOptionalDuration(out, system.cpu_pressure);
   PutOptionalDuration(out, system.cpu_usage);
@@ -215,6 +243,7 @@ base::machine::SystemFigures GetSystem(WireReader& wire) {
   system.memory_limit_reached = wire.Get<base::machine::MemoryLimitHitCount>();
   system.cpu_limit = GetOptional<double>(wire);
   system.throttled = GetSeconds(wire);
+  system.quota_periods = GetQuotaPeriods(wire);
   system.cpus = wire.Get<base::machine::CpuCount>();
   system.cpu_pressure = GetOptionalSeconds(wire);
   system.cpu_usage = GetOptionalSeconds(wire);

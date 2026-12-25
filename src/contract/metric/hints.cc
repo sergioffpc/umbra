@@ -17,9 +17,16 @@
 //    pages back, but the cgroup never reached a limit. So the machine, and not
 //    the container, ran short of memory.
 // 3. cpu-limit. The cgroup may use less processor time (cpu.max) than the CPUs
-//    it may run on could give, and the kernel stopped its threads for that
-//    (cpu.stat). A limit of all the CPUs is no hint: raising it changes
-//    nothing. The remedy is a limit of every CPU that umbra may run on.
+//    it may run on could give, and the kernel stopped its threads for that. The
+//    rule reads the share of the periods of the quota in which it did
+//    (include/umbra/base/machine/system_figures.h). Threads that always want
+//    more than the limit are stopped in every period, whatever the limit. So a
+//    share of 10% says that umbra wanted more than the limit in a tenth of the
+//    periods in which it had work, such as while it synced the scene. A period
+//    counts whole, so the share is hardly ever below that of the time stopped.
+//    So a limit that stops umbra for 10% of the frame fires the rule. A limit
+//    of all the CPUs is no hint: raising it changes nothing. The remedy is a
+//    limit of every CPU that umbra may run on.
 // 4. cpu-pressure. A thread was ready to run, and had no CPU (cpu.pressure).
 //    Either umbra has more threads than CPUs, or other processes hold the CPUs.
 //    The processor time that the cgroup used tells which. For example, 640 s of
@@ -103,7 +110,10 @@ using ::umbra::base::quantity::Fraction;
 // hint. A cold page cache faults a few hundred.
 constexpr base::machine::MajorFaultCount kMajorFaults(1000);
 
-// The share of the frame from which a CPU limit's throttling is a hint.
+// The share of the quota's periods from which a CPU limit that stopped
+// umbra in them is a hint. It is no higher than kPressureShare. The kernel may
+// count the time stopped as CPU pressure, and cpu-limit then has to fire in
+// place of cpu-pressure, which blames other processes.
 constexpr Fraction kThrottledShare(0.1F);
 
 // The share of the frame from which CPU or memory pressure is a hint.
@@ -142,8 +152,8 @@ bool IsCpuLimited(PhaseTime time, const base::machine::SystemFigures& system) {
   return system.cpu_limit.has_value() &&
          system.cpus > base::machine::CpuCount() &&
          *system.cpu_limit < static_cast<double>(system.cpus.Value()) &&
-         time >= kShortestPhase &&
-         ShareOf(system.throttled, time) >= kThrottledShare;
+         time >= kShortestPhase && system.quota_periods.has_value() &&
+         ThrottledShare(*system.quota_periods) >= kThrottledShare;
 }
 
 // Returns the finding of the memory-limit hint. `peak_rss_bytes` is the
@@ -210,26 +220,30 @@ std::optional<Hint> MemoryLimitHint(
 // system was `system`. None when the rule does not fire.
 std::optional<Hint> CpuLimitHint(PhaseTime time,
                                  const base::machine::SystemFigures& system) {
-  if (!system.cpu_limit.has_value() || !IsCpuLimited(time, system)) {
+  if (!system.cpu_limit.has_value() || !system.quota_periods.has_value() ||
+      !IsCpuLimited(time, system)) {
     return std::nullopt;
   }
+  const base::machine::QuotaPeriods& periods = *system.quota_periods;
   return Hint{
       .rule = "cpu-limit",
       .render_node = {},
       .device = {},
       .figures =
           {
-              SecondsFigure("throttled_seconds", system.throttled),
+              CountFigure("throttled_periods", periods.throttled),
+              CountFigure("quota_periods", periods.passed),
               SecondsFigure("frame_seconds", time),
               {.name = "cpu_limit", .value = *system.cpu_limit},
               CountFigure("cpus", system.cpus),
           },
       .finding = std::format(
-          "the container's CPU limit, {:g} CPUs, held umbra back {} of the "
-          "frame's {} ({:.0}); its threads may run on {} CPUs.",
-          *system.cpu_limit, base::diagnostic::FormatDuration(system.throttled),
-          base::diagnostic::FormatDuration(time),
-          ShareOf(system.throttled, time), system.cpus),
+          "the container's CPU limit, {:g} CPUs, stopped umbra in {} of the "
+          "frame's {} quota periods ({:.0}); its threads may run on {} "
+          "CPUs.",
+          *system.cpu_limit, base::diagnostic::FormatCount(periods.throttled),
+          base::diagnostic::FormatCount(periods.passed),
+          ThrottledShare(periods), system.cpus),
       .remedy = ContainerRemedy("Give the container the CPUs umbra runs on:",
                                 "--cpus", std::to_string(system.cpus.Value())),
   };

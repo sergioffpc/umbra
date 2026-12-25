@@ -22,12 +22,13 @@
 // reason that a device is slowed down. A high share of the CPUs in use, a rate,
 // or a nearly full memory is normal, and is never marked.
 //
-// When. A share is worth a mark from 25%, a quarter of the time. With that one
-// limit, a share that goes 24%, 26%, 24%, 26% would blink at every redraw. So
-// there are two limits. A figure gets its mark once its share reaches 25%, and
-// loses it only once the share falls below 15%. In between, it stays as it was
-// at the redraw before. This is called hysteresis: what happens depends on
-// where the share comes from, and not only on where it is.
+// When. A share is worth a mark from 25%, a quarter of the time or of the
+// CPU quota's periods. With that one limit, a share that goes 24%, 26%, 24%,
+// 26% would blink at every redraw. So there are two limits. A figure gets its
+// mark once its share reaches 25%, and loses it only once the share falls below
+// 15%. In between, it stays as it was at the redraw before. This is called
+// hysteresis: what happens depends on where the share comes from, and not only
+// on where it is.
 //
 //   share
 //   30%           ●

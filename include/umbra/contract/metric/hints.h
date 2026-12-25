@@ -22,19 +22,19 @@
 //
 // For example:
 //
-//   hint: the container's CPU limit, 4 CPUs, held umbra back 12.00 s of the
-//         frame's 40.00 s (30%); its threads may run on 32 CPUs.
+//   hint: the container's CPU limit, 4 CPUs, stopped umbra in 120 of
+//         the frame's 400 quota periods (30%); its threads may run on 32 CPUs.
 //         Give the container the CPUs umbra runs on:
 //         podman run --cpus=32 ...
 //
 // Two figures that agree. A wrong hint costs the user more than a missing one.
 // So most rules need a figure of the run and a figure of the system that agree.
 // In the example, the limit alone is no hint, because umbra may never have
-// reached it. The 12 s lost and the limit below 32 CPUs together are one. Some
-// rules need the run's figures alone. Three of them find a choice of the run
-// itself: too many devices for the passes, a device that renders too little to
-// pay for itself, or too many render nodes for the coordinator node. The fourth
-// is retransmissions, since a healthy link sends almost nothing again.
+// reached it. The 120 periods and the limit below 32 CPUs together are one.
+// Some rules need the run's figures alone. Three of them find a choice of the
+// run itself: too many devices for the passes, a device that renders too little
+// to pay for itself, or too many render nodes for the coordinator node. The
+// fourth is retransmissions, since a healthy link sends almost nothing again.
 //
 // Thresholds. Most rules have a threshold, a constant chosen to stay quiet on a
 // healthy machine. A phase shorter than a second is not worth a change of the
@@ -64,7 +64,8 @@
 //                     more, with 1,000 major page faults or more, and the
 //                     cgroup did not reach a memory limit
 //   cpu-limit         the cgroup's CPU limit is below the CPUs that umbra may
-//                     run on, and held it back 10% of the frame or more
+//                     run on, and stopped umbra in 10% or more of the
+//                     limit's periods
 //   cpu-pressure      threads were stalled for a CPU 10% of the frame or
 //                     more, while the cgroup used under 90% of the CPUs it
 //                     may use, and cpu-limit does not fire

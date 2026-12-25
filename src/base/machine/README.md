@@ -47,8 +47,9 @@ Public headers (`include/umbra/base/machine/`):
     It explains CPU throttling and memory reclaim. It holds:
     - umbra's major faults;
     - its cgroup's memory and CPU limits;
-    - how many times umbra reached the memory limit, and how long the CPU
-      limit throttled it;
+    - how many times umbra reached the memory limit;
+    - how many periods of the CPU limit passed, in how many of them the limit
+      stopped umbra, and the kernel's throttled time;
     - the CPUs umbra may run on;
     - its cgroup's CPU and memory pressure, and the CPU time it used.
   - `file_system.h`: the kind of file system a file is on: a local disk, a
@@ -73,7 +74,7 @@ Public headers (`include/umbra/base/machine/`):
     a rate or a share. The counters are:
     - the bytes of the disks and of the network mounts, and the time
       blocked on each, the sampled time included;
-    - the cgroup's CPU time, quota and pressure;
+    - the cgroup's CPU time, quota, periods and pressure;
     - the cgroup's memory, limit and pressure.
 
     The app adds umbra's connections to the network, the render devices

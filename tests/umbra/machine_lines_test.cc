@@ -44,6 +44,7 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/live_waits.h"
 #include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 
@@ -61,6 +62,8 @@ using ::umbra::base::machine::LiveWaits;
 using ::umbra::base::machine::MachineSample;
 using ::umbra::base::machine::MemoryCounters;
 using ::umbra::base::machine::NodeWaits;
+using ::umbra::base::machine::QuotaPeriodCount;
+using ::umbra::base::machine::QuotaPeriods;
 using ::umbra::base::machine::Slowdown;
 using ::umbra::base::quantity::Fraction;
 using ::umbra::diagnostics::FigureMarks;
@@ -482,14 +485,21 @@ TEST(SampleWindow, KeepsTheLastSecond) {
   EXPECT_EQ(IoLine(window), "disk ↓20.0 MB/s");
 }
 
-// The CPU counters of a cgroup that ran `usage` on `cpus` CPUs, throttled
-// for `throttled` and stalled for `pressure`.
+// The counts of a CPU quota of which `passed` periods passed, and which stopped
+// the cgroup in `throttled` of them.
+QuotaPeriods Periods(std::uint64_t passed, std::uint64_t throttled) {
+  return {.passed = QuotaPeriodCount(passed),
+          .throttled = QuotaPeriodCount(throttled)};
+}
+
+// The CPU counters of a cgroup that ran `usage` on `cpus` CPUs, throttled as
+// `periods` counts and stalled for `pressure`.
 CpuCounters Cpu(microseconds usage, std::optional<double> cpus,
-                std::optional<microseconds> throttled,
+                std::optional<QuotaPeriods> periods,
                 std::optional<microseconds> pressure) {
   return {.usage = usage,
           .cpus = cpus,
-          .throttled = throttled,
+          .quota_periods = periods,
           .pressure = pressure};
 }
 
@@ -502,21 +512,39 @@ MemoryCounters Memory(std::uint64_t held, std::uint64_t limit,
 }
 
 // Four CPUs, of which the cgroup used 3.76 s in a second: 94% busy. The
-// quota held it 120 ms, and its threads waited 50 ms for a CPU. It holds
-// 68% of its memory, and waited 30 ms for memory.
+// quota stopped it in 3 of 25 periods, and its threads waited 50 ms for a CPU.
+// It holds 68% of its memory, and waited 30 ms for memory.
 TEST(CpuMemoryLine, ShowsEveryFigure) {
   MachineSample first = At(milliseconds(0));
-  first.cpu = Cpu(microseconds(0), 4.0, microseconds(0), microseconds(0));
+  first.cpu = Cpu(microseconds(0), 4.0, Periods(0, 0), microseconds(0));
   first.memory = Memory(0, 100, microseconds(0));
   MachineSample last = At(milliseconds(1000));
-  last.cpu = Cpu(microseconds(3'760'000), 4.0, microseconds(120'000),
-                 microseconds(50'000));
+  last.cpu =
+      Cpu(microseconds(3'760'000), 4.0, Periods(25, 3), microseconds(50'000));
   last.memory = Memory(68, 100, microseconds(30'000));
   SampleWindow window(first);
   window.Add(last);
 
   EXPECT_EQ(CpuMemoryLine(window),
             "cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled");
+}
+
+// The share throttled is that of the quota's periods, and not of the time. The
+// kernel adds up the throttled time over the CPUs, so that time may grow faster
+// than the clock. The case reads the cpu.stat of a cgroup that the quota
+// stopped on eight CPUs at once, for 60 ms of 4 periods in 10. The throttled
+// time grows by 1.92 s in a second, and the share is 40%.
+TEST(CpuMemoryLine, ShowsTheShareOfThePeriodsThrottled) {
+  MachineSample first = At(milliseconds(0));
+  first.cpu.quota_periods = base::machine::ParseQuotaPeriods(
+      "nr_periods 50\nnr_throttled 20\nthrottled_usec 9600000\n");
+  MachineSample last = At(milliseconds(1000));
+  last.cpu.quota_periods = base::machine::ParseQuotaPeriods(
+      "nr_periods 60\nnr_throttled 24\nthrottled_usec 11520000\n");
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(CpuMemoryLine(window), "cpu " + Marked("40% throttled"));
 }
 
 // Without a quota there is no throttled, and without PSI no pressure and
@@ -538,7 +566,7 @@ TEST(CpuMemoryLine, LeavesOutTheFiguresWithoutASource) {
 // second.
 TEST(CpuMemoryLine, ShowsTheMemoryAloneFromOneSample) {
   MachineSample first = At(milliseconds(0));
-  first.cpu = Cpu(microseconds(0), 2.0, microseconds(0), microseconds(0));
+  first.cpu = Cpu(microseconds(0), 2.0, Periods(0, 0), microseconds(0));
   first.memory = Memory(500, 1000, microseconds(0));
   const SampleWindow window(first);
 
@@ -571,11 +599,11 @@ TEST(CpuMemoryLine, CapsTheSharesAt100Percent) {
 // use and the memory used are never marked, however high.
 TEST(CpuMemoryLine, MarksTheFiguresOfWaitingThatHoldTheRenderBack) {
   MachineSample first = At(milliseconds(0));
-  first.cpu = Cpu(microseconds(0), 1.0, microseconds(0), microseconds(0));
+  first.cpu = Cpu(microseconds(0), 1.0, Periods(0, 0), microseconds(0));
   first.memory = Memory(0, 100, microseconds(0));
   MachineSample last = At(milliseconds(1000));
-  last.cpu = Cpu(microseconds(1'000'000), 1.0, microseconds(120'000),
-                 microseconds(310'000));
+  last.cpu =
+      Cpu(microseconds(1'000'000), 1.0, Periods(25, 3), microseconds(310'000));
   last.memory = Memory(99, 100, microseconds(250'000));
   SampleWindow window(first);
   window.Add(last);

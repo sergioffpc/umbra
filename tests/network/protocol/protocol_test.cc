@@ -517,6 +517,9 @@ RenderNodeFigures SomeFigures() {
   figures.system.major_faults = base::machine::MajorFaultCount(1200);
   figures.system.memory_limit = 8U * base::quantity::kGiB;
   figures.system.cpu_limit = 2.5;
+  figures.system.quota_periods = {
+      .passed = base::machine::QuotaPeriodCount(95),
+      .throttled = base::machine::QuotaPeriodCount(31)};
   figures.system.cpus = base::machine::CpuCount(32);
   figures.system.cpu_pressure = std::chrono::milliseconds(4500);
   figures.scene_file_system = {
@@ -579,6 +582,7 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_FALSE(read.system.memory_stalled.has_value());
   EXPECT_EQ(read.system.memory_limit, 8U * base::quantity::kGiB);
   EXPECT_EQ(read.system.cpu_limit, 2.5);
+  EXPECT_EQ(read.system.quota_periods, sent.system.quota_periods);
   EXPECT_EQ(read.system.cpus.Value(), 32U);
   EXPECT_EQ(read.system.cpu_pressure, sent.system.cpu_pressure);
   EXPECT_FALSE(read.system.cpu_usage.has_value());

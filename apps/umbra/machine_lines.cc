@@ -64,6 +64,7 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/live_waits.h"
 #include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
@@ -284,6 +285,22 @@ std::optional<Fraction> TimeShare(
   return RoundToHundredths(base::quantity::ShareOf(grown / span, cpus));
 }
 
+// The share of the CPU quota's periods from `older` to `newer` in which the
+// quota stopped the cgroup, in whole hundredths. None when either sample lacks
+// the periods, or when `span` is zero, since the window holds one sample.
+std::optional<Fraction> PeriodShare(
+    const std::optional<base::machine::QuotaPeriods>& older,
+    const std::optional<base::machine::QuotaPeriods>& newer,
+    std::chrono::duration<double> span) {
+  if (span.count() <= 0.0) {
+    return std::nullopt;
+  }
+  return base::machine::GrowthOf(older, newer)
+      .transform([](const base::machine::QuotaPeriods& grown) {
+        return RoundToHundredths(base::machine::ThrottledShare(grown));
+      });
+}
+
 // Adds "<share>% <word>" to `parts` when there is a share.
 void AddShare(std::vector<std::string>& parts, std::optional<Fraction> share,
               std::string_view word) {
@@ -330,7 +347,7 @@ std::string CpuText(const base::machine::CpuCounters& older,
              "busy");
   }
   AddWaitingShare(parts, marks, "cpu",
-                  TimeShare(older.throttled, newer.throttled, span, 1.0),
+                  PeriodShare(older.quota_periods, newer.quota_periods, span),
                   "throttled");
   AddWaitingShare(parts, marks, "cpu",
                   TimeShare(older.pressure, newer.pressure, span, 1.0),

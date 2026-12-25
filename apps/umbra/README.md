@@ -144,8 +144,9 @@ phase, such as the render of a product. On a terminal, more lines show under
 the phase's line. They say what the machine is busy with, so that you see
 what slows the render:
 
-- `cpu` and `ram`: how busy umbra keeps the CPUs it may use, how long a
-  limit held it back or it waited for a CPU, and how much memory it holds;
+- `cpu` and `ram`: how busy umbra keeps the CPUs it may use, how often a
+  limit stopped it, how long it waited for a CPU, and how much memory it
+  holds;
 - `gpu` and `vram`, on a machine with GPU devices: how busy the GPUs are, how
   long heat or their power limit slowed them, the share that other processes
   took, and the GPU memory in use;
@@ -183,8 +184,8 @@ each figure means.
 
 A figure that holds the render back is drawn in reverse video: the colors of
 its text and of its background are swapped. The eye then finds it without
-reading every line. A share of time spent waiting or slowed down is marked
-from 25% of the last second on. So is a device's `throttled: <reason>`. Here
+reading every line. A share of waiting, stops or slowdown over the last
+second is marked from 25% on. So is a device's `throttled: <reason>`. Here
 `[...]` stands for the reverse video:
 
 ```text

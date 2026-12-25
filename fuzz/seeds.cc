@@ -38,6 +38,7 @@
 //    - a film's readiness and grant, its header and a chunk;
 //    - a heartbeat with its sampled waits, one without them, and one of a
 //      render node not ready yet, with its sampled waits alone;
+//    - the figures of a frame under a CPU limit;
 //    - the figures of a frame;
 //    - a kBye with those figures, and a kBye without them.
 // 4. ies_profile_fuzzer: an IES profile of each photometric type that umbra
@@ -78,6 +79,7 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -309,13 +311,26 @@ network::protocol::RenderNodeFigures FiguresOfAFrame() {
                     .batches = base::quantity::BatchCount(1),
                     .batch_time = {},
                     .time = {},
-                    .waiting = {}}},
+                    .waiting = {},
+                    .dropped_samples = base::quantity::SampleTotal(0),
+                    .rays = {}}},
       .waiting = {},
   });
   figures.scene_file_system = {
       .kind = base::machine::FileSystemKind::kLocalDisk,
       .type = "ext4",
   };
+  return figures;
+}
+
+// The figures of a frame under a CPU limit of 2.5 CPUs, which stopped the
+// render node in 3 of 12 periods.
+network::protocol::RenderNodeFigures FiguresUnderACpuLimit() {
+  network::protocol::RenderNodeFigures figures = FiguresOfAFrame();
+  figures.system.cpu_limit = 2.5;
+  figures.system.quota_periods = {
+      .passed = base::machine::QuotaPeriodCount(12),
+      .throttled = base::machine::QuotaPeriodCount(3)};
   return figures;
 }
 
@@ -402,6 +417,8 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                       .sampled_disk = std::chrono::milliseconds(40),
                       .sampled_network = std::chrono::milliseconds(10),
                   });
+  WriteRemoteSeed(dir, "figures-cpu-limit", MessageKind::kFigures,
+                  FiguresUnderACpuLimit());
   WriteRemoteSeed(dir, "figures", MessageKind::kFigures, FiguresOfAFrame());
   WriteRemoteSeed(
       dir, "bye", MessageKind::kBye,
@@ -500,7 +517,7 @@ coordinator::checkpoint::CheckpointVar CheckpointVarOf(std::string name,
                                                        std::size_t pixels) {
   coordinator::checkpoint::CheckpointVar var{
       .name = std::move(name),
-      .channels = channels,
+      .channels = base::quantity::ChannelCount(channels),
       .value = contract::product::FilmValue::kAsShown,
       .means = {}};
   for (std::size_t index = 0; index < pixels * channels; ++index) {
@@ -553,15 +570,17 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
   coordinator::checkpoint::CheckpointProduct waiting = depth;
   waiting.file.clear();
   waiting.ranges = {};
-  WriteCheckpointSeed(dir, "frame",
-                      {.time_code = base::quantity::TimeCode(1001.0),
-                       .products = {beauty, depth, waiting},
-                       .files = {{.path = "/textures/wood.exr",
-                                  .bytes = base::quantity::kMiB,
-                                  .modified_ns = 1'700'000'000'123'456'789},
-                                 {.path = "/textures/<UDIM>.exr",
-                                  .bytes = base::quantity::Bytes(0),
-                                  .modified_ns = 0}}});
+  WriteCheckpointSeed(
+      dir, "frame",
+      {.time_code = base::quantity::TimeCode(1001.0),
+       .products = {beauty, depth, waiting},
+       .files = {{.path = "/textures/wood.exr",
+                  .bytes = base::quantity::kMiB,
+                  .modified = std::chrono::sys_time<std::chrono::nanoseconds>(
+                      std::chrono::nanoseconds(1'700'000'000'123'456'789))},
+                 {.path = "/textures/<UDIM>.exr",
+                  .bytes = base::quantity::Bytes(0),
+                  .modified = {}}}});
   WriteCheckpointSeed(
       dir, "default-time",
       {.time_code = std::nullopt, .products = {depth}, .files = {}});

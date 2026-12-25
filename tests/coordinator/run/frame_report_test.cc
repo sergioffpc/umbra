@@ -451,7 +451,8 @@ TEST(FrameReportTest, ADeviceOfASmallShareFiresAboutIt) {
 // checkpoint-io. The write takes 4 s, and is blocked for 3 s of them. The hint
 // is about the coordinator node, so it names no render node. The frame's line
 // holds each checkpoint written, and the CPU figures of the coordinator node's
-// own machine.
+// own machine. The periods of its CPU quota are null when the kernel gives
+// none.
 TEST(FrameReportTest, ACheckpointBlockedOnIoFiresAndIsReported) {
   FrameReport report =
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
@@ -482,8 +483,29 @@ TEST(FrameReportTest, ACheckpointBlockedOnIoFiresAndIsReported) {
   EXPECT_NE(line->find(R"("peak_rss_bytes":1073741824,"system":{)"),
             std::string::npos)
       << *line;
-  EXPECT_NE(line->find(R"("cpus":8,"cpu_pressure_seconds":0.5,)"
+  EXPECT_NE(line->find(R"("throttled_seconds":0.0,"quota_periods":null,)"
+                       R"("throttled_periods":null,"cpus":8,)"
+                       R"("cpu_pressure_seconds":0.5,)"
                        R"("cpu_usage_seconds":null})"),
+            std::string::npos)
+      << *line;
+}
+
+// The line holds the periods of the CPU quota, and those in which the quota
+// stopped umbra, beside the kernel's throttled time. That time is added up
+// over the CPUs. Here 40 periods of 100 ms are 4 s, and the quota stopped umbra
+// in 12 of them. With several CPUs stopped at once, the time added up is 9 s.
+TEST(FrameReportTest, TheLineHoldsThePeriodsOfTheCpuQuota) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
+  report.system.throttled = PhaseTime(9.0);
+  report.system.quota_periods = {
+      .passed = base::machine::QuotaPeriodCount(40),
+      .throttled = base::machine::QuotaPeriodCount(12)};
+  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("throttled_seconds":9.0,"quota_periods":40,)"
+                       R"("throttled_periods":12,"cpus":8,)"),
             std::string::npos)
       << *line;
 }
