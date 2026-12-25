@@ -44,6 +44,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1221,18 +1222,49 @@ Message FirstOf(transport::Connection& connection) {
   return {};
 }
 
+// Returns the first message that `connection` receives within kPatience and
+// that is no heartbeat, as FirstOf does.
+Message FirstButHeartbeatsOf(transport::Connection& connection) {
+  const auto start = std::chrono::steady_clock::now();
+  while (std::chrono::steady_clock::now() - start < kPatience) {
+    Message message = FirstOf(connection);
+    if (message.kind != MessageKind::kHeartbeat) {
+      return message;
+    }
+  }
+  return {};
+}
+
+// Waits until the render node of `link` has received every message that
+// `coordinator_node` has sent.
+void AwaitReceived(const transport::Link& link,
+                   const transport::Connection& coordinator_node) {
+  const auto start = std::chrono::steady_clock::now();
+  while (link.control->figures().received_messages <
+             coordinator_node.figures().sent_messages &&
+         std::chrono::steady_clock::now() - start < kPatience) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  EXPECT_GE(link.control->figures().received_messages,
+            coordinator_node.figures().sent_messages);
+}
+
 // A render node that serves a run on `link`, on its own thread. `open`
-// opens its stage. End joins the thread and returns how the run ended.
+// opens its stage. The render node leaves once `leave` is requested, and judges
+// the coordinator node's silence by `silence`. End joins the thread and returns
+// how the run ended.
 class OpenedBy {
  public:
-  OpenedBy(transport::Link& link, StageOpener open)
-      : thread_([this, &link, open = std::move(open)] {
+  OpenedBy(transport::Link& link, StageOpener open, std::stop_token leave = {},
+           protocol::Clock silence = protocol::SteadyClock())
+      : thread_([this, &link, open = std::move(open), leave = std::move(leave),
+                 silence = std::move(silence)] {
           end_ =
               ServeRun(link,
                        {.devices = {{.name = "cpu0",
                                      .kind = contract::metric::DeviceKind::kCpu,
                                      .memory_bytes = base::quantity::Bytes()}}},
-                       open);
+                       open, protocol::SteadyClock(), leave, silence);
         }) {}
 
   // Waits for the run to end, and returns how it ended.
@@ -1351,7 +1383,169 @@ TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   ASSERT_TRUE(read.has_value()) << read.error().message();
   EXPECT_EQ(read->cause, protocol::LeaveCause::kProblem);
   EXPECT_EQ(read->reason, "cannot open /scene.usda: no such file");
+  // The coordinator node closes the connection of a render node that left.
+  pair.coordinator_node->Close();
   EXPECT_EQ(node.End(), RunEnd::kFailed);
+}
+
+// Returns the render node's end of `pair`, as render node 2 on render-02.
+transport::Link LinkOf(transport::ConnectionPair& pair) {
+  return {
+      .render_node = base::identity::RenderNodeId{2},
+      .peer = {},
+      .host = base::identity::HostName("render-02"),
+      .control = std::move(pair.render_node),
+  };
+}
+
+// Opens a stage that renders nothing, at once.
+std::expected<std::unique_ptr<NodeStage>, base::core::Error> OpenAtOnce(
+    std::string_view /*scene*/, std::string_view /*settings*/,
+    contract::pass::ProductPasses& /*passes*/) {
+  return std::make_unique<IdentifiedStage>(
+      contract::provenance::StageIdentity{});
+}
+
+// Expects `message` to be the leave of a render node that was asked to stop
+// before it took part in a frame. So it holds no figures.
+void ExpectLeaveAsAsked(const Message& message) {
+  ASSERT_EQ(message.kind, MessageKind::kBye)
+      << transport::MessageKindName(message.kind);
+  const auto left = protocol::ReadBye(message.payload);
+  ASSERT_TRUE(left.has_value()) << left.error().message();
+  EXPECT_EQ(left->cause, protocol::LeaveCause::kAsked);
+  EXPECT_EQ(left->reason, "it was asked to stop");
+  EXPECT_TRUE(left->message.empty());
+  EXPECT_FALSE(left->figures.has_value());
+}
+
+// A render node asked to stop while it waits for the run leaves, and says that
+// it was asked to. The coordinator node has not sent the run yet.
+TEST(RenderNodeTest, LeavesWhenAskedToStopBeforeItHasTheRun) {
+  transport::ConnectionPair pair = transport::MakeConnectionPair();
+  transport::Link link = LinkOf(pair);
+  std::stop_source stop;
+  OpenedBy node(link, OpenAtOnce, stop.get_token());
+
+  stop.request_stop();
+
+  ExpectLeaveAsAsked(FirstOf(*pair.coordinator_node));
+  pair.coordinator_node->Close();
+  EXPECT_EQ(node.End(), RunEnd::kLeft);
+}
+
+// A render node asked to stop while its stage opens leaves once the stage is
+// open. It never says that it is ready.
+TEST(RenderNodeTest, LeavesWhenAskedToStopWhileItsStageOpens) {
+  transport::ConnectionPair pair = transport::MakeConnectionPair();
+  transport::Link link = LinkOf(pair);
+  std::stop_source stop;
+  OpenedBy node(
+      link,
+      [&stop](std::string_view scene, std::string_view settings,
+              contract::pass::ProductPasses& passes) {
+        stop.request_stop();
+        return OpenAtOnce(scene, settings, passes);
+      },
+      stop.get_token());
+  ASSERT_TRUE(
+      protocol::Send(*pair.coordinator_node, OneFrameRun()).has_value());
+
+  ExpectLeaveAsAsked(FirstButHeartbeatsOf(*pair.coordinator_node));
+  pair.coordinator_node->Close();
+  EXPECT_EQ(node.End(), RunEnd::kLeft);
+}
+
+// A render node asked to stop once it is ready leaves without waiting for the
+// answer. The coordinator node never accepts it.
+TEST(RenderNodeTest, LeavesWhenAskedToStopBeforeItIsAccepted) {
+  transport::ConnectionPair pair = transport::MakeConnectionPair();
+  transport::Link link = LinkOf(pair);
+  std::stop_source stop;
+  OpenedBy node(link, OpenAtOnce, stop.get_token());
+  ASSERT_TRUE(
+      protocol::Send(*pair.coordinator_node, OneFrameRun()).has_value());
+  ASSERT_EQ(FirstButHeartbeatsOf(*pair.coordinator_node).kind,
+            MessageKind::kReady);
+
+  stop.request_stop();
+
+  ExpectLeaveAsAsked(FirstButHeartbeatsOf(*pair.coordinator_node));
+  pair.coordinator_node->Close();
+  EXPECT_EQ(node.End(), RunEnd::kLeft);
+}
+
+// A render node loses a coordinator node that falls silent before it accepts
+// the render node. A silence of exactly kSilence is not too long yet. Past it,
+// the render node closes the connection, and its run ends with the coordinator
+// node lost.
+TEST(RenderNodeTest, LosesACoordinatorNodeSilentBeforeItAccepts) {
+  transport::ConnectionPair pair = transport::MakeConnectionPair();
+  transport::Link link = LinkOf(pair);
+  ManualClock silence;
+  OpenedBy node(link, OpenAtOnce, {}, silence.AsClock());
+  ASSERT_TRUE(
+      protocol::Send(*pair.coordinator_node, OneFrameRun()).has_value());
+  ASSERT_EQ(FirstButHeartbeatsOf(*pair.coordinator_node).kind,
+            MessageKind::kReady);
+
+  silence.Advance(protocol::kSilence);
+  std::this_thread::sleep_for(kQuiet);
+  EXPECT_TRUE(
+      pair.coordinator_node->Send(MessageKind::kHeartbeat, {}).has_value());
+  AwaitReceived(link, *pair.coordinator_node);
+
+  // The silence starts over once the render node has acted on the heartbeat.
+  // That comes just after it received it, so the test advances the clock until
+  // the render node closes the connection.
+  bool closed = false;
+  const auto start = std::chrono::steady_clock::now();
+  while (!closed && std::chrono::steady_clock::now() - start < kPatience) {
+    silence.Advance(protocol::kSilence + std::chrono::milliseconds(1));
+    const auto received = pair.coordinator_node->Receive(kQuiet);
+    closed =
+        !received.has_value() || received->status == ReceiveStatus::kClosed;
+  }
+  EXPECT_TRUE(closed);
+  pair.coordinator_node->Close();
+  EXPECT_EQ(node.End(), RunEnd::kCoordinatorNodeLost);
+}
+
+// A stage that takes longer than kSilence to open does not make the render node
+// lose its coordinator node. The render node reads nothing while the stage
+// opens. The heartbeat that came meanwhile is the first thing it reads after,
+// and it judges no silence before that. Then it is accepted, and serves the run
+// to its end.
+TEST(RenderNodeTest, KeepsTheCoordinatorNodeWhileItsStageOpensForLong) {
+  transport::ConnectionPair pair = transport::MakeConnectionPair();
+  transport::Connection& coordinator_node = *pair.coordinator_node;
+  transport::Link link = LinkOf(pair);
+  ManualClock silence;
+  Gate opening(false);
+  Gate beaten(false);
+  OpenedBy node(
+      link,
+      [&](std::string_view scene, std::string_view settings,
+          contract::pass::ProductPasses& passes) {
+        opening.Open();
+        beaten.Wait();
+        return OpenAtOnce(scene, settings, passes);
+      },
+      {}, silence.AsClock());
+  EXPECT_TRUE(protocol::Send(coordinator_node, OneFrameRun()).has_value());
+  opening.Wait();
+  silence.Advance(2 * protocol::kSilence);
+  EXPECT_TRUE(coordinator_node.Send(MessageKind::kHeartbeat, {}).has_value());
+  beaten.Open();
+
+  EXPECT_EQ(FirstButHeartbeatsOf(coordinator_node).kind, MessageKind::kReady);
+  EXPECT_TRUE(coordinator_node.Send(MessageKind::kAccepted, {}).has_value());
+  EXPECT_TRUE(coordinator_node.Send(MessageKind::kEnd, {}).has_value());
+  // The coordinator node closes the connection only once the render node has
+  // read the end of the run.
+  AwaitReceived(link, coordinator_node);
+  coordinator_node.Close();
+  EXPECT_EQ(node.End(), RunEnd::kRunEnded);
 }
 
 // A render node whose device fails leaves for a problem. The stage's only

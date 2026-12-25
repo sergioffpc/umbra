@@ -59,7 +59,8 @@
 // 2. The coordinator node sends it the run (kRun): the scene's path, the
 //    settings and the frames.
 // 3. The render node opens the stage, which may take minutes. It sends
-//    heartbeats meanwhile, so it is not taken for lost.
+//    heartbeats meanwhile, so it is not taken for lost. So does the coordinator
+//    node, from the run on.
 // 4. The render node says that it is ready, with the identity of the stage that
 //    it opened (kReady).
 // 5. The coordinator node compares the identity with its own. If they are
@@ -68,7 +69,8 @@
 //    would render another scene, and the average of two scenes is an image of
 //    neither.
 //
-// A render node that cannot open the stage says why and leaves (kBye). The log
+// A render node that cannot open the stage says why and leaves (kBye). One that
+// is asked to stop before it is accepted leaves in the same way. The log
 // names a render node by its number in the run and its host: "render node 2
 // (render-02)".
 //

@@ -22,7 +22,8 @@
 //    render nodes finish the run.
 // 3. A render node that leaves sends its partial films first. Only the passes
 //    that no partial film holds return. The coordinator node warns of a leave
-//    for a problem, and logs a leave that was asked for at info.
+//    for a problem, and logs a leave that was asked for at info. It does the
+//    same when the render node leaves before it is accepted.
 // 4. A render node silent for 5 s is lost, whether it is joining or accepted.
 //    The coordinator node waits for a render node it hears, however long it
 //    goes without a partial film.
@@ -39,7 +40,8 @@
 //    and is lost.
 // 8. A render node that stops reading is lost once a send to it makes no
 //    progress for 5 s. Meanwhile, the other render nodes still get their
-//    messages, and a heartbeat every second.
+//    messages, and a heartbeat every second. The heartbeats start with the run,
+//    before the render node is accepted.
 // 9. A render node that connects and reads nothing holds up no other render
 //    node. Each has an outbox of its own (src/coordinator/run/member_outbox.h),
 //    so only the sends to it stall.
@@ -746,6 +748,70 @@ TEST_F(LossesTest, TheCoordinatorNodeSendsAHeartbeatEverySecond) {
   // The run loses its last render node, and ends.
   node.Vanish();
   EXPECT_FALSE(run.Result().has_value());
+}
+
+// The heartbeats start with the run. A render node that opens its stage hears
+// one once a second of the clock has passed, though it is not accepted yet.
+TEST_F(LossesTest, TheCoordinatorNodeSendsHeartbeatsToAJoiningRenderNode) {
+  CoordinatorNodeRun run(2, 1);
+  FakeRenderNode joining(run, 1, 0, "render-01");
+  ASSERT_TRUE(joining.Connect().has_value());
+  // The heartbeat thread may start, or see the render node, only after a step
+  // of the clock. So the test steps it until a heartbeat comes.
+  MessageKind heard = MessageKind::kNone;
+  for (int second = 0; second < 60 && heard == MessageKind::kNone; ++second) {
+    run.clock().Advance(std::chrono::milliseconds(1000));
+    joining.Beat(0);
+    heard = joining.NextAny(kQuiet).kind;
+  }
+  EXPECT_EQ(heard, MessageKind::kHeartbeat);
+
+  // The render node may still join, and renders the run.
+  ASSERT_TRUE(joining.Ready());
+  ASSERT_EQ(joining.AwaitFrame(), 0U);
+  RenderTheRest(joining, 2, 0);
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+}
+
+// A render node that was asked to stop may leave before it is accepted. The
+// coordinator node logs that at info. It warns only of a render node that
+// leaves before it is accepted for a problem, and names the error. Only that
+// one counts as turned away. The run goes on with a third render node.
+TEST_F(LossesTest, OnlyALeaveForAProblemBeforeTheAcceptanceIsWarnedOf) {
+  const base::diagnostic::testing::LogCapture logged;
+  CoordinatorNodeRun run(1, 1);
+  FakeRenderNode asked(run, 1, 0, "render-01");
+  FakeRenderNode failing(run, 1, 0, "render-02");
+  ASSERT_TRUE(asked.Connect().has_value());
+  ASSERT_TRUE(failing.Connect().has_value());
+
+  asked.Leave("it was asked to stop");
+  EXPECT_EQ(asked.Next().kind, MessageKind::kNone);
+  failing.LeaveForAProblem("cannot open the scene", "no such file");
+  EXPECT_EQ(failing.Next().kind, MessageKind::kNone);
+
+  FakeRenderNode other(run, 1, 0, "render-03");
+  ASSERT_TRUE(other.Join().has_value());
+  ASSERT_EQ(other.AwaitFrame(), 0U);
+  RenderTheRest(other, 1, 0);
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->turned_away.size(), 1U);
+  EXPECT_EQ(figures->turned_away.front().host,
+            base::identity::HostName("render-02"));
+  EXPECT_EQ(figures->turned_away.front().reason,
+            "cannot open the scene: no such file");
+  EXPECT_TRUE(logged.TextAt(LogLevel::kInfo)
+                  .contains("(render-01) left before it joined: it was asked "
+                            "to stop\n"))
+      << logged.Text();
+  EXPECT_FALSE(logged.TextAt(LogLevel::kWarning).contains("render-01"))
+      << logged.Text();
+  EXPECT_TRUE(logged.TextAt(LogLevel::kWarning)
+                  .contains("(render-02) cannot take part in the run: cannot "
+                            "open the scene: no such file\n"))
+      << logged.Text();
 }
 
 // A send that stalls to one render node delays no message to another. The

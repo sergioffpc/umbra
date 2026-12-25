@@ -170,6 +170,17 @@
 // kBye says whether the render node was asked to leave or has a problem
 // (protocol::LeaveCause). The coordinator node warns of every problem.
 //
+// Leaving before it is accepted. A process may be asked to stop while the
+// render node still waits for the run, opens the stage, or waits to be
+// accepted. It has rendered nothing yet, so it only says that it leaves (kBye).
+// It does so at once, except while the stage opens. Opening the stage is one
+// call that cannot be interrupted, and may take minutes. The render node then
+// leaves as soon as the call returns, and does not wait to be accepted.
+//
+// After any kBye, the render node waits for the coordinator node to read it and
+// close the connection, for kSilence at most. The wait takes that long when the
+// coordinator node hangs, or still reads the scene's settings.
+//
 // A GPU that fails as it renders halts nothing while another device is left
 // (include/umbra/device/pipeline/frame_render.h). The passes that only the GPU
 // held are lost. The render node says which they are (kPassesLost), and the
@@ -179,16 +190,23 @@
 // other end might notice only minutes later. So both ends send a heartbeat, a
 // tiny message, every second, and hold the other lost after kSilence without a
 // word (include/umbra/network/protocol/liveness.h). The render node's starts
-// with the run, so the coordinator node hears it while a large stage opens.
+// with the run, so the coordinator node hears it while a large stage opens. The
+// coordinator node's starts once it has sent the run.
 // Each heartbeat carries the time that the process waited on files. Once the
 // render node is ready, it also carries the live figures of the devices, and
 // how many passes they have finished of each product. So the coordinator node's
 // progress moves between two films.
 //
 // Losing the coordinator node. The render node holds it lost when the
-// connection closes. It does so too after kSilence without a message, once it
-// is accepted. Its run then ends (kCoordinatorNodeLost), and its caller frees
-// the stage and the devices.
+// connection closes. It does so too after kSilence without a message, counted
+// from the run on. While the stage opens, the render node reads nothing. So it
+// judges the silence only after that, once it has read what came meanwhile. Its
+// run then ends (kCoordinatorNodeLost), and its caller frees the stage and the
+// devices.
+//
+// Before the run, there is no silence to judge. The coordinator node first
+// reads the scene's settings, which may take minutes, and sends nothing until
+// it has them.
 //
 // Figures. A frame is over for the render node when the next is announced or
 // the run ends (kEnd). The render node then sends what it measured of the frame
@@ -348,7 +366,7 @@ enum class RunEnd : std::uint8_t {
   // node's.
   kFailed,
   // The render node left the run as it was asked to (kStop, or `leave`). It has
-  // sent its partial films first.
+  // sent its partial films first, if it had rendered any.
   kLeft,
 };
 
@@ -357,12 +375,12 @@ enum class RunEnd : std::uint8_t {
 // `node`'s devices, and sends back the partial films. The render node's lines
 // name it by the link's host. The parameters:
 // - `clock` times the load, the film interval and the heartbeats;
-// - `silence` times the coordinator node's silence, from the moment it accepts
-//   the render node. It is a clock of its own, since a test steps `clock` past
-//   T at will;
-// - `leave`, once requested, makes the render node leave the run as kStop does.
-//   ServeRun first looks at it once the render node is accepted. SIGINT and
-//   SIGTERM on `umbra join` request it.
+// - `silence` times the coordinator node's silence, from the moment the run
+//   arrives. It is a clock of its own, since a test steps `clock` past T at
+//   will;
+// - `leave`, once requested, makes the render node leave the run as kStop does,
+//   or as the file's description says before it is accepted. SIGINT and SIGTERM
+//   on `umbra join` request it.
 //
 // Logs at info as the render node joins and leaves. Logs at warning why the run
 // ends early. Receives on the calling thread. The render runs on threads of its

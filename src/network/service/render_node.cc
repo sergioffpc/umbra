@@ -23,12 +23,16 @@
 //   "heartbeat"      posts a heartbeat every second             7
 //
 // 1. Join the run:
-//    a. Wait for the run (kRun), and start the heartbeat of step 7.
+//    a. Wait for the run (kRun), and start the heartbeat of step 7. The
+//       coordinator node's own heartbeats start with the run too. So from here
+//       on, the render node judges its silence.
 //    b. Open the stage and time it. Its products take their passes from
 //       FrameFeeds. If the stage does not open, or a layer cannot be read, say
 //       so straight on the connection (kBye) and end.
 //    c. Say that the render node is ready, with the stage identity (kReady),
 //       and wait to be accepted.
+//    A request to stop is looked at in each wait, and as soon as the stage is
+//    open. The render node then leaves at once (kBye).
 // 2. Go through the frames, on the frame's thread:
 //    a. Wait for the first frame announced, which is the run's frame in
 //       progress. Prepare its feeds and sync it. The stage's products take
@@ -96,9 +100,9 @@
 //    - the memory of the process, and the machine's state from the start of the
 //      frame's sync.
 //
-// After the run's end, the calling thread waits for the coordinator node to
-// close the connection. The coordinator node does so once it has read the last
-// figures.
+// After the run's end, or after a leave, the calling thread waits for the
+// coordinator node to close the connection. The coordinator node does so once
+// it has read the last figures, or the leave.
 
 #include "umbra/network/service/render_node.h"
 
@@ -113,6 +117,7 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -137,45 +142,101 @@ namespace {
 using ::umbra::network::transport::MessageKind;
 using ::umbra::network::transport::ReceiveStatus;
 
-// A message of the coordinator node, received whole, or why there is none.
-struct Message {
-  // kMessage, or kClosed when the connection closed or failed.
-  ReceiveStatus status = ReceiveStatus::kClosed;
-  // The message's kind; kNone when there is no message.
-  MessageKind kind = MessageKind::kNone;
-  // Valid until the next Receive.
-  std::span<const std::byte> payload;
+// Why a render node leaves the run before it has joined it.
+struct EarlyLeave {
+  // Whether it was asked to leave, or has a problem.
+  protocol::LeaveCause cause = protocol::LeaveCause::kProblem;
+  // Why, in words. Both the log and the kBye give it.
+  std::string reason;
 };
 
-// The next message on `connection`. Waits as long as it takes.
-Message Await(transport::Connection& connection) {
+// The leave of a render node whose process is asked to stop.
+EarlyLeave AskedToStop() {
+  return {
+      .cause = protocol::LeaveCause::kAsked,
+      .reason = std::string(kAskedToStop),
+  };
+}
+
+// Leaves the run of the coordinator node on `connection` before joining it, as
+// `leave` says:
+// 1. Logs why, as a warning when it is a problem, and at info otherwise.
+// 2. Says why (kBye).
+// 3. Waits for the coordinator node to close the connection.
+// Gives how the run ends.
+RunEnd LeaveBeforeJoining(transport::Connection& connection,
+                          const EarlyLeave& leave) {
+  const bool asked = leave.cause == protocol::LeaveCause::kAsked;
+  if (asked) {
+    UMBRA_LOG_INFO(kCluster, "Leaving the run: {}", leave.reason);
+  } else {
+    UMBRA_LOG_WARNING(kCluster, "Cannot take part in the run: {}",
+                      leave.reason);
+  }
+  if (auto sent = protocol::Send(connection,
+                                 protocol::NodeBye{
+                                     .cause = leave.cause,
+                                     .reason = leave.reason,
+                                     .message = {},
+                                     .figures = {},
+                                 });
+      !sent.has_value()) {
+    UMBRA_LOG_DEBUG(kCluster, "the leave not sent: {}", sent.error().message());
+  }
+  AwaitCoordinatorNodeClose(connection);
+  return asked ? RunEnd::kLeft : RunEnd::kFailed;
+}
+
+// The next message on `connection` that is no heartbeat. Its payload is valid
+// until the next Receive. The wait ends without a message in three cases. Each
+// is logged, and gives how the run ends:
+// - the connection closes or fails;
+// - `leave` is requested. The render node has then left;
+// - the coordinator node is silent for too long, as `silence` measures it. A
+//   null `silence` judges none.
+// `before` says what the render node waits for, in the log.
+std::expected<transport::Received, RunEnd> Await(
+    transport::Connection& connection, const std::stop_token& leave,
+    protocol::SilenceWatch* UMBRA_NULLABLE silence, std::string_view before) {
   while (true) {
     const auto received = connection.Receive(kPoll);
     if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
-      return {};
+      UMBRA_LOG_WARNING(kCluster, "Lost the coordinator node before {}",
+                        before);
+      return std::unexpected(RunEnd::kCoordinatorNodeLost);
     }
-    if (received->status == ReceiveStatus::kMessage) {
-      return {
-          .status = ReceiveStatus::kMessage,
-          .kind = received->kind,
-          .payload = received->payload,
-      };
+    if (leave.stop_requested()) {
+      return std::unexpected(LeaveBeforeJoining(connection, AskedToStop()));
+    }
+    if (silence != nullptr &&
+        IsSilent(connection, received->status, *silence)) {
+      return std::unexpected(RunEnd::kCoordinatorNodeLost);
+    }
+    if (received->status == ReceiveStatus::kMessage &&
+        received->kind != MessageKind::kHeartbeat) {
+      return *received;
     }
     std::this_thread::yield();
   }
 }
 
-// The run the coordinator node sends first on `connection`. Gives how the run
-// ends, and logs it, when the coordinator node is lost or sends something else.
+// The run the coordinator node sends first on `connection`. Leaves once `leave`
+// is requested. Gives how the run ends, and logs it, when the render node
+// leaves, or when the coordinator node is lost or sends something else.
+//
+// The coordinator node sends nothing before the run, so its silence says
+// nothing yet.
 std::expected<protocol::RunMessage, RunEnd> AwaitRun(
-    transport::Connection& connection) {
-  const Message first = Await(connection);
-  if (first.status != ReceiveStatus::kMessage ||
-      first.kind != MessageKind::kRun) {
+    transport::Connection& connection, const std::stop_token& leave) {
+  const auto first = Await(connection, leave, nullptr, "its run");
+  if (!first.has_value()) {
+    return std::unexpected(first.error());
+  }
+  if (first->kind != MessageKind::kRun) {
     UMBRA_LOG_WARNING(kCluster, "Lost the coordinator node before its run");
     return std::unexpected(RunEnd::kCoordinatorNodeLost);
   }
-  auto run = protocol::ReadRun(first.payload);
+  auto run = protocol::ReadRun(first->payload);
   if (!run.has_value()) {
     UMBRA_LOG_WARNING(kCluster, "A malformed run from the coordinator node");
     connection.Close();
@@ -185,45 +246,28 @@ std::expected<protocol::RunMessage, RunEnd> AwaitRun(
 }
 
 // Waits for the coordinator node on `connection` to accept the render node.
-// Gives how the run ends when the coordinator node does not accept it.
-std::optional<RunEnd> AwaitAcceptance(transport::Connection& connection) {
-  const Message answer = Await(connection);
-  if (answer.status != ReceiveStatus::kMessage) {
-    UMBRA_LOG_WARNING(kCluster, "Lost the coordinator node before it accepted");
-    return RunEnd::kCoordinatorNodeLost;
+// Leaves once `leave` is requested. Gives how the run ends when the render node
+// leaves, or when the coordinator node does not accept it. `silence` measures
+// the coordinator node's silence.
+std::optional<RunEnd> AwaitAcceptance(transport::Connection& connection,
+                                      const std::stop_token& leave,
+                                      protocol::SilenceWatch& silence) {
+  const auto answer = Await(connection, leave, &silence, "it accepted");
+  if (!answer.has_value()) {
+    return answer.error();
   }
-  if (answer.kind == MessageKind::kRefused) {
-    const auto refusal = protocol::ReadRefusal(answer.payload);
+  if (answer->kind == MessageKind::kRefused) {
+    const auto refusal = protocol::ReadRefusal(answer->payload);
     UMBRA_LOG_WARNING(kCluster,
                       "The coordinator node refused this render node: {}",
                       refusal.has_value() ? refusal->reason : "no reason");
     return RunEnd::kRefused;
   }
-  if (answer.kind != MessageKind::kAccepted) {
+  if (answer->kind != MessageKind::kAccepted) {
     connection.Close();
     return RunEnd::kFailed;
   }
   return std::nullopt;
-}
-
-// Leaves the run of the coordinator node on `connection` before joining it, for
-// `reason`. Warns of the reason, says it (kBye), and closes the
-// connection.
-RunEnd LeaveBeforeJoining(transport::Connection& connection,
-                          const std::string& reason) {
-  UMBRA_LOG_WARNING(kCluster, "Cannot take part in the run: {}", reason);
-  if (auto sent = protocol::Send(connection,
-                                 protocol::NodeBye{
-                                     .cause = protocol::LeaveCause::kProblem,
-                                     .reason = reason,
-                                     .message = {},
-                                     .figures = {},
-                                 });
-      !sent.has_value()) {
-    UMBRA_LOG_DEBUG(kCluster, "the leave not sent: {}", sent.error().message());
-  }
-  connection.Close();
-  return RunEnd::kFailed;
 }
 
 // A stage that opened, and what its join says of it.
@@ -238,21 +282,36 @@ struct OpenedStage {
 
 // Opens the stage of `run` with `open`, its products' passes taken from
 // `feeds`, and digests its layers. `clock` times the load. Gives why the
-// render node cannot take part in the run when either fails.
-std::expected<OpenedStage, std::string> OpenStage(
+// render node leaves the run when either fails. The opening cannot be
+// interrupted, and neither can the digest, which reads every layer. When
+// `leave` is requested during either, the render node leaves as soon as that
+// one is over.
+std::expected<OpenedStage, EarlyLeave> OpenStage(
     const StageOpener& open, const protocol::RunMessage& run, FrameFeeds& feeds,
-    const protocol::Clock& clock) {
+    const protocol::Clock& clock, const std::stop_token& leave) {
   const auto start = clock();
   auto stage = open(run.scene, run.settings, feeds);
   const auto loaded = clock();
   if (!stage.has_value()) {
-    return std::unexpected(
-        std::format("cannot open {}: {}", run.scene, stage.error().message()));
+    return std::unexpected(EarlyLeave{
+        .cause = protocol::LeaveCause::kProblem,
+        .reason = std::format("cannot open {}: {}", run.scene,
+                              stage.error().message()),
+    });
+  }
+  if (leave.stop_requested()) {
+    return std::unexpected(AskedToStop());
   }
   auto identity = (*stage)->Identity();
   if (!identity.has_value()) {
-    return std::unexpected(std::format("cannot digest the layers of {}: {}",
-                                       run.scene, identity.error().message()));
+    return std::unexpected(EarlyLeave{
+        .cause = protocol::LeaveCause::kProblem,
+        .reason = std::format("cannot digest the layers of {}: {}", run.scene,
+                              identity.error().message()),
+    });
+  }
+  if (leave.stop_requested()) {
+    return std::unexpected(AskedToStop());
   }
   return OpenedStage{
       .stage = *std::move(stage),
@@ -262,34 +321,20 @@ std::expected<OpenedStage, std::string> OpenStage(
   };
 }
 
-// Joins the run `run` of the coordinator node of `link`, as the render node
-// of `sources`, with `opened`, and waits to be accepted. The link's control
-// connection is open. kReady goes out through `outbox`, after every
-// heartbeat posted before it. From then on, the heartbeats of `sources` hold
-// the stage's frames and devices. Gives how the run ends when the render
-// node is not accepted.
-std::optional<RunEnd> Join(transport::Link& link, Outbox& outbox,
-                           const protocol::RunMessage& run, OpenedStage& opened,
-                           BeatSources& sources) UMBRA_EXCLUDES(sources.ready) {
-  transport::Connection& connection = *link.control;
-  {
-    const std::scoped_lock lock(sources.ready);
-    outbox.Post([ready = protocol::NodeReady{
-                     .devices = sources.node->devices,
-                     .identity = std::move(opened.identity),
-                     .load_time = opened.load_time,
-                 }](transport::Connection& sending) {
-      return protocol::Send(sending, ready);
-    });
-    sources.stage = opened.stage.get();
-  }
-  // A kReady not sent leaves the connection closed, which the wait finds.
-  if (const auto refused = AwaitAcceptance(connection)) {
-    return refused;
-  }
-  UMBRA_LOG_INFO(kCluster, "Render node {} ({}) joined the run of {}",
-                 link.render_node, link.host, run.scene);
-  return std::nullopt;
+// Says that the render node of `sources` is ready, with `opened`. kReady goes
+// out through `outbox`, after every heartbeat posted before it. From then on,
+// the heartbeats of `sources` hold the stage's frames and devices.
+void PostReady(Outbox& outbox, OpenedStage& opened, BeatSources& sources)
+    UMBRA_EXCLUDES(sources.ready) {
+  const std::scoped_lock lock(sources.ready);
+  outbox.Post([ready = protocol::NodeReady{
+                   .devices = sources.node->devices,
+                   .identity = std::move(opened.identity),
+                   .load_time = opened.load_time,
+               }](transport::Connection& sending) {
+    return protocol::Send(sending, ready);
+  });
+  sources.stage = opened.stage.get();
 }
 
 }  // namespace
@@ -302,14 +347,17 @@ RunEnd ServeRun(transport::Link& link, const RenderNode& node,
     return RunEnd::kCoordinatorNodeLost;
   }
   transport::Connection& connection = *link.control;
-  const auto run = AwaitRun(connection);
+  const auto run = AwaitRun(connection, leave);
   if (!run.has_value()) {
     return run.error();
   }
+  // Nothing reads the connection while the stage opens. The heartbeats that
+  // come meanwhile wait to be read, and are heard before the silence is judged.
+  protocol::SilenceWatch watch(silence);
   // Destroyed after the stage, whose products take their passes from it.
   Outbox outbox(connection);
   FrameFeeds feeds(outbox, clock);
-  std::expected<OpenedStage, std::string> opened;
+  std::expected<OpenedStage, EarlyLeave> opened;
   // Beats from the run on, while the stage opens too. The beat stops before
   // the stage, the feeds and the outbox it reads are destroyed.
   BeatSources sources{
@@ -321,14 +369,17 @@ RunEnd ServeRun(transport::Link& link, const RenderNode& node,
   };
   const std::jthread beating(Beat, std::ref(outbox), std::cref(sources),
                              std::cref(clock));
-  opened = OpenStage(open, *run, feeds, clock);
+  opened = OpenStage(open, *run, feeds, clock, leave);
   if (!opened.has_value()) {
     return LeaveBeforeJoining(connection, opened.error());
   }
-  if (const auto refused = Join(link, outbox, *run, *opened, sources);
-      refused.has_value()) {
-    return *refused;
+  PostReady(outbox, *opened, sources);
+  // A kReady not sent leaves the connection closed, which the wait finds.
+  if (const auto ended = AwaitAcceptance(connection, leave, watch)) {
+    return *ended;
   }
+  UMBRA_LOG_INFO(kCluster, "Render node {} ({}) joined the run of {}",
+                 link.render_node, link.host, run->scene);
   return FrameService(connection, outbox, *run, node, *opened->stage, feeds,
                       silence, std::move(leave))
       .Run();

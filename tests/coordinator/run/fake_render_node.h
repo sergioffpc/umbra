@@ -641,10 +641,11 @@ class FakeRenderNode {
   }
 
   // Waits for the next message, a heartbeat or any other, and returns it.
-  // Returns a message of kind kNone once the connection is closed.
-  Message NextAny() {
+  // Returns a message of kind kNone once the connection is closed, or when none
+  // comes within `patience`.
+  Message NextAny(std::chrono::milliseconds patience = kPatience) {
     const auto start = std::chrono::steady_clock::now();
-    while (std::chrono::steady_clock::now() - start < kPatience) {
+    while (std::chrono::steady_clock::now() - start < patience) {
       const auto received = control()->Receive(std::chrono::milliseconds(20));
       if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
         return {};
