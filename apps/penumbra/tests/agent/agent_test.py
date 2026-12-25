@@ -408,6 +408,113 @@ class PullTest(AgentTestCase):
         self.assertEqual(self.podman.containers_by_name, {})
 
 
+class StrandedTest(AgentTestCase):
+    """An invocation that the engine counts as running on a host without it."""
+
+    def setUp(self):
+        super().setUp()
+        self.job = self.farm.submit(fixtures.job(frames=(1,))).id
+
+    def assert_lost_and_taken_again(self, agent: agent_module.Agent) -> None:
+        """Checks that two more steps lose the invocation and start another.
+
+        The task is queued again with no retry counted, and the host, which
+        is free, takes it at once.
+        """
+        stranded = self.farm.invocations(self.job)[0]
+        self.assertEqual(stranded.state, models.InvocationState.RUNNING)
+        agent.step()
+        agent.step()
+        first, again = self.farm.invocations(self.job)
+        self.assertEqual(first.id, stranded.id)
+        self.assertEqual(first.state, models.InvocationState.LOST)
+        self.assertEqual(again.state, models.InvocationState.RUNNING)
+        self.assertEqual(self.container().invocation, again.id)
+        self.assertEqual(self.farm.task(self.job, "1-1").attempts, 0)
+
+    def test_a_lost_answer_of_take_queues_the_task_again(self):
+        """A task whose assignment never reaches the agent is queued again."""
+
+        def take_and_lose_the_answer(host):
+            self.farm.take(host)
+            raise engine_module.Unreachable("lost")
+
+        with unittest.mock.patch.object(
+            self.engine, "take", side_effect=take_and_lose_the_answer
+        ):
+            self.agent.step()
+        self.assert_lost_and_taken_again(self.agent)
+
+    def test_a_lost_report_of_a_fault_queues_the_task_again(self):
+        """A task whose fault never reaches the engine is queued again."""
+        self.podman.pull_error = "no space left on device"
+        with unittest.mock.patch.object(
+            self.engine, "report", side_effect=engine_module.Unreachable("lost")
+        ):
+            self.agent.step()
+        self.podman.pull_error = None
+        self.assert_lost_and_taken_again(self.agent)
+
+    def test_an_agent_killed_during_the_pull_queues_the_task_again(self):
+        """A task whose agent dies before its container exists is queued again.
+
+        The next agent finds no container.
+        """
+        self.podman.pulls_held = True
+        self.agent.step()
+        self.podman.pulls_held = False
+        self.assert_lost_and_taken_again(self.new_agent())
+
+    def test_a_stopped_task_does_not_return_to_the_queue(self):
+        """A stranded invocation whose task someone stopped ends it stopped."""
+        self.podman.pulls_held = True
+        self.agent.step()
+        self.farm.stop_job(self.job)
+        restarted = self.new_agent()
+        restarted.step()
+        restarted.step()
+        self.assertEqual(self.state(self.job, "1-1"), models.TaskState.STOPPED)
+        self.assertIsNotNone(self.farm.job(self.job).finished)
+
+    def test_a_restart_that_cannot_list_containers_keeps_the_invocation(self):
+        """An agent that cannot ask podman does not give up a container.
+
+        The container still runs, and the agent adopts it once podman answers.
+        """
+        self.agent.step()
+        restarted = self.new_agent()
+        with unittest.mock.patch.object(
+            self.podman,
+            "containers",
+            side_effect=podman_module.PodmanError("busy"),
+        ):
+            for _ in range(3):
+                restarted.step()
+        restarted.step()
+        (invocation,) = self.farm.invocations(self.job)
+        self.assertEqual(invocation.state, models.InvocationState.RUNNING)
+        self.assertEqual(restarted.current.invocation, invocation.id)
+
+    def test_an_exit_whose_report_is_lost_after_a_restart_is_kept(self):
+        """An exit status that the engine has not heard of yet is not lost.
+
+        umbra ended between the two agents. The heartbeats of the second reach
+        the engine before its report does, and the task still completes.
+        """
+        self.agent.step()
+        self.podman.exit(self.name(), 0)
+        restarted = self.new_agent()
+        with unittest.mock.patch.object(
+            self.engine, "report", side_effect=engine_module.Unreachable("lost")
+        ):
+            for _ in range(3):
+                restarted.step()
+        restarted.step()
+        self.assertEqual(
+            self.state(self.job, "1-1"), models.TaskState.COMPLETED
+        )
+
+
 class FencingTest(AgentTestCase):
     """An agent that is cut off from the engine stops its own task."""
 

@@ -48,11 +48,11 @@ has tasks 1-8, 9-16 and 17-24, and job 13 has task 1-4:
                    1-8   17-24  │  1-4
 
 A task whose render was cut short goes first of its job, so that what was
-begun is finished first. That is a task that was suspended, or whose host was
-lost, or whose host had a fault. A task that failed, and gets a retry, goes
+begun is finished first. That is a task that was suspended, or that was lost,
+or whose host had a fault. A task that failed, and gets a retry, goes
 back to its own place among the frames.
 
-What ends an invocation. One of three things does:
+What ends an invocation. One of four things does:
 
 - umbra ends. Its exit status alone decides what becomes of the task
   (penumbra.exit_status). A task that fails leaves the rest of its job
@@ -62,6 +62,26 @@ What ends an invocation. One of three things does:
   The engine queues the task again, and counts no retry. By then the agent
   has stopped its umbra by itself, so two hosts do not write into one run
   directory (penumbra.agent.agent, on fencing and its limits).
+- The host is there, but does not have the invocation, as the next paragraphs
+  explain. The engine takes it as lost too, so the task is queued again and no
+  retry is counted.
+
+A stranded invocation. The engine records an invocation as running before its
+agent hears of it. If the answer to the agent's call is lost on the network,
+the engine counts an invocation that the host does not have. The same happens
+if the agent is killed before it creates the container, or if its report of a
+fault is lost. The host still sends heartbeats, so it is not silent. But the
+engine would give it no other task, since a host runs one at a time.
+
+So the answer to each heartbeat names the invocation that the engine counts on
+the host. If the host does not have it, the agent's next heartbeat says so.
+The engine then ends the invocation as lost, and queues its task again.
+
+A heartbeat that names no invocation is not enough to end one. The network may
+deliver it late, after the agent took a task that it did not have yet when it
+sent the heartbeat. An agent that answers for an invocation by its id cannot
+be out of date in this way: a host that lacks an invocation never gets it
+later.
 
 A stop. A user may stop a job, or one task. A queued task leaves the queue at
 once. For a task that runs, the engine notes the stop, and tells the agent in
@@ -588,9 +608,10 @@ class Farm:
     def heartbeat(self, beat: models.Heartbeat) -> models.HeartbeatAnswer:
         """Records an agent's heartbeat and its invocation's new output.
 
-        The answer carries what the engine wants of the agent. It says
-        whether to stop the invocation, and which images to keep: those of
-        the jobs that have not finished.
+        An invocation that the host says it does not have ends as lost. The
+        answer carries what the engine wants of the agent. It says whether to
+        stop the invocation, which one the engine counts on the host, and
+        which images to keep: those of the jobs that have not finished.
 
         Raises:
             NotFound: The host has not introduced itself.
@@ -605,13 +626,23 @@ class Farm:
             stop = False
             if beat.invocation is not None:
                 stop = self._beat_invocation(c, host.id, beat)
+            running = self._running_on(c, host.id)
+            if running is not None and running.id == beat.absent:
+                self._lose(
+                    c, running.id, f"{host.name} does not have its invocation"
+                )
+                running = None
             images = c.execute(
                 sa.select(schema.jobs.c.image)
                 .distinct()
                 .where(schema.jobs.c.finished.is_(None))
                 .order_by(schema.jobs.c.image)
             ).scalars()
-            return models.HeartbeatAnswer(stop=stop, images=list(images))
+            return models.HeartbeatAnswer(
+                stop=stop,
+                running=None if running is None else running.id,
+                images=list(images),
+            )
 
     def take(self, name: str) -> models.Assignment | None:
         """Hands a host the first task of the queue, if the host takes work.
@@ -745,7 +776,7 @@ class Farm:
         period.
         """
         with self._lock, self._db.begin() as c:
-            self._lose(c)
+            self._lose_silent(c)
             self._forget(c)
 
     # The helpers of the methods above.
@@ -1048,47 +1079,64 @@ class Farm:
             f"failed, after {self._config.retries} retries",
         )
 
-    def _lose(self, c: sa.Connection) -> None:
-        """Ends as lost each invocation whose host was silent for more than L.
-
-        The task of a lost invocation is queued again, first of its job. If
-        someone stopped the task, it is stopped instead.
-        """
+    def _lose_silent(self, c: sa.Connection) -> None:
+        """Ends as lost the invocations of hosts silent for more than L."""
         silent = self._clock() - self._config.loss
         lost = c.execute(
-            sa.select(
-                schema.invocations.c.id,
-                schema.hosts.c.name.label("host"),
-                schema.tasks.c.id.label("task_id"),
-                schema.tasks.c.job_id,
-                schema.tasks.c.name,
-                schema.tasks.c.stop,
-            )
+            sa.select(schema.invocations.c.id, schema.hosts.c.name)
             .join(schema.hosts)
-            .join(schema.tasks)
             .where(
                 schema.invocations.c.state == models.InvocationState.RUNNING,
                 schema.hosts.c.last_seen < silent,
             )
         ).all()
         for row in lost:
-            self._end_invocation(c, row.id, state=models.InvocationState.LOST)
-            if row.stop:
-                self._set_task(c, row.task_id, state=models.TaskState.STOPPED)
-            else:
-                self._set_task(
-                    c, row.task_id, state=models.TaskState.QUEUED, front=1
-                )
-            self._event(
+            self._lose(
                 c,
-                f"task {task_reference(row.job_id, row.name)} lost: {row.host}"
-                f" was silent for {self._config.loss:g} s"
-                + ("" if row.stop else "; queued again first of its job"),
-                job=row.job_id,
-                task=row.name,
-                host=row.host,
+                row.id,
+                f"{row.name} was silent for {self._config.loss:g} s",
             )
-            self._update_finished(c, row.job_id)
+
+    def _lose(self, c: sa.Connection, invocation: int, why: str) -> None:
+        """Ends a running invocation as lost.
+
+        Its task is queued again, first of its job, and no retry is counted.
+        If someone stopped the task, it is stopped instead.
+
+        Args:
+            c: The transaction.
+            invocation: The invocation.
+            why: Why it is lost, for the event.
+        """
+        row = c.execute(
+            sa.select(
+                schema.hosts.c.name.label("host"),
+                schema.tasks.c.id.label("task_id"),
+                schema.tasks.c.job_id,
+                schema.tasks.c.name,
+                schema.tasks.c.stop,
+            )
+            .select_from(schema.invocations)
+            .join(schema.hosts)
+            .join(schema.tasks)
+            .where(schema.invocations.c.id == invocation)
+        ).one()
+        self._end_invocation(c, invocation, state=models.InvocationState.LOST)
+        if row.stop:
+            self._set_task(c, row.task_id, state=models.TaskState.STOPPED)
+        else:
+            self._set_task(
+                c, row.task_id, state=models.TaskState.QUEUED, front=1
+            )
+        self._event(
+            c,
+            f"task {task_reference(row.job_id, row.name)} lost: {why}"
+            + ("" if row.stop else "; queued again first of its job"),
+            job=row.job_id,
+            task=row.name,
+            host=row.host,
+        )
+        self._update_finished(c, row.job_id)
 
     def _forget(self, c: sa.Connection) -> None:
         """Deletes the jobs that finished longer ago than the retention

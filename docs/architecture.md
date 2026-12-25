@@ -2313,7 +2313,9 @@ parts and its words:
                                           ◄────   heartbeat, every H:
                         keep the output             new output
                         stop it? images   ────►   stop umbra, if told to
-                          in use
+                          in use, the
+                          invocation that
+                          it counts here
                                           ◄────   report: exit status,
                         decide the task's           or the host's fault
                           state
@@ -2336,7 +2338,7 @@ preemption. A host that asks gets the first queued task by three keys:
 
 1. The oldest job comes first.
 2. Within a job, a task whose render was cut short comes first: it was
-   suspended, its host was lost, or its host had a fault.
+   suspended, it was lost, or its host had a fault.
 3. Then the tasks go in the order of the job's frames.
 
 A host gets nothing while it is disabled, quarantined, lacks a mount of the
@@ -2353,12 +2355,12 @@ farm or runs a task already.
      │                       ├── 1, a signal, any other:
      │                       │     no retry left ─────────► failed
      ├── to its own place ───┤     a retry left (2 by default)
-     └── first of its job ───┴── 75, suspended; the host lost or at fault
+     └── first of its job ───┴── 75, suspended; lost; or the host at fault
 ```
 
 - **A fault of the host** is an image that it could not pull, a container
   that it could not start, or a container that was running when the host went
-  down. A lost host and a fault count as no retry. After K faults in a row, 3
+  down. A lost task and a fault count as no retry. After K faults in a row, 3
   by default, the engine **quarantines** the host. It then takes no task until
   a person enables it.
 - **A stop** takes the queued tasks of a job out of the queue, and marks its
@@ -2422,7 +2424,9 @@ waits the heartbeat period H between two of them:
  remove it           ◄────    once acknowledged
  read its output     ◄────  heartbeat:         ────►   append the output
                               new output,
-                              missing mounts   ◄────   stop it? images in use
+                              missing mounts   ◄────   stop it? images in use,
+                                                         the invocation it
+                                                         counts on the host
  stop                ◄────    if told to stop
  create and start    ◄────    if the image has
    the container                just arrived
@@ -2444,6 +2448,14 @@ an answer of the engine that leaves the invocation to this host: the answer to
 heartbeat after the download. `apps/penumbra/penumbra/agent/agent.py` says what
 happens if the engine says to stop meanwhile.
 
+**A stranded invocation.** If the answer to `take` is lost, the engine counts
+an invocation that the host does not have, and gives the host no other task. So
+the answer to each heartbeat names the invocation that the engine counts on the
+host. If the host does not have it, the agent's next heartbeat says so. The
+engine then takes the task as lost, and queues it again.
+`apps/penumbra/penumbra/engine/farm.py` lists what else strands an invocation,
+and says why a heartbeat that names none is not enough to end one.
+
 **No exit status is lost.** podman keeps the exit status of a container until
 somebody removes the container. The agent removes it only once the engine has
 acknowledged the report. An agent that cannot reach the engine reports later.
@@ -2457,7 +2469,7 @@ task to another host. But the first host may still render, and two umbra would
 write into one run directory. The engine cannot reach the first one to stop
 it. So the agent stops its own invocation once it has had no answer for F
 seconds, and takes nothing until the engine answers again. That is fencing.
-The engine takes the task as lost only after L seconds of silence. L has to be
+The engine takes the task of a silent host as lost only after L seconds. L has to be
 longer than F, H and the grace period together, so umbra has ended by then.
 The engine refuses a configuration where it is not. With the defaults, F is
 60 s, H 10 s, the grace period 300 s, and L 420 s.

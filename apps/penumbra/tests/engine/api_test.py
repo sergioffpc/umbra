@@ -126,7 +126,14 @@ class AgentTest(ApiTestCase):
                 "output": ["Rendered frame 1"],
             },
         ).json()
-        self.assertEqual(beat, {"stop": False, "images": [fixtures.IMAGE]})
+        self.assertEqual(
+            beat,
+            {
+                "stop": False,
+                "running": assignment["invocation"],
+                "images": [fixtures.IMAGE],
+            },
+        )
         self.agent(
             "report",
             {

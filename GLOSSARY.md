@@ -625,7 +625,7 @@ _Avoid:_ chunk, frame, for this
 **Invocation**:
 An invocation is one process of a task on one host: a container that the
 host's agent starts. A task has several invocations when it is suspended and
-resumed, retried, or lost with its host and queued again. An invocation ends
+resumed, retried, or lost and queued again. An invocation ends
 exited, with its exit status, or lost. It ends faulted when its host could not
 start it, or went down while it ran
 (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).

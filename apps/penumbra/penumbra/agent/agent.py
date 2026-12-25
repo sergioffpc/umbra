@@ -32,9 +32,10 @@ heartbeat period, 10 by default:
    last one, and the mounts that the host lacks. The answer may say to stop
    the invocation, the one run of umbra that the host has. If its image was
    still being downloaded, this is also when the agent may start its container
-   (see "A pull" below). The answer also lists the images of the jobs that
-   have not finished. The agent removes the other images of the same
-   repositories, to free the disk.
+   (see "A pull" below). The answer also names the invocation that the engine
+   counts on the host (see "A stranded invocation" below). And it lists the
+   images of the jobs that have not finished. The agent removes the other
+   images of the same repositories, to free the disk.
 4. **Fence.** If the engine has not answered for more than F seconds, the
    agent stops its invocation.
 5. **Take.** The agent asks for a task, if the host runs none, is not fenced
@@ -61,6 +62,13 @@ invocation to this host:
 If the answer says to stop, no container starts. The agent reports the
 invocation with 75, the status of an umbra that was suspended
 (penumbra.exit_status), since the task can go on later in the same way.
+
+A stranded invocation. The engine may count an invocation that the host does
+not have (penumbra.engine.farm). The answer to a heartbeat names the one that
+it counts. If the host does not have it, the agent says so in the heartbeat
+after that. It does so only if podman lists no container of the invocation. If
+podman does not answer, or if a container that ended is still to be reported,
+the agent says nothing of it.
 
 Stopping an invocation. podman sends umbra the signal SIGTERM. umbra then
 writes a checkpoint, the file from which it can go on later, and exits with
@@ -234,6 +242,9 @@ class Agent:
         # its container starts, and then in the second.
         self._pulling: Pulling | None = None
         self._current: Running | None = None
+        # The invocation that the engine counts on the host, by its last
+        # answer, and that the host does not have.
+        self._absent: int | None = None
         # The repositories whose images the agent may remove.
         self._repositories: set[str] = set()
 
@@ -429,7 +440,8 @@ class Agent:
         """Sends a heartbeat, and follows the orders of its answer.
 
         The heartbeat names the host's invocation, whether its container runs
-        or its image is still being downloaded.
+        or its image is still being downloaded. If the engine counts another
+        one on the host, the next heartbeat says that the host lacks it.
         """
         current = self._current
         invocation: int | None = None
@@ -450,6 +462,7 @@ class Agent:
                 models.Heartbeat(
                     host=self._host.name,
                     invocation=invocation,
+                    absent=self._absent,
                     output=output,
                     missing=self._missing,
                 )
@@ -462,6 +475,7 @@ class Agent:
             log.warning("the engine refused a heartbeat: %s", error.message)
             return
         self._reached()
+        self._note_absent(answer.running, invocation)
         if current is not None:
             current.sent += len(output)
             if answer.stop and not current.stopped:
@@ -477,6 +491,27 @@ class Agent:
             else:
                 self._start_if_pulled()
         self._remove_images(answer.images)
+
+    def _note_absent(self, counted: int | None, named: int | None) -> None:
+        """Notes the invocation that the engine counts, if the host lacks it.
+
+        The agent notes nothing while podman does not answer, since a
+        container of the invocation may then run unseen.
+
+        Args:
+            counted: The invocation that the engine counts on the host.
+            named: The invocation that the agent's heartbeat named.
+        """
+        self._absent = None
+        if counted is None or counted == named:
+            return
+        try:
+            containers = self._podman.containers()
+        except podman_module.PodmanError as error:
+            log.warning("cannot list the containers: %s", error)
+            return
+        if all(container.invocation != counted for container in containers):
+            self._absent = counted
 
     def _fence(self) -> None:
         """Fences the agent, if the engine has been silent for more than F.
