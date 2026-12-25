@@ -673,7 +673,7 @@ int RenderOn(const cli::ParsedCommand& global, const RenderRequest& request) {
   if (forked->has_value()) {
     return **forked;
   }
-  base::thread::NameThreadPoolWorkers();
+  base::thread::ConfigureThreadPoolWorkers();
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return Failure(initialized.error());
   }

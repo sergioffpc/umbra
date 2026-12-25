@@ -10,9 +10,10 @@ other work, a thread sets three things:
 - its name, which debuggers and `top -H` show.
 
 The code of a thread that umbra starts makes one call for all three, before
-anything else. A CPU device makes the calls for each thread of oneTBB's pool
-that enters its arena, the group of threads that renders for the device. The
-main thread sets the first two, and keeps the program's name.
+anything else. The threads of oneTBB's pool are not started by umbra, so they
+are set up as they enter an arena, a group of threads that works together. A
+CPU device does it for its own arena, and this module for the main thread's.
+The main thread sets the first two, and keeps the program's name.
 
 The module depends on `core` and `quantity`. `machine`, `pipeline`, `cpu`,
 `service`, `discovery`, `run` and `apps/umbra` call it on the threads they

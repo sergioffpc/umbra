@@ -128,11 +128,11 @@ int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command);
 //   Without it, the child keeps the stderr it inherits.
 //
 // The child first writes through its parent, when given the pipe. It
-// ignores SIGINT, SIGTERM and SIGTSTP, and hides the progress. It names
-// oneTBB's pool threads, and initializes the libraries. Then it connects,
-// and serves the one run until its connection closes. The parent shows the
-// child's devices. Returns the child's exit status, which is success only
-// when the run ends.
+// ignores SIGINT, SIGTERM and SIGTSTP, and hides the progress. It has
+// oneTBB's pool threads set up, and initializes the libraries. Then it
+// connects, and serves the one run until its connection closes. The parent
+// shows the child's devices. Returns the child's exit status, which is
+// success only when the run ends.
 int ServeForkedRenderNode(
     std::string_view devices,
     const network::transport::Endpoint& coordinator_node,

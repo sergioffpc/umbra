@@ -66,11 +66,12 @@
 //    object that a scene places many times the same name in every process of a
 //    cluster. Without it, umbra stops with a usage error (Determinism in
 //    docs/architecture.md).
-// 7. Name the threads of oneTBB, the thread pool, as they start, which starts
-//    oneTBB. Then run the command, and exit with its status. The command
-//    initializes the libraries it needs once its options are checked. `umbra
-//    render` starts oneTBB itself, in each of its two processes, since it forks
-//    its render node before anything starts a thread (render.h).
+// 7. Have each thread of oneTBB, the thread pool, set up and named as it comes
+//    to help the main thread, which starts oneTBB. Then run the command, and
+//    exit with its status. The command initializes the libraries it needs once
+//    its options are checked. `umbra render` starts oneTBB itself, in each of
+//    its two processes, since it forks its render node before anything starts a
+//    thread (render.h).
 
 #include <algorithm>
 #include <chrono>
@@ -281,15 +282,15 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
     return *status;
   }
   // A command that does work checks its environment before it touches
-  // OpenUSD. Then it names oneTBB's pool threads before any starts. A render
-  // forks first, and names them in each process.
+  // OpenUSD. Then it has oneTBB's pool threads set up, before any starts. A
+  // render forks first, and has them set up in each process.
   if (auto checked = CheckDeterministicPrototypes(); !checked.has_value()) {
     return umbra::commands::UsageError(checked.error());
   }
   if (command.name() == "render") {
     return umbra::commands::Render(global, command);
   }
-  umbra::base::thread::NameThreadPoolWorkers();
+  umbra::base::thread::ConfigureThreadPoolWorkers();
   if (command.name() == "join") {
     return umbra::commands::Join(global, command);
   }
