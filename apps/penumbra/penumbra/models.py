@@ -124,8 +124,9 @@ class InvocationState(enum.StrEnum):
     # It exited, with its exit status. Or it was stopped before its container
     # started, which counts as 75 (penumbra.exit_status).
     EXITED = "exited"
-    # Its host sent no heartbeat for more than L seconds. The task is queued
-    # again, unless someone stopped it.
+    # Its host sent no heartbeat for more than L seconds, or said that it does
+    # not have the invocation. The task is queued again, unless someone stopped
+    # it.
     LOST = "lost"
     # It gave no exit status, by a fault of its host's own: the host could not
     # download the image, could not start the container, or went down while the
@@ -359,6 +360,11 @@ class Heartbeat(Model):
         description="The invocation of the host, if it has one. Its container"
         " runs, or the host still downloads its image.",
     )
+    absent: int | None = pydantic.Field(
+        default=None,
+        description="The invocation that the engine's last answer named as"
+        " running, if the host does not have it.",
+    )
     output: list[str] = []
     missing: list[str] = pydantic.Field(
         default=[], description="The farm's mounts the host lacks."
@@ -370,6 +376,10 @@ class HeartbeatAnswer(Model):
 
     stop: bool = pydantic.Field(
         description="Whether to stop the invocation of the heartbeat."
+    )
+    running: int | None = pydantic.Field(
+        description="The invocation that runs on the host, as far as the"
+        " engine knows, if any."
     )
     images: list[str] = pydantic.Field(
         description="The images of the active jobs, which the host keeps."

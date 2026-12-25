@@ -356,6 +356,9 @@ the queue, first of its job, and this does not count as a retry:
 
 - **The host is lost.** It sent no heartbeat for more than L seconds, because
   it crashed or lost the network.
+- **The host does not have the task.** The engine gave it out, but umbra never
+  started, as when the agent was killed before that, or the network lost the
+  engine's answer.
 - **The host has a fault.** It could not download the job's image, could not
   start its container, or went down while the container ran and came back
   within L. After K faults in a row, the engine puts the host in

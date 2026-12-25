@@ -267,6 +267,31 @@ class LossTest(fixtures.FarmTestCase):
         )
         self.assertTrue(answer.stop)
 
+    def test_a_heartbeat_older_than_the_take_ends_nothing(self):
+        """A heartbeat that names no invocation does not end one by itself.
+
+        The agent sent it before it took the task, and the network delivers it
+        after. The answer names the invocation that runs, and the task goes on.
+        """
+        job_id = self.farm.submit(fixtures.job(frames=(1,))).id
+        self.introduce("h1")
+        assignment = self.take("h1")
+        for _ in range(2):
+            answer = self.farm.heartbeat(models.Heartbeat(host="h1"))
+            self.assertEqual(answer.running, assignment.invocation)
+        self.assertEqual(self.state(job_id, "1-1"), TaskState.RUNNING)
+
+    def test_a_host_cannot_give_up_the_invocation_of_another(self):
+        """A host that lacks an invocation of another host ends nothing."""
+        job_id = self.farm.submit(fixtures.job(frames=(1,))).id
+        self.introduce("h1")
+        self.introduce("h2")
+        assignment = self.take("h1")
+        self.farm.heartbeat(
+            models.Heartbeat(host="h2", absent=assignment.invocation)
+        )
+        self.assertEqual(self.state(job_id, "1-1"), TaskState.RUNNING)
+
 
 class QuarantineTest(fixtures.FarmTestCase):
     """The hosts that take no task: quarantined, disabled or without a mount."""
