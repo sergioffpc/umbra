@@ -47,6 +47,8 @@
 //
 // In the code. FigureMarks::MarkWaiting draws a share, and takes a key, a name
 // that tells the figure from all others. Marked draws a figure without a share.
+// `umbra stats` draws its marks with Marked too, from the same 25%
+// (apps/umbra/stats_marks.h).
 //
 // Sources:
 // - ECMA International, "Control Functions for Coded Character Sets", ECMA-48,

@@ -472,6 +472,60 @@ jq '.render_seconds' output/scene/final/1-24/stats.*.json   # each frame's rende
 jq -s 'map(.render_seconds) | add' output/scene/final/*/stats.*.json   # over every run
 ```
 
+### The marks of `umbra stats`
+
+On a terminal, `umbra stats` draws in reverse video the figures that say
+something waited or went wrong. It is the mark of the live progress (see [The
+bottleneck's mark](#the-bottlenecks-mark)). A figure is marked for one of
+three reasons.
+
+**It waited for a large part of its phase.** The wait took 25% of the phase or
+more, and the phase took 1 s or more:
+
+| Figure | Its phase |
+| --- | --- |
+| A device's `waiting` | The frame's render, `render_seconds`. The percentage on the line is of the render node's time on the frame, which also holds the sync and the commit, so it may be a little lower. |
+| `blocked` of a `load IO` line | That load. |
+| `blocked` of a `write IO` line | That product's write. |
+| `memory stalled` and `throttled` of a render node's `system` line | The render node's time on the frame. `throttled` adds up the CPUs that the limit stopped, so it may reach 25% with each CPU stopped for less. |
+
+**Something went wrong.** These are marked whenever they show: a lost render
+node, a device that sat out, and the passes returned.
+
+**A hint names it**, whatever its share (see [Hints at the end of a
+run](#hints-at-the-end-of-a-run)):
+
+| Rule | Figure marked |
+| --- | --- |
+| `load-io`, `write-io` | `blocked`, of the load or the write |
+| `memory-limit` | the memory limits reached |
+| `memory-stall` | `memory stalled` |
+| `cpu-limit` | `throttled` |
+| `device-share` | the device's passes |
+| `network-buffer` | `film wait` |
+| `film-interval` | `cost`, on the render node's `films` line |
+
+The text does not show the figures of the other rules, such as those of a
+checkpoint or of a device's slowed clocks. Nor does it show the coordinator
+node's own machine. A hint about one of them marks nothing, and its text still
+ends the figures.
+
+A value that is high and normal is never marked: the shares of the render, the
+denoise and the write, the memory in use, the uncounted memory, and the
+throughputs.
+
+The text of several frames marks `blocked` of its `load IO` and `write IO`
+lines. It compares the time blocked, summed over the frames, with the summed
+time of the loads or the writes. A hint of any of the frames marks it too. A
+comparison marks `load blocked`, `write blocked` and a device's `waiting`, each
+run's value on its own: `waiting: [3.00 s] (was 200 ms, +1400%)`. Its `*` means
+something else: the time of a phase changed.
+
+The marks show only when stdout is a terminal. Through a pipe or into a file,
+the text is the same without them. `NO_COLOR` does not turn them off.
+
+### When the file is written
+
 The coordinator node writes the report of a frame while the next frame
 renders. It writes the file once both of these hold:
 

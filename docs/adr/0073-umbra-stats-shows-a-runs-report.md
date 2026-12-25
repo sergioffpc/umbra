@@ -11,6 +11,28 @@ directory or a stats file. It joins every run of the settings, and the
 render ends with the command for its scene. The base of a comparison is
 given by `--compare`, `--compare-render-settings` and `--compare-root`.
 
+Revised by #1275: on a terminal, the figures that say something waited or
+went wrong are drawn in reverse video, the mark of
+docs/adr/0074-the-progress-shows-the-machines-io.md. About forty lines for a
+frame did not say where to look. A figure is marked in three cases:
+
+- It is a wait of 25% of its phase or more, in a phase of 1 s or more. The
+  waits are a device's `waiting`, against the frame's render; the time a load
+  or a write was blocked on IO, against that load or write; and a render
+  node's `memory stalled` and `throttled`, against its time on the frame.
+- It says that something went wrong: a lost render node, a device that sat
+  out, or passes returned.
+- A hint names it, whatever its share.
+
+A value that is high and normal is never marked: the shares of the render, the
+denoise and the write, the memory, and the throughputs. The report is static,
+so the one threshold needs no hysteresis. The totals of a run and a comparison
+follow the same rule, and a sum is marked by its share of the summed phases.
+Through a pipe or into a file, the text has no escape sequence and is the same
+as before. `NO_COLOR` leaves the marks, as in the progress. The text shows no
+checkpoint and no slowed clocks of a device, so neither has a mark. A hint
+about them still ends the text.
+
 This decision builds on docs/adr/0023-phases-are-timed-and-reported.md and
 docs/adr/0030-a-run-writes-into-its-own-directory.md. Under them, every
 render writes one `stats.<frame>.json` per frame into its run directory. It

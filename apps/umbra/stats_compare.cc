@@ -37,6 +37,7 @@
 #include "stats_fields.h"
 #include "stats_files.h"
 #include "stats_io.h"
+#include "stats_marks.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
@@ -111,6 +112,8 @@ struct DeviceFigures {
   double rate = 0.0;
   // Its time waiting for passes.
   Seconds waiting{};
+  // Whether that time is marked: the wait of one of the devices is.
+  Attention waiting_attention = Attention::kNormal;
   // Its rays, with the rate over its busy time. Empty when it holds none.
   std::optional<RayFigures> rays;
 };
@@ -159,14 +162,17 @@ RayFigures RayFiguresOf(const Rays& rays) {
   };
 }
 
-// The figures of `device` on one render node, in a frame whose products are
-// `products`.
-DeviceFigures DeviceOf(const Value& device, std::span<const Value> products) {
+// The figures of `device` on one render node, in the frame that `report`
+// reports.
+DeviceFigures DeviceOf(const Value& device, const Value& report) {
+  const std::optional<Seconds> waiting = TimeOf(device, "waiting_seconds");
   return {
       .name = std::string(Text(device, "name")),
       .rate = RateOf(device),
-      .waiting = TimeOf(device, "waiting_seconds").value_or(Seconds()),
-      .rays = DeviceRaysOf(device, products).transform(RayFiguresOf),
+      .waiting = waiting.value_or(Seconds()),
+      .waiting_attention = WaitingOf(waiting, TimeOf(report, "render_seconds")),
+      .rays = DeviceRaysOf(device, Elements(report, "products"))
+                  .transform(RayFiguresOf),
   };
 }
 
@@ -186,7 +192,7 @@ std::vector<DeviceFigures> EveryDeviceOf(const Value& report) {
   std::vector<DeviceFigures> devices;
   for (const Value& node : Elements(report, "render_nodes")) {
     for (const Value& device : Elements(node, "devices")) {
-      devices.push_back(DeviceOf(device, Elements(report, "products")));
+      devices.push_back(DeviceOf(device, report));
     }
   }
   return devices;
@@ -205,6 +211,8 @@ std::vector<DeviceFigures> DevicesOf(const Value& report) {
     }
     found->rate += figures.rate;
     found->waiting += figures.waiting;
+    found->waiting_attention =
+        Either(found->waiting_attention, figures.waiting_attention);
     found->rays = Summed(found->rays, figures.rays);
   }
   return devices;
@@ -240,6 +248,28 @@ std::string Was(std::string_view now, std::string_view was,
 std::string DurationsCompared(Seconds now, Seconds was) {
   // The change is a ratio of the two times, whatever their unit.
   return Was(Duration(now), Duration(was), Change(now.count(), was.count()));
+}
+
+// A time of waiting, and whether it is marked.
+struct Wait {
+  // The time.
+  Seconds time{};
+  // Whether it deserves attention.
+  Attention attention = Attention::kNormal;
+};
+
+// Two times of waiting compared, as DurationsCompared does, each with its own
+// mark as `lines` draws it.
+std::string WaitsCompared(const Lines& lines, const Wait& now,
+                          const Wait& was) {
+  const std::string now_text = Duration(now.time);
+  const std::string was_text = Duration(was.time);
+  // Was compares the two texts to leave out a change that does not show. The
+  // marks would make equal texts differ, so that is decided here.
+  return Was(lines.Mark(now_text, now.attention),
+             lines.Mark(was_text, was.attention),
+             now_text == was_text ? std::string()
+                                  : Change(now.time.count(), was.time.count()));
 }
 
 // Two sizes compared: "1.1 GiB (was 1 GiB, +10%)".
@@ -340,7 +370,8 @@ void AddPeakRss(Lines& lines, const FrameFigures& was,
 
 // One IO figure, compared, or empty when either run lacks it or both
 // hold zero.
-std::string IoFigureText(const IoFigure& was, const IoFigure& now) {
+std::string IoFigureText(const Lines& lines, const IoFigure& was,
+                         const IoFigure& now) {
   if (now.bytes.has_value() && was.bytes.has_value() &&
       (*now.bytes > base::quantity::Bytes() ||
        *was.bytes > base::quantity::Bytes())) {
@@ -348,7 +379,8 @@ std::string IoFigureText(const IoFigure& was, const IoFigure& now) {
   }
   if (now.time.has_value() && was.time.has_value() &&
       (*now.time > Seconds::zero() || *was.time > Seconds::zero())) {
-    return DurationsCompared(*now.time, *was.time);
+    return WaitsCompared(lines, {.time = *now.time, .attention = now.attention},
+                         {.time = *was.time, .attention = was.attention});
   }
   return {};
 }
@@ -359,7 +391,7 @@ void AddIo(Lines& lines, const FrameIo& was, const FrameIo& now) {
   const std::array<IoFigure, kIoFigures> after = IoFiguresOf(now);
   for (std::size_t figure = 0; figure < kIoFigures; ++figure) {
     lines.Add(1, after.at(figure).label,
-              IoFigureText(before.at(figure), after.at(figure)));
+              IoFigureText(lines, before.at(figure), after.at(figure)));
   }
 }
 
@@ -407,7 +439,12 @@ void AddDevices(Lines& lines, const Value& base, const Value& current) {
     if (device.rays.has_value() && before->rays.has_value()) {
       lines.Add(1, "rays", RaysCompared(*device.rays, *before->rays));
     }
-    lines.Add(1, "waiting", DurationsCompared(device.waiting, before->waiting));
+    lines.Add(
+        1, "waiting",
+        WaitsCompared(
+            lines,
+            {.time = device.waiting, .attention = device.waiting_attention},
+            {.time = before->waiting, .attention = before->waiting_attention}));
   }
   AddDevicesOnlyIn(lines, now, was, "the new run");
   AddDevicesOnlyIn(lines, was, now, "the base");
@@ -704,12 +741,13 @@ base::core::Error NoFrameShared(std::span<const FrameFile> base,
 }  // namespace
 
 std::expected<std::string, base::core::Error> CompareText(
-    std::span<const FrameFile> base, std::span<const FrameFile> current) {
+    std::span<const FrameFile> base, std::span<const FrameFile> current,
+    MarkStyle marks) {
   const std::vector<FramePair> pairs = PairsOf(base, current);
   if (pairs.empty()) {
     return std::unexpected(NoFrameShared(base, current));
   }
-  Lines lines;
+  Lines lines(marks);
   AddRuns(lines, *pairs.front().base, *pairs.front().current);
   if (pairs.size() == 1) {
     AddFrame(lines, *pairs.front().base, *pairs.front().current);

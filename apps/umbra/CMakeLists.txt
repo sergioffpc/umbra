@@ -31,11 +31,12 @@ umbra_apply_settings(umbra_app_diagnostics)
 # figures (docs/adr/0081-umbra-stats-takes-the-scene.md). A library of its own,
 # so that tests/umbra/ checks the text.
 add_library(umbra_app_stats STATIC stats_compare.cc stats_fields.cc stats_files.cc
-                                   stats_io.cc stats_spread.cc
-                                   stats_view.cc)
+                                   stats_hints.cc stats_io.cc stats_marks.cc
+                                   stats_spread.cc stats_view.cc)
 target_include_directories(umbra_app_stats PUBLIC
                            "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(umbra_app_stats PUBLIC
+                      umbra_app_diagnostics
                       umbra::base::bridge::json
                       umbra::base::core
                       umbra::base::diagnostic

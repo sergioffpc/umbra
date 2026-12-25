@@ -24,6 +24,7 @@
 #include <string_view>
 
 #include "stats_fields.h"
+#include "stats_marks.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/quantity/quantity.h"
 
@@ -78,6 +79,8 @@ void AddTo(std::optional<T>& sum, std::optional<T> value) {
 // Adds `phase` to `sum`.
 void AccumulatePhase(PhaseIo& sum, const PhaseIo& phase) {
   AddTo(sum.blocked, phase.blocked);
+  AddTo(sum.time, phase.time);
+  sum.hinted = Either(sum.hinted, phase.hinted);
   for (const BytesField& field : kBytesFields) {
     AddTo(sum.*field.member, phase.*field.member);
   }
@@ -99,6 +102,11 @@ std::optional<base::quantity::Bytes> NonZero(
   return bytes.value_or(base::quantity::Bytes()) > base::quantity::Bytes()
              ? bytes
              : std::nullopt;
+}
+
+// Whether the time that `phase` was blocked is marked.
+Attention BlockedAttention(const PhaseIo& phase) {
+  return Either(phase.hinted, WaitingOf(phase.blocked, phase.time));
 }
 
 // The names and the labels of a phase's figures: its time blocked, then
@@ -156,6 +164,7 @@ void PhaseFigures(const PhaseNames& names, const PhaseIo& phase,
       .label = names.labels.front(),
       .time = phase.blocked,
       .bytes = std::nullopt,
+      .attention = BlockedAttention(phase),
   };
   for (std::size_t field = 0; field < kBytesFields.size(); ++field) {
     figures.subspan(field + 1).front() = {
@@ -176,6 +185,9 @@ static_assert(kIoFigures == (2 * (kBytesFields.size() + 1)) + 1);
 PhaseIo PhaseIoOf(const Value& phase) {
   PhaseIo figures;
   figures.blocked = TimeOf(phase, "blocked_seconds");
+  if (figures.blocked.has_value()) {
+    figures.time = TimeOf(phase, "seconds");
+  }
   for (const BytesField& field : kBytesFields) {
     figures.*field.member = Size(phase, field.name);
   }
@@ -195,6 +207,10 @@ FrameIo FrameIoOf(const Value& report) {
       AccumulatePhase(frame.write, PhaseIoOf(*write));
     }
   }
+  frame.load.hinted =
+      HintOn(report, {.rule = "load-io", .render_node = {}, .device = {}});
+  frame.write.hinted =
+      HintOn(report, {.rule = "write-io", .render_node = {}, .device = {}});
   return frame;
 }
 
@@ -235,11 +251,12 @@ base::bridge::json::Object IoMembers(const FrameIo& frame) {
   return members;
 }
 
-std::string IoLine(const PhaseIo& phase,
+std::string IoLine(const Lines& lines, const PhaseIo& phase,
                    std::optional<std::uint64_t> major_faults) {
   const auto& [read, written, network_read, network_written] = kBytesFields;
   return Joined({
-      DurationPart(phase.blocked, "blocked"),
+      lines.Mark(DurationPart(phase.blocked, "blocked"),
+                 BlockedAttention(phase)),
       CountPart(major_faults, "major fault", "major faults"),
       BytesPart(phase.*read.member, read.line_label),
       BytesPart(phase.*written.member, written.line_label),

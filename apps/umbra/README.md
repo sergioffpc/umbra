@@ -844,6 +844,19 @@ measured of it. The words of the lines are these:
   sample mean longer paths.
 - `waiting`: the time that the device had no pass to render.
 
+On a terminal, the figures that say something waited or went wrong are drawn
+in reverse video, so that the eye finds them first. Here `[...]` stands for
+it:
+
+```text
+  Device gpu0 (gpu): fits
+    waiting: [3.00 s (30%)]
+```
+
+[The marks of `umbra stats`](diagnostics.md#the-marks-of-umbra-stats) lists the
+figures, and says when each is marked. Through a pipe or into a file, the text
+has no marks.
+
 A rate over no time is left out. [Reporting a render's
 figures](diagnostics.md#reporting-a-renders-figures) says exactly what each
 figure means.

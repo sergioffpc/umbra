@@ -69,7 +69,17 @@
 // devices (include/umbra/contract/pass/ray_counts.h). The IO comes last among a
 // frame's phases, summed over the render nodes and the products
 // (apps/umbra/stats_io.h). An IO figure shows when both runs hold it, unless it
-// is zero in both. It has no mark either.
+// is zero in both. It has no `*` either.
+//
+// The figures of waiting. On a terminal, a device's wait and the times blocked
+// on IO are drawn in reverse video when they deserve attention
+// (apps/umbra/stats_marks.h). That says that a value is large, where the `*`
+// says that it changed. Each run's value has a mark of its own:
+//
+//   waiting: [3.00 s] (was 200 ms, +1400%)
+//
+// A device of the comparison may add up the waits of several render nodes. Its
+// wait is marked when that of one of them is.
 
 #pragma once
 
@@ -77,6 +87,7 @@
 #include <span>
 #include <string>
 
+#include "stats_fields.h"
 #include "stats_files.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
@@ -90,9 +101,11 @@ namespace umbra::stats {
 // It ends with a newline. When the runs share one frame, the text shows its
 // phases and its devices. When they share several, it shows the totals of the
 // shared frames, then a line for each. Fails with kInvalidArgument, naming
-// each run's frames, when the runs share no frame.
+// each run's frames, when the runs share no frame. `marks` says how the figures
+// that deserve attention are drawn.
 [[nodiscard]] std::expected<std::string, base::core::Error> CompareText(
-    std::span<const FrameFile> base, std::span<const FrameFile> current);
+    std::span<const FrameFile> base, std::span<const FrameFile> current,
+    MarkStyle marks = MarkStyle::kNone);
 
 // The comparison of the run `current` with the run `base`, as one JSON
 // object for a script. It holds:

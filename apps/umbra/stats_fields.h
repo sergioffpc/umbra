@@ -140,9 +140,33 @@ Child(const base::bridge::json::Value& object, std::string_view name);
 // left out, and the parentheses too when it lacks both.
 [[nodiscard]] std::string BuildOf(const base::bridge::json::Value& report);
 
+// Whether a figure deserves the reader's attention (apps/umbra/stats_marks.h).
+enum class Attention : std::uint8_t {
+  // The figure is as it should be, or high and normal.
+  kNormal,
+  // The figure says that something waited or went wrong.
+  kMarked,
+};
+
+// How the text draws a figure that deserves attention.
+enum class MarkStyle : std::uint8_t {
+  // Like any other. The text has no escape sequence of umbra's. This is the
+  // text of a pipe or a file.
+  kNone,
+  // In reverse video, on a terminal (apps/umbra/figure_marks.h).
+  kReverse,
+};
+
 // The text being laid out, one line at a time.
 class Lines {
  public:
+  // A text without a line, whose marks are drawn as `style`.
+  explicit Lines(MarkStyle style) : style_(style) {}
+
+  // `figure`, a figure or a part of a line, drawn as `attention` and the style
+  // of the marks ask. An empty figure stays empty, so its line leaves it out.
+  [[nodiscard]] std::string Mark(std::string figure, Attention attention) const;
+
   // Adds `line` at `depth`, two spaces a level. An empty line is left out.
   void Add(int depth, std::string_view line) {
     if (line.empty()) {
@@ -164,6 +188,8 @@ class Lines {
   [[nodiscard]] std::string Take() { return std::move(text_); }
 
  private:
+  // How the marks are drawn.
+  MarkStyle style_;
   // See Take.
   std::string text_;
 };
