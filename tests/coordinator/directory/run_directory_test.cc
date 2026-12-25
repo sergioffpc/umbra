@@ -13,7 +13,9 @@
 //   on, resumes. The checkpoint also tells `umbra encode` that the run has not
 //   completed;
 // - any other directory is refused, and left as it is. The error names it.
-//   umbra cannot tell whose files they are, so it must not delete them.
+//   umbra cannot tell whose files they are, so it must not delete them;
+// - a run whose frames would write a product to the same file is refused, since
+//   the later frame would replace the earlier.
 
 #include "umbra/coordinator/directory/run_directory.h"
 
@@ -397,6 +399,9 @@ TEST(HeldTwiceListTest, NamesEachFrameAndItsTwoDirectories) {
       << HeldTwiceList(many);
 }
 
+// The time codes of a run, as CheckFrameTokens takes them.
+using RunTimeCodes = std::vector<std::optional<base::quantity::TimeCode>>;
+
 // A run of several frames needs a frame token in every product's name. The
 // case names the product without one, and accepts one frame without tokens.
 TEST(CheckFrameTokensTest, NeedsATokenInEveryProductOfSeveralFrames) {
@@ -404,17 +409,75 @@ TEST(CheckFrameTokensTest, NeedsATokenInEveryProductOfSeveralFrames) {
       {.path = "/Render/beauty", .name = "beauty.$F4.exr", .vars = {}},
       {.path = "/Render/depth", .name = "depth.exr", .vars = {}},
   }};
+  const RunTimeCodes one = {base::quantity::TimeCode(1)};
+  const RunTimeCodes two = {base::quantity::TimeCode(1),
+                            base::quantity::TimeCode(2)};
 
+  EXPECT_TRUE(CheckFrameTokens(products, "shot010.usda", one).has_value());
   EXPECT_TRUE(
-      CheckFrameTokens(products, base::quantity::FrameCount(1)).has_value());
-  const auto checked =
-      CheckFrameTokens(products, base::quantity::FrameCount(2));
+      CheckFrameTokens(products, "shot010.usda", RunTimeCodes{{}}).has_value());
+  const auto checked = CheckFrameTokens(products, "shot010.usda", two);
   ASSERT_FALSE(checked.has_value());
   EXPECT_EQ(checked.error().code(), ErrorCode::kInvalidArgument);
   EXPECT_TRUE(checked.error().message().contains("/Render/depth"));
-  EXPECT_TRUE(CheckFrameTokens(std::span(products).first(1),
-                               base::quantity::FrameCount(240))
+}
+
+// With a whole step, $F4 gives each frame a file of its own.
+TEST(CheckFrameTokensTest, TakesTheWholePartWithAWholeStep) {
+  const std::array<contract::product::PlannedProduct, 1> products = {{
+      {.path = "/Render/beauty", .name = "beauty.$F4.exr", .vars = {}},
+  }};
+
+  EXPECT_TRUE(CheckFrameTokens(products, "shot010.usda",
+                               RunTimeCodes{base::quantity::TimeCode(1),
+                                            base::quantity::TimeCode(2),
+                                            base::quantity::TimeCode(3)})
                   .has_value());
+}
+
+// With a step of a half, $F4 gives two frames one file, and the run is refused.
+// The error names the product, the two time codes, the file and the token that
+// keeps the fraction. With $FF, the same frames pass.
+TEST(CheckFrameTokensTest, RefusesTwoFramesOfOneFileName) {
+  const std::array<contract::product::PlannedProduct, 2> products = {{
+      {.path = "/Render/depth", .name = "depth.$FF.exr", .vars = {}},
+      {.path = "/Render/beauty", .name = "beauty.$F4.exr", .vars = {}},
+  }};
+  const RunTimeCodes halves = {
+      base::quantity::TimeCode(0.5), base::quantity::TimeCode(1),
+      base::quantity::TimeCode(1.5), base::quantity::TimeCode(2)};
+
+  const auto checked = CheckFrameTokens(products, "shot010.usda", halves);
+
+  ASSERT_FALSE(checked.has_value());
+  EXPECT_EQ(checked.error().code(), ErrorCode::kInvalidArgument);
+  const std::string_view message = checked.error().message();
+  EXPECT_TRUE(message.contains("/Render/beauty")) << message;
+  EXPECT_TRUE(message.contains("frames 1 and 1.5")) << message;
+  EXPECT_TRUE(message.contains("'beauty.0001.exr'")) << message;
+  EXPECT_TRUE(message.contains("$FF, which keeps the fraction")) << message;
+  EXPECT_TRUE(
+      CheckFrameTokens(std::span(products).first(1), "shot010.usda", halves)
+          .has_value());
+}
+
+// Settings without products write one image, which umbra names after the scene.
+// Its name keeps the fraction, so a step of a half passes. The case that is
+// refused holds one time code twice, which no name can tell apart.
+TEST(CheckFrameTokensTest, ChecksTheImageThatUmbraNames) {
+  EXPECT_TRUE(CheckFrameTokens({}, "shots/shot010.usda",
+                               RunTimeCodes{base::quantity::TimeCode(1),
+                                            base::quantity::TimeCode(1.5)})
+                  .has_value());
+
+  const auto checked = CheckFrameTokens(
+      {}, "shots/shot010.usda",
+      RunTimeCodes{base::quantity::TimeCode(1), base::quantity::TimeCode(1)});
+
+  ASSERT_FALSE(checked.has_value());
+  EXPECT_EQ(checked.error().code(), ErrorCode::kInvalidArgument);
+  EXPECT_TRUE(checked.error().message().contains("'shot010.0001.exr'"))
+      << checked.error().message();
 }
 
 }  // namespace

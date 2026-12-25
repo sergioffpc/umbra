@@ -162,8 +162,8 @@
 // 4. Start oneTBB and initialize the libraries. Show the devices of the child.
 //    Read the render's plan from the scene's layers, without their payloads
 //    (apps/umbra/commands/run_plan.h):
-//    a. The plan holds the frames. With several frames, a product's name
-//       without a frame token is refused.
+//    a. The plan holds the frames. A run is refused when two of its frames
+//       give a product the same file name, as without a frame token.
 //    b. The plan holds the run directory, classified as empty or resumable. A
 //       run directory with files and no checkpoint is refused.
 //    c. With --cluster, the coordinator node then claims the cluster's name. So

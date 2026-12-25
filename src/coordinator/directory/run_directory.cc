@@ -34,8 +34,17 @@
 // comes before "25-99", because 1 comes before 2. CompletedRuns then takes the
 // runs of frames, and refuses if one of them holds a checkpoint.
 //
-// How a frame token is found. CheckFrameTokens looks for "$F" in each name.
-// The tokens $F4 and $FF start with "$F" too, so one search finds all three.
+// How two frames with one file name are found. A run of one frame passes at
+// once. Otherwise CheckFrameTokens takes the products in turn:
+// 1. It looks for "$F" in the product's name. The tokens $F4 and $FF start with
+//    "$F" too, so one search finds all three. A name without a token is
+//    refused here, with an error that says to add one.
+// 2. It works out the file name at each frame, with the function that names the
+//    file when the frame renders. It keeps the names in a table, each with its
+//    time code. A name that is already in the table belongs to two frames, and
+//    the table gives the time code of the earlier one.
+// Without products, step 2 alone checks the image that umbra names after the
+// scene.
 //
 // Source:
 // - ISO/IEC 14882, "Programming languages — C++", working draft,
@@ -58,13 +67,14 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/product/outputs.h"
 #include "umbra/contract/product/render_product.h"
 
 namespace umbra::coordinator::directory {
@@ -161,6 +171,97 @@ std::optional<FoundRun> RunOf(const std::filesystem::directory_entry& entry,
   };
 }
 
+// A file name that two frames of a run give.
+struct SharedName {
+  // The file name: "beauty.0001.exr".
+  std::string file;
+  // The time code of the earlier frame.
+  base::quantity::TimeCode first;
+  // The time code of the later frame.
+  base::quantity::TimeCode second;
+};
+
+// The first file name that two of the frames at `time_codes` give, or none when
+// every frame has a name of its own. `file_at` gives the file name of the frame
+// at a time code.
+template <typename FileAt>
+std::optional<SharedName> FindSharedName(
+    std::span<const std::optional<base::quantity::TimeCode>> time_codes,
+    const FileAt& file_at) {
+  // The names so far, each with the time code of its frame. The default time
+  // counts as 0.
+  std::unordered_map<std::string, base::quantity::TimeCode> names;
+  for (const std::optional<base::quantity::TimeCode> time_code : time_codes) {
+    const base::quantity::TimeCode second =
+        time_code.value_or(base::quantity::TimeCode());
+    const auto [named, added] = names.try_emplace(file_at(time_code), second);
+    if (!added) {
+      return SharedName{
+          .file = named->first,
+          .first = named->second,
+          .second = second,
+      };
+    }
+  }
+  return std::nullopt;
+}
+
+// Checks that `product` has a frame token, and that the frames at `time_codes`,
+// two or more, each give it a file name of its own. CheckFrameTokens says how
+// it fails.
+std::expected<void, Error> CheckProduct(
+    const contract::product::PlannedProduct& product,
+    std::span<const std::optional<base::quantity::TimeCode>> time_codes) {
+  if (!product.name.contains("$F")) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("render: the productName of {}, '{}', has no frame "
+                          "token ($F, $F4 or $FF), so each of the {} frames "
+                          "would write over the last; add one, or render one "
+                          "frame",
+                          product.path, product.name, time_codes.size())));
+  }
+  const auto shared = FindSharedName(
+      time_codes,
+      [&product](std::optional<base::quantity::TimeCode> time_code) {
+        return contract::product::ExpandFrame(product.name, time_code);
+      });
+  if (shared.has_value()) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("render: the productName of {}, '{}', gives the frames {} "
+                    "and {} the same file, '{}', so the later would write over "
+                    "the earlier; use $FF, which keeps the fraction, or a "
+                    "larger step",
+                    product.path, product.name, shared->first, shared->second,
+                    shared->file)));
+  }
+  return {};
+}
+
+// Checks that the frames at `time_codes` each give a file name of its own to
+// the implicit product of the scene file `scene`. CheckFrameTokens says how it
+// fails.
+std::expected<void, Error> CheckImplicitProduct(
+    std::string_view scene,
+    std::span<const std::optional<base::quantity::TimeCode>> time_codes) {
+  const auto shared = FindSharedName(
+      time_codes, [scene](std::optional<base::quantity::TimeCode> time_code) {
+        return contract::product::ImplicitProductFile(scene, time_code);
+      });
+  if (shared.has_value()) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("render: the settings name no product, and the image that "
+                    "umbra names after the scene has the same file, '{}', at "
+                    "the frames {} and {}, so the later would write over the "
+                    "earlier; add a product whose productName has $FF, which "
+                    "keeps the fraction, or use a larger step",
+                    shared->file, shared->first, shared->second)));
+  }
+  return {};
+}
+
 }  // namespace
 
 std::string FramesName(const std::optional<RunFrames>& frames) {
@@ -223,19 +324,18 @@ std::filesystem::path RunDirectory(std::string_view root,
 
 std::expected<void, Error> CheckFrameTokens(
     std::span<const contract::product::PlannedProduct> products,
-    base::quantity::FrameCount frames) {
-  if (frames < base::quantity::FrameCount(2)) {
+    std::string_view scene,
+    std::span<const std::optional<base::quantity::TimeCode>> time_codes) {
+  if (time_codes.size() < 2) {
     return {};
   }
+  if (products.empty()) {
+    return CheckImplicitProduct(scene, time_codes);
+  }
   for (const contract::product::PlannedProduct& product : products) {
-    if (!product.name.contains("$F")) {
-      return std::unexpected(
-          Error(ErrorCode::kInvalidArgument,
-                std::format("render: the productName of {}, '{}', has no frame "
-                            "token ($F, $F4 or $FF), so each of the {} frames "
-                            "would write over the last; add one, or render one "
-                            "frame",
-                            product.path, product.name, frames)));
+    if (auto checked = CheckProduct(product, time_codes);
+        !checked.has_value()) {
+      return checked;
     }
   }
   return {};

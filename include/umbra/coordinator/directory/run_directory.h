@@ -125,8 +125,10 @@
 // Frame tokens. A frame's number gets into its file's name through a token
 // that the scene writes, such as beauty.$F4.exr
 // (include/umbra/contract/product/outputs.h). Without a token, every frame of
-// a run would have the same file name, and only the last would be left. So a
-// run of several frames needs a token in the name of every product.
+// a run would have the same file name, and only the last would be left. The
+// same happens to two frames when the token leaves out what tells them apart:
+// $F4 gives 0001 for both 1 and 1.5. So umbra refuses a run in which two frames
+// give a product the same file name, before anything renders.
 
 #pragma once
 
@@ -141,7 +143,6 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
 
@@ -216,17 +217,25 @@ struct RunFrames {
     std::string_view root, std::string_view scene, std::string_view settings,
     const std::optional<RunFrames>& frames);
 
-// Checks that a run of `frames` frames has a frame token in every name of
-// `products`. A run of one frame needs none. Fails with kInvalidArgument,
-// naming the first product without a token.
+// Checks that no two frames of a run write a product to the same file. The run
+// renders the time codes `time_codes`, and `products` are its products. Without
+// products, umbra writes one image named after the scene's file, `scene`, and
+// the check is of that image (ImplicitProductFile in
+// include/umbra/contract/product/outputs.h). A run of one frame always passes.
 //
-// The check looks for a token, and not at the names that it gives. $F and $F4
-// keep only the whole part of a time code. So frames 1 and 1.5 both write
-// beauty.0001.exr with $F4, and the check lets them pass. A run with a step
-// that is not whole needs $FF, which keeps the fraction.
+// The check works out the file name of each product at each frame, and compares
+// the names. For example, $F and $F4 keep only the whole part of a time code.
+// So the frames 1 and 1.5 both give beauty.0001.exr with $F4, and the run is
+// refused. $FF keeps the fraction, and gives beauty.1.exr and beauty.1.5.exr.
+//
+// Fails with kInvalidArgument at the first product that fails:
+// - when its name has no frame token. The error names the product;
+// - when two frames give it one name. The error names the product, the two time
+//   codes and the file, and says that $FF keeps the fraction.
 [[nodiscard]] std::expected<void, base::core::Error> CheckFrameTokens(
     std::span<const contract::product::PlannedProduct> products,
-    base::quantity::FrameCount frames);
+    std::string_view scene,
+    std::span<const std::optional<base::quantity::TimeCode>> time_codes);
 
 // What a run does in its run directory, once ClassifyRunDirectory accepts it.
 enum class RunDirectoryState : std::uint8_t {
