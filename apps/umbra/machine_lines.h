@@ -38,7 +38,7 @@
 //
 //   figure          what it is a share of
 //   N% busy         the time of the CPUs that umbra may use: they ran umbra
-//   N% throttled    the time: the CPU limit held umbra's threads back
+//   N% throttled    the periods of the quota: the CPU limit stopped umbra
 //   N% pressure     the time: a thread was ready to run, and had no CPU
 //   ram N%          the memory limit, or the machine's memory without one:
 //                   what umbra holds, and the kernel cannot drop

@@ -31,6 +31,7 @@
 #include "umbra/coordinator/run/frame_report.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -374,6 +375,21 @@ Value DeviceOf(const network::protocol::DeviceFigures& device,
   };
 }
 
+// The count that `count` picks of the periods of the CPU quota of `system`, or
+// null when they cannot be read.
+Value PeriodsOf(
+    const base::machine::SystemFigures& system,
+    base::machine::QuotaPeriodCount base::machine::QuotaPeriods::* count) {
+  return system.quota_periods.has_value()
+             ? Value((*system.quota_periods).*count)
+             : Value();
+}
+
+// The seconds of `time`, or null without it.
+Value SecondsOrNull(const std::optional<std::chrono::duration<double>>& time) {
+  return time.has_value() ? Value(time->count()) : Value();
+}
+
 // The state of a machine over the frame: the coordinator node's or a render
 // node's.
 Value SystemOf(const base::machine::SystemFigures& system) {
@@ -381,9 +397,7 @@ Value SystemOf(const base::machine::SystemFigures& system) {
       {.name = "major_faults", .value = system.major_faults},
       {
           .name = "memory_stalled_seconds",
-          .value = system.memory_stalled.has_value()
-                       ? Value(system.memory_stalled->count())
-                       : Value(),
+          .value = SecondsOrNull(system.memory_stalled),
       },
       {
           .name = "memory_limit_bytes",
@@ -397,18 +411,22 @@ Value SystemOf(const base::machine::SystemFigures& system) {
               system.cpu_limit.has_value() ? Value(*system.cpu_limit) : Value(),
       },
       {.name = "throttled_seconds", .value = system.throttled.count()},
+      {
+          .name = "quota_periods",
+          .value = PeriodsOf(system, &base::machine::QuotaPeriods::passed),
+      },
+      {
+          .name = "throttled_periods",
+          .value = PeriodsOf(system, &base::machine::QuotaPeriods::throttled),
+      },
       {.name = "cpus", .value = system.cpus},
       {
           .name = "cpu_pressure_seconds",
-          .value = system.cpu_pressure.has_value()
-                       ? Value(system.cpu_pressure->count())
-                       : Value(),
+          .value = SecondsOrNull(system.cpu_pressure),
       },
       {
           .name = "cpu_usage_seconds",
-          .value = system.cpu_usage.has_value()
-                       ? Value(system.cpu_usage->count())
-                       : Value(),
+          .value = SecondsOrNull(system.cpu_usage),
       },
   };
 }

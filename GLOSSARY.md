@@ -1566,7 +1566,8 @@ _Owner:_ `src/base/machine/cgroup.h`
 
 **CPU throttling**:
 CPU throttling stops a cgroup that has spent its CPU time, until its next
-period starts.
+period starts. The throttled share is the share of the periods in which that
+happened.
 _Owner:_ `include/umbra/base/machine/system_figures.h`
 
 **Memory reclaim**:

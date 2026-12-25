@@ -25,6 +25,8 @@
 #include <string>
 #include <string_view>
 
+#include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::machine {
@@ -103,6 +105,46 @@ TEST(ParseKeyedValue, GivesTheValueOfAKey) {
 TEST(ParseKeyedValue, GivesNoneForAMissingKeyOrAKeyThatOnlyStartsOne) {
   EXPECT_FALSE(ParseKeyedValue(kCpuStat, "burst_usec").has_value());
   EXPECT_FALSE(ParseKeyedValue(kCpuStat, "usage").has_value());
+}
+
+// The periods of the quota are the counts of cpu.stat: 12 passed, and the
+// quota stopped the cgroup in 3 of them.
+TEST(ParseQuotaPeriods, GivesThePeriodsAndThoseThrottled) {
+  EXPECT_EQ(ParseQuotaPeriods(kCpuStat),
+            (QuotaPeriods{.passed = QuotaPeriodCount(12),
+                          .throttled = QuotaPeriodCount(3)}));
+}
+
+// A cpu.stat without either count gives none, and not a count of 0. The cases
+// lack both counts, and one of them.
+TEST(ParseQuotaPeriods, GivesNoneWithoutBothCounts) {
+  EXPECT_FALSE(ParseQuotaPeriods("usage_usec 29708577073\n").has_value());
+  EXPECT_FALSE(ParseQuotaPeriods("nr_periods 12\n").has_value());
+}
+
+// A span's periods are the growth of the two counts. From 12 periods to 22, 4
+// more of them throttled, the quota stopped the cgroup in 40% of the span's
+// periods.
+TEST(ThrottledShare, IsTheShareOfTheSpansPeriods) {
+  const std::optional<QuotaPeriods> start = ParseQuotaPeriods(kCpuStat);
+  const QuotaPeriods end{.passed = QuotaPeriodCount(22),
+                         .throttled = QuotaPeriodCount(7)};
+  const std::optional<QuotaPeriods> span = GrowthOf(start, end);
+  ASSERT_TRUE(span.has_value());
+  EXPECT_EQ(span->passed, QuotaPeriodCount(10));
+  EXPECT_EQ(span->throttled, QuotaPeriodCount(4));
+  EXPECT_FLOAT_EQ(ThrottledShare(*span).Value(), 0.4F);
+}
+
+// A span in which no period passed has a share of 0. A span whose start or end
+// has no counts has no periods.
+TEST(ThrottledShare, IsZeroWithoutAPeriodAndUnknownWithoutTheCounts) {
+  const std::optional<QuotaPeriods> start = ParseQuotaPeriods(kCpuStat);
+  const std::optional<QuotaPeriods> still = GrowthOf(start, start);
+  ASSERT_TRUE(still.has_value());
+  EXPECT_EQ(ThrottledShare(*still), quantity::Fraction());
+  EXPECT_FALSE(GrowthOf(start, std::nullopt).has_value());
+  EXPECT_FALSE(GrowthOf(std::nullopt, start).has_value());
 }
 
 // The limit in CPUs is the quota over the period. 250 ms in each 100 ms are

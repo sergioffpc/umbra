@@ -69,8 +69,8 @@
 // - The processor time spent: `usage_usec` of cpu.stat. Compared with the CPUs
 //   that umbra may use, it says how busy umbra keeps them. Those CPUs are the
 //   lesser of the quota of cpu.max and the CPUs of umbra's affinity.
-// - The time that the quota held threads back: `throttled_usec` of cpu.stat. It
-//   counts only under a quota.
+// - The periods of the quota, and those in which it stopped the cgroup:
+//   `nr_periods` and `nr_throttled` of cpu.stat. They count only under a quota.
 // - The time a thread was ready to run and had no processor: cpu.pressure.
 // - The memory in use that the kernel cannot drop: `anon` plus `shmem` of
 //   memory.stat, what programs allocated and what they share. The page cache is
@@ -106,6 +106,7 @@
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/live_waits.h"
+#include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -136,6 +137,11 @@ struct BlockBytes {
 // the key.
 [[nodiscard]] std::optional<std::uint64_t> ParseKeyedValue(
     std::string_view text, std::string_view key);
+
+// Returns the periods of the CPU quota in `text`, the text of cpu.stat:
+// `nr_periods` and `nr_throttled`. It returns none without both.
+[[nodiscard]] std::optional<QuotaPeriods> ParseQuotaPeriods(
+    std::string_view text);
 
 // Returns the CPUs of the quota in `text`, the text of cpu.max: 2.5 for
 // "250000 100000". It returns none for "max", no quota, or a text that
@@ -185,8 +191,9 @@ struct CpuCounters {
   std::optional<std::chrono::microseconds> usage;
   // The CPUs umbra may use, from the quota and the affinity.
   std::optional<double> cpus;
-  // The time the quota held the cgroup. Absent without a quota.
-  std::optional<std::chrono::microseconds> throttled;
+  // The periods of the quota, and those in which it stopped the cgroup.
+  // Absent without a quota.
+  std::optional<QuotaPeriods> quota_periods;
   // The time a thread was ready to run and had no CPU.
   std::optional<std::chrono::microseconds> pressure;
 };

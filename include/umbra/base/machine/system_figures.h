@@ -6,7 +6,7 @@
 // CPU throttling is, and what memory reclaim is.
 //
 // The problem. A frame rendered slowly. That alone is no help to the user. "The
-// container's CPU limit held umbra back for a third of the frame" is. umbra
+// container's CPU limit stopped umbra in a third of its periods" is. umbra
 // ends a run with hints of this kind
 // (docs/adr/0025-a-run-ends-with-measured-hints.md), and each needs two
 // figures: one of the run, and one of the system that explains it. This file
@@ -32,10 +32,30 @@
 //    run  all wait         run  all wait
 //    25   75 ms            25   75 ms
 //
-// The time that threads were held back is the throttled time (`throttled_usec`
-// of cpu.stat). With the quota q and the period p, the limit is
+// With the quota q and the period p, the limit is
 //
 //   CPUs = q / p
+//
+// How much throttling there was. The kernel counts the periods that passed, and
+// those in which the quota stopped the cgroup (`nr_periods` and `nr_throttled`
+// of cpu.stat). The throttled share of a span is
+//
+//   share = growth of nr_throttled / growth of nr_periods
+//
+// In the drawing above, both periods were throttled: 100%. A period counts
+// whole, even when the quota ran out in its last millisecond, and even when the
+// kernel stopped the cgroup on some processors only. So the share is mostly
+// above the share of the time that umbra was stopped: it says how often the
+// limit stopped umbra, and not for how long. One kind of stop is left out: one
+// that ends inside its period, because another processor gave back time that it
+// did not use. Once the cgroup has nothing to run, the kernel soon stops
+// counting periods.
+//
+// The kernel also gives a throttled time (`throttled_usec`), which is not a
+// time on the clock. The kernel stops the cgroup on each processor by itself,
+// and adds up the times of all the processors. In the drawing, 10 processors
+// are stopped for 75 ms of each period. The throttled time then grows by 750 ms
+// in 100 ms. So umbra reports that time, and draws no share from it.
 //
 // Memory reclaim. A cgroup may also have a memory limit (memory.max). When its
 // processes ask for more, the kernel does not refuse at once. It takes back
@@ -87,6 +107,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/cpu_topology.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 
@@ -110,6 +131,37 @@ using MajorFaultCount = quantity::Count<MajorFault>;
 // How many times a cgroup's memory reached its limit.
 using MemoryLimitHitCount = quantity::Count<MemoryLimitHit>;
 
+// Is the tag of the periods of a cgroup's CPU quota.
+struct QuotaPeriod {
+  using Rep = std::uint64_t;
+};
+
+// How many periods of a cgroup's CPU quota there were.
+using QuotaPeriodCount = quantity::Count<QuotaPeriod>;
+
+// The kernel's counts of the periods of a cgroup's CPU quota: since the cgroup
+// was made, or over a span. Both stay 0 without a quota.
+struct QuotaPeriods {
+  // The periods that passed, `nr_periods` of cpu.stat.
+  QuotaPeriodCount passed;
+  // Those in which the quota stopped the cgroup, `nr_throttled`.
+  QuotaPeriodCount throttled;
+
+  // Counts are equal when both numbers are.
+  [[nodiscard]] friend bool operator==(const QuotaPeriods& lhs,
+                                       const QuotaPeriods& rhs) = default;
+};
+
+// Returns how much the counts grew from `start` to `end`, 0 for a count that
+// fell. None when either is.
+[[nodiscard]] std::optional<QuotaPeriods> GrowthOf(
+    const std::optional<QuotaPeriods>& start,
+    const std::optional<QuotaPeriods>& end);
+
+// Returns the share of the periods of `span` in which the quota stopped the
+// cgroup. 0 when no period passed.
+[[nodiscard]] quantity::Fraction ThrottledShare(const QuotaPeriods& span);
+
 // The state of the system over a span of a run, a frame.
 struct SystemFigures {
   // The page faults of umbra's threads that read their page from the disk.
@@ -126,9 +178,13 @@ struct SystemFigures {
   // period of 100 ms. None when the cgroup has no limit or the limit
   // cannot be read.
   std::optional<double> cpu_limit;
-  // The time that limit held the cgroup's threads back, as the kernel
-  // counts it. 0 when it cannot be read.
+  // The throttled time: how long that limit stopped the cgroup, added up by
+  // the kernel over the CPUs. So it may be longer than the span. 0 when it
+  // cannot be read.
   std::chrono::duration<double> throttled{0};
+  // The periods of the CPU quota over the span, and those in which it stopped
+  // the cgroup. None when they cannot be read.
+  std::optional<QuotaPeriods> quota_periods;
   // The CPUs umbra may run on, or 0 when they cannot be read.
   CpuCount cpus;
   // The wall time during which a task of umbra's cgroup was ready to run
@@ -161,6 +217,8 @@ class SystemMeter {
     MemoryLimitHitCount memory_limit_reached;
     // The `throttled_usec` of cpu.stat.
     std::chrono::microseconds throttled{};
+    // The `nr_periods` and `nr_throttled` of cpu.stat. None without them.
+    std::optional<QuotaPeriods> quota_periods;
     // The `some` total of cpu.pressure. None without PSI.
     std::optional<std::chrono::microseconds> cpu_pressure;
     // The `usage_usec` of cpu.stat. None without the file.

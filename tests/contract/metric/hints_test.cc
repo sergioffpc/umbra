@@ -139,21 +139,48 @@ TEST(HintsTest, AMemoryLimitReachedWithFewMajorFaultsIsQuiet) {
   EXPECT_TRUE(HintsOf(HealthyFrame(), context).empty());
 }
 
+// Returns the periods of a CPU quota over a frame of 40 s: 400 periods of
+// 100 ms, of which the quota stopped umbra in `throttled`.
+base::machine::QuotaPeriods PeriodsOfAFrame(std::uint64_t throttled) {
+  return {.passed = base::machine::QuotaPeriodCount(400),
+          .throttled = base::machine::QuotaPeriodCount(throttled)};
+}
+
 // cpu-limit fires when a limit below the CPUs throttled the frame. The
-// case limits 32 CPUs to 4, throttled 12 s of the frame's 40 s.
+// case limits 32 CPUs to 4, and stops umbra in 120 of the frame's 400
+// periods. The kernel adds up the throttled time over the CPUs, so it is
+// 300 s, longer than the frame's 40 s. The finding does not read it.
 TEST(HintsTest, ACpuLimitThatThrottledTheFrameFires) {
   HintContext context = HealthyContext();
   context.system.cpu_limit = 4.0;
-  context.system.throttled = duration<double>(12.0);
+  context.system.throttled = duration<double>(300.0);
+  context.system.quota_periods = PeriodsOfAFrame(120);
   const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.at(0).rule, "cpu-limit");
   EXPECT_EQ(hints.at(0).finding,
-            "the container's CPU limit, 4 CPUs, held umbra back 12.00 s of "
-            "the frame's 40.00 s (30%); its threads may run on 32 CPUs.");
+            "the container's CPU limit, 4 CPUs, stopped umbra in 120 of the "
+            "frame's 400 quota periods (30%); its threads may run on 32 "
+            "CPUs.");
   EXPECT_EQ(hints.at(0).remedy,
             "Give the container the CPUs umbra runs on:\npodman run "
             "--cpus=32 ...");
+}
+
+// cpu-limit fires from a tenth of the frame's periods on. The kernel's
+// throttled time is the same 60 s in every case, longer than the frame's 40 s,
+// and decides nothing: 40 periods of 400 fire, and 39 do not. Without the
+// periods the rule stays quiet.
+TEST(HintsTest, ACpuLimitFiresFromATenthOfThePeriods) {
+  HintContext context = HealthyContext();
+  context.system.cpu_limit = 4.0;
+  context.system.throttled = duration<double>(60.0);
+  context.system.quota_periods = PeriodsOfAFrame(40);
+  EXPECT_EQ(HintsOf(HealthyFrame(), context).size(), 1U);
+  context.system.quota_periods = PeriodsOfAFrame(39);
+  EXPECT_TRUE(HintsOf(HealthyFrame(), context).empty());
+  context.system.quota_periods = std::nullopt;
+  EXPECT_TRUE(HintsOf(HealthyFrame(), context).empty());
 }
 
 // cpu-limit stays quiet when the limit is every CPU umbra may run on. Such
@@ -162,7 +189,7 @@ TEST(HintsTest, ACpuLimitThatThrottledTheFrameFires) {
 TEST(HintsTest, ACpuLimitOfEveryCpuIsQuiet) {
   HintContext context = HealthyContext();
   context.system.cpu_limit = 32.0;
-  context.system.throttled = duration<double>(12.0);
+  context.system.quota_periods = PeriodsOfAFrame(120);
   EXPECT_TRUE(HintsOf(HealthyFrame(), context).empty());
 }
 
@@ -200,7 +227,7 @@ TEST(HintsTest, CpuPressureWithEveryCpuBusyIsQuiet) {
 TEST(HintsTest, CpuPressureUnderACpuLimitOrWithoutUsageIsQuiet) {
   HintContext limited = HealthyContext();
   limited.system.cpu_limit = 4.0;
-  limited.system.throttled = duration<double>(12.0);
+  limited.system.quota_periods = PeriodsOfAFrame(120);
   limited.system.cpu_pressure = duration<double>(12.0);
   limited.system.cpu_usage = duration<double>(100.0);
   const std::vector<Hint> hints = HintsOf(HealthyFrame(), limited);

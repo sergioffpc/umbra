@@ -230,9 +230,12 @@ Rendering output/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) |
   second. In a container, a limit (`--cpus`) or a list of CPUs
   (`--cpuset-cpus`) may leave it fewer than the machine has. A CPU device
   uses all it gets, so a value near 100% is normal while umbra renders.
-- `N% throttled`: the share of the last second during which the limit
-  `--cpus` stopped umbra. It shows only when there is such a limit. Raise the
-  limit to lower it.
+- `N% throttled`: how often the limit `--cpus` stopped umbra, over the last
+  second. Linux grants the limit's CPU time in periods, most often of 100 ms.
+  When umbra has spent the time of a period, Linux stops it until the next one.
+  The figure is the share of the periods in which that happened. A period counts
+  whole, even when umbra was stopped for a small part of it. The figure shows
+  only when there is such a limit. Raise the limit to lower it.
 - `N% pressure`: the share of the last second during which a thread was ready
   to run and had no CPU. Other programs on the same CPUs raise it.
 - `ram N%`: the memory in use now, as a share of the container's limit
@@ -250,11 +253,12 @@ high, the limit is too low. When `pressure` is high, the CPUs are shared with
 others. Some versions of Linux count the time stopped by the limit in
 `pressure` too. So when both are high, look at the limit first.
 
-Linux gives `busy` and `throttled` in the cgroup's `cpu.stat`, `ram` in
-`memory.stat` (its `anon` and `shmem`), and `pressure` and `stalled` on the
-`some` line of `cpu.pressure` and `memory.pressure`. A figure that the system
-does not give is left out. Without cgroup v2, the whole line is. When stderr
-is not a terminal, and with `-q`, it never shows.
+Linux gives `busy` and `throttled` in the cgroup's `cpu.stat`. `throttled` is
+the growth of its `nr_throttled` over that of its `nr_periods`. Linux gives
+`ram` in `memory.stat` (its `anon` and `shmem`), and `pressure` and `stalled`
+on the `some` line of `cpu.pressure` and `memory.pressure`. A figure that the
+system does not give is left out. Without cgroup v2, the whole line is. When
+stderr is not a terminal, and with `-q`, it never shows.
 
 ### The GPUs under a phase
 
@@ -434,7 +438,7 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.33 s
   device's `waiting`, and `throttled: <reason>`. The CPU's and the GPUs'
   `busy`, a throughput, the memory used and the VRAM used are never
   marked, since a high value is normal for them.
-- **When.** A share is marked once it reaches 25% of the last second, and
+- **When.** A share over the last second is marked once it reaches 25%, and
   unmarked once it falls below 15%. Between the two it keeps its mark, so
   the mark does not flicker at each redraw. `throttled: <reason>` is marked
   while it shows.
@@ -502,7 +506,8 @@ file, on several lines and without some of its fields:
  "peak_rss_bytes": 1073741824,
  "system": {"major_faults": 0, "memory_stalled_seconds": 0,
             "memory_limit_bytes": null, "memory_limit_reached": 0,
-            "cpu_limit": null, "throttled_seconds": 0, "cpus": 32,
+            "cpu_limit": null, "throttled_seconds": 0,
+            "quota_periods": 0, "throttled_periods": 0, "cpus": 32,
             "cpu_pressure_seconds": 0.21, "cpu_usage_seconds": 41.3},
  "products": [{"file": "output/shot/final/1001-1100/beauty.1001.exr", "pixels": 2073600,
                "render": {"samples_per_pixel": 512, "films": 61},
@@ -541,7 +546,8 @@ file, on several lines and without some of its fields:
     "film_wait_seconds": 0.02, "aside_wait_seconds": 0.01,
     "system": {"major_faults": 12, "memory_stalled_seconds": 0,
                "memory_limit_bytes": null, "memory_limit_reached": 0,
-               "cpu_limit": null, "throttled_seconds": 0, "cpus": 32,
+               "cpu_limit": null, "throttled_seconds": 0,
+               "quota_periods": 0, "throttled_periods": 0, "cpus": 32,
                "cpu_pressure_seconds": 0.4, "cpu_usage_seconds": 1052.8},
     "scene_file_system": null, "scene_file_system_kind": null},
    {"number": 2, "host": "render-02", "passes": 128, "films": 9,
@@ -642,7 +648,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].devices[].commit.tlas_seconds` | The time of that rebuild. |
 | `render_nodes[].film_wait_seconds` | The film wait, summed over the render node's devices. A device waited for passes with none at hand, while a partial film of theirs went out. That send may have held the frame open. The `network-buffer` hint reads it. |
 | `render_nodes[].aside_wait_seconds` | The aside wait, summed over the render node's devices. A device waited after it stepped aside, while a partial film of theirs went out. A slower device steps aside to leave a product's tail to faster ones. They render meanwhile, so no hint reads it. |
-| `render_nodes[].system` | The render node's machine over the frame, as the hints read it. A figure is null where umbra cannot read it. `major_faults` counts umbra's page faults that read their page from the disk. `memory_limit_bytes` is the cgroup's memory limit, null without one, and `memory_limit_reached` the times the cgroup reached it. `cpu_limit` is the cgroup's CPU limit, in CPUs, null without one, and `throttled_seconds` the time it held the cgroup back. `cpus` counts the CPUs umbra may run on. `memory_stalled_seconds` and `cpu_pressure_seconds` are the `some` totals of the cgroup's `memory.pressure` and `cpu.pressure` over the frame: the time a task waited for memory, and the time a task was ready to run and had no CPU. `cpu_usage_seconds` is the CPU time the cgroup's threads ran, from its `cpu.stat`, on every CPU. See below. |
+| `render_nodes[].system` | The render node's machine over the frame, as the hints read it. A figure is null where umbra cannot read it. `major_faults` counts umbra's page faults that read their page from the disk. `memory_limit_bytes` is the cgroup's memory limit, null without one, and `memory_limit_reached` the times the cgroup reached it. `cpu_limit` is the cgroup's CPU limit, in CPUs, null without one. `quota_periods` counts the periods of that limit that passed, and `throttled_periods` those in which the limit stopped the cgroup. Both are 0 without a limit. `throttled_seconds` is the time that the limit stopped the cgroup, as Linux gives it: added up over the CPUs. With several CPUs stopped at once, it may be longer than the frame. `cpus` counts the CPUs umbra may run on. `memory_stalled_seconds` and `cpu_pressure_seconds` are the `some` totals of the cgroup's `memory.pressure` and `cpu.pressure` over the frame: the time a task waited for memory, and the time a task was ready to run and had no CPU. `cpu_usage_seconds` is the CPU time the cgroup's threads ran, from its `cpu.stat`, on every CPU. See below. |
 | `render_nodes[].scene_file_system` | The type of the mount the scene's file is on, as the render node sees it: `nfs`, `smb`, `fuse.sshfs`, `virtiofs`. It is null on a local disk. See [File systems](#file-systems) below. |
 | `render_nodes[].scene_file_system_kind` | The kind of that mount: `network` or `other`. It is null on a local disk. |
 | `hints` | The hints the frame fired (see [Hints at the end of a run](#hints-at-the-end-of-a-run)). Each hint gives its `rule`, the `figures` it read, by name, and its `finding` and `remedy`, as the log writes them. A hint about one render node names it in `render_node`, by its host's name. A hint about one device names it in `device` too. `hints` is absent when the frame fired none. |
@@ -796,7 +802,7 @@ The hints come after the cluster map. Each appears once, however many frames
 have it. Each starts with `hint:`, and what to do is indented under it:
 
 ```text
-hint: the container's CPU limit, 4 CPUs, held umbra back 12.00 s of the frame's 40.00 s (30%); its threads may run on 32 CPUs.
+hint: the container's CPU limit, 4 CPUs, stopped umbra in 120 of the frame's 400 quota periods (30%); its threads may run on 32 CPUs.
       Give the container the CPUs umbra runs on:
       podman run --cpus=32 ...
 ```
@@ -817,7 +823,7 @@ phase](#the-cpu-and-memory-under-a-phase)):
 | --- | --- | --- |
 | `memory-limit` | The frame took 1,000 major page faults or more while umbra's cgroup reached its memory limit. | A memory limit for the container of 1.5 times the larger of the peak RSS and the limit, in GiB: `podman run --memory=24g`. |
 | `memory-stall` | The memory pressure (`memory_stalled_seconds`) was 10% of the frame or more, and the frame took 1,000 major page faults or more. The cgroup did not reach a memory limit, so the machine, not the container, is short of memory. | The processes that hold the memory: `ps -eo rss,comm --sort=-rss`. Whether the machine swaps, the columns `si` and `so`: `vmstat 1`. |
-| `cpu-limit` | The cgroup's CPU limit, below the CPUs umbra may run on, throttled umbra 10% of the frame or more. | A CPU limit of the CPUs umbra may run on: `podman run --cpus=32`. |
+| `cpu-limit` | The cgroup's CPU limit, below the CPUs umbra may run on, stopped umbra in 10% or more of that limit's periods (`throttled_periods` over `quota_periods`). | A CPU limit of the CPUs umbra may run on: `podman run --cpus=32`. |
 | `cpu-pressure` | The CPU pressure (`cpu_pressure_seconds`) was 10% of the frame or more, while the cgroup used under 90% of the CPUs it may use: the lesser of its CPU limit and the CPUs it may run on. `cpu-limit` does not fire. Other processes took the CPUs umbra waited for. When umbra keeps every CPU busy, its own threads explain the pressure, and the rule stays quiet. | The processes that take the CPUs: `top -o %CPU`. Or umbra alone on the machine. |
 | `load-io` | Loading the stage was blocked on IO half its time or more. The time blocked is the larger of `blocked_seconds` and the sampled time of the resource the file is on: `sampled_disk_blocked_seconds` on virtiofs, `sampled_network_blocked_seconds` on a FUSE network mount (see [Sampled waits](#sampled-waits)). Meanwhile umbra read from the disk or took a major page fault, or the stage's file is on a network mount or an other mount (see [File systems](#file-systems)). The finding names the mount: `its file is on a network mount (nfs)`, `its file is on a virtiofs mount`. | On a network mount: a copy of the scene on a local disk, or the commands that measure the mount's throughput (`dd`) and the link's speed (`ethtool`). On an other mount: a copy of the scene on a local disk, or `dd`. On a disk: `iostat -x 1`, whose `r_await` is the disk's latency. |
 | `write-io` | Writing a product was blocked on IO half its time or more, under the same conditions as `load-io`, with umbra writing. | As `load-io`, for the file written. On a network mount: a local disk for the run, or `dd` and `ethtool`. On an other mount: a local disk for the run, or `dd`. On a disk: `w_await`. |
