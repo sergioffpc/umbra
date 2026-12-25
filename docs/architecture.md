@@ -2947,7 +2947,10 @@ starts, ends the process then, with the exit status of the fatal signal. The
 kernel chooses the thread that takes the alarm, and it may be the one that
 reports. The fatal signals are blocked there, so the alarm's handler unblocks
 the fatal signal that it raises. The kernel ignores such a signal in the first
-process of a container, so the handler then exits with the same status.
+process of a container, so the handler then exits with the same status. A parent
+that has SIGALRM blocked starts umbra with it blocked too, and the alarm would
+wait forever. So the thread that reports unblocks SIGALRM as it starts the
+watchdog.
 
 **The thread stacks.** A render that seems stuck has not crashed. SIGUSR1 has
 umbra write the stacks of all its threads on stderr, and carry on. SIGQUIT

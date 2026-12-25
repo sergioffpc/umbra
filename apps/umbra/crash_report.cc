@@ -18,6 +18,13 @@
 // unblocks the signal on its own thread. The kernel then delivers it at once,
 // whichever thread the alarm stopped.
 //
+// A process starts with the signals blocked that its parent had blocked, and so
+// does each thread it creates (signal(7)). If the parent of umbra had SIGALRM
+// blocked, the alarm would wait forever, and a hung report would never end. So
+// the thread that reports unblocks SIGALRM as it starts the watchdog. One
+// thread is enough, since the alarm goes to the process, and the kernel gives
+// it to any thread that does not block it.
+//
 // One process outlives even that: the first process of a container, whose
 // process ID is 1. The kernel ignores the default action of a signal that this
 // process sends itself. umbra is that process in its own image. So EndReport
@@ -280,14 +287,28 @@ void EndReport(int /*alarm*/) {
 // Has the kernel send SIGALRM in kWatchdog, for EndReport to end the process
 // with `signal`. A report that ends sooner ends the process, and the alarm
 // with it.
+//
+// umbra may have started with SIGALRM blocked. One sent to it since then still
+// waits, and would end the report before its first line once the signal is
+// unblocked. So the steps go in this order:
+// 1. Set the alarm. It replaces any that the parent set before it started
+//    umbra, which would come at a time of its own.
+// 2. Ignore SIGALRM. The kernel then drops the one that waits.
+// 3. Install EndReport, and unblock SIGALRM on this thread.
 void StartWatchdog(int signal) {
   reported_signal.store(signal, std::memory_order_release);
-  struct sigaction action{};
-  action.sa_handler = EndReport;
-  sigemptyset(&action.sa_mask);
-  sigaction(SIGALRM, &action, nullptr);
   // alarm takes its time as whole seconds.
   alarm(static_cast<unsigned>(kWatchdog.count()));
+  struct sigaction action{};
+  sigemptyset(&action.sa_mask);
+  action.sa_handler = SIG_IGN;
+  sigaction(SIGALRM, &action, nullptr);
+  action.sa_handler = EndReport;
+  sigaction(SIGALRM, &action, nullptr);
+  sigset_t unblocked;
+  sigemptyset(&unblocked);
+  sigaddset(&unblocked, SIGALRM);
+  pthread_sigmask(SIG_UNBLOCK, &unblocked, nullptr);
 }
 
 // Waits up to two seconds for the reporting thread to end the process.
