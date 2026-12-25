@@ -16,8 +16,8 @@
 //    c. The scene's normals are left out, since the smooth surface has its own.
 //       So are the inputs of skinning, and integers that would need refining:
 //       there is no value between two integers.
-// 3. Refine the cage into triangles small enough for the closest instance
-//    (subdivision::Refine).
+// 3. Refine the cage into triangles small enough for the instance that looks
+//    largest (subdivision::Refine).
 // 4. Put the result together as a host copy. The normals and the faceVarying
 //    primvars have one value per corner of a triangle.
 
@@ -407,8 +407,8 @@ std::expected<void, std::string> ReadCage(const SourceMesh& source,
 }
 
 // What `view` dices a surface for, given its points `frame` at the frame.
-// The viewpoint is the closest of `instances`, over every motion sample of
-// each instance and of the camera. See
+// The viewpoint is that of the largest-looking of `instances`, over every
+// motion sample of each instance and of the camera. See
 // include/umbra/render/frontend/subdivision/dicing.h.
 subdivision::Dicing DicingOf(const subdivision::DicingView& view,
                              std::span<const scene::Float3> frame,
@@ -422,7 +422,8 @@ subdivision::Dicing DicingOf(const subdivision::DicingView& view,
   }
   return {
       .scale = view.scale,
-      .viewpoint = subdivision::ClosestViewpoint(frame, transforms, view.eyes),
+      .viewpoint = subdivision::LargestViewpoint(view.scale, frame, transforms,
+                                                 view.eyes),
       .rate = view.rate,
   };
 }

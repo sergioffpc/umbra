@@ -75,6 +75,11 @@
 // another, a method called Gram-Schmidt. Under a shear or a scale that differs
 // between axes, their rotation differs from this one.
 //
+// The largest scale. The three numbers of Σ are how much the transform
+// stretches lengths along three lines at right angles to each other. The
+// largest is the most that it stretches a length in any direction.
+// LargestScale gives it, for a transform that flattens space too.
+//
 // In the code. Each part is typed by the space it works in. The file is host
 // code.
 //
@@ -153,6 +158,17 @@ namespace decomposition_internal {
 // space, or nearly does.
 inline constexpr double kSingular = 1e-10;
 
+// The linear part of `transform`: the first three numbers of its first three
+// rows.
+template <typename From, typename To, typename T>
+[[nodiscard]] Imath::Matrix33<T> LinearPart(
+    const Transform<From, To, T>& transform) {
+  const std::array<T, 16>& numbers = transform.Rows();
+  return Imath::Matrix33<T>(numbers.at(0), numbers.at(1), numbers.at(2),
+                            numbers.at(4), numbers.at(5), numbers.at(6),
+                            numbers.at(8), numbers.at(9), numbers.at(10));
+}
+
 }  // namespace decomposition_internal
 
 // `transform` split into its three parts. It is none when the linear part is
@@ -161,9 +177,8 @@ template <typename From, typename To, typename T>
 [[nodiscard]] std::optional<Decomposition<From, To, T>> Decompose(
     const Transform<From, To, T>& transform) {
   const std::array<T, 16>& numbers = transform.Rows();
-  const Imath::Matrix33<T> linear(numbers.at(0), numbers.at(1), numbers.at(2),
-                                  numbers.at(4), numbers.at(5), numbers.at(6),
-                                  numbers.at(8), numbers.at(9), numbers.at(10));
+  const Imath::Matrix33<T> linear =
+      decomposition_internal::LinearPart(transform);
   if (std::abs(linear.determinant()) < decomposition_internal::kSingular) {
     return std::nullopt;
   }
@@ -186,6 +201,20 @@ template <typename From, typename To, typename T>
           Imath::extractQuat(Imath::Matrix44<T>(proper, Imath::Vec3<T>(T{0})))),
       .translation = {numbers.at(12), numbers.at(13), numbers.at(14)},
   };
+}
+
+// The most that `transform` stretches a length, in any direction. It is never
+// negative, even when the transform mirrors. It is 0 when the transform brings
+// all of space to one point.
+template <typename From, typename To, typename T>
+[[nodiscard]] T LargestScale(const Transform<From, To, T>& transform) {
+  Imath::Matrix33<T> left;
+  Imath::Vec3<T> singular(T{0});
+  Imath::Matrix33<T> right;
+  Imath::jacobiSVD(decomposition_internal::LinearPart(transform), left,
+                   singular, right);
+  // Imath sorts the three from the largest to the smallest.
+  return singular.x;
 }
 
 // The transform that `parts` stand for: the linear part S·R and the translation

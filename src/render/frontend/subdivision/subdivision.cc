@@ -17,7 +17,7 @@
 // 2. RateEdges gives every edge of the cage a first rate:
 //    a. For each face with a limit surface, it walks each edge along the limit
 //       surface in kEdgeSamples steps.
-//    b. It adds up the steps' lengths in pixels, from the closest viewpoint.
+//    b. It adds up the steps' lengths in pixels, from the viewpoint.
 //       The rate is that length divided by the length a segment may have,
 //       rounded up (see Target).
 //    c. Two faces that share an edge may find two rates, since each measures

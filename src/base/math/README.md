@@ -89,8 +89,9 @@ Public headers (`include/umbra/base/math/`):
   blends two rotations at an even speed, the shorter way round.
 - `decomposition.h`: the polar decomposition of a transform into a
   stretch, a rotation and a translation. It also gives the inverse, and the
-  interpolation of stretches, for the motion blur of the delegate. It is
-  host code.
+  interpolation of stretches, for the motion blur of the delegate.
+  `LargestScale` gives the most that a transform stretches a length. The
+  file is host code.
 - `scalar.h`: the scalar functions of Imath that umbra uses: `Lerp`,
   `Clamp` and `IsFinite`. `IsWithinUnit` says whether a number lies in
   [0, 1].
