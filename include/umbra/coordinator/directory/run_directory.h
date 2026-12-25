@@ -112,15 +112,35 @@
 // - somebody who put files of their own there.
 //
 // Why umbra refuses. umbra keeps no list of the files that a run wrote, so it
-// cannot tell these cases apart. To render over the files, or to delete them,
-// could destroy hours of work. So umbra touches nothing. The error names the
-// directory, and says to remove it to render again. The user decides.
+// cannot tell whose files they are, or whether a run still writes there. To
+// render over the files, or to delete them, could destroy hours of work. So
+// umbra touches nothing. The error names the directory, and says to remove it
+// to render again. The user decides.
+//
+// How a completed run is told from another. The directory's name gives the
+// first and the last time code and the step, and so every frame of the run. For
+// example, `1-24x2` is the frames 1, 3, 5 and so on, up to 23. The directory
+// `default` has one frame. A run has completed when both of these hold:
+//
+// 1. its directory holds no checkpoint;
+// 2. every frame that the name gives has its files.
+//
+// The second finds a run that was killed after 10 minutes. Its directory `1-24`
+// may hold the frames 1 to 20, and no checkpoint. It also finds a run that was
+// cancelled, one that renders its first frames, and a file that somebody
+// deleted.
 //
 // Several runs together. Two commands read every run directory of a settings'
-// directory. `umbra encode` refuses when a run of frames holds a checkpoint,
-// since the movie would lack frames. `umbra stats` shows the frames written so
-// far, and names the run that has not completed. Neither can tell that a run
-// still renders before its first checkpoint: it passes for a completed one.
+// directory, and each looks at the files that it needs:
+//
+// - `umbra encode` looks for the images of each product that it encodes. It
+//   refuses a run of frames that has not completed, since the movie would lack
+//   frames;
+// - `umbra stats` counts the reports. It shows the frames written so far, and
+//   names the run that has not completed.
+//
+// This module does the first check, and the command does the second
+// (apps/umbra/movies.h and apps/umbra/stats_files.h).
 //
 // Frame tokens. A frame's number gets into its file's name through a token
 // that the scene writes, such as beauty.$F4.exr
@@ -288,11 +308,11 @@ ClassifyRunDirectory(const std::filesystem::path& directory);
     const std::filesystem::path& directory);
 
 // Whether the run in a run directory has completed, as far as its checkpoint
-// tells.
+// tells. The frames in the directory tell the rest: the top of this file says
+// how.
 enum class RunProgress : std::uint8_t {
-  // The directory holds no checkpoint. The run completed or was cancelled. A
-  // run that ended, or still renders, before its first checkpoint looks the
-  // same.
+  // The directory holds no checkpoint. The run has completed if the directory
+  // also holds every frame that its name gives.
   kCompleted,
   // The directory holds a checkpoint: the run is suspended, failed or still
   // rendering.
@@ -306,7 +326,7 @@ struct FoundRun {
   std::optional<RunFrames> frames;
   // The run directory.
   std::filesystem::path directory;
-  // Whether the run has completed.
+  // Whether the run has completed, as far as its checkpoint tells.
   RunProgress progress = RunProgress::kCompleted;
 };
 
@@ -349,10 +369,14 @@ struct FrameHeldTwice {
 // the rest counted: "; and 3 more".
 [[nodiscard]] std::string HeldTwiceList(std::span<const FrameHeldTwice> twice);
 
-// The run directories in `settings` whose frames `umbra encode` joins into
-// movies: those of RunsIn, in its order. The run of the default time is left
-// out, since a still makes no movie. `settings` is a settings' directory under
-// `root`.
+// The runs in `settings` whose frames `umbra encode` joins into movies: those
+// of RunsIn, in its order. The run of the default time is left out, since a
+// still makes no movie, so `frames` of each is there. `settings` is a settings'
+// directory under `root`.
+//
+// None of the runs holds a checkpoint. RunsWithoutCheckpoint does not look for
+// the frames of a run. PlanMovies does (apps/umbra/movies.h), since the scene's
+// products give the frames their file names.
 //
 // Fails with kInvalidArgument when:
 // - `settings` does not exist, or holds no run directory of frames. The
@@ -362,10 +386,9 @@ struct FrameHeldTwice {
 //   error names the run directory, and suggests `umbra render`, which
 //   resumes it.
 // Fails with kUnavailable when `settings` cannot be read.
-[[nodiscard]] std::expected<std::vector<std::filesystem::path>,
-                            base::core::Error>
-CompletedRuns(const std::filesystem::path& settings, std::string_view root,
-              std::string_view render);
+[[nodiscard]] std::expected<std::vector<FoundRun>, base::core::Error>
+RunsWithoutCheckpoint(const std::filesystem::path& settings,
+                      std::string_view root, std::string_view render);
 
 }  // namespace umbra::coordinator::directory
 

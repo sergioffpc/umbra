@@ -51,8 +51,11 @@
 //
 // - A frame that two run directories hold. Either could be the right one.
 // - A movie that exists already. The user deletes it to encode again.
-// - A frame that is missing between the first and the last. The encoder finds
-//   that out, once it reads the frames.
+// - A run directory that lacks a frame that its name gives: `1-24/` with the
+//   frames 1 to 20. Its run may have been killed or may still render, and the
+//   movie would end too soon.
+// - A frame that is missing between two run directories, such as `1-24/` and
+//   `49-72/`. The encoder finds that out, once it reads the frames.
 //
 // What the movie shows. An image file has several layers, one for each render
 // var, such as the color and the depth
@@ -72,6 +75,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/render/frontend/session/session.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -98,7 +102,7 @@ struct PlannedMovie {
 };
 
 // Plans the movies of the runs of `scene`, whose render plan is `plan`.
-// `settings` is the settings' directory, and `runs` are its run directories.
+// `settings` is the settings' directory, and `runs` are its runs of frames.
 // Each product with a frame token gets its frames and its movie's file. A
 // product without a frame token is left out with a warning, since one frame
 // makes no movie. Fails with kInvalidArgument when:
@@ -106,6 +110,8 @@ struct PlannedMovie {
 // - a product has no frames, naming it and the name searched for;
 // - two run directories hold one frame of a product, naming the frames and
 //   the directories;
+// - a run directory lacks a frame of a product that its name gives, naming the
+//   directory and the first such frame;
 // - two products would make the same movie;
 // - any movie exists, naming each and saying to remove it, since a movie is
 //   never replaced.
@@ -114,7 +120,7 @@ struct PlannedMovie {
 [[nodiscard]] std::expected<std::vector<PlannedMovie>, base::core::Error>
 PlanMovies(const render::frontend::session::RenderPlan& plan,
            std::string_view scene, const std::filesystem::path& settings,
-           std::span<const std::filesystem::path> runs);
+           std::span<const coordinator::directory::FoundRun> runs);
 
 }  // namespace umbra
 

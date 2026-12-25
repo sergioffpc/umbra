@@ -8,7 +8,8 @@
 //    a. List the stats files of its directory. A directory that does not exist
 //       holds none.
 //    b. Parse each file, and check that its schema is umbra's.
-//    c. If the run has not completed, note how many files it has.
+//    c. If the run holds a checkpoint, or has fewer files than frames, it has
+//       not completed. Note how many files it has.
 // 2. Sort the files of all the runs by their frames' time codes. The default
 //    time comes first.
 // 3. Look at each file and the one after it. In a sorted list, two files of the
@@ -157,8 +158,9 @@ std::expected<std::vector<std::filesystem::path>, Error> StatsFilesIn(
 }
 
 // Reads the stats files of `run`, and adds them to `joined.frames`. Counts
-// them in `joined.not_completed` when the run has not completed. Fails as
-// ReadFrame does, or with kUnavailable when the run cannot be listed.
+// them in `joined.not_completed` when the run holds a checkpoint, or has fewer
+// of them than frames. Fails as ReadFrame does, or with kUnavailable when the
+// run cannot be listed.
 std::expected<void, Error> ReadRun(const RunToJoin& run, JoinedRuns& joined) {
   std::error_code error;
   if (!std::filesystem::exists(run.directory, error)) {
@@ -175,11 +177,13 @@ std::expected<void, Error> ReadRun(const RunToJoin& run, JoinedRuns& joined) {
     }
     joined.frames.push_back(std::move(*frame));
   }
-  if (run.progress == coordinator::directory::RunProgress::kNotCompleted) {
+  const base::quantity::FrameCount written(
+      static_cast<std::uint32_t>(files->size()));
+  if (run.progress == coordinator::directory::RunProgress::kNotCompleted ||
+      written < run.frames) {
     joined.not_completed.push_back({
         .name = run.name,
-        .written = base::quantity::FrameCount(
-            static_cast<std::uint32_t>(files->size())),
+        .written = written,
         .frames = run.frames,
     });
   }

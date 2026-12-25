@@ -26,9 +26,9 @@
 //
 // A run that has not completed. Its finished frames count like any others, and
 // its name is shown with how many it has written, such as 12 of 24. umbra knows
-// such a run by the checkpoint in its directory. A run writes its first
-// checkpoint after 15 minutes, so a run that is younger, or that was killed
-// before, passes for a completed one.
+// such a run by either of two signs: its directory holds a checkpoint, or fewer
+// stats files than the frames that its name gives. The second sign finds a run
+// that was killed before its first checkpoint.
 //
 // A file that is being written. A render writes a stats file under a name that
 // ends in `.tmp`, and renames it once it is whole. JoinRuns leaves the `.tmp`
@@ -76,7 +76,8 @@ struct RunToJoin {
       coordinator::directory::RunProgress::kCompleted;
 };
 
-// A run that has not completed, and how far it got.
+// A run that has not completed, and how far it got. It holds a checkpoint, or
+// lacks a stats file.
 struct RunNotCompleted {
   // The run directory's name: "25-48".
   std::string name;

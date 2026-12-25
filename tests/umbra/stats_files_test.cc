@@ -7,7 +7,7 @@
 // - the temporary file of a write in progress is left out;
 // - a frame that two runs hold is refused, naming the frame and both runs;
 // - a run that has not completed joins with the frames it has written, and is
-//   counted;
+//   counted. It holds a checkpoint, or lacks a frame;
 // - runs with no stats file are refused;
 // - a file that is not JSON, or of another schema, is refused, naming the file;
 // - a frame is found by its name, and a missing one names those there are.
@@ -104,8 +104,8 @@ TEST_F(StatsFilesTest, JoinsTheRunsInTheOrderOfTheirFrames) {
   Write("10-12", "beauty.0010.exr", "");
   Write("1-3", "stats.0002.5.json", Report("2.5"));
   Write("default", "stats.json", Report("null"));
-  const std::vector<RunToJoin> runs = {Run("default", 1), Run("1-3", 3),
-                                       Run("10-12", 3)};
+  const std::vector<RunToJoin> runs = {Run("default", 1), Run("1-3", 1),
+                                       Run("10-12", 2)};
   const auto joined = JoinRuns(runs);
   ASSERT_TRUE(joined.has_value()) << joined.error().message();
   ASSERT_EQ(joined->frames.size(), 4U);
@@ -157,6 +157,30 @@ TEST_F(StatsFilesTest, JoinsTheWrittenFramesOfARunNotCompleted) {
   EXPECT_EQ(joined->not_completed.at(0).frames, FrameCount(4));
   EXPECT_EQ(joined->not_completed.at(1).name, "7-8");
   EXPECT_EQ(joined->not_completed.at(1).written, FrameCount(0));
+}
+
+// A run that was killed before its first checkpoint has none. It counts as not
+// completed all the same, since it lacks frames. The run of the default time
+// has one frame, and here it lacks that one.
+TEST_F(StatsFilesTest, CountsARunThatLacksFramesWithoutACheckpoint) {
+  for (int frame = 1; frame <= 20; ++frame) {
+    Write("1-24", std::format("stats.{:04}.json", frame),
+          Report(std::format("{}", frame)));
+  }
+  Write("25-26", "stats.0025.json", Report("25"));
+  Write("25-26", "stats.0026.json", Report("26"));
+  Write("default", "beauty.exr", "");
+  const std::vector<RunToJoin> runs = {Run("default", 1), Run("1-24", 24),
+                                       Run("25-26", 2)};
+  const auto joined = JoinRuns(runs);
+  ASSERT_TRUE(joined.has_value()) << joined.error().message();
+  ASSERT_EQ(joined->not_completed.size(), 2U);
+  EXPECT_EQ(joined->not_completed.at(0).name, "default");
+  EXPECT_EQ(joined->not_completed.at(0).written, FrameCount(0));
+  EXPECT_EQ(joined->not_completed.at(0).frames, FrameCount(1));
+  EXPECT_EQ(joined->not_completed.at(1).name, "1-24");
+  EXPECT_EQ(joined->not_completed.at(1).written, FrameCount(20));
+  EXPECT_EQ(joined->not_completed.at(1).frames, FrameCount(24));
 }
 
 // Without a stats file there is nothing to show, and a temporary file does not

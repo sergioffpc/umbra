@@ -1377,6 +1377,81 @@ TEST_F(EndToEndTest, EncodeRefusesAFrameOfTwoRunsAndAFrameMissing) {
   EXPECT_FALSE(std::filesystem::exists(SettingsOf("hole") / "beauty.mp4"));
 }
 
+// A run that was killed early leaves the frames it finished, and no checkpoint.
+// Its directory's name, 1-24, still gives every frame. `umbra encode` refuses a
+// run that lacks the last four. The error names the directory and the first
+// frame missing. `umbra stats` counts the frames there are.
+TEST_F(EndToEndTest, ARunWithoutItsLastFramesHasNotCompleted) {
+  const auto scene = WriteScene(StageOf(24, 24, 16, 1));
+  const Ended rendered = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(rendered.status, 0) << rendered.errors;
+  for (const int frame : {21, 22, 23, 24}) {
+    std::filesystem::remove(FrameOf("run", "1-24", frame));
+    std::filesystem::remove(RunOf("run", "1-24") /
+                            std::format("stats.{:04}.json", frame));
+  }
+
+  const Ended refused = Encode("run", scene)->Wait();
+  EXPECT_EQ(refused.status, 2) << refused.errors;
+  EXPECT_TRUE(refused.errors.contains(
+      std::format("the run in '{}' lacks frame 21 of /Render/beauty, "
+                  "'beauty.0021.exr'. The run may have been killed",
+                  RunOf("run", "1-24").string())))
+      << refused.errors;
+  EXPECT_FALSE(std::filesystem::exists(SettingsOf("run") / "beauty.mp4"));
+
+  const auto [ended, totals] = StatsOf("run", scene);
+  ASSERT_EQ(ended.status, 0) << ended.errors;
+  EXPECT_TRUE(
+      totals.contains("\n  runs not completed: 1-24 (20 of 24 frames)\n"))
+      << totals;
+
+  // Without any frame left, the error still names the first and its directory.
+  for (int frame = 1; frame <= 20; ++frame) {
+    std::filesystem::remove(FrameOf("run", "1-24", frame));
+  }
+  const Ended none = Encode("run", scene)->Wait();
+  EXPECT_EQ(none.status, 2) << none.errors;
+  EXPECT_TRUE(none.errors.contains(
+      std::format("from frame 1 in '{}' on", RunOf("run", "1-24").string())))
+      << none.errors;
+}
+
+// `umbra encode` takes a run whose step is not 1. With a step of 2, the last
+// time code of 1-24x2 is no frame of the run, whose last frame is 23. With a
+// step of a half, the names of the files keep the fraction. The run of the
+// images that umbra names after the scene has a step of a half too.
+TEST_F(EndToEndTest, EncodeTakesACompletedRunOfAnyStep) {
+  std::string stage = StageOf(24, 24, 16, 1);
+  const auto scene = WriteScene(stage);
+  const Ended whole =
+      Render("whole", scene, {"--devices=cpu0", "--step=2"})->Wait();
+  ASSERT_EQ(whole.status, 0) << whole.errors;
+  const Ended whole_movie = Encode("whole", scene)->Wait();
+  EXPECT_EQ(whole_movie.status, 0) << whole_movie.errors;
+  EXPECT_TRUE(std::filesystem::exists(FrameOf("whole", "1-24x2", 23)));
+  EXPECT_TRUE(whole_movie.errors.contains("12 frames")) << whole_movie.errors;
+
+  const std::vector<std::string> halves = {"--devices=cpu0", "--frames=1..2",
+                                           "--step=0.5"};
+  stage.replace(stage.find("$F4"), 3, "$FF");
+  WriteScene(stage);
+  const Ended half = Render("half", scene, halves)->Wait();
+  ASSERT_EQ(half.status, 0) << half.errors;
+  const Ended half_movie = Encode("half", scene)->Wait();
+  EXPECT_EQ(half_movie.status, 0) << half_movie.errors;
+  EXPECT_TRUE(half_movie.errors.contains("3 frames")) << half_movie.errors;
+
+  const std::string_view products = "        rel products = </Render/beauty>\n";
+  stage.erase(stage.find(products), products.size());
+  WriteScene(stage);
+  const Ended named = Render("named", scene, halves)->Wait();
+  ASSERT_EQ(named.status, 0) << named.errors;
+  const Ended named_movie = Encode("named", scene)->Wait();
+  EXPECT_EQ(named_movie.status, 0) << named_movie.errors;
+  EXPECT_TRUE(named_movie.errors.contains("3 frames")) << named_movie.errors;
+}
+
 // `umbra encode` never replaces a movie. Here one product's movie is
 // already beside the run directories. The error names that movie and says
 // to remove it, and no product's movie is written. Once the user removes
