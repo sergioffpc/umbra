@@ -53,6 +53,7 @@ The jobs of `ci.yml` run these forge commands:
 | `lint-python`, `lint-workflows` and `lint-docs` | `lint --python --json`, `lint --workflows --json` and `lint --docs --json` |
 | The four lint jobs, when the lint fails | `lint --summary`, and the records as an artifact |
 | `check-penumbra` | `check --penumbra` |
+| `check-penumbra-databases` | `check --penumbra`, on PostgreSQL and then on MariaDB |
 | The check jobs, `coverage-umbra` and `ci-prune-caches`, and the `caches` workflow | `ci --trim-ccache`, `ci --prune-caches` and `ci --drop-caches`, which keep the compiler caches |
 | `ci-conventions` | `deps --pin`, and `ci --branch-and-commits` |
 | `ci-night`, `ci-changes` and `ci-night-report` | `ci --nightly-start`, `ci --changes` and `ci --nightly-report` |
@@ -103,6 +104,9 @@ runs one:
   both architectures.
 - `check-umbra-asan`, `check-umbra-tsan` and `check-umbra-rtsan` run every
   test under ASan, TSan and RTSan, on both architectures.
+- `check-penumbra-databases` runs penumbra's tests on real servers of
+  PostgreSQL and MariaDB, on amd64. `check-penumbra` runs them on SQLite
+  ([ADR 0083](adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md)).
 - `coverage-umbra` and `bench-umbra` inform (see below).
 - `release-umbra-image` builds and checks the release image, on both
   architectures. It keeps the image's SBOM.
@@ -512,6 +516,15 @@ push to `develop` or `main` lints nothing.
     `python3 -m forge image --published` resolves the toolchain image.
     `python3 -m forge image --resolve` resolves the deps image that the
     devcontainer pins by its tag.
+- The images of the PostgreSQL and MariaDB servers that
+  `check-penumbra-databases` starts are pinned in `ci.yml`, by tag and
+  digest. Nothing we ship holds them, and no bot moves them. For a newer
+  release, change both by hand, and the versions that
+  `apps/penumbra/README.md` says are tested.
+- penumbra's Python packages are pinned in `apps/penumbra/requirements.txt`.
+  `third_party/versions.md` lists the license of each. `psycopg-binary`
+  contains OpenSSL and other libraries that no scan of the image sees. Watch
+  psycopg's releases for their fixes.
 - Updates arrive as weekly pull requests titled `build(deps): bump ...` and
   labeled `dependencies`, one per dependency:
   - Dependabot updates the GitHub Actions.

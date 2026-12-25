@@ -16,6 +16,9 @@
 #                                 dependencies, pinned by hash
 #                                 (apps/penumbra/requirements.txt)
 #   /opt/penumbra/bin/penumbra    the entrypoint
+#   /opt/penumbra/share/licenses/psycopg-binary/
+#                                 the licenses of psycopg, the driver for
+#                                 PostgreSQL, and of the libraries in it
 #   /usr/bin/python3.14           Python, and its standard library in
 #                                 /usr/lib/python3.14/
 #   /usr/lib/<triplet>/           the Ubuntu libraries, with their copyright
@@ -51,11 +54,21 @@
 # itself leaves the environment, which needs it no more. penumbra then
 # prints its bash completion into /completions, since the image has no
 # shell to run it.
+#
+# psycopg, the driver for PostgreSQL, is under the LGPL 3
+# (docs/adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md). Its
+# text and the GPL 3's, on which it builds, go into the image with a README
+# that says where the source is. The package psycopg-binary also holds
+# libpq and the libraries that libpq needs, without their licenses. Ubuntu
+# has packages of the same projects. The stage installs them for their
+# copyright files alone, and the image gets none of their libraries.
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS venv
 ARG DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 RUN apt-get update; \
-  apt-get install --yes --no-install-recommends python3.14-venv; \
+  apt-get install --yes --no-install-recommends python3.14-venv \
+    libcom-err2 libcrypt1 libkeyutils1 libkrb5-3 libldap2 libpq5 \
+    libsasl2-2 libssl3t64; \
   rm -rf /var/lib/apt/lists/*
 RUN --mount=type=bind,source=apps/penumbra/requirements.txt,target=/tmp/requirements.txt \
     --mount=type=bind,from=wheel,target=/tmp/wheel \
@@ -68,6 +81,53 @@ RUN --mount=type=bind,source=apps/penumbra/requirements.txt,target=/tmp/requirem
   "${pip[@]}" uninstall --yes pip; \
   install -d /completions; \
   /opt/penumbra/bin/penumbra completion bash >/completions/penumbra
+COPY <<'EOT' /opt/penumbra/share/licenses/psycopg-binary/README
+The engine of penumbra uses psycopg to talk to PostgreSQL. psycopg is
+Copyright (C) 2020 The Psycopg Team, and is under the GNU Lesser General
+Public License, version 3, whose text is in LGPL-3. It builds on the GNU
+General Public License, version 3, whose text is in GPL-3.
+
+This image holds psycopg unchanged, as two packages of
+/opt/penumbra/lib/python3.14/site-packages/: psycopg, in Python, and
+psycopg_binary, compiled. The names of their .dist-info directories end in
+their version. The source of each version is at:
+
+  https://pypi.org/project/psycopg/#files
+  https://pypi.org/project/psycopg-c/#files
+  https://github.com/psycopg/psycopg
+
+You may replace the two packages with your own build of psycopg.
+
+psycopg_binary comes with libraries of other projects, in
+psycopg_binary.libs/. This directory holds the license of each, in the file
+<Ubuntu's package>.copyright:
+
+  libpq                                   libpq5
+  libssl and libcrypto (OpenSSL)          libssl3t64
+  libkrb5 and its parts (MIT Kerberos)    libkrb5-3
+  libldap and liblber (OpenLDAP)          libldap2
+  libsasl2 (Cyrus SASL)                   libsasl2-2
+  libcom_err (e2fsprogs)                  libcom-err2
+  libkeyutils (keyutils)                  libkeyutils1
+  libcrypt                                libc6 on amd64, where it is the
+                                          GNU C Library's, and libcrypt1 on
+                                          arm64, where it is libxcrypt's
+
+libkeyutils and libcrypt are under the GNU Lesser General Public License,
+version 2.1 or later, whose text is in LGPL-2.1. Their source is that of the
+distribution they were taken from, CentOS 7 on amd64 and AlmaLinux 8 on
+arm64. psycopg_binary's .dist-info directory names each package of it, with
+its version, in sboms/:
+
+  https://vault.centos.org/
+  https://repo.almalinux.org/vault/
+EOT
+RUN cd /opt/penumbra/share/licenses/psycopg-binary; \
+  cp /usr/share/common-licenses/{GPL-3,LGPL-3,LGPL-2.1} .; \
+  for package in libc6 libcom-err2 libcrypt1 libkeyutils1 libkrb5-3 \
+    libldap2 libpq5 libsasl2-2 libssl3t64; do \
+    cp -L "/usr/share/doc/${package}/copyright" "${package}.copyright"; \
+  done
 
 # Python and the Ubuntu libraries it loads, and their copyright files, cut
 # by Chisel into /rootfs. Chisel and the release of the slices are those of

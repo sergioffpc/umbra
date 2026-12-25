@@ -4,10 +4,11 @@
 
 penumbra.engine.database says what a migration is. The tables are described
 twice: by the migrations, and by penumbra.engine.schema. These tests show that
-the two agree, on SQLite.
+the two agree, on the database of the tests (tests.engine.fixtures).
 """
 
 import pathlib
+import sqlite3
 import tempfile
 import unittest
 
@@ -18,6 +19,87 @@ import sqlalchemy as sa
 
 from penumbra.engine import database
 from penumbra.engine import schema
+from tests.engine import fixtures
+
+# The tables of an SQLite file whose text columns have no length and whose
+# times are FLOAT. A farm's file may hold such tables at revision 0001.
+OLD_TABLES = """
+CREATE TABLE jobs (
+    id INTEGER NOT NULL,
+    name VARCHAR NOT NULL,
+    user VARCHAR NOT NULL,
+    scene VARCHAR NOT NULL,
+    settings VARCHAR,
+    root VARCHAR NOT NULL,
+    image VARCHAR NOT NULL,
+    submitted FLOAT NOT NULL,
+    finished FLOAT,
+    PRIMARY KEY (id)
+);
+CREATE TABLE tasks (
+    id INTEGER NOT NULL,
+    job_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    name VARCHAR NOT NULL,
+    first FLOAT NOT NULL,
+    last FLOAT NOT NULL,
+    step FLOAT NOT NULL,
+    directory VARCHAR NOT NULL,
+    state VARCHAR NOT NULL,
+    front INTEGER NOT NULL,
+    attempts INTEGER NOT NULL,
+    stop INTEGER NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE (job_id, name),
+    FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE CASCADE
+);
+CREATE INDEX ix_tasks_job_id ON tasks (job_id);
+CREATE INDEX ix_tasks_directory ON tasks (directory);
+CREATE INDEX ix_tasks_state ON tasks (state);
+CREATE TABLE hosts (
+    id INTEGER NOT NULL,
+    name VARCHAR NOT NULL,
+    state VARCHAR NOT NULL,
+    cpus INTEGER NOT NULL,
+    gpus INTEGER NOT NULL,
+    memory BIGINT NOT NULL,
+    version VARCHAR NOT NULL,
+    last_seen FLOAT NOT NULL,
+    reason VARCHAR,
+    faults INTEGER NOT NULL,
+    missing VARCHAR NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE (name)
+);
+CREATE TABLE invocations (
+    id INTEGER NOT NULL,
+    task_id INTEGER NOT NULL,
+    host_id INTEGER NOT NULL,
+    state VARCHAR NOT NULL,
+    started FLOAT NOT NULL,
+    ended FLOAT,
+    exit_status INTEGER,
+    fault VARCHAR,
+    PRIMARY KEY (id),
+    FOREIGN KEY(task_id) REFERENCES tasks (id) ON DELETE CASCADE,
+    FOREIGN KEY(host_id) REFERENCES hosts (id)
+);
+CREATE INDEX ix_invocations_task_id ON invocations (task_id);
+CREATE INDEX ix_invocations_state ON invocations (state);
+CREATE TABLE events (
+    id INTEGER NOT NULL,
+    time FLOAT NOT NULL,
+    job_id INTEGER,
+    task VARCHAR,
+    host VARCHAR,
+    text VARCHAR NOT NULL,
+    PRIMARY KEY (id),
+    FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE CASCADE
+);
+CREATE INDEX ix_events_job_id ON events (job_id);
+CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY);
+INSERT INTO alembic_version VALUES ('0001');
+"""
 
 
 class MigrationsTest(unittest.TestCase):
@@ -26,10 +108,8 @@ class MigrationsTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.engine = database.connect(
-            f"sqlite:///{pathlib.Path(directory.name)}/penumbra.db"
-        )
-        self.addCleanup(self.engine.dispose)
+        self.directory = pathlib.Path(directory.name)
+        self.engine = fixtures.empty_database(self, self.directory)
         self.scripts = script.ScriptDirectory.from_config(
             database.migrations_config()
         )
@@ -93,6 +173,65 @@ class MigrationsTest(unittest.TestCase):
                 sa.select(sa.func.count()).select_from(schema.hosts)
             ).scalar()
         self.assertEqual(count, 1)
+
+    def test_a_revision_that_stopped_halfway_is_run_again(self):
+        """A revision that stopped halfway goes on when it is run again.
+
+        MariaDB keeps the tables that a failed revision has made. Here two of
+        the five are missing, and no revision is recorded. Migrating again makes
+        them, and the row of a host is still there.
+        """
+        database.migrate(self.engine)
+        with self.engine.begin() as connection:
+            schema.events.drop(connection)
+            schema.invocations.drop(connection)
+            connection.execute(sa.text("DROP TABLE alembic_version"))
+            connection.execute(
+                schema.hosts.insert().values(
+                    name="h1",
+                    state="enabled",
+                    cpus=1,
+                    gpus=0,
+                    memory=1,
+                    version="0",
+                    last_seen=0,
+                )
+            )
+        database.migrate(self.engine)
+        self.assertEqual(self.current(), self.scripts.get_current_head())
+        self.assertEqual(self.differences(), [])
+        with self.engine.connect() as connection:
+            names = connection.execute(sa.select(schema.hosts.c.name))
+            self.assertEqual(names.scalars().all(), ["h1"])
+
+    def test_an_older_sqlite_file_goes_on(self):
+        """A file of SQLite with the older types goes on with its rows.
+
+        Its text columns have no length, its times are FLOAT, and the run
+        directories have an index. After the migration, the index is gone, and
+        a time is read as it was written.
+        """
+        path = self.directory / "old.db"
+        old = sqlite3.connect(path)
+        old.executescript(OLD_TABLES)
+        old.execute(
+            "INSERT INTO hosts VALUES"
+            " (1, 'h1', 'enabled', 1, 0, 1, '0', 1766620800.123457, NULL, 0,"
+            " '')"
+        )
+        old.commit()
+        old.close()
+        engine = database.connect(f"sqlite:///{path}")
+        self.addCleanup(engine.dispose)
+        database.migrate(engine)
+        with engine.connect() as connection:
+            row = connection.execute(schema.hosts.select()).one()
+            indexes = {
+                index["name"]
+                for index in sa.inspect(connection).get_indexes("tasks")
+            }
+        self.assertEqual((row.name, row.last_seen), ("h1", 1766620800.123457))
+        self.assertEqual(indexes, {"ix_tasks_job_id", "ix_tasks_state"})
 
 
 if __name__ == "__main__":

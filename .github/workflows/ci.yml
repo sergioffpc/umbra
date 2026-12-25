@@ -203,11 +203,11 @@ jobs:
       #   builds nothing. Neither ci-conventions, the lint jobs nor
       #   check-penumbra runs.
       # - nightly: every check runs but release-branch. The profile adds
-      #   check-umbra-release, the sanitizer jobs, coverage-umbra,
-      #   bench-umbra, release-umbra-image, release-penumbra-image,
-      #   audit-umbra-repeatable, fuzz and vulnerabilities. The check,
-      #   lint-cpp and release image jobs run on both architectures, and the
-      #   lint jobs read every file.
+      #   check-umbra-release, check-penumbra-databases, the sanitizer jobs,
+      #   coverage-umbra, bench-umbra, release-umbra-image,
+      #   release-penumbra-image, audit-umbra-repeatable, fuzz and
+      #   vulnerabilities. The check-umbra, lint-cpp and release image jobs
+      #   run on both architectures, and the lint jobs read every file.
       # - release: every check runs, the nightly profile's and
       #   release-branch.
       # - idle: no job runs.
@@ -1173,6 +1173,7 @@ jobs:
       - lint-workflows
       - lint-docs
       - check-penumbra
+      - check-penumbra-databases
       - coverage-umbra
       - bench-umbra
       - release-branch
@@ -1493,6 +1494,65 @@ jobs:
           persist-credentials: false
 
       - name: penumbra's tests
+        run: python3 -m forge check --penumbra --verbose
+
+  # In the nightly and release profiles only: the same tests on real servers
+  # of the other two databases that penumbra's engine supports
+  # (docs/adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md).
+  # check-penumbra runs them on SQLite. PENUMBRA_TEST_DATABASE names the
+  # database. The servers live for the job alone, and only the job reaches
+  # them, so their password is no secret. No bot moves their digests: a newer
+  # release is a change of the tag and the digest by hand.
+  check-penumbra-databases:
+    needs: [ci-changes, image-deps]
+    if: contains(fromJSON('["nightly", "release"]'), needs.ci-changes.outputs.profile)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image-deps.outputs.ref }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    services:
+      postgresql:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_DB: penumbra_test
+          POSTGRES_USER: penumbra
+          POSTGRES_PASSWORD: penumbra
+        options: >-
+          --health-cmd "pg_isready --username=penumbra --dbname=penumbra_test"
+          --health-interval 5s
+          --health-retries 20
+      mariadb:
+        image: mariadb:11.8@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
+        env:
+          MARIADB_DATABASE: penumbra_test
+          MARIADB_USER: penumbra
+          MARIADB_PASSWORD: penumbra
+          MARIADB_RANDOM_ROOT_PASSWORD: "1"
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s
+          --health-retries 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: penumbra's tests on PostgreSQL
+        env:
+          PENUMBRA_TEST_DATABASE: postgresql+psycopg://penumbra:penumbra@postgresql/penumbra_test
+        run: python3 -m forge check --penumbra --verbose
+
+      - name: penumbra's tests on MariaDB
+        if: "!cancelled()"
+        env:
+          PENUMBRA_TEST_DATABASE: mariadb+pymysql://penumbra:penumbra@mariadb/penumbra_test
         run: python3 -m forge check --penumbra --verbose
 
   # The benchmarks, for information: every case once (smoke), which catches a

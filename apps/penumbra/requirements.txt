@@ -4,7 +4,12 @@
 # penumbra's runtime dependencies (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md):
 # FastAPI and uvicorn serve the engine's API, httpx calls it, Pydantic holds
 # its models, SQLAlchemy Core and Alembic keep and migrate the engine's
-# database. Installed with
+# database. The database is SQLite, PostgreSQL or MariaDB
+# (docs/adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md). A
+# driver, the library that talks to one of them, comes with Python for SQLite.
+# psycopg is PostgreSQL's, with its compiled part and PostgreSQL's own client
+# library, libpq, in psycopg-binary. PyMySQL is MariaDB's. The license of each
+# package is in third_party/versions.md. Installed with
 # `pip install --require-hashes --only-binary :all: -r requirements.txt`, by
 # python3 -m forge check --penumbra and the penumbra image. Every transitive
 # dependency is pinned, with the hashes of its pure-Python wheel, or of its
@@ -41,11 +46,18 @@ markupsafe==3.0.4 \
     --hash=sha256:a8e9f292fcda89b324f2f5c91d13f1424a153e40fc2756f38ee23b15835ff300
 opentelemetry-api==1.46.1 \
     --hash=sha256:d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5
+psycopg==3.3.11 \
+    --hash=sha256:df7bcaeacddfe33dd05bf8d83b1ea575af3a1f79346f6a675f5f78d32eccc94e
+psycopg-binary==3.3.11 \
+    --hash=sha256:0b7a424d3c6f3b9b541168e0b30363ce1191d496b4742fb11420bbaef5bc2c96 \
+    --hash=sha256:341d08433e2d1eed084bb68f286f170ef0231aef6193ab7844e63e0f6db3830b
 pydantic==2.14.4 \
     --hash=sha256:653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc
 pydantic-core==2.50.5 \
     --hash=sha256:27bc22dc8d50335bc62296261a7dc4c2572149910ba7c274ef0f945b5be0d570 \
     --hash=sha256:88b543705849d0c59343f97c38296dbf59eb7b3c9565bd4fe1ed638ba38da5ed
+pymysql==1.2.4 \
+    --hash=sha256:e169bed906168fffd0088925f45b3df024c2775c6fd128da0df773d47c458840
 sqlalchemy==2.1.10 \
     --hash=sha256:26beedca7a67ecaac3fd3337e407c1af653a384e46584e00474d37a7548170c9 \
     --hash=sha256:2ff1e64b58ff3592f2e2ed11a43830c94996505236ba99b6acbfbb2a1515695f \

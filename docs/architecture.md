@@ -117,7 +117,7 @@ A constraint is a choice that every part of umbra has to live with:
 | Scenes enter only through OpenUSD, and prims only through Hydra | umbra has no scene format of its own ([ADR 0012](adr/0012-umbra-is-a-hydra-renderer.md)). |
 | An LLVM-only toolchain: clang, libc++, compiler-rt, libunwind, lld | No binary depends on a GCC runtime. nvcc compiles device code only, with clang as its host compiler. |
 | C++23, without exceptions or RTTI | Errors are values (`std::expected`). The bridges, which wrap the libraries that throw, are built with both. So are `delegate`, `ies`, `commit` and `session` of the render frontend, which stand on OpenUSD ([ADR 0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)). |
-| Third-party code from pinned release tags, under permissive licenses | Dependencies are submodules, built from source. The NVIDIA stack is a pinned prebuilt download. FFmpeg is the one copyleft exception, under LGPL-2.1-or-later. It is built without its GPL and nonfree parts. umbra links it as shared libraries, which a user may replace, and its source ships in the release ([ADR 0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). |
+| Third-party code from pinned release tags, under permissive licenses | Dependencies are submodules, built from source. The NVIDIA stack is a pinned prebuilt download. FFmpeg is the one copyleft library that umbra links, under LGPL-2.1-or-later. It is built without its GPL and nonfree parts. umbra links it as shared libraries, which a user may replace, and its source ships in the release ([ADR 0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). penumbra has a second exception, psycopg, under LGPL-3.0-only ([ADR 0083](adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md)). |
 | A release is one container image of umbra | It ships umbra with the libraries that umbra is tested with ([ADR 0005](adr/0005-releases-are-a-chiseled-image.md)). |
 
 ## 3. Context and scope
@@ -542,7 +542,7 @@ builds none of umbra's C++, and CMake does not configure it.
 
 | Part | What it does | Where |
 | --- | --- | --- |
-| `penumbra engine` | One process per farm. It holds the queue, the hosts and the history of every invocation, in an SQL database that Alembic migrates as the engine starts. It keeps what each invocation prints in a file of its own. It serves the farm as JSON over HTTP ([The farm's engine](#the-farms-engine)). | `penumbra/engine/` |
+| `penumbra engine` | One process per farm. It holds the queue, the hosts and the history of every invocation, in an SQL database that Alembic migrates as the engine starts. The database is SQLite, PostgreSQL or MariaDB ([ADR 0083](adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md)). It keeps what each invocation prints in a file of its own. It serves the farm as JSON over HTTP ([The farm's engine](#the-farms-engine)). | `penumbra/engine/` |
 | `penumbra agent` | One on every host. It asks the engine for tasks, and runs each as a container of umbra's release image, through podman's REST API ([ADR 0079](adr/0079-the-agent-drives-podman-through-its-rest-api.md), [A host's agent](#a-hosts-agent)). | `penumbra/agent/` |
 | `penumbra render`, `status`, `log`, `stop`, `host` | The user's commands. `render` checks a job, resolves its image to a digest, runs `umbra render --dry-run` in that image, and splits the frames into tasks. It reads each task's run directory, and queues the tasks that did not complete ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). | `penumbra/commands/` |
 
@@ -2702,8 +2702,9 @@ what a machine gives it.
   farm's engine](#the-farms-engine) and [A host's agent](#a-hosts-agent) tell
   how it works. It has these parts:
   - One engine, `penumbra engine`, on a machine that the hosts reach over
-    HTTP. Its data directory holds its database, unless the configuration
-    names another, and the output of the invocations.
+    HTTP. Its data directory holds its database, a file of SQLite, and the
+    output of the invocations. The configuration may name a database on a
+    server of PostgreSQL or MariaDB instead.
   - One agent, `penumbra agent`, on every host. It runs in a container that
     gets the rootless podman socket of one of the host's users, the host's
     GPUs, to count them, and the farm's mounts, to check that they are there.
@@ -2720,7 +2721,10 @@ what a machine gives it.
     podman
     ([ADR 0079](adr/0079-the-agent-drives-podman-through-its-rest-api.md)).
   - penumbra comes from the release's wheel. It lives in a virtual environment
-    whose dependencies are pinned by hash.
+    whose dependencies are pinned by hash. Among them are the drivers for
+    PostgreSQL and MariaDB. PostgreSQL's, psycopg, is under the LGPL, whose
+    text the image holds
+    ([ADR 0083](adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md)).
   - penumbra runs as UID 65532 from `/var/lib/penumbra`, the engine's data
     directory. An agent is started as root of its container instead, since the
     podman socket belongs to the host's user.

@@ -6,9 +6,12 @@ them.
 tests.client_test has the public calls, through the command line's client.
 """
 
+import threading
 import unittest
+from unittest import mock
 
 from fastapi import testclient
+import sqlalchemy as sa
 
 import penumbra
 from penumbra import token
@@ -161,6 +164,31 @@ class AgentTest(ApiTestCase):
             response.json(),
             {"error": {"status": 404, "message": "no host nobody"}},
         )
+
+
+class SweepTest(ApiTestCase):
+    """The engine sweeps the farm while the API runs."""
+
+    def test_the_sweeps_go_on_after_the_database_failed(self):
+        """A sweep that the database fails does not end the sweeps.
+
+        A server of a database may restart while the engine runs. The first
+        sweep fails here, and the engine sweeps again.
+        """
+        swept = threading.Event()
+        failure = sa.exc.OperationalError("SELECT 1", {}, OSError("gone"))
+        outcomes = [failure, None]
+
+        def sweep():
+            if outcomes and outcomes.pop(0):
+                raise failure
+            swept.set()
+
+        with mock.patch.object(self.farm, "sweep", sweep):
+            with testclient.TestClient(
+                api.create_app(self.farm, TOKEN, sweep=0.01)
+            ):
+                self.assertTrue(swept.wait(30))
 
 
 if __name__ == "__main__":

@@ -15,7 +15,9 @@ build/penumbra/site-packages:
 
 The tests are the unittest modules ``*_test.py`` of apps/penumbra/tests.
 This Python runs them, with the package and its dependencies on the import
-path, the directories where Python looks for a module.
+path, the directories where Python looks for a module. They run on SQLite,
+or on the database that the environment's PENUMBRA_TEST_DATABASE names
+(apps/penumbra/tests/engine/fixtures.py).
 
 With --wheel DIR, the command builds the command line's wheel into DIR
 instead: ``penumbra-X.Y.Z-py3-none-any.whl``. The release publishes the

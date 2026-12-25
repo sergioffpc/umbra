@@ -83,8 +83,9 @@ def run(arguments: argparse.Namespace) -> int:
 
     Returns:
         0 once SIGINT stopped it. 2 when its configuration or token is
-        refused. After SIGTERM the function does not return: uvicorn shuts
-        down, then lets the signal end the process.
+        refused. 1 when it cannot use its database. After SIGTERM the function
+        does not return: uvicorn shuts down, then lets the signal end the
+        process.
     """
     try:
         engine_config = configuration(arguments.config)
@@ -92,8 +93,12 @@ def run(arguments: argparse.Namespace) -> int:
     except (config_module.ConfigError, token_module.TokenError) as error:
         print(f"penumbra: {error}", file=sys.stderr)
         return 2
-    connection = database.connect(engine_config.database_url())
-    database.migrate(connection)
+    try:
+        connection = database.connect(engine_config.database_url())
+        database.migrate(connection)
+    except database.DatabaseError as error:
+        print(f"penumbra: {error}", file=sys.stderr)
+        return 1
     farm = farm_module.Farm(
         connection,
         engine_config,

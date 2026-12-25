@@ -26,6 +26,21 @@ and the first one is the next to run (penumbra.engine.farm):
    first of its job;
 3. ``position``, the order of the job's frames.
 
+The types of the columns. The tables are the same in SQLite, PostgreSQL and
+MariaDB (penumbra.engine.database), so each type has to suit the three:
+
+- a text is a ``Text``, which has no length to outgrow. A run directory is a
+  path, and may have thousands of characters;
+- a text that an index holds is a ``String`` of INDEXED characters. MariaDB
+  indexes a text only if it has a length, and at most 3072 bytes of it;
+- a time or a time code is a ``Double``. MariaDB's ``FLOAT`` keeps about 7
+  digits. The seconds since the epoch have 10 before the point.
+
+An index is a sorted copy of a column, in which the database finds a value
+without reading every row. ``directory`` has none, since a path may be longer
+than an index takes. The engine looks for a run directory only among the
+tasks that are queued or running, and the index of ``state`` finds those.
+
 The migrations in migrations/versions/ make these tables in the database. A
 test checks that the two agree.
 """
@@ -34,19 +49,24 @@ import sqlalchemy as sa
 
 metadata = sa.MetaData()
 
+# The most characters of a text that an index holds. No name of a file or of
+# a machine is longer. A character takes at most 4 bytes, so an index has
+# room for it.
+INDEXED = 255
+
 jobs = sa.Table(
     "jobs",
     metadata,
     sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
-    sa.Column("name", sa.String, nullable=False),
-    sa.Column("user", sa.String, nullable=False),
-    sa.Column("scene", sa.String, nullable=False),
-    sa.Column("settings", sa.String, nullable=True),
-    sa.Column("root", sa.String, nullable=False),
-    sa.Column("image", sa.String, nullable=False),
-    sa.Column("submitted", sa.Float, nullable=False),
+    sa.Column("name", sa.Text, nullable=False),
+    sa.Column("user", sa.Text, nullable=False),
+    sa.Column("scene", sa.Text, nullable=False),
+    sa.Column("settings", sa.Text, nullable=True),
+    sa.Column("root", sa.Text, nullable=False),
+    sa.Column("image", sa.Text, nullable=False),
+    sa.Column("submitted", sa.Double, nullable=False),
     # When the job finished. Null while a task is queued or running.
-    sa.Column("finished", sa.Float, nullable=True),
+    sa.Column("finished", sa.Double, nullable=True),
 )
 
 tasks = sa.Table(
@@ -61,12 +81,12 @@ tasks = sa.Table(
         index=True,
     ),
     sa.Column("position", sa.Integer, nullable=False),
-    sa.Column("name", sa.String, nullable=False),
-    sa.Column("first", sa.Float, nullable=False),
-    sa.Column("last", sa.Float, nullable=False),
-    sa.Column("step", sa.Float, nullable=False),
-    sa.Column("directory", sa.String, nullable=False, index=True),
-    sa.Column("state", sa.String, nullable=False, index=True),
+    sa.Column("name", sa.String(INDEXED), nullable=False),
+    sa.Column("first", sa.Double, nullable=False),
+    sa.Column("last", sa.Double, nullable=False),
+    sa.Column("step", sa.Double, nullable=False),
+    sa.Column("directory", sa.Text, nullable=False),
+    sa.Column("state", sa.String(INDEXED), nullable=False, index=True),
     # 1 when the task is queued again after a suspend, a loss or a fault of
     # its host. Such a task goes first of its job.
     sa.Column("front", sa.Integer, nullable=False, default=0),
@@ -83,21 +103,21 @@ hosts = sa.Table(
     "hosts",
     metadata,
     sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
-    sa.Column("name", sa.String, nullable=False, unique=True),
-    sa.Column("state", sa.String, nullable=False),
+    sa.Column("name", sa.String(INDEXED), nullable=False, unique=True),
+    sa.Column("state", sa.String(INDEXED), nullable=False),
     sa.Column("cpus", sa.Integer, nullable=False),
     sa.Column("gpus", sa.Integer, nullable=False),
     sa.Column("memory", sa.BigInteger, nullable=False),
-    sa.Column("version", sa.String, nullable=False),
-    sa.Column("last_seen", sa.Float, nullable=False),
+    sa.Column("version", sa.Text, nullable=False),
+    sa.Column("last_seen", sa.Double, nullable=False),
     # The fault that quarantined the host. Null before a quarantine, and once
     # someone enables the host.
-    sa.Column("reason", sa.String, nullable=True),
+    sa.Column("reason", sa.Text, nullable=True),
     # The host's faults in a row (penumbra.engine.farm, on quarantine).
     sa.Column("faults", sa.Integer, nullable=False, default=0),
     # The farm's mounts the host lacks, comma-separated. Empty when it
     # lacks none.
-    sa.Column("missing", sa.String, nullable=False, default=""),
+    sa.Column("missing", sa.Text, nullable=False, default=""),
 )
 
 invocations = sa.Table(
@@ -112,18 +132,18 @@ invocations = sa.Table(
         index=True,
     ),
     sa.Column("host_id", sa.Integer, sa.ForeignKey("hosts.id"), nullable=False),
-    sa.Column("state", sa.String, nullable=False, index=True),
-    sa.Column("started", sa.Float, nullable=False),
-    sa.Column("ended", sa.Float, nullable=True),
+    sa.Column("state", sa.String(INDEXED), nullable=False, index=True),
+    sa.Column("started", sa.Double, nullable=False),
+    sa.Column("ended", sa.Double, nullable=True),
     sa.Column("exit_status", sa.Integer, nullable=True),
-    sa.Column("fault", sa.String, nullable=True),
+    sa.Column("fault", sa.Text, nullable=True),
 )
 
 events = sa.Table(
     "events",
     metadata,
     sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
-    sa.Column("time", sa.Float, nullable=False),
+    sa.Column("time", sa.Double, nullable=False),
     sa.Column(
         "job_id",
         sa.Integer,
@@ -131,7 +151,7 @@ events = sa.Table(
         nullable=True,
         index=True,
     ),
-    sa.Column("task", sa.String, nullable=True),
-    sa.Column("host", sa.String, nullable=True),
-    sa.Column("text", sa.String, nullable=False),
+    sa.Column("task", sa.Text, nullable=True),
+    sa.Column("host", sa.Text, nullable=True),
+    sa.Column("text", sa.Text, nullable=False),
 )

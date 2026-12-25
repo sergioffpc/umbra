@@ -20,14 +20,15 @@ def upgrade() -> None:
     op.create_table(
         "jobs",
         sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
-        sa.Column("name", sa.String, nullable=False),
-        sa.Column("user", sa.String, nullable=False),
-        sa.Column("scene", sa.String, nullable=False),
-        sa.Column("settings", sa.String, nullable=True),
-        sa.Column("root", sa.String, nullable=False),
-        sa.Column("image", sa.String, nullable=False),
-        sa.Column("submitted", sa.Float, nullable=False),
-        sa.Column("finished", sa.Float, nullable=True),
+        sa.Column("name", sa.Text, nullable=False),
+        sa.Column("user", sa.Text, nullable=False),
+        sa.Column("scene", sa.Text, nullable=False),
+        sa.Column("settings", sa.Text, nullable=True),
+        sa.Column("root", sa.Text, nullable=False),
+        sa.Column("image", sa.Text, nullable=False),
+        sa.Column("submitted", sa.Double, nullable=False),
+        sa.Column("finished", sa.Double, nullable=True),
+        if_not_exists=True,
     )
     op.create_table(
         "tasks",
@@ -39,33 +40,34 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("position", sa.Integer, nullable=False),
-        sa.Column("name", sa.String, nullable=False),
-        sa.Column("first", sa.Float, nullable=False),
-        sa.Column("last", sa.Float, nullable=False),
-        sa.Column("step", sa.Float, nullable=False),
-        sa.Column("directory", sa.String, nullable=False),
-        sa.Column("state", sa.String, nullable=False),
+        sa.Column("name", sa.String(255), nullable=False),
+        sa.Column("first", sa.Double, nullable=False),
+        sa.Column("last", sa.Double, nullable=False),
+        sa.Column("step", sa.Double, nullable=False),
+        sa.Column("directory", sa.Text, nullable=False),
+        sa.Column("state", sa.String(255), nullable=False),
         sa.Column("front", sa.Integer, nullable=False),
         sa.Column("attempts", sa.Integer, nullable=False),
         sa.Column("stop", sa.Integer, nullable=False),
         sa.UniqueConstraint("job_id", "name"),
+        if_not_exists=True,
     )
-    op.create_index("ix_tasks_job_id", "tasks", ["job_id"])
-    op.create_index("ix_tasks_directory", "tasks", ["directory"])
-    op.create_index("ix_tasks_state", "tasks", ["state"])
+    op.create_index("ix_tasks_job_id", "tasks", ["job_id"], if_not_exists=True)
+    op.create_index("ix_tasks_state", "tasks", ["state"], if_not_exists=True)
     op.create_table(
         "hosts",
         sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
-        sa.Column("name", sa.String, nullable=False, unique=True),
-        sa.Column("state", sa.String, nullable=False),
+        sa.Column("name", sa.String(255), nullable=False, unique=True),
+        sa.Column("state", sa.String(255), nullable=False),
         sa.Column("cpus", sa.Integer, nullable=False),
         sa.Column("gpus", sa.Integer, nullable=False),
         sa.Column("memory", sa.BigInteger, nullable=False),
-        sa.Column("version", sa.String, nullable=False),
-        sa.Column("last_seen", sa.Float, nullable=False),
-        sa.Column("reason", sa.String, nullable=True),
+        sa.Column("version", sa.Text, nullable=False),
+        sa.Column("last_seen", sa.Double, nullable=False),
+        sa.Column("reason", sa.Text, nullable=True),
         sa.Column("faults", sa.Integer, nullable=False),
-        sa.Column("missing", sa.String, nullable=False),
+        sa.Column("missing", sa.Text, nullable=False),
+        if_not_exists=True,
     )
     op.create_table(
         "invocations",
@@ -79,32 +81,40 @@ def upgrade() -> None:
         sa.Column(
             "host_id", sa.Integer, sa.ForeignKey("hosts.id"), nullable=False
         ),
-        sa.Column("state", sa.String, nullable=False),
-        sa.Column("started", sa.Float, nullable=False),
-        sa.Column("ended", sa.Float, nullable=True),
+        sa.Column("state", sa.String(255), nullable=False),
+        sa.Column("started", sa.Double, nullable=False),
+        sa.Column("ended", sa.Double, nullable=True),
         sa.Column("exit_status", sa.Integer, nullable=True),
-        sa.Column("fault", sa.String, nullable=True),
+        sa.Column("fault", sa.Text, nullable=True),
+        if_not_exists=True,
     )
-    op.create_index("ix_invocations_task_id", "invocations", ["task_id"])
-    op.create_index("ix_invocations_state", "invocations", ["state"])
+    op.create_index(
+        "ix_invocations_task_id", "invocations", ["task_id"], if_not_exists=True
+    )
+    op.create_index(
+        "ix_invocations_state", "invocations", ["state"], if_not_exists=True
+    )
     op.create_table(
         "events",
         sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
-        sa.Column("time", sa.Float, nullable=False),
+        sa.Column("time", sa.Double, nullable=False),
         sa.Column(
             "job_id",
             sa.Integer,
             sa.ForeignKey("jobs.id", ondelete="CASCADE"),
             nullable=True,
         ),
-        sa.Column("task", sa.String, nullable=True),
-        sa.Column("host", sa.String, nullable=True),
-        sa.Column("text", sa.String, nullable=False),
+        sa.Column("task", sa.Text, nullable=True),
+        sa.Column("host", sa.Text, nullable=True),
+        sa.Column("text", sa.Text, nullable=False),
+        if_not_exists=True,
     )
-    op.create_index("ix_events_job_id", "events", ["job_id"])
+    op.create_index(
+        "ix_events_job_id", "events", ["job_id"], if_not_exists=True
+    )
 
 
 def downgrade() -> None:
     """Drops the tables."""
     for table in ("events", "invocations", "hosts", "tasks", "jobs"):
-        op.drop_table(table)
+        op.drop_table(table, if_exists=True)
