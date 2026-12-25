@@ -9,7 +9,7 @@
 //    frame and a rate, and that its picture has an even width and height. Check
 //    that its rate, its display window and its pixel aspect ratio are those of
 //    the first file.
-// 2. Check that every file has the layer.
+// 2. Check that every file has the layer, with the channels R, G and B.
 // 3. Sort the files by time code.
 // 4. Take the least gap between two neighbors as the spacing. Two files at the
 //    same time code are an error.
@@ -66,6 +66,7 @@ namespace umbra::movie {
 namespace {
 
 using ::umbra::base::bridge::oiio::ExrHeader;
+using ::umbra::base::bridge::oiio::ExrHeaderLayer;
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 using ::umbra::base::quantity::Rational;
@@ -323,18 +324,41 @@ std::expected<std::vector<Frame>, Error> ReadFrames(
   return frames;
 }
 
-// Whether `header` has the layer `layer`.
-bool HasLayer(const ExrHeader& header, std::string_view layer) {
-  return std::ranges::find(header.layers, layer) != header.layers.end();
+// Checks that `layer` of the file `file` has the channels R, G and B. The error
+// lists those it lacks.
+std::expected<void, Error> CheckColorChannels(std::string_view file,
+                                              const ExrHeaderLayer& layer) {
+  constexpr std::array<std::string_view, 3> kColorChannels = {"R", "G", "B"};
+  std::string list;
+  std::size_t count = 0;
+  for (const std::string_view channel : kColorChannels) {
+    if (!std::ranges::contains(layer.channels, channel)) {
+      list += std::format("{}{}", count == 0 ? "" : ", ", channel);
+      ++count;
+    }
+  }
+  if (count == 0) {
+    return {};
+  }
+  return std::unexpected(Refused(
+      file, std::format("has a layer '{}' without the {}: {}", layer.name,
+                        count == 1 ? "channel" : "channels", list)));
 }
 
-// Checks that every frame of `frames` has the layer `layer`.
+// Checks that every frame of `frames` has the layer `layer`, with the channels
+// R, G and B.
 std::expected<void, Error> CheckLayer(std::span<const Frame> frames,
                                       std::string_view layer) {
   for (const Frame& frame : frames) {
-    if (!HasLayer(frame.header, layer)) {
+    const auto& layers = frame.header.layers;
+    const auto found = std::ranges::find(layers, layer, &ExrHeaderLayer::name);
+    if (found == layers.end()) {
       return std::unexpected(
           Refused(frame.file, std::format("has no layer '{}'", layer)));
+    }
+    if (auto checked = CheckColorChannels(frame.file, *found);
+        !checked.has_value()) {
+      return std::unexpected(checked.error());
     }
   }
   return {};

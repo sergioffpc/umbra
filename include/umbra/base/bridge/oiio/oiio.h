@@ -206,6 +206,16 @@ struct ExrWritten {
 [[nodiscard]] std::expected<ExrWritten, core::Error> WriteExr(
     const ExrImage& image);
 
+// A layer of an OpenEXR file, as ReadExrHeader reads it.
+struct ExrHeaderLayer {
+  // Its name: the part of its channels' names before the last dot. The
+  // channels without a dot are in the layer "".
+  std::string name;
+  // The names of its channels, without the layer ("R"), in the order that
+  // OpenImageIO gives them.
+  std::vector<std::string> channels;
+};
+
 // What ReadExrHeader reads of an OpenEXR file: its windows, its layers, and
 // the attributes that place a frame in a sequence.
 struct ExrHeader {
@@ -217,10 +227,9 @@ struct ExrHeader {
   std::array<std::int32_t, 2> data_size{};
   // The width of a pixel over its height, as displayed.
   float pixel_aspect_ratio = 1.0F;
-  // Its layers: the prefixes of its channels' names, before the last dot.
-  // A channel without a dot is in the layer "". The layers come in the order
-  // of their first channel, so sorted by name, as OpenEXR keeps them.
-  std::vector<std::string> layers;
+  // Its layers, in the order of their first channel. So they are sorted by
+  // name, as OpenEXR keeps them.
+  std::vector<ExrHeaderLayer> layers;
   // Its USD time code, read from its frame attribute, if it has one.
   std::optional<quantity::TimeCode> time_code;
   // Its framesPerSecond attribute, if it has one that a Rational holds.

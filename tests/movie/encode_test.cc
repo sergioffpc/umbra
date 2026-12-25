@@ -16,6 +16,7 @@
 // - It refuses files that do not make one sequence, and says why:
 //   - there is no file, or a file cannot be read;
 //   - a file has no frame, no rate, or not the layer to show;
+//   - the layer to show lacks one of the channels R, G and B;
 //   - a file has an odd width, or a pixel aspect ratio that no movie holds;
 //   - a file differs from the first in its rate, its display window or its
 //     pixel aspect ratio;
@@ -51,6 +52,7 @@
 #include <ios>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -104,6 +106,8 @@ struct FrameSpec {
   float pixel_aspect_ratio = 1.0F;
   // The layer its channels are in.
   std::string_view layer = kLayer;
+  // The channels of that layer.
+  std::span<const std::string_view> channels = kChannels;
   // The value, in ACEScg, of every channel of every pixel.
   float value = 0.18F;
 };
@@ -159,11 +163,12 @@ class EncodeTest : public ::testing::Test {
     const std::string file = PathOf(name);
     const std::vector<float> pixels(
         static_cast<std::size_t>(spec.data_size.at(0)) *
-            static_cast<std::size_t>(spec.data_size.at(1)) * kChannels.size(),
+            static_cast<std::size_t>(spec.data_size.at(1)) *
+            spec.channels.size(),
         spec.value);
     const std::array<base::bridge::oiio::ExrLayer, 1> layers = {{{
         .name = spec.layer,
-        .channels = kChannels,
+        .channels = spec.channels,
         .format = base::bridge::oiio::ChannelFormat::kFloat,
         .pixels = pixels,
     }}};
@@ -434,6 +439,38 @@ TEST_F(EncodeTest, RefusesAFrameWithoutTheLayer) {
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
                 "has no layer 'color'");
+}
+
+// The layer must have the channels R, G and B in every file, since they are
+// what the movie shows. The layer depth of frame 2 has the one channel Z, so
+// the error names that file, the layer, and all three channels.
+TEST_F(EncodeTest, RefusesALayerWithoutColorChannels) {
+  constexpr std::array<std::string_view, 1> kDepth = {"Z"};
+  const std::vector<std::string> files = {
+      Write("a.exr",
+            {.time_code = base::quantity::TimeCode(1.0), .layer = "depth"}),
+      Write("b.exr", {.time_code = base::quantity::TimeCode(2.0),
+                      .layer = "depth",
+                      .channels = kDepth}),
+  };
+
+  ExpectRefused(
+      ReadSequence(files, "depth"), ErrorCode::kInvalidArgument,
+      std::format("'{}' has a layer 'depth' without the channels: R, G, B",
+                  files.at(1)));
+}
+
+// The error names only the channels that the layer lacks. A layer with R and G
+// lacks B.
+TEST_F(EncodeTest, NamesTheOneColorChannelALayerLacks) {
+  constexpr std::array<std::string_view, 2> kRedAndGreen = {"R", "G"};
+  const std::vector<std::string> files = {
+      Write("a.exr", {.time_code = base::quantity::TimeCode(1.0),
+                      .channels = kRedAndGreen}),
+  };
+
+  ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
+                "has a layer 'color' without the channel: B");
 }
 
 // Every frame must be distinct. Two files of frame 1 fail.
