@@ -142,11 +142,15 @@ umbra renders on every device of a machine at once: its CPUs and its GPUs.
 
 1. Shade material networks through OSL, on the CPU and on the GPU
    ([#105](https://github.com/sergioffpc/umbra/issues/105)).
-2. What the networks carry: normal maps ([#582](https://github.com/sergioffpc/umbra/issues/582)), opacity cutouts and
+2. Read each texture at the mip level of the ray's footprint, the area of the
+   surface that the ray stands for ([#1204](https://github.com/sergioffpc/umbra/issues/1204)). How a path carries its
+   footprint is decided with the first texture read: ray differentials, ray
+   cones, or the roughness of the path.
+3. What the networks carry: normal maps ([#582](https://github.com/sergioffpc/umbra/issues/582)), opacity cutouts and
    stochastic presence decided in traversal ([#593](https://github.com/sergioffpc/umbra/issues/593), [ADR 0047](docs/adr/0047-opacity-is-decided-in-traversal-by-a-presence-program.md)), Ptex
    textures through a cache per CPU device ([#61](https://github.com/sergioffpc/umbra/issues/61)), and subsurface
    scattering through a random walk ([#580](https://github.com/sergioffpc/umbra/issues/580)).
-3. The shadow terminator of low-polygon meshes smoothed
+4. The shadow terminator of low-polygon meshes smoothed
    ([#1114](https://github.com/sergioffpc/umbra/issues/1114)).
 
 ### [0.8.0: lights, geometry and volumes](https://github.com/sergioffpc/umbra/milestone/4)
