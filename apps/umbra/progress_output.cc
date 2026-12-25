@@ -130,12 +130,14 @@ std::string RunningLine(const ProgressPhase& phase, ProgressRate rate) {
   const std::chrono::duration<double> elapsed =
       std::chrono::steady_clock::now() - phase.start();
   // The work of an earlier run took none of the phase's time.
-  const std::uint64_t own = phase.DoneSinceStart();
-  if (rate == ProgressRate::kHidden || own == 0 || elapsed.count() <= 0.0) {
+  const std::uint64_t done_since_start = phase.DoneSinceStart();
+  if (rate == ProgressRate::kHidden || done_since_start == 0 ||
+      elapsed.count() <= 0.0) {
     return line;
   }
   // The mean rate since the phase began, and the time left at that rate.
-  const double per_second = static_cast<double>(own) / elapsed.count();
+  const double per_second =
+      static_cast<double>(done_since_start) / elapsed.count();
   line += " | " + base::diagnostic::FormatRate(per_second, phase.unit());
   if (total != ProgressPhase::kUnknownTotal && done < total) {
     const double left = static_cast<double>(total - done) / per_second;

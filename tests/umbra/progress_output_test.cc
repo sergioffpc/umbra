@@ -96,20 +96,19 @@ class ProgressOutputTest : public testing::Test {
   StderrCapture capture_;
 };
 
-// The milliseconds of a time shown as "<n> ms" in the first match of
-// `pattern`, whose first group is n. It is -1 when nothing matches.
-std::int64_t ShownMilliseconds(const std::string& text,
-                               const std::regex& pattern) {
+// The number shown in the first match of `pattern`, whose first group is the
+// number. It is -1 when nothing matches.
+template <typename Number>
+Number ShownNumber(const std::string& text, const std::regex& pattern) {
   std::smatch match;
   if (!std::regex_search(text, match, pattern)) {
     return -1;
   }
   const std::string digits = match.str(1);
-  std::int64_t milliseconds = -1;
-  const auto [end, error] =
-      std::from_chars(std::to_address(digits.begin()),
-                      std::to_address(digits.end()), milliseconds);
-  return error == std::errc{} ? milliseconds : -1;
+  Number number = -1;
+  const auto [end, error] = std::from_chars(
+      std::to_address(digits.begin()), std::to_address(digits.end()), number);
+  return error == std::errc{} ? number : -1;
 }
 
 // A phase's lines show its counts, its time and its sizes:
@@ -143,7 +142,7 @@ TEST_F(ProgressOutputTest, FinishedLineShowsCountsTimeAndSizes) {
   // The line shows the returned time in whole milliseconds. The time spans
   // at least the 20 ms that the phase slept.
   EXPECT_GE(time, milliseconds{20});
-  const std::int64_t shown = ShownMilliseconds(text, line);
+  const std::int64_t shown = ShownNumber<std::int64_t>(text, line);
   EXPECT_NEAR(static_cast<double>(shown), time.count() * 1000.0, 1.0);
 }
 
@@ -204,7 +203,7 @@ TEST_F(ProgressOutputTest, FinishAtReportsTheTimeTheWorkEnded) {
       R"(^Denoising beauty\.exr: 100% \(64/64 pixels\), (\d+) ms, done\.\n$)");
   const std::string text = Capture().Text();
   ASSERT_TRUE(std::regex_match(text, line)) << text;
-  const std::int64_t shown = ShownMilliseconds(text, line);
+  const std::int64_t shown = ShownNumber<std::int64_t>(text, line);
   EXPECT_GE(shown, 100);
   EXPECT_LE(shown, 120);
   EXPECT_EQ(phase.Finish(), time);
@@ -431,25 +430,12 @@ TEST(ProgressOnATerminalTest, ANoticeEndsTheLineDrawnWhole) {
   EXPECT_FALSE(terminal.drawn().contains("Ctrl-C")) << terminal.drawn();
 }
 
-// The seconds of the time left in the first match of `pattern`, whose first
-// group is a time shown as "<n> s". It is -1 when nothing matches.
-double ShownSeconds(const std::string& text, const std::regex& pattern) {
-  std::smatch match;
-  if (!std::regex_search(text, match, pattern)) {
-    return -1.0;
-  }
-  const std::string digits = match.str(1);
-  double seconds = -1.0;
-  const auto [end, error] = std::from_chars(
-      std::to_address(digits.begin()), std::to_address(digits.end()), seconds);
-  return error == std::errc{} ? seconds : -1.0;
-}
-
 // The work of an earlier run counts in the percentage, and not in the rate.
-// The phase starts with 90 of 100 units done, and shows no rate until it does
-// some work itself. Then it does 1 unit in a time t, and 9 are left. So the
-// time left is 9 t: 9 min for a t of 60 s. Here t is at least the 300 ms that
-// the test sleeps, and at most the time since `before`.
+// The phase starts with 95 of 100 units done, and shows no rate until it does
+// some work itself. Then it does 1 unit in a time t, and 4 are left. So the
+// time left is 4 t. Here t is at least the 300 ms that the test sleeps, and at
+// most the time since `before`. The two waits keep t below 15 s, so the line
+// shows the time left in seconds, and not in minutes.
 TEST(ProgressOnATerminalTest, TheTimeLeftLeavesOutAnEarlierRunsWork) {
   StderrTerminal terminal(120);
   if (!terminal.IsOpen()) {
@@ -460,23 +446,23 @@ TEST(ProgressOnATerminalTest, TheTimeLeftLeavesOutAnEarlierRunsWork) {
     const auto before = Clock::now();
     ProgressPhase phase("Rendering a.exr", "spp", 100, ProgressRate::kShown,
                         ProgressLine::kLater);
-    phase.AddEarlier(90);
+    phase.AddEarlier(95);
     phase.ShowLine();
     EXPECT_TRUE(terminal.HasDrawnWithin(
-        "\rRendering a.exr:  90% (90/100 spp)\x1b[K", kLineDeadline))
+        "\rRendering a.exr:  95% (95/100 spp)\x1b[K", kLineDeadline))
         << terminal.drawn();
     std::this_thread::sleep_for(milliseconds{300});
     phase.Add(1);
     EXPECT_TRUE(terminal.HasDrawnWithin(
-        "\rRendering a.exr:  91% (91/100 spp) | ", kLineDeadline))
+        "\rRendering a.exr:  96% (96/100 spp) | ", kLineDeadline))
         << terminal.drawn();
     const std::chrono::duration<double> most = Clock::now() - before;
-    const double left =
-        ShownSeconds(terminal.drawn(),
-                     std::regex(R"(\(91/100 spp\) \| [^,]+, ETA ([0-9.]+) s)"));
+    const double left = ShownNumber<double>(
+        terminal.drawn(),
+        std::regex(R"(\(96/100 spp\) \| [^,]+, ETA ([0-9.]+) s)"));
     // The line rounds the time to hundredths of a second.
-    EXPECT_GE(left, (9 * 0.3) - 0.01) << terminal.drawn();
-    EXPECT_LE(left, (9 * most.count()) + 0.01) << terminal.drawn();
+    EXPECT_GE(left, (4 * 0.3) - 0.01) << terminal.drawn();
+    EXPECT_LE(left, (4 * most.count()) + 0.01) << terminal.drawn();
     static_cast<void>(phase.Finish());
   }
   ConfigureProgress(ProgressDisplay::kHidden);

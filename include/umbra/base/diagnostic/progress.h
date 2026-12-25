@@ -215,8 +215,8 @@ void SetProgressNotice(std::string_view notice);
 //
 // One thread at a time owns the phase: the thread that constructs it, or a
 // thread that it is handed to with a happens-before. Only the owner thread
-// calls ShowLine, Finish, FinishAt, Fail and Stop. Any thread adds work and
-// reads the counters.
+// calls AddEarlier, ShowLine, Finish, FinishAt, Fail and Stop. Any thread adds
+// work with Add and reads the counters.
 class ProgressPhase {
  public:
   // The total of a phase that does not know its total yet.
@@ -251,13 +251,10 @@ class ProgressPhase {
   }
 
   // Adds `count` to the work done, as work that an earlier run did. The rate
-  // leaves it out. The owner thread calls this on a phase of
-  // ProgressLine::kLater, before ShowLine. So the sink never takes that work
-  // for the phase's own.
-  void AddEarlier(std::uint64_t count) {
-    earlier_.fetch_add(count, std::memory_order_relaxed);
-    Add(count);
-  }
+  // leaves it out. The owner thread calls this before the phase begins for the
+  // sink, so the sink never takes that work for the phase's own. A phase that
+  // reports therefore has to be of ProgressLine::kLater, before ShowLine.
+  void AddEarlier(std::uint64_t count);
 
   // Takes `count` back off the work done, for work that runs again.
   // `count` is at most what Add counted, so an earlier run's work stays. Any
