@@ -104,9 +104,9 @@ class AgentTest(ApiTestCase):
         """An agent takes a task, sends a heartbeat and reports, over HTTP.
 
         The host takes the job's one task, and then gets no other. The answer to
-        the heartbeat lists the job's image as one to keep. The report of 0
-        completes the job, and the line that the heartbeat sent is in the
-        output.
+        the heartbeat lists the job's image as one to keep, and counts the line
+        that the heartbeat sent. The report of 0 completes the job, and the line
+        is in the output.
         """
         submitted = self.client.post(
             f"{api.PREFIX}/jobs",
@@ -131,6 +131,7 @@ class AgentTest(ApiTestCase):
             {
                 "stop": False,
                 "running": assignment["invocation"],
+                "lines": 1,
                 "images": [fixtures.IMAGE],
             },
         )

@@ -2426,7 +2426,8 @@ waits the heartbeat period H between two of them:
                               new output,
                               missing mounts   ◄────   stop it? images in use,
                                                          the invocation it
-                                                         counts on the host
+                                                         counts on the host,
+                                                         lines of output held
  stop                ◄────    if told to stop
  create and start    ◄────    if the image has
    the container                just arrived
@@ -2460,9 +2461,12 @@ and says why a heartbeat that names none is not enough to end one.
 somebody removes the container. The agent removes it only once the engine has
 acknowledged the report. An agent that cannot reach the engine reports later.
 An agent that restarts finds its containers again by their labels, and goes on
-with one that still runs. A container that does not run and has no exit status
-never started, or its host went down while it ran. The agent reports it as a
-fault of the host, never as a completed task.
+with one that still runs. The answer to its first heartbeat says how many
+lines of the output the engine holds, so the agent sends the lines after them,
+and the engine gets each line once. If the container has exited, the agent
+sends those lines before the report. A container that does not run and has no
+exit status never started, or its host went down while it ran. The agent
+reports it as a fault of the host, never as a completed task.
 
 **Fencing.** Suppose that a host loses the network. The engine has to give its
 task to another host. But the first host may still render, and two umbra would
