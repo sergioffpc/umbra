@@ -77,6 +77,13 @@
 // The drawing leaves out the time that each try itself takes. A new coordinator
 // node is tried at once, and its waits start from 1 s.
 //
+// A try also fails when the render node joins, but is then unable to go on with
+// the run. Its machine may lack the disk that holds the scene, for example. The
+// disk may come back during the run, so the render node goes on trying. But
+// each try takes work on both machines, so the waits grow in the same way. A
+// connection that succeeds does not take the wait back to 1 s, because the run
+// that follows may fail again.
+//
 // Refusal. A failed try may go well the next time. A refusal does not: a
 // coordinator node of another build, or with another cluster token, refuses
 // every time (include/umbra/network/transport/transport.h,
@@ -85,9 +92,12 @@
 // it, or another takes its place, the next one found is tried afresh.
 //
 // Joining and leaving. The browser does not offer a coordinator node that the
-// render node has joined. After the render node leaves it, the browser waits
-// 1 s before it offers it again. A coordinator node that ended its run says
-// goodbye in that time, and the render node does not try it in vain.
+// render node has joined. When the run ends, the render node is asked to leave
+// it, or the coordinator node is lost, the browser waits 1 s before it offers
+// the coordinator node again. A coordinator node that ended its run says
+// goodbye in that time, and the render node does not try it in vain. This 1 s
+// is the first wait of the backoff, which starts again there. A run that the
+// render node is unable to go on with is a failed try instead.
 //
 // Sources:
 // - S. Cheshire, M. Krochmal, "Multicast DNS", RFC 6762, IETF, 2013,
@@ -185,9 +195,10 @@ class Browser {
   [[nodiscard]] std::optional<CoordinatorNode> Ready(
       Clock::time_point now) const;
 
-  // Records that connecting to the ready coordinator node failed at `now`. The
-  // coordinator node is ready again after the current wait. The wait then
-  // doubles, up to 30 s.
+  // Records that the try of the ready coordinator node failed at `now`. Either
+  // the connection failed, or the render node joined and was then unable to go
+  // on with the run. The coordinator node is ready again after the current
+  // wait. The wait then doubles, up to 30 s.
   void Failed(Clock::time_point now);
 
   // Records that the ready coordinator node refused the render node. The
@@ -198,13 +209,15 @@ class Browser {
   void Refused();
 
   // Records that the render node joined `coordinator_node`, the one that Ready
-  // gave. Ready does not offer it again until the render node leaves it. The
-  // wait after a failure goes back to 1 s.
+  // gave. Ready does not offer it again until Left, Failed or Refused says how
+  // its run ended. The wait after a failure stays as it is, since the run may
+  // fail.
   void Joined(const CoordinatorNode& coordinator_node);
 
   // Records that the render node left the coordinator node that it joined, at
-  // `now`. The coordinator node is ready again 1 s later, unless the browser
-  // forgets it by then. A failed try after that waits 2 s.
+  // `now`, for any reason but a run that it was unable to go on with, which
+  // Failed records. The coordinator node is ready again 1 s later, unless the
+  // browser forgets it by then. A failed try after that waits 2 s.
   void Left(Clock::time_point now);
 
  private:

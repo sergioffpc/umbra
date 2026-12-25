@@ -18,10 +18,13 @@
 //
 // 1. Next returns a coordinator node.
 // 2. The render node tries to join it, and tells the Finder how that went:
-//    - Failed: no connection. Next returns it again after a wait.
+//    - Failed: no connection. Next returns it again after a wait, longer after
+//      each failure.
 //    - Refused: the coordinator node does not want this render node. Next does
 //      not return it again while it is known.
-//    - Joined: the render node renders for it. When it stops, it calls Left.
+//    - Joined: the render node renders for it. Once its run is over, it calls
+//      Failed if it was unable to go on, Refused if the coordinator node
+//      refused its stage, and Left otherwise.
 // 3. The render node calls Next again.
 //
 // The Finder has no thread. Between two calls of Next, such as during a render,
@@ -66,10 +69,11 @@ class Finder {
   [[nodiscard]] std::expected<std::optional<CoordinatorNode>, base::core::Error>
   Next(const std::function<bool()>& should_stop);
 
-  // Records that connecting to the coordinator node that Next returned failed.
-  // The next call of Next returns it again after a wait. The wait starts at
-  // 1 s and doubles up to 30 s. A new coordinator node announced meanwhile
-  // comes first.
+  // Records that the try of the coordinator node that Next returned failed.
+  // Either the connection failed, or the render node joined and was then unable
+  // to go on with the run. The next call of Next returns it again after a wait.
+  // The wait starts at 1 s and doubles up to 30 s. A new coordinator node
+  // announced meanwhile comes first.
   void Failed();
 
   // Records that the coordinator node that Next returned refused the render
@@ -83,12 +87,15 @@ class Finder {
   void Refused();
 
   // Records that the render node joined `coordinator_node`, which Next
-  // returned. Next does not return it again until the render node leaves it.
+  // returned. Next does not return it again until Left, Failed or Refused says
+  // how its run ended.
   void Joined(const CoordinatorNode& coordinator_node);
 
-  // Records that the render node left the coordinator node that it joined. Next
-  // may return that coordinator node again 1 s later, unless it withdraws its
-  // announcement or its records expire first.
+  // Records that the render node left the coordinator node that it joined, for
+  // any reason but a run that it was unable to go on with, which Failed
+  // records. Next may return that coordinator node again 1 s later, unless it
+  // withdraws its announcement or its records expire first. The wait after a
+  // failure starts again.
   void Left();
 
  private:

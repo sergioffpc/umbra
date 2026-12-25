@@ -1414,6 +1414,10 @@ rendering, and the others take its share. If none can, the render node leaves
 the run, and the run goes on without it. A warning names the device and the
 error.
 
+A render node that is unable to go on with a run, for example because it cannot
+open the scene, leaves it and then joins it again, after the same waits as when
+it cannot connect. So it takes part again once the scene is back.
+
 Every machine of a cluster runs the same build of umbra. A build is one
 version, built from one commit, which `umbra version --build-options` shows.
 The machines render the passes of one image, and two builds may compute a

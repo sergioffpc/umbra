@@ -2118,7 +2118,7 @@ it takes these steps:
    renders the frames that the coordinator node announces.
 4. It frees the stage and the devices, and with them the run's render data.
 5. It searches again. It does so whether the run ended, the render node left
-   it or was refused, or the coordinator node was lost.
+   it, was refused or was unable to go on, or the coordinator node was lost.
 
 SIGINT or SIGTERM during a run asks the render node to leave cleanly. It acts
 on the request once the coordinator node has accepted it. Its devices finish
@@ -2261,9 +2261,13 @@ runs. It hands back a coordinator node once one is known and its wait is over:
 
 - It hands back a new coordinator node at once.
 - After a failed try, it waits 1 s, then 2 s, 4 s and so on, up to 30 s. It
-  listens on meanwhile.
-- After the render node leaves a run, it waits 1 s. A coordinator node that
-  ended its run says goodbye in that time, and is not tried in vain.
+  listens on meanwhile. A try fails when the connection does. It also fails when
+  the render node joins and is then unable to go on with the run, for example
+  because its stage does not open. A connection that succeeds does not take the
+  wait back to 1 s.
+- After a run that ends in any other way, it waits 1 s. A coordinator node that
+  ended its run says goodbye in that time, and is not tried in vain. The waits
+  after a failed try then start again.
 - It leaves alone a coordinator node that refused the render node, until that
   one withdraws or expires, or another takes its place.
 

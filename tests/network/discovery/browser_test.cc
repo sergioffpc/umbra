@@ -29,7 +29,7 @@
 //   goodbye. The browser forgets at once.
 // - The SRV record of an announcement lives 120 s (section 10).
 //
-// The waits between tries to connect come from
+// The waits between tries of a coordinator node come from
 // docs/adr/0024-workers-find-their-coordinator-by-mdns.md: 1, 2, 4 and up to
 // 30 seconds.
 
@@ -483,6 +483,99 @@ TEST(BrowserTest, ANewCoordinatorNodeIsTriedAtOnce) {
   EXPECT_EQ(ReadyAt(browser, now + seconds(1)), fresh);
 }
 
+// Has the render node join the coordinator node of `browser` at `now`, and
+// leave its run at once, unable to go on.
+void JoinAndFail(Browser& browser, Clock::time_point now) {
+  ASSERT_EQ(ReadyAt(browser, now), ExpectedCoordinatorNode());
+  browser.Joined(ExpectedCoordinatorNode());
+  browser.Failed(now);
+}
+
+// Returns a browser that offers its coordinator node at `now`, after 4 joins
+// whose runs failed. The next failure waits 16 s.
+Browser FailedFourRunsBy(Clock::time_point now) {
+  Clock::time_point joined = now - seconds(1 + 2 + 4 + 8);
+  Browser browser = FoundAt(joined);
+  for (const int wait : {1, 2, 4, 8}) {
+    JoinAndFail(browser, joined);
+    joined += seconds(wait);
+  }
+  return browser;
+}
+
+// A run that the render node cannot go on with counts as a failed try, though
+// the connection succeeded. A render node whose stage does not open joins, and
+// fails, each time. The browser offers the coordinator node again after 1, 2,
+// 4 and up to 30 seconds, and goes on offering it, since the stage may come
+// back.
+TEST(BrowserTest, WaitsLongerAfterEachRunThatFails) {
+  Browser browser = FoundAt(kStart);
+  Clock::time_point now = kStart;
+  for (const int wait : {1, 2, 4, 8, 16, 30, 30}) {
+    JoinAndFail(browser, now);
+    EXPECT_FALSE(
+        browser.Ready(now + seconds(wait) - milliseconds(1)).has_value())
+        << wait;
+    EXPECT_LE(browser.Deadline(), now + seconds(wait)) << wait;
+    now += seconds(wait);
+    // The test keeps the coordinator node's records alive, as the coordinator
+    // node's answers to the refreshes would.
+    static_cast<void>(browser.Receive(Announcement(RenderCoordinatorNode()),
+                                      kCoordinatorNodeAddress, now));
+  }
+  EXPECT_EQ(ReadyAt(browser, now), ExpectedCoordinatorNode());
+}
+
+// Failed connections and failed runs share one wait. A connection that succeeds
+// does not take it back to 1 s, since the run that follows may fail again.
+TEST(BrowserTest, AConnectionThatSucceedsDoesNotResetTheWait) {
+  Browser browser = FoundAt(kStart);
+  browser.Failed(kStart);
+  const Clock::time_point joined = kStart + seconds(1);
+
+  JoinAndFail(browser, joined);
+
+  EXPECT_FALSE(browser.Ready(joined + milliseconds(1999)).has_value());
+  EXPECT_EQ(ReadyAt(browser, joined + seconds(2)), ExpectedCoordinatorNode());
+}
+
+// The waits start again from 1 s once the render node leaves a run that it
+// could go on with, because the run ended or the render node was asked to
+// leave. The wait after that run is the first one, 1 s. A failure after it
+// waits 2 s.
+TEST(BrowserTest, LeavingARunStartsTheWaitsAgain) {
+  Browser browser = FailedFourRunsBy(kStart);
+  browser.Joined(ExpectedCoordinatorNode());
+  browser.Left(kStart);
+
+  EXPECT_FALSE(browser.Ready(kStart + milliseconds(999)).has_value());
+  const Clock::time_point again = kStart + seconds(1);
+  JoinAndFail(browser, again);
+  EXPECT_FALSE(browser.Ready(again + milliseconds(1999)).has_value());
+  EXPECT_EQ(ReadyAt(browser, again + seconds(2)), ExpectedCoordinatorNode());
+}
+
+// The waits start again from 1 s for another coordinator node of the cluster.
+// The browser offers it at once, though it waits to offer the old one, whose
+// runs failed. The first run of the new one that fails is followed by a wait of
+// 1 s.
+TEST(BrowserTest, ANewCoordinatorNodeStartsTheWaitsOfFailedRunsAgain) {
+  Browser browser = FailedFourRunsBy(kStart);
+  JoinAndFail(browser, kStart);
+  const Clock::time_point found = kStart + seconds(1);
+  static_cast<void>(
+      browser.Receive(Announcement(MakeInstance("render", "render-02", 5000)),
+                      kOtherAddress, found));
+  const CoordinatorNode fresh = ReadyAt(browser, found);
+  ASSERT_EQ(fresh.host, HostName("render-02"));
+
+  browser.Joined(fresh);
+  browser.Failed(found);
+
+  EXPECT_FALSE(browser.Ready(found + milliseconds(999)).has_value());
+  EXPECT_EQ(ReadyAt(browser, found + seconds(1)), fresh);
+}
+
 // A coordinator node heard from a second address is the same coordinator node.
 // A coordinator node on two interfaces of the link is heard from two addresses.
 // The host and the port name the coordinator node. The browser does not find it
@@ -499,9 +592,9 @@ TEST(BrowserTest, ACoordinatorNodeHeardOnASecondAddressIsTheSame) {
             kCoordinatorNodeAddress);
 }
 
-// The browser offers a joined coordinator node again only after the render node
-// leaves it. While the render node renders for its coordinator node, the
-// browser offers nothing. Once the render node leaves, the browser offers
+// The browser offers a joined coordinator node again only once its run is over
+// for the render node. While the render node renders for its coordinator node,
+// the browser offers nothing. Once the render node leaves, the browser offers
 // the coordinator node again a second later. That second is time enough to hear
 // the goodbye of a coordinator node that ended its run.
 TEST(BrowserTest, AJoinedCoordinatorNodeIsOfferedAgainOnlyAfterLeaving) {

@@ -517,8 +517,9 @@ the name is taken, then announces it.
 _Owner:_ `include/umbra/network/discovery/responder.h`
 
 **Backoff**:
-With backoff, a render node waits twice as long after each failed connection,
-up to 30 s.
+With backoff, a render node waits twice as long after each failed try of a
+coordinator node, up to 30 s. A try fails when the connection does, or when the
+render node is unable to go on with the run it joined.
 _Owner:_ `include/umbra/network/discovery/browser.h`
 
 **Handshake**:
