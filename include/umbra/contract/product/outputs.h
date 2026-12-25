@@ -39,7 +39,7 @@ namespace umbra::contract::product {
 // `product_name` with its frame tokens replaced by the number of the frame at
 // `time_code`. For the time code 12.5:
 //
-// - $FF gives the time code as it is, "12.5";
+// - $FF gives the time code as it is, "12.5", and never with an exponent;
 // - $F gives its whole part, "12";
 // - $F4 gives that part with zeros in front, to 4 characters, "0012".
 //

@@ -213,7 +213,7 @@ std::string TimeName(pxr::UsdTimeCode time) {
   if (time.IsDefault()) {
     return "frame default";
   }
-  return std::format("frame {}", time.GetValue());
+  return std::format("frame {}", base::quantity::TimeCode(time.GetValue()));
 }
 
 // The prims of the stage a render traverses: active, loaded, defined and

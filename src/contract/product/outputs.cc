@@ -7,8 +7,9 @@
 //    it looks for the longest token first: $FF, then $F4, then $F. So $FF is
 //    never read as $F followed by an F.
 // 2. FrameNumber, for ImplicitProductFile, pads the time code's whole part
-//    to 4 characters. It keeps the fraction as the shortest decimal text of the
-//    time code gives it.
+//    to 4 characters. It keeps the fraction as the text of the time code gives
+//    it (include/umbra/base/quantity/time_code.h). That text has no exponent,
+//    so the fraction is what follows its point.
 // 3. PrepareOutput checks the extension and creates the missing
 //    directories. It refuses a file that is a directory.
 // 4. PrepareOutput asks access(2) whether the process may write the file, if
@@ -53,11 +54,6 @@ base::quantity::TimeCode WholeFrame(base::quantity::TimeCode time_code) {
   return base::quantity::TimeCode(std::trunc(time_code.Value()));
 }
 
-// `time_code` as given, in its shortest form: "12", "12.5".
-std::string FrameText(base::quantity::TimeCode time_code) {
-  return std::format("{}", time_code);
-}
-
 // The error for a file that cannot be written: kUnavailable, with the
 // message "cannot write '<file>': <reason>".
 Error CannotWrite(std::string_view file, std::string_view reason) {
@@ -95,7 +91,7 @@ std::string ExpandFrame(std::string_view product_name,
   for (std::size_t index = 0; index < product_name.size(); ++index) {
     const std::string_view rest = product_name.substr(index);
     if (rest.starts_with("$FF")) {
-      expanded += FrameText(value);
+      expanded += base::quantity::DecimalText(value);
       index += 2;
     } else if (rest.starts_with("$F4")) {
       expanded += std::format("{:04.0f}", WholeFrame(value));
@@ -111,7 +107,7 @@ std::string ExpandFrame(std::string_view product_name,
 }
 
 std::string FrameNumber(base::quantity::TimeCode time_code) {
-  const std::string text = FrameText(time_code);
+  const std::string text = base::quantity::DecimalText(time_code);
   const std::size_t point = text.find('.');
   const std::string fraction =
       point == std::string::npos ? std::string() : text.substr(point);

@@ -108,13 +108,13 @@ const base::bridge::ffmpeg::MasteringDisplay kMasteringDisplay{
 
 // The text of `time_code`, as umbra names the frame at it: "12", or "12.5".
 std::string FrameText(base::quantity::TimeCode time_code) {
-  return std::format("{}", time_code);
+  return base::quantity::DecimalText(time_code);
 }
 
 // The text of `spacing`, the time codes between two frames, as a bare
 // number: "1", or "0.5".
 std::string SpacingText(base::quantity::TimeCodeInterval spacing) {
-  return std::format("{}", spacing.Value());
+  return base::quantity::DecimalText(spacing);
 }
 
 // A fraction of two whole numbers, which may have a common divisor. Its terms

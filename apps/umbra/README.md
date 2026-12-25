@@ -270,6 +270,9 @@ The scene says what to render in prims of the types that OpenUSD's
   | `$F4` | the whole part, with zeros in front to 4 characters | `0012` |
   | `$FF` | the exact time code | `12.5` |
 
+  `$FF` writes every digit, and never an exponent: frame 100000 becomes
+  `100000`, and time code 0.00005 becomes `0.00005`.
+
   A negative time code keeps its sign, which is one of the 4 characters of
   `$F4`. At -0.5, `$F4` becomes `-000`.
 
@@ -895,8 +898,9 @@ the times on the line above it. With more than 64 frames, a column stands for
 several consecutive frames, and shows the longest time among them. Each
 frame's time is in `--json`.
 
-`--frame` takes a frame's time code, or `default` for a run of the default
-time. `--node` takes a render node's number, and needs one frame.
+`--frame` takes a frame's time code, such as `12.5` or `100000`, or `default`
+for a run of the default time. `--node` takes a render node's number, and needs
+one frame.
 
 `--json` writes one JSON object. `frames` holds the reports of the files as
 they are. `totals` holds these figures over the frames, without those that no
