@@ -11,8 +11,9 @@ module finds them from the cluster's name, so nobody has to type them
   taken. If nobody has it, the coordinator node announces the name, and answers
   whoever asks for it until its run ends.
 - A render node asks the local network for coordinator nodes, and picks the one
-  of its cluster. If it cannot connect, it waits longer after each try. It
-  leaves alone a coordinator node that refused it, such as one of another build.
+  of its cluster. If it cannot connect, or is unable to go on with the run
+  it joined, it waits longer after each try. It leaves alone a coordinator node
+  that refused it, such as one of another build.
 
 Start with `cluster.h`, which explains discovery as a whole.
 

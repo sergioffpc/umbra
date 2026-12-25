@@ -419,7 +419,10 @@ std::expected<void, Error> ServeCoordinatorNode(
     case network::service::RunEnd::kFailed:
       UMBRA_LOG_WARNING(kCluster, "Left the run of {}, unable to go on",
                         described);
-      break;
+      // The next run may fail in the same way, so the finder waits longer
+      // before each new try.
+      finder.Failed();
+      return {};
     case network::service::RunEnd::kLeft:
       UMBRA_LOG_INFO(kCluster, "Left the run of {}", described);
       break;

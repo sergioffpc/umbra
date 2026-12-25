@@ -72,8 +72,8 @@ constexpr std::array<base::quantity::Fraction, kRefreshes.Value()>
         base::quantity::Fraction(0.90F),
         base::quantity::Fraction(0.95F),
 };
-// The wait after the first failed try to connect, and the longest wait. The
-// wait doubles after each failed try
+// The wait after the first failed try of a coordinator node, and the longest
+// wait. The wait doubles after each failed try
 // (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 constexpr seconds kFirstBackoff{1};
 constexpr seconds kMaxBackoff{30};
@@ -292,6 +292,7 @@ std::optional<CoordinatorNode> Browser::Ready(Clock::time_point now) const {
 }
 
 void Browser::Failed(Clock::time_point now) {
+  joined_.reset();
   next_try_ = now + backoff_;
   backoff_ = std::min<Clock::duration>(2 * backoff_, kMaxBackoff);
 }
@@ -304,7 +305,6 @@ void Browser::Refused() {
 
 void Browser::Joined(const CoordinatorNode& coordinator_node) {
   joined_ = coordinator_node;
-  backoff_ = kFirstBackoff;
 }
 
 void Browser::Left(Clock::time_point now) {
