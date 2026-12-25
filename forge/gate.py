@@ -30,7 +30,8 @@ failed or was cancelled.
 What it needs. The ci-gate job needs ci-night, ci-changes, ci-conventions,
 image-deps, deps-third-party, the check jobs, the four lint jobs, and
 check-penumbra. It also needs the jobs that only the nightly and release
-profiles of ci.yml run: the sanitizer jobs, coverage-umbra, bench-umbra,
+profiles of ci.yml run: check-penumbra-databases, the sanitizer jobs,
+coverage-umbra, bench-umbra,
 release-branch, release-umbra-image, release-penumbra-image,
 audit-umbra-repeatable, fuzz and vulnerabilities. So a release pull request
 and a nightly run wait for them. A pull request into develop runs no

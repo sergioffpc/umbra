@@ -131,6 +131,47 @@ them.
 |---|---|---|---|
 | pkgconf | FFmpeg (finding libaom); umbra's FFmpeg and libsodium bridges, build only | `pkgconf` | `ISC` |
 
+## Python packages of penumbra
+
+The packages that penumbra, the render farm manager, runs on. They are in the
+penumbra image alone, not in umbra's. `apps/penumbra/requirements.txt` pins
+the version and the hash of each. The image's SBOM takes the license of each
+from here.
+
+Two packages are under the LGPL 3, for penumbra alone
+(docs/adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md).
+`psycopg-binary` also contains libraries of others, whose license texts the
+image holds in `/opt/penumbra/share/licenses/psycopg-binary/`. libpq, OpenSSL,
+MIT Kerberos, OpenLDAP, Cyrus SASL and libcom_err have permissive licenses.
+keyutils and libcrypt are under `LGPL-2.1-or-later`.
+
+| Name | Needed by | License |
+|---|---|---|
+| alembic | the update of the database's tables | `MIT` |
+| annotated-doc | FastAPI | `MIT` |
+| annotated-types | Pydantic | `MIT` |
+| anyio | httpx, Starlette | `MIT` |
+| certifi | httpx (the certificates of the public authorities) | `MPL-2.0` |
+| click | uvicorn | `BSD-3-Clause` |
+| fastapi | the engine's API | `MIT` |
+| h11 | httpcore, uvicorn | `MIT` |
+| httpcore | httpx | `BSD-3-Clause` |
+| httpx | the calls of the engine and of podman | `BSD-3-Clause` |
+| idna | anyio, httpx | `BSD-3-Clause` |
+| mako | Alembic | `MIT` |
+| markupsafe | Mako | `BSD-3-Clause` |
+| opentelemetry-api | FastAPI | `Apache-2.0` |
+| psycopg | the driver of PostgreSQL | `LGPL-3.0-only` |
+| psycopg-binary | psycopg (its compiled part, and libpq) | `LGPL-3.0-only` |
+| pydantic | the models of the API, the configuration | `MIT` |
+| pydantic-core | Pydantic | `MIT` |
+| pymysql | the driver of MariaDB | `MIT` |
+| sqlalchemy | the engine's database | `MIT` |
+| starlette | FastAPI | `BSD-3-Clause` |
+| typing-extensions | Pydantic, SQLAlchemy | `PSF-2.0` |
+| typing-inspection | Pydantic | `MIT` |
+| uvicorn | the engine's web server | `BSD-3-Clause` |
+
 ## Open-source build-time downloads
 
 Prebuilt tools that build a submodule and stay out of what umbra ships,

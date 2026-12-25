@@ -2,15 +2,31 @@
 # Copyright The Umbra Authors
 """A farm for the tests, in the test's own process.
 
-Each test has a farm of its own, with an SQLite database in a directory that
+Each test has a farm of its own, with an empty database and a directory that
 the test deletes at its end. The farm's clock moves only when the test moves
 it. So a test of a time limit takes no time, and gives the same result on
 every machine. Functions make the jobs, and act as a host would.
+
+The database. The engine runs on SQLite, PostgreSQL and MariaDB
+(docs/adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md), and the
+same tests run on each. The environment variable PENUMBRA_TEST_DATABASE
+chooses it for the whole run. It is the URL of a database on a server, and
+every test first deletes all the tables there. So the name of the database has
+to have ``test`` in it, which that of a farm does not. For example:
+
+    postgresql+psycopg://penumbra:secret@localhost/penumbra_test
+    mariadb+pymysql://penumbra:secret@localhost/penumbra_test
+
+Without the variable, each test has an SQLite file in its directory, and needs
+no server.
 """
 
+import os
 import pathlib
 import tempfile
 import unittest
+
+import sqlalchemy as sa
 
 import penumbra
 from penumbra import config
@@ -21,6 +37,45 @@ from penumbra.engine import output
 
 # The image the tests' jobs pin.
 IMAGE = "ghcr.io/sergioffpc/umbra@sha256:" + "0" * 64
+
+# The variable that chooses the database of the tests.
+DATABASE_ENVIRONMENT = "PENUMBRA_TEST_DATABASE"
+
+
+def database_url(directory: pathlib.Path) -> str:
+    """Returns the URL of the tests' database.
+
+    Args:
+        directory: The test's directory, which holds the file of SQLite.
+    """
+    return (
+        os.environ.get(DATABASE_ENVIRONMENT)
+        or f"sqlite:///{directory}/penumbra.db"
+    )
+
+
+def empty_database(
+    case: unittest.TestCase, directory: pathlib.Path
+) -> sa.Engine:
+    """Returns an empty database for a test, without the engine's tables.
+
+    Args:
+        case: The test, whose end closes the connections.
+        directory: The test's directory.
+    """
+    engine = database.connect(database_url(directory))
+    case.addCleanup(engine.dispose)
+    if engine.dialect.name != "sqlite":
+        if "test" not in (engine.url.database or ""):
+            raise ValueError(
+                f"{DATABASE_ENVIRONMENT} names no database with 'test' in its"
+                " name, and the tests delete every table of it"
+            )
+        with engine.begin() as connection:
+            left = sa.MetaData()
+            left.reflect(connection)
+            left.drop_all(connection)
+    return engine
 
 
 class Clock:
@@ -83,10 +138,7 @@ class FarmTestCase(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.directory = pathlib.Path(directory.name)
-        self.database = database.connect(
-            f"sqlite:///{self.directory}/penumbra.db"
-        )
-        self.addCleanup(self.database.dispose)
+        self.database = empty_database(self, self.directory)
         database.migrate(self.database)
         self.clock = Clock()
         self.configuration = self.configure()

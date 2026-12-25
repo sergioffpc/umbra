@@ -4,6 +4,10 @@ Revised by docs/adr/0079-the-agent-drives-podman-through-its-rest-api.md.
 The agent speaks podman's REST API over the host's socket, and the penumbra
 image is chiseled, with no podman in it.
 
+Revised by docs/adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md.
+The engine supports three databases, SQLite, PostgreSQL and MariaDB, and the
+penumbra image holds a driver for each.
+
 Revised by docs/adr/0085-a-host-gives-up-an-invocation-it-does-not-have.md.
 The engine waits L seconds only for a silent host. A host that says it does
 not have an invocation loses it without that wait.

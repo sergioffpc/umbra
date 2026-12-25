@@ -2130,7 +2130,9 @@ CHECK = Command(
                 "Installs apps/penumbra/requirements.txt, by hash, into"
                 " build/penumbra/site-packages when it changed since the last"
                 " install, then runs the unittest modules *_test.py of"
-                " apps/penumbra/tests."
+                " apps/penumbra/tests. They run on SQLite;"
+                " PENUMBRA_TEST_DATABASE names a test database of PostgreSQL"
+                " or MariaDB instead, whose tables they delete."
             ),
         ),
         Flavor(

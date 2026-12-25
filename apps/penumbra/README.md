@@ -55,6 +55,7 @@ Release. In this manual, `X.Y.Z` stands for the version.
 - [What a farm needs](#what-a-farm-needs)
 - [Making the farm token](#making-the-farm-token)
 - [Starting the engine](#starting-the-engine)
+- [Choosing the database](#choosing-the-database)
 - [Upgrading the farm](#upgrading-the-farm)
 - [Starting an agent on each host](#starting-an-agent-on-each-host)
 - [Installing the command line](#installing-the-command-line)
@@ -73,14 +74,17 @@ Release. In this manual, `X.Y.Z` stands for the version.
   output directory outside them. A host that lacks one of them takes no work.
 - **A machine for the engine**, with podman. Every host and every user
   reaches one port of it, 8740. A podman volume, a directory that outlives
-  the container, holds the engine's database and what umbra prints on the
-  hosts.
+  the container, holds the engine's database, unless a server does, and what
+  umbra prints on the hosts.
 - **Hosts**, with Linux and podman. Each has a user of its own for the farm,
   and that user's podman runs the agent and the tasks. This podman is
   rootless: it runs without the rights of an administrator. A host with GPUs
   also needs the NVIDIA driver, and a file that tells podman how to give the
   GPUs to a container:
   `sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`.
+- **A database**, for the queue. The default is a file of SQLite, which the
+  engine makes in its volume. The engine can also use a database on a server
+  of PostgreSQL or MariaDB (see [Choosing the database](#choosing-the-database)).
 - **Machines that submit jobs**, with podman, and with Python 3.14 and pipx
   for the command line. podman is needed there because `penumbra render`
   checks each job with umbra before it queues it.
@@ -151,8 +155,8 @@ podman run -d --name penumbra-engine --restart=always -p 8740:8740 \
   ghcr.io/sergioffpc/penumbra:X.Y.Z engine
 ```
 
-The queue is in the volume `penumbra`. So a new engine started with the same
-volume goes on where the last one stopped.
+The queue is in the volume `penumbra`, in a file of SQLite. So a new engine
+started with the same volume goes on where the last one stopped.
 
 **The times.** Each agent sends the engine a **heartbeat** every H seconds, a
 small message that says that its host is alive. If a host falls silent, the
@@ -170,9 +174,86 @@ An agent also sends heartbeats while it downloads an image. So a download may
 take longer than L, and the host keeps its task. The download itself has no
 time limit. If one hangs, stop the task with `penumbra stop`.
 
-**The database.** The engine keeps the queue in a file of SQLite. `database`
-is a URL as SQLAlchemy takes it. The penumbra image holds a driver for SQLite
-alone, so another database needs an image with a driver of its own.
+## Choosing the database
+
+The engine keeps the queue, the hosts and the history in a database. `database`
+in `engine.toml` says which one, as a URL. There are three kinds:
+
+| Database | Example of `database` |
+| --- | --- |
+| SQLite, the default | `sqlite:////var/lib/penumbra/penumbra.db` |
+| PostgreSQL | `postgresql+psycopg://penumbra:PASSWORD@db.example:5432/penumbra` |
+| MariaDB | `mariadb+pymysql://penumbra:PASSWORD@db.example:3306/penumbra` |
+
+**SQLite** is a database in one file. It needs no server and no setup, and a
+small farm needs nothing else. The path in the URL has four slashes: three
+belong to the URL, and the fourth starts the path. Keep the file on a disk of
+the engine's machine, not on a network share, where SQLite cannot lock it
+reliably.
+
+**PostgreSQL and MariaDB** are servers. Choose one if you already run it, and
+want its backups to cover the farm. The penumbra image holds what the engine
+needs to talk to either. The nightly tests run on PostgreSQL 18 and MariaDB
+11.8. Before you start the engine:
+
+1. Make a database and a user for penumbra alone. The engine makes its tables
+   there, and changes them when you upgrade, so the user has to have the right
+   to do that. In PostgreSQL:
+
+   ```sql
+   CREATE USER penumbra PASSWORD 'PASSWORD';
+   CREATE DATABASE penumbra OWNER penumbra ENCODING 'UTF8' TEMPLATE template0;
+   ```
+
+   In MariaDB:
+
+   ```sql
+   CREATE DATABASE penumbra;
+   CREATE USER penumbra IDENTIFIED BY 'PASSWORD';
+   GRANT ALL ON penumbra.* TO penumbra;
+   ```
+
+2. Write the URL into `engine.toml`. The password goes between the `:` and the
+   `@`. In a URL, some characters mean something else. Write them by their
+   code in the password: `%40` for `@`, `%2F` for `/`, `%3A` for `:`, `%25` for
+   `%`.
+3. `engine.toml` now holds a password. Let only yourself read it with
+   `chmod 600 engine.toml`, and give it to podman as a secret:
+
+   ```sh
+   podman secret create penumbra-config engine.toml
+   ```
+
+   In the command that starts the engine, put this line in place of the `-v`
+   line of `engine.toml`:
+
+   ```sh
+     --secret penumbra-config,target=/etc/penumbra/engine.toml \
+   ```
+
+   After a change of the file, make the secret again with `--replace`, and the
+   container too.
+
+Options of the driver go at the end of the URL, after a `?`. For example, to
+check the certificate of a PostgreSQL server, add
+`?sslmode=verify-full&sslrootcert=/etc/penumbra/ca.pem`. For MariaDB, that is
+`?ssl_ca=/etc/penumbra/ca.pem`. Mount the certificate into the container.
+
+If the engine cannot reach the database as it starts, it says so and ends with
+exit status 1. The message names the server, and never the password. With
+`--restart=always`, podman then starts it again until the server answers. If the
+server restarts later, the engine goes on once it answers again.
+
+Volume or server, the directory `data` always holds what umbra prints. Keep
+the volume in both cases.
+
+penumbra does not move a farm from one database to another. Let the queue run
+empty, then start the engine on the other database.
+
+PostgreSQL's driver, psycopg, is under the LGPL 3. You may replace it with a
+build of your own, in `/opt/penumbra/lib/python3.14/site-packages/`. The license
+texts, and where its source is, are in
+`/opt/penumbra/share/licenses/psycopg-binary/`.
 
 ## Upgrading the farm
 

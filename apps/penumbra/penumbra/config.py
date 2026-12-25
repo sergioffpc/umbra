@@ -35,10 +35,18 @@ L has to be longer than the three together. With the defaults, that is
 one heartbeat that fails would already stop a task. The engine refuses a
 configuration that breaks either rule.
 
-The database. The key is an address of the form that the library SQLAlchemy
-takes. The default is SQLite, a database in one file. The tables can also be
-made in PostgreSQL. SQLAlchemy then needs a driver, a library that talks to
-that database, and penumbra's requirements hold none.
+The database. The key is a URL of the form that the library SQLAlchemy
+takes. The farm runs on three databases, and the URL chooses one:
+
+    sqlite:////var/lib/penumbra/penumbra.db
+    postgresql+psycopg://penumbra:PASSWORD@db.example/penumbra
+    mariadb+pymysql://penumbra:PASSWORD@db.example/penumbra
+
+The default is SQLite, a database in one file, which needs no server. The
+part after the ``+`` names the driver, the library that talks to that
+database. penumbra's requirements hold these two, and SQLite's comes with
+Python. The password is in the URL, so the file is then a secret of its
+owner. penumbra.engine.database says what differs between the three.
 """
 
 import pathlib

@@ -173,8 +173,10 @@ class Farm(Model):
 class TaskSubmission(Model):
     """A task of a resolved job."""
 
+    # The table of tasks has room for this length (penumbra.engine.schema).
     name: str = pydantic.Field(
         min_length=1,
+        max_length=255,
         description="The name umbra gives its run directory: <a>-<b>, or"
         " <a>-<b>x<step>.",
         examples=["1-4"],
@@ -331,7 +333,8 @@ class OutputLine(Model):
 class Introduction(Model):
     """An agent's introduction of its host."""
 
-    host: str = pydantic.Field(min_length=1)
+    # The table of hosts has room for this length (penumbra.engine.schema).
+    host: str = pydantic.Field(min_length=1, max_length=255)
     version: str
     cpus: int
     gpus: int

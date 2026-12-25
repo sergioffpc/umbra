@@ -24,7 +24,10 @@ The contract of the penumbra image (docker/penumbra.Dockerfile):
   podman to start containers, through podman's REST API.
 
 With no network, the command then runs penumbra's ``--version``,
-``engine --help`` and ``agent --help``.
+``engine --help`` and ``agent --help``. It also loads the drivers, the
+libraries through which the engine talks to PostgreSQL and MariaDB. The
+engine loads one only when its database needs it, so penumbra starts without
+them.
 
 The command needs docker. It pulls the image when docker does not have it.
 It checks the image on the machine's own architecture.
@@ -53,6 +56,8 @@ CONFIG = {
 }
 # The image's one program, Python, which runs penumbra.
 PYTHON = "usr/bin/python3.14"
+# What Python runs to load the drivers of the engine's databases.
+DRIVERS = "import psycopg, pymysql"
 # The directory of the engine's data, which penumbra's user owns.
 DATA = "var/lib/penumbra"
 # A program of a container engine, which the agent reaches on the host.
@@ -116,13 +121,20 @@ def file_system_errors(entries: dict[str, tarfile.TarInfo]) -> list[str]:
     return errors
 
 
-def run(image: str, *args: str) -> str | None:
+def run(image: str, *args: str, entrypoint: str = "") -> str | None:
     """Runs the image with no network, and returns its standard output.
 
-    Returns None when the run fails.
+    Args:
+        image: The image.
+        *args: The arguments of the program.
+        entrypoint: The program, when it is not the image's own.
+
+    Returns:
+        The output. None when the run fails.
     """
+    program = [f"--entrypoint={entrypoint}"] if entrypoint else []
     result = subprocess.run(
-        ["docker", "run", "--rm", "--network=none", image, *args],
+        ["docker", "run", "--rm", "--network=none", *program, image, *args],
         stdout=subprocess.PIPE,
         text=True,
         check=False,
@@ -146,6 +158,9 @@ def start_errors(image: str, version: str) -> list[str]:
     for command in ("engine", "agent"):
         if run(image, command, "--help") is None:
             errors.append(f"penumbra {command} --help fails")
+    python = "/opt/penumbra/bin/python"
+    if run(image, "-c", DRIVERS, entrypoint=python) is None:
+        errors.append(f"python -c '{DRIVERS}' fails")
     return errors
 
 

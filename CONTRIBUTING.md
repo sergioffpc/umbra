@@ -1038,6 +1038,11 @@ it is different: `#pragma once` below.
 - `LGPL-2.1-or-later` is allowed for FFmpeg (`third_party/FFmpeg`) only.
   The check refuses it for any other submodule
   (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
+- `LGPL-3.0-only` is allowed for psycopg, in penumbra only, with the
+  `LGPL-2.1-or-later` libraries that `psycopg-binary` contains
+  (docs/adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md).
+  penumbra's Python packages are not submodules, so review checks their
+  licenses, which `third_party/versions.md` lists.
 - No image carries a viewer, whatever its license: tev and mpv run on the
   host (docs/adr/0082-viewers-run-on-the-host.md).
 
@@ -1598,6 +1603,21 @@ and the same step, plain:
   against penumbra's pinned dependencies, installed in
   `build/penumbra/site-packages`. CI's `check-penumbra` job runs them on
   every pull request that changes penumbra, and in the nightly run.
+
+  They run on SQLite, which needs no server. To run them on PostgreSQL or
+  MariaDB, name an empty database of a server in `PENUMBRA_TEST_DATABASE`.
+  Each test deletes every table of that database, so its name has to have
+  `test` in it:
+
+  ```sh
+  PENUMBRA_TEST_DATABASE=postgresql+psycopg://penumbra:secret@localhost/penumbra_test \
+    python3 -m forge check --penumbra
+  PENUMBRA_TEST_DATABASE=mariadb+pymysql://penumbra:secret@localhost/penumbra_test \
+    python3 -m forge check --penumbra
+  ```
+
+  In the nightly run, and for a release, the `check-penumbra-databases` job
+  does both.
 - Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
   no tests: use validates it. The validators of `checks/` are infrastructure
   too.
@@ -2066,10 +2086,10 @@ CI runs these checks, by event:
   `develop` holds more than documents since the last night that passed. On
   both architectures, it runs every test in the debug build, in the release
   build and under ASan, TSan and RTSan. It lints every file, and builds the
-  release images. It also runs penumbra's tests, coverage, bench, the
-  repeatable build, fuzz and vulnerabilities. A night that fails opens an
-  issue labelled `nightly`. The issue names the failed jobs and the commits
-  since the last night that passed.
+  release images. It also runs penumbra's tests on each database, coverage,
+  bench, the repeatable build, fuzz and vulnerabilities. A night that fails
+  opens an issue labelled `nightly`. The issue names the failed jobs and the
+  commits since the last night that passed.
 - **A release or hotfix pull request into `main`** needs every job of CI:
   `ci-gate` then waits for the checks of the nightly run and for
   `release-branch`. Its ruleset requires `release-branch`, and

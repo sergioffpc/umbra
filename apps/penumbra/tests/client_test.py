@@ -2,7 +2,7 @@
 # Copyright The Umbra Authors
 """Tests of the public API, called with the command line's own client.
 
-The API runs over a farm of the test, with an SQLite database. So each test
+The API runs over a farm of the test, with a database of its own. So each test
 goes the whole way that a command does, but for the network.
 """
 

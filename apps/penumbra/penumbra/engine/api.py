@@ -51,12 +51,18 @@ in it. The engine looks for new lines every POLL seconds.
 Threads. The farm waits for its database, and a server that waits answers
 nobody. So each call of the farm runs in a thread of its own, from a pool
 that FastAPI keeps. The farm's lock keeps their changes apart.
+
+A database that is away. A server of a database may restart while the engine
+runs. A call then fails with 500. An agent makes its heartbeats, its requests
+for a task and its reports of an exit status again. A sweep that fails is
+written to the log, and the next one does its work.
 """
 
 import asyncio
 from collections.abc import AsyncIterator
 import contextlib
 import dataclasses
+import logging
 from typing import Annotated
 
 import fastapi
@@ -64,11 +70,14 @@ from fastapi import responses
 from fastapi import security
 from fastapi.concurrency import run_in_threadpool
 import fastapi.exceptions
+import sqlalchemy as sa
 
 import penumbra
 from penumbra import models
 from penumbra import token as token_module
 from penumbra.engine import farm as farm_module
+
+log = logging.getLogger("penumbra.engine")
 
 PREFIX = "/api/v1"
 # How often the stream of output reads what the farm recorded, in seconds.
@@ -206,7 +215,10 @@ def create_app(
             async def sweeping() -> None:
                 while True:
                     await asyncio.sleep(sweep)
-                    await run_in_threadpool(farm.sweep)
+                    try:
+                        await run_in_threadpool(farm.sweep)
+                    except sa.exc.SQLAlchemyError as error:
+                        log.warning("the database fails a sweep: %s", error)
 
             task = asyncio.create_task(sweeping())
         yield
