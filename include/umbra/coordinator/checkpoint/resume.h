@@ -26,7 +26,12 @@
 // 3. the digest of every layer, the files that make up the scene
 //    (include/umbra/contract/provenance/stage_identity.h). A layer added or
 //    gone counts as a change too;
-// 4. the size and modification time of every texture that the checkpoint lists,
+// 4. the color configuration, the OpenColorIO config that says how to convert
+//    the scene's colors: its digest, and where it was read from
+//    (include/umbra/contract/provenance/stage_identity.h). The same config at
+//    another path counts as a change, since a run resumes only as it was
+//    started;
+// 5. the size and modification time of every texture that the checkpoint lists,
 //    read again from the disk.
 //
 // At the first difference, umbra refuses to resume, and says what changed. No
@@ -39,9 +44,9 @@
 //
 // - A file that the scene names and that is not a layer, such as a texture. The
 //   coordinator node, the process that directs the render, holds no texture, so
-//   the checkpoints that it writes list none. Step 4 has nothing to compare.
-// - The color configuration, the file that says how to convert the scene's
-//   colors. The checkpoint does not record it.
+//   the checkpoints that it writes list none. Step 5 has nothing to compare.
+// - A file that the color configuration names, such as a table of colors. The
+//   digest covers the text of the configuration alone.
 //
 // Whoever changes one of them has to remove the run directory by hand.
 //

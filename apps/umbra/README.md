@@ -1128,7 +1128,9 @@ These say which run the checkpoint belongs to:
 - `umbra:scene` and `umbra:settings`: the scene and its render settings;
 - `umbra:layers`: each layer of the stage, with its SHA-1, a short number
   computed from the content of the file. When the file changes, so does the
-  number.
+  number;
+- `umbra:colorConfig`: the color configuration, with its SHA-1 and where it was
+  read from: the value of `$OCIO`, or the name of the built-in one.
 
 umbra writes a new checkpoint beside the last one, and renames it over the
 last once it is on the disk. A crash while it writes thus leaves the last
@@ -1192,6 +1194,9 @@ checkpoint:
   of the same name elsewhere is another scene;
 - the RenderSettings prim;
 - a layer of the stage: changed, added or removed;
+- the color configuration that `$OCIO` names, or the built-in one without
+  `$OCIO`: its content, or the value of `$OCIO`. The same configuration at
+  another path counts as a change;
 - the frames. They are part of the run directory's name, so this happens
   only when someone renamed or copied the directory.
 
@@ -1199,8 +1204,8 @@ No option overrides the refusal, and umbra keeps the checkpoint. The error
 says to remove the run directory to render again.
 
 umbra does not notice every change. It does not look at the textures, nor at
-the color configuration that `$OCIO` names. If you change one of them, remove
-the run directory yourself, and render again.
+the files that the color configuration names, such as tables of colors. If you
+change one of them, remove the run directory yourself, and render again.
 
 ## Running umbra on a farm
 

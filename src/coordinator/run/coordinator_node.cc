@@ -236,9 +236,9 @@ std::expected<RunStartAt, Error> StartOf(
 
 // Where the run of `request` starts (StartOf), and its checkpoints. `settings`
 // is the path of its RenderSettings prim, `identity` its stage identity, and
-// `clock` times the checkpoints. A checkpoint records the layers of the
-// identity, and not its color configuration. A request that asks for no
-// checkpoints gets a new run without any. Fails as StartOf does.
+// `clock` times the checkpoints. A checkpoint records the whole identity. A
+// request that asks for no checkpoints gets a new run without any. Fails as
+// StartOf does.
 std::expected<std::pair<RunStartAt, std::unique_ptr<Checkpoints>>, Error>
 CheckpointsOf(const RunRequest& request, const std::string& settings,
               const contract::provenance::StageIdentity& identity,
@@ -252,6 +252,7 @@ CheckpointsOf(const RunRequest& request, const std::string& settings,
       .scene = checkpoint::CanonicalScenePath(request.scene),
       .settings = settings,
       .layers = identity.layers,
+      .color_config = identity.color_config,
   };
   auto start = StartOf(request, asked, run);
   if (!start.has_value()) {

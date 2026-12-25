@@ -70,15 +70,20 @@
 //   umbra:settings          the render settings prim's path
 //   umbra:layers            one line per layer of the stage: its SHA-1, two
 //                           spaces and its identifier
+//   umbra:colorConfig       the OpenColorIO config that the scene's colors
+//                           are converted with: its SHA-1, two spaces and
+//                           where it was read from
 //   umbra:files             one line per texture the devices hold: its size
 //                           in bytes, its modification time in nanoseconds
 //                           since 1970, and its path. It is empty in the
 //                           checkpoints of a coordinator node, which holds
 //                           no texture
 //
-// A reader takes two absences as follows. A part without umbra:value holds its
-// var's own channels. A part without umbra:resolution has its display window as
-// the product's resolution.
+// A reader takes three absences as follows. A part without umbra:value holds
+// its var's own channels. A part without umbra:resolution has its display
+// window as the product's resolution. A file without umbra:colorConfig is of
+// another build, and its color configuration is empty. The file still reads, so
+// the refusal to resume from it names that build.
 //
 // The name. The file has no `.exr` suffix, so `*.exr` finds the images of a run
 // and not its checkpoint. The tools above know the format by the file's
@@ -137,6 +142,10 @@ struct CheckpointIdentity {
   // up the scene, and a digest is a short text that changes with the file's
   // contents (include/umbra/contract/provenance/stage_identity.h).
   std::vector<contract::provenance::LayerDigest> layers;
+  // The OpenColorIO config that the scene's colors are converted with: its
+  // digest, and where it was read from
+  // (include/umbra/contract/provenance/stage_identity.h).
+  contract::provenance::ColorConfig color_config;
 };
 
 // Returns the one path that stands for the scene at `path`, however the command

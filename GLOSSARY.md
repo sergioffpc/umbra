@@ -469,7 +469,9 @@ layers of the stage's value clips, and their manifests, count too. The stage
 identity also holds the SHA-1 of the OpenColorIO config that the stage's
 colors convert through. A coordinator node accepts a render node only when the
 render node's stage has the coordinator node's own identity. A checkpoint
-records the layers' digests (docs/adr/0035-only-the-render-node-renders.md).
+records it too, and a run resumes only under the same one
+(docs/adr/0035-only-the-render-node-renders.md,
+docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Owner:_ `include/umbra/contract/provenance/stage_identity.h`
 
 **Block of passes**:

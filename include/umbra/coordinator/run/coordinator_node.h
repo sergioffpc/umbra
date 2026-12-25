@@ -174,10 +174,11 @@
 // So a suspend loses nothing, unless a render node is lost on the way. The same
 // command resumes the run. It starts at the checkpoint's frame with the
 // checkpoint's films, and hands out only the passes that they lack, to any
-// render nodes. It refuses to go on if a layer of the scene has changed
-// (include/umbra/coordinator/checkpoint/resume.h). It does not notice a changed
-// texture or color configuration, since the coordinator node's checkpoint
-// records neither. Three other things end a run early:
+// render nodes. It refuses to go on if a layer of the scene or the color
+// configuration has changed (include/umbra/coordinator/checkpoint/resume.h). It
+// does not notice a changed texture, nor a changed file that the configuration
+// names, since the coordinator node's checkpoint records neither. Three other
+// things end a run early:
 //
 // - A cancel, two Ctrl-C (include/umbra/coordinator/run/cancel_confirmation.h).
 //   The coordinator node gives the frame in progress up, ends the run (kEnd)

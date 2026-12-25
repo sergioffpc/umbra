@@ -128,6 +128,8 @@ It also holds the run's identity:
 - umbra's version and commit;
 - the render settings prim, which `--settings` may name;
 - a digest of the contents of every layer of the stage;
+- the color configuration: a digest of the OpenColorIO config that converts the
+  stage's colors, and where it was read from. Both are compared;
 - the size and modification time of every other file the render read, such
   as textures and volumes. Their contents can be tens of gigabytes, too much
   to digest at every checkpoint.
@@ -203,8 +205,9 @@ disk always means a run that has not finished.
 
 ## Resuming refuses a run that changed
 
-A resumed run must render the image the run would have rendered had it not
-stopped. Before it renders anything, `--resume` compares two identities:
+A suspend stops the work in progress, and a resume takes it up again. Neither
+is an occasion to change the run. A resumed run must render the image the run
+would have rendered had it not stopped. Before it renders anything, `--resume` compares two identities:
 the run's in the checkpoint, and that of the command and the stage as they
 are now. If anything differs, umbra refuses, with an error that names what
 changed. No option overrides it. A film whose samples came from two
@@ -268,8 +271,8 @@ run's. So may their number, and the cluster. A pass computes the same on
 any of them.
 
 The coordinator holds no device and reads no texture. So its checkpoint
-lists no file besides the layers. The coordinator computes their digests
-as it opens the stage.
+lists no file besides the layers and the color configuration. The coordinator
+computes their digests as it opens the stage.
 
 ## Considered options
 
