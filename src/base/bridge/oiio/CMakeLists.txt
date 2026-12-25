@@ -7,6 +7,7 @@ umbra_add_bridge(
   oiio
   SOURCES
   oiio.cc
+  whole_file.cc
   DEPENDS
   base::core
   base::diagnostic

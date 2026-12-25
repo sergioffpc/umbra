@@ -42,10 +42,11 @@
 // between their frames, as umbra encode does (include/umbra/movie/encode.h).
 //
 // A write that fails. An older file may be there under the same name. The new
-// one is written beside it, and takes its place only when it is complete. So an
-// error, or a crash of umbra, leaves the older file whole. A loss of power soon
-// after the write may still lose the new file, since umbra does not wait for
-// the disk (include/umbra/base/bridge/oiio/oiio.h).
+// one is written beside it, and takes its place only when it is complete and on
+// the disk. So a crash of umbra or a loss of power leaves one of the two whole.
+// Once WriteProduct returns, the new file outlasts a loss of power, on every
+// file system that can flush a directory
+// (include/umbra/base/bridge/oiio/oiio.h).
 
 #pragma once
 
@@ -75,7 +76,8 @@ namespace umbra::coordinator::image {
 //   left out when FrameRateOf finds no fraction for it.
 //
 // Fails with kUnavailable when the file cannot be written. A file that was
-// there before then stays as it was.
+// there before then stays as it was, unless only the flush of a directory
+// failed. The new file is then in its place.
 [[nodiscard]] std::expected<base::bridge::oiio::ExrWritten, base::core::Error>
 WriteProduct(const contract::product::RenderedProduct& rendered,
              std::optional<base::quantity::TimeCode> time_code,

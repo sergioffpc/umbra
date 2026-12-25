@@ -12,7 +12,8 @@
 //    file without a time code gets no rate, since it is no part of a sequence.
 //    A rate that FrameRateOf cannot turn into a fraction is left out too.
 // 5. umbra::base::bridge::oiio::WriteExr writes it all to a temporary file, and
-//    renames it over the product's file.
+//    renames it over the product's file. It returns once the disk has the
+//    image.
 
 #include "umbra/coordinator/image/product_file.h"
 

@@ -56,6 +56,17 @@
 // Whoever opens `stats.0012.json` finds either all of it or none. A run that is
 // killed while it writes leaves the `.tmp` file at most.
 //
+// A loss of power is another matter. umbra does not wait for the disk to have
+// the file, as it does for the images
+// (include/umbra/base/bridge/oiio/oiio.h). So a loss of power soon after the
+// write may leave the name without the content, or no file. The figures of one
+// frame are then lost. A resumed run does not need them, but the programs that
+// read the files do:
+//
+// - `umbra stats` refuses a file without content;
+// - penumbra, the render farm manager, takes a run for completed only when
+//   every frame has its file.
+//
 // A frame rendered again. A run that crashed goes on from its last checkpoint,
 // and renders again the frames that finished after it
 // (include/umbra/coordinator/checkpoint/checkpoint.h). The new file of such a
