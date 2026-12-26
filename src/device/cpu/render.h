@@ -16,8 +16,8 @@
 //
 // Image tiles. A batch has to be shared among the device's threads. The device
 // cuts the pixels that it renders, the data window, into small squares of
-// kTileSize pixels. These are the image tiles. One thread renders an image tile
-// through every pass of the batch, and then takes another:
+// kImageTileSize pixels. These are the image tiles. One thread renders an image
+// tile through every pass of the batch, and then takes another:
 //
 //   ┌────┬────┬────┬────┬──┐
 //   │ A  │ A  │ B  │ B  │ B│     A, B, C: the thread that
@@ -144,7 +144,7 @@ struct RenderState {
   std::vector<std::unique_ptr<PathBuffer>> paths;
   // The size of the device's image tiles, in pixels across and down. At least 1
   // each way.
-  base::math::Vector2i<base::math::Raster> tile_size = kTileSize;
+  base::math::Vector2i<base::math::Raster> image_tile_size = kImageTileSize;
   // How many passes the device takes at a time. It keeps the device's time per
   // sample for the whole run, from one product to the next
   // (include/umbra/contract/pass/batch_size.h).
@@ -152,11 +152,12 @@ struct RenderState {
 };
 
 // A device's render state that holds nothing yet, made on the arena of the
-// calling thread. Its image tiles are `tile_size` pixels across and down, at
-// least 1 each way. Logs the NUMA node that the state lies on, as the device
+// calling thread. Its image tiles are `image_tile_size` pixels across and down,
+// at least 1 each way. Logs the NUMA node that the state lies on, as the device
 // `name`, at debug level.
 [[nodiscard]] std::unique_ptr<RenderState> MakeRenderState(
-    std::string_view name, base::math::Vector2i<base::math::Raster> tile_size);
+    std::string_view name,
+    base::math::Vector2i<base::math::Raster> image_tile_size);
 
 // Readies `state` to render the product that `frame` describes. It runs on the
 // device's arena. The product is seen by `camera`, and its device film has the

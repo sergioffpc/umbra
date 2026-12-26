@@ -77,47 +77,58 @@ namespace {
 
 // A range of a data window's image tiles: rows and columns of the window's grid
 // of image tiles, numbered from the top left image tile.
-using TileRange = tbb::blocked_range2d<std::int32_t>;
+using ImageTileRange = tbb::blocked_range2d<std::int32_t>;
 
-// The number of image tiles `tile_size` pixels long that cover `pixels` pixels.
-// The last image tile covers pixels only in part when `tile_size` does not
-// divide them. It is 0 for no pixel.
-std::int32_t TilesAcross(std::int32_t pixels, std::int32_t tile_size) {
-  return pixels <= 0 ? 0 : ((pixels - 1) / tile_size) + 1;
+// The number of image tiles `image_tile_size` pixels long that cover `pixels`
+// pixels. The last image tile covers pixels only in part when `image_tile_size`
+// does not divide them. It is 0 for no pixel.
+std::int32_t ImageTilesAcross(std::int32_t pixels,
+                              std::int32_t image_tile_size) {
+  return pixels <= 0 ? 0 : ((pixels - 1) / image_tile_size) + 1;
+}
+
+// All the image tiles of `window`, each of size `image_tile_size`.
+ImageTileRange ImageTilesOf(
+    const contract::product::PixelWindow& window,
+    const base::math::Vector2i<base::math::Raster>& image_tile_size) {
+  return {0, ImageTilesAcross(window.height(), image_tile_size.y()), 0,
+          ImageTilesAcross(window.width(), image_tile_size.x())};
 }
 
 // The pixels of the image tile at `row` and `column` of the grid of image tiles
-// over `window`, of size `tile_size`. The image tile is cut at the window's
-// right and bottom edges.
-contract::product::PixelWindow TileAt(
+// over `window`, of size `image_tile_size`. The image tile is cut at the
+// window's right and bottom edges.
+contract::product::PixelWindow ImageTileAt(
     const contract::product::PixelWindow& window,
-    const base::math::Vector2i<base::math::Raster>& tile_size, std::int32_t row,
-    std::int32_t column) [[clang::nonblocking]] {
+    const base::math::Vector2i<base::math::Raster>& image_tile_size,
+    std::int32_t row, std::int32_t column) [[clang::nonblocking]] {
   const base::math::Point2i<base::math::Raster> first =
-      window.first + base::math::Vector2i<base::math::Raster>(
-                         column * tile_size.x(), row * tile_size.y());
+      window.first +
+      base::math::Vector2i<base::math::Raster>(column * image_tile_size.x(),
+                                               row * image_tile_size.y());
   const base::math::Vector2i<base::math::Raster> left = window.end - first;
   return {
       .first = first,
       .end = first + base::math::Vector2i<base::math::Raster>(
-                         std::min(tile_size.x(), left.x()),
-                         std::min(tile_size.y(), left.y())),
+                         std::min(image_tile_size.x(), left.x()),
+                         std::min(image_tile_size.y(), left.y())),
   };
 }
 
-// Renders the batch's samples of the image tiles of `tiles`, one after another.
-// It renders into `film`, the planes of `state`'s device film. `paths` is the
-// calling thread's path buffer.
-void RenderTiles(const RenderState& state, PathBuffer& paths,
-                 std::span<float> film, const TileRange& tiles)
+// Renders the batch's samples of the image tiles of `image_tiles`, one after
+// another. It renders into `film`, the planes of `state`'s device film. `paths`
+// is the calling thread's path buffer.
+void RenderImageTiles(const RenderState& state, PathBuffer& paths,
+                      std::span<float> film, const ImageTileRange& image_tiles)
     [[clang::nonblocking]] {
-  for (std::int32_t row = tiles.rows().begin(); row < tiles.rows().end();
-       ++row) {
-    for (std::int32_t column = tiles.cols().begin();
-         column < tiles.cols().end(); ++column) {
-      RenderTile(state, paths,
-                 TileAt(state.inputs.window, state.tile_size, row, column),
-                 film);
+  for (std::int32_t row = image_tiles.rows().begin();
+       row < image_tiles.rows().end(); ++row) {
+    for (std::int32_t column = image_tiles.cols().begin();
+         column < image_tiles.cols().end(); ++column) {
+      RenderImageTile(
+          state, paths,
+          ImageTileAt(state.inputs.window, state.image_tile_size, row, column),
+          film);
     }
   }
 }
@@ -223,12 +234,14 @@ contract::pass::RayCounts TakeRays(const RenderState& state) {
 }  // namespace
 
 std::unique_ptr<RenderState> MakeRenderState(
-    std::string_view name, base::math::Vector2i<base::math::Raster> tile_size) {
-  UMBRA_ASSERT(tile_size.x() > 0 && tile_size.y() > 0,
-               "a device's tile size is kTileSize, or one its maker chose, "
-               "which CpuDevice requires to be at least 1");
+    std::string_view name,
+    base::math::Vector2i<base::math::Raster> image_tile_size) {
+  UMBRA_ASSERT(
+      image_tile_size.x() > 0 && image_tile_size.y() > 0,
+      "a device's image tile size is kImageTileSize, or one its maker chose, "
+      "which CpuDevice requires to be at least 1");
   auto state = std::make_unique<RenderState>();
-  state->tile_size = tile_size;
+  state->image_tile_size = image_tile_size;
   LogNode(name, "render state", state.get());
   return state;
 }
@@ -252,9 +265,8 @@ std::expected<void, base::core::Error> RenderBatches(
   contract::film::FilmHandOff hand_off(frame, state.inputs.layout, host);
   const auto copy = CopyOf(state);
   const std::span<float> film(state.film.planes);
-  const TileRange tiles(
-      0, TilesAcross(state.inputs.window.height(), state.tile_size.y()), 0,
-      TilesAcross(state.inputs.window.width(), state.tile_size.x()));
+  const ImageTileRange image_tiles =
+      ImageTilesOf(state.inputs.window, state.image_tile_size);
   state.batch_size.ForProduct(state.inputs.layout.pixels);
   auto result = passes.counter->ForEachBatch(
       state.batch_size, *passes.log,
@@ -270,11 +282,12 @@ std::expected<void, base::core::Error> RenderBatches(
         };
         const RenderState& read = state;
         // The threads ask oneTBB for their index here, outside the code marked
-        // nonblocking, since oneTBB's functions have no such mark. RenderTiles
-        // is nonblocking, and all the rendering is in it.
-        tbb::parallel_for(tiles, [&read, film](const TileRange& range) {
-          RenderTiles(read, PathsOfThisThread(read), film, range);
-        });
+        // nonblocking, since oneTBB's functions have no such mark.
+        // RenderImageTiles is nonblocking, and all the rendering is in it.
+        tbb::parallel_for(
+            image_tiles, [&read, film](const ImageTileRange& range) {
+              RenderImageTiles(read, PathsOfThisThread(read), film, range);
+            });
         passes.log->Dropped(base::quantity::SampleTotal(TakeDropped(state)));
         passes.log->Traced(TakeRays(state));
         return hand_off.AfterBatch(batch, copy);

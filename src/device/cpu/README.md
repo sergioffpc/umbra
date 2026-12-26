@@ -83,7 +83,7 @@ Sources (`src/device/cpu/`):
     the device's `BatchSize`, which keeps its time per sample for the whole
     run.
   - The render takes batches of about `kBatchTarget`, and cuts each into image
-    tiles of `kTileSize` pixels a side. The code within an image tile is
+    tiles of `kImageTileSize` pixels a side. The code within an image tile is
     `[[clang::nonblocking]]`.
   - The render copies its film into the host's once at the end. It also copies
     it after a batch when a `CopyRequest` asks, and on a render node before it

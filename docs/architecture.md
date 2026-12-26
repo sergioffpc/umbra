@@ -762,7 +762,7 @@ differ in how they trace rays and how they split a batch
 | | CPU device | GPU device |
 | --- | --- | --- |
 | Acceleration structures | Embree's BVHs | OptiX's GAS and IAS |
-| How a batch is split | Into square image tiles of the data window (`kTileSize`), which oneTBB hands to the threads of the device's arena. A thread renders every pass of the batch in its image tile. | Into waves of paths, over the whole data window |
+| How a batch is split | Into square image tiles of the data window (`kImageTileSize`), which oneTBB hands to the threads of the device's arena. A thread renders every pass of the batch in its image tile. | Into waves of paths, over the whole data window |
 | Paths carried at once | 1024 per thread, in a buffer that fits in the core's L2 cache | 2²⁰, in arrays of the GPU's memory, allocated at the first render |
 | One stage | A loop of the thread over its paths | An OptiX launch over the paths still going |
 | Owner | `src/device/cpu/paths.h` | `src/device/gpu/backend/paths.h` |

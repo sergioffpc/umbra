@@ -115,13 +115,13 @@ contract::metric::HeldByKind CountDevice(const internal::RenderState& render,
 // reads it.
 struct CpuDevice::State {
   State(base::identity::NumaNode node,
-        base::math::Vector2i<base::math::Raster> tile_size)
+        base::math::Vector2i<base::math::Raster> image_tile_size)
       : name(contract::metric::DeviceName(node)),
         arena(node, name, embree_memory),
         meter(node) {
     internal::MonitorEmbreeMemory(embree);
-    arena.Execute([this, tile_size] {
-      render = internal::MakeRenderState(name, tile_size);
+    arena.Execute([this, image_tile_size] {
+      render = internal::MakeRenderState(name, image_tile_size);
     });
   }
 
@@ -146,8 +146,8 @@ struct CpuDevice::State {
 };
 
 CpuDevice::CpuDevice(base::identity::NumaNode node,
-                     base::math::Vector2i<base::math::Raster> tile_size)
-    : state_(std::make_unique<State>(node, tile_size)) {}
+                     base::math::Vector2i<base::math::Raster> image_tile_size)
+    : state_(std::make_unique<State>(node, image_tile_size)) {}
 
 CpuDevice::~CpuDevice() = default;
 

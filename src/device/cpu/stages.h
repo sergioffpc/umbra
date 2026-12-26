@@ -21,13 +21,12 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device::cpu::internal {
 
 // Renders every pass of the batch that `state` holds, over every pixel of
-// `tile`, a part of the product's data window. Takes the mean of each
-// pixel's samples into `film`, the planes of `state`'s device film. `paths`
-// is the calling thread's own path buffer. What it held before does not
-// matter.
-void RenderTile(const RenderState& state, PathBuffer& paths,
-                const contract::product::PixelWindow& tile,
-                std::span<float> film) [[clang::nonblocking]];
+// `image_tile`, a part of the product's data window. Takes the mean of each
+// pixel's samples into `film`, the planes of `state`'s device film. `paths` is
+// the calling thread's own path buffer. What it held before does not matter.
+void RenderImageTile(const RenderState& state, PathBuffer& paths,
+                     const contract::product::PixelWindow& image_tile,
+                     std::span<float> film) [[clang::nonblocking]];
 
 }  // namespace umbra::device::cpu::internal
 

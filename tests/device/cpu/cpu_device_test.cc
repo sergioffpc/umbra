@@ -171,10 +171,11 @@ DepthFilm RenderDepthOn(CpuDevice& device) {
 }
 
 // Returns the depth of the triangle, rendered alone by a device with image
-// tiles of `tile_size` pixels a side.
-DepthFilm RenderDepth(std::int32_t tile_size) {
+// tiles of `image_tile_size` pixels a side.
+DepthFilm RenderDepth(std::int32_t image_tile_size) {
   const LeaningTriangle scene;
-  CpuDevice device(base::identity::NumaNode{0}, {tile_size, tile_size});
+  CpuDevice device(base::identity::NumaNode{0},
+                   {image_tile_size, image_tile_size});
   const auto committed = device.Commit(scene.changes());
   EXPECT_TRUE(committed.has_value()) << committed.error().message();
   return RenderDepthOn(device);
@@ -182,9 +183,9 @@ DepthFilm RenderDepth(std::int32_t tile_size) {
 
 // Image tiles of any side render every pixel of the data window, with every
 // sample. Four sides give one image, up to rounding: one image tile that holds
-// the whole window, image tiles of 7 and of kTileSize, which do not divide it,
-// and single pixels.
-TEST(CpuDeviceRenderTest, IsTheSameImageWhateverTheTileSize) {
+// the whole window, image tiles of 7 and of kImageTileSize, which do not divide
+// it, and single pixels.
+TEST(CpuDeviceRenderTest, IsTheSameImageWhateverTheImageTileSize) {
   const auto embree = base::bridge::embree::Initialize();
   ASSERT_TRUE(embree.has_value()) << embree.error().message();
   const DepthFilm whole = RenderDepth(128);
@@ -194,12 +195,12 @@ TEST(CpuDeviceRenderTest, IsTheSameImageWhateverTheTileSize) {
   EXPECT_THAT(whole.depth, testing::Contains(testing::Truly([](float depth) {
                 return std::isfinite(depth);
               })));
-  for (const std::int32_t tile_size : {1, 7, kTileSize.x()}) {
-    SCOPED_TRACE(tile_size);
-    const DepthFilm tiled = RenderDepth(tile_size);
-    EXPECT_THAT(tiled.counts,
+  for (const std::int32_t image_tile_size : {1, 7, kImageTileSize.x()}) {
+    SCOPED_TRACE(image_tile_size);
+    const DepthFilm rendered = RenderDepth(image_tile_size);
+    EXPECT_THAT(rendered.counts,
                 testing::Each(testing::Eq(static_cast<float>(kSamples))));
-    EXPECT_THAT(tiled.depth,
+    EXPECT_THAT(rendered.depth,
                 testing::Pointwise(testing::FloatNear(1e-5F), whole.depth));
   }
 }
