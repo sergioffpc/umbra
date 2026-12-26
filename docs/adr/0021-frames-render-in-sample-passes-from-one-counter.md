@@ -39,20 +39,19 @@ Later decisions revise this one:
   the weight of every merge and fold of the film, instead of one count of
   passes per film. Each var declares how its plane folds. A partial film's
   chunks end on a pixel.
-- docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md. A
-  batch lasts about 100 ms. Its size follows the time its device measures
-  per pass, rather than a constant per kind of device. A CPU device renders
-  a batch tile by tile. An image rendered by one device is the same up to
+- docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md. A batch
+  lasts about 100 ms. Its size follows the time its device measures per pass,
+  rather than a constant per kind of device. A CPU device renders a batch one
+  image tile at a time. An image rendered by one device is the same up to
   rounding from run to run, no longer bit for bit.
 
-umbra's render pass renders a frame one render product at a time. Each
-product has its camera, its image, its render vars and its samples per
-pixel. Until this decision, a product's data window was split into tiles of
-64×64 pixels that devices took from one counter. Splitting the pixels makes
-every device's work a part of the image, final when it is rendered. But it
-fixes the order in which the image appears. It also leaves no room to
-decide, as the render goes, how many samples a pixel still needs. This
-decision splits the samples instead.
+umbra's render pass renders a frame one render product at a time. Each product
+has its camera, its image, its render vars and its samples per pixel. Until this
+decision, a product's data window was split into image tiles of 64×64 pixels
+that devices took from one counter. Splitting the pixels makes every device's
+work a part of the image, final when it is rendered. But it fixes the order in
+which the image appears. It also leaves no room to decide, as the render goes,
+how many samples a pixel still needs. This decision splits the samples instead.
 
 ## One counter of sample passes per render product
 
@@ -114,7 +113,7 @@ precision as it grows. The device keeps its film across the products and
 frames of a render. It reallocates the film only between products, when a
 data window or its vars need more than the film holds.
 
-Every render var is the mean of its samples, as it was in tiles: color,
+Every render var is the mean of its samples, as it was in image tiles: color,
 albedo, normal and depth alike. A pixel's value converges to the same value
 whatever device rendered its samples.
 
@@ -211,10 +210,10 @@ hands out only the others, as a local run's resumed counter does.
 
 ## Considered options
 
-- **Tiles of 64×64 pixels from one counter**, as before
-  (docs/adr/0014-frames-render-in-tiles-from-one-counter.md). Each tile is
-  final when rendered, and the merge only copies. But the image appears
-  tile by tile. How many samples a pixel gets is fixed before it renders.
+- **Image tiles of 64×64 pixels from one counter**, as before
+  (docs/adr/0014-frames-render-in-tiles-from-one-counter.md). Each image tile is
+  final when rendered, and the merge only copies. But the image appears one
+  image tile at a time. How many samples a pixel gets is fixed before it renders.
 - **Equal static shares of the passes, one per device.** The image would be
   identical bit for bit with several devices. But the fastest device would
   wait for the slowest. A GPU and a CPU differ by an order of magnitude or
@@ -227,9 +226,9 @@ hands out only the others, as a local run's resumed counter does.
 - **Devices adding their passes straight into the render buffers.** Devices
   would write host memory on every batch, across sockets and the PCIe bus.
   They would do so under a lock or atomics, while the others render.
-- **Tiles crossed with ranges of samples.** It would split both. The cost is
-  a merge that adds overlapping tiles and a counter over two dimensions.
-  Nothing yet needs both.
+- **Image tiles crossed with ranges of samples.** It would split both. The cost
+  is a merge that adds overlapping image tiles and a counter over two
+  dimensions. Nothing yet needs both.
 
 ## Consequences
 
@@ -247,5 +246,5 @@ hands out only the others, as a local run's resumed counter does.
 - The merge writes the render buffers once per product.
 - Every sample weighs 1, so the pixel filter must be non-negative. A filter
   with negative lobes would need signed weights.
-- The tile queue, its flags and the tiles' windows go. How evenly devices
-  finish depends on each kind of device's batch size.
+- The image tile queue, its flags and the image tiles' windows go. How evenly
+  devices finish depends on each kind of device's batch size.

@@ -106,10 +106,10 @@ Three more measurements chose the signal, on a 512 MiB file read with
    | an IO meter measures a phase: loading the stage, writing a product, writing a checkpoint | 10 ms |
    | a render node's devices render | 100 ms |
 
-   A CPU device reads the tiles of its textures through OpenImageIO while it
-   renders (docs/adr/0013-devices-render-from-their-own-memory.md). With
-   both at once, the sampler samples every 10 ms. With neither, its thread
-   does not exist. It runs with or without a terminal, and with `--quiet`.
+   A CPU device reads its texture tiles through OpenImageIO while it renders
+   (docs/adr/0013-devices-render-from-their-own-memory.md). With both at once,
+   the sampler samples every 10 ms. With neither, its thread does not exist. It
+   runs with or without a terminal, and with `--quiet`.
 6. **The live progress shows the larger share.** The machine sample that the
    progress reads holds the sampled time of the disk and of the network. The
    IO line's `disk … blocked` is the larger of the PSI share and the sampled

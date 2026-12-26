@@ -2,9 +2,9 @@
 
 Revised by docs/adr/0086-nothing-on-the-hot-path-waits.md. Nothing on the hot
 path waits: it takes no lock and does no IO either, and on the CPU no two
-threads write one variable. The exception below for the CPU's texture caches
-is gone. A path whose tile is missing is set aside, and the tile is read off
-the hot path.
+threads write one variable. The exception below for the CPU's texture caches is
+gone. A path whose texture tile is missing is set aside, and the texture tile is
+read off the hot path.
 
 The hot path is the integrator: the work a render repeats for every sample.
 It runs on the CPU and on the GPU, and covers these steps:
@@ -54,7 +54,7 @@ around.
 - A library call on the hot path that allocates, and cannot be avoided, is
   an exception. The call site marks it (`__rtsan::ScopedDisabler`) and says
   why. The known exceptions are the CPU's texture caches:
-  - OpenImageIO's cache allocates a tile, under a lock, on each miss;
+  - OpenImageIO's cache allocates a texture tile, under a lock, on each miss;
   - Ptex's cache (`PtexCache`, #61) does the same for a face's data.
 
   A larger cache makes misses rarer, but not absent. The GPU path uploads

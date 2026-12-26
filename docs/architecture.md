@@ -268,9 +268,9 @@ ways:
 | | A CPU device | A GPU device |
 | --- | --- | --- |
 | What is slow | Reading memory outside a core's caches | Threads of one group that do different things |
-| How the paths are cut | The batch is cut into tiles, small squares of pixels. One thread takes a tile through every pass of the batch. | The batch is cut into waves of at most 2²⁰ paths |
+| How the paths are cut | The batch is cut into image tiles, small squares of pixels. One thread takes an image tile through every pass of the batch. | The batch is cut into waves of at most 2²⁰ paths |
 | Where the paths lie | In a buffer of each thread, small enough for its caches | In arrays of a fixed size, allocated at the first render |
-| What runs a stage | The thread that has the tile | One OptiX launch, over all the paths that wait for the stage |
+| What runs a stage | The thread that has the image tile | One OptiX launch, over all the paths that wait for the stage |
 | Owner | `src/device/cpu/render.h`, `src/device/cpu/paths.h` | `src/device/gpu/backend/paths.h` |
 
 Both share out the passes by the same rules (`include/umbra/contract/pass/`):
@@ -762,7 +762,7 @@ differ in how they trace rays and how they split a batch
 | | CPU device | GPU device |
 | --- | --- | --- |
 | Acceleration structures | Embree's BVHs | OptiX's GAS and IAS |
-| How a batch is split | Into square tiles of the data window (`kTileSize`), which oneTBB hands to the threads of the device's arena. A thread renders every pass of the batch in its tile. | Into waves of paths, over the whole data window |
+| How a batch is split | Into square image tiles of the data window (`kTileSize`), which oneTBB hands to the threads of the device's arena. A thread renders every pass of the batch in its image tile. | Into waves of paths, over the whole data window |
 | Paths carried at once | 1024 per thread, in a buffer that fits in the core's L2 cache | 2²⁰, in arrays of the GPU's memory, allocated at the first render |
 | One stage | A loop of the thread over its paths | An OptiX launch over the paths still going |
 | Owner | `src/device/cpu/paths.h` | `src/device/gpu/backend/paths.h` |
@@ -2868,10 +2868,10 @@ What a render needs is allocated off the hot path, at one of three times:
 - between two batches: the list of the ranges of passes that a film holds,
   which grows as the film gains them.
 
-On a CPU device, the hot path is the render of a tile, from its first pixel to
-its last. That function and every function that it calls are
-`[[clang::nonblocking]]` (`src/device/cpu/render.cc`). To hand a batch's tiles
-out to the threads is outside the hot path
+On a CPU device, the hot path is the render of an image tile, from its first
+pixel to its last. That function and every function that it calls are
+`[[clang::nonblocking]]` (`src/device/cpu/render.cc`). To hand a batch's image
+tiles out to the threads is outside the hot path
 ([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
 
 Two checks enforce the rule. Neither sees a page fault, or a variable that

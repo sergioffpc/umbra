@@ -20,15 +20,15 @@
 // (docs/adr/0013-devices-render-from-their-own-memory.md). The rate of the
 // whole CPU is then about that of this device, times the number of nodes.
 //
-// BM_RenderTiles times the same renders over tiles of 8, 16, 32 and 64 pixels a
-// side, in frames of 1080p and 4K. A tile is the square of pixels that one
-// thread renders before it takes another (src/device/cpu/render.h). kTileSize
-// is chosen from these cases
+// BM_RenderTiles times the same renders over image tiles of 8, 16, 32 and 64
+// pixels a side, in frames of 1080p and 4K. An image tile is the square of
+// pixels that one thread renders before it takes another
+// (src/device/cpu/render.h). kTileSize is chosen from these cases
 // (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md). They
 // run in the full suite only. The two scenes show the two sides of the choice:
 //
 // - The rays of the plane cost little, so the plane shows what it costs to hand
-//   out the tiles and to write the film.
+//   out the image tiles and to write the film.
 // - The rays of the cloud often read what the caches do not hold, so the cloud
 //   shows what is gained by tracing neighboring rays together.
 //
@@ -100,7 +100,7 @@ BENCHMARK(BM_CommitPlane)->Apply(bench::Micro);
 // A device of node 0, or the error that says why it could not be made.
 using MadeDevice = std::expected<std::unique_ptr<CpuDevice>, base::core::Error>;
 
-// Makes a new device of node 0 that holds `scene`, with tiles of side
+// Makes a new device of node 0 that holds `scene`, with image tiles of side
 // `tile_size`.
 MadeDevice MakeCommitted(pipeline::RenderedScene scene,
                          std::int32_t tile_size) {
@@ -118,11 +118,11 @@ MadeDevice MakeCommitted(pipeline::RenderedScene scene,
   return device;
 }
 
-// The device of node 0 that holds `scene`, with tiles of side `tile_size`.
-// The device is made and committed at its first use, and kept for every later
-// case. So no case times the commit, and a case renders from memory that its
-// warm-up has touched. The device is never destroyed. A device torn down after
-// main returns would outlive the teardown of oneTBB and Embree.
+// The device of node 0 that holds `scene`, with image tiles of side
+// `tile_size`. The device is made and committed at its first use, and kept for
+// every later case. So no case times the commit, and a case renders from memory
+// that its warm-up has touched. The device is never destroyed. A device torn
+// down after main returns would outlive the teardown of oneTBB and Embree.
 const MadeDevice& CommittedDevice(pipeline::RenderedScene scene,
                                   std::int32_t tile_size) {
   static auto* const devices =
@@ -137,7 +137,7 @@ const MadeDevice& CommittedDevice(pipeline::RenderedScene scene,
 }
 
 // Times the render throughput case `state` names on the device that holds
-// `scene`, with tiles of side `tile_size`.
+// `scene`, with image tiles of side `tile_size`.
 void RenderOnTiles(benchmark::State& state, pipeline::RenderedScene scene,
                    std::int32_t tile_size) {
   const MadeDevice& device = CommittedDevice(scene, tile_size);
@@ -148,7 +148,7 @@ void RenderOnTiles(benchmark::State& state, pipeline::RenderedScene scene,
   pipeline::RenderThroughput(state, **device);
 }
 
-// Measures the render throughput of the device of node 0, with tiles of
+// Measures the render throughput of the device of node 0, with image tiles of
 // kTileSize, over `scene`.
 void BM_Render(benchmark::State& state, pipeline::RenderedScene scene) {
   RenderOnTiles(state, scene, kTileSize.x());
@@ -159,7 +159,7 @@ BENCHMARK_CAPTURE(BM_Render, cloud, pipeline::RenderedScene::kCloud)
     ->Apply(pipeline::RenderThroughputCases);
 
 // Registers BM_RenderTiles/`name`, which renders `scene` over each side of
-// tile. The arguments are RenderThroughput's, then the side.
+// image tile. The arguments are RenderThroughput's, then the side.
 void RegisterTileCases(std::string_view name, pipeline::RenderedScene scene) {
   benchmark::RegisterBenchmark(
       "BM_RenderTiles/" + std::string(name),

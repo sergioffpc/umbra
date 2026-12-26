@@ -20,9 +20,9 @@ time, and may take a lock that every thread shares. The same is true of a
 lock itself, and of a read from a file. A thread that waits renders nothing.
 The more threads a machine has, the more of them wait for the same thing.
 
-ADR 0003 also allowed one exception: a texture cache that misses a tile reads
-it from its file, under a lock, in the middle of shading. That exception is
-the worst of these waits. A file on a network mount may take milliseconds to
+ADR 0003 also allowed one exception: a texture cache that misses a texture tile
+reads it from its file, under a lock, in the middle of shading. That exception
+is the worst of these waits. A file on a network mount may take milliseconds to
 answer, the time of thousands of rays.
 
 No device reads a texture yet. So the rule costs no rewrite now, and the
@@ -49,9 +49,9 @@ path.
 
 Two things are allowed:
 
-- **The film's planes on the CPU.** The threads of a device write one film,
-  each the pixels of its own tiles. Two tiles may share a cache line at their
-  edge. A pixel is written once per batch, after all its samples, so the
+- **The film's planes on the CPU.** The threads of a device write one film, each
+  the pixels of its own image tiles. Two image tiles may share a cache line at
+  their edge. A pixel is written once per batch, after all its samples, so the
   line rarely moves.
 - **`atomicAdd` on a GPU.** Thousands of threads append paths to one queue,
   and an atomic addition gives each its place. No thread waits for another to
@@ -59,36 +59,41 @@ Two things are allowed:
 
 ## Textures
 
-A CPU device still reads textures through caches of tiles in its node's
+A texture's file is cut into small squares of texels, its texture tiles. A
+texture cache reads and holds whole texture tiles, so a path that needs one
+texel brings its neighbors into memory too.
+
+A CPU device still reads textures through caches of texture tiles in its node's
 memory, so a scene's textures may be larger than that memory. What changes is
 what a miss does:
 
-1. The hot path looks a tile up only among those already in memory.
-2. When the tile is missing, the path records which one it needs, in memory
-   allocated beforehand. The path is set aside, and the thread goes on with
-   the others.
-3. Off the hot path, the missing tiles are read. There, a read may allocate,
-   lock and wait.
-4. The paths set aside then run the same step again, with their tiles in
+1. The hot path looks a texture tile up only among those already in memory.
+2. When the texture tile is missing, the path records which one it needs, in
+   memory allocated beforehand. The path is set aside, and the thread goes on
+   with the others.
+3. Off the hot path, the missing texture tiles are read. There, a read may
+   allocate, lock and wait.
+4. The paths set aside then run the same step again, with their texture tiles in
    memory.
 
-A path set aside gives the same sample as one that found its tile. It never
-takes a coarser level of the texture in its place. So the image does not
+A path set aside gives the same sample as one that found its texture tile. It
+never takes a coarser level of the texture in its place. So the image does not
 depend on what the cache held.
 
-A presence program (ADR 0047) reads its texture while a ray traverses the
-scene. When its tile is missing, the ray is abandoned and its path set aside.
+A presence program (ADR 0047) reads its texture while a ray traverses the scene.
+When its texture tile is missing, the ray is abandoned and its path set aside.
 The ray is traced again from its start. ADR 0047's random choice is a hash of
 the sample and of the surface, so the ray makes the same choices again.
 
 #105 settles the rest, with the first texture read:
 
-- how a lookup asks only for tiles in memory. OpenImageIO's `TextureSystem`
-  reads a missing tile inside the call that samples the texture;
-- who reads the tiles, and when: the device's own threads between two waves
-  of paths, or other threads;
-- how a tile stays in memory until the paths that wait for it have run, so
-  that two paths do not evict each other's tiles forever.
+- how a lookup asks only for texture tiles in memory. OpenImageIO's
+  `TextureSystem` reads a missing texture tile inside the call that samples the
+  texture;
+- who reads the texture tiles, and when: the device's own threads between two
+  waves of paths, or other threads;
+- how a texture tile stays in memory until the paths that wait for it have run,
+  so that two paths do not evict each other's texture tiles forever.
 
 #61 follows the same scheme for `PtexCache`. A GPU holds each texture whole
 (ADR 0013), and has no miss.
@@ -117,8 +122,8 @@ the failed assertion, which ends the process
 - **Hold every texture whole, as a GPU does.** Nothing could miss. But a scene
   whose textures exceed a NUMA node's memory would not render, and production
   scenes do.
-- **Read a coarser level when a tile is missing.** No path would wait. But the
-  image would depend on what the cache held.
+- **Read a coarser level when a texture tile is missing.** No path would wait.
+  But the image would depend on what the cache held.
 
 ## Consequences
 

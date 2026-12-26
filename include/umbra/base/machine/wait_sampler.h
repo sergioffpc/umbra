@@ -41,8 +41,8 @@
 //   the devices, while they render      100 ms
 //
 // The phases are loading the stage, writing a product and writing a checkpoint.
-// The devices need one because a CPU device reads the tiles of its textures
-// from their files while it renders
+// The devices need one because a CPU device reads its texture tiles from their
+// files while it renders
 // (docs/adr/0013-devices-render-from-their-own-memory.md). With spans of both
 // kinds open, the sampler looks every 10 ms. With none open, its thread does
 // not exist. All this is the same whether or not a terminal shows the progress.

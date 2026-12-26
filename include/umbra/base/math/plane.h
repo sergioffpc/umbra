@@ -35,7 +35,7 @@
 //      y, the row
 //
 // Columns and rows may be negative, in a window that shows more than the image
-// (an overscan). The size of a tile, a square of pixels, is a vector in
+// (an overscan). The size of an image tile, a square of pixels, is a vector in
 // integers.
 //
 // A pair of numbers that is not geometry, such as the chromaticity of a color,

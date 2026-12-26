@@ -15,12 +15,11 @@ has one CPU device. It implements the `Device` interface of
    quickly what a ray meets (`bvh.h`).
 2. **Batch.** To render an image, the device takes a few sample passes at a
    time. A sample pass is one sample of every pixel. It cuts the image into
-   small squares, the tiles, and each of its threads renders one tile after
-   another (`render.h`).
-3. **Tile.** A thread follows about a thousand paths of light at once. It
-   takes all of them through one step before the next: start at the camera,
-   find what each ray meets, shade it, test the shadow rays (`paths.h`,
-   `stages.h`).
+   small squares, the image tiles, and each of its threads renders one image
+   tile after another (`render.h`).
+3. **Image tile.** A thread follows about a thousand paths of light at once. It
+   takes all of them through one step before the next: start at the camera, find
+   what each ray meets, shade it, test the shadow rays (`paths.h`, `stages.h`).
 4. **Ray.** To find what a ray meets, the device calls Embree, Intel's ray
    tracing library for CPUs (`trace.h`).
 5. **Film.** The mean of each pixel's samples goes into the device film. At
@@ -75,16 +74,16 @@ Sources (`src/device/cpu/`):
 - `paths.h`: the paths that a thread has under way, and the rays that they
   wait for. It owns the wavefront stages, the structure of arrays, and the
   size of a thread's buffer.
-- `stages.h`: the render of one tile through the wavefront stages, on the hot
-  path.
-- `render.h`: the device's render state and its render. It owns the tile.
+- `stages.h`: the render of one image tile through the wavefront stages, on the
+  hot path.
+- `render.h`: the device's render state and its render. It owns the image tile.
   - The render state is everything that the batches read, made on the arena:
     the copies and BVHs, the film, the sampler's cache, the spectral tables,
     the threads' buffers of paths, and the inputs of the batch. It also holds
     the device's `BatchSize`, which keeps its time per sample for the whole
     run.
-  - The render takes batches of about `kBatchTarget`, and cuts each into tiles
-    of `kTileSize` pixels a side. The code within a tile is
+  - The render takes batches of about `kBatchTarget`, and cuts each into image
+    tiles of `kTileSize` pixels a side. The code within an image tile is
     `[[clang::nonblocking]]`.
   - The render copies its film into the host's once at the end. It also copies
     it after a batch when a `CopyRequest` asks, and on a render node before it

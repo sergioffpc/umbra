@@ -1,8 +1,8 @@
 # Opacity is decided in traversal by a presence program
 
 Revised by docs/adr/0086-nothing-on-the-hot-path-waits.md. ADR 0003 has no
-exception for texture misses any more. When a presence program misses a tile,
-its ray is abandoned, and traced again once the tile is in memory.
+exception for texture misses any more. When a presence program misses a texture
+tile, its ray is abandoned, and traced again once the texture tile is in memory.
 
 It is decided and not built. Every surface is opaque to every ray.
 

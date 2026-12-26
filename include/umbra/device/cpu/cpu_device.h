@@ -144,17 +144,17 @@ struct Hit {
   std::optional<contract::prim::MaterialId> material;
 };
 
-// The size of a tile, in pixels across and down. A tile is the square of pixels
-// that one thread renders before it takes another (src/device/cpu/render.h).
-// The size is a balance:
-// - a larger tile is handed out less often, and each hand-out costs time;
-// - a smaller tile keeps its pixels, and the boxes that its rays meet, in the
-//   caches close to the core. It also leaves less work to wait for when one
-//   tile takes long.
+// The size of an image tile, in pixels across and down. An image tile is the
+// square of pixels that one thread renders before it takes another
+// (src/device/cpu/render.h). The size is a balance:
+// - a larger image tile is handed out less often, and each hand-out costs time;
+// - a smaller image tile keeps its pixels, and the boxes that its rays meet, in
+//   the caches close to the core. It also leaves less work to wait for when one
+//   image tile takes long.
 //
 // The value is measured. BM_RenderTiles
-// (benchmarks/device/cpu/cpu_device_benchmark.cc) renders with tiles of 8 to 64
-// pixels.
+// (benchmarks/device/cpu/cpu_device_benchmark.cc) renders with image tiles of 8
+// to 64 pixels.
 inline constexpr base::math::Vector2i<base::math::Raster> kTileSize(16, 16);
 
 // The CPU device of a NUMA node, named "cpu<node>". Its threads run on the
@@ -177,11 +177,11 @@ inline constexpr base::math::Vector2i<base::math::Raster> kTileSize(16, 16);
 //    (include/umbra/render/backend/light/emitter.h).
 //
 // Render. The device takes a batch of sample passes, renders it, and takes
-// another until none is left. It cuts the image into tiles, and each of its
-// threads renders one tile after another. For each sample, a thread follows one
-// path of light, which starts at the camera and goes from surface to surface
-// (include/umbra/render/backend/integrator/indirect_light.h). Each pixel is the
-// mean of its samples. A sample gives these:
+// another until none is left. It cuts the image into image tiles, and each of
+// its threads renders one image tile after another. For each sample, a thread
+// follows one path of light, which starts at the camera and goes from surface
+// to surface (include/umbra/render/backend/integrator/indirect_light.h). Each
+// pixel is the mean of its samples. A sample gives these:
 // - the color is the light that the path finds, in CIE XYZ, with an alpha of 1;
 // - the albedo is the base color of the first thing that the camera ray meets,
 //   in ACEScg;
@@ -209,9 +209,9 @@ class CpuDevice final : public pipeline::Device {
   // pool, knows of the node. Otherwise they may run on every core, as on a
   // machine without NUMA.
   //
-  // Its tiles are `tile_size` pixels across and down, at least 1 each way. The
-  // image is the same at any size, up to rounding, so only a benchmark or a
-  // test has a reason to give one.
+  // Its image tiles are `tile_size` pixels across and down, at least 1 each
+  // way. The image is the same at any size, up to rounding, so only a benchmark
+  // or a test has a reason to give one.
   explicit CpuDevice(
       base::identity::NumaNode node,
       base::math::Vector2i<base::math::Raster> tile_size = kTileSize);

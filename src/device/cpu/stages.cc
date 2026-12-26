@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The wavefront stages of a CPU device: how one thread takes the paths of a
-// tile from the camera to the film. src/device/cpu/paths.h explains the stages,
-// and what each reads and writes. src/render/backend/integrator/README.md
-// explains the light that they compute.
+// The wavefront stages of a CPU device: how one thread takes the paths of an
+// image tile from the camera to the film. src/device/cpu/paths.h explains the
+// stages, and what each reads and writes.
+// src/render/backend/integrator/README.md explains the light that they compute.
 //
-// How a thread renders a tile:
+// How a thread renders an image tile:
 //
-// 1. RenderTile cuts the tile into blocks of at most kPixelsPerBlock pixels. A
-//    tile of kTileSize is one block.
+// 1. RenderTile cuts the image tile into blocks of at most kPixelsPerBlock
+//    pixels. An image tile of kTileSize is one block.
 // 2. RenderBlock sets the block's sums to zero. Then it renders the batch's
 //    passes in waves. A wave takes as many passes as the buffer has room for.
 // 3. Stage 1 starts the wave's paths at the camera. The paths of the first pass
@@ -37,9 +37,9 @@
 // it drops.
 //
 // The order of the samples. A pixel adds its samples in the order of their
-// passes, whatever the tiles and the waves. Floats round, and a sum depends on
-// the order in which its terms are added. So the same order gives the same
-// image at any size of tile.
+// passes, whatever the image tiles and the waves. Floats round, and a sum
+// depends on the order in which its terms are added. So the same order gives
+// the same image at any size of image tile.
 
 #include "stages.h"
 
@@ -84,12 +84,12 @@
 namespace umbra::device::cpu::internal {
 namespace {
 
-// The pixels a thread renders at once: some of a tile's pixels, in the order
-// of PixelOf.
+// The pixels a thread renders at once: some of an image tile's pixels, in the
+// order of PixelOf.
 struct Block {
-  // The tile the pixels belong to.
+  // The image tile the pixels belong to.
   contract::product::PixelWindow tile;
-  // The first pixel, counted in the tile's order.
+  // The first pixel, counted in the image tile's order.
   std::uint32_t first = 0;
   // How many pixels there are, at most kPixelsPerBlock.
   std::uint32_t pixels = 0;
@@ -125,14 +125,14 @@ static_assert(kPacketWidth * kPacketHeight == base::bridge::embree::kPacketRays,
 
 // The pixel at `position` in `block`, counted from the block's first pixel.
 //
-// A tile's order takes two rows at a time, in packets of 4 × 2 pixels from
-// left to right, each packet row by row:
+// An image tile's order takes two rows at a time, in packets of 4 × 2 pixels
+// from left to right, each packet row by row:
 //
 //   0 1 2 3   8  9 10 11
 //   4 5 6 7  12 13 14 15
 //
-// So each 8 consecutive pixels are neighbors, and their camera rays
-// make a packet. Two kinds of pixels are taken row by row instead: those of a
+// So each 8 consecutive pixels are neighbors, and their camera rays make a
+// packet. Two kinds of pixels are taken row by row instead: those of an image
 // tile whose width is no multiple of 4, and the last row of an odd height.
 Pixel PixelOf(const Block& block, std::uint32_t position)
     [[clang::nonblocking]] {

@@ -167,9 +167,9 @@ Some cases need a word here. Their files explain the rest:
   its time waiting. Set against `BM_Render` of each device alone, it shows
   whether the CPU pays for itself beside the GPU. The threshold of the
   `device-share` hint comes from it (`src/contract/metric/device_hints.cc`).
-- **`BM_RenderTiles`** (`benchmarks/device/cpu/cpu_device_benchmark.cc`) runs
-  in the full suite only. It is `BM_Render` of a CPU device with tiles of 8,
-  16, 32 and 64 pixels a side, at 1080p and 4K. A tile is the square of
+- **`BM_RenderTiles`** (`benchmarks/device/cpu/cpu_device_benchmark.cc`) runs in
+  the full suite only. It is `BM_Render` of a CPU device with image tiles of 8,
+  16, 32 and 64 pixels a side, at 1080p and 4K. An image tile is the square of
   pixels that one thread renders before it takes another. `kTileSize` is set
   from this case, on a machine with nothing else running.
 - **`BM_PassTail`** (`benchmarks/device/pipeline/device_benchmark.cc`) times

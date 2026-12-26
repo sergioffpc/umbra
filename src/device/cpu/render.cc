@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // How a CPU device renders the sample passes of a product, one batch after
-// another. src/device/cpu/render.h explains batches and tiles.
-// src/device/cpu/stages.h says what a thread does within a tile.
+// another. src/device/cpu/render.h explains batches and image tiles.
+// src/device/cpu/stages.h says what a thread does within an image tile.
 //
 // How the device renders:
 //
@@ -18,16 +18,17 @@
 //    c. It makes one buffer of paths per thread of the arena, at the first
 //       render. So a batch allocates nothing.
 //    d. It copies the product's camera model, film layout, window and frame
-//       number into the inputs that the tiles read.
+//       number into the inputs that the image tiles read.
 //    It logs on which node each thing that it allocates lies.
 // 3. RenderBatches takes batches from the counter. Each should last about
 //    contract::pass::kBatchTarget (include/umbra/contract/pass/batch_size.h).
 //    It writes the passes of the batch into the inputs.
-// 4. oneTBB hands the tiles of the window out to the threads of the arena. A
-//    thread gets a rectangle of tiles that lie side by side. A thread that has
-//    none left takes some of another's, which is called stealing.
-// 5. Each thread renders its tiles in its own buffer of paths, which it finds
-//    by its index in the arena.
+// 4. oneTBB hands the image tiles of the window out to the threads of the
+//    arena. A thread gets a rectangle of image tiles that lie side by side. A
+//    thread that has none left takes some of another's, which is called
+//    stealing.
+// 5. Each thread renders its image tiles in its own buffer of paths, which it
+//    finds by its index in the arena.
 // 6. Between batches, contract::film::FilmHandOff decides whether the device
 //    film goes to the host's film, with the ranges of the passes that it holds.
 //    It does at these times:
@@ -74,20 +75,20 @@
 namespace umbra::device::cpu::internal {
 namespace {
 
-// A range of a data window's tiles: rows and columns of the window's grid
-// of tiles, numbered from the top left tile.
+// A range of a data window's image tiles: rows and columns of the window's grid
+// of image tiles, numbered from the top left image tile.
 using TileRange = tbb::blocked_range2d<std::int32_t>;
 
-// The number of tiles `tile_size` pixels long that cover `pixels` pixels.
-// The last tile covers pixels only in part when `tile_size` does not divide
-// them. It is 0 for no pixel.
+// The number of image tiles `tile_size` pixels long that cover `pixels` pixels.
+// The last image tile covers pixels only in part when `tile_size` does not
+// divide them. It is 0 for no pixel.
 std::int32_t TilesAcross(std::int32_t pixels, std::int32_t tile_size) {
   return pixels <= 0 ? 0 : ((pixels - 1) / tile_size) + 1;
 }
 
-// The pixels of the tile at `row` and `column` of the grid of tiles over
-// `window`, of size `tile_size`. The tile is cut at the window's right and
-// bottom edges.
+// The pixels of the image tile at `row` and `column` of the grid of image tiles
+// over `window`, of size `tile_size`. The image tile is cut at the window's
+// right and bottom edges.
 contract::product::PixelWindow TileAt(
     const contract::product::PixelWindow& window,
     const base::math::Vector2i<base::math::Raster>& tile_size, std::int32_t row,
@@ -104,9 +105,9 @@ contract::product::PixelWindow TileAt(
   };
 }
 
-// Renders the batch's samples of the tiles of `tiles`, one after another.
-// It renders into `film`, the planes of `state`'s device film. `paths` is
-// the calling thread's path buffer.
+// Renders the batch's samples of the image tiles of `tiles`, one after another.
+// It renders into `film`, the planes of `state`'s device film. `paths` is the
+// calling thread's path buffer.
 void RenderTiles(const RenderState& state, PathBuffer& paths,
                  std::span<float> film, const TileRange& tiles)
     [[clang::nonblocking]] {
@@ -224,8 +225,8 @@ contract::pass::RayCounts TakeRays(const RenderState& state) {
 std::unique_ptr<RenderState> MakeRenderState(
     std::string_view name, base::math::Vector2i<base::math::Raster> tile_size) {
   UMBRA_ASSERT(tile_size.x() > 0 && tile_size.y() > 0,
-               "a device's tile size is kTileSize, or one its maker chose, "
-               "which CpuDevice requires to be at least 1");
+               "a device's image tile size is kTileSize, or one its maker "
+               "chose, which CpuDevice requires to be at least 1");
   auto state = std::make_unique<RenderState>();
   state->tile_size = tile_size;
   LogNode(name, "render state", state.get());
@@ -259,8 +260,8 @@ std::expected<void, base::core::Error> RenderBatches(
       state.batch_size, *passes.log,
       [&](const contract::film::PassBatch& batch)
           -> std::expected<void, base::core::Error> {
-        // Between two batches. The tiles read the batch's passes and counts
-        // from the device's render state, not from this thread's stack.
+        // Between two batches. The image tiles read the batch's passes and
+        // counts from the device's render state, not from this thread's stack.
         hand_off.Rendering(batch);
         state.inputs.passes = batch;
         state.inputs.counts = {

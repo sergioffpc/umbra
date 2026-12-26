@@ -38,11 +38,10 @@ inline constexpr std::string_view kDefaultColorSpace = "lin_rec709_scene";
 [[nodiscard]] std::expected<void, base::core::Error> ConvertColorToAcescg(
     const pxr::TfToken& color_space, std::span<float> rgb);
 
-// Whether the texels of `file` are sRGB, by USD's convention. They are when
-// the file's metadata says so. Without metadata, they are when the file is
-// 8-bit with 3 or 4 channels. For a UDIM set, the first tile tells. Opens
-// the file's header, so it is not cheap. False when the file does not
-// open.
+// Whether the texels of `file` are sRGB, by USD's convention. They are when the
+// file's metadata says so. Without metadata, they are when the file is 8-bit
+// with 3 or 4 channels. For a UDIM set, the first UDIM tile tells. Opens the
+// file's header, so it is not cheap. False when the file does not open.
 [[nodiscard]] bool IsSrgb(const std::string& file);
 
 // The color space of the texels of the texture `file`, by its name in the

@@ -171,8 +171,8 @@ class Stage {
     added.instances = light.instances;
   }
 
-  // The X, Y and Z of every pixel of a square image of `side` pixels. The
-  // image is seen from `view`, with `samples` samples per pixel. The device's
+  // The X, Y and Z of every pixel of a square image of `side` pixels. The image
+  // is seen from `view`, with `samples` samples per pixel. The device's image
   // tiles are `tile_size` pixels a side.
   [[nodiscard]] std::vector<float> Render(
       const View& view, std::int32_t side, std::uint32_t samples,
@@ -650,10 +650,10 @@ TEST_F(CpuPathTracerTest, ShowsTheFrontOfALight) {
   EXPECT_THAT(back.Render(view, kSide, 16), testing::Each(0.0F));
 }
 
-// The image is the same whatever the tile size. The wavefront stages cut a
-// tile into blocks and waves. A pixel adds its samples in the same order
-// whatever the cut. The case renders one scene with tiles of 1, 7,
-// kTileSize and 33 pixels, against tiles of 64.
+// The image is the same whatever the image tile size. The wavefront stages cut
+// an image tile into blocks and waves. A pixel adds its samples in the same
+// order whatever the cut. The case renders one scene with image tiles of 1, 7,
+// kTileSize and 33 pixels, against image tiles of 64.
 TEST_F(CpuPathTracerTest, IsTheSameImageWhateverTheTileSize) {
   Stage stage;
   stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
@@ -670,13 +670,14 @@ TEST_F(CpuPathTracerTest, IsTheSameImageWhateverTheTileSize) {
 }
 
 // A camera ray meets the same thing whatever the rays traced with it
-// (src/device/cpu/trace.h, IntersectPacket). The case is two turned squares,
-// a sphere light, a cylinder light and the empty space around them, at one
-// sample per pixel. So the rays of one packet meet squares, meet lights and
-// miss. Tiles of one pixel trace each ray alone, with 7 lanes unused. Tiles
-// of 5, 7 and 13 pixels leave some lanes of their last packet unused. Tiles
-// of 16 pixels fill packets of 4 × 2 pixels, but for the tiles at the image's
-// edge. A tile of 64 holds the whole image, 45 pixels wide, row by row.
+// (src/device/cpu/trace.h, IntersectPacket). The case is two turned squares, a
+// sphere light, a cylinder light and the empty space around them, at one sample
+// per pixel. So the rays of one packet meet squares, meet lights and miss.
+// Image tiles of one pixel trace each ray alone, with 7 lanes unused. Image
+// tiles of 5, 7 and 13 pixels leave some lanes of their last packet unused.
+// Image tiles of 16 pixels fill packets of 4 × 2 pixels, but for the image
+// tiles at the image's edge. An image tile of 64 holds the whole image, 45
+// pixels wide, row by row.
 TEST_F(CpuPathTracerTest, MeetsTheSameAloneAndInAPacket) {
   Stage stage;
   stage.AddSquare(InWorld::Scaling(0.3, 0.3, 0.3) * Turn(0.4, 0.3) *

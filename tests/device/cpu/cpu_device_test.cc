@@ -9,10 +9,10 @@
 //   failure stops the run.
 // - A hit has a normal of unit length even before a trace fills it in, as every
 //   normal has.
-// - An image is the same whatever the size of the tiles that it is cut into.
-//   The tiles need not divide the image, and the window of pixels may start
-//   outside it. A pixel that no tile held would have no sample. A pixel that
-//   two tiles held might be written by two threads at once.
+// - An image is the same whatever the size of the image tiles that it is cut
+//   into. The image tiles need not divide the image, and the window of pixels
+//   may start outside it. A pixel that no image tile held would have no sample.
+//   A pixel that two image tiles held might be written by two threads at once.
 // - The bytes that the device holds, split by kind, add up to all the bytes
 //   that it holds. Each kind that the scene uses is counted under its own name.
 //
@@ -170,8 +170,8 @@ DepthFilm RenderDepthOn(CpuDevice& device) {
   return film;
 }
 
-// Returns the depth of the triangle, rendered alone by a device with tiles
-// of `tile_size` pixels a side.
+// Returns the depth of the triangle, rendered alone by a device with image
+// tiles of `tile_size` pixels a side.
 DepthFilm RenderDepth(std::int32_t tile_size) {
   const LeaningTriangle scene;
   CpuDevice device(base::identity::NumaNode{0}, {tile_size, tile_size});
@@ -180,10 +180,10 @@ DepthFilm RenderDepth(std::int32_t tile_size) {
   return RenderDepthOn(device);
 }
 
-// Tiles of any side render every pixel of the data window, with every
-// sample. Four sides give one image, up to rounding: one tile that holds the
-// whole window, tiles of 7 and of kTileSize, which do not divide it, and
-// single pixels.
+// Image tiles of any side render every pixel of the data window, with every
+// sample. Four sides give one image, up to rounding: one image tile that holds
+// the whole window, image tiles of 7 and of kTileSize, which do not divide it,
+// and single pixels.
 TEST(CpuDeviceRenderTest, IsTheSameImageWhateverTheTileSize) {
   const auto embree = base::bridge::embree::Initialize();
   ASSERT_TRUE(embree.has_value()) << embree.error().message();

@@ -144,16 +144,25 @@ holds as many passes as the device renders in about 100 ms. Between two
 batches, off the hot path, the device may copy its device film or stop
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 _Owner:_ `include/umbra/contract/pass/batch_size.h`
-_Avoid:_ tile, which is the part of a batch one CPU thread renders
+_Avoid:_ image tile, which is the part of a batch one CPU thread renders
 
-**Tile**:
-A tile is a square of pixels of a batch's data window. One thread of a CPU
-device renders a tile through every pass of the batch, then takes another.
-Tiles exist only inside a device. Devices share passes, never tiles, and a GPU
-has no tiles
+**Image tile**:
+An image tile is a square of pixels of a batch's data window. One thread of a
+CPU device renders an image tile through every pass of the batch, then takes
+another. Image tiles exist only inside a device. Devices share passes, never
+image tiles, and a GPU has no image tiles
 (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 _Owner:_ `src/device/cpu/render.h`
-_Avoid:_ bucket; tile for a batch
+_Avoid:_ tile alone, which may be a texture tile or a UDIM tile; bucket; image
+tile for a batch
+
+**Texture tile**:
+A texture tile is a block of neighboring texels that a texture cache reads from
+the texture's file at once. A CPU device holds the texture tiles that its paths
+need in its own memory. A GPU holds each texture whole, and reads no texture
+tiles (docs/adr/0013-devices-render-from-their-own-memory.md).
+_Owner:_ `docs/adr/0086-nothing-on-the-hot-path-waits.md`
+_Avoid:_ tile alone, which may be an image tile or a UDIM tile
 
 **Hot path**:
 The hot path is the integrator: what a device repeats for every sample. It
@@ -169,8 +178,8 @@ _Owner:_ `include/umbra/base/core/single_source.h`
 The wavefront path tracer is umbra's integrator. It splits a path tracer into
 wavefront stages joined by path queues. Each wavefront stage processes a whole
 path queue at a time. A GPU device runs one wavefront over the whole data
-window. A CPU device runs one in each thread, over a tile. The math of a path
-is the same code on both
+window. A CPU device runs one in each thread, over an image tile. The math of a
+path is the same code on both
 (docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md,
 docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 _Owner:_ `src/device/cpu/paths.h`
@@ -193,8 +202,8 @@ A path queue holds the paths waiting for a wavefront stage, each with its
 state. A path's state is its ray, path throughput, wavelengths and bounce.
 Path queues live in the device's own memory, and are allocated outside the hot
 path. On a GPU, path queues have a fixed capacity, and the whole device shares
-them. On a CPU, each thread has a buffer of its own, which holds a tile's
-paths
+them. On a CPU, each thread has a buffer of its own, which holds an image
+tile's paths
 (docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md,
 docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 _Owner:_ `src/device/gpu/backend/paths.h`
@@ -2339,9 +2348,9 @@ Unified Communication X: a library of communication over RDMA and other fast
 networks.
 
 **UDIM**:
-U dimension: a texture split into tiles of 1 × 1 in UV space. The tile at
-(u, v) is numbered 1001 + u + 10 v. A `<UDIM>` token in the texture's path
-names the tiles' files.
+U dimension: a texture split into UDIM tiles of 1 × 1 in UV space. The UDIM
+tile at (u, v) is numbered 1001 + u + 10 v. A `<UDIM>` token in the texture's
+path names the UDIM tiles' files.
 
 **USD**:
 Universal Scene Description: Pixar's scene format and its library, OpenUSD.
