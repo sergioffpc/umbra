@@ -82,6 +82,15 @@
 //
 // A device of the comparison may add up the waits of several render nodes. Its
 // wait is marked when that of one of them is.
+//
+// Slowed-down devices. Heat or a power cap may slow a device down, and explain
+// why it became slower from one run to the other. A device that either run
+// slowed down has a line with the time and the reason, always marked:
+//
+//   throttled: [5.00 s, thermal] (was 0 ms)
+//
+// The checkpoints have no line. A run writes one every 15 minutes, so their
+// number follows how long the run lasts, and not how fast it is.
 
 #pragma once
 

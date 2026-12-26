@@ -487,10 +487,13 @@ more, and the phase took 1 s or more:
 | A device's `waiting` | The frame's render, `render_seconds`. The percentage on the line is of the render node's time on the frame, which also holds the sync and the commit, so it may be a little lower. |
 | `blocked` of a `load IO` line | That load. |
 | `blocked` of a `write IO` line | That product's write. |
+| `blocked` of the `checkpoints` line | Writing those checkpoints. They took 1 s or more on average. |
 | `memory stalled` and `throttled` of a render node's `system` line | The render node's time on the frame. `throttled` adds up the CPUs that the limit stopped, so it may reach 25% with each CPU stopped for less. |
 
 **Something went wrong.** These are marked whenever they show: a lost render
-node, a device that sat out, and the passes returned.
+node, a device that sat out, the passes returned, and a device's `throttled`,
+the time that heat or a power cap slowed it down. A `device-throttled` hint
+names that last one, which is marked already.
 
 **A hint names it**, whatever its share (see [Hints at the end of a
 run](#hints-at-the-end-of-a-run)):
@@ -498,6 +501,7 @@ run](#hints-at-the-end-of-a-run)):
 | Rule | Figure marked |
 | --- | --- |
 | `load-io`, `write-io` | `blocked`, of the load or the write |
+| `checkpoint-io` | `blocked`, of the checkpoints |
 | `memory-limit` | the memory limits reached |
 | `memory-stall` | `memory stalled` |
 | `cpu-limit` | `throttled` |
@@ -511,10 +515,9 @@ the figures of the hint with those of each render node, and marks the one that
 has them. When both have them, or neither, it marks none. It finds the product
 of a `write-io` hint in the same way.
 
-The text does not show the figures of the other rules, such as those of a
-checkpoint or of a device's slowed clocks. Nor does it show the coordinator
-node's own machine. A hint about one of them marks nothing, and its text still
-ends the figures.
+The text does not show the figures of the other rules, such as `cpu-pressure`
+and `retransmissions`. Nor does it show the coordinator node's own machine. A
+hint about one of them marks nothing, and its text still ends the figures.
 
 A value that is high and normal is never marked: the shares of the render, the
 denoise and the write, the memory in use, the uncounted memory, and the
@@ -528,16 +531,17 @@ The text then says `blocked 4.00 s`, with or without marks. No counter holds the
 bytes of such a mount, so the line has no rate when it shows no bytes. `--json`
 keeps the figures apart, and its totals sum `blocked_seconds` alone.
 
-**Several frames** show the time blocked of all their loads, and of all their
-writes. It is marked when it is 25% of their summed time or more, and they took
-1 s or more on average. Four writes of 0.4 s, each blocked 0.15 s, have no mark.
-A hint of any of the frames marks it too.
+**Several frames** show the time blocked of all their loads, of all their writes
+and of all their checkpoints. It is marked when it is 25% of their summed time
+or more, and they took 1 s or more on average. Four writes of 0.4 s, each
+blocked 0.15 s, have no mark. A hint of any of the frames marks it too.
 
 **A comparison** marks `load blocked` and `write blocked` in the same way, over
 every render node and product. It marks a device's `waiting` when one of the
 devices of that name waited for 25% of the render or more. Each run's value has
 its own mark: `waiting: [3.00 s] (was 200 ms, +1400%)`. The `*` of a comparison
-means something else: the time of a phase changed.
+means something else: the time of a phase changed. A device's `throttled` is
+marked in each run that slowed it down.
 
 The marks show only when stdout is a terminal. Through a pipe or into a file,
 the text is the same without them. `NO_COLOR` does not turn them off.
@@ -669,7 +673,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products[].write.network_read_bytes`, `network_written_bytes` | The bytes the coordinator node's machine read from and wrote to its NFS and SMB servers during the write. They are the whole machine's, summed over every such mount. They are null when the machine has no NFS or SMB mount. See below. |
 | `products[].write.sampled_disk_blocked_seconds` | The sampled time of the write during which a thread of umbra's waited in a read, a write or a sync on a virtiofs mount. It is 0 when no sample caught such a wait. It is null when umbra cannot sample its threads. See [Sampled waits](#sampled-waits). |
 | `products[].write.sampled_network_blocked_seconds` | The same for a FUSE network mount, such as `fuse.sshfs`. |
-| `checkpoints` | Each checkpoint the coordinator node wrote since the report of the frame before, in the order it wrote them. It is empty when it wrote none. Each gives its `seconds` and the `bytes` of its file on disk. It then gives its `blocked_seconds`, `major_faults`, `read_bytes`, `written_bytes`, `network_read_bytes`, `network_written_bytes`, `sampled_disk_blocked_seconds` and `sampled_network_blocked_seconds`, as `products[].write` gives them. The `checkpoint-io` hint reads them. |
+| `checkpoints` | Each checkpoint the coordinator node wrote since the report of the frame before, in the order it wrote them. These are the periodic ones: the one written when a run suspends or fails comes after the last report. It is empty when it wrote none. Each gives its `seconds` and the `bytes` of its file on disk. It then gives its `blocked_seconds`, `major_faults`, `read_bytes`, `written_bytes`, `network_read_bytes`, `network_written_bytes`, `sampled_disk_blocked_seconds` and `sampled_network_blocked_seconds`, as `products[].write` gives them. The `checkpoint-io` hint reads them. |
 | `render_nodes` | Each render node that took part in the frame, in the order they joined. |
 | `render_nodes[].number`, `host` | The render node's number in the run, and its host's name. |
 | `render_nodes[].passes`, `films` | The passes the coordinator node folded from the render node's partial films of the frame, and the count of those films. |

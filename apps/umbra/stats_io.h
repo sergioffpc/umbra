@@ -11,7 +11,7 @@
 // pieces: one for each render node and one for each image. The user wants to
 // know it for the frame, and for the run.
 //
-// What a report holds. Three kinds of IO (apps/umbra/diagnostics.md):
+// What a report holds. Four kinds of IO (apps/umbra/diagnostics.md):
 //
 // - `load`, for each render node: the time that loading the stage was blocked
 //   on IO, and the bytes read and written meanwhile, on disks and over network
@@ -19,7 +19,18 @@
 // - `write`, for each product: the same figures of writing its file;
 // - `received_bytes`, for each render node: the bytes that the coordinator node
 //   received from it. Most are partial films, the images on their way to be
-//   added up (include/umbra/contract/pass/product_passes.h).
+//   added up (include/umbra/contract/pass/product_passes.h);
+// - `checkpoints`: the same figures of writing each checkpoint, a file from
+//   which the run can go on after its process has ended
+//   (include/umbra/coordinator/checkpoint/checkpoint.h).
+//
+// Checkpoints stand apart. A thread of its own writes one every 15 minutes,
+// while the render goes on (src/coordinator/run/checkpoints.h). So a slow one
+// tells of a slow disk, and seldom explains a slow frame. FrameIo leaves them
+// out, and so do the comparison and the JSON of the totals. A report holds
+// those whose write ended since the report of the frame before. The checkpoint
+// that a run writes as it suspends or fails comes after its last report, so no
+// report holds it.
 //
 // Adding up. The IO of a frame is the sum of its loads, the sum of its writes
 // and the sum of its received bytes. The IO of a run is the sum of its frames'.
@@ -46,9 +57,9 @@
 //
 // The mark. The time blocked is marked when it is a large part of its phase, or
 // when a hint names it (apps/umbra/stats_marks.h). For a sum, both times are
-// summed: the time blocked, and the time of the loads or the writes. A mark
-// asks for a phase of a second or more. For a sum, that is the mean time of a
-// load or a write. So many short writes earn no mark by adding up:
+// summed: the time blocked, and the time of the phases. A mark asks for a phase
+// of a second or more. For a sum, that is the mean time of a load, a write or a
+// checkpoint. So many short writes earn no mark by adding up:
 //
 //   4 writes of 0.4 s, each blocked 0.15 s
 //     38% of the time is blocked, but the mean write takes 0.4 s: no mark
@@ -70,20 +81,20 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::stats {
 
-// The IO of a load or a write, or their sum. Each figure is absent when no
-// report holds it.
+// The IO of a load, a write or a checkpoint, or their sum. Each figure is
+// absent when no report holds it.
 struct PhaseIo {
   // The time blocked on IO, as Linux gives it. The JSON of the totals holds it.
   std::optional<Seconds> blocked;
   // The time blocked on IO that the text shows: `blocked`, or a sampled time
   // that is larger.
   std::optional<Seconds> waited;
-  // The time of the loads or the writes whose `waited` is known.
+  // The time of the phases whose `waited` is known.
   std::optional<Seconds> time;
-  // How many loads or writes `time` sums.
+  // How many phases `time` sums.
   std::uint64_t phases = 0;
-  // Whether a hint says that the load or the write was blocked on IO. Over a
-  // sum, whether a hint says so of any of them.
+  // Whether a hint says that the phase was blocked on IO. Over a sum,
+  // whether a hint says so of any of them.
   Attention hinted = Attention::kNormal;
   // The bytes read from the disk.
   std::optional<base::quantity::Bytes> read_bytes;
@@ -103,6 +114,20 @@ struct FrameIo {
   PhaseIo write;
   // The bytes the coordinator node received from the render nodes.
   std::optional<base::quantity::Bytes> received_bytes;
+};
+
+// The checkpoints that the report of a frame holds, or those of several frames
+// summed.
+struct Checkpoints {
+  // How many there are.
+  std::uint64_t count = 0;
+  // The time of writing them, summed.
+  Seconds time{};
+  // The page faults that read the disk meanwhile. Absent when no report holds
+  // them.
+  std::optional<std::uint64_t> major_faults;
+  // Their IO, summed.
+  PhaseIo io;
 };
 
 // One figure of a FrameIo, with its names. It is a time or a size, so one of
@@ -126,12 +151,19 @@ struct IoFigure {
 // the bytes received.
 inline constexpr std::size_t kIoFigures = 11;
 
-// The IO of `phase`, a `load` or a `write` of a report. The phase does not hold
-// the frame's hints, so `hinted` stays kNormal.
+// The IO of `phase`, a `load`, a `write` or a checkpoint of a report. The phase
+// does not hold the frame's hints, so `hinted` stays kNormal.
 [[nodiscard]] PhaseIo PhaseIoOf(const base::bridge::json::Value& phase);
 
 // The IO of the frame that `report` reports.
 [[nodiscard]] FrameIo FrameIoOf(const base::bridge::json::Value& report);
+
+// The checkpoints that `report` holds.
+[[nodiscard]] Checkpoints CheckpointsOf(
+    const base::bridge::json::Value& report);
+
+// Adds `frame` to `sum`.
+void Accumulate(Checkpoints& sum, const Checkpoints& frame);
 
 // Adds `frame` to `sum`. A figure absent from `frame` leaves `sum`'s as it
 // is.
@@ -160,6 +192,14 @@ void Accumulate(FrameIo& sum, const FrameIo& frame);
 // moved no byte that is counted has no rate either.
 [[nodiscard]] std::string IoLine(const Lines& lines, const PhaseIo& phase,
                                  std::optional<std::uint64_t> major_faults);
+
+// The line of `checkpoints`: how many there are, the time of writing them, and
+// their IO as IoLine writes it. Empty without any:
+//
+//   2 in 4.00 s, blocked 3.00 s, 0 major faults, 0 B read, 512 MiB written,
+//   178.9 MB/s while blocked
+[[nodiscard]] std::string CheckpointsLine(const Lines& lines,
+                                          const Checkpoints& checkpoints);
 
 }  // namespace umbra::stats
 

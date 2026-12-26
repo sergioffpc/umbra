@@ -174,6 +174,29 @@ std::string BytesRatePart(std::optional<base::quantity::Bytes> bytes,
   return label.empty() ? rate : std::format("{} {}", rate, label);
 }
 
+Throttle& Throttle::operator+=(const Throttle& other) {
+  const bool known = time.has_value() && other.time.has_value();
+  const Seconds sum = time.value_or(Seconds()) + other.time.value_or(Seconds());
+  time = known || sum > Seconds::zero() ? std::optional(sum) : std::nullopt;
+  if (reason.empty()) {
+    reason = other.reason;
+  } else if (!other.reason.empty() && !reason.contains(other.reason)) {
+    reason += " and " + other.reason;
+  }
+  return *this;
+}
+
+Throttle ThrottleOf(const Value& device) {
+  return {
+      .time = TimeOf(device, "throttled_seconds"),
+      .reason = std::string(Text(device, "throttle_reason")),
+  };
+}
+
+std::string ThrottleText(const Throttle& throttle) {
+  return Joined({DurationPart(throttle.time), throttle.reason});
+}
+
 ProductTimes ProductTimesOf(const Value& report) {
   ProductTimes times;
   for (const Value& product : Elements(report, "products")) {

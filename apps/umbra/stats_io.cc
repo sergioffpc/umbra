@@ -4,10 +4,10 @@
 // How `umbra stats` reads, adds up and lays out a run's IO. What the figures
 // are is in apps/umbra/stats_io.h.
 //
-// 1. Reading. A load and a write have the same four figures of bytes. One
-//    table, kBytesFields, holds for each its name in a report, its label on a
-//    line and its place in PhaseIo. The code that reads, adds or writes them
-//    goes through the table.
+// 1. Reading. A load, a write and a checkpoint have the same four figures of
+//    bytes. One table, kBytesFields, holds for each its name in a report, its
+//    label on a line and its place in PhaseIo. The code that reads, adds or
+//    writes them goes through the table.
 // 2. Adding up. A sum starts out absent. It becomes present with the first
 //    figure that is added to it.
 // 3. The rate of a phase. It takes all the bytes that the phase moved: read and
@@ -19,6 +19,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <span>
 #include <string>
@@ -27,6 +28,7 @@
 #include "stats_fields.h"
 #include "stats_marks.h"
 #include "umbra/base/bridge/json/json.h"
+#include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::stats {
@@ -108,7 +110,7 @@ std::optional<base::quantity::Bytes> NonZero(
 }
 
 // Whether the time that `phase` was blocked is marked. A sum goes by the means
-// of its loads or writes, since the mean has to reach a second.
+// of its phases, since the mean has to reach a second.
 Attention BlockedAttention(const PhaseIo& phase) {
   const double phases =
       static_cast<double>(std::max<std::uint64_t>(phase.phases, 1));
@@ -117,8 +119,9 @@ Attention BlockedAttention(const PhaseIo& phase) {
                                         phase.time.transform(mean)));
 }
 
-// The time that `phase`, a load or a write of a report, was blocked on IO: what
-// Linux gives, or the larger of the sampled times when that is larger still.
+// The time that `phase`, a load, a write or a checkpoint of a report, was
+// blocked on IO: what Linux gives, or the larger of the sampled times when that
+// is larger still.
 std::optional<Seconds> WaitedOf(const Value& phase) {
   const std::optional<Seconds> blocked = TimeOf(phase, "blocked_seconds");
   const Seconds sampled = std::max(
@@ -243,6 +246,25 @@ FrameIo FrameIoOf(const Value& report) {
   return frame;
 }
 
+Checkpoints CheckpointsOf(const Value& report) {
+  Checkpoints checkpoints;
+  for (const Value& checkpoint : Elements(report, "checkpoints")) {
+    ++checkpoints.count;
+    checkpoints.time += TimeOf(checkpoint, "seconds").value_or(Seconds());
+    AddTo(checkpoints.major_faults, Count(checkpoint, "major_faults"));
+    AccumulatePhase(checkpoints.io, PhaseIoOf(checkpoint));
+  }
+  checkpoints.io.hinted = HintOn(report, "checkpoint-io");
+  return checkpoints;
+}
+
+void Accumulate(Checkpoints& sum, const Checkpoints& frame) {
+  sum.count += frame.count;
+  sum.time += frame.time;
+  AddTo(sum.major_faults, frame.major_faults);
+  AccumulatePhase(sum.io, frame.io);
+}
+
 void Accumulate(FrameIo& sum, const FrameIo& frame) {
   AccumulatePhase(sum.load, frame.load);
   AccumulatePhase(sum.write, frame.write);
@@ -294,6 +316,18 @@ std::string IoLine(const Lines& lines, const PhaseIo& phase,
       BytesPart(NonZero(phase.*network_written.member),
                 network_written.line_label),
       BlockedRate(phase),
+  });
+}
+
+std::string CheckpointsLine(const Lines& lines,
+                            const Checkpoints& checkpoints) {
+  if (checkpoints.count == 0) {
+    return {};
+  }
+  return Joined({
+      std::format("{} in {}", base::diagnostic::FormatCount(checkpoints.count),
+                  Duration(checkpoints.time)),
+      IoLine(lines, checkpoints.io, checkpoints.major_faults),
   });
 }
 

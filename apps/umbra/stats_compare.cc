@@ -9,8 +9,8 @@
 // 2. Read the figures of each frame from its report: its time, its phases, its
 //    rays and its IO.
 // 3. Write the figures, the new value first:
-//    a. For one pair, write its phases. Then read each device's rate, wait and
-//       rays, add them up by the device's name, and write them.
+//    a. For one pair, write its phases. Then read each device's rate, wait,
+//       slowdown and rays, add them up by the device's name, and write them.
 //    b. For several pairs, add up the figures of each run, and write the
 //       totals. Then write one line per pair.
 // 4. Name the frames that one run alone holds.
@@ -34,6 +34,7 @@
 #include <utility>
 #include <vector>
 
+#include "stats_change.h"
 #include "stats_fields.h"
 #include "stats_files.h"
 #include "stats_io.h"
@@ -44,7 +45,6 @@
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 
 namespace umbra::stats {
 namespace {
@@ -114,6 +114,8 @@ struct DeviceFigures {
   Seconds waiting{};
   // Whether that time is marked: the wait of one of the devices is.
   Attention waiting_attention = Attention::kNormal;
+  // The time that heat or a power cap slowed it down.
+  Throttle throttle;
   // Its rays, with the rate over its busy time. Empty when it holds none.
   std::optional<RayFigures> rays;
 };
@@ -171,6 +173,7 @@ DeviceFigures DeviceOf(const Value& device, const Value& report) {
       .rate = RateOf(device),
       .waiting = waiting.value_or(Seconds()),
       .waiting_attention = WaitingOf(waiting, TimeOf(report, "render_seconds")),
+      .throttle = ThrottleOf(device),
       .rays = DeviceRaysOf(device, Elements(report, "products"))
                   .transform(RayFiguresOf),
   };
@@ -213,71 +216,29 @@ std::vector<DeviceFigures> DevicesOf(const Value& report) {
     found->waiting += figures.waiting;
     found->waiting_attention =
         Either(found->waiting_attention, figures.waiting_attention);
+    found->throttle += figures.throttle;
     found->rays = Summed(found->rays, figures.rays);
   }
   return devices;
 }
 
-// The change from `was` to `now`, as a whole percentage with its sign:
-// "+10%", "−11%", or "0%". Empty when `was` is zero, since no percentage of
-// zero gives `now`.
-std::string Change(double now, double was) {
-  if (was == 0.0) {
+// The slowdowns of a device compared, each with its mark as `lines` draws it:
+// "5.00 s, thermal (was 2.00 s, power, +150%)". A time that is not known
+// is "unknown". Empty when neither run's device was slowed down.
+std::string ThrottlesCompared(const Lines& lines, const Throttle& now,
+                              const Throttle& was) {
+  if (!now.IsThrottled() && !was.IsThrottled()) {
     return {};
   }
-  // A change is signed, and may be several times the old value. So it is
-  // no share of a whole, and it is written here.
-  const double hundredths =
-      std::round(base::quantity::kHundredths * (now - was) / was);
-  if (hundredths > 0.0) {
-    return std::format("+{:.0f}%", hundredths);
-  }
-  return hundredths < 0.0 ? std::format("−{:.0f}%", -hundredths) : "0%";
-}
-
-// "<now> (was <was>, <change>)". The change is left out when there is none,
-// or when both values show alike: "0 ms (was 0 ms)".
-std::string Was(std::string_view now, std::string_view was,
-                std::string_view change) {
-  return change.empty() || now == was
-             ? std::format("{} (was {})", now, was)
-             : std::format("{} (was {}, {})", now, was, change);
-}
-
-// Two times compared: "26.70 s (was 30.10 s, −11%)".
-std::string DurationsCompared(Seconds now, Seconds was) {
-  // The change is a ratio of the two times, whatever their unit.
-  return Was(Duration(now), Duration(was), Change(now.count(), was.count()));
-}
-
-// A time of waiting, and whether it is marked.
-struct Wait {
-  // The time.
-  Seconds time{};
-  // Whether it deserves attention.
-  Attention attention = Attention::kNormal;
-};
-
-// Two times of waiting compared, as DurationsCompared does, each with its own
-// mark as `lines` draws it.
-std::string WaitsCompared(const Lines& lines, const Wait& now,
-                          const Wait& was) {
-  const std::string now_text = Duration(now.time);
-  const std::string was_text = Duration(was.time);
-  // Was compares the two texts to leave out a change that does not show. The
-  // marks would make equal texts differ, so that is decided here.
-  return Was(lines.Mark(now_text, now.attention),
-             lines.Mark(was_text, was.attention),
-             now_text == was_text ? std::string()
-                                  : Change(now.time.count(), was.time.count()));
-}
-
-// Two sizes compared: "1.1 GiB (was 1 GiB, +10%)".
-std::string SizesCompared(base::quantity::Bytes now,
-                          base::quantity::Bytes was) {
-  return Was(std::format("{}", now), std::format("{}", was),
-             Change(static_cast<double>(now.Value()),
-                    static_cast<double>(was.Value())));
+  const auto marked = [&lines](const Throttle& throttle) {
+    return throttle.time.has_value()
+               ? lines.Mark(ThrottleText(throttle), AttentionOf(throttle))
+               : std::string("unknown");
+  };
+  const bool known = now.time.has_value() && was.time.has_value();
+  return Was(
+      marked(now), marked(was),
+      known ? Change(now.time->count(), was.time->count()) : std::string());
 }
 
 // Rays compared: their total, their rays per sample and their rays per second,
@@ -446,6 +407,8 @@ void AddDevices(Lines& lines, const Value& base, const Value& current) {
             lines,
             {.time = device.waiting, .attention = device.waiting_attention},
             {.time = before->waiting, .attention = before->waiting_attention}));
+    lines.Add(1, "throttled",
+              ThrottlesCompared(lines, device.throttle, before->throttle));
   }
   AddDevicesOnlyIn(lines, now, was, "the new run");
   AddDevicesOnlyIn(lines, was, now, "the base");

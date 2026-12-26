@@ -60,8 +60,9 @@ std::string RunLine(const Value& report) {
              : std::format("Run: {}, {}", SceneOf(report), BuildOf(report));
 }
 
-// Adds the frame's heading, and its time split by phase.
-void AddFrameTimes(Lines& lines, const Value& report) {
+// Adds the frame's heading, its time split by phase, and what else the
+// coordinator node measured of itself: its peak memory and its checkpoints.
+void AddFrameFigures(Lines& lines, const Value& report) {
   const Seconds whole = TimeOf(report, "seconds").value_or(Seconds());
   const Seconds render = TimeOf(report, "render_seconds").value_or(Seconds());
   const ProductTimes times = ProductTimesOf(report);
@@ -83,6 +84,7 @@ void AddFrameTimes(Lines& lines, const Value& report) {
           BytesPart(Size(report, "peak_rss_bytes")),
           Count(report, "peak_rss_bytes").has_value() ? "coordinator node" : "",
       }));
+  lines.Add(1, "checkpoints", CheckpointsLine(lines, CheckpointsOf(report)));
 }
 
 // The IO of a load or a write: its time blocked on IO, its page faults
@@ -406,6 +408,10 @@ void AddDevice(Lines& lines, const Value& report, const Value& node,
                                      Percentage(*waiting, node_time)),
                          WaitingOf(waiting, TimeOf(report, "render_seconds"))));
   }
+  if (const Throttle throttle = ThrottleOf(device); throttle.IsThrottled()) {
+    lines.Add(2, "throttled",
+              lines.Mark(ThrottleText(throttle), AttentionOf(throttle)));
+  }
 }
 
 // The file system of a render node's scene: its type, then its kind
@@ -516,6 +522,8 @@ struct Totals {
   const Value* UMBRA_NULLABLE largest = nullptr;
   // The IO of the frames, summed.
   FrameIo io;
+  // The checkpoints of the frames, summed.
+  Checkpoints checkpoints;
   // The rays of the frames, summed over their render times. Empty when no
   // frame holds rays.
   std::optional<Rays> rays;
@@ -535,6 +543,7 @@ Totals TotalsOf(std::span<const FrameFile> frames) {
     totals.products.denoised += times.denoised;
     totals.products.write += times.write;
     Accumulate(totals.io, FrameIoOf(report));
+    Accumulate(totals.checkpoints, CheckpointsOf(report));
     if (const auto rays = FrameRaysOf(report)) {
       totals.rays = totals.rays.value_or(Rays()) += *rays;
     }
@@ -552,11 +561,12 @@ Totals TotalsOf(std::span<const FrameFile> frames) {
   return totals;
 }
 
-// Adds the run's IO: its loads', its writes', and its films' over the
-// render's time.
+// Adds the run's IO: its loads', its writes', its checkpoints', and its films'
+// over the render's time.
 void AddTotalIo(Lines& lines, const Totals& totals) {
   lines.Add(1, "load IO", IoLine(lines, totals.io.load, std::nullopt));
   lines.Add(1, "write IO", IoLine(lines, totals.io.write, std::nullopt));
+  lines.Add(1, "checkpoints", CheckpointsLine(lines, totals.checkpoints));
   lines.Add(1, "films",
             Joined({
                 BytesPart(totals.io.received_bytes, "received"),
@@ -698,7 +708,7 @@ std::expected<std::string, Error> FrameText(const Value& report,
     AddRenderNode(lines, report, **chosen);
     return lines.Take();
   }
-  AddFrameTimes(lines, report);
+  AddFrameFigures(lines, report);
   for (const Value& product : Elements(report, "products")) {
     AddProduct(lines, report, product);
   }

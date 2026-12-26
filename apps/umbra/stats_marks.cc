@@ -207,6 +207,10 @@ Attention WaitingOf(std::optional<Seconds> waited,
   return Attention::kMarked;
 }
 
+Attention AttentionOf(const Throttle& throttle) {
+  return throttle.IsThrottled() ? Attention::kMarked : Attention::kNormal;
+}
+
 Attention HintOn(const Value& report, std::string_view rule) {
   return std::ranges::any_of(
              Elements(report, "hints"),
