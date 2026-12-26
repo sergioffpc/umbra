@@ -20,10 +20,10 @@
 // (docs/adr/0013-devices-render-from-their-own-memory.md). The rate of the
 // whole CPU is then about that of this device, times the number of nodes.
 //
-// BM_RenderTiles times the same renders over image tiles of 8, 16, 32 and 64
-// pixels a side, in frames of 1080p and 4K. An image tile is the square of
+// BM_RenderImageTiles times the same renders over image tiles of 8, 16, 32 and
+// 64 pixels a side, in frames of 1080p and 4K. An image tile is the square of
 // pixels that one thread renders before it takes another
-// (src/device/cpu/render.h). kTileSize is chosen from these cases
+// (src/device/cpu/render.h). kImageTileSize is chosen from these cases
 // (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md). They
 // run in the full suite only. The two scenes show the two sides of the choice:
 //
@@ -101,16 +101,16 @@ BENCHMARK(BM_CommitPlane)->Apply(bench::Micro);
 using MadeDevice = std::expected<std::unique_ptr<CpuDevice>, base::core::Error>;
 
 // Makes a new device of node 0 that holds `scene`, with image tiles of side
-// `tile_size`.
+// `image_tile_size`.
 MadeDevice MakeCommitted(pipeline::RenderedScene scene,
-                         std::int32_t tile_size) {
+                         std::int32_t image_tile_size) {
   if (auto initialized = base::bridge::embree::Initialize();
       !initialized.has_value()) {
     return std::unexpected(initialized.error());
   }
   auto device = std::make_unique<CpuDevice>(
-      base::identity::NumaNode{0},
-      base::math::Vector2i<base::math::Raster>(tile_size, tile_size));
+      base::identity::NumaNode{0}, base::math::Vector2i<base::math::Raster>(
+                                       image_tile_size, image_tile_size));
   if (auto committed = pipeline::CommitScene(*device, scene);
       !committed.has_value()) {
     return std::unexpected(committed.error());
@@ -119,28 +119,29 @@ MadeDevice MakeCommitted(pipeline::RenderedScene scene,
 }
 
 // The device of node 0 that holds `scene`, with image tiles of side
-// `tile_size`. The device is made and committed at its first use, and kept for
-// every later case. So no case times the commit, and a case renders from memory
-// that its warm-up has touched. The device is never destroyed. A device torn
-// down after main returns would outlive the teardown of oneTBB and Embree.
+// `image_tile_size`. The device is made and committed at its first use, and
+// kept for every later case. So no case times the commit, and a case renders
+// from memory that its warm-up has touched. The device is never destroyed. A
+// device torn down after main returns would outlive the teardown of oneTBB and
+// Embree.
 const MadeDevice& CommittedDevice(pipeline::RenderedScene scene,
-                                  std::int32_t tile_size) {
+                                  std::int32_t image_tile_size) {
   static auto* const devices =
       new std::map<std::pair<pipeline::RenderedScene, std::int32_t>,
                    MadeDevice>();
-  const std::pair key(scene, tile_size);
+  const std::pair key(scene, image_tile_size);
   const auto found = devices->find(key);
   return found != devices->end()
              ? found->second
-             : devices->emplace(key, MakeCommitted(scene, tile_size))
+             : devices->emplace(key, MakeCommitted(scene, image_tile_size))
                    .first->second;
 }
 
 // Times the render throughput case `state` names on the device that holds
-// `scene`, with image tiles of side `tile_size`.
-void RenderOnTiles(benchmark::State& state, pipeline::RenderedScene scene,
-                   std::int32_t tile_size) {
-  const MadeDevice& device = CommittedDevice(scene, tile_size);
+// `scene`, with image tiles of side `image_tile_size`.
+void RenderOnImageTiles(benchmark::State& state, pipeline::RenderedScene scene,
+                        std::int32_t image_tile_size) {
+  const MadeDevice& device = CommittedDevice(scene, image_tile_size);
   if (!device.has_value()) {
     state.SkipWithError(std::string(device.error().message()));
     return;
@@ -149,36 +150,37 @@ void RenderOnTiles(benchmark::State& state, pipeline::RenderedScene scene,
 }
 
 // Measures the render throughput of the device of node 0, with image tiles of
-// kTileSize, over `scene`.
+// kImageTileSize, over `scene`.
 void BM_Render(benchmark::State& state, pipeline::RenderedScene scene) {
-  RenderOnTiles(state, scene, kTileSize.x());
+  RenderOnImageTiles(state, scene, kImageTileSize.x());
 }
 BENCHMARK_CAPTURE(BM_Render, plane, pipeline::RenderedScene::kPlane)
     ->Apply(pipeline::RenderThroughputCases);
 BENCHMARK_CAPTURE(BM_Render, cloud, pipeline::RenderedScene::kCloud)
     ->Apply(pipeline::RenderThroughputCases);
 
-// Registers BM_RenderTiles/`name`, which renders `scene` over each side of
+// Registers BM_RenderImageTiles/`name`, which renders `scene` over each side of
 // image tile. The arguments are RenderThroughput's, then the side.
-void RegisterTileCases(std::string_view name, pipeline::RenderedScene scene) {
+void RegisterImageTileCases(std::string_view name,
+                            pipeline::RenderedScene scene) {
   benchmark::RegisterBenchmark(
-      "BM_RenderTiles/" + std::string(name),
+      "BM_RenderImageTiles/" + std::string(name),
       [scene](benchmark::State& state) {
-        constexpr int kTile = 3;
-        RenderOnTiles(state, scene,
-                      static_cast<std::int32_t>(state.range(kTile)));
+        constexpr int kImageTile = 3;
+        RenderOnImageTiles(state, scene,
+                           static_cast<std::int32_t>(state.range(kImageTile)));
       })
-      ->ArgNames({"window", "passes", "vars", "tile"})
+      ->ArgNames({"window", "passes", "vars", "image_tile"})
       ->ArgsProduct({{1080, 2160}, {16}, {1, 4}, {8, 16, 32, 64}})
       ->UseManualTime()
       ->Unit(benchmark::kMillisecond)
       ->Apply(bench::Micro);
 }
 
-[[maybe_unused]] const bool kTileCasesRegistered = [] {
+[[maybe_unused]] const bool kImageTileCasesRegistered = [] {
   if (bench::FullSuite()) {
-    RegisterTileCases("plane", pipeline::RenderedScene::kPlane);
-    RegisterTileCases("cloud", pipeline::RenderedScene::kCloud);
+    RegisterImageTileCases("plane", pipeline::RenderedScene::kPlane);
+    RegisterImageTileCases("cloud", pipeline::RenderedScene::kCloud);
   }
   return true;
 }();

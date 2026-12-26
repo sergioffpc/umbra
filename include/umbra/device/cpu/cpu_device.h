@@ -152,10 +152,11 @@ struct Hit {
 //   the caches close to the core. It also leaves less work to wait for when one
 //   image tile takes long.
 //
-// The value is measured. BM_RenderTiles
+// The value is measured. BM_RenderImageTiles
 // (benchmarks/device/cpu/cpu_device_benchmark.cc) renders with image tiles of 8
 // to 64 pixels.
-inline constexpr base::math::Vector2i<base::math::Raster> kTileSize(16, 16);
+inline constexpr base::math::Vector2i<base::math::Raster> kImageTileSize(16,
+                                                                         16);
 
 // The CPU device of a NUMA node, named "cpu<node>". Its threads run on the
 // node's cores, and the memory that they allocate lies on the node
@@ -209,12 +210,12 @@ class CpuDevice final : public pipeline::Device {
   // pool, knows of the node. Otherwise they may run on every core, as on a
   // machine without NUMA.
   //
-  // Its image tiles are `tile_size` pixels across and down, at least 1 each
-  // way. The image is the same at any size, up to rounding, so only a benchmark
-  // or a test has a reason to give one.
-  explicit CpuDevice(
-      base::identity::NumaNode node,
-      base::math::Vector2i<base::math::Raster> tile_size = kTileSize);
+  // Its image tiles are `image_tile_size` pixels across and down, at least 1
+  // each way. The image is the same at any size, up to rounding, so only a
+  // benchmark or a test has a reason to give one.
+  explicit CpuDevice(base::identity::NumaNode node,
+                     base::math::Vector2i<base::math::Raster> image_tile_size =
+                         kImageTileSize);
   CpuDevice(const CpuDevice&) = delete;
   CpuDevice& operator=(const CpuDevice&) = delete;
   CpuDevice(CpuDevice&&) = delete;

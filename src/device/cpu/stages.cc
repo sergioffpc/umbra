@@ -8,8 +8,8 @@
 //
 // How a thread renders an image tile:
 //
-// 1. RenderTile cuts the image tile into blocks of at most kPixelsPerBlock
-//    pixels. An image tile of kTileSize is one block.
+// 1. RenderImageTile cuts the image tile into blocks of at most kPixelsPerBlock
+//    pixels. An image tile of kImageTileSize is one block.
 // 2. RenderBlock sets the block's sums to zero. Then it renders the batch's
 //    passes in waves. A wave takes as many passes as the buffer has room for.
 // 3. Stage 1 starts the wave's paths at the camera. The paths of the first pass
@@ -88,7 +88,7 @@ namespace {
 // order of PixelOf.
 struct Block {
   // The image tile the pixels belong to.
-  contract::product::PixelWindow tile;
+  contract::product::PixelWindow image_tile;
   // The first pixel, counted in the image tile's order.
   std::uint32_t first = 0;
   // How many pixels there are, at most kPixelsPerBlock.
@@ -137,24 +137,24 @@ static_assert(kPacketWidth * kPacketHeight == base::bridge::embree::kPacketRays,
 Pixel PixelOf(const Block& block, std::uint32_t position)
     [[clang::nonblocking]] {
   const auto along = static_cast<std::int32_t>(block.first + position);
-  const std::int32_t width = block.tile.width();
+  const std::int32_t width = block.image_tile.width();
   const std::int32_t pixels_per_pair = kPacketHeight * width;
   // The first row of the pair that holds the pixel.
   const std::int32_t top = kPacketHeight * (along / pixels_per_pair);
-  if (width % kPacketWidth == 0 && top + 1 < block.tile.height()) {
+  if (width % kPacketWidth == 0 && top + 1 < block.image_tile.height()) {
     constexpr auto kPixels =
         static_cast<std::int32_t>(base::bridge::embree::kPacketRays);
     const std::int32_t packet = (along % pixels_per_pair) / kPixels;
     const std::int32_t lane = along % kPixels;
     return {
-        .column = block.tile.first.x() + (kPacketWidth * packet) +
+        .column = block.image_tile.first.x() + (kPacketWidth * packet) +
                   (lane % kPacketWidth),
-        .row = block.tile.first.y() + top + (lane / kPacketWidth),
+        .row = block.image_tile.first.y() + top + (lane / kPacketWidth),
     };
   }
   return {
-      .column = block.tile.first.x() + (along % width),
-      .row = block.tile.first.y() + (along / width),
+      .column = block.image_tile.first.x() + (along % width),
+      .row = block.image_tile.first.y() + (along / width),
   };
 }
 
@@ -518,15 +518,15 @@ void RenderBlock(const RenderState& state, PathBuffer& paths,
 
 }  // namespace
 
-void RenderTile(const RenderState& state, PathBuffer& paths,
-                const contract::product::PixelWindow& tile,
-                std::span<float> film) [[clang::nonblocking]] {
-  const std::uint32_t pixels = static_cast<std::uint32_t>(tile.width()) *
-                               static_cast<std::uint32_t>(tile.height());
+void RenderImageTile(const RenderState& state, PathBuffer& paths,
+                     const contract::product::PixelWindow& image_tile,
+                     std::span<float> film) [[clang::nonblocking]] {
+  const std::uint32_t pixels = static_cast<std::uint32_t>(image_tile.width()) *
+                               static_cast<std::uint32_t>(image_tile.height());
   for (std::uint32_t first = 0; first < pixels; first += kPixelsPerBlock) {
     RenderBlock(state, paths,
                 {
-                    .tile = tile,
+                    .image_tile = image_tile,
                     .first = first,
                     .pixels = std::min(kPixelsPerBlock, pixels - first),
                 },

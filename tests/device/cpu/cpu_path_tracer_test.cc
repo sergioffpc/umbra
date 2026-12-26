@@ -173,12 +173,12 @@ class Stage {
 
   // The X, Y and Z of every pixel of a square image of `side` pixels. The image
   // is seen from `view`, with `samples` samples per pixel. The device's image
-  // tiles are `tile_size` pixels a side.
+  // tiles are `image_tile_size` pixels a side.
   [[nodiscard]] std::vector<float> Render(
       const View& view, std::int32_t side, std::uint32_t samples,
-      std::int32_t tile_size = kTileSize.x()) const {
+      std::int32_t image_tile_size = kImageTileSize.x()) const {
     contract::pass::BatchLog unrecorded;
-    return Render(view, {.side = side, .samples = samples}, tile_size,
+    return Render(view, {.side = side, .samples = samples}, image_tile_size,
                   unrecorded);
   }
 
@@ -188,8 +188,8 @@ class Stage {
                                                  std::int32_t side,
                                                  std::uint32_t samples) const {
     contract::pass::BatchLog log;
-    const std::vector<float> color =
-        Render(view, {.side = side, .samples = samples}, kTileSize.x(), log);
+    const std::vector<float> color = Render(
+        view, {.side = side, .samples = samples}, kImageTileSize.x(), log);
     EXPECT_FALSE(color.empty());
     return log.rays();
   }
@@ -203,7 +203,7 @@ class Stage {
 
   // Render, with the device's batches counted into `log`.
   [[nodiscard]] std::vector<float> Render(const View& view, const Image& image,
-                                          std::int32_t tile_size,
+                                          std::int32_t image_tile_size,
                                           contract::pass::BatchLog& log) const {
     const std::array camera_to_world = {
         base::math::Transformd<base::math::Camera, base::math::World>() *
@@ -237,7 +237,8 @@ class Stage {
     changes.lights.added = lights_;
     changes.materials.added = kMaterials;
     changes.cameras.added = cameras;
-    CpuDevice device(base::identity::NumaNode{0}, {tile_size, tile_size});
+    CpuDevice device(base::identity::NumaNode{0},
+                     {image_tile_size, image_tile_size});
     const auto committed = device.Commit(changes);
     EXPECT_TRUE(committed.has_value()) << committed.error().message();
     return RenderFilm(device, image, log);
@@ -653,8 +654,8 @@ TEST_F(CpuPathTracerTest, ShowsTheFrontOfALight) {
 // The image is the same whatever the image tile size. The wavefront stages cut
 // an image tile into blocks and waves. A pixel adds its samples in the same
 // order whatever the cut. The case renders one scene with image tiles of 1, 7,
-// kTileSize and 33 pixels, against image tiles of 64.
-TEST_F(CpuPathTracerTest, IsTheSameImageWhateverTheTileSize) {
+// kImageTileSize and 33 pixels, against image tiles of 64.
+TEST_F(CpuPathTracerTest, IsTheSameImageWhateverTheImageTileSize) {
   Stage stage;
   stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
   AddDisk(stage);
@@ -662,9 +663,9 @@ TEST_F(CpuPathTracerTest, IsTheSameImageWhateverTheTileSize) {
       .placed = InWorld::Translation(0.0, 0.0, 4.0) * Turn(0.0, kPi / 3.0),
   };
   const std::vector<float> whole = stage.Render(view, 40, 10, 64);
-  for (const std::int32_t tile_size : {1, 7, kTileSize.x(), 33}) {
-    SCOPED_TRACE(tile_size);
-    EXPECT_THAT(stage.Render(view, 40, 10, tile_size),
+  for (const std::int32_t image_tile_size : {1, 7, kImageTileSize.x(), 33}) {
+    SCOPED_TRACE(image_tile_size);
+    EXPECT_THAT(stage.Render(view, 40, 10, image_tile_size),
                 testing::Pointwise(testing::FloatNear(1e-5F), whole));
   }
 }
@@ -695,9 +696,10 @@ TEST_F(CpuPathTracerTest, MeetsTheSameAloneAndInAPacket) {
   const std::vector<float> alone = stage.Render(view, kSide, 1, 1);
   EXPECT_THAT(alone, testing::Contains(0.0F));
   EXPECT_THAT(alone, testing::Contains(testing::Gt(0.0F)));
-  for (const std::int32_t tile_size : {5, 7, 13, kTileSize.x(), 64}) {
-    SCOPED_TRACE(tile_size);
-    EXPECT_THAT(stage.Render(view, kSide, 1, tile_size),
+  for (const std::int32_t image_tile_size :
+       {5, 7, 13, kImageTileSize.x(), 64}) {
+    SCOPED_TRACE(image_tile_size);
+    EXPECT_THAT(stage.Render(view, kSide, 1, image_tile_size),
                 testing::Pointwise(testing::FloatNear(1e-5F), alone));
   }
 }
