@@ -4,6 +4,9 @@ This decision supersedes docs/adr/0009-lights-light-everything.md. It
 revises docs/adr/0012-umbra-is-a-hydra-renderer.md, under which lights
 light everything.
 
+It is revised by docs/adr/0087-lights-take-artistic-controls.md: umbra also
+honors the artistic light controls that this decision leaves out.
+
 It is decided and not built. umbra still ignores both collections, with a
 warning, as ADR 0009 did. Every ray sees every prim.
 

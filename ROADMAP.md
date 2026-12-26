@@ -217,6 +217,8 @@ given in place of RGB ([#614](https://github.com/sergioffpc/umbra/issues/614), [
 
 1. Lights: IES profiles ([#94](https://github.com/sergioffpc/umbra/issues/94)), portal lights for the dome light
    ([#95](https://github.com/sergioffpc/umbra/issues/95)), and a physical sky ([#581](https://github.com/sergioffpc/umbra/issues/581)).
+   The artistic controls of UsdLux, as [ADR 0087](docs/adr/0087-lights-take-artistic-controls.md) decides: focus and
+   cone softness ([#1411](https://github.com/sergioffpc/umbra/issues/1411)), diffuse and specular scales ([#1412](https://github.com/sergioffpc/umbra/issues/1412)), and shadow controls ([#1413](https://github.com/sergioffpc/umbra/issues/1413)).
 2. Nested dielectrics by priority ([#592](https://github.com/sergioffpc/umbra/issues/592)), which need their interior
    media.
 3. Geometry: particle caches through a USD file format plugin ([#415](https://github.com/sergioffpc/umbra/issues/415)),
@@ -235,7 +237,4 @@ given in place of RGB ([#614](https://github.com/sergioffpc/umbra/issues/614), [
 - A time limit of its own: the scheduler that runs umbra on a farm limits
   a run's time by SIGTERM, which suspends it
   ([ADR 0053](docs/adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md)).
-- Light controls with no physical counterpart, such as light filters, a
-  light's per-lobe weights or colored shadows
-  ([ADR 0010](docs/adr/0010-lights-are-physical.md)), or per-object
-  caustics.
+- Per-object caustics.

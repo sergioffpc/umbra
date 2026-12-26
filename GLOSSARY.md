@@ -690,8 +690,9 @@ _Owner:_ `include/umbra/render/frontend/delegate/instancer.h`
 A Light is a UsdLux light, as a device holds it. Its shape is a sphere, rect,
 disk, cylinder, distant or dome light, in meters, given by its parameters. Its
 emission is an ACEScg color and an optional blackbody temperature. It has a
-transform too. A Light only emits, lights every instance and has no artistic
-control (docs/adr/0010-lights-are-physical.md).
+transform too. A Light only emits, and lights every instance. umbra ignores its
+artistic controls, though docs/adr/0087-lights-take-artistic-controls.md decides
+to honor them.
 _Owner:_ `include/umbra/render/frontend/delegate/light.h`
 _Avoid:_ light for a mesh light (an emissive mesh)
 
