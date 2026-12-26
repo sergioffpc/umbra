@@ -1,8 +1,9 @@
 # Lights take the artistic controls of UsdLux
 
-This decision supersedes docs/adr/0010-lights-are-physical.md. It revises the
-last part of docs/adr/0041-lights-link-and-prims-choose-their-rays.md, which
-kept the controls of ADR 0010 out.
+This decision supersedes docs/adr/0010-lights-are-physical.md. It revises
+docs/adr/0041-lights-link-and-prims-choose-their-rays.md in two ways. ADR 0041
+kept the controls of ADR 0010 out, and this decision takes them in. It also says
+how a path finds a light that links its shadows, which ADR 0041 left open.
 
 It is decided and not built. umbra still ignores these controls, with a
 warning for each.
@@ -98,6 +99,18 @@ So a light that authors a shadow control is found in one way only:
 
 A light with neutral shadow controls keeps both ways, and pays nothing.
 
+### Light and shadow linking
+
+The two collections of ADR 0041 meet the same question:
+
+- **`shadowLink`** lets a light pass the prims outside the collection. A bounce
+  stops at such a prim, as it stops at what a shadow control lets the light
+  pass. So a light whose `shadowLink` is not the default is found in one way
+  only, by the rule above.
+- **`lightLink`** needs no such rule. A surface that the light does not
+  illuminate gets nothing from it, whether the path draws a point on the light
+  or a bounce meets it. Both ways leave out the same light, so MIS holds.
+
 ## What stays out
 
 - **Light filters.** UsdLux says that a light has filters, and not what any of
@@ -123,7 +136,7 @@ A light with neutral shadow controls keeps both ways, and pays nothing.
   correct. It is what the artist asked for.
 - The render data of a light holds the controls, and the host and the devices
   copy them.
-- A light with a shadow control has more noise on glossy surfaces, where a
+- A light with a shadow control or a `shadowLink` has more noise on glossy surfaces, where a
   bounce would have found it more easily.
 - `falloff` needs the nearest thing in the way, and not just any. Its shadow
   rays cost as much as other rays.
