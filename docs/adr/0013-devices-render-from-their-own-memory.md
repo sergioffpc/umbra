@@ -15,8 +15,11 @@ Later ADRs revise it:
   the commit of a frame when it moves to that frame.
 - docs/adr/0035-only-the-render-node-renders.md. The coordinator of a
   distributed render has no devices.
-- Last, docs/adr/0036-frames-render-one-after-another.md, which supersedes
+- docs/adr/0036-frames-render-one-after-another.md, which supersedes
   ADR 0027. Every device commits a frame once the coordinator announces it.
+- docs/adr/0086-nothing-on-the-hot-path-waits.md. A CPU device reads the
+  tiles its texture caches miss off the hot path, and sets aside the paths
+  that need them.
 
 Under ADR 0036, a device can run out of memory at its commit. It then says
 so (`kResourceExhausted`) and sits out the rest of the run, which is no

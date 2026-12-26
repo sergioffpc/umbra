@@ -50,19 +50,28 @@
 //
 // Nonblocking functions. The hot path is the code that a device repeats for
 // every sample of every pixel, so it runs billions of times. A nonblocking
-// function is one that never makes its thread wait. Two things would:
+// function is one that never makes its thread wait. Four things would:
 //
 // - Allocating memory. The allocator is shared by all threads, and may have to
 //   ask the operating system for more.
 // - Taking a lock. The thread stands still until another one lets go of it.
+// - IO, such as reading a file or writing a log. The thread stands still until
+//   the disk or the network answers. A file mapped into memory is no better:
+//   the first read of a part of it may wait for the disk.
+// - On a CPU, writing a variable that other threads write too, even an atomic
+//   one. The cores pass the memory that holds it from one to the next, and each
+//   waits for its turn. So each thread counts in a variable of its own, and the
+//   device adds them up later.
 //
 // A thread that waits renders nothing. With 64 threads that all reach for one
 // lock, 63 of them stand still. So every function of the hot path is
-// nonblocking (docs/adr/0003-no-allocations-on-the-hot-path.md), and carries
-// a mark that says so. Two tools hold it to the mark. clang refuses to compile
-// a marked function that calls an unmarked one which may wait. The
-// RealtimeSanitizer, in a test build, stops the program if one waits as it
-// runs.
+// nonblocking (docs/adr/0003-no-allocations-on-the-hot-path.md,
+// docs/adr/0086-nothing-on-the-hot-path-waits.md), and carries a mark that
+// says so. Two tools hold it to the mark. clang refuses to compile a marked
+// function that calls an unmarked one which may wait. The RealtimeSanitizer, in
+// a test build, stops the program if one allocates, takes a lock or does IO as
+// it runs. No tool sees the read of a mapped file, or a variable that several
+// threads write: whoever reviews the code looks for those.
 
 #pragma once
 

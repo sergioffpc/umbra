@@ -1,5 +1,11 @@
 # No allocations on the render hot path
 
+Revised by docs/adr/0086-nothing-on-the-hot-path-waits.md. Nothing on the hot
+path waits: it takes no lock and does no IO either, and on the CPU no two
+threads write one variable. The exception below for the CPU's texture caches
+is gone. A path whose tile is missing is set aside, and the tile is read off
+the hot path.
+
 The hot path is the integrator: the work a render repeats for every sample.
 It runs on the CPU and on the GPU, and covers these steps:
 
