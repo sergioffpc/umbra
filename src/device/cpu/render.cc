@@ -87,7 +87,9 @@ std::int32_t ImageTilesAcross(std::int32_t pixels,
   return pixels <= 0 ? 0 : ((pixels - 1) / image_tile_size) + 1;
 }
 
-// All the image tiles of `window`, each of size `image_tile_size`.
+// The grid of image tiles that covers `window`. Each is of size
+// `image_tile_size`, except those cut at the window's right and bottom edges.
+// The grid is empty when the window has no pixel.
 ImageTileRange ImageTilesOf(
     const contract::product::PixelWindow& window,
     const base::math::Vector2i<base::math::Raster>& image_tile_size) {
