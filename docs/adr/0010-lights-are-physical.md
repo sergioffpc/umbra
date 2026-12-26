@@ -1,5 +1,8 @@
 # Lights are physical: no artistic light controls
 
+This decision is superseded by docs/adr/0087-lights-take-artistic-controls.md:
+lights take the artistic controls of UsdLux.
+
 docs/adr/0009-lights-light-everything.md left out light and shadow linking.
 umbra honors them since
 docs/adr/0041-lights-link-and-prims-choose-their-rays.md. The controls this
