@@ -101,7 +101,7 @@ first goal of the table weighs the most:
 | --- | --- | --- |
 | 1 | Physical realism | Light behaves as real light does. umbra ignores controls that no real lamp has, with a warning ([ADR 0010](adr/0010-lights-are-physical.md)). Every light lights everything. A stage may link a light to some prims only, and [ADR 0041](adr/0041-lights-link-and-prims-choose-their-rays.md) decides that umbra honors it. umbra does not build this: it ignores the link, with a warning. |
 | 2 | Throughput on all the hardware | Every CPU NUMA node and GPU renders the same frame at once. Each renders from its own memory, so no device waits on another's memory ([ADR 0004](adr/0004-render-devices.md), [ADR 0013](adr/0013-devices-render-from-their-own-memory.md)). |
-| 3 | A predictable hot path | The hot path is the code that a device repeats for every sample. It never allocates, locks or blocks ([ADR 0003](adr/0003-no-allocations-on-the-hot-path.md)). |
+| 3 | A predictable hot path | The hot path is the code that a device repeats for every sample. It never waits: it allocates no memory, takes no lock and does no IO ([ADR 0003](adr/0003-no-allocations-on-the-hot-path.md), [ADR 0086](adr/0086-nothing-on-the-hot-path-waits.md)). |
 | 4 | Safety | C++ gets as many safety guarantees as it allows: memory, lifetime, thread, nullability and conversion safety. The compiler, the analyzers and CI enforce them. |
 | 5 | Teachability | The code teaches the rendering theory that it implements. Its prose is plain, and explains each concept before its formula ([ADR 0020](adr/0020-code-teaches-rendering-theory.md), [ADR 0072](adr/0072-comments-and-documents-are-plain-and-say-what-is.md)). Its reader knows C++ and school mathematics, and nothing of graphics. |
 
@@ -200,7 +200,7 @@ How a scene reaches the devices:
 | --- | --- |
 | umbra is a Hydra renderer ([ADR 0012](adr/0012-umbra-is-a-hydra-renderer.md)) | Hydra calls a part of umbra, the render delegate, for each prim of the stage. The render delegate converts the prim into umbra's own types: a host copy. |
 | Devices are CPU NUMA nodes and GPUs, each rendering from its own memory ([ADR 0004](adr/0004-render-devices.md), [ADR 0013](adr/0013-devices-render-from-their-own-memory.md)) | For each frame, a commit hands every device the same change set: the prims added, updated and removed. Each device copies what it needs, and builds its own render data from it. |
-| The hot path never allocates, locks or blocks ([ADR 0003](adr/0003-no-allocations-on-the-hot-path.md)) | A device allocates at the commit and at its first render. The functions that render are `[[clang::nonblocking]]`, which clang and RealtimeSanitizer check. |
+| The hot path never waits ([ADR 0003](adr/0003-no-allocations-on-the-hot-path.md), [ADR 0086](adr/0086-nothing-on-the-hot-path-waits.md)) | A device allocates at the commit and at its first render. The functions that render are `[[clang::nonblocking]]`, which clang and RealtimeSanitizer check. |
 | Subdivision surfaces are diced in the sync ([ADR 0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | A smooth surface is cut into triangles by its size on screen, before any device sees it. So devices only ever receive triangles. |
 | Materials cross as neutral networks ([ADR 0008](adr/0008-materials-cross-as-neutral-networks.md)) | A material reaches the devices as nodes, parameters and connections, with no type of OpenUSD, MaterialX or OSL. |
 | Colors are converted to ACEScg ([ADR 0007](adr/0007-spectral-rendering-from-acescg.md)) | OpenColorIO converts every color as the scene syncs, from the color space that the color was authored in. |
@@ -2851,10 +2851,17 @@ holds the USD stage, Hydra, and what the libraries keep for themselves.
 
 The hot path is the code that a device repeats for every sample: from a
 pixel's camera ray to its color in the film. It runs billions of times, on
-many threads at once. An allocation or a lock there would make threads wait
-for each other. So nothing on the hot path allocates, locks or blocks
-([ADR 0003](adr/0003-no-allocations-on-the-hot-path.md)). What a render needs is
-allocated off it, at one of three times:
+many threads at once. A thread that waits there renders nothing. So nothing on
+the hot path waits ([ADR 0003](adr/0003-no-allocations-on-the-hot-path.md),
+[ADR 0086](adr/0086-nothing-on-the-hot-path-waits.md)):
+
+- it allocates no memory;
+- it takes no lock;
+- it does no IO, and reads no file mapped into memory;
+- on a CPU, no two threads write one variable. Each thread counts its rays in
+  memory of its own, and the device adds the counts up between two batches.
+
+What a render needs is allocated off the hot path, at one of three times:
 
 - at the commit: the copies and the acceleration structures;
 - at a device's first render: the film, the paths and the sampler's tables;
@@ -2867,7 +2874,8 @@ its last. That function and every function that it calls are
 out to the threads is outside the hot path
 ([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
 
-Two checks enforce the rule:
+Two checks enforce the rule. Neither sees a page fault, or a variable that
+several threads write, so review looks for those:
 
 - clang rejects a call from a nonblocking function to anything not declared
   nonblocking. A bridge declares again, as nonblocking, the library functions

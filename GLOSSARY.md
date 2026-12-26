@@ -158,10 +158,11 @@ _Avoid:_ bucket; tile for a batch
 **Hot path**:
 The hot path is the integrator: what a device repeats for every sample. It
 runs from generating a pixel's camera ray to returning the sample's color into
-the device film. Nothing on the hot path allocates. How a device divides a
-batch of sample passes among its threads is not on the hot path. Neither is
-what the device does between two batches
-(docs/adr/0003-no-allocations-on-the-hot-path.md).
+the device film. Nothing on the hot path waits: it allocates no memory, takes
+no lock and does no IO. How a device divides a batch of sample passes among
+its threads is not on the hot path. Neither is what the device does between
+two batches (docs/adr/0003-no-allocations-on-the-hot-path.md,
+docs/adr/0086-nothing-on-the-hot-path-waits.md).
 _Owner:_ `include/umbra/base/core/single_source.h`
 
 **Wavefront path tracer**:
