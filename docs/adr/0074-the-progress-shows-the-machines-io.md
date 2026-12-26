@@ -308,10 +308,10 @@ Two bottlenecks the lines show get no hint:
   causes umbra knows have their hints already: `network-buffer`,
   `film-interval` and `too-few-passes`.
 - **The machine's IO while a frame renders.** The checkpoint's IO has
-  `checkpoint-io`, and the swap shows in `memory-stall`. A CPU device reads
-  the tiles of its textures as it renders
-  (docs/adr/0013-devices-render-from-their-own-memory.md). That IO counts
-  in no figure of the report, so no hint covers it.
+  `checkpoint-io`, and the swap shows in `memory-stall`. A CPU device reads its
+  texture tiles as it renders
+  (docs/adr/0013-devices-render-from-their-own-memory.md). That IO counts in no
+  figure of the report, so no hint covers it.
 
 `cpu-pressure` needs the CPU time umbra used. When umbra keeps every CPU
 it may use busy, its own threads outnumber the CPUs and explain the

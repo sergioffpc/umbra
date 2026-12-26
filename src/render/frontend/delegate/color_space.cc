@@ -24,9 +24,9 @@ namespace {
 
 using ::umbra::base::core::Error;
 
-// The first file of `file`. For a UDIM set, it is the first tile. A UDIM
+// The first file of `file`. For a UDIM set, it is the first UDIM tile. A UDIM
 // set is a path with <UDIM> in it, which stands for 1001, 1002, and so on.
-// Otherwise it is the file itself. It is none when a UDIM set has no tile.
+// Otherwise it is the file itself. It is none when a UDIM set has no UDIM tile.
 std::optional<std::string> FirstFile(const std::string& file) {
   if (!pxr::UsdShadeUdimUtils::IsUdimIdentifier(file)) {
     return file;

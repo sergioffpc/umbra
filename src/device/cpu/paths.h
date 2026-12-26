@@ -139,8 +139,8 @@ namespace umbra::device::cpu::internal {
 // The paths a buffer holds.
 inline constexpr std::uint32_t kPathsPerWave = 1024;
 
-// The most pixels a thread renders at once: those of a tile of kTileSize.
-// A thread renders a larger tile one block after another.
+// The most pixels a thread renders at once: those of an image tile of
+// kTileSize. A thread renders a larger image tile one block after another.
 inline constexpr std::uint32_t kPixelsPerBlock = 256;
 
 // The most bytes a buffer takes: a little over half of the smallest L2.

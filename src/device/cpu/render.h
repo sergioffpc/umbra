@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How a CPU device renders a render product, one image of a frame. This file
-// owns the tile.
+// owns the image tile.
 //
 // What the device renders. Every pixel is the mean of many samples, and each
 // sample is one path of light (src/render/backend/integrator/README.md). One
@@ -14,21 +14,21 @@
 // pass is left, the device hands its film to the host, which joins the films of
 // all the devices (include/umbra/contract/film/host_film.h).
 //
-// Tiles. A batch has to be shared among the device's threads. The device cuts
-// the pixels that it renders, the data window, into small squares of kTileSize
-// pixels. These are the tiles. One thread renders a tile through every pass of
-// the batch, and then takes another:
+// Image tiles. A batch has to be shared among the device's threads. The device
+// cuts the pixels that it renders, the data window, into small squares of
+// kTileSize pixels. These are the image tiles. One thread renders an image tile
+// through every pass of the batch, and then takes another:
 //
 //   ┌────┬────┬────┬────┬──┐
 //   │ A  │ A  │ B  │ B  │ B│     A, B, C: the thread that
-//   ├────┼────┼────┼────┼──┤     renders the tile
+//   ├────┼────┼────┼────┼──┤     renders the image tile
 //   │ A  │ C  │ C  │ B  │ B│
 //   ├────┼────┼────┼────┼──┤     the last column and the last row
 //   │ C  │ C  │ C  │ A  │ A│     are cut at the window's edge
 //   └────┴────┴────┴────┴──┘
 //
-// A window of 1920 × 1080 pixels has 120 × 68 tiles of 16 × 16. The last row of
-// them is only 8 pixels high.
+// A window of 1920 × 1080 pixels has 120 × 68 image tiles of 16 × 16. The last
+// row of them is only 8 pixels high.
 //
 // Why squares, and why small ones
 // (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md):
@@ -36,12 +36,12 @@
 // - The camera rays of pixels close together go almost the same way. They meet
 //   the same boxes of the BVHs, which stay in the core's caches from one ray to
 //   the next.
-// - The pixels of a tile are few enough to stay in those caches too.
-// - Some tiles take longer than others. With many small tiles, a thread that
-//   has an easy one takes another, and no thread waits long.
+// - The pixels of an image tile are few enough to stay in those caches too.
+// - Some image tiles take longer than others. With many small image tiles, a
+//   thread that has an easy one takes another, and no thread waits long.
 //
-// Within a tile, the thread carries many paths at once, in a buffer of its own
-// (src/device/cpu/paths.h).
+// Within an image tile, the thread carries many paths at once, in a buffer of
+// its own (src/device/cpu/paths.h).
 //
 // What a batch reads. A batch reads only the device's render state, which lies
 // in the memory of the device's NUMA node
@@ -106,9 +106,9 @@ struct Film {
   std::vector<float> planes;
 };
 
-// What a product and a batch give to every tile. StartProduct writes the
+// What a product and a batch give to every image tile. StartProduct writes the
 // product's part, and RenderBatches the batch's part, between two batches. The
-// tiles only read it.
+// image tiles only read it.
 struct BatchInputs {
   // A copy of the product's camera model, fixed while the product renders.
   render::backend::camera::CameraModel camera;
@@ -142,7 +142,7 @@ struct RenderState {
   // arena. They are made as the first product starts. No path in them is read
   // before it is written.
   std::vector<std::unique_ptr<PathBuffer>> paths;
-  // The size of the device's tiles, in pixels across and down. At least 1
+  // The size of the device's image tiles, in pixels across and down. At least 1
   // each way.
   base::math::Vector2i<base::math::Raster> tile_size = kTileSize;
   // How many passes the device takes at a time. It keeps the device's time per
@@ -152,9 +152,9 @@ struct RenderState {
 };
 
 // A device's render state that holds nothing yet, made on the arena of the
-// calling thread. Its tiles are `tile_size` pixels across and down, at least 1
-// each way. Logs the NUMA node that the state lies on, as the device `name`, at
-// debug level.
+// calling thread. Its image tiles are `tile_size` pixels across and down, at
+// least 1 each way. Logs the NUMA node that the state lies on, as the device
+// `name`, at debug level.
 [[nodiscard]] std::unique_ptr<RenderState> MakeRenderState(
     std::string_view name, base::math::Vector2i<base::math::Raster> tile_size);
 

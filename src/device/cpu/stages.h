@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How one thread of a CPU device renders one tile, a small square of the image.
-// The thread carries the tile's paths together through the wavefront stages, in
-// a buffer of its own. src/device/cpu/paths.h explains the stages and the
-// buffer. All of it is on the hot path, and neither allocates nor locks
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// How one thread of a CPU device renders one image tile, a small square of the
+// image. The thread carries the image tile's paths together through the
+// wavefront stages, in a buffer of its own. src/device/cpu/paths.h explains the
+// stages and the buffer. All of it is on the hot path, and neither allocates
+// nor locks (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
 #pragma once
 

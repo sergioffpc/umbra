@@ -17,9 +17,9 @@ Later ADRs revise it:
   distributed render has no devices.
 - docs/adr/0036-frames-render-one-after-another.md, which supersedes
   ADR 0027. Every device commits a frame once the coordinator announces it.
-- docs/adr/0086-nothing-on-the-hot-path-waits.md. A CPU device reads the
-  tiles its texture caches miss off the hot path, and sets aside the paths
-  that need them.
+- docs/adr/0086-nothing-on-the-hot-path-waits.md. A CPU device reads the texture
+  tiles its texture caches miss off the hot path, and sets aside the paths that
+  need them.
 
 Under ADR 0036, a device can run out of memory at its commit. It then says
 so (`kResourceExhausted`) and sits out the rest of the run, which is no
@@ -153,23 +153,23 @@ material's network as the render delegate translated it
 texture's file and color space, with no texel.
 
 Each CPU device reads textures through its own OpenImageIO `TextureSystem`,
-whose tile cache is in its node's memory. For GPUs, the host reads, at the
-commit, each texture that a compiled material references for the first time. It
-reads the texture's mip pyramid, in the file's format and color space. The
+whose texture tile cache is in its node's memory. For GPUs, the host reads, at
+the commit, each texture that a compiled material references for the first time.
+It reads the texture's mip pyramid, in the file's format and color space. The
 change set carries those texels, under the texture's id. Each GPU uploads them
 into its own memory. A texture that several materials share is read once. The
 conversion of texels to ACEScg happens as they are sampled
 (docs/adr/0007-spectral-rendering-from-acescg.md), on either kind of device.
 
-Ptex textures (#61), which hold a texture per face of a mesh, follow the
-same split. Each CPU device reads them through its own `PtexCache`, in its
-node's memory, as it reads other textures through its own `TextureSystem`.
-The Ptex library runs on the CPU only. So for GPUs, the host reads each
-Ptex texture whole at the commit, into a layout a GPU can sample. That
-layout holds the faces' data with the borders their filtering needs. The
-change set carries it as it carries other texels. A stage whose textures do
-not fit in a GPU's memory fails at the commit, with an error that says so.
-GPUs stream no tiles, of Ptex or of other textures.
+Ptex textures (#61), which hold a texture per face of a mesh, follow the same
+split. Each CPU device reads them through its own `PtexCache`, in its node's
+memory, as it reads other textures through its own `TextureSystem`. The Ptex
+library runs on the CPU only. So for GPUs, the host reads each Ptex texture
+whole at the commit, into a layout a GPU can sample. That layout holds the
+faces' data with the borders their filtering needs. The change set carries it as
+it carries other texels. A stage whose textures do not fit in a GPU's memory
+fails at the commit, with an error that says so. GPUs stream no texture tiles,
+of Ptex or of other textures.
 
 ## The GPU module
 
@@ -191,8 +191,8 @@ nor OpenImageIO.
   shading. A host copy would persist beside each GPU's upload.
 - **A persistent host copy beside the devices' copies.** Nothing reads it
   after the commit, and a desktop would hold its geometry twice.
-- **One `TextureSystem` shared by every CPU device.** Its tile cache would
-  live on one node. The others would read it remotely in every texture
+- **One `TextureSystem` shared by every CPU device.** Its texture tile cache
+  would live on one node. The others would read it remotely in every texture
   lookup.
 - **Prims calling the devices from `Sync`.** Every device would have to be
   thread-safe against Hydra's parallel sync. A GPU would receive many small
@@ -230,10 +230,10 @@ nor OpenImageIO.
   `OptixMatrixMotionTransform` between the IAS and its GAS. That adds a
   level to the traversable graph (depth 3) for those instances. Embree
   takes the motion of instances directly.
-- Each CPU device's texture cache holds the tiles it reads. A tile that
-  several nodes sample is in memory once per node. Its file is read once
-  per node.
-- GPUs load whole textures, with no streaming of tiles.
+- Each CPU device's texture cache holds the texture tiles it reads. A texture
+  tile that several nodes sample is in memory once per node. Its file is read
+  once per node.
+- GPUs load whole textures, with no streaming of texture tiles.
 - Splitting work between devices cannot rely on per-sample synchronization
   across them, such as a shared atomic counter that every sample touches.
   Devices take work in large blocks, outside the hot path. ADR 0021 has them
