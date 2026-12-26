@@ -158,8 +158,7 @@ tile for a batch
 
 **Texture tile**:
 A texture tile is a block of neighboring texels that a texture cache reads from
-the texture's file at once. A CPU device holds the texture tiles that its paths
-need in its own memory. A GPU holds each texture whole, and reads no texture
+the texture's file at once. A GPU has no texture cache, so it has no texture
 tiles (docs/adr/0013-devices-render-from-their-own-memory.md).
 _Owner:_ `docs/adr/0086-nothing-on-the-hot-path-waits.md`
 _Avoid:_ tile alone, which may be an image tile or a UDIM tile

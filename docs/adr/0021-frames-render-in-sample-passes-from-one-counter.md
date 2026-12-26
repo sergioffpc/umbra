@@ -213,7 +213,8 @@ hands out only the others, as a local run's resumed counter does.
 - **Image tiles of 64×64 pixels from one counter**, as before
   (docs/adr/0014-frames-render-in-tiles-from-one-counter.md). Each image tile is
   final when rendered, and the merge only copies. But the image appears one
-  image tile at a time. How many samples a pixel gets is fixed before it renders.
+  image tile at a time. How many samples a pixel gets is fixed before it
+  renders.
 - **Equal static shares of the passes, one per device.** The image would be
   identical bit for bit with several devices. But the fastest device would
   wait for the slowest. A GPU and a CPU differ by an order of magnitude or

@@ -299,7 +299,7 @@ once, and no lock order deadlocks. The three findings that matter most:
   ADRs carry, is enough.
 - **ADR 0071**, line 41: the sky lights are built.
 - **ADR 0003**, line 59: the CPU's hot path is "the render of a row of
-  pixels". Since ADR 0071 it is an image tile. Mark 0003 as revised by 0071.
+  pixels". Since ADR 0071 it is a tile. Mark 0003 as revised by 0071.
 - **ADRs 0022, 0037 and 0038** speak of a protocol version, and each
   carries a note that ADR 0057 revises it. `CLAUDE.md`'s index gives
   them without "revised by 0057", as it does for 0024 and 0070. Add it.

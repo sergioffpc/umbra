@@ -59,9 +59,17 @@ Two things are allowed:
 
 ## Textures
 
-A texture's file is cut into small squares of texels, its texture tiles. A
-texture cache reads and holds whole texture tiles, so a path that needs one
-texel brings its neighbors into memory too.
+A texture cache reads a texture in small blocks of texels, its texture tiles.
+It reads and holds each one whole. So a path that needs one texel, x, brings
+its neighbors into memory too:
+
+```
+  ┌────┬────┬────┐
+  │    │    │    │     a texture of 3 × 2 texture tiles
+  ├────┼────┼────┤
+  │    │ x  │    │     only the one that holds x is read
+  └────┴────┴────┘
+```
 
 A CPU device still reads textures through caches of texture tiles in its node's
 memory, so a scene's textures may be larger than that memory. What changes is

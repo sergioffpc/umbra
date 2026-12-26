@@ -225,8 +225,8 @@ contract::pass::RayCounts TakeRays(const RenderState& state) {
 std::unique_ptr<RenderState> MakeRenderState(
     std::string_view name, base::math::Vector2i<base::math::Raster> tile_size) {
   UMBRA_ASSERT(tile_size.x() > 0 && tile_size.y() > 0,
-               "a device's image tile size is kTileSize, or one its maker "
-               "chose, which CpuDevice requires to be at least 1");
+               "a device's tile size is kTileSize, or one its maker chose, "
+               "which CpuDevice requires to be at least 1");
   auto state = std::make_unique<RenderState>();
   state->tile_size = tile_size;
   LogNode(name, "render state", state.get());

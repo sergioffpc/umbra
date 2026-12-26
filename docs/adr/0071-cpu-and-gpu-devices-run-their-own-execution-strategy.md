@@ -31,8 +31,7 @@ Some of this decision is built:
 - A batch lasts about 100 ms on every device.
 - A CPU device renders its batches in image tiles. Each thread carries an image
   tile's paths through the stages of the path tracer, in a buffer of its own
-  (#883,
-  #884).
+  (#883, #884).
 - A GPU device runs the path tracer as a wavefront over paths of a fixed
   capacity (#103). A render uses every CPU node and every usable GPU, and
   they share each frame.
