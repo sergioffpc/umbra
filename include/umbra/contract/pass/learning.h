@@ -107,6 +107,11 @@ inline constexpr std::int32_t kLearningStride = 4;
 // no pass of an image has this number or a larger one.
 inline constexpr base::quantity::PassIndex kLearningFirstPass(1U << 24U);
 
+// The channels of each pixel of a small image that a render node sends: X, Y
+// and Z, the light as a film holds it, then the alpha, as the color of a
+// film holds them (include/umbra/contract/product/render_vars.h).
+inline constexpr base::quantity::ChannelCount kSmallImageChannels(4);
+
 // The most bounces of a path that keep a light sample. A path that bounces
 // more goes on, and keeps no sample of its later bounces, whichever device or
 // thread traces it.
@@ -161,6 +166,15 @@ inline constexpr float kUnitTolerance = 1e-3F;
 // The pass of round `round` numbered `pass` within the round, from 0.
 [[nodiscard]] base::quantity::PassIndex LearningPass(
     RoundIndex round, base::quantity::PassIndex pass);
+
+// Whether the small images of a learning phase are shown.
+enum class ImageUse : std::uint8_t {
+  // Nothing shows them: the devices keep no pixel of them.
+  kNone,
+  // The coordinator node's display shows them: the render node sends each
+  // camera's small image after each round.
+  kDisplay,
+};
 
 // What a render node's devices do next in a frame's learning phase.
 struct GuidanceStep {

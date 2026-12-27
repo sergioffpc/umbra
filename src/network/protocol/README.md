@@ -67,9 +67,11 @@ Public headers (`include/umbra/network/protocol/`):
   (`include/umbra/contract/pass/learning.h`). The coordinator node asks its own
   render node for a round (`kLearn`); the render node sends the round's light
   samples (`kSamples`); and the coordinator node sends a field, for the next
-  round or for the render (`kField`). Samples and fields cross in chunks of at
-  most 256 KiB, each one a sign of life, and `FieldAssembly` puts a field back
-  together. A render node marks itself as the coordinator node's own in its
+  round or for the render (`kField`). In a run with a display, the render node
+  also sends each camera's small image after each round (`kSmallImage`).
+  Samples, fields and small images cross in chunks of at most 256 KiB, each
+  one a sign of life, and `FieldAssembly` and `SmallImageAssembly` put a field
+  and a small image back together. A render node marks itself as the coordinator node's own in its
   `kReady` (`NodeOrigin`), and a frame's announcement says whether it is guided.
 - `liveness.h`: how each end knows that the other is still there. This file owns
   the heartbeat.

@@ -216,6 +216,9 @@ enum class MessageKind : std::uint32_t {
   // Light samples of a round of a learning phase, from the own render
   // node. The last of a round says that the round is traced.
   kSamples = 32,
+  // A chunk of a camera's small image after a round of a learning phase,
+  // from the own render node, for the coordinator node's display.
+  kSmallImage = 33,
 };
 
 // The largest payload, in bytes, that a message of `kind` may carry. None

@@ -11,6 +11,7 @@
 #include "umbra/network/protocol/learning_messages.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -93,6 +94,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   for (const base::quantity::ProductIndex product : round.products) {
     out.Put(product);
   }
+  out.Put(round.images);
   return SendWritten(connection, MessageKind::kLearn, out);
 }
 
@@ -169,6 +171,68 @@ std::expected<void, Error> Send(transport::Connection& connection,
   return SendWritten(connection, MessageKind::kSamples, out);
 }
 
+std::vector<SmallImageChunk> ChunksOf(const SmallImageMessage& image) {
+  // An empty image still goes, as one last chunk with no floats.
+  std::vector<SmallImageChunk> chunks;
+  const std::span<const float> pixels(image.pixels);
+  for (std::size_t first = 0; first == 0 || first < pixels.size();
+       first += kSmallImageChunkFloats) {
+    const std::span<const float> part = pixels.subspan(
+        first,
+        std::min<std::size_t>(kSmallImageChunkFloats, pixels.size() - first));
+    chunks.push_back({
+        .frame = image.frame,
+        .round = image.round,
+        .product = image.product,
+        .part = first + part.size() == pixels.size() ? ChunkPart::kLast
+                                                     : ChunkPart::kMore,
+        .pixels = {part.begin(), part.end()},
+    });
+  }
+  return chunks;
+}
+
+std::expected<std::optional<SmallImageMessage>, Error> SmallImageAssembly::Add(
+    SmallImageChunk chunk) {
+  SmallImageMessage image = std::exchange(image_, std::nullopt)
+                                .value_or(SmallImageMessage{
+                                    .frame = chunk.frame,
+                                    .round = chunk.round,
+                                    .product = chunk.product,
+                                    .pixels = {},
+                                });
+  if (image.frame != chunk.frame || image.round != chunk.round ||
+      image.product != chunk.product ||
+      chunk.pixels.size() > kMostSmallImageFloats - image.pixels.size()) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("a small image chunk of frame {} does not continue its "
+                    "image, or makes it larger than {} floats",
+                    chunk.frame, kMostSmallImageFloats)));
+  }
+  image.pixels.insert(image.pixels.end(), chunk.pixels.begin(),
+                      chunk.pixels.end());
+  if (chunk.part == ChunkPart::kMore) {
+    image_ = std::move(image);
+    return std::nullopt;
+  }
+  return image;
+}
+
+std::expected<void, Error> Send(transport::Connection& connection,
+                                const SmallImageChunk& chunk) {
+  WireWriter out;
+  out.Put(chunk.frame);
+  out.Put(chunk.round);
+  out.Put(chunk.product);
+  out.Put(chunk.part);
+  out.Put<std::uint64_t>(chunk.pixels.size());
+  for (const float value : chunk.pixels) {
+    out.Put(value);
+  }
+  return SendWritten(connection, MessageKind::kSmallImage, out);
+}
+
 std::expected<LearnRound, Error> ReadLearn(std::span<const std::byte> payload) {
   WireReader wire(payload);
   LearnRound round;
@@ -179,6 +243,7 @@ std::expected<LearnRound, Error> ReadLearn(std::span<const std::byte> payload) {
        ++index) {
     round.products.push_back(wire.Get<base::quantity::ProductIndex>());
   }
+  round.images = wire.GetEnum(contract::pass::ImageUse::kDisplay);
   // A round traces each camera once, so each product once, and through one
   // camera at least. Two rounds at most.
   std::vector<base::quantity::ProductIndex> sorted = round.products;
@@ -225,6 +290,29 @@ std::expected<SampleChunk, Error> ReadSamples(
     wire.Fail();
   }
   return Whole(wire, std::move(chunk), MessageKind::kSamples);
+}
+
+std::expected<SmallImageChunk, Error> ReadSmallImage(
+    std::span<const std::byte> payload) {
+  WireReader wire(payload);
+  SmallImageChunk chunk;
+  chunk.frame = wire.Get<base::quantity::FrameIndex>();
+  chunk.round = wire.Get<contract::pass::RoundIndex>();
+  chunk.product = wire.Get<base::quantity::ProductIndex>();
+  chunk.part = wire.GetEnum(ChunkPart::kLast);
+  const std::uint64_t floats = wire.GetCount(sizeof(float));
+  if (floats > kSmallImageChunkFloats ||
+      chunk.round.Value() >= contract::pass::kLearningRounds.Value()) {
+    wire.Fail();
+  }
+  chunk.pixels.reserve(wire.HasFailed() ? 0 : floats);
+  for (std::uint64_t index = 0; index < floats && !wire.HasFailed(); ++index) {
+    chunk.pixels.push_back(wire.Get<float>());
+    if (!std::isfinite(chunk.pixels.back())) {
+      wire.Fail();
+    }
+  }
+  return Whole(wire, std::move(chunk), MessageKind::kSmallImage);
 }
 
 }  // namespace umbra::network::protocol

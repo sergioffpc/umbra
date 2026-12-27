@@ -42,9 +42,9 @@
 //    - the figures of a frame;
 //    - a kBye of a render node that was asked to leave, with those figures,
 //      and a kBye of one with a problem, without them;
-//    - a round to learn, a field for the next round and an empty field for
-//      the render, and a round's last chunk of light samples, one of them
-//      from infinitely far.
+//    - a round to learn for a display, a field for the next round and an
+//      empty field for the render, a round's last chunk of light samples,
+//      one of them from infinitely far, and a chunk of a small image.
 // 4. ies_profile_fuzzer: an IES profile of each photometric type that umbra
 //    reads, and of each symmetry. One more profile includes TILT data.
 // 5. ies_tilt_fuzzer: a profile of each form of the TILT line, and a TILT
@@ -363,7 +363,8 @@ void WriteLearningSeeds(const std::filesystem::path& dir) {
                   network::protocol::LearnRound{
                       .frame = FrameIndex(2),
                       .round = contract::pass::RoundIndex(1),
-                      .products = {ProductIndex(0), ProductIndex(2)}});
+                      .products = {ProductIndex(0), ProductIndex(2)},
+                      .images = contract::pass::ImageUse::kDisplay});
   WriteRemoteSeed(dir, "field", MessageKind::kField,
                   network::protocol::FieldChunk{
                       .frame = FrameIndex(2),
@@ -393,6 +394,13 @@ void WriteLearningSeeds(const std::filesystem::path& dir) {
                       .traced = PassCount(8),
                       .part = network::protocol::ChunkPart::kLast,
                       .samples = {near, far}});
+  WriteRemoteSeed(dir, "small-image", MessageKind::kSmallImage,
+                  network::protocol::SmallImageChunk{
+                      .frame = FrameIndex(2),
+                      .round = contract::pass::RoundIndex(1),
+                      .product = ProductIndex(0),
+                      .part = network::protocol::ChunkPart::kLast,
+                      .pixels = {0.25F, 0.5F, 0.125F, 1.0F}});
 }
 
 // Writes the messages of a run into `dir`.

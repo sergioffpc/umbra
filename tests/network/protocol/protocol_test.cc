@@ -305,6 +305,7 @@ TEST(ProtocolTest, ARoundToLearnReadsBackAsSent) {
       .frame = FrameIndex(5),
       .round = contract::pass::RoundIndex(1),
       .products = {ProductIndex(0), ProductIndex(2)},
+      .images = contract::pass::ImageUse::kDisplay,
   };
   ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
   ASSERT_TRUE(Send(*pair.coordinator_node,
@@ -328,6 +329,7 @@ TEST(ProtocolTest, ARoundToLearnReadsBackAsSent) {
   EXPECT_EQ(round->frame, FrameIndex(5));
   EXPECT_EQ(round->round, contract::pass::RoundIndex(1));
   EXPECT_EQ(round->products, sent.products);
+  EXPECT_EQ(round->images, contract::pass::ImageUse::kDisplay);
   EXPECT_FALSE(ReadLearn(Next(*pair.render_node, MessageKind::kLearn)));
   EXPECT_FALSE(ReadLearn(Next(*pair.render_node, MessageKind::kLearn)));
   EXPECT_FALSE(ReadLearn(Next(*pair.render_node, MessageKind::kLearn)));
@@ -444,6 +446,77 @@ TEST(ProtocolTest, LightSamplesReadBackAsSent) {
   EXPECT_EQ(chunk->samples, sent.samples);
   EXPECT_FALSE(
       ReadSamples(Next(*pair.coordinator_node, MessageKind::kSamples)));
+}
+
+// A small image crosses in chunks that each fit a small message, and its
+// assembly gives it back whole after the last one. An image of 1 MiB of
+// floats reads back float for float. A chunk with a float that is not finite
+// is malformed: no mean of a film is.
+TEST(ProtocolTest, ASmallImageCrossesInSmallChunksAndIsPutBackTogether) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  SmallImageMessage sent{.frame = FrameIndex(3),
+                         .round = contract::pass::RoundIndex(1),
+                         .product = ProductIndex(2),
+                         .pixels = {}};
+  sent.pixels.resize(std::size_t{1} << 18U);
+  for (std::size_t index = 0; index < sent.pixels.size(); ++index) {
+    sent.pixels.at(index) = static_cast<float>(index % 1000) / 8.0F;
+  }
+  const std::vector<SmallImageChunk> chunks = ChunksOf(sent);
+  ASSERT_EQ(chunks.size(), 4U);
+  for (const SmallImageChunk& chunk : chunks) {
+    ASSERT_TRUE(Send(*pair.render_node, chunk).has_value());
+  }
+  SmallImageChunk wrong = chunks.front();
+  wrong.pixels.front() = std::numeric_limits<float>::infinity();
+  ASSERT_TRUE(Send(*pair.render_node, wrong).has_value());
+
+  SmallImageAssembly assembly;
+  std::optional<SmallImageMessage> image;
+  for (std::size_t index = 0; index < chunks.size(); ++index) {
+    EXPECT_FALSE(image.has_value());
+    auto chunk =
+        ReadSmallImage(Next(*pair.coordinator_node, MessageKind::kSmallImage));
+    ASSERT_TRUE(chunk.has_value()) << chunk.error().message();
+    auto added = assembly.Add(*std::move(chunk));
+    ASSERT_TRUE(added.has_value()) << added.error().message();
+    image = *std::move(added);
+  }
+  ASSERT_TRUE(image.has_value());
+  EXPECT_EQ(image->frame, FrameIndex(3));
+  EXPECT_EQ(image->round, contract::pass::RoundIndex(1));
+  EXPECT_EQ(image->product, ProductIndex(2));
+  EXPECT_EQ(image->pixels, sent.pixels);
+  EXPECT_FALSE(
+      ReadSmallImage(Next(*pair.coordinator_node, MessageKind::kSmallImage)));
+}
+
+// A small image's assembly refuses a chunk of another product than the
+// chunks before it.
+TEST(ProtocolTest, ASmallImagesAssemblyRefusesAChunkOfAnotherImage) {
+  SmallImageAssembly assembly;
+  const auto first = assembly.Add({.frame = FrameIndex(1),
+                                   .round = contract::pass::RoundIndex(0),
+                                   .product = ProductIndex(0),
+                                   .part = ChunkPart::kMore,
+                                   .pixels = {1.0F}});
+  ASSERT_TRUE(first.has_value());
+  EXPECT_FALSE(first->has_value());
+  EXPECT_FALSE(assembly
+                   .Add({.frame = FrameIndex(1),
+                         .round = contract::pass::RoundIndex(0),
+                         .product = ProductIndex(1),
+                         .part = ChunkPart::kLast,
+                         .pixels = {2.0F}})
+                   .has_value());
+}
+
+// A chunk of a small image as large as a chunk may be stays within a small
+// message, with room for its head.
+TEST(ProtocolTest, AFullChunkOfASmallImageIsASmallMessage) {
+  const std::uint64_t head = 4 + 4 + 4 + 1 + 8;
+  EXPECT_LE((kSmallImageChunkFloats * sizeof(float)) + head,
+            transport::MaxPayload(MessageKind::kSmallImage).value_or(0));
 }
 
 // A chunk of samples as large as a chunk may be stays within a small

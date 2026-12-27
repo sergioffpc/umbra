@@ -160,6 +160,8 @@ constexpr std::array kDecoders = {
     Decoder{
         MessageKind::kSamples,
         Check<network::protocol::SampleChunk, network::protocol::ReadSamples>},
+    Decoder{MessageKind::kSmallImage, Check<network::protocol::SmallImageChunk,
+                                            network::protocol::ReadSmallImage>},
 };
 
 }  // namespace

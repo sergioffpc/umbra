@@ -15,12 +15,17 @@
 //          ─── kSamples, kSamples, ... ──▶  trains
 //   every render node ◀── kField, kField, ... the field for the render
 //
-// Both the samples of a round and a field cross in chunks of at most 256 KiB,
-// as a film does. A render node hears its coordinator node only once a
-// message has come whole, and a field of a large scene holds a few MiB: one
-// message of it, on a slow or shared link, could outlast kSilence. Each chunk
-// is a sign of life, and a heartbeat waits little behind it. A FieldAssembly
-// puts a field's chunks back together.
+// In a run with a display, the own render node also sends each camera's
+// small image after each round, in kSmallImage messages before the round's
+// last kSamples. The coordinator node shows it until the frame's own pixels
+// replace it.
+//
+// The samples of a round, a field and a small image cross in chunks of at
+// most 256 KiB, as a film does. A render node hears its coordinator node only
+// once a message has come whole, and a field of a large scene holds a few MiB:
+// one message of it, on a slow or shared link, could outlast kSilence. Each
+// chunk is a sign of life, and a heartbeat waits little behind it. A
+// FieldAssembly puts a field's chunks back together.
 
 #pragma once
 
@@ -53,6 +58,9 @@ struct LearnRound {
   contract::pass::RoundIndex round;
   // The products whose cameras the round traces, by index, each once.
   std::vector<base::quantity::ProductIndex> products;
+  // Whether the render node sends the round's small images, for the
+  // coordinator node's display.
+  contract::pass::ImageUse images = contract::pass::ImageUse::kNone;
 };
 
 // What a guiding field of kField is for.
@@ -155,6 +163,69 @@ struct SampleChunk {
   std::vector<contract::pass::LightSample> samples;
 };
 
+// A camera's small image after a round of a learning phase, for the
+// coordinator node's display (contract::pass::ImageUse::kDisplay).
+struct SmallImageMessage {
+  // The frame.
+  base::quantity::FrameIndex frame;
+  // The round traced last.
+  contract::pass::RoundIndex round;
+  // The product whose camera the small image is of.
+  base::quantity::ProductIndex product;
+  // The image's pixels, as contract::pass::FrameGuidance::Show gives them:
+  // contract::pass::kSmallImageChannels floats for each pixel of its data
+  // window, row by row.
+  std::vector<float> pixels;
+};
+
+// The most floats of a small image that one kSmallImage carries, as a film
+// chunk carries planes.
+inline constexpr std::uint64_t kSmallImageChunkFloats =
+    kFilmChunkBytes / sizeof(float);
+
+// The most floats of a whole small image: 64 MiB of them. The small image of
+// an 8K product, overscan included, holds well under 10 million. A
+// SmallImageAssembly refuses an image that grows past it.
+inline constexpr std::uint64_t kMostSmallImageFloats =
+    64U * base::quantity::kMiB.Value() / sizeof(float);
+
+// kSmallImage: a part of a small image (SmallImageMessage), in the order of
+// its floats. An image goes as one chunk or more, each of at most
+// kSmallImageChunkFloats floats, the last one kLast. Every float is finite.
+struct SmallImageChunk {
+  // The frame.
+  base::quantity::FrameIndex frame;
+  // The round traced last.
+  contract::pass::RoundIndex round;
+  // The product whose camera the small image is of.
+  base::quantity::ProductIndex product;
+  // Whether this is the image's last chunk.
+  ChunkPart part = ChunkPart::kLast;
+  // The chunk's floats.
+  std::vector<float> pixels;
+};
+
+// The chunks that `image` crosses in, in order (see SmallImageChunk).
+[[nodiscard]] std::vector<SmallImageChunk> ChunksOf(
+    const SmallImageMessage& image);
+
+// Puts the chunks of a small image back together, in the order they come on
+// one connection. One image comes at a time.
+class SmallImageAssembly {
+ public:
+  // Takes `chunk`. Returns the image once its last chunk has come, and none
+  // before. Fails with kInvalidArgument, and forgets the image, when the
+  // chunk is of another frame, round or product than the chunks before it,
+  // or when the image grows past kMostSmallImageFloats.
+  [[nodiscard]] std::expected<std::optional<SmallImageMessage>,
+                              base::core::Error>
+  Add(SmallImageChunk chunk);
+
+ private:
+  // The image so far, from its first chunk, or none between two images.
+  std::optional<SmallImageMessage> image_;
+};
+
 // Each sends its struct on `connection`, as the message of the struct's kind.
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const LearnRound& round);
@@ -162,6 +233,8 @@ struct SampleChunk {
     transport::Connection& connection, const FieldChunk& chunk);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const SampleChunk& chunk);
+[[nodiscard]] std::expected<void, base::core::Error> Send(
+    transport::Connection& connection, const SmallImageChunk& chunk);
 
 // Each reads the payload of a message of its kind. A payload that is cut
 // short, has bytes left over, or holds a value out of range fails with
@@ -171,6 +244,8 @@ struct SampleChunk {
 [[nodiscard]] std::expected<FieldChunk, base::core::Error> ReadField(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<SampleChunk, base::core::Error> ReadSamples(
+    std::span<const std::byte> payload);
+[[nodiscard]] std::expected<SmallImageChunk, base::core::Error> ReadSmallImage(
     std::span<const std::byte> payload);
 
 }  // namespace umbra::network::protocol
