@@ -126,3 +126,7 @@
 	path = third_party/fuzztest
 	url = https://github.com/google/fuzztest.git
 	shallow = true
+[submodule "third_party/openpgl"]
+	path = third_party/openpgl
+	url = https://github.com/OpenPathGuidingLibrary/openpgl.git
+	shallow = true

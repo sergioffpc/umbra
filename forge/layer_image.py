@@ -186,6 +186,7 @@ LAYERS = {
                     "alembic",
                     "OpenUSD",
                     "oidn",
+                    "openpgl",
                     "libaom",
                     "FFmpeg",
                     "libsodium",

@@ -5,8 +5,8 @@
 # Benchmark, oneTBB, Embree, OpenQMC, Imath, OpenEXR, OpenSubdiv, yaml-cpp,
 # pystring, OpenColorIO, MaterialX, {fmt}, robin-map, nlohmann/json,
 # mjansson/mdns, Abseil, RE2, libtiff, pugixml, Ptex, OpenImageIO, OpenVDB,
-# OSL, Alembic, OpenUSD, Open Image Denoise, libaom, FFmpeg, libsodium and
-# FuzzTest), built with the toolchain image's clang.
+# OSL, Alembic, OpenUSD, Open Image Denoise, Open PGL, libaom, FFmpeg,
+# libsodium and FuzzTest), built with the toolchain image's clang.
 # Every dependency is a Release shared library without LTO, against libc++,
 # for umbra's target CPU, without exceptions where the project allows it,
 # and finds the libraries next to it through RUNPATH ($ORIGIN).
@@ -106,7 +106,7 @@ endif()
 set(umbra_deps googletest benchmark oneTBB embree openqmc Imath openexr OpenSubdiv
   yaml-cpp pystring OpenColorIO fmt robin-map json mdns abseil-cpp re2 libtiff
   pugixml ptex OpenImageIO openvdb OpenShadingLanguage MaterialX alembic OpenUSD
-  oidn libaom)
+  oidn openpgl libaom)
 set(umbra_deps_depends_embree oneTBB)
 set(umbra_deps_depends_re2 abseil-cpp)
 set(umbra_deps_depends_openexr oneTBB Imath)
@@ -126,6 +126,7 @@ set(umbra_deps_args_oneTBB ${umbra_deps_hwloc_args})
 # Open Image Denoise's CPU device runs on oneTBB; its CUDA device is a build of
 # its own, to which patches/oidn hands the CUDA settings.
 set(umbra_deps_depends_oidn oneTBB)
+set(umbra_deps_depends_openpgl oneTBB)
 set(umbra_deps_args_OpenSubdiv ${umbra_deps_cuda_args})
 set(umbra_deps_args_openvdb ${umbra_deps_cuda_args})
 set(umbra_deps_args_oidn ${umbra_deps_cuda_args})

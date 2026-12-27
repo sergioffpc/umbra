@@ -62,6 +62,7 @@ and distribution with the notice kept, without warranty.
 | Alembic | `third_party/alembic` | `1.8.13` | `2bcc4e59d5ca66c41badad7713786c79dc030d4e` | `BSD-3-Clause` |
 | OpenUSD | `third_party/OpenUSD` | `v26.11.1` | `96c1989167d2aaab5bd34627f32a321a6b79866b` | `LicenseRef-TOST-1.0` |
 | Open Image Denoise | `third_party/oidn` | `v2.5.1` | `6602ee2ca38a1a2a02135beed8f6e68eed630180` | `Apache-2.0` |
+| Open PGL | `third_party/openpgl` | `v0.7.1` | `5c50cd7a331647a69e28cc8a19ff204039cbe78d` | `Apache-2.0` |
 | libaom | `third_party/libaom` | `v3.15.3` | `b141d9c45db236335351c8a4b2a14b3ade27c937` | `BSD-2-Clause` |
 | FFmpeg | `third_party/FFmpeg` | `n9.1` | `74e4393595cf2b5857f0da925c4e0dd74ea306e5` | `LGPL-2.1-or-later` |
 | libsodium | `third_party/libsodium` | `1.0.22-RELEASE` | `77e1ce5d6dee871c49ef211222ba18ef0c486bda` | `ISC` |

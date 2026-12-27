@@ -88,6 +88,9 @@
 !third_party/config/oidn.cmake
 !third_party/patches/oidn/
 !third_party/oidn/
+!third_party/config/openpgl.cmake
+!third_party/patches/openpgl/
+!third_party/openpgl/
 !third_party/config/libaom.cmake
 !third_party/patches/libaom/
 !third_party/libaom/
