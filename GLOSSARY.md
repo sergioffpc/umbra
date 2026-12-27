@@ -153,14 +153,25 @@ _Owner:_ `include/umbra/contract/pass/batch_size.h`
 _Avoid:_ image tile, which is the part of a batch one CPU thread renders
 
 **Image tile**:
-An image tile is a square of pixels of a batch's data window. One thread of a
+An image tile is a square of pixels of a product's data window. One thread of a
 CPU device renders an image tile through every pass of the batch, then takes
-another. Image tiles exist only inside a device. Devices share passes, never
-image tiles, and a GPU has no image tiles
+another. The image tiles of a window are numbered along the image tile order.
+Devices share passes, never image tiles, and a GPU has no image tiles
 (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
-_Owner:_ `src/device/cpu/render.h`
+_Owner:_ `include/umbra/contract/product/image_tiles.h`
 _Avoid:_ tile alone, which may be a texture tile or a UDIM tile; bucket; image
 tile for a batch
+
+**Image tile order**:
+The image tile order is the path along which the image tiles of a data window
+are numbered: a Hilbert curve (`hilbert`, the default), row after row (`rows`),
+or from the middle outwards (`spiral`). A CPU device hands its threads runs of
+consecutive numbers, and each thread renders its run in order. The stage chooses it with `umbra:imageTileOrder` on its render
+settings. The coordinator node reads it, and each render node gets it with the
+run. The image is the same in every order, up to rounding
+(docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+_Owner:_ `include/umbra/contract/product/image_tiles.h`
+_Avoid:_ tile order, bucket order, scan order
 
 **Texture tile**:
 A texture tile is a block of neighboring texels that a texture cache reads from

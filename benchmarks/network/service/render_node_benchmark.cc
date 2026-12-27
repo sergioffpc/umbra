@@ -585,7 +585,7 @@ std::expected<Session, Error> RunSession(LinkShape shape,
         .devices = {{.name = "cpu0",
                      .kind = contract::metric::DeviceKind::kCpu,
                      .memory_bytes = {}}}};
-    const StageOpener open = [](std::string_view, std::string_view,
+    const StageOpener open = [](const protocol::RunMessage&,
                                 contract::pass::ProductPasses& passes)
         -> std::expected<std::unique_ptr<NodeStage>, Error> {
       return std::make_unique<FilmStage>(passes);

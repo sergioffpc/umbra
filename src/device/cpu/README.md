@@ -15,8 +15,9 @@ has one CPU device. It implements the `Device` interface of
    quickly what a ray meets (`bvh.h`).
 2. **Batch.** To render an image, the device takes a few sample passes at a
    time. A sample pass is one sample of every pixel. It cuts the image into
-   small squares, the image tiles, and each of its threads renders one image
-   tile after another (`render.h`).
+   small squares, the image tiles, numbered along the path that the stage
+   chooses, and each of its threads renders one image tile after another
+   (`render.h`).
 3. **Image tile.** A thread follows about a thousand paths of light at once. It
    takes all of them through one step before the next: start at the camera, find
    what each ray meets, shade it, test the shadow rays (`paths.h`, `stages.h`).
@@ -85,15 +86,18 @@ Sources (`src/device/cpu/`):
   size of a thread's buffer.
 - `stages.h`: the render of one image tile through the wavefront stages, on the
   hot path.
-- `render.h`: the device's render state and its render. It owns the image tile.
+- `render.h`: the device's render state and its render.
   - The render state is everything that the batches read, made on the arena:
     the copies and BVHs, the film, the sampler's cache, the spectral tables,
     the frame's guiding field, the threads' buffers of paths, and the inputs
     of the batch. It also holds
     the device's `BatchSize`, which keeps its time per sample for the whole
     run.
-  - The render takes batches of about `kBatchTarget`, and cuts each into image
-    tiles of `kImageTileSize` pixels a side. The code within an image tile is
+  - The render takes batches of about `kBatchTarget`. As a product starts, it
+    cuts the data window into image tiles of `kImageTileSize` pixels a side,
+    and numbers them in the product's image tile order
+    (`include/umbra/contract/product/image_tiles.h`). oneTBB hands runs of
+    consecutive numbers out to the threads. The code within an image tile is
     `[[clang::nonblocking]]`.
   - The render copies its film into the host's once at the end. It also copies
     it after a batch when a `CopyRequest` asks, and on a render node before it

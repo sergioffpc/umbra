@@ -244,14 +244,14 @@ class LoggedRenderNode {
                            .kind = contract::metric::DeviceKind::kCpu,
                            .memory_bytes = base::quantity::Bytes()}},
           };
-          end_ = ServeRun(*link, node,
-                          [&](std::string_view, std::string_view,
-                              contract::pass::ProductPasses&)
-                              -> std::expected<std::unique_ptr<NodeStage>,
-                                               base::core::Error> {
-                            return std::make_unique<LoggedStage>(
-                                log, products, finish, sits_out);
-                          });
+          end_ = ServeRun(
+              *link, node,
+              [&](const protocol::RunMessage&, contract::pass::ProductPasses&)
+                  -> std::expected<std::unique_ptr<NodeStage>,
+                                   base::core::Error> {
+                return std::make_unique<LoggedStage>(log, products, finish,
+                                                     sits_out);
+              });
         }) {}
 
   // Waits for the run to end, and returns how it ended.

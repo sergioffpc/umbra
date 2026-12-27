@@ -56,6 +56,7 @@
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 
@@ -202,7 +203,8 @@ TEST(CpuDeviceRenderTest, IsTheSameImageWhateverTheImageTileSize) {
   EXPECT_THAT(whole.depth, testing::Contains(testing::Truly([](float depth) {
                 return std::isfinite(depth);
               })));
-  for (const std::int32_t image_tile_size : {1, 7, kImageTileSize.x()}) {
+  for (const std::int32_t image_tile_size :
+       {1, 7, contract::product::kImageTileSize.x()}) {
     SCOPED_TRACE(image_tile_size);
     const DepthFilm rendered = RenderDepth(image_tile_size);
     EXPECT_THAT(rendered.counts,

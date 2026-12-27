@@ -94,6 +94,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/device/pipeline/device.h"
@@ -115,6 +116,12 @@ struct LoadOptions {
   // owns this object, which outlives the session. Its coordinator node hands
   // the passes out.
   contract::pass::ProductPasses* passes;
+  // The path along which the devices number the image tiles of every product
+  // (include/umbra/contract/product/image_tiles.h). The render node gets it
+  // with the run, from the coordinator node, which read it from the
+  // RenderSettings prim.
+  contract::product::ImageTileOrder image_tile_order =
+      contract::product::ImageTileOrder::kHilbert;
 };
 
 // The time codes a stage's animation spans, both included.

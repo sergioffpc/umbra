@@ -179,7 +179,7 @@ TEST(RenderNodeHeartbeatTest, BeatsWhileItsStageOpens) {
         {.devices = {{.name = "cpu0",
                       .kind = contract::metric::DeviceKind::kCpu,
                       .memory_bytes = base::quantity::Bytes()}}},
-        [&open](std::string_view, std::string_view,
+        [&open](const protocol::RunMessage& /*run*/,
                 contract::pass::ProductPasses& passes)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           open.get_future().wait();
@@ -242,7 +242,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
         {.devices = {{.name = "cpu0",
                       .kind = contract::metric::DeviceKind::kCpu,
                       .memory_bytes = base::quantity::Bytes()}}},
-        [](std::string_view, std::string_view,
+        [](const protocol::RunMessage& /*run*/,
            contract::pass::ProductPasses& passes)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           return std::make_unique<TakingStage>(passes);

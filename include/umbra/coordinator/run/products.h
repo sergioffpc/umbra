@@ -36,6 +36,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -71,6 +72,14 @@ ProductsOf(const base::bridge::usd::SettingsPrim& settings,
 // Fails as contract::product::PathGuidingOf does.
 [[nodiscard]] std::expected<contract::product::PathGuiding, base::core::Error>
 PathGuidingOf(const base::bridge::usd::SettingsPrim& settings);
+
+// The image tile order that `settings` choose with umbra:imageTileOrder
+// (include/umbra/contract/product/image_tiles.h). The coordinator node reads it
+// once for the run, and sends it to every render node with the run. Fails as
+// contract::product::ImageTileOrderOf does.
+[[nodiscard]] std::expected<contract::product::ImageTileOrder,
+                            base::core::Error>
+ImageTileOrderOf(const base::bridge::usd::SettingsPrim& settings);
 
 }  // namespace umbra::coordinator::run
 

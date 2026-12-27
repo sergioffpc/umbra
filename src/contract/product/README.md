@@ -48,6 +48,11 @@ Public headers (`include/umbra/contract/product/`):
   - `image.h`: which pixels a product covers, and how the camera's aperture
     conforms to an image of another shape. It explains pixel coordinates and
     NDC.
+  - `image_tiles.h`: the image tiles of a product, their size, and the image
+    tile order, the path along which `NumberImageTiles` numbers them. A
+    stage chooses the order with `umbra:imageTileOrder`, which
+    `settings_products.h` reads. The coordinator node and the devices both
+    use it.
   - `outputs.h`: the names of the files, with the frame's number in them, and
     the check that they can be written.
 - How a product is rendered:

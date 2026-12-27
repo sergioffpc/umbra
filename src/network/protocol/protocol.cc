@@ -48,6 +48,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
@@ -263,6 +264,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   out.PutString(run.scene);
   out.PutString(run.settings);
   out.Put(run.kind);
+  out.Put(run.image_tile_order);
   out.Put<std::uint64_t>(run.time_codes.size());
   for (const std::optional<base::quantity::TimeCode>& time_code :
        run.time_codes) {
@@ -416,6 +418,8 @@ std::expected<RunMessage, Error> ReadRun(std::span<const std::byte> payload) {
   run.scene = wire.GetString();
   run.settings = wire.GetString();
   run.kind = wire.GetEnum(contract::metric::DeviceKind::kGpu);
+  run.image_tile_order =
+      wire.GetEnum(contract::product::ImageTileOrder::kSpiral);
   const std::uint64_t frames = wire.GetCount(kTimeCodeBytes);
   for (std::uint64_t index = 0; index < frames && !wire.HasFailed(); ++index) {
     run.time_codes.push_back(GetTimeCode(wire));

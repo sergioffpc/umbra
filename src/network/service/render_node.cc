@@ -330,7 +330,7 @@ std::expected<OpenedStage, EarlyLeave> OpenStage(
     const StageOpener& open, const protocol::RunMessage& run, FrameFeeds& feeds,
     const protocol::Clock& clock, const std::stop_token& leave) {
   const auto start = clock();
-  auto stage = open(run.scene, run.settings, feeds);
+  auto stage = open(run, feeds);
   const auto loaded = clock();
   if (!stage.has_value()) {
     return std::unexpected(EarlyLeave{

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device renders a render product, one image of a frame. This file
-// owns the image tile.
+// How a CPU device renders a render product, one image of a frame.
 //
 // What the device renders. Every pixel is the mean of many samples, and each
 // sample is one path of light (src/render/backend/integrator/README.md). One
@@ -16,19 +15,27 @@
 //
 // Image tiles. A batch has to be shared among the device's threads. The device
 // cuts the pixels that it renders, the data window, into small squares of
-// kImageTileSize pixels. These are the image tiles. One thread renders an image
-// tile through every pass of the batch, and then takes another:
+// kImageTileSize pixels, the image tiles. It numbers them along the path that
+// the frame parameters choose (include/umbra/contract/product/image_tiles.h).
+// oneTBB splits the numbers into runs of consecutive ones, and hands the runs
+// out to the threads. A thread renders the image tiles of its run one after
+// another, each through every pass of the batch. A thread that has no run left
+// takes half of what is left of another's, which is called stealing. Along a
+// Hilbert path, consecutive image tiles are neighbors, so each run is a compact
+// patch of the image:
 //
-//   ┌────┬────┬────┬────┬──┐
-//   │ A  │ A  │ B  │ B  │ B│     A, B, C: the thread that
-//   ├────┼────┼────┼────┼──┤     renders the image tile
-//   │ A  │ C  │ C  │ B  │ B│
-//   ├────┼────┼────┼────┼──┤     the last column and the last row
-//   │ C  │ C  │ C  │ A  │ A│     are cut at the window's edge
-//   └────┴────┴────┴────┴──┘
+//   ┌────┬────┬────┬────┐
+//   │ A  │ A  │ D  │ D  │     A, B, C, D: the thread that renders
+//   ├────┼────┼────┼────┤     the image tile, in runs of 4 numbers
+//   │ A  │ A  │ D  │ D  │     along the Hilbert path of 4 × 4
+//   ├────┼────┼────┼────┤
+//   │ B  │ B  │ C  │ C  │
+//   ├────┼────┼────┼────┤
+//   │ B  │ B  │ C  │ C  │
+//   └────┴────┴────┴────┘
 //
-// A window of 1920 × 1080 pixels has 120 × 68 image tiles of 16 × 16. The last
-// row of them is only 8 pixels high.
+// No thread writes anything that another reads while it takes an image tile:
+// the numbers are made before the batches, and the runs are oneTBB's own.
 //
 // Why squares, and why small ones
 // (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md):
@@ -59,8 +66,8 @@
 //   in each part of the scene, which the bounces of the paths follow
 //   (include/umbra/render/backend/integrator/guided_bsdf.h);
 // - the buffers of paths;
-// - what the product and the batch give: the camera, the window of pixels, and
-//   the passes.
+// - what the product and the batch give: the camera, the window of pixels, its
+//   numbered image tiles, and the passes.
 
 #pragma once
 
@@ -88,6 +95,7 @@
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
@@ -125,6 +133,9 @@ struct BatchInputs {
   contract::film::FilmLayout layout;
   // The product's data window, which the device film covers.
   contract::product::PixelWindow window;
+  // The image tiles of the window, by their numbers in the product's image
+  // tile order. Fixed while the product renders.
+  std::vector<contract::product::PixelWindow> image_tiles;
   // The frame's number in the run. The frame's samples are drawn by it.
   // Fixed while the product renders.
   base::quantity::FrameIndex frame;
@@ -170,7 +181,8 @@ struct RenderState {
   std::vector<contract::pass::LightSample> learned;
   // The size of the device's image tiles, in pixels across and down. At least 1
   // each way.
-  base::math::Vector2i<base::math::Raster> image_tile_size = kImageTileSize;
+  base::math::Vector2i<base::math::Raster> image_tile_size =
+      contract::product::kImageTileSize;
   // How many passes the device takes at a time. It keeps the device's time per
   // sample for the whole run, from one product to the next
   // (include/umbra/contract/pass/batch_size.h).
@@ -192,7 +204,8 @@ struct RenderState {
 // - it makes a larger device film, when the one there is too small;
 // - it makes the threads' buffers of paths, the first time;
 // - it copies the camera, the layout, the window and the frame's number into
-//   the state's inputs, with the view of the frame's guiding field.
+//   the state's inputs, with the view of the frame's guiding field;
+// - it numbers the window's image tiles in the frame's image tile order.
 //
 // Logs the NUMA node of what it allocates, as the device `name`, at debug
 // level.

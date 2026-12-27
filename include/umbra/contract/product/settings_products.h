@@ -39,6 +39,9 @@
 //   (include/umbra/render/backend/sampler/sampler.h).
 // - The pixels of the data window (include/umbra/contract/product/image.h).
 // - Which settings cannot be rendered.
+// - The image tile order, umbra:imageTileOrder
+//   (include/umbra/contract/product/image_tiles.h). Only the coordinator node
+//   reads it, and sends it to the render nodes with the run.
 //
 // What is left open. Some values need the camera itself, which only a render
 // node holds: the camera's id, the matrices worldToCamera and worldToNDC, and
@@ -61,6 +64,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -108,6 +112,32 @@ struct AuthoredGuiding {
   // The bool when authored is kBool: kOn for true.
   PathGuiding value = PathGuiding::kOn;
 };
+
+// How a prim authors a setting whose value is a word.
+enum class TextAuthored : std::uint8_t {
+  // No value: the attribute is absent, or declared without one.
+  kNo,
+  // A token or a string.
+  kText,
+  // A value of another type.
+  kOtherType,
+};
+
+// A setting whose value is a word, as a prim authors it. Nothing checks it
+// here.
+struct AuthoredText {
+  // Whether the value is authored, and whether as a token or a string.
+  TextAuthored authored = TextAuthored::kNo;
+  // The word when authored is kText; empty otherwise.
+  std::string text;
+};
+
+// The image tile order that umbra:imageTileOrder chooses, as the RenderSettings
+// prim at `settings_path` authors it. It is kHilbert when the prim authors
+// none. Fails with kInvalidArgument, naming the prim and the three values,
+// when the value is another word or of another type.
+[[nodiscard]] std::expected<ImageTileOrder, base::core::Error> ImageTileOrderOf(
+    const AuthoredText& authored, std::string_view settings_path);
 
 // How the image of one prim is framed: the attributes that a RenderProduct and
 // a RenderSettings prim both have, those of UsdRenderSettingsBase. Each value

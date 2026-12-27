@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "umbra/base/core/safety.h"
@@ -137,6 +138,19 @@ struct SettingsProduct {
   std::vector<SettingsVar> vars;
 };
 
+// The names of the attributes of a RenderSettings prim that its reader reads
+// besides the standard ones of UsdRender. An empty name is not read, and its
+// value is not authored.
+struct SettingNames {
+  // The int of the samples per pixel, read on the settings and on each
+  // product.
+  std::string_view samples;
+  // The bool that switches path guiding.
+  std::string_view guiding;
+  // The token or string of the image tile order.
+  std::string_view image_tile_order;
+};
+
 // A RenderSettings prim, read at one time code.
 struct SettingsPrim {
   // The prim's path ("/Render/final").
@@ -153,6 +167,9 @@ struct SettingsPrim {
   // The settings' switch of path guiding, from the attribute their reader
   // names. kNo when the reader names none.
   AuthoredValue<Toggle> path_guiding;
+  // The settings' image tile order, from the attribute their reader names: a
+  // token or a string. Not authored when the reader names none.
+  AuthoredValue<std::string> image_tile_order;
   // The settings' products, in their order; empty when they name none.
   std::vector<SettingsProduct> products;
 };

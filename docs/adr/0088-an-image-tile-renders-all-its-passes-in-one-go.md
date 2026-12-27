@@ -17,9 +17,9 @@ This decision revises five others:
   Its limits hold between devices of one kind that differ in speed, and count
   image tiles where they counted passes.
 
-The choice of one kind of device for each run is built, and so is path
-guiding, with its learning phase and its small image on the display, on CPU
-and on GPU devices. The rest is decided and not built.
+The choice of one kind of device for each run is built, and so are the image
+tile order and path guiding, with its learning phase and its small image on the
+display, on CPU and on GPU devices. The rest is decided and not built.
 
 Two words are kept apart here. An **image tile** is a square of pixels that a
 CPU thread renders. A **texture tile** is a block of texels that a texture

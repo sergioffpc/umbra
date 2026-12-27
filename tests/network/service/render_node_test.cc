@@ -40,13 +40,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <stop_token>
 #include <string>
-#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -69,6 +69,7 @@
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
@@ -638,7 +639,7 @@ class RenderNodeRun {
     thread_ = std::jthread([this, node = std::move(node), rendering, devices] {
       end_ = ServeRun(
           link_, node,
-          [this, rendering, devices](std::string_view, std::string_view,
+          [this, rendering, devices](const protocol::RunMessage& /*run*/,
                                      contract::pass::ProductPasses& passes)
               -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
             return std::make_unique<FakeStage>(passes, rendering, clock_, gate_,
@@ -1342,8 +1343,7 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
   };
   OpenedBy node(
       link,
-      [&identity](std::string_view, std::string_view,
-                  contract::pass::ProductPasses&)
+      [&identity](const protocol::RunMessage&, contract::pass::ProductPasses&)
           -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
         return std::make_unique<IdentifiedStage>(identity);
       });
@@ -1377,7 +1377,7 @@ TEST(RenderNodeTest, JoinsSayingHowItCameToTheRun) {
     };
     OpenedBy node(
         link,
-        [](std::string_view, std::string_view, contract::pass::ProductPasses&)
+        [](const protocol::RunMessage&, contract::pass::ProductPasses&)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           return std::make_unique<IdentifiedStage>(
               contract::provenance::StageIdentity{});
@@ -1414,7 +1414,7 @@ TEST(RenderNodeTest, ARunThatEndsBeforeTheRenderNodeJoinsHasEnded) {
     };
     OpenedBy node(
         link,
-        [](std::string_view, std::string_view, contract::pass::ProductPasses&)
+        [](const protocol::RunMessage&, contract::pass::ProductPasses&)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           return std::make_unique<IdentifiedStage>(
               contract::provenance::StageIdentity{});
@@ -1441,7 +1441,7 @@ TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   };
   OpenedBy node(
       link,
-      [](std::string_view, std::string_view, contract::pass::ProductPasses&)
+      [](const protocol::RunMessage&, contract::pass::ProductPasses&)
           -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
         return std::unexpected(base::core::Error(
             base::core::ErrorCode::kNotFound, "no such file"));
@@ -1472,7 +1472,7 @@ transport::Link LinkOf(transport::ConnectionPair& pair) {
 
 // Opens a stage that renders nothing, at once.
 std::expected<std::unique_ptr<NodeStage>, base::core::Error> OpenAtOnce(
-    std::string_view /*scene*/, std::string_view /*settings*/,
+    const protocol::RunMessage& /*run*/,
     contract::pass::ProductPasses& /*passes*/) {
   return std::make_unique<IdentifiedStage>(
       contract::provenance::StageIdentity{});
@@ -1491,6 +1491,30 @@ void ExpectLeaveAsAsked(const Message& message) {
   EXPECT_FALSE(left->figures.has_value());
 }
 
+// A render node opens the stage that the run names, with the run's image tile
+// order. The coordinator node read the order from the RenderSettings prim, and
+// the render node takes it from the run, not from the stage.
+TEST(RenderNodeTest, OpensTheStageOfTheRunWithItsImageTileOrder) {
+  transport::ConnectionPair pair = transport::MakeConnectionPair();
+  transport::Link link = LinkOf(pair);
+  std::promise<protocol::RunMessage> opened;
+  OpenedBy node(link, [&opened](const protocol::RunMessage& run,
+                                contract::pass::ProductPasses& passes) {
+    opened.set_value(run);
+    return OpenAtOnce(run, passes);
+  });
+  protocol::RunMessage run = OneFrameRun();
+  run.image_tile_order = contract::product::ImageTileOrder::kSpiral;
+  ASSERT_TRUE(protocol::Send(*pair.coordinator_node, run).has_value());
+
+  const protocol::RunMessage seen = opened.get_future().get();
+  EXPECT_EQ(seen.scene, "/scene.usda");
+  EXPECT_EQ(seen.settings, "/Render/final");
+  EXPECT_EQ(seen.image_tile_order, contract::product::ImageTileOrder::kSpiral);
+  pair.coordinator_node->Close();
+  EXPECT_EQ(node.End(), RunEnd::kCoordinatorNodeLost);
+}
+
 // A render node whose devices are of the other kind than the run's leaves
 // before it opens the stage. The leave names both kinds, and is for no problem.
 // The case is a run on GPUs, and a render node of one CPU device.
@@ -1498,12 +1522,11 @@ TEST(RenderNodeTest, LeavesARunOfTheOtherKindBeforeItOpensTheStage) {
   transport::ConnectionPair pair = transport::MakeConnectionPair();
   transport::Link link = LinkOf(pair);
   std::atomic<bool> opened{false};
-  OpenedBy node(link,
-                [&opened](std::string_view scene, std::string_view settings,
-                          contract::pass::ProductPasses& passes) {
-                  opened = true;
-                  return OpenAtOnce(scene, settings, passes);
-                });
+  OpenedBy node(link, [&opened](const protocol::RunMessage& run,
+                                contract::pass::ProductPasses& passes) {
+    opened = true;
+    return OpenAtOnce(run, passes);
+  });
   protocol::RunMessage run = OneFrameRun();
   run.kind = contract::metric::DeviceKind::kGpu;
   ASSERT_TRUE(protocol::Send(*pair.coordinator_node, run).has_value());
@@ -1544,10 +1567,10 @@ TEST(RenderNodeTest, LeavesWhenAskedToStopWhileItsStageOpens) {
   std::stop_source stop;
   OpenedBy node(
       link,
-      [&stop](std::string_view scene, std::string_view settings,
+      [&stop](const protocol::RunMessage& run,
               contract::pass::ProductPasses& passes) {
         stop.request_stop();
-        return OpenAtOnce(scene, settings, passes);
+        return OpenAtOnce(run, passes);
       },
       stop.get_token());
   ASSERT_TRUE(
@@ -1627,11 +1650,11 @@ TEST(RenderNodeTest, KeepsTheCoordinatorNodeWhileItsStageOpensForLong) {
   Gate beaten(false);
   OpenedBy node(
       link,
-      [&](std::string_view scene, std::string_view settings,
+      [&](const protocol::RunMessage& run,
           contract::pass::ProductPasses& passes) {
         opening.Open();
         beaten.Wait();
-        return OpenAtOnce(scene, settings, passes);
+        return OpenAtOnce(run, passes);
       },
       {}, silence.AsClock());
   EXPECT_TRUE(protocol::Send(coordinator_node, OneFrameRun()).has_value());
@@ -1664,7 +1687,7 @@ TEST(RenderNodeTest, LeavesForAProblemWhenItsDeviceFails) {
   };
   OpenedBy node(
       link,
-      [](std::string_view, std::string_view, contract::pass::ProductPasses&)
+      [](const protocol::RunMessage&, contract::pass::ProductPasses&)
           -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
         return std::make_unique<IdentifiedStage>(
             contract::provenance::StageIdentity{},

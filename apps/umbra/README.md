@@ -314,6 +314,20 @@ The scene says what to render in prims of the types that OpenUSD's
   straight by its lights gains little from guiding, and a scene whose light
   comes in through a gap gains much (see
   [Path guiding](#path-guiding)).
+- **`umbra:imageTileOrder`**: the order in which a CPU device renders the
+  image. It cuts the image into squares of 16 × 16 pixels, the image tiles,
+  and numbers them along a path. umbra reads it on the render settings, as a
+  token or a string:
+
+  | Value | The path | For |
+  | --- | --- | --- |
+  | `hilbert`, the default | a Hilbert curve, which goes from each image tile to one beside it | the fewest texture reads in most scenes |
+  | `rows` | row after row, from the top | a landscape, whose textures lie in bands |
+  | `spiral` | from the middle outwards | seeing the middle of the image first |
+
+  The image is the same with each order. Only the time changes. umbra refuses
+  any other value before anything renders, and names the prim and the three
+  values.
 
 What umbra renders:
 

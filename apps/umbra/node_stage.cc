@@ -33,7 +33,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -150,11 +149,17 @@ class SessionStage final : public network::service::NodeStage {
 }  // namespace
 
 std::expected<std::unique_ptr<network::service::NodeStage>, base::core::Error>
-OpenNodeStage(std::string_view scene, std::string_view settings,
+OpenNodeStage(const network::protocol::RunMessage& run,
               contract::pass::ProductPasses& passes,
               std::span<device::pipeline::Device* const> devices) {
   auto session = render::frontend::session::OpenSession(
-      scene, {.settings = std::string(settings), .passes = &passes}, devices);
+      run.scene,
+      {
+          .settings = run.settings,
+          .passes = &passes,
+          .image_tile_order = run.image_tile_order,
+      },
+      devices);
   if (!session.has_value()) {
     return std::unexpected(session.error());
   }

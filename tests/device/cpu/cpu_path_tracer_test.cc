@@ -81,6 +81,7 @@
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/material/base_color.h"
@@ -190,13 +191,15 @@ class Stage {
 
   // The X, Y and Z of every pixel of a square image of `side` pixels. The image
   // is seen from `view`, with `samples` samples per pixel. The device's image
-  // tiles are `image_tile_size` pixels a side.
+  // tiles are `image_tile_size` pixels a side, numbered in `order`.
   [[nodiscard]] std::vector<float> Render(
       const View& view, std::int32_t side, std::uint32_t samples,
-      std::int32_t image_tile_size = kImageTileSize.x()) const {
+      std::int32_t image_tile_size = contract::product::kImageTileSize.x(),
+      contract::product::ImageTileOrder order =
+          contract::product::ImageTileOrder::kHilbert) const {
     contract::pass::BatchLog unrecorded;
-    return Render(view, {.side = side, .samples = samples}, image_tile_size,
-                  unrecorded);
+    return Render(view, {.side = side, .samples = samples, .order = order},
+                  image_tile_size, unrecorded);
   }
 
   // Render, with the device guided by `field`, a guiding field that the
@@ -210,7 +213,7 @@ class Stage {
     return Render(
         view,
         {.side = side, .samples = samples, .frame = frame, .field = &field},
-        kImageTileSize.x(), unrecorded);
+        contract::product::kImageTileSize.x(), unrecorded);
   }
 
   // Render, with the samples of the frame numbered `frame`.
@@ -220,7 +223,7 @@ class Stage {
                                                std::uint32_t frame) const {
     contract::pass::BatchLog unrecorded;
     return Render(view, {.side = side, .samples = samples, .frame = frame},
-                  kImageTileSize.x(), unrecorded);
+                  contract::product::kImageTileSize.x(), unrecorded);
   }
 
   // The rays a device traces to render the image of `side` pixels a side
@@ -229,8 +232,9 @@ class Stage {
                                                  std::int32_t side,
                                                  std::uint32_t samples) const {
     contract::pass::BatchLog log;
-    const std::vector<float> color = Render(
-        view, {.side = side, .samples = samples}, kImageTileSize.x(), log);
+    const std::vector<float> color =
+        Render(view, {.side = side, .samples = samples},
+               contract::product::kImageTileSize.x(), log);
     EXPECT_FALSE(color.empty());
     return log.rays();
   }
@@ -240,7 +244,8 @@ class Stage {
   // are `image_tile_size` pixels a side.
   [[nodiscard]] std::vector<contract::pass::LightSample> Learn(
       const View& view, std::int32_t side, std::uint32_t passes,
-      std::int32_t image_tile_size = kImageTileSize.x()) const {
+      std::int32_t image_tile_size =
+          contract::product::kImageTileSize.x()) const {
     CpuDevice device(base::identity::NumaNode{0},
                      {image_tile_size, image_tile_size});
     const auto committed = device.Commit(ChangesOf(view));
@@ -267,7 +272,8 @@ class Stage {
   // from `view`, as a learning trace of its pass 0 leaves them in its film.
   [[nodiscard]] std::vector<float> LearnColor(const View& view,
                                               std::int32_t side) const {
-    CpuDevice device(base::identity::NumaNode{0}, kImageTileSize);
+    CpuDevice device(base::identity::NumaNode{0},
+                     contract::product::kImageTileSize);
     const auto committed = device.Commit(ChangesOf(view));
     EXPECT_TRUE(committed.has_value()) << committed.error().message();
     const auto pixels =
@@ -301,12 +307,15 @@ class Stage {
 
  private:
   // A square image: its pixels a side, its samples per pixel, the number of
-  // its frame, and the guiding field of the frame, or none.
+  // its frame, the guiding field of the frame, or none, and the order of its
+  // image tiles.
   struct Image {
     std::int32_t side = 0;
     std::uint32_t samples = 0;
     std::uint32_t frame = 0;
     const render::backend::guiding::FieldArrays* UMBRA_NULLABLE field = nullptr;
+    contract::product::ImageTileOrder order =
+        contract::product::ImageTileOrder::kHilbert;
   };
 
   // Render, with the device's batches counted into `log`.
@@ -406,6 +415,7 @@ class Stage {
                         .end = {side, side},
                     },
             },
+        .image_tile_order = image.order,
         .samples_per_pixel = base::quantity::SampleCount(samples),
         .vars = vars,
     };
@@ -777,7 +787,7 @@ TEST_F(CpuPathTracerTest, ShowsTheFrontOfALight) {
 // The image is the same whatever the image tile size. The wavefront stages cut
 // an image tile into blocks and waves. A pixel adds its samples in the same
 // order whatever the cut. The case renders one scene with image tiles of 1, 7,
-// kImageTileSize and 33 pixels, against image tiles of 64.
+// contract::product::kImageTileSize and 33 pixels, against image tiles of 64.
 TEST_F(CpuPathTracerTest, IsTheSameImageWhateverTheImageTileSize) {
   Stage stage;
   stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
@@ -786,10 +796,34 @@ TEST_F(CpuPathTracerTest, IsTheSameImageWhateverTheImageTileSize) {
       .placed = InWorld::Translation(0.0, 0.0, 4.0) * Turn(0.0, kPi / 3.0),
   };
   const std::vector<float> whole = stage.Render(view, 40, 10, 64);
-  for (const std::int32_t image_tile_size : {1, 7, kImageTileSize.x(), 33}) {
+  for (const std::int32_t image_tile_size :
+       {1, 7, contract::product::kImageTileSize.x(), 33}) {
     SCOPED_TRACE(image_tile_size);
     EXPECT_THAT(stage.Render(view, 40, 10, image_tile_size),
                 testing::Pointwise(testing::FloatNear(1e-5F), whole));
+  }
+}
+
+// The image is the same in every image tile order: a pixel draws its samples by
+// its own position and pass, whichever thread renders it, and whenever. The
+// case renders one scene in rows, in a spiral and along a Hilbert path, with
+// image tiles of 7 pixels, which do not divide the image.
+TEST_F(CpuPathTracerTest, IsTheSameImageInEveryImageTileOrder) {
+  Stage stage;
+  stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
+  AddDisk(stage);
+  const View view{
+      .placed = InWorld::Translation(0.0, 0.0, 4.0) * Turn(0.0, kPi / 3.0),
+  };
+  const std::vector<float> rows =
+      stage.Render(view, 40, 10, 7, contract::product::ImageTileOrder::kRows);
+  EXPECT_THAT(rows, testing::Contains(testing::Gt(0.0F)));
+  for (const contract::product::ImageTileOrder order :
+       {contract::product::ImageTileOrder::kHilbert,
+        contract::product::ImageTileOrder::kSpiral}) {
+    SCOPED_TRACE(contract::product::ImageTileOrderLabel(order));
+    EXPECT_THAT(stage.Render(view, 40, 10, 7, order),
+                testing::Pointwise(testing::FloatNear(1e-5F), rows));
   }
 }
 
@@ -820,7 +854,7 @@ TEST_F(CpuPathTracerTest, MeetsTheSameAloneAndInAPacket) {
   EXPECT_THAT(alone, testing::Contains(0.0F));
   EXPECT_THAT(alone, testing::Contains(testing::Gt(0.0F)));
   for (const std::int32_t image_tile_size :
-       {5, 7, 13, kImageTileSize.x(), 64}) {
+       {5, 7, 13, contract::product::kImageTileSize.x(), 64}) {
     SCOPED_TRACE(image_tile_size);
     EXPECT_THAT(stage.Render(view, kSide, 1, image_tile_size),
                 testing::Pointwise(testing::FloatNear(1e-5F), alone));

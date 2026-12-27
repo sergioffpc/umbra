@@ -25,6 +25,7 @@
 #include "umbra/base/bridge/usd/settings_prim.h"
 #include "umbra/base/core/error.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/outputs.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/product/settings_products.h"
@@ -165,6 +166,28 @@ std::expected<contract::product::PathGuiding, Error> PathGuidingOf(
       break;
   }
   return contract::product::PathGuidingOf(authored, settings.path);
+}
+
+std::expected<contract::product::ImageTileOrder, Error> ImageTileOrderOf(
+    const base::bridge::usd::SettingsPrim& settings) {
+  contract::product::AuthoredText authored;
+  switch (settings.image_tile_order.authored) {
+    case base::bridge::usd::Authored::kNo:
+      break;
+    case base::bridge::usd::Authored::kValue:
+      authored = {
+          .authored = contract::product::TextAuthored::kText,
+          .text = settings.image_tile_order.value,
+      };
+      break;
+    case base::bridge::usd::Authored::kOtherType:
+      authored = {
+          .authored = contract::product::TextAuthored::kOtherType,
+          .text = {},
+      };
+      break;
+  }
+  return contract::product::ImageTileOrderOf(authored, settings.path);
 }
 
 }  // namespace umbra::coordinator::run

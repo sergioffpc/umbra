@@ -47,7 +47,9 @@
 //
 // 1. The coordinator node sends the run (kRun): the path of the scene's file,
 //    the settings to render it with, the kind of device that the run renders
-//    on, the time code of each frame, and the frame in progress.
+//    on, the image tile order of every product, the time code of each frame,
+//    and the frame in progress. The stage gives the image tile order to the
+//    devices in the frame parameters.
 // 2. The render node compares that kind with its own. A render node has one
 //    kind of device, and a run renders on one kind
 //    (include/umbra/contract/metric/device_kind.h). If they differ, the render
@@ -343,12 +345,12 @@ class NodeStage {
   }
 };
 
-// Opens the stage of `scene`, a file, with the RenderSettings prim at
-// `settings`. The stage's products take their passes from `passes`, which
-// outlives the stage.
+// Opens the stage of `run`: its scene, a file, with its RenderSettings prim,
+// whose products number their image tiles in its image tile order. The stage's
+// products take their passes from `passes`, which outlives the stage.
 using StageOpener =
     std::function<std::expected<std::unique_ptr<NodeStage>, base::core::Error>(
-        std::string_view scene, std::string_view settings,
+        const protocol::RunMessage& run,
         contract::pass::ProductPasses& passes)>;
 
 // The render node, as it introduces itself once its stage is open. Its

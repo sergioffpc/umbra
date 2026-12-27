@@ -116,6 +116,7 @@
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
@@ -140,8 +141,7 @@ inline constexpr std::chrono::nanoseconds kFirstFilmInterval =
 
 // One render product at one frame, as the wire names it.
 struct ProductFrame {
-  // The frame's number in the run, from 0, in the order of kRun's time
-  // codes.
+  // The frame's number in the run, from 0, in the order of kRun's time codes.
   base::quantity::FrameIndex frame;
   // The product's index in the RenderSettings' order.
   base::quantity::ProductIndex product;
@@ -159,6 +159,9 @@ struct RunMessage {
   // The kind of device that the run renders on. A render node of the other kind
   // leaves (LeaveCause::kOtherKind).
   contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
+  // The image tile order that the settings choose (see ImageTileOrder).
+  contract::product::ImageTileOrder image_tile_order =
+      contract::product::ImageTileOrder::kHilbert;
   // The time code of each frame of the run, in order: the moment of the scene
   // that the frame shows. None stands for the default time.
   std::vector<std::optional<base::quantity::TimeCode>> time_codes;
@@ -311,8 +314,7 @@ struct PassBlock {
   std::chrono::nanoseconds film_interval{kFirstFilmInterval};
 };
 
-// kFilmReady: the render node has a partial film of a product frame to
-// send.
+// kFilmReady: the render node has a partial film of a product frame to send.
 struct FilmReady {
   // The product frame.
   ProductFrame product;
@@ -348,11 +350,9 @@ struct NodeHeartbeat {
   // The time the render node's wait sampler caught its threads waiting on
   // the disk: on a virtiofs mount (include/umbra/base/machine/wait_sampler.h).
   // It counts from the sampler's start in the render node's process, so a
-  // heartbeat that is lost loses no time. Absent when the sampler has no
-  // source.
+  // heartbeat that is lost loses no time. Absent if the sampler has no source.
   std::optional<std::chrono::nanoseconds> sampled_disk;
-  // The same time, caught waiting on the network mounts: on a FUSE network
-  // mount.
+  // The same time, caught waiting on a FUSE network mount.
   std::optional<std::chrono::nanoseconds> sampled_network;
 };
 

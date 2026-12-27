@@ -211,7 +211,11 @@ void ExpectConvertedAlike(std::string_view usda) {
     ASSERT_TRUE(frame.has_value()) << frame.error().message();
     const auto read = base::bridge::usd::ReadRenderSettings(
         **stage, "/Render/settings", time_code,
-        umbra::contract::product::kSamplesPerPixelName);
+        {
+            .samples = umbra::contract::product::kSamplesPerPixelName,
+            .guiding = {},
+            .image_tile_order = {},
+        });
     ASSERT_TRUE(read.has_value()) << read.error().message();
     const auto converted = coordinator::run::ProductsOf(
         *read,

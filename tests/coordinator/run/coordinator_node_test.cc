@@ -99,6 +99,7 @@
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -123,6 +124,8 @@ namespace {
 
 using render::frontend::session::StageRender;
 using scripted::BatchOf;
+using scripted::CoordinatorNodeRun;
+using scripted::FakeRenderNode;
 using scripted::ProductFrameOf;
 
 // A stage of two render products, each with its own samples per pixel. The
@@ -451,13 +454,18 @@ class TestRenderNode {
     }
     end_ = network::service::ServeRun(
         *link, node,
-        [this, meeting](std::string_view scene, std::string_view settings,
+        [this, meeting](const network::protocol::RunMessage& run,
                         contract::pass::ProductPasses& passes)
             -> std::expected<std::unique_ptr<network::service::NodeStage>,
                              base::core::Error> {
           const std::scoped_lock lock(OpenUsdWork());
           auto session = render::frontend::session::OpenSession(
-              scene, {.settings = std::string(settings), .passes = &passes},
+              run.scene,
+              {
+                  .settings = run.settings,
+                  .passes = &passes,
+                  .image_tile_order = run.image_tile_order,
+              },
               devices_);
           if (!session.has_value()) {
             return std::unexpected(session.error());
@@ -2713,6 +2721,69 @@ TEST_F(CoordinatorNodeTest, RefusesARenderNodeOfAnotherBuild) {
   EXPECT_EQ(figures->render_nodes.size(), 1U);
 }
 
+// The stage `usda`, with its RenderSettings prim's umbra:imageTileOrder set to
+// `value`. Its settings author a resolution of (2, 2), after which the order
+// goes.
+std::string WithImageTileOrder(std::string usda, std::string_view value) {
+  const std::string_view anchor = "int2 resolution = (2, 2)";
+  usda.insert(usda.find(anchor) + anchor.size(),
+              std::format("\n        uniform token umbra:imageTileOrder = "
+                          "\"{}\"",
+                          value));
+  return usda;
+}
+
+// The coordinator node reads umbra:imageTileOrder from the RenderSettings
+// prim, and sends it to each render node with the run. A stage that authors
+// none sends Hilbert order.
+TEST_F(CoordinatorNodeTest, SendsTheImageTileOrderOfTheSettingsWithTheRun) {
+  for (const auto& [usda, expected] :
+       {std::pair(WithImageTileOrder(scripted::StageOf(2), "spiral"),
+                  contract::product::ImageTileOrder::kSpiral),
+        std::pair(scripted::StageOf(2),
+                  contract::product::ImageTileOrder::kHilbert)}) {
+    auto stage = StageRender::Open(usda);
+    ASSERT_TRUE(stage.has_value()) << stage.error().message();
+    CoordinatorNodeRun run(std::shared_ptr<StageRender>(*std::move(stage)), 1,
+                           Cluster::kNo, [](RunRequest& request) {
+                             request.awaited = [] { return Awaited::kGone; };
+                           });
+    FakeRenderNode node(run, 1);
+    const auto sent = node.Connect();
+    ASSERT_TRUE(sent.has_value());
+    EXPECT_EQ(sent->image_tile_order, expected);
+    node.Vanish();
+    EXPECT_FALSE(run.Result().has_value());
+  }
+}
+
+// A value of umbra:imageTileOrder other than the three fails the run before it
+// begins, with an error that names the prim and the three values.
+TEST_F(CoordinatorNodeTest, RefusesAnImageTileOrderOtherThanTheThree) {
+  auto local =
+      StageRender::Open(WithImageTileOrder(scripted::StageOf(2), "morton"));
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  network::transport::InMemoryNetwork network;
+  const auto figures =
+      Coordinate(network,
+                 {
+                     .scene = (*local)->scene().string(),
+                     .settings = {},
+                     .idle_gpus = {},
+                     .directory = (*local)->directory().string(),
+                     .time_codes = {std::nullopt},
+                     .display = nullptr,
+                     .writing = {},
+                     .frame_ended = {},
+                 },
+                 StillClock());
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kInvalidArgument);
+  EXPECT_EQ(figures.error().message(),
+            "render settings /Render/final: umbra:imageTileOrder must be "
+            "hilbert, rows or spiral");
+}
+
 // A render node that cannot open the scene at the run's path leaves instead of
 // joining, and says why. The run's figures keep the reason and its host. The
 // run goes on with a render node that can open the scene.
@@ -2732,7 +2803,7 @@ TEST_F(CoordinatorNodeTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
       {.devices = {{.name = "cpu0",
                     .kind = contract::metric::DeviceKind::kCpu,
                     .memory_bytes = base::quantity::Bytes()}}},
-      [](std::string_view, std::string_view, contract::pass::ProductPasses&)
+      [](const network::protocol::RunMessage&, contract::pass::ProductPasses&)
           -> std::expected<std::unique_ptr<network::service::NodeStage>,
                            base::core::Error> {
         return std::unexpected(base::core::Error(

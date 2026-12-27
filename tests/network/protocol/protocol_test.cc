@@ -58,6 +58,7 @@
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
@@ -193,14 +194,16 @@ TEST(ProtocolTest, RangesOutOfOrderOverlappingOrTouchingAreMalformed) {
       ReadPassesLost(LostPayloadOf({Passes(0, 4), Passes(1, 2)})).has_value());
 }
 
-// A run message reads back as sent. Its scene, settings, kind of device, time
-// codes and current frame all arrive, an absent time code included.
+// A run message reads back as sent. Its scene, settings, kind of device, image
+// tile order, time codes and current frame all arrive, an absent time code
+// included.
 TEST(ProtocolTest, ARunReadsBackAsSent) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   const RunMessage sent{
       .scene = "/shots/010/scene.usda",
       .settings = "/Render/final",
       .kind = contract::metric::DeviceKind::kGpu,
+      .image_tile_order = contract::product::ImageTileOrder::kSpiral,
       .time_codes = {std::nullopt, base::quantity::TimeCode(1001.0),
                      base::quantity::TimeCode(1001.5)},
       .current_frame = FrameIndex(2),
@@ -212,6 +215,7 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
   EXPECT_EQ(run->scene, sent.scene);
   EXPECT_EQ(run->settings, sent.settings);
   EXPECT_EQ(run->kind, contract::metric::DeviceKind::kGpu);
+  EXPECT_EQ(run->image_tile_order, contract::product::ImageTileOrder::kSpiral);
   EXPECT_EQ(run->time_codes, sent.time_codes);
   EXPECT_EQ(run->current_frame, FrameIndex(2));
 }

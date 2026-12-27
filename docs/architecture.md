@@ -304,6 +304,19 @@ could flicker. The kind belongs to the run, as its scene does
   error, and a cluster that loses its last render node of the kind waits for
   another. A run on CPUs beside an idle GPU ends with the `idle-gpu` hint.
 
+**The image tile order.** A CPU device numbers the image tiles of a product
+along a path, and its threads take runs of consecutive numbers. The path decides
+which image tiles render one after another, and so which textures a device
+needs at once. The stage chooses it with `umbra:imageTileOrder` on its render
+settings: `hilbert`, the default, `rows` or `spiral`
+([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)). The
+coordinator node reads it, refuses any other value before the run begins, and
+sends it to each render node with the run (`kRun`). The render node gives it to
+its devices in the frame parameters. The numbering and the size of an image
+tile are in `contract/product` (`include/umbra/contract/product/image_tiles.h`),
+where the coordinator node and the devices both reach them. The image is the
+same in every order, up to rounding.
+
 A machine offers both kinds to a cluster with two render nodes.
 
 **Films.** A product's samples are rendered in many places, and have to become
@@ -612,7 +625,7 @@ its headers. In the order of the drawing:
 | `coordinator/checkpoint` | A run's checkpoints, the files from which a stopped run goes on ([ADR 0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)). Each is one multipart OpenEXR of one unfinished frame. The module refuses a resume whose run changed, and names what changed ([Resuming a run](#resuming-a-run)). | [src/coordinator/checkpoint/README.md](../src/coordinator/checkpoint/README.md) |
 | `coordinator/directory` | The run directory, `<root>/<scene>/<settings>/<frames>/`, whose contents decide whether a run starts, resumes or is refused ([ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)). It also lists the run directories of one scene and settings. It deletes nothing. | [src/coordinator/directory/README.md](../src/coordinator/directory/README.md) |
 | `coordinator/image` | How a whole product film becomes a file. It turns CIE XYZ into ACEScg, denoises the color with Open Image Denoise, on the CPU, and writes the OpenEXR file. It holds the display's interface, too. | [src/coordinator/image/README.md](../src/coordinator/image/README.md) |
-| `contract/product` | What a render product and its render vars are, and how a described RenderSettings prim becomes products, with its defaults and checks. It has no OpenUSD, so a render node and a coordinator node share it. | [src/contract/product/README.md](../src/contract/product/README.md) |
+| `contract/product` | What a render product and its render vars are, and how a described RenderSettings prim becomes products, with its defaults and checks. It numbers the image tiles of a data window in the image tile order. It has no OpenUSD, so a render node and a coordinator node share it. | [src/contract/product/README.md](../src/contract/product/README.md) |
 | `contract/film` | The film: its layout, the running mean, the ranges of passes that it holds, and how films join. | [src/contract/film/README.md](../src/contract/film/README.md) |
 | `contract/pass` | The sample passes of a product ([ADR 0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)): the counter that devices take batches from, the size of a batch, the blocks that a render node is handed, and the ledger of who holds which pass. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
 | `contract/metric` | What a run measures of itself: the figures of each frame and their JSON, and the hints drawn from them ([ADR 0025](adr/0025-a-run-ends-with-measured-hints.md)). It also names the kinds of device, one of which each run renders on. | [src/contract/metric/README.md](../src/contract/metric/README.md) |
@@ -792,7 +805,7 @@ differ in how they trace rays and how they split a batch
 | | CPU device | GPU device |
 | --- | --- | --- |
 | Acceleration structures | Embree's BVHs | OptiX's GAS and IAS |
-| How a batch is split | Into square image tiles of the data window (`kImageTileSize`), which oneTBB hands to the threads of the device's arena. A thread renders every pass of the batch in its image tile. | Into waves of paths, over the whole data window |
+| How a batch is split | Into square image tiles of the data window (`kImageTileSize`), numbered along the run's image tile order. oneTBB hands runs of consecutive numbers to the threads of the device's arena. A thread renders every pass of the batch in its image tile. | Into waves of paths, over the whole data window |
 | Paths carried at once | 1024 per thread, in a buffer that fits in the core's L2 cache | 2²⁰, in arrays of the GPU's memory, allocated at the first render |
 | One stage | A loop of the thread over its paths | An OptiX launch over the paths still going |
 | Owner | `src/device/cpu/paths.h` | `src/device/gpu/backend/paths.h` |
@@ -885,7 +898,8 @@ The messages of a run, in their order
  coordinator node                              render node
  joining
    kRun: scene, settings, kind   ────────────► compares the kind of device
-     of device, frames                         opens the stage
+     of device, image tile order,              opens the stage
+     frames
                                  ◄──────────── kReady: devices, identity
    kAccepted, or kRefused: why   ────────────►
  each frame N
@@ -921,7 +935,7 @@ prepares the run in these steps:
    (`src/coordinator/run/members.h`). The next steps may take minutes, and no
    render node's handshake waits for them.
 2. It opens the stage through `bridge::usd`. It reads the products of every
-   frame and the stage identity, then closes the stage. So its composed scene
+   frame, the image tile order and the stage identity, then closes the stage. So its composed scene
    and a render node's are never in memory together. That matters most on the
    machine of `umbra render`, which runs both.
 3. It turns the settings read into products through the one function of
@@ -945,8 +959,9 @@ any time:
 1. The two ends greet each other
    (`include/umbra/network/transport/transport.h`). A render node of another
    build of umbra is refused here.
-2. The coordinator node sends the run (`kRun`), with its kind of device and the
-   frame in progress. A render node of the other kind leaves here.
+2. The coordinator node sends the run (`kRun`), with its kind of device, its
+   image tile order and the frame in progress. A render node of the other kind
+   leaves here.
 3. The render node opens the stage, which may take minutes. The other render
    nodes render on. It sends heartbeats meanwhile, so it is not taken for lost.
    One whose process stops falls silent, and is lost after 5 s as any other.
@@ -2168,7 +2183,8 @@ The two exchange few things:
                                          create the devices
  joining
    kRun: scene, settings, kind    ────►  compare the kind of device
-     of device, frames                   open the stage
+     of device, image tile order,        open the stage
+     frames
                                   ◄────  kReady: devices, stage identity
    compare the identities
    kAccepted, or kRefused: why    ────►
