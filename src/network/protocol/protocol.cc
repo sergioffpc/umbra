@@ -61,10 +61,15 @@
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/network/transport/tcp_transport.h"
 #include "wire.h"
 
 namespace umbra::network::protocol {
 namespace {
+
+static_assert(kFilmChunkBytes == transport::kUnsentLimit.Value(),
+              "a heartbeat waits for about one chunk only if a connection "
+              "holds one chunk not yet sent");
 
 using internal::GetFigures;
 using internal::PutFigures;

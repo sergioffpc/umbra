@@ -190,6 +190,10 @@ struct LinkFigures {
   // The largest that a connection's receive buffer may grow, as for
   // send_buffer_ceiling.
   std::optional<base::quantity::Bytes> receive_buffer_ceiling;
+  // The bytes that the socket holds and has not yet sent, at the moment of
+  // the reading. Over TCP they stay under about kUnsentLimit
+  // (include/umbra/network/transport/tcp_transport.h).
+  base::quantity::Bytes unsent{0};
 };
 
 // A framed connection. One thread may Send while another Receives. Sends

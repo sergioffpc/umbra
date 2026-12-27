@@ -4,7 +4,7 @@
 // A Connection over a TCP socket, and the calls to the operating system that
 // open one. A socket is one end of a connection, as a program holds it. This
 // file also sets the options of a render node's connection: keepalive,
-// TCP_NODELAY and the size of the buffers.
+// TCP_NODELAY, the limit on the bytes not yet sent and the size of the buffers.
 // include/umbra/network/transport/tcp_transport.h explains them.
 
 #pragma once
@@ -76,8 +76,10 @@ FirstReadableWithin(std::span<const int> sockets,
     int socket, const Endpoint& endpoint, std::chrono::milliseconds timeout);
 
 // Sets the options of a render node's connection on `socket`: TCP
-// keepalive, TCP_NODELAY and the buffers. The buffers grow as far as the
-// kernel's limits allow. The render node calls this before it connects.
+// keepalive, TCP_NODELAY, the limit on the bytes not yet sent and the
+// buffers. The buffers grow as far as the kernel's limits allow. A kernel that
+// refuses the limit leaves the bytes not yet sent unlimited, and the call
+// still succeeds. The render node calls this before it connects.
 // The coordinator node calls it once it reads an accepted connection's hello.
 [[nodiscard]] std::expected<void, base::core::Error> SetLinkOptions(int socket);
 
@@ -97,8 +99,9 @@ class TcpConnection final : public Connection {
   // Closes the socket.
   ~TcpConnection() override;
 
-  // See Connection. The figures come from the socket's TCP_INFO. The
-  // buffers' ceilings come from this machine's limits.
+  // See Connection. The figures, the bytes not yet sent among them, come
+  // from the socket's TCP_INFO. The buffers' ceilings come from this
+  // machine's limits.
   [[nodiscard]] std::optional<LinkFigures> link() const override;
 
  private:

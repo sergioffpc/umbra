@@ -6,14 +6,15 @@
 // (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). What a
 // connection is, and how one opens, is in
 // include/umbra/network/transport/transport.h. This file owns how umbra sets up
-// TCP: small messages that leave at once, the bytes in flight, and keepalive.
+// TCP: small messages that leave at once, the bytes in flight, the bytes not
+// yet sent, and keepalive.
 //
 // Why TCP needs setting up. A program reaches a TCP connection through a
 // socket, an object of the operating system. A socket has options, and their
 // defaults suit a program that sends a little now and then. A render node does
 // two very different things over its one connection. It asks for work in small
 // messages, and wants the answer at once. It also sends films of hundreds of
-// megabytes, and wants them to go as fast as the network can. umbra sets three
+// megabytes, and wants them to go as fast as the network can. umbra sets four
 // options for that.
 //
 // Small messages at once. By default TCP tries not to send many small packets.
@@ -81,6 +82,52 @@
 // takes it from the two limits, and not from the size of the socket's buffer
 // (tcp_select_initial_window of its net/ipv4/tcp_output.c).
 //
+// Bytes not yet sent. The send buffer holds two kinds of bytes. The bytes in
+// flight have gone out, and wait for their acknowledgement. The bytes not yet
+// sent wait for their turn to go out, behind every byte written before them,
+// since a TCP stream delivers its bytes in order. A message written now goes
+// out only once all of those have:
+//
+//   send buffer   │ in flight             │ not yet sent       │
+//                 └ on the network       └ waits here         └ a heartbeat
+//
+// Without a limit, the bytes not yet sent fill the send buffer, up to
+// kBufferSize. A render node's films fill it, and a heartbeat written behind
+// them waits until up to 6.25 MB have gone out: 50 ms at 1 Gbit/s, and 0.5 s at
+// 100 Mbit/s. A request for passes waits as long, and the devices may run out
+// of passes meanwhile. umbra orders its messages before it writes them. It puts
+// a small message between two chunks of a film
+// (src/network/service/outbox.h). But a message that umbra has written is
+// out of its hands, and nothing overtakes it.
+//
+// So the connection limits the bytes not yet sent to kUnsentLimit, one chunk
+// of a film, with the option TCP_NOTSENT_LOWAT. A send then takes bytes only
+// while the bytes not yet sent are fewer than the limit. Otherwise it waits,
+// as for a full buffer. What waits beyond the limit stays in umbra's queues, in
+// umbra's order, and a small message there goes ahead of the film's next
+// chunk. It waits for the rest of the chunk that is going in, and for the bytes
+// not yet sent before it: between one and two chunks on the link, whatever the
+// link.
+//
+// The limit leaves the bytes in flight alone. Those keep the link busy, and
+// may still reach kBufferSize. That is why the limit is not a smaller send
+// buffer: a buffer of one chunk would hold one chunk in flight too, and a fast
+// link would sit idle for most of each round trip. One chunk not yet sent is
+// enough to keep the link busy. Linux sends more of it as soon as the
+// acknowledgements allow, and the sender writes the next chunk long before the
+// first has gone. At 10 Gbit/s a chunk takes 210 µs to go out.
+//
+// A priority on the socket would not help. The option SO_PRIORITY, or a mark
+// in the packets' headers (DSCP), puts the packets of a connection ahead of
+// other traffic. But it marks every packet of the connection alike, the film's
+// and the heartbeat's. Within the connection, the bytes still leave in the
+// order written.
+//
+// Linux has the option since version 3.12. Where it lacks it, or refuses it,
+// the connection holds bytes not yet sent with no limit, as above, and the
+// first refusal says so in the log, at debug level. LinkFigures gives the
+// bytes not yet sent.
+//
 // Keepalive. A machine that loses its power says no goodbye. The other end sees
 // only silence, and its connection stays open. With keepalive on, TCP asks. If
 // nothing has arrived for 10 s, it sends an empty probe, which a machine that
@@ -114,6 +161,9 @@
 // - D. Borman et al., "TCP Extensions for High Performance", RFC 7323, IETF,
 //   2014, https://www.rfc-editor.org/rfc/rfc7323; section 1.1, how the window
 //   limits a transfer, and section 2, how a window is scaled.
+// - E. Dumazet, "tcp: TCP_NOTSENT_LOWAT socket option", Linux kernel commit
+//   c9bee3b7fdec, 2013; the limit on the bytes not yet sent, and its use
+//   against the delay that a full send buffer adds.
 // - The Linux man-pages project, tcp(7),
 //   https://man7.org/linux/man-pages/man7/tcp.7.html; tcp_rmem, tcp_wmem, the
 //   sizes of the buffers and the keepalive options.
@@ -159,6 +209,12 @@ inline constexpr base::quantity::Bytes kBufferSize =
 static_assert(kBufferSize == base::quantity::Bytes(6'250'000));
 static_assert(std::in_range<int>(kBufferSize.Value()),
               "setsockopt takes a buffer's size as an int");
+
+// The most bytes that a connection's socket holds and has not yet sent: one
+// chunk of a film, 256 KiB. The bytes in flight are apart, and may still reach
+// kBufferSize.
+inline constexpr base::quantity::Bytes kUnsentLimit =
+    256U * base::quantity::kKiB;
 
 // The coordinator node's side over TCP. It listens on one address of the
 // machine, or on every address, and accepts one connection per render node.

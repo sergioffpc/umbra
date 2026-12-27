@@ -2,7 +2,8 @@
 // Copyright The Umbra Authors
 //
 // Tests the handshake over TCP
-// (include/umbra/network/transport/tcp_transport.h).
+// (include/umbra/network/transport/tcp_transport.h), and what a connection's
+// socket holds once a send stalls.
 // include/umbra/network/transport/transport.h owns the handshake. The tests run
 // on the loopback, at a port that the system picks. So tests that run at once
 // never collide.
@@ -778,6 +779,51 @@ TEST(TcpTransportTest, AStalledSendCountsItsStallWhileItLasts) {
             std::chrono::milliseconds(300));
   EXPECT_LT(sender.figures().sent_messages.Value(), std::uint64_t{kMessages});
   sender.Close();
+}
+
+// Sends messages of a chunk from `sender` to a peer that reads nothing,
+// until the send has stalled for a while. Checks that the socket then holds
+// about kUnsentLimit not yet sent, and not the whole send buffer. Linux may
+// take one segment past the limit, so the check allows twice the limit.
+void ExpectUnsentWithinTheLimit(Connection& sender) {
+  std::jthread sending([&sender] {
+    const std::vector<std::byte> payload(kUnsentLimit.Value());
+    while (sender.Send(MessageKind::kFilmChunk, payload).has_value()) {
+    }
+  });
+  const Clock::time_point deadline = Clock::now() + kStep;
+  while (Clock::now() < deadline &&
+         sender.figures().send_stalled < std::chrono::milliseconds(300)) {
+    std::this_thread::sleep_for(kPoll);
+  }
+  const auto link = sender.link();
+  sender.Close();
+
+  ASSERT_GE(sender.figures().send_stalled, std::chrono::milliseconds(300));
+  ASSERT_TRUE(link.has_value());
+  EXPECT_GT(link->unsent, base::quantity::Bytes(0));
+  EXPECT_LE(link->unsent, 2U * kUnsentLimit);
+}
+
+// A render node's socket holds about one chunk of a film not yet sent, so a
+// heartbeat written after the chunk waits little for it.
+TEST(TcpTransportTest, ARenderNodeHoldsAboutAChunkUnsent) {
+  const auto listener = OpenListener();
+  ASSERT_NE(listener, nullptr);
+  auto [render_node, coordinator_node] = JoinedPair(*listener);
+  ASSERT_TRUE(render_node.has_value() && coordinator_node.has_value());
+
+  ExpectUnsentWithinTheLimit(*render_node->control);
+}
+
+// The coordinator node's socket holds about one chunk not yet sent too.
+TEST(TcpTransportTest, ACoordinatorNodeHoldsAboutAChunkUnsent) {
+  const auto listener = OpenListener();
+  ASSERT_NE(listener, nullptr);
+  auto [render_node, coordinator_node] = JoinedPair(*listener);
+  ASSERT_TRUE(render_node.has_value() && coordinator_node.has_value());
+
+  ExpectUnsentWithinTheLimit(*coordinator_node->control);
 }
 
 }  // namespace
