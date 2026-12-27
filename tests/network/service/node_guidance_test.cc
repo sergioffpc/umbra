@@ -12,6 +12,8 @@
 // - A step that renders or stops is the last: later messages change nothing.
 // - The samples go in chunks that fit a small message, and the round's last
 //   chunk says that it is traced.
+// - A round for a display says so to the devices, and a small image goes in
+//   kSmallImage chunks before the round's last kSamples.
 
 #include "node_guidance.h"
 
@@ -21,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <future>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -94,6 +97,33 @@ std::vector<protocol::SampleChunk> ChunksOn(transport::Connection& connection) {
   return chunks;
 }
 
+// The next kSmallImage chunk on `connection`. Fails the test, and returns
+// none, when another message comes, or none within kPatience.
+std::optional<protocol::SmallImageChunk> ImageChunkOn(
+    transport::Connection& connection) {
+  const auto until = std::chrono::steady_clock::now() + kPatience;
+  while (std::chrono::steady_clock::now() < until) {
+    const auto received = connection.Receive(std::chrono::milliseconds(0));
+    if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
+      ADD_FAILURE() << "the connection closed";
+      return std::nullopt;
+    }
+    if (received->status != ReceiveStatus::kMessage) {
+      std::this_thread::yield();
+      continue;
+    }
+    EXPECT_EQ(received->kind, MessageKind::kSmallImage);
+    auto chunk = protocol::ReadSmallImage(received->payload);
+    if (!chunk.has_value()) {
+      ADD_FAILURE() << chunk.error().message();
+      return std::nullopt;
+    }
+    return *std::move(chunk);
+  }
+  ADD_FAILURE() << "no small image came";
+  return std::nullopt;
+}
+
 // An unguided frame renders at once, with no field. Asking again gives the
 // same step.
 TEST(NodeGuidanceTest, AnUnguidedFrameRendersAtOnceWithNoField) {
@@ -146,6 +176,7 @@ TEST(NodeGuidanceTest, AGuidedFrameTracesEachRoundWithTheFieldBeforeIt) {
   EXPECT_EQ(std::vector(round0.products.begin(), round0.products.end()),
             products);
   EXPECT_TRUE(round0.field.empty());
+  EXPECT_EQ(round0.images, contract::pass::ImageUse::kNone);
   EXPECT_EQ(round1.kind, GuidanceStep::Kind::kTrace);
   EXPECT_EQ(round1.round, RoundIndex(1));
   EXPECT_EQ(std::vector(round1.field.begin(), round1.field.end()),
@@ -226,6 +257,60 @@ TEST(NodeGuidanceTest, SendsTheSamplesInSmallChunksThenTheRoundsEnd) {
   EXPECT_EQ(chunks.back().traced, base::quantity::PassCount(4));
   EXPECT_EQ(chunks.front().part, protocol::ChunkPart::kMore);
   EXPECT_EQ(chunks.front().traced, base::quantity::PassCount(2));
+}
+
+// A round for a display says so to the devices that trace it.
+TEST(NodeGuidanceTest, ARoundForADisplaySaysSo) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  Outbox outbox(*pair.render_node);
+  NodeGuidance guidance(kFrame, outbox);
+  guidance.Learn({.frame = kFrame,
+                  .round = RoundIndex(0),
+                  .products = {base::quantity::ProductIndex(0)},
+                  .images = contract::pass::ImageUse::kDisplay});
+
+  const GuidanceStep round = guidance.Await(StepCount(0));
+
+  EXPECT_EQ(round.kind, GuidanceStep::Kind::kTrace);
+  EXPECT_EQ(round.images, contract::pass::ImageUse::kDisplay);
+}
+
+// A small image goes in kSmallImage chunks of at most kSmallImageChunkFloats,
+// of its product and round, before the round's last kSamples, which says that
+// the round is traced.
+TEST(NodeGuidanceTest, SendsASmallImageInSmallChunksBeforeTheRoundsEnd) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  Outbox outbox(*pair.render_node);
+  NodeGuidance guidance(kFrame, outbox);
+  std::vector<float> pixels(protocol::kSmallImageChunkFloats + 8);
+  for (std::size_t index = 0; index < pixels.size(); ++index) {
+    pixels.at(index) = static_cast<float>(index % 64);
+  }
+
+  guidance.Show(RoundIndex(1), base::quantity::ProductIndex(2), pixels);
+  guidance.Traced(RoundIndex(1), base::quantity::PassCount(4));
+
+  protocol::SmallImageAssembly assembly;
+  std::optional<protocol::SmallImageMessage> image;
+  std::size_t chunks = 0;
+  while (!image.has_value() && chunks < 3) {
+    auto chunk = ImageChunkOn(*pair.coordinator_node);
+    ASSERT_TRUE(chunk.has_value());
+    ++chunks;
+    auto added = assembly.Add(*std::move(chunk));
+    ASSERT_TRUE(added.has_value()) << added.error().message();
+    image = *std::move(added);
+  }
+  ASSERT_TRUE(image.has_value());
+  EXPECT_EQ(chunks, 2U);
+  EXPECT_EQ(image->frame, kFrame);
+  EXPECT_EQ(image->round, RoundIndex(1));
+  EXPECT_EQ(image->product, base::quantity::ProductIndex(2));
+  EXPECT_EQ(image->pixels, pixels);
+  const std::vector<protocol::SampleChunk> ends =
+      ChunksOn(*pair.coordinator_node);
+  ASSERT_EQ(ends.size(), 1U);
+  EXPECT_EQ(ends.front().part, protocol::ChunkPart::kLast);
 }
 
 }  // namespace

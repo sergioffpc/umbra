@@ -10,6 +10,8 @@
 // the plane carries light. The checks:
 //
 // - Each round is traced whole, and said to be traced once.
+// - A round for a display sends each camera's small image, before it says
+//   that it is traced, and a round for none sends no image.
 // - The samples do not depend on how many devices share the round.
 // - A round or a field that does not make sense fails the frame, and stops
 //   the guidance.
@@ -18,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -125,18 +128,34 @@ struct ScriptedStep {
   std::uint32_t round = 0;
   std::vector<base::quantity::ProductIndex> products;
   std::vector<std::byte> field;
+  contract::pass::ImageUse images = contract::pass::ImageUse::kNone;
+};
+
+// A small image that the devices sent: its round, its product, its pixels,
+// and how many rounds were said to be traced before it.
+struct SentImage {
+  RoundIndex round;
+  base::quantity::ProductIndex product;
+  std::vector<float> pixels;
+  std::size_t traced_before = 0;
 };
 
 // A guidance that gives a fixed list of steps, and keeps what the devices
-// send. Once the script is over, or once it is stopped, it gives kStop.
+// send. Once the script is over, or once it is stopped, it gives kStop. As
+// the coordinator node does, it gives round r only once r rounds are traced.
 class ScriptedGuidance final : public contract::pass::FrameGuidance {
  public:
   explicit ScriptedGuidance(std::vector<ScriptedStep> script)
       : script_(std::move(script)) {}
 
   [[nodiscard]] GuidanceStep Await(StepCount done) override {
-    const std::scoped_lock lock(mutex_);
+    std::unique_lock lock(mutex_);
     const std::size_t next = done.Value();
+    traced_changed_.wait(lock, [&] {
+      return stopped_ == Stopped::kYes || next >= script_.size() ||
+             script_.at(next).kind != GuidanceStep::Kind::kTrace ||
+             script_.at(next).round <= traced_.size();
+    });
     if (stopped_ == Stopped::kYes || next >= script_.size()) {
       return {.kind = GuidanceStep::Kind::kStop,
               .number = StepCount(done.Value() + 1),
@@ -151,6 +170,7 @@ class ScriptedGuidance final : public contract::pass::FrameGuidance {
         .round = RoundIndex(step.round),
         .products = step.products,
         .field = step.field,
+        .images = step.images,
     };
   }
   void Send(RoundIndex round, std::vector<LightSample> samples,
@@ -160,13 +180,23 @@ class ScriptedGuidance final : public contract::pass::FrameGuidance {
         << "samples of round " << round.Position() << " after it was traced";
     samples_.insert(samples_.end(), samples.begin(), samples.end());
   }
+  void Show(RoundIndex round, base::quantity::ProductIndex product,
+            std::vector<float> pixels) override {
+    const std::scoped_lock lock(mutex_);
+    images_.push_back({.round = round,
+                       .product = product,
+                       .pixels = std::move(pixels),
+                       .traced_before = traced_.size()});
+  }
   void Traced(RoundIndex round, base::quantity::PassCount passes) override {
     const std::scoped_lock lock(mutex_);
     traced_.emplace_back(round, passes);
+    traced_changed_.notify_all();
   }
   void Stop() override {
     const std::scoped_lock lock(mutex_);
     stopped_ = Stopped::kYes;
+    traced_changed_.notify_all();
   }
 
   // The samples sent, sorted by where they start, then by the rest.
@@ -189,6 +219,11 @@ class ScriptedGuidance final : public contract::pass::FrameGuidance {
     const std::scoped_lock lock(mutex_);
     return traced_;
   }
+  // Each small image sent, in order.
+  [[nodiscard]] std::vector<SentImage> images() {
+    const std::scoped_lock lock(mutex_);
+    return images_;
+  }
   [[nodiscard]] bool IsStopped() {
     const std::scoped_lock lock(mutex_);
     return stopped_ == Stopped::kYes;
@@ -196,9 +231,12 @@ class ScriptedGuidance final : public contract::pass::FrameGuidance {
 
  private:
   std::mutex mutex_;
+  // Woken as a round is traced, or the guidance stops.
+  std::condition_variable traced_changed_;
   std::vector<ScriptedStep> script_;
   std::vector<LightSample> samples_;
   std::vector<std::pair<RoundIndex, base::quantity::PassCount>> traced_;
+  std::vector<SentImage> images_;
   // Whether Stop was called.
   enum class Stopped : std::uint8_t { kNo, kYes };
   Stopped stopped_ = Stopped::kNo;
@@ -310,6 +348,49 @@ TEST_F(LearningRenderTest, TracesARoundWholeAndSaysItIsTracedOnce) {
     return contract::pass::IsLightSample(sample);
   }));
   EXPECT_FALSE(guidance.IsStopped());
+}
+
+// A round for a display sends the small image of the product's camera once
+// it is traced, before it says so: 8 by 8 pixels of X, Y, Z and alpha, the
+// mean of the passes traced so far. The plane under the dome sends light to
+// every pixel, and every pixel's alpha is 1, after one round and after two.
+TEST_F(LearningRenderTest, ARoundForADisplaySendsTheSmallImage) {
+  device::cpu::CpuDevice cpu0(base::identity::NumaNode{0});
+  device::cpu::CpuDevice cpu1(base::identity::NumaNode{0});
+  const std::array<device::pipeline::Device*, 2> devices{&cpu0, &cpu1};
+  std::vector<ScriptedStep> script = OneRound();
+  script.front().images = contract::pass::ImageUse::kDisplay;
+  script.insert(script.begin() + 1, script.front());
+  script.at(1).round = 1;
+  ScriptedGuidance guidance(std::move(script));
+
+  ASSERT_TRUE(RenderGuided(guidance, devices).has_value());
+
+  const std::vector<SentImage> images = guidance.images();
+  ASSERT_EQ(images.size(), 2U);
+  for (std::size_t round = 0; round < images.size(); ++round) {
+    const SentImage& image = images.at(round);
+    EXPECT_EQ(image.round, RoundIndex(static_cast<std::uint32_t>(round)));
+    EXPECT_EQ(image.product, base::quantity::ProductIndex(0));
+    EXPECT_EQ(image.traced_before, round);
+    ASSERT_EQ(image.pixels.size(), 8U * 8U * 4U);
+    for (std::size_t pixel = 0; pixel < 8U * 8U; ++pixel) {
+      EXPECT_GT(image.pixels.at((pixel * 4) + 1), 0.0F) << pixel;
+      EXPECT_FLOAT_EQ(image.pixels.at((pixel * 4) + 3), 1.0F) << pixel;
+    }
+  }
+}
+
+// A round for no display sends no small image.
+TEST_F(LearningRenderTest, ARoundForNoDisplaySendsNoImage) {
+  device::cpu::CpuDevice cpu0(base::identity::NumaNode{0});
+  const std::array<device::pipeline::Device*, 1> devices{&cpu0};
+  ScriptedGuidance guidance(OneRound());
+
+  ASSERT_TRUE(RenderGuided(guidance, devices).has_value());
+
+  EXPECT_EQ(guidance.traced().size(), 1U);
+  EXPECT_TRUE(guidance.images().empty());
 }
 
 // Two devices share a round, and send the same samples as one device alone.

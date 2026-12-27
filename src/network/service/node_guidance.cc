@@ -39,7 +39,13 @@ constexpr std::size_t kSamplesPerChunk =
 void NodeGuidance::Announce(protocol::FrameGuiding guiding) {
   const std::scoped_lock lock(mutex_);
   if (guiding == protocol::FrameGuiding::kUnguided) {
-    Add({.kind = Kind::kRender, .round = {}, .products = {}, .field = {}});
+    Add({
+        .kind = Kind::kRender,
+        .round = {},
+        .products = {},
+        .field = {},
+        .images = {},
+    });
   }
 }
 
@@ -50,6 +56,7 @@ void NodeGuidance::Learn(const protocol::LearnRound& round) {
       .round = round.round,
       .products = round.products,
       .field = learning_field_,
+      .images = round.images,
   });
 }
 
@@ -64,7 +71,13 @@ void NodeGuidance::Field(protocol::FieldMessage field) {
     learning_field_ = kept;
     return;
   }
-  Add({.kind = Kind::kRender, .round = {}, .products = {}, .field = kept});
+  Add({
+      .kind = Kind::kRender,
+      .round = {},
+      .products = {},
+      .field = kept,
+      .images = {},
+  });
 }
 
 contract::pass::GuidanceStep NodeGuidance::Await(
@@ -98,6 +111,22 @@ void NodeGuidance::Send(contract::pass::RoundIndex round,
   }
 }
 
+void NodeGuidance::Show(contract::pass::RoundIndex round,
+                        base::quantity::ProductIndex product,
+                        std::vector<float> pixels) {
+  for (protocol::SmallImageChunk& chunk : protocol::ChunksOf({
+           .frame = frame_,
+           .round = round,
+           .product = product,
+           .pixels = std::move(pixels),
+       })) {
+    outbox_->Post(
+        [chunk = std::move(chunk)](transport::Connection& connection) {
+          return protocol::Send(connection, chunk);
+        });
+  }
+}
+
 void NodeGuidance::Traced(contract::pass::RoundIndex round,
                           base::quantity::PassCount passes) {
   UMBRA_LOG_DEBUG(kCluster, "frame {}: round {} traced, {} passes", frame_,
@@ -115,7 +144,13 @@ void NodeGuidance::Traced(contract::pass::RoundIndex round,
 
 void NodeGuidance::Stop() {
   const std::scoped_lock lock(mutex_);
-  Add({.kind = Kind::kStop, .round = {}, .products = {}, .field = {}});
+  Add({
+      .kind = Kind::kStop,
+      .round = {},
+      .products = {},
+      .field = {},
+      .images = {},
+  });
 }
 
 void NodeGuidance::Add(Step step) {
@@ -136,6 +171,7 @@ contract::pass::GuidanceStep NodeGuidance::StepAt(std::size_t number) const {
       .field = step.field.has_value()
                    ? std::span<const std::byte>(fields_.at(*step.field))
                    : std::span<const std::byte>(),
+      .images = step.images,
   };
 }
 

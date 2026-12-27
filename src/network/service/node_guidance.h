@@ -28,7 +28,8 @@
 // A device that asks before the next step has come waits. The light samples
 // that the devices send go out through the render node's outbox, in chunks
 // of at most protocol::kSampleChunkBytes, so that a heartbeat waits little
-// behind them.
+// behind them. So do the small images of a round for a display, in chunks
+// of at most protocol::kSmallImageChunkFloats.
 
 #pragma once
 
@@ -76,6 +77,9 @@ class NodeGuidance final : public contract::pass::FrameGuidance {
   void Send(contract::pass::RoundIndex round,
             std::vector<contract::pass::LightSample> samples,
             base::quantity::PassCount traced) override;
+  void Show(contract::pass::RoundIndex round,
+            base::quantity::ProductIndex product,
+            std::vector<float> pixels) override;
   void Traced(contract::pass::RoundIndex round,
               base::quantity::PassCount passes) override;
   void Stop() override UMBRA_EXCLUDES(mutex_);
@@ -89,6 +93,7 @@ class NodeGuidance final : public contract::pass::FrameGuidance {
     contract::pass::RoundIndex round;
     std::vector<base::quantity::ProductIndex> products;
     std::optional<std::size_t> field;
+    contract::pass::ImageUse images = contract::pass::ImageUse::kNone;
   };
 
   // Adds `step`, and wakes the devices that wait. Nothing is added after a

@@ -40,6 +40,13 @@
 // passes are numbered from kLearningFirstPass, beyond any pass of an image,
 // so their random numbers are none of the image's.
 //
+// A run with a display shows the small images, enlarged, until the frame's
+// own pixels replace them (src/coordinator/run/film_display.h). So the whole
+// frame is seen before its first image tiles arrive. The render node then
+// sends each camera's small image after each round: the color of each of its
+// pixels, the mean of the passes traced so far. A run without a display
+// keeps no pixel of them.
+//
 // Who does what on a render node. The network side of the render node knows
 // the messages, and the render side knows the devices. FrameGuidance is
 // what they share: the network side implements it, and each device's thread
@@ -200,6 +207,8 @@ struct GuidanceStep {
   // The guiding field, as the bytes that Open PGL exported, or empty for
   // none. The bytes stay valid until the frame ends.
   std::span<const std::byte> field;
+  // Whether a round sends its small images, for kTrace.
+  ImageUse images = ImageUse::kNone;
 };
 
 // What the devices of a render node ask in a frame's learning phase, and
@@ -225,6 +234,14 @@ class FrameGuidance {
   // rounded down.
   virtual void Send(RoundIndex round, std::vector<LightSample> samples,
                     base::quantity::PassCount traced) = 0;
+
+  // Sends the small image of the camera of product `product`, once round
+  // `round` is traced, and before Traced says so, in a round for a display
+  // (ImageUse::kDisplay). `pixels` holds kSmallImageChannels floats for each
+  // pixel of the small image's data window, row by row from its top left:
+  // the mean of the passes of every round traced so far.
+  virtual void Show(RoundIndex round, base::quantity::ProductIndex product,
+                    std::vector<float> pixels) = 0;
 
   // Says that every pass of round `round` is traced, `passes` of them, and
   // that every one of its samples is sent.

@@ -88,8 +88,10 @@ Sources (`src/render/frontend/session/`):
       frame too. Its frames count it as sat out.
   - `learning_render.h`: the learning phase of a guided frame on the render
     node's devices. The devices take the units of a round from one counter,
-    trace them (`Device::Learn`), and send their light samples. Then each
-    device takes the frame's field, or none, before its first product.
+    trace them (`Device::Learn`), and send their light samples. In a round
+    for a display, the colors of the units add up into each camera's small
+    image, which goes out once the round is traced. Then each device takes
+    the frame's field, or none, before its first product.
 - Debug lines:
   - `device_lines.h`: the debug lines that break a phase down by device,
     such as each device's commit.
