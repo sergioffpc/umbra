@@ -108,18 +108,23 @@ publish must come with the copyright notice of the license.
 
 ### Downloading ALab
 
-The scene comes in packages, which go on top of one another in one directory.
-umbra needs two of them:
+The scene comes in packages, which go on top of one another in one directory:
 
-| Package | Download | What it holds |
-| --- | --- | --- |
-| Asset structure | 2 GB | how the objects make up the scene, and `entry.usda`, the file to open |
-| Techvar assets | 9.6 GB | the shapes, the materials, the lights and the textures |
+| Package | Download | What it holds | In umbra's images |
+| --- | --- | --- | --- |
+| Asset structure | 2 GB | how the objects make up the scene, and `entry.usda`, the file to open | needed |
+| Techvar assets | 9.6 GB | the shapes, the materials, the lights, and the textures in 1K | needed; the colors of the textures do not show |
+| Texture pack | 77 GB | the textures in 4K | does not show |
+| Baked procedurals | 19 GB | the fur and the cloth of the two characters, mostly as curves | does not show |
+| Trailer cameras | 0.5 MB | the cameras of ALab's trailer | for a camera of your choice |
 
-Keep 25 GB free. Two other packages would change nothing in umbra's images. The
-texture pack (77 GB) holds the textures in 4K, and umbra does not read the color
-of a surface from a texture. The baked procedurals (18 GB) hold the fur and the
-cloth of the characters, mostly as curves, which umbra does not render.
+umbra does not read the color of a surface from a texture, and does not render
+curves. So the texture pack and the baked procedurals change nothing in its
+images. The steps below get the whole scene all the same, for other renderers
+and to work on umbra itself. For umbra's images alone, leave those two out.
+
+Keep 220 GB free for the whole scene. It takes 110 GB once the zip files are
+deleted. Without the two packages, 25 GB are enough.
 
 1. Make a directory for the scene, and download the asset structure into it
    with git:
@@ -130,18 +135,25 @@ cloth of the characters, mostly as curves, which umbra does not render.
    git clone --branch v2.3.0 --depth 1 https://github.com/DigitalProductionExampleLibrary/ALab repo
    ```
 
-2. Download the techvar assets. `wget -c` goes on with a download that was cut
+2. Download the other packages. `wget -c` goes on with a download that was cut
    short, when you run it again:
 
    ```sh
    wget -c https://dpel-assets.aswf.io/usd-alab/alab-techvars.v2.2.0.zip
+   wget -c https://aswf-dpel-assets.s3.amazonaws.com/usd-alab/alab-textures.v2.2.0.zip
+   wget -c https://dpel-assets.aswf.io/usd-alab/alab-procedurals.v2.2.0.zip
+   wget -c https://dpel-assets.aswf.io/usd-alab/alab-cameras.v2.2.0.zip
    ```
 
-3. Put them in place, with the script that ALab brings. You can then delete the
-   zip file:
+3. Put them in place, with the script that ALab brings. To leave a package out,
+   leave out its option. You can then delete the zip files:
 
    ```sh
-   python3 repo/install_optional_packages.py --output repo --techvar alab-techvars.v2.2.0.zip
+   python3 repo/install_optional_packages.py --output repo \
+     --techvar alab-techvars.v2.2.0.zip \
+     --texture_pack alab-textures.v2.2.0.zip \
+     --baked_procedurals alab-procedurals.v2.2.0.zip \
+     --cameras alab-cameras.v2.2.0.zip
    ```
 
 ### Rendering ALab
@@ -209,10 +221,13 @@ umbra render alab.usda --render-settings=final --frames=1004
 They write `output/alab/check/1004-1004/alab.exr` and
 `output/alab/final/1004-1004/alab.exr`. On a processor of 32 cores, they took:
 
-| Render settings | Time | Memory |
-| --- | --- | --- |
-| `check` | 25 seconds | 8.3 GiB |
-| `final` | 3 minutes | 77 GiB |
+| Render settings | Time | Time without the baked procedurals | Memory |
+| --- | --- | --- | --- |
+| `check` | 1 min 36 s | 25 s | 8.3 GiB |
+| `final` | 4 min 35 s | 3 min | 77 GiB |
+
+The baked procedurals take over a minute to open, although umbra leaves their
+curves out.
 
 On a machine with less memory, raise `umbra:dicingRate`, which cuts the smooth
 surfaces into fewer triangles, or lower `resolution`.
