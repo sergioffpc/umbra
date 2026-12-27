@@ -168,6 +168,10 @@ Some cases need a word here. Their files explain the rest:
   square of pixels that one thread renders before it takes another.
   `kImageTileSize` is set from this case, on a machine with nothing else
   running.
+- **`BM_RenderGuided`** (`benchmarks/device/cpu/cpu_device_benchmark.cc`) is
+  `BM_Render` of a CPU device that holds a guiding field, trained by Open PGL
+  on samples over the scene. Its rate against `BM_Render`'s is what guiding
+  costs a sample.
 - **`BM_PassTail`** (`benchmarks/device/pipeline/device_benchmark.cc`) times
   the end of an image. The devices that find no pass left wait for the last
   batches of the others, and that wait is the tail. The case simulates 2 to 64

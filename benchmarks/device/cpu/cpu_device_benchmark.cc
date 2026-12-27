@@ -20,6 +20,14 @@
 // (docs/adr/0013-devices-render-from-their-own-memory.md). The rate of the
 // whole CPU is then about that of this device, times the number of nodes.
 //
+// BM_RenderGuided times the same renders as BM_Render, on a device that holds
+// a guiding field (include/umbra/render/backend/integrator/guided_bsdf.h). Its
+// rate against BM_Render's is what guiding costs a sample: the field's lookup,
+// density and draw at each bounce. The field is trained by Open PGL, through
+// its bridge, on samples spread over the scene's box, half of them lit from the
+// scene's light. Guiding changes how long the paths are, so the rays per sample
+// may differ from BM_Render's too.
+//
 // BM_RenderImageTiles times the same renders over image tiles of 8, 16, 32 and
 // 64 pixels a side, in frames of 1080p and 4K. An image tile is the square of
 // pixels that one thread renders before it takes another
@@ -42,26 +50,35 @@
 
 #include <benchmark/benchmark.h>
 
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "device/pipeline/commit_cases.h"
 #include "device/pipeline/render_throughput.h"
 #include "fixtures/scenes.h"
 #include "micro.h"
 #include "umbra/base/bridge/embree/embree.h"
+#include "umbra/base/bridge/openpgl/field.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/math/box.h"
+#include "umbra/base/math/direction.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
 
 namespace umbra::device::cpu {
 namespace {
@@ -157,6 +174,113 @@ void BM_Render(benchmark::State& state, pipeline::RenderedScene scene) {
 BENCHMARK_CAPTURE(BM_Render, plane, pipeline::RenderedScene::kPlane)
     ->Apply(pipeline::RenderThroughputCases);
 BENCHMARK_CAPTURE(BM_Render, cloud, pipeline::RenderedScene::kCloud)
+    ->Apply(pipeline::RenderThroughputCases);
+
+// The box that the guiding field of BM_RenderGuided covers: every surface of
+// the plane and of the cloud.
+const base::math::Boxf<base::math::World> kGuidedBox(
+    base::math::Pointf<base::math::World>(-2.0F, -2.0F, -1.5F),
+    base::math::Pointf<base::math::World>(2.0F, 2.0F, 1.5F));
+
+// `count` training samples at points spread over kGuidedBox, drawn with
+// `seed`. Half of them see the scene's light, a square of 1 m² 4 m up +Z, with
+// a light of 1. The rest come from directions spread over the sphere, with a
+// light of 0.01. Each claims the density of directions spread over the
+// sphere.
+std::vector<base::bridge::openpgl::Sample> SamplesOverTheBox(std::size_t count,
+                                                             unsigned seed) {
+  std::mt19937 generator(seed);
+  std::uniform_real_distribution<float> uniform(0.0F, 1.0F);
+  const base::math::Vectorf<base::math::World> size =
+      kGuidedBox.Max() - kGuidedBox.Min();
+  constexpr float kSphere = 1.0F / (4.0F * std::numbers::pi_v<float>);
+  std::vector<base::bridge::openpgl::Sample> samples;
+  samples.reserve(count);
+  for (std::size_t index = 0; index < count; ++index) {
+    const base::math::Pointf<base::math::World> point =
+        kGuidedBox.Min() +
+        base::math::Vectorf<base::math::World>(size.x() * uniform(generator),
+                                               size.y() * uniform(generator),
+                                               size.z() * uniform(generator));
+    base::math::Vectorf<base::math::World> toward;
+    float light = 1.0F;
+    if (index % 2 == 0) {
+      toward = base::math::Pointf<base::math::World>(
+                   uniform(generator) - 0.5F, uniform(generator) - 0.5F, 4.0F) -
+               point;
+    } else {
+      const float height = (2.0F * uniform(generator)) - 1.0F;
+      const float ring = std::sqrt(1.0F - (height * height));
+      const float angle = 2.0F * std::numbers::pi_v<float> * uniform(generator);
+      toward = {ring * std::cos(angle), ring * std::sin(angle), height};
+      light = 0.01F;
+    }
+    samples.push_back({
+        .position = point,
+        .direction = base::math::Normalized(toward).direction,
+        .light = light,
+        .density = kSphere,
+        .distance = base::quantity::Meters<float>(1.0F),
+    });
+  }
+  return samples;
+}
+
+// The guiding field of BM_RenderGuided, trained in two rounds of 100,000
+// SamplesOverTheBox, or the error that says why it could not be.
+std::expected<render::backend::guiding::FieldArrays, base::core::Error>
+TrainedField() {
+  auto field = base::bridge::openpgl::Field::Create(kGuidedBox);
+  if (!field.has_value()) {
+    return std::unexpected(field.error());
+  }
+  for (const unsigned seed : {1U, 2U}) {
+    if (auto trained = field->Train(SamplesOverTheBox(100'000, seed));
+        !trained.has_value()) {
+      return std::unexpected(trained.error());
+    }
+  }
+  const auto bytes = field->Export();
+  if (!bytes.has_value()) {
+    return std::unexpected(bytes.error());
+  }
+  return render::backend::guiding::FieldArrays::Read(*bytes);
+}
+
+// A device of node 0 that holds `scene`, guided by TrainedField, made as
+// CommittedDevice makes its devices, and kept as it keeps them.
+const MadeDevice& GuidedDevice(pipeline::RenderedScene scene) {
+  static auto* const devices =
+      new std::map<pipeline::RenderedScene, MadeDevice>();
+  const auto found = devices->find(scene);
+  if (found != devices->end()) {
+    return found->second;
+  }
+  MadeDevice device = MakeCommitted(scene, kImageTileSize.x());
+  if (device.has_value()) {
+    auto field = TrainedField();
+    if (field.has_value()) {
+      (*device)->Guide(&*field);
+    } else {
+      device = std::unexpected(field.error());
+    }
+  }
+  return devices->emplace(scene, std::move(device)).first->second;
+}
+
+// Measures the render throughput of the device of node 0 over `scene`, as
+// BM_Render does, with the bounces guided by a field.
+void BM_RenderGuided(benchmark::State& state, pipeline::RenderedScene scene) {
+  const MadeDevice& device = GuidedDevice(scene);
+  if (!device.has_value()) {
+    state.SkipWithError(std::string(device.error().message()));
+    return;
+  }
+  pipeline::RenderThroughput(state, **device);
+}
+BENCHMARK_CAPTURE(BM_RenderGuided, plane, pipeline::RenderedScene::kPlane)
+    ->Apply(pipeline::RenderThroughputCases);
+BENCHMARK_CAPTURE(BM_RenderGuided, cloud, pipeline::RenderedScene::kCloud)
     ->Apply(pipeline::RenderThroughputCases);
 
 // Registers BM_RenderImageTiles/`name`, which renders `scene` over each side of
