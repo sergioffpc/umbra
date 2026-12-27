@@ -273,7 +273,9 @@ void FramePipeline::Schedule::CommitTo(FrameSchedule& frame, DeviceIndex index,
     return;
   }
   frame.CountCommitted(index, FrameSchedule::Entry::kRenders);
-  frame.events().Guide(device);
+  if (auto guided = frame.events().Guide(device); !guided.has_value()) {
+    Fail(index, std::move(guided.error()));
+  }
 }
 
 void FramePipeline::Schedule::RenderIn(FrameSchedule& frame, DeviceIndex index,

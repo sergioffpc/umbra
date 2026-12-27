@@ -216,9 +216,21 @@ class ProductEvents {
   // before the device starts any product. So AwaitCommitted does not wait for
   // it, and a device that waits here for its field has taken no pass. A
   // call that waits returns once the render halts, or the pipeline's
-  // destructor waits for it. Guide is off the hot path, so it may allocate. By
-  // default it hands no field, and the frame renders unguided.
-  virtual void Guide(Device& /*device*/) {}
+  // destructor waits for it. Guide is off the hot path, so it may allocate. An
+  // error halts the render, as a failed commit does: a learning phase that
+  // fails ends the render node's run
+  // (include/umbra/contract/pass/learning.h). By default it hands no field,
+  // and the frame renders unguided.
+  [[nodiscard]] virtual std::expected<void, base::core::Error> Guide(
+      Device& /*device*/) {
+    return {};
+  }
+
+  // Tells that the render halts: a device failed, or the pipeline closes.
+  // A Guide that waits for its field returns once it hears it. It may be
+  // called more than once, from any thread, while the frame is in the
+  // pipeline. It must not wait. By default it does nothing.
+  virtual void Halted() {}
 
   // Tells that `device` sits the frame out without a commit. The device
   // failed as it rendered an earlier frame, and sits out the rest of the

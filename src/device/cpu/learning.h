@@ -51,6 +51,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 
@@ -68,7 +69,7 @@ struct BounceRecord {
   float density = 0.0F;
   // How far the light came from, once the next ray is traced: the hit's
   // distance, or infinity.
-  float distance = 0.0F;
+  base::quantity::Meters<float> distance;
   // β after the bounce.
   render::backend::spectrum::SampledSpectrum throughput;
   // The path's light once the shadow rays of the bounce are traced.

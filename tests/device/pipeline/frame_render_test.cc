@@ -363,12 +363,21 @@ class RecordedEvents final : public ProductEvents {
     }
     return {};
   }
-  // Hands `device` no field, once the guide held for it is released.
-  void Guide(Device& device) override {
+  // Hands `device` no field, once the guide held for it is released. Fails
+  // the guide of the device that FailGuideOf names.
+  [[nodiscard]] std::expected<void, Error> Guide(Device& device) override {
     if (guide_held_ != nullptr && device.name() == guide_holds_) {
       static_cast<void>(guide_held_->IsRaisedInTime());
     }
+    if (device.name() == guide_awaits_halt_) {
+      static_cast<void>(halted_.IsRaisedInTime());
+    }
+    if (device.name() == guide_fails_) {
+      return std::unexpected(
+          Error(ErrorCode::kUnavailable, "the learning phase failed"));
+    }
     device.Guide(nullptr);
+    return {};
   }
   void SitsOut(Device& device) override {
     const std::scoped_lock lock(mutex_);
@@ -426,6 +435,15 @@ class RecordedEvents final : public ProductEvents {
     guide_holds_ = std::move(name);
     guide_held_ = &release;
   }
+  // Fails the guide of the device named `name`.
+  void FailGuideOf(std::string name) { guide_fails_ = std::move(name); }
+  // Holds the guide of the device named `name` until the render halts.
+  void HoldGuideUntilHalted(std::string name) {
+    guide_awaits_halt_ = std::move(name);
+  }
+  void Halted() override { halted_.Raise(); }
+  // Whether the render halted, at most kPatience from now.
+  [[nodiscard]] bool HasHaltedInTime() { return halted_.IsRaisedInTime(); }
   [[nodiscard]] const std::vector<std::size_t>& oldest() const {
     return oldest_;
   }
@@ -448,6 +466,9 @@ class RecordedEvents final : public ProductEvents {
   Signal* held_ = nullptr;
   std::string guide_holds_;
   Signal* guide_held_ = nullptr;
+  std::string guide_fails_;
+  std::string guide_awaits_halt_;
+  Signal halted_;
   std::vector<std::size_t> started_;
   std::vector<std::size_t> oldest_;
   std::vector<std::size_t> finished_;
@@ -1162,6 +1183,42 @@ TEST(FramePipelineTest, HandsTheGuidingFieldAfterTheCommitBeforeAnyProduct) {
   EXPECT_TRUE(started_before.empty());
   EXPECT_EQ(cpu0.calls(),
             (std::vector<std::string>{"commit", "guide", "render"}));
+}
+
+// A guide that fails halts the render, as a failed commit does: the device
+// renders no pass, and the frame fails with the error, naming the device.
+TEST(FramePipelineTest, AFailedGuideHaltsTheRenderWithItsError) {
+  PassDevice cpu0("cpu0", 2);
+  const std::array<Device*, 1> devices{&cpu0};
+  Frames frames({{16}}, devices.size());
+  frames.events.at(0).FailGuideOf("cpu0");
+  FramePipeline pipeline(devices);
+  frames.Add(pipeline, 0);
+
+  const auto finished = pipeline.Finish();
+  ASSERT_FALSE(finished.has_value());
+  EXPECT_EQ(finished.error().message(),
+            "device cpu0: the learning phase failed");
+  EXPECT_TRUE(frames.events.at(0).started().empty());
+}
+
+// A guide that waits returns once the render halts. gpu0's commit fails
+// while cpu0 waits in its guide: the events hear that the render halts, and
+// the frame fails with gpu0's error rather than waiting for cpu0.
+TEST(FramePipelineTest, AHaltReachesAGuideThatWaits) {
+  PassDevice cpu0("cpu0", 2);
+  PassDevice gpu0("gpu0", 2);
+  const std::array<Device*, 2> devices{&cpu0, &gpu0};
+  Frames frames({{16}}, devices.size());
+  frames.events.at(0).HoldGuideUntilHalted("cpu0");
+  frames.events.at(0).FailCommitOf("gpu0");
+  FramePipeline pipeline(devices);
+  frames.Add(pipeline, 0);
+
+  const auto finished = pipeline.Finish();
+  ASSERT_FALSE(finished.has_value());
+  EXPECT_EQ(finished.error().message(), "device gpu0: no memory left");
+  EXPECT_TRUE(frames.events.at(0).HasHaltedInTime());
 }
 
 // A device that the frame does not fit sits the frame out, and halts

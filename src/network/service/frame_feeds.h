@@ -44,6 +44,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -52,14 +53,17 @@
 #include <vector>
 
 #include "film_waits.h"
+#include "node_guidance.h"
 #include "outbox.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/blocks.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
+#include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 
@@ -231,7 +235,14 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // older, the coordinator node has moved on from it, and it has no pass left
   // for the render node. Each of its feeds then ends. Its devices leave it
   // once they have rendered what they hold.
-  void Announced(base::quantity::FrameIndex frame) UMBRA_EXCLUDES(mutex_);
+  // The frame's guidance takes what `guiding` says of it.
+  void Announced(base::quantity::FrameIndex frame,
+                 protocol::FrameGuiding guiding) UMBRA_EXCLUDES(mutex_);
+
+  // Hands `round`, a kLearn, to the guidance of its frame, and `field`, a
+  // kField, likewise. One of a frame already ended is dropped.
+  void Learn(const protocol::LearnRound& round) UMBRA_EXCLUDES(mutex_);
+  void Field(protocol::FieldMessage field) UMBRA_EXCLUDES(mutex_);
 
   // Makes the render node leave. Every feed hands out nothing more,
   // including those of the frame syncing and those made from now on. The
@@ -288,6 +299,10 @@ class FrameFeeds final : public contract::pass::ProductPasses {
 
   [[nodiscard]] contract::pass::PassFeed* UMBRA_NULLABLE
   FeedOf(base::quantity::ProductIndex index) override UMBRA_EXCLUDES(mutex_);
+  // The guidance of the frame prepared. Every frame has one: kFrame says
+  // whether the frame is guided, and may come after the devices ask.
+  [[nodiscard]] contract::pass::FrameGuidance* UMBRA_NULLABLE
+  Guidance() override UMBRA_EXCLUDES(mutex_);
 
   contract::product::FilmSchedule& Rendering(
       base::quantity::ProductIndex index,
@@ -367,6 +382,9 @@ class FrameFeeds final : public contract::pass::ProductPasses {
       UMBRA_REQUIRES(mutex_);
 
   // The time, as the clock tells it.
+  // The guidance of `frame`, made if it has none yet.
+  [[nodiscard]] NodeGuidance& GuidanceOf(base::quantity::FrameIndex frame)
+      UMBRA_REQUIRES(mutex_);
   [[nodiscard]] std::chrono::steady_clock::time_point Now() const {
     return (*clock_)();
   }
@@ -437,6 +455,11 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // The frame prepared, which syncs, with its feeds and film schedules so
   // far, in its products' order.
   base::quantity::FrameIndex next_frame_ UMBRA_GUARDED_BY(mutex_);
+  // The guidance of each frame from the one begun, by frame. A frame's is
+  // made as it is prepared or announced, whichever comes first, and goes as
+  // a later frame begins.
+  std::map<base::quantity::FrameIndex, std::unique_ptr<NodeGuidance>> guidances_
+      UMBRA_GUARDED_BY(mutex_);
   std::vector<std::unique_ptr<NodeFeed>> next_ UMBRA_GUARDED_BY(mutex_);
   std::vector<PartialFilmFeed> next_film_feeds_ UMBRA_GUARDED_BY(mutex_);
   // The devices that fit the frame. The feeds ask for passes when fewer

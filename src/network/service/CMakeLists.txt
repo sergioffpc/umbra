@@ -7,6 +7,7 @@ umbra_add_module(
   film_waits.cc
   frame_feeds.cc
   frame_service.cc
+  node_guidance.cc
   outbox.cc
   render_node.cc
   DEPENDS

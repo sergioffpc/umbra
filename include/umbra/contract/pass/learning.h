@@ -206,7 +206,9 @@ class FrameGuidance {
   [[nodiscard]] virtual GuidanceStep Await(StepCount done) = 0;
 
   // Sends `samples`, traced in round `round`. `traced` counts the passes of
-  // the round traced so far, these included, over every camera.
+  // the round traced so far, these included, over every camera. A device
+  // traces a pass in parts, so it counts the parts traced, in whole passes,
+  // rounded down.
   virtual void Send(RoundIndex round, std::vector<LightSample> samples,
                     base::quantity::PassCount traced) = 0;
 

@@ -308,8 +308,9 @@ void KeepDistance(BounceRecords* UMBRA_NULLABLE records, std::uint32_t path,
     return;
   }
   At(At(records->bounces, path), bounces - 1).distance =
-      hit.has_value() ? hit->parameter.Value()
-                      : std::numeric_limits<float>::infinity();
+      base::quantity::Meters<float>(
+          hit.has_value() ? hit->parameter.Value()
+                          : std::numeric_limits<float>::infinity());
 }
 
 // Keeps a record of the bounce of `path` after `bounces` bounces, which drew
@@ -333,7 +334,7 @@ void KeepBounce(BounceRecords* UMBRA_NULLABLE records, const PathBuffer& paths,
       .position = ray.origin,
       .direction = ray.direction,
       .density = density,
-      .distance = 0.0F,
+      .distance = {},
       .throughput = At(paths.throughputs, path),
       .light = {},
   };
@@ -394,7 +395,7 @@ std::size_t KeepSamplesOf(
         .direction = record.direction,
         .light = LightAfter(record, light),
         .density = record.density,
-        .distance = base::quantity::Meters<float>(record.distance),
+        .distance = record.distance,
     };
     if (contract::pass::IsLightSample(sample)) {
       At(records.samples, kept) = sample;

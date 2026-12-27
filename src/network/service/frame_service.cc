@@ -52,6 +52,7 @@
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/peak_rss.h"
+#include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
@@ -296,6 +297,16 @@ std::optional<RunEnd> FrameService::Handle(MessageKind kind,
       return std::nullopt;
     case MessageKind::kFrame:
       return Announced(payload);
+    case MessageKind::kLearn:
+      if (const auto round = protocol::ReadLearn(payload); round.has_value()) {
+        feeds_->Learn(*round);
+      }
+      return std::nullopt;
+    case MessageKind::kField:
+      if (auto field = protocol::ReadField(payload); field.has_value()) {
+        feeds_->Field(*std::move(field));
+      }
+      return std::nullopt;
     case MessageKind::kStop:
       StartLeaving("the coordinator node asked it to stop");
       return std::nullopt;
@@ -321,7 +332,7 @@ std::optional<RunEnd> FrameService::Announced(
     connection_->Close();
     return RunEnd::kFailed;
   }
-  feeds_->Announced(frame->frame);
+  feeds_->Announced(frame->frame, frame->guiding);
   {
     const std::scoped_lock lock(mutex_);
     announced_.push_back(*std::move(frame));

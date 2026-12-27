@@ -176,6 +176,7 @@ void FrameSchedule::Halt() {
       render.passes->Stop();
     }
   }
+  events_->Halted();
 }
 
 void FrameSchedule::CountCommitted(DeviceIndex index, Entry entry) {
