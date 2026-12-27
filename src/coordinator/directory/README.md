@@ -41,6 +41,8 @@ Public headers (`include/umbra/coordinator/directory/`):
     movies.
   - `FramesName` names the frames (`1-24`, `1-24x2`), and `ParseFramesName`
     reads them back.
+  - `CheckProductFiles` refuses a run when the file of a product would lie
+    outside the run directory.
   - `CheckFrameTokens` refuses a run when two of its frames give a product the
     same file name. The later frame would replace the earlier.
   - `ClassifyRunDirectory` decides whether the run starts, resumes or is

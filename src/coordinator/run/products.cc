@@ -9,8 +9,11 @@
 //    umbra:samplesPerPixel that is no int is passed on as such, and the rules
 //    refuse it.
 // 2. Let the rules convert the description (contract::product::ProductsOf).
-// 3. Take each relative file name from the run's directory, and prepare the
-//    file for writing.
+// 3. Check that each file stays in the run directory. `umbra render` checks the
+//    names at the scene's default time. A productName may change from frame to
+//    frame, so each frame is checked here too.
+// 4. Take each file name from the run directory, and prepare the file for
+//    writing.
 
 #include "umbra/coordinator/run/products.h"
 
@@ -128,6 +131,11 @@ std::expected<std::vector<RenderProduct>, Error> ProductsOf(
     return std::unexpected(converted.error());
   }
   for (RenderProduct& product : converted->products) {
+    if (auto inside =
+            contract::product::CheckInRunDirectory(product.path, product.file);
+        !inside.has_value()) {
+      return std::unexpected(inside.error());
+    }
     product.file =
         contract::product::InDirectory(place.directory, product.file);
     if (auto prepared = contract::product::PrepareOutput(product.file);

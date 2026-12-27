@@ -105,7 +105,9 @@ struct PlannedMovie {
 // `settings` is the settings' directory, and `runs` are its runs of frames.
 // Each product with a frame token gets its frames and its movie's file. A
 // product without a frame token is left out with a warning, since one frame
-// makes no movie. Fails with kInvalidArgument when:
+// makes no movie. The file of every product lies in the run directory
+// (coordinator::directory::CheckProductFiles). Fails with kInvalidArgument
+// when:
 // - no product has a frame token;
 // - a product has no frames, naming it and the name searched for;
 // - two run directories hold one frame of a product, naming the frames and

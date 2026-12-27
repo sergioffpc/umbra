@@ -379,10 +379,13 @@ A run directory holds these files:
   completes or is cancelled (see
   [Suspending and cancelling a render](#suspending-and-cancelling-a-render)).
 
-A product whose `productName` is an absolute path is written there, outside
-the run directory. `umbra encode` writes each product's movie beside the run
-directories, in `<root>/<scene>/<settings>/` (see
-[Making a movie](#making-a-movie)).
+Every image of a run lies in its run directory. umbra refuses a `productName`
+that leads out of it, with a usage error (exit status 2): an absolute path, or
+one that climbs out with `..`, such as `../beauty.$F4.exr`. To write elsewhere,
+choose the root with `--root`.
+
+`umbra encode` writes each product's movie beside the run directories, in
+`<root>/<scene>/<settings>/` (see [Making a movie](#making-a-movie)).
 
 ```sh
 umbra render shot010.usda --render-settings=final   # into output/shot010/final/<start>-<end>/ of the stage

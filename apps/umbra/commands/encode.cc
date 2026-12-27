@@ -151,12 +151,17 @@ struct EncodePlan {
 // not completed is refused.
 // It checks all of them before anything is encoded. On failure, PlanEncode
 // reports the error and returns the exit status. Settings that the name
-// does not choose, and refused runs or frames, are usage errors. A scene or
-// file that cannot be read is a failure.
+// does not choose, a product whose file leads out of the run directory, and
+// refused runs or frames are usage errors. A scene or file that cannot be read
+// is a failure.
 std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
   const auto plan = ReadScenePlan(request.scene, request.settings);
   if (!plan.has_value()) {
     return std::unexpected(plan.error());
+  }
+  if (auto checked = coordinator::directory::CheckProductFiles(plan->products);
+      !checked.has_value()) {
+    return std::unexpected(UsageError(checked.error()));
   }
   const std::filesystem::path settings =
       coordinator::directory::SettingsDirectory(request.root, request.scene,

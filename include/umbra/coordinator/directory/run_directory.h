@@ -58,8 +58,8 @@
 //
 // - the images. Each render product
 //   (include/umbra/contract/product/render_vars.h) has a productName, the file
-//   name that the scene gives it. A relative name starts from the run
-//   directory. An absolute one is written where it says, outside of it;
+//   name that the scene gives it. It starts from the run directory, and may
+//   not lead out of it;
 // - the report, a file of figures for each frame: `stats.<frame>.json`. A run
 //   of the default time, that of a scene without animation, writes
 //   `stats.json`;
@@ -236,6 +236,15 @@ struct RunFrames {
 [[nodiscard]] std::filesystem::path RunDirectory(
     std::string_view root, std::string_view scene, std::string_view settings,
     const std::optional<RunFrames>& frames);
+
+// Checks that every file of `products` lies in the run directory. umbra finds
+// the images of a run there alone. An image elsewhere may be left from another
+// run, and says nothing of this one. Fails as
+// contract::product::CheckInRunDirectory does
+// (include/umbra/contract/product/outputs.h), at the first product whose name
+// leads out.
+[[nodiscard]] std::expected<void, base::core::Error> CheckProductFiles(
+    std::span<const contract::product::PlannedProduct> products);
 
 // Checks that no two frames of a run write a product to the same file. The run
 // renders the time codes `time_codes`, and `products` are its products. Without

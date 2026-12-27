@@ -12,8 +12,7 @@
 //
 //    a. The directory is the same for every frame. Inside a run directory, it
 //       is where the frames are. Inside the settings' directory, it is where
-//       the movie goes. An absolute productName gives the same directory in
-//       both.
+//       the movie goes.
 //    b. The pattern is a list of pieces: text, and tokens.
 // 2. List the files of the directory in each run, and keep those that the
 //    pattern matches, piece by piece:
@@ -202,7 +201,6 @@ FrameFiles FilesOf(std::string_view name, const std::filesystem::path& run) {
   if (slash == std::string_view::npos) {
     return {.directory = run, .pattern = std::string(name)};
   }
-  // Appending an absolute path to a directory gives the absolute path.
   return {
       .directory = run / name.substr(0, slash),
       .pattern = std::string(name.substr(slash + 1)),
@@ -286,7 +284,9 @@ std::string MovieName(std::string_view pattern, std::string_view product) {
 struct Product {
   // The product's prim path, or "the implicit product".
   std::string name;
-  // The product's productName, with its tokens unexpanded.
+  // The product's productName, with its tokens unexpanded, and without a
+  // directory that it enters and leaves again. The render names its files in
+  // the same way (InDirectory in include/umbra/contract/product/outputs.h).
   std::string pattern;
   // The layer its movie shows by default; see PlannedMovie::layer.
   std::string layer;
@@ -342,7 +342,8 @@ std::vector<Product> ProductsWithFrames(
     }
     products.push_back({
         .name = product.path,
-        .pattern = product.name,
+        .pattern =
+            std::filesystem::path(product.name).lexically_normal().string(),
         .layer = DefaultLayer(product.vars),
         .scene = std::nullopt,
     });
@@ -386,19 +387,14 @@ struct Gathered {
 };
 
 // Adds to `gathered` the frames of the productName `pattern` in each of `runs`.
-// `pieces` are the pieces of its part below the directory. An absolute
-// productName gives every run the same directory. Its frames are gathered once,
-// since a second time would find each of them twice. Fails with kUnavailable
-// when a directory cannot be read.
+// `pieces` are the pieces of its part below the directory. Fails with
+// kUnavailable when a directory cannot be read.
 std::expected<void, Error> Gather(std::string_view pattern,
                                   const std::vector<Piece>& pieces,
                                   std::span<const FoundRun> runs,
                                   Gathered& gathered) {
   for (const FoundRun& run : runs) {
     const FrameFiles frames = FilesOf(pattern, run.directory);
-    if (std::ranges::contains(gathered.directories, frames.directory)) {
-      continue;
-    }
     auto files = FindFrames(frames, pieces);
     if (!files.has_value()) {
       return std::unexpected(files.error());

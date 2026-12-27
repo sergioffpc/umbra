@@ -26,6 +26,12 @@ its name gives. `umbra encode` refuses a run that lacks one, a cancelled run
 included, and `umbra stats` lists it among the runs not completed. No new file
 marks a completed run.
 
+Where a render product may be written was revised by #1429. A `productName`
+that was an absolute path was written where it said, outside the run
+directory. umbra refuses it, and a relative one that climbs out with `..`. The
+presence of an image then says something of the run that its directory is of,
+and never of an older one. `--root` chooses where the run directories go.
+
 This decision is revised by
 docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md. Under
 ADR 0039, a run directory's contents decide what a run does:
@@ -110,8 +116,8 @@ settings:
 
 The scene still names its products. A product's `productName` chooses the
 subdirectories and the file name inside the run directory, as a pipeline
-sets it in `UsdRender`. A `productName` that is an absolute path is written
-where it says, outside the run directory.
+sets it in `UsdRender`. A `productName` that leads out of the run directory is
+refused.
 
 A frame's report is, for example, `stats.0001.json` beside
 `beauty.0001.exr`. It numbers its frame as the implicit product's file

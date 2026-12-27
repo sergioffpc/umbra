@@ -46,8 +46,8 @@ namespace umbra::coordinator::run {
 struct ProductPlace {
   // The scene's file, which names the implicit product's file.
   std::string_view scene;
-  // The directory that a relative productName resolves against. Empty means
-  // the current directory.
+  // The run directory, which each productName starts from. Empty means the
+  // current directory.
   std::string_view directory;
   // The frame's time code, which expands the frame tokens in the file names.
   // None means the default time.
@@ -55,12 +55,13 @@ struct ProductPlace {
 };
 
 // The products of `settings`, at the frame and in the directory that `place`
-// gives. A relative file name is taken from that directory. Each file is
-// prepared for writing, so that a file that cannot be written is found before
-// anything renders.
+// gives. Each file name is taken from that directory. Each file is prepared for
+// writing, so that a file that cannot be written is found before anything
+// renders.
 //
 // Fails as contract::product::ProductsOf does. Fails with kInvalidArgument when
-// a file is not .exr, and with kUnavailable when a file cannot be written.
+// a file leads out of the directory (contract::product::CheckInRunDirectory) or
+// is not .exr, and with kUnavailable when a file cannot be written.
 [[nodiscard]] std::expected<std::vector<contract::product::RenderProduct>,
                             base::core::Error>
 ProductsOf(const base::bridge::usd::SettingsPrim& settings,

@@ -3,7 +3,8 @@
 //
 // Tests of the names of a frame's files
 // (include/umbra/contract/product/outputs.h). They cover the number that a
-// frame's files carry, and the expansion of a productName's frame tokens. The
+// frame's files carry, the expansion of a productName's frame tokens, and the
+// check that a file lies in the run directory. The
 // implicit product and the stats report both carry the same number. So
 // `beauty.0012.exr` and `stats.0012.json` sit side by side.
 
@@ -12,7 +13,9 @@
 #include <gtest/gtest.h>
 
 #include <optional>
+#include <string_view>
 
+#include "umbra/base/core/error.h"
 #include "umbra/base/quantity/time_code.h"
 
 namespace umbra::contract::product {
@@ -86,6 +89,43 @@ TEST(ExpandFrameTest, GivesTheTimeCodeWithoutAnExponent) {
   EXPECT_EQ(ExpandFrame("$FF", base::quantity::TimeCode(0.00005)), "0.00005");
   EXPECT_EQ(ExpandFrame("$FF", base::quantity::TimeCode(0.000015)), "0.000015");
   EXPECT_EQ(ExpandFrame("$FF", base::quantity::TimeCode(-0.5)), "-0.5");
+}
+
+// A relative name stays in the run directory, also through a directory that it
+// enters and leaves again. An empty name passes: umbra names the file then.
+TEST(CheckInRunDirectoryTest, AcceptsANameThatStaysInside) {
+  for (const std::string_view name :
+       {"beauty.$F4.exr", "color/beauty.$F4.exr", "./beauty.exr",
+        "a/../beauty.$F4.exr", "a/b/../../beauty.exr", "..beauty.exr", ""}) {
+    EXPECT_TRUE(CheckInRunDirectory("/Render/beauty", name).has_value())
+        << name;
+  }
+}
+
+// A file starts from its directory. A directory that the name enters and leaves
+// again is not in the path, so nothing has to create it.
+TEST(InDirectoryTest, StartsFromTheDirectory) {
+  EXPECT_EQ(InDirectory("run/1-24", "color/beauty.exr"),
+            "run/1-24/color/beauty.exr");
+  EXPECT_EQ(InDirectory("run/1-24", "a/../beauty.exr"), "run/1-24/beauty.exr");
+  EXPECT_EQ(InDirectory("", "beauty.exr"), "beauty.exr");
+}
+
+// An absolute path leads out, and so does one that climbs above the directory,
+// at its start or after a directory of its own. The error names the product,
+// its productName and the option that chooses the place.
+TEST(CheckInRunDirectoryTest, RefusesANameThatLeadsOut) {
+  for (const std::string_view name :
+       {"/mnt/shots/beauty.$F4.exr", "../beauty.$F4.exr", "a/../../beauty.exr",
+        "..", "/../beauty.exr"}) {
+    const auto checked = CheckInRunDirectory("/Render/beauty", name);
+    ASSERT_FALSE(checked.has_value()) << name;
+    EXPECT_EQ(checked.error().code(), base::core::ErrorCode::kInvalidArgument);
+    const std::string_view message = checked.error().message();
+    EXPECT_TRUE(message.contains("/Render/beauty")) << message;
+    EXPECT_TRUE(message.contains(name)) << message;
+    EXPECT_TRUE(message.contains("--root")) << message;
+  }
 }
 
 }  // namespace

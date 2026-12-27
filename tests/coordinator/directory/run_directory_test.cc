@@ -14,6 +14,8 @@
 //   completed;
 // - any other directory is refused, and left as it is. The error names it.
 //   umbra cannot tell whose files they are, so it must not delete them;
+// - a run is refused when the file of a product would lie outside the
+// directory;
 // - a run whose frames would write a product to the same file is refused, since
 //   the later frame would replace the earlier.
 
@@ -409,6 +411,23 @@ TEST(HeldTwiceListTest, NamesEachFrameAndItsTwoDirectories) {
       12, {.name = "stats.0002.json", .first = "a", .second = "b"});
   EXPECT_TRUE(HeldTwiceList(many).ends_with("'a' and 'b'; and 2 more"))
       << HeldTwiceList(many);
+}
+
+// Every product is checked, and the error names the one whose file leads out of
+// the run directory. A run without products writes the image that umbra names.
+TEST(CheckProductFilesTest, RefusesAProductThatLeadsOut) {
+  const std::array<contract::product::PlannedProduct, 2> products = {{
+      {.path = "/Render/beauty", .name = "color/beauty.$F4.exr", .vars = {}},
+      {.path = "/Render/depth", .name = "/mnt/shots/depth.$F4.exr", .vars = {}},
+  }};
+
+  EXPECT_TRUE(CheckProductFiles({}).has_value());
+  EXPECT_TRUE(CheckProductFiles(std::span(products).first(1)).has_value());
+  const auto checked = CheckProductFiles(products);
+  ASSERT_FALSE(checked.has_value());
+  EXPECT_EQ(checked.error().code(), ErrorCode::kInvalidArgument);
+  EXPECT_TRUE(checked.error().message().contains("/Render/depth"))
+      << checked.error().message();
 }
 
 // The time codes of a run, as CheckFrameTokens takes them.
