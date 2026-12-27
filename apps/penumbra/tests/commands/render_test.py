@@ -73,6 +73,8 @@ class FakePodman:
             "commit": penumbra.__commit__,
         }
         self.refusal: str | None = None
+        # The kind of each checkpoint, by its run directory's name.
+        self.checkpoints: dict[str, str | None] = {}
         self.dry_runs: list[list[str]] = []
 
     def resolve(self, image: str) -> str:
@@ -91,6 +93,7 @@ class FakePodman:
             "settings": "final",
             "directory": f"{root}/{scene}/final",
             "frames": self.time_codes,
+            "checkpoints": self.checkpoints,
         }
         if self.build is not None:
             line = {**self.build, **line}
@@ -261,6 +264,128 @@ class RenderTest(CommandTestCase):
         status, _, err = self.render()
         self.assertEqual(status, 2)
         self.assertIn("job 1", err)
+
+
+def stats(*kinds: str) -> str:
+    """Returns the stats file of a frame that devices of these kinds
+    rendered.
+    """
+    return json.dumps(
+        {
+            "render_nodes": [
+                {"devices": [{"name": f"{kind}0", "kind": kind}]}
+                for kind in kinds
+            ]
+        }
+    )
+
+
+class DeviceKindTest(CommandTestCase):
+    """A job has one kind of device, and refuses work of the other."""
+
+    def test_a_job_is_for_cpus_by_default(self):
+        """A job without --devices is for CPUs, and the dry run is told so."""
+        self.assertEqual(self.render()[0], 0)
+        self.assertEqual(self.farm.job(1).device_kind, models.DeviceKind.CPU)
+        self.assertIn("--devices=all,cpu", self.podman.dry_runs[0])
+
+    def test_devices_gives_the_jobs_kind(self):
+        """--devices=all,gpu submits a job for GPUs."""
+        self.assertEqual(self.render("--devices=all,gpu")[0], 0)
+        self.assertEqual(self.farm.job(1).device_kind, models.DeviceKind.GPU)
+        self.assertIn("--devices=all,gpu", self.podman.dry_runs[0])
+
+    def test_any_other_devices_are_a_usage_error(self):
+        """A device's name, none, or a value without both words is refused.
+
+        The message says what to write instead.
+        """
+        for value in ("gpu0", "none,cpu", "none", "all", "gpu", "all,tpu"):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                with self.assertRaises(SystemExit) as exited:
+                    cli.main(["render", "a.usda", f"--devices={value}"])
+            self.assertEqual(exited.exception.code, 2)
+            self.assertIn("write all,cpu or all,gpu", err.getvalue())
+
+    def test_a_checkpoint_of_the_other_kind_refuses_the_job(self):
+        """A checkpoint of the other kind refuses the job.
+
+        The message names the run directory, its kind, and the --devices that
+        goes on with it.
+        """
+        directory = self.run_directory("2-2")
+        directory.mkdir(parents=True)
+        (directory / "checkpoint").write_text("")
+        self.podman.checkpoints = {"2-2": "gpu"}
+        status, _, err = self.render()
+        self.assertEqual(status, 2)
+        self.assertIn(f"'{directory}' holds work of GPU devices", err)
+        self.assertIn("--devices=all,gpu", err)
+        self.assertIn("--root", err)
+        self.assertEqual(self.farm.jobs(), [])
+        status, out, err = self.render("--devices=all,gpu")
+        self.assertEqual(status, 0, err)
+        self.assertIn("1 resuming", out)
+
+    def test_a_checkpoint_of_no_known_kind_is_left_to_umbra(self):
+        """A checkpoint whose kind umbra cannot tell does not refuse the job.
+
+        umbra decides on the host.
+        """
+        directory = self.run_directory("1-1")
+        directory.mkdir(parents=True)
+        (directory / "checkpoint").write_text("")
+        self.podman.checkpoints = {"1-1": None}
+        self.assertEqual(self.render()[0], 0)
+
+    def test_frames_of_the_other_kind_refuse_the_job(self):
+        """Frames of the other kind refuse the job, also in completed tasks.
+
+        Tasks 1-1 and 3-3 completed on GPUs, and the message names both.
+        """
+        for name, frame in (("1-1", 1), ("3-3", 3)):
+            directory = self.run_directory(name)
+            directory.mkdir(parents=True)
+            (directory / f"stats.000{frame}.json").write_text(
+                stats("gpu", "gpu")
+            )
+        status, _, err = self.render()
+        self.assertEqual(status, 2)
+        for name in ("1-1", "3-3"):
+            self.assertIn(f"'{self.run_directory(name)}' holds work", err)
+        self.assertEqual(self.farm.jobs(), [])
+        status, out, err = self.render("--devices=all,gpu")
+        self.assertEqual(status, 0, err)
+        self.assertIn("2 completed already", out)
+
+    def test_the_frames_beside_a_checkpoint_count(self):
+        """The frames written before a checkpoint give their kind too."""
+        self.podman.time_codes = [1, 2]
+        directory = self.run_directory("1-2")
+        directory.mkdir(parents=True)
+        (directory / "checkpoint").write_text("")
+        (directory / "stats.0001.json").write_text(stats("gpu"))
+        self.podman.checkpoints = {"1-2": None}
+        self.assertEqual(self.render("--chunk=2")[0], 2)
+
+    def test_a_stats_file_that_is_no_json_tells_no_kind(self):
+        """A stats file that cannot be read as umbra's gives no kind."""
+        for text in ("", "[]", '{"render_nodes": 1}', "{}"):
+            path = self.directory / "stats.0001.json"
+            path.write_text(text)
+            self.assertEqual(run_directory.frame_kinds(self.directory), set())
+
+    def test_status_shows_the_kind_and_why_a_job_waits(self):
+        """status shows each job's kind, and why a GPU job waits."""
+        self.introduce(gpus=0)
+        self.assertEqual(self.render("--devices=all,gpu")[0], 0)
+        for arguments in (("status",), ("status", "1")):
+            _, out, _ = self.penumbra(*arguments)
+            self.assertIn("gpu", out)
+            self.assertIn("no enabled host has a GPU", out)
+        self.introduce("h2")
+        self.assertNotIn("no enabled host", self.penumbra("status")[1])
 
 
 class RunDirectoryTest(CommandTestCase):

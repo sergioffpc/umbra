@@ -95,6 +95,7 @@ def render_arguments(
     scene: str,
     root: str,
     settings: str | None,
+    device_kind: str,
     first: float,
     last: float,
     step: float,
@@ -106,13 +107,15 @@ def render_arguments(
         root: The root of the run directories.
         settings: The name of the RenderSettings prim of --render-settings,
             if any.
+        device_kind: The kind of the job's devices, ``cpu`` or ``gpu``. umbra
+            renders on all of the host's devices of that kind.
         first: The task's first time code.
         last: The task's last time code.
         step: The time codes between two frames.
 
     Returns:
         ``render --frames=<first>..<last> [--step=<step>]
-        [--render-settings=...]
+        [--render-settings=...] --devices=all,<device_kind>
         --root=<root> <scene>``.
     """
     arguments: list[str] = [
@@ -123,7 +126,7 @@ def render_arguments(
         arguments.append(f"--step={time_code_text(step)}")
     if settings:
         arguments.append(f"--render-settings={settings}")
-    arguments += [f"--root={root}", scene]
+    arguments += [f"--devices=all,{device_kind}", f"--root={root}", scene]
     return arguments
 
 

@@ -40,6 +40,13 @@ An invocation's container. Invocation 31 runs in the container
   container's root is that user on the host. So the files that umbra writes
   belong to that user.
 
+The container of a question. The agent also asks umbra a question about the
+host, in a container that lives for a few seconds: ``penumbra-question``. It
+gets the host's GPUs, and has none of the labels, so it is never taken for the
+container of an invocation. It is removed once umbra has answered, or failed.
+One that an agent left behind, since it was killed, is removed before the next
+question.
+
 podman keeps the exit status of a container that ended until somebody
 removes the container. The agent removes it only once the engine has
 acknowledged the report. So no exit status is lost on the way.
@@ -87,6 +94,10 @@ DEFAULT_URL = "unix:///run/podman/podman.sock"
 # The version of the libpod API that the agent asks for: the oldest that
 # podman 5 serves.
 API_VERSION = "4.0.0"
+# The container in which umbra answers a question of the agent.
+QUESTION_CONTAINER = "penumbra-question"
+# How long umbra may take to answer a question, in seconds.
+QUESTION_LIMIT = 120.0
 # How long a call may wait for podman's answer, in seconds. A pull has no
 # limit, since it downloads an image. A stop may take its grace period more.
 TIMEOUT = 60.0
@@ -97,6 +108,10 @@ RUNNING_STATES = frozenset({"running", "paused", "stopping"})
 
 class PodmanError(Exception):
     """A call of podman that failed, with podman's message."""
+
+
+class NotFound(PodmanError):
+    """A call about a container or an image that podman does not have."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -193,39 +208,40 @@ def log_lines(body: bytes) -> list[str]:
     return text.decode("utf-8", errors="replace").splitlines()
 
 
-class Pull:
-    """A download of an image, which goes on while the agent does other work.
+class Background[T]:
+    """Work for podman that goes on while the agent does other work.
 
-    podman answers a pull only once the download has ended, which can take
-    many minutes. So a thread of its own waits for the answer. A thread is a
-    part of a program that runs beside the others. The agent's own thread
-    looks from time to time whether the download has ended.
+    podman answers a pull only once the download of the image has ended,
+    which can take many minutes. So a thread of its own waits for the answer. A
+    thread is a part of a program that runs beside the others. The agent's own
+    thread looks from time to time whether the work has ended.
 
-    Nothing cancels a download. If the agent no longer wants the image, the
+    Nothing cancels the work. If the agent no longer wants an image, its
     download goes on, and the agent removes the image later, as it does any
     other that no job uses.
     """
 
-    def __init__(self, download: Callable[[], None]):
-        """Starts a download.
+    def __init__(self, work: Callable[[], T]):
+        """Starts the work.
 
         Args:
-            download: Downloads the image, and returns once the host has it.
-                It raises PodmanError if it fails.
+            work: Does the work, and returns its result. It raises PodmanError
+                if it fails.
         """
-        self._download = download
+        self._work = work
         self._ended = threading.Event()
-        # Why the download failed. None once the host has the image. The
-        # first value stays only if the thread dies of an error in the code.
-        self._error: str | None = "the download ended on an unexpected error"
+        self._result: T | None = None
+        # Why the work failed. None once it has succeeded. The first value
+        # stays only if the thread dies of an error in the code.
+        self._error: str | None = "it ended on an unexpected error"
         # Python ends a program without waiting for its daemon threads. So
-        # the agent can end while a download goes on.
+        # the agent can end while the work goes on.
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self) -> None:
-        """Downloads the image, in the thread, and notes how it ended."""
+        """Does the work, in the thread, and notes how it ended."""
         try:
-            self._download()
+            self._result = self._work()
             self._error = None
         except PodmanError as error:
             self._error = str(error)
@@ -233,19 +249,24 @@ class Pull:
             self._ended.set()
 
     def wait(self, seconds: float) -> bool:
-        """Waits for the end of the download, for so many seconds at most.
+        """Waits for the end of the work, for so many seconds at most.
 
         Returns:
-            Whether the host has the image. False while the download goes on.
+            Whether the work is done. False while it goes on.
 
         Raises:
-            PodmanError: The download failed.
+            PodmanError: The work failed.
         """
         if not self._ended.wait(seconds):
             return False
         if self._error is not None:
             raise PodmanError(self._error)
         return True
+
+    @property
+    def result(self) -> T | None:
+        """What the work returned. None until ``wait`` says that it is done."""
+        return self._result
 
 
 class Podman:
@@ -286,7 +307,8 @@ class Podman:
             **options: What httpx takes besides, such as ``params``.
 
         Raises:
-            PodmanError: podman cannot be reached, or answers with an
+            NotFound: podman does not have what the call is about.
+            PodmanError: podman cannot be reached, or answers with another
                 error. The exception carries podman's message.
         """
         try:
@@ -297,6 +319,8 @@ class Podman:
             raise PodmanError(
                 f"cannot reach podman at {self._url}: {error}"
             ) from error
+        if response.status_code == 404:
+            raise NotFound(error_message(response))
         if response.is_error:
             raise PodmanError(error_message(response))
         return response
@@ -313,13 +337,73 @@ class Podman:
         except ValueError as error:
             raise PodmanError(f"podman's answer is no JSON: {error}") from error
 
-    def pull(self, image: str) -> Pull:
+    def pull(self, image: str) -> Background[None]:
         """Starts to download an image, unless the host has it already.
 
-        The method returns at once. The pull that it returns tells when the
-        host has the image, and whether the download failed.
+        The method returns at once. What it returns tells when the host has
+        the image, and whether the download failed.
         """
-        return Pull(lambda: self._download(image))
+        return Background(lambda: self._download(image))
+
+    def ask(self, image: str, arguments: Sequence[str]) -> Background[str]:
+        """Starts to ask umbra a question about the host, in a container.
+
+        The method returns at once. What it returns tells when umbra has
+        answered, and then gives what umbra printed on stdout. It fails if the
+        image cannot be downloaded, the container cannot start, or umbra exits
+        with another status than 0.
+
+        Args:
+            image: umbra's image, downloaded unless the host has it.
+            arguments: The arguments of umbra.
+        """
+        return Background(lambda: self._answer(image, arguments))
+
+    def _answer(self, image: str, arguments: Sequence[str]) -> str:
+        """Runs umbra in the container of a question, and returns its stdout.
+
+        The container is gone when the method returns.
+
+        Raises:
+            PodmanError: umbra did not run, or failed.
+        """
+        self._download(image)
+        self.remove(QUESTION_CONTAINER)
+        spec = {
+            "name": QUESTION_CONTAINER,
+            "image": image,
+            "command": list(arguments),
+            "user": "0:0",
+            "devices": [{"path": GPUS}],
+        }
+        try:
+            self._call("POST", "/containers/create", json=spec)
+            self._call("POST", f"/containers/{QUESTION_CONTAINER}/start")
+            status = self._json(
+                "POST",
+                f"/containers/{QUESTION_CONTAINER}/wait",
+                timeout=QUESTION_LIMIT,
+            )
+            if status != 0:
+                raise PodmanError(
+                    f"umbra {" ".join(arguments)} exited with {status}: "
+                    + " ".join(self._printed(QUESTION_CONTAINER, "stderr"))
+                )
+            return "\n".join(self._printed(QUESTION_CONTAINER, "stdout"))
+        finally:
+            self.remove(QUESTION_CONTAINER)
+
+    def _printed(self, name: str, stream: str) -> list[str]:
+        """Returns the lines that a container printed on one of its streams.
+
+        Args:
+            name: The container's name.
+            stream: ``stdout`` or ``stderr``.
+        """
+        response = self._call(
+            "GET", f"/containers/{name}/logs", params={stream: "true"}
+        )
+        return log_lines(response.content)
 
     def _download(self, image: str) -> None:
         """Downloads an image, and returns once the host has it.
@@ -473,6 +557,21 @@ class Podman:
                 if digest:
                     images.append(f"{repository_of(name)}@{digest}")
         return sorted(set(images))
+
+    def digest(self, image: str) -> str | None:
+        """Returns the digest of an image, which any reference may name.
+
+        ``images`` lists the image under the same digest. None if the host does
+        not have the image, or if it has no digest.
+        """
+        try:
+            found = self._json(
+                "GET",
+                "/images/" + urllib.parse.quote(image, safe="/:@") + "/json",
+            )
+        except NotFound:
+            return None
+        return found.get("Digest") or None
 
     def remove_image(self, image: str) -> None:
         """Removes an image, given as <repository>@<digest>."""

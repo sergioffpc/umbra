@@ -516,7 +516,7 @@ manual. Each command has its own file in `apps/umbra/commands/`:
 | `umbra join` | It searches for the coordinator node of its cluster through `discovery`, and renders its run through `service` ([A distributed render](#a-distributed-render)). |
 | `umbra encode` | It finds the run directories of a scene and settings with `directory`, gathers each product's frames, refuses a run that has not completed, and has `movie` encode them ([Encoding a movie](#encoding-a-movie)). |
 | `umbra stats` | It finds every run directory of a scene and settings, those not completed included, and shows their figures ([apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures)). |
-| `umbra devices`, `version`, `help`, `completion` | They list the devices, the version, the help, and the completion script of bash. The help and the script are written from the tables that the parser reads (`program.h`). |
+| `umbra devices`, `version`, `help`, `completion` | They list the devices, as text or as JSON for the agents of a render farm, the version, the help, and the completion script of bash. The help and the script are written from the tables that the parser reads (`program.h`). |
 
 Three things in the app belong to no module:
 
@@ -561,7 +561,7 @@ builds none of umbra's C++, and CMake does not configure it.
 | --- | --- | --- |
 | `penumbra engine` | One process per farm. It holds the queue, the hosts and the history of every invocation, in an SQL database that Alembic migrates as the engine starts. The database is SQLite, PostgreSQL or MariaDB ([ADR 0083](adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md)). It keeps what each invocation prints in a file of its own. It serves the farm as JSON over HTTP ([The farm's engine](#the-farms-engine)). | `penumbra/engine/` |
 | `penumbra agent` | One on every host. It asks the engine for tasks, and runs each as a container of umbra's release image, through podman's REST API ([ADR 0079](adr/0079-the-agent-drives-podman-through-its-rest-api.md), [A host's agent](#a-hosts-agent)). | `penumbra/agent/` |
-| `penumbra render`, `status`, `log`, `stop`, `host` | The user's commands. `render` checks a job, resolves its image to a digest, runs `umbra render --dry-run` in that image, and splits the frames into tasks. It reads each task's run directory, and queues the tasks that did not complete ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). | `penumbra/commands/` |
+| `penumbra render`, `status`, `log`, `stop`, `host` | The user's commands. `render` checks a job, resolves its image to a digest, runs `umbra render --dry-run` in that image, and splits the frames into tasks. It reads each task's run directory, refuses work of the other kind of device, and queues the tasks that did not complete ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). | `penumbra/commands/` |
 
 The engine's API has a public part and one for the agents alone, which is
 internal to a release. The user's commands use the public part, through
@@ -1508,9 +1508,12 @@ libraries, then reads the plan and checks the names of the frames' files, as a
 render does. It prints one line of JSON on stdout: umbra's version and commit,
 the scene, the settings, the settings' directory and the time codes. It listens
 on nothing, forks nothing, reads no hardware and creates nothing. It does not
-look at the run directory, which is the business of whatever runs the render,
+judge the run directory, which is the business of whatever runs the render,
 such as penumbra ([ADR
-0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). The fields are in
+0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). The line only gives
+the kind of device of each checkpoint in the settings' directory, which it reads
+from the checkpoint's header. penumbra compares it with the kind of its job
+([ADR 0089](adr/0089-a-penumbra-job-uses-one-kind-of-device.md)). The fields are in
 [apps/umbra/README.md](../apps/umbra/README.md#checking-a-render-without-rendering-it).
 penumbra refuses the line of another build than its own. The two ship in one
 release, so the line is not a format that outlives a build ([Formats that
@@ -2371,6 +2374,8 @@ parts and its words:
 - A **job** is the render of a scene's frames. It is split into **tasks**, each
   a range of frames with a run directory of its own.
 - An **invocation** is one run of umbra for a task, on one host.
+- A job has one **kind of device**, CPU or GPU, for all its invocations
+  ([ADR 0089](adr/0089-a-penumbra-job-uses-one-kind-of-device.md)).
 
 ```text
  client                 engine                    agent of a host
@@ -2378,13 +2383,15 @@ parts and its words:
  POST /jobs     ────►   queue the job's tasks
                                           ◄────   introduce: host, version
                         H, F, grace,      ────►
-                          the mounts
+                          the mounts,
+                          the image
                                           ◄────   take
                         the first queued  ────►   start umbra
-                          task: arguments,
-                          image
+                          task it can
+                          render: kind,
+                          arguments, image
                                           ◄────   heartbeat, every H:
-                        keep the output             new output
+                        keep the output             new output, the GPUs
                         stop it? images   ────►   stop umbra, if told to
                           in use, the
                           invocation that
@@ -2407,15 +2414,18 @@ agent](#a-hosts-agent) tells why the four belong together. The retention
 period is 7 days by default.
 
 **The queue.** The queue is first in, first out, with no priorities and no
-preemption. A host that asks gets the first queued task by three keys:
+preemption. A host that asks gets the first queued task by four keys:
 
-1. The oldest job comes first.
-2. Within a job, a task whose render was cut short comes first: it was
+1. A host with a GPU that umbra can use takes the tasks of GPU jobs first. A
+   host without one takes none of them.
+2. The oldest job comes first.
+3. Within a job, a task whose render was cut short comes first: it was
    suspended, it was lost, or its host had a fault.
-3. Then the tasks go in the order of the job's frames.
+4. Then the tasks go in the order of the job's frames.
 
 A host gets nothing while it is disabled, quarantined, lacks a mount of the
-farm or runs a task already.
+farm or runs a task already. A GPU job never moves to CPUs. While no enabled
+host has a GPU, its view says that it waits for one.
 
 **What becomes of a task.** The exit status of umbra decides
 (`apps/penumbra/penumbra/exit_status.py`):
@@ -2492,11 +2502,13 @@ waits the heartbeat period H between two of them:
  podman                     agent                      engine
  ──────                     ─────                      ──────
                             introduce, once    ────►   refuse another version
+ ask umbra for the   ◄────  count the GPUs,
+   GPUs, once                 beside the steps
  list the containers ◄────  report
                               each that ended: ────►   record its exit status
  remove it           ◄────    once acknowledged
  read its output     ◄────  heartbeat:         ────►   append the output
-                              new output,
+                              new output, GPUs,
                               missing mounts   ◄────   stop it? images in use,
                                                          the invocation it
                                                          counts on the host,
@@ -2513,6 +2525,15 @@ waits the heartbeat period H between two of them:
    create and start           if podman fails  ────►   a fault of the host
    the container
 ```
+
+**The GPUs.** A driver shows GPUs that umbra may not be able to use, and a host
+with such a GPU would fail the tasks of GPU jobs one after another. So the agent
+asks umbra: it runs `umbra devices --json` in a container of the farm's image,
+with the host's GPUs, and sends the count of the usable ones with its heartbeats.
+The question goes on beside the steps, since the image may take long to
+download. Until umbra answers, the host counts 0 GPUs. If the question fails, the
+agent logs why and asks again. `apps/penumbra/penumbra/agent/gpus.py` reads the
+answer.
 
 **A long pull.** The download of an image can take longer than L. It goes on
 beside the steps, and the heartbeats name the invocation meanwhile, so the
@@ -2562,7 +2583,7 @@ its digest. It has:
 - the host's network and the host's name, so umbra's messages name the host;
 - the farm's mounts, at the same paths as on the host, so a path in a job
   means the same everywhere;
-- the host's GPUs, if it has any, through their CDI name,
+- the host's GPUs, for a task of a GPU job alone, through their CDI name,
   `nvidia.com/gpu=all`. CDI is a file on the host that says what a GPU needs
   in a container;
 - labels with its invocation, job and task;
@@ -2575,7 +2596,8 @@ and says goodbye. umbra writes a checkpoint and exits with 75. So the engine
 queues the task again at once, without the wait of L.
 
 The agent also frees the disk. It removes the images that no unfinished job
-uses, and touches only the repositories that jobs take their images from.
+uses, and touches only the repositories that jobs take their images from. It
+keeps the farm's image.
 
 ## 7. Deployment view
 

@@ -12,7 +12,8 @@ What an agent does is in penumbra.agent.agent. This command sets it up:
    in a container of its own, which is given the socket.
 4. It counts what the host has: its CPUs, its memory, and its NVIDIA GPUs.
    The NVIDIA driver shows each GPU as a file, /dev/nvidia0, /dev/nvidia1
-   and so on.
+   and so on. If there is any, the agent asks umbra which ones it can use
+   (penumbra.agent.gpus).
 5. It repeats the agent's step.
 
 The host goes by the machine's name, or by --name. On SIGTERM or SIGINT, the

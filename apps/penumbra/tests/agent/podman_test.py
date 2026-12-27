@@ -355,6 +355,96 @@ class RunTest(PodmanTestCase):
         self.assertEqual(len(self.libpod.requests), 1)
 
 
+class AskTest(PodmanTestCase):
+    """Asking umbra a question about the host, in a container of its own."""
+
+    NAME = "/containers/penumbra-question"
+
+    def ask(self, status: int = 0) -> str:
+        """Asks umbra for its devices.
+
+        Args:
+            status: The exit status of umbra.
+
+        Returns:
+            What umbra printed on stdout.
+        """
+        self.libpod.answer("POST", "/images/pull", answer_json({"id": "0a"}))
+        self.libpod.answer("DELETE", self.NAME, answer_json([]))
+        self.libpod.answer(
+            "POST", "/containers/create", answer_json({"Id": "c0"}, 201)
+        )
+        self.libpod.answer("POST", f"{self.NAME}/start", Answer(204))
+        self.libpod.answer("POST", f"{self.NAME}/wait", answer_json(status))
+        self.libpod.answer(
+            "GET", f"{self.NAME}/logs", Answer(body=frame(1, "a line\n"))
+        )
+        question = self.podman.ask("umbra:latest", ("devices", "--json"))
+        self.assertTrue(question.wait(10))
+        return question.result
+
+    def removals(self) -> list[int]:
+        """Returns the places of the removals among the requests."""
+        return [
+            place
+            for place, request in enumerate(self.libpod.requests)
+            if request.method == "DELETE"
+        ]
+
+    def test_the_answer_is_what_umbra_printed(self):
+        """The answer is umbra's stdout, without its stderr or time stamps."""
+        self.assertEqual(self.ask(), "a line")
+        query = self.libpod.requests[-2].query
+        self.assertEqual(query, {"stdout": ["true"]})
+
+    def test_the_container_has_the_gpus_and_no_label(self):
+        """The container has the host's GPUs, and none of the labels.
+
+        So the agent does not take it for the container of an invocation.
+        """
+        self.ask()
+        spec = next(
+            request.json()
+            for request in self.libpod.requests
+            if request.path.endswith("/create")
+        )
+        self.assertEqual(spec["image"], "umbra:latest")
+        self.assertEqual(spec["command"], ["devices", "--json"])
+        self.assertEqual(spec["devices"], [{"path": "nvidia.com/gpu=all"}])
+        self.assertNotIn("labels", spec)
+
+    def test_the_container_does_not_stay_behind(self):
+        """The container is removed at the end, and an older one before it."""
+        self.ask()
+        paths = [request.path for request in self.libpod.requests]
+        create = paths.index(f"{PREFIX}/containers/create")
+        before, after = self.removals()
+        self.assertLess(before, create)
+        self.assertEqual(after, len(paths) - 1)
+
+    def test_an_umbra_that_fails_gives_its_error(self):
+        """An umbra that fails gives its status and message as the error.
+
+        The container is removed all the same.
+        """
+        with self.assertRaisesRegex(
+            podman_module.PodmanError, "exited with 1: a line"
+        ):
+            self.ask(status=1)
+        self.assertEqual(self.removals()[-1], len(self.libpod.requests) - 1)
+
+    def test_an_image_that_cannot_be_pulled_starts_nothing(self):
+        """A failed download gives podman's error, and no container."""
+        self.libpod.answer(
+            "POST", "/images/pull", answer_json({"error": "manifest unknown"})
+        )
+        with self.assertRaisesRegex(
+            podman_module.PodmanError, "manifest unknown"
+        ):
+            self.podman.ask("umbra:latest", ()).wait(10)
+        self.assertEqual(len(self.libpod.requests), 1)
+
+
 class ContainersTest(PodmanTestCase):
     """Listing the containers."""
 
@@ -529,6 +619,18 @@ class ImagesTest(PodmanTestCase):
             ),
         )
         self.assertEqual(self.podman.images(), ["ghcr.io/x/umbra@sha256:01"])
+
+    def test_the_digest_of_a_tag(self):
+        """A tag gives the digest of its image, and none if it is missing."""
+        self.libpod.answer(
+            "GET",
+            "/images/ghcr.io/x/umbra:latest/json",
+            answer_json({"Digest": "sha256:01"}),
+        )
+        self.assertEqual(
+            self.podman.digest("ghcr.io/x/umbra:latest"), "sha256:01"
+        )
+        self.assertIsNone(self.podman.digest("ghcr.io/x/umbra:0.1.0"))
 
     def test_an_image_is_removed_by_its_reference(self):
         """An image is removed by its repository and digest."""

@@ -9,6 +9,7 @@ the test, and the test may cut the agent off from it. The clock moves only when
 the test moves it.
 """
 
+import json
 import unittest
 import unittest.mock
 
@@ -17,17 +18,19 @@ from penumbra.agent import agent as agent_module
 from penumbra.agent import engine as engine_module
 from penumbra.agent import podman as podman_module
 from penumbra.engine import farm as farm_module
+from penumbra.engine import schema
 from tests.engine import fixtures
 
 
 class FakeContainer:
     """A container of the fake podman."""
 
-    def __init__(self, invocation, image, arguments, mounts):
+    def __init__(self, invocation, image, arguments, mounts, gpus):
         self.invocation = invocation
         self.image = image
         self.arguments = arguments
         self.mounts = mounts
+        self.gpus = gpus
         self.running = True
         self.exit_status = None
         self.output: list[str] = []
@@ -60,6 +63,16 @@ class FakePodman:
     def __init__(self):
         self.containers_by_name: dict[str, FakeContainer] = {}
         self.images_present: set[str] = set()
+        # The tags of the images that have one.
+        self.tags: dict[str, str] = {}
+        # The image and arguments of each question to umbra, and how umbra
+        # answers it: not yet, with an error, or with a line.
+        self.questions: list[tuple[str, tuple[str, ...]]] = []
+        self.answer_held = False
+        self.answer_error: str | None = None
+        self.answer = devices_line(1)
+        # The names of the containers that the agent removed.
+        self.removed: list[str] = []
         # Whether the downloads go on, or else end.
         self.pulls_held = False
         self.pull_error: str | None = None
@@ -72,11 +85,13 @@ class FakePodman:
         return FakePull(self, image)
 
     def run(self, invocation, job, task, image, arguments, mounts, gpus):
-        del job, task, gpus  # Unused by the fake.
+        del job, task  # Unused by the fake.
         if self.run_error:
             raise podman_module.PodmanError(self.run_error)
         self.containers_by_name[podman_module.container_name(invocation)] = (
-            FakeContainer(invocation, image, list(arguments), list(mounts))
+            FakeContainer(
+                invocation, image, list(arguments), list(mounts), gpus
+            )
         )
 
     def containers(self):
@@ -104,10 +119,21 @@ class FakePodman:
         self.exit(name, self.on_stop)
 
     def remove(self, name):
+        self.removed.append(name)
         self.containers_by_name.pop(name, None)
 
     def images(self):
         return sorted(self.images_present)
+
+    def digest(self, image):
+        for present in self.images_present:
+            if image in (present, self.tags.get(present)):
+                return present.partition("@")[2]
+        return None
+
+    def ask(self, image, arguments):
+        self.questions.append((image, tuple(arguments)))
+        return FakeQuestion(self)
 
     def remove_image(self, image):
         self.images_present.discard(image)
@@ -120,6 +146,45 @@ class FakePodman:
         container = self.containers_by_name[name]
         container.running = False
         container.exit_status = status
+
+
+class FakeQuestion:
+    """The question of the host's GPUs, which umbra answers as the test sets."""
+
+    def __init__(self, podman):
+        self._podman = podman
+
+    def wait(self, seconds):
+        del seconds  # Unused by the fake, which never waits.
+        if self._podman.answer_held:
+            return False
+        if self._podman.answer_error:
+            raise podman_module.PodmanError(self._podman.answer_error)
+        return True
+
+    @property
+    def result(self):
+        return self._podman.answer
+
+
+def devices_line(usable: int, *reasons: str) -> str:
+    """Returns the line of ``umbra devices --json`` of a host.
+
+    Args:
+        usable: How many GPUs umbra can use.
+        *reasons: Why umbra cannot use each of the others.
+    """
+    devices = [{"name": "cpu0", "kind": "cpu"}]
+    devices += [{"name": f"gpu{i}", "kind": "gpu"} for i in range(usable)]
+    return json.dumps(
+        {
+            "devices": devices,
+            "unusable_gpus": [
+                {"name": "RTX", "reason": reason} for reason in reasons
+            ],
+            "gpu_error": None,
+        }
+    )
 
 
 class FakeEngine:
@@ -163,12 +228,16 @@ class AgentTestCase(fixtures.FarmTestCase):
         self.mounts = set(self.configuration.mounts)
         self.agent = self.new_agent()
 
-    def new_agent(self) -> agent_module.Agent:
-        """Returns a new agent of h1, as one that starts."""
+    def new_agent(self, gpus: int = 1) -> agent_module.Agent:
+        """Returns a new agent of h1, as one that starts.
+
+        Args:
+            gpus: How many GPUs the host shows.
+        """
         return agent_module.Agent(
             self.engine,
             self.podman,
-            agent_module.Host(name="h1", cpus=8, gpus=1, memory=1 << 30),
+            agent_module.Host(name="h1", cpus=8, gpus=gpus, memory=1 << 30),
             self.clock,
             exists=lambda mount: mount in self.mounts,
         )
@@ -258,6 +327,137 @@ class InvocationTest(AgentTestCase):
         self.agent.step()
         self.assertEqual(self.podman.images_present, set())
         self.assertEqual(self.state(job, "1-1"), models.TaskState.COMPLETED)
+
+
+class GpuTest(AgentTestCase):
+    """Which GPUs the agent tells the engine of, and who gets them."""
+
+    def gpus(self) -> int:
+        """Returns how many GPUs the engine thinks that h1 has."""
+        return self.farm.hosts()[0].gpus
+
+    def test_the_engine_hears_of_the_gpus_that_umbra_can_use(self):
+        """The agent asks umbra once, in the farm's image.
+
+        A task of a GPU job then gets the GPUs, and that of a CPU job does
+        not.
+        """
+        self.podman.answer = devices_line(2)
+        self.agent.step()
+        self.agent.step()
+        self.assertEqual(self.gpus(), 2)
+        self.assertEqual(
+            self.podman.questions,
+            [(self.configuration.image, ("devices", "--json"))],
+        )
+        for kind, gpus in (("gpu", True), ("cpu", False)):
+            self.farm.submit(
+                fixtures.job(kind, (1,), device_kind=models.DeviceKind(kind))
+            )
+            self.agent.step()
+            self.assertEqual(self.container().gpus, gpus)
+            self.podman.exit(self.name(), 0)
+            self.agent.step()
+
+    def test_a_host_whose_gpus_umbra_cannot_use_takes_cpu_tasks(self):
+        """A host whose GPUs umbra cannot use reports none.
+
+        It logs why, leaves the GPU job alone, and takes the CPU job.
+        """
+        self.podman.answer = devices_line(0, "older than sm_120")
+        self.farm.submit(
+            fixtures.job("a", (1,), device_kind=models.DeviceKind.GPU)
+        )
+        cpu = self.farm.submit(fixtures.job("b", (1,))).id
+        with self.assertLogs("penumbra.agent", "WARNING") as logged:
+            self.agent.step()
+        self.assertIn("older than sm_120", "\n".join(logged.output))
+        self.agent.step()
+        self.assertEqual(self.gpus(), 0)
+        self.assertEqual(
+            self.container().invocation, self.farm.invocations(cpu)[0].id
+        )
+
+    def test_a_host_that_shows_no_gpu_asks_nothing(self):
+        """A host that shows no GPU has none, and asks nothing."""
+        self.agent = self.new_agent(gpus=0)
+        self.agent.step()
+        self.assertEqual(self.gpus(), 0)
+        self.assertEqual(self.podman.questions, [])
+
+    def test_the_heartbeats_go_on_during_the_question(self):
+        """The host has 0 GPUs and beats while umbra has not answered."""
+        self.podman.answer_held = True
+        steps = round(
+            2 * self.configuration.loss / self.configuration.heartbeat
+        )
+        for _ in range(steps):
+            self.clock.advance(self.configuration.heartbeat)
+            self.agent.step()
+            self.farm.sweep()
+        host = self.farm.hosts()[0]
+        self.assertTrue(host.online)
+        self.assertEqual(host.gpus, 0)
+        self.podman.answer_held = False
+        self.agent.step()
+        self.assertEqual(self.gpus(), 1)
+        self.assertEqual(len(self.podman.questions), 1)
+
+    def test_a_question_that_fails_is_logged_and_asked_again(self):
+        """A failed question leaves 0 GPUs, a line in the log, and a retry.
+
+        podman may fail, or umbra may answer with something else than its
+        devices. The retry comes after RECHECK seconds, and corrects the count.
+        """
+        for error, answer, message in (
+            ("manifest unknown", "", "manifest unknown"),
+            (None, "Usage: umbra", "no list of devices"),
+        ):
+            self.podman.answer_error = error
+            self.podman.answer = answer
+            with self.assertLogs("penumbra.agent", "WARNING") as logged:
+                self.agent.step()
+            self.assertIn(message, "\n".join(logged.output))
+            self.assertEqual(self.gpus(), 0)
+            self.clock.advance(agent_module.RECHECK - 1)
+            asked = len(self.podman.questions)
+            self.agent.step()
+            self.assertEqual(len(self.podman.questions), asked)
+            self.clock.advance(1)
+        self.podman.answer = devices_line(1)
+        self.agent.step()
+        self.assertEqual(self.gpus(), 1)
+
+    def test_a_new_introduction_keeps_the_count(self):
+        """An engine that forgot the host hears the count at once."""
+        self.agent.step()
+        with self.database.begin() as connection:
+            connection.execute(schema.hosts.delete())
+        self.agent.step()
+        self.agent.step()
+        self.assertEqual(self.gpus(), 1)
+        self.assertEqual(len(self.podman.questions), 1)
+
+    def test_the_farms_image_stays(self):
+        """The clean-up keeps the farm's image, though no job uses it."""
+        farm = fixtures.IMAGE.replace("0" * 64, "2" * 64)
+        self.podman.images_present.add(farm)
+        self.podman.tags[farm] = self.configuration.image
+        self.farm.submit(fixtures.job(frames=(1,)))
+        self.agent.step()
+        self.podman.exit(self.name(), 0)
+        self.agent.step()
+        self.agent.step()
+        self.assertEqual(self.podman.images_present, {farm})
+
+    def test_a_shutdown_removes_the_container_of_the_question(self):
+        """An agent that stops leaves no container of a question behind."""
+        self.podman.answer_held = True
+        self.agent.step()
+        self.agent.shutdown()
+        self.assertEqual(
+            self.podman.removed, [podman_module.QUESTION_CONTAINER]
+        )
 
 
 class PullTest(AgentTestCase):

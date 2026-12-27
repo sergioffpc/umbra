@@ -78,6 +78,7 @@ class QueueTest(fixtures.FarmTestCase):
                 "render",
                 "--frames=1..1",
                 "--render-settings=final",
+                "--devices=all,cpu",
                 "--root=/mnt/renders",
                 "/mnt/shots/shot.usda",
             ],
@@ -108,6 +109,95 @@ class QueueTest(fixtures.FarmTestCase):
         submission.tasks[1].directory = submission.tasks[0].directory
         with self.assertRaisesRegex(farm_module.Invalid, "same run directory"):
             self.farm.submit(submission)
+
+
+class DeviceKindTest(fixtures.FarmTestCase):
+    """A host takes only the tasks whose kind of device it has."""
+
+    GPU = models.DeviceKind.GPU
+
+    def test_a_host_without_a_gpu_takes_cpu_jobs_only(self):
+        """A host without a GPU leaves GPU jobs, even older ones, alone."""
+        self.farm.submit(fixtures.job("a", (1,), device_kind=self.GPU))
+        cpu = self.farm.submit(fixtures.job("b", (1,))).id
+        self.introduce("h1", gpus=0)
+        self.assertEqual(self.take("h1").job, cpu)
+        self.introduce("h2", gpus=0)
+        self.assertIsNone(self.farm.take("h2"))
+
+    def test_a_host_with_a_gpu_takes_gpu_jobs_first(self):
+        """A host with a GPU takes the tasks of GPU jobs first.
+
+        The CPU job is older. Its task comes last, once no task of a GPU job
+        waits. The GPU jobs go in the order of their age.
+        """
+        cpu = self.farm.submit(fixtures.job("a", (1,))).id
+        first = self.farm.submit(
+            fixtures.job("b", (1, 2), device_kind=self.GPU)
+        ).id
+        second = self.farm.submit(
+            fixtures.job("c", (1,), device_kind=self.GPU)
+        ).id
+        self.introduce()
+        taken = []
+        for _ in range(4):
+            assignment = self.take()
+            taken.append((assignment.job, assignment.task))
+            self.report(assignment, 0)
+        self.assertEqual(
+            taken,
+            [(first, "1-1"), (first, "2-2"), (second, "1-1"), (cpu, "1-1")],
+        )
+
+    def test_the_assignment_asks_umbra_for_the_kind(self):
+        """An assignment names its kind, to the agent and to umbra."""
+        self.farm.submit(fixtures.job(frames=(1,), device_kind=self.GPU))
+        self.introduce()
+        assignment = self.take()
+        self.assertEqual(assignment.device_kind, self.GPU)
+        self.assertIn("--devices=all,gpu", assignment.arguments)
+
+    def test_a_task_that_goes_on_keeps_its_kind(self):
+        """A suspended, failed or lost task goes on with the same kind."""
+        self.farm.submit(fixtures.job(frames=(1,), device_kind=self.GPU))
+        self.introduce("h1")
+        self.introduce("h2", gpus=0)
+        for status in (exit_status.SUSPENDED, exit_status.FAILURE):
+            self.report(self.take("h1"), status)
+            self.assertIsNone(self.farm.take("h2"))
+        self.take("h1")
+        self.clock.advance(self.configuration.loss + 1)
+        self.farm.sweep()
+        self.assertIsNone(self.farm.take("h2"))
+        self.assertIn("--devices=all,gpu", self.take("h1").arguments)
+
+    def test_a_heartbeat_corrects_the_hosts_gpus(self):
+        """The count of GPUs in a heartbeat replaces that of the host."""
+        self.farm.submit(fixtures.job(frames=(1,), device_kind=self.GPU))
+        self.introduce(gpus=0)
+        self.assertIsNone(self.farm.take("h1"))
+        self.farm.heartbeat(models.Heartbeat(host="h1", gpus=2))
+        self.assertEqual(self.farm.hosts()[0].gpus, 2)
+        self.take()
+
+    def test_a_gpu_job_says_that_it_waits_for_a_host_with_a_gpu(self):
+        """A queued GPU job says so while no enabled host has a GPU.
+
+        A disabled host with a GPU does not count. A CPU job says nothing.
+        """
+        cpu = self.farm.submit(fixtures.job("a", (1,))).id
+        gpu = self.farm.submit(fixtures.job("b", (1,), device_kind=self.GPU)).id
+        self.introduce("h1", gpus=0)
+        self.assertIn("no enabled host has a GPU", self.farm.job(gpu).waits)
+        self.assertIsNone(self.farm.job(cpu).waits)
+        self.introduce("h2")
+        self.assertIsNone(self.farm.job(gpu).waits)
+        self.farm.disable("h2")
+        self.assertIn("no enabled host has a GPU", self.farm.job(gpu).waits)
+        self.farm.enable("h2")
+        self.take("h2")
+        self.farm.disable("h2")
+        self.assertIsNone(self.farm.job(gpu).waits)
 
 
 class ExitStatusTest(fixtures.FarmTestCase):

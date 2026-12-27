@@ -9,7 +9,8 @@ machine, before it queues the job.
 
 The user gives a scene, and the options of ``umbra render`` that say which
 frames to render and where to write them: --frames, --step,
---render-settings and --root. The command then takes these steps:
+--render-settings and --root. --devices says on which kind of device, with
+``all,cpu``, the default, or ``all,gpu``. The command then takes these steps:
 
 1. **Mounts.** It refuses a scene or a root outside the farm's mounts, the
    shared directories. The hosts would not find it at the same path.
@@ -22,7 +23,8 @@ frames to render and where to write them: --frames, --step,
 3. **Dry run.** It runs ``umbra render --dry-run`` in the image. umbra makes
    its checks, renders nothing, and prints one line with what it would render
    (apps/umbra/commands/render.h): the scene's and the settings' names, the
-   parent of the run directories, and the frames. If umbra refuses, the
+   parent of the run directories, the frames, and the kind of device of each
+   checkpoint in the run directories. If umbra refuses, the
    command ends with umbra's message. The line also names umbra's version and
    commit. They have to be penumbra's own, since another build may mean
    something else by the same line.
@@ -30,8 +32,8 @@ frames to render and where to write them: --frames, --step,
    each as umbra names its run directory (penumbra.frames).
 5. **Run directories.** It looks at the run directory of each task
    (penumbra.commands.run_directory). Completed tasks are left out. If a run
-   directory refuses its task, the whole job is refused, and the message
-   names each such directory.
+   directory refuses its task, or holds work of the other kind of device, the
+   whole job is refused, and the message names each such directory.
 6. **Queue.** It sends the job to the engine. The engine refuses it if one of
    its run directories belongs to a job still in the queue.
 
@@ -184,6 +186,13 @@ def add_parser(commands: argparse._SubParsersAction) -> None:
         help="the name of the RenderSettings prim (default: the stage's)",
     )
     parser.add_argument(
+        "--devices",
+        type=device_kind,
+        default="all,cpu",
+        metavar="all,cpu|all,gpu",
+        help="the kind of device to render on (default: all,cpu)",
+    )
+    parser.add_argument(
         "--root",
         help="the directory of the run directories (default: output)",
     )
@@ -209,6 +218,21 @@ def add_parser(commands: argparse._SubParsersAction) -> None:
     )
     common.add_engine_options(parser)
     parser.set_defaults(run=lambda arguments: common.run(render, arguments))
+
+
+def device_kind(text: str) -> models.DeviceKind:
+    """Reads --devices: ``all,cpu`` or ``all,gpu``.
+
+    umbra takes other values, such as ``gpu0``. They name devices of one
+    machine, and a job runs on any host.
+    """
+    for kind in models.DeviceKind:
+        if text == f"all,{kind}":
+            return kind
+    raise argparse.ArgumentTypeError(
+        f"a job renders on all the devices of one kind, not on '{text}':"
+        " write all,cpu or all,gpu"
+    )
 
 
 def chunk_size(text: str) -> int:
@@ -248,6 +272,7 @@ def dry_run_arguments(
         value = getattr(arguments, option.replace("-", "_"))
         if value is not None:
             command.append(f"--{option}={value}")
+    command.append(f"--devices=all,{arguments.devices}")
     return [*command, f"--root={root}", scene]
 
 
@@ -363,6 +388,47 @@ def classify(
     return queued, resumes, completed
 
 
+def check_kind(
+    tasks: list[tuple[models.TaskSubmission, list[float]]],
+    checkpoints: dict[str, str | None],
+    kind: models.DeviceKind,
+) -> None:
+    """Refuses a job whose run directories hold work of the other kind.
+
+    A checkpoint whose kind umbra could not read does not refuse the job. umbra
+    says what is wrong with it when the task runs.
+
+    Args:
+        tasks: The tasks of the job, each with its time codes.
+        checkpoints: The kind of each checkpoint, by the name of its run
+            directory, from the dry run.
+        kind: The kind of the job.
+
+    Raises:
+        common.CommandError: Some run directory holds such work. The message
+            names each one, its kind, and how to go on.
+    """
+    other = next(one for one in models.DeviceKind if one != kind)
+    refused = [
+        task.directory
+        for task, _ in tasks
+        if checkpoints.get(task.name) == other
+        or other in run_directory.frame_kinds(pathlib.Path(task.directory))
+    ]
+    if refused:
+        raise common.CommandError(
+            common.EXIT_USAGE,
+            f"the job is refused, since it renders on {kind.upper()} devices: "
+            + "; ".join(
+                f"the run directory '{directory}' holds work of"
+                f" {other.upper()} devices"
+                for directory in refused
+            )
+            + f". Go on with --devices=all,{other}, or render into another"
+            " --root",
+        )
+
+
 def render(arguments: argparse.Namespace) -> int:
     """Checks and queues a job. With --wait, waits for it too."""
     engine = common.client(arguments)
@@ -382,9 +448,9 @@ def render(arguments: argparse.Namespace) -> int:
         )
     resolved = read_dry_run(checked.stdout)
     step = float(arguments.step) if arguments.step else 1.0
-    queued, resumes, completed = classify(
-        tasks_of(resolved, step, arguments.chunk)
-    )
+    tasks = tasks_of(resolved, step, arguments.chunk)
+    queued, resumes, completed = classify(tasks)
+    check_kind(tasks, resolved["checkpoints"], arguments.devices)
     if not queued:
         print(f"every task completed already ({completed}): nothing to render")
         return common.EXIT_SUCCESS
@@ -397,6 +463,7 @@ def render(arguments: argparse.Namespace) -> int:
             settings=arguments.render_settings,
             root=root,
             image=image,
+            device_kind=arguments.devices,
             tasks=queued,
         )
     )

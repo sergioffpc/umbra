@@ -625,7 +625,8 @@ _Avoid:_ node, worker, render node, for this
 
 **Job**:
 A job is what a user submits to a render farm. It holds a scene, and the
-options of `umbra render` that choose its frames and where they go. A job
+options of `umbra render` that choose its frames, its kind of device and where
+they go. A job
 reaches the engine resolved, split into tasks, and pinned to one image of
 umbra by digest. A job is not a run: it is many runs, one per task
 (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md).
@@ -666,7 +667,10 @@ engine gives that task to another host.
 _Owner:_ `apps/penumbra/penumbra/agent/agent.py`
 
 **Task queue**:
-The task queue hands out the oldest job first, and its tasks in frame order.
+The task queue hands out the oldest job first, and its tasks in frame order. A
+host with a GPU gets the tasks of GPU jobs before those of CPU jobs, and a host
+without one gets none of them
+(docs/adr/0089-a-penumbra-job-uses-one-kind-of-device.md).
 _Owner:_ `apps/penumbra/penumbra/engine/farm.py`
 
 **Exit status**:

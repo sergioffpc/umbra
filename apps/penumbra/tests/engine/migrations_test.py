@@ -204,6 +204,50 @@ class MigrationsTest(unittest.TestCase):
             names = connection.execute(sa.select(schema.hosts.c.name))
             self.assertEqual(names.scalars().all(), ["h1"])
 
+    def test_the_kind_of_a_job_is_added_to_the_jobs_there(self):
+        """The revision that adds a job's kind keeps the jobs that are there.
+
+        A job of the revision before it gets a kind. If the revision stops
+        after its one change, it can run again.
+        """
+        database.migrate(self.engine, "0002")
+        with self.engine.begin() as connection:
+            connection.execute(
+                sa.insert(
+                    sa.table(
+                        "jobs",
+                        *(
+                            sa.column(name)
+                            for name in (
+                                "name",
+                                "user",
+                                "scene",
+                                "root",
+                                "image",
+                                "submitted",
+                            )
+                        ),
+                    )
+                ).values(
+                    name="shot",
+                    user="ana",
+                    scene="/a.usda",
+                    root="/r",
+                    image="i",
+                    submitted=1.0,
+                )
+            )
+        database.migrate(self.engine)
+        with self.engine.begin() as connection:
+            connection.execute(
+                sa.text("UPDATE alembic_version SET version_num = '0002'")
+            )
+        database.migrate(self.engine)
+        self.assertEqual(self.differences(), [])
+        with self.engine.connect() as connection:
+            kinds = connection.execute(sa.select(schema.jobs.c.device_kind))
+            self.assertEqual(kinds.scalars().all(), ["cpu"])
+
     def test_an_older_sqlite_file_goes_on(self):
         """A file of SQLite with the older types goes on with its rows.
 
