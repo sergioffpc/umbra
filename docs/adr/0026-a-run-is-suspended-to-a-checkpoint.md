@@ -2,6 +2,8 @@
 
 Later decisions revise this one:
 
+- docs/adr/0089-a-penumbra-job-uses-one-kind-of-device.md. The kind of device, CPU
+  or GPU, is part of the run's identity.
 - docs/adr/0030-a-run-writes-into-its-own-directory.md. The checkpoint is
   the file `checkpoint` in the run's directory. `--checkpoint=<file>` and
   `--resume=<file>` are gone. `--checkpoint=none` is `--no-checkpoint`.

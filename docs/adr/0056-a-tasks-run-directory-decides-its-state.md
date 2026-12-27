@@ -1,5 +1,9 @@
 # A task's run directory decides its state
 
+Revised by
+docs/adr/0089-a-penumbra-job-uses-one-kind-of-device.md: a run
+directory rendered on the other kind of device is refused.
+
 Rendering a penumbra job again resumes it
 (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md). So penumbra has
 to know which of its tasks are done, which have a checkpoint to resume, and
