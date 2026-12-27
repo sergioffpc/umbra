@@ -1076,6 +1076,17 @@ They go in chunks of at most 256 KiB, and each chunk ends at the end of a
 pixel. The requests and heartbeats posted meanwhile go between two chunks. So
 none of them waits behind a whole film.
 
+The chunks wait in umbra's queues, and not in the operating system. A byte that
+the socket has taken leaves before every byte written after it. So the socket
+of each connection, at both ends, holds at most about one chunk not yet sent
+(`TCP_NOTSENT_LOWAT`, `include/umbra/network/transport/tcp_transport.h`). The
+bytes in flight are not limited, and still keep a fast link busy. A heartbeat
+posted during a chunk then waits for one to two chunks on the link: 2 to 4 ms
+at 1 Gbit/s, and 21 to 42 ms at 100 Mbit/s. A priority on the socket would not do it, as
+it marks the film's packets and the heartbeat's alike. Where the kernel refuses
+the option, the connection works on without the limit, and says so once, at
+debug level.
+
 **The fold, double-buffered**
 (`include/umbra/contract/film/product_film.h`). A connection may drop in the
 middle of a film. Half a film in the image could not be taken out again, and

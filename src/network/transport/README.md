@@ -52,14 +52,15 @@ Public headers (`include/umbra/network/transport/`):
   also gives the sizes of the handshake's messages.
 - `connection.h`: `Connection`, which sends and receives whole messages from any
   thread, and counts what crosses. Over TCP, it also gives the state of the
-  link: the segments sent and those sent again, the round trip, and how far the
-  buffers may grow. This file owns those figures.
+  link: the segments sent and those sent again, the round trip, how far the
+  buffers may grow, and the bytes not yet sent. This file owns those figures.
 - `token.h`: `ClusterToken`, checked as it is read and wiped after use. This
   file owns the challenge and response, and says what the token does not
   protect.
 - `tcp_transport.h`: `TcpListener` and `TcpDialer`, over TCP on IPv4. This file
   owns how umbra sets up TCP: small messages that leave at once, buffers that
-  hold enough bytes in flight, and keepalive.
+  hold enough bytes in flight, a limit on the bytes not yet sent, so that a
+  small message waits little behind a film, and keepalive.
 
 Private headers (`src/network/transport/`):
 

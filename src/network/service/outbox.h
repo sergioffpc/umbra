@@ -48,6 +48,14 @@
 // moves on: what is posted after a chunk's turn has come waits for the next
 // one.
 //
+// That holds only if the chunks wait here, and not in the operating system.
+// A chunk that the system has taken is out of the outbox's hands, and
+// whatever is sent next goes behind it. So the connection's socket takes at
+// most about one chunk more than it has sent
+// (include/umbra/network/transport/tcp_transport.h). The film's thread waits
+// for room before it hands over the next chunk, and what is posted meanwhile
+// goes first.
+//
 // The films are sent by a thread of their own, the films' thread of
 // src/network/service/frame_feeds.h. It may wait for the network, as no device
 // waits for it.

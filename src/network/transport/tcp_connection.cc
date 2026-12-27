@@ -12,9 +12,15 @@
 //
 // WriteSome gives bytes to the socket's buffer:
 // 1. Send what the buffer takes, and return how much it was.
-// 2. If the buffer is full, poll until it has room, and go back to step 1. Each
-//    poll lasts at most kStallSlice, and is counted as a stall when it ends. So
-//    a long stall shows in the figures while it lasts.
+// 2. If the buffer takes nothing, poll until it has room, and go back to step
+//    1. Each poll lasts at most kStallSlice, and is counted as a stall when it
+//    ends. So a long stall shows in the figures while it lasts.
+//
+// The buffer takes nothing when it is full, or when it holds kUnsentLimit not
+// yet sent (include/umbra/network/transport/tcp_transport.h). In the second
+// case Linux ends the poll once the bytes not yet sent fall below half the
+// limit. So the socket always has bytes to send next, and the bytes that wait
+// beyond the limit stay with the caller.
 //
 // Another thread may Close the connection during the wait. Close shuts the
 // socket down, which ends the poll, and the next send fails. A send to a peer
@@ -26,6 +32,12 @@
 //    bytes, and saves a poll for each read.
 // 2. Only when nothing is there, poll for at most the given time, and take what
 //    has arrived. A read of 0 bytes means that the stream has ended.
+//
+// The bytes not yet sent. The connection limits them to kUnsentLimit with
+// TCP_NOTSENT_LOWAT. A kernel that refuses the option leaves them unlimited,
+// and the connection works on. Only the first refusal of the process is
+// logged, at debug, since every connection of the machine would be refused
+// alike.
 //
 // The buffers. The connection sizes its two buffers one after the other:
 // 1. Read the two limits of Linux for the buffer. The last value of
@@ -39,10 +51,11 @@
 // 4. Log the sizes that the socket ends with.
 //
 // The figures of the link. link() reads what Linux knows of the connection
-// (TCP_INFO), and the limits above again. The ceiling of a buffer is the
-// largest that it can become: kBufferSize when step 3 sets it, and otherwise as
-// far as Linux grows it. A ceiling below kBufferSize means that the limits of
-// this machine keep the buffer smaller than umbra wants.
+// (TCP_INFO), the bytes not yet sent among it, and the limits above again. The
+// ceiling of a buffer is the largest that it can become: kBufferSize when step
+// 3 sets it, and otherwise as far as Linux grows it. A ceiling below
+// kBufferSize means that the limits of this machine keep the buffer smaller
+// than umbra wants.
 
 #include "tcp_connection.h"
 
@@ -55,6 +68,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cerrno>
 #include <chrono>
@@ -287,6 +301,23 @@ std::expected<void, Error> SizeBuffers(int socket) {
   return {};
 }
 
+// Limits the bytes that `socket` holds and has not yet sent to
+// kUnsentLimit. Where the kernel lacks the option or refuses it, the
+// connection goes on without the limit, and the first refusal of the process
+// is logged at debug.
+void LimitUnsent(int socket) {
+  static std::atomic_flag refused;
+  // setsockopt takes the limit as an int of bytes.
+  const auto limit = static_cast<int>(kUnsentLimit.Value());
+  if (auto set = SetOption(socket, IPPROTO_TCP, TCP_NOTSENT_LOWAT, limit);
+      !set.has_value() && !refused.test_and_set()) {
+    UMBRA_LOG_DEBUG(kCluster,
+                    "connections hold any bytes not yet sent, with no limit: "
+                    "TCP_NOTSENT_LOWAT refused: {}",
+                    set.error().message());
+  }
+}
+
 // Waits at most `timeout` for the connect of `socket` in progress. Returns
 // its errno, 0 when it connected, or ETIMEDOUT when the time runs out.
 int AwaitConnect(int socket, std::chrono::milliseconds timeout) {
@@ -436,6 +467,7 @@ std::expected<void, Error> SetLinkOptions(int socket) {
       !set.has_value()) {
     return set;
   }
+  LimitUnsent(socket);
   return SizeBuffers(socket);
 }
 
@@ -470,6 +502,7 @@ std::optional<LinkFigures> TcpConnection::link() const {
           Ceiling(ReadLimits("core/wmem_max", "ipv4/tcp_wmem")),
       .receive_buffer_ceiling =
           Ceiling(ReadLimits("core/rmem_max", "ipv4/tcp_rmem")),
+      .unsent = base::quantity::Bytes(info.tcpi_notsent_bytes),
   };
 }
 

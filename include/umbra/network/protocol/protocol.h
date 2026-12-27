@@ -116,10 +116,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::network::protocol {
 
-// The most bytes of planes that a kFilmChunk carries. It is well below the
-// largest message of the connection, 1 MiB, and small enough that a heartbeat
-// waits little for a chunk to leave. A chunk carries fewer bytes when the next
-// whole pixel does not fit. A pixel larger than a chunk goes alone in one.
+// The most bytes of planes that a kFilmChunk carries, well below the largest
+// message, 1 MiB. It equals kUnsentLimit, so a heartbeat waits for a chunk or
+// two (include/umbra/network/transport/tcp_transport.h). A chunk carries fewer
+// bytes when the next whole pixel does not fit. A larger pixel goes alone.
 inline constexpr std::uint64_t kFilmChunkBytes =
     (256U * base::quantity::kKiB).Value();
 
