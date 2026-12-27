@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "device_report.h"
+#include "guiding_report.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/number_format.h"
@@ -674,14 +675,15 @@ std::string SummaryLine(const FrameReport& report) {
     return FormatDuration(time);
   };
   return std::format(
-      "{}: {} {} on {} {}{} in {}{}{}{}\n  coordinator node's peak RSS: {}{}",
+      "{}: {} {} on {} {}{} in {}{}{}{}{}\n  coordinator node's peak RSS: "
+      "{}{}",
       FrameNameOf(report), FormatCount(passes),
       Plural(passes, "pass", "passes"), FormatCount(nodes),
       Plural(nodes, "render node", "render nodes"),
       devices > 0 ? std::format(", {} {}", FormatCount(devices),
                                 Plural(devices, "device", "devices"))
                   : std::string(),
-      FormatDuration(report.render),
+      FormatDuration(report.render), LearningLineOf(report.guiding),
       LargestOf(
           sent, "slowest sync",
           [](const RenderNodeFigures& one) { return one.sync.time; }, duration),
@@ -751,6 +753,12 @@ Object FrameLineOf(const FrameReport& report) {
           .value = contract::metric::ArrayOf(report.render_nodes, RenderNodeOf),
       },
   };
+  if (report.guiding.outcome != GuidingOutcome::kOff) {
+    members.push_back({
+        .name = "guiding",
+        .value = GuidingLineOf(report.guiding),
+    });
+  }
   if (!report.hints.empty()) {
     members.push_back({
         .name = "hints",

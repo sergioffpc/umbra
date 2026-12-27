@@ -30,6 +30,7 @@
 #include <thread>
 #include <vector>
 
+#include "diagnostics_capture.h"
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/base/math/spaces.h"
@@ -49,6 +50,8 @@
 namespace umbra::coordinator::run {
 namespace {
 
+using ::umbra::base::diagnostic::testing::ProgressCapture;
+using ::umbra::base::diagnostic::testing::ProgressEvent;
 using ::umbra::contract::pass::LightSample;
 using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::run::scripted::FakeRenderNode;
@@ -142,6 +145,17 @@ std::optional<network::protocol::FieldMessage> LearnBothRounds(
   return own.AwaitField();
 }
 
+// The events of the learning phase's progress among those `shown` saw.
+std::vector<ProgressEvent> LearningEvents(const ProgressCapture& shown) {
+  std::vector<ProgressEvent> events;
+  for (const ProgressEvent& event : shown.Events()) {
+    if (event.text == "Learning light for frame 1") {
+      events.push_back(event);
+    }
+  }
+  return events;
+}
+
 class FrameLearningTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
@@ -151,8 +165,10 @@ class FrameLearningTest : public testing::Test {
 
 // The own render node traces two rounds, and both render nodes get the field
 // of the render before a pass: the other render node's request waits until
-// then. The learning phase counts apart from the render phase.
+// then. The learning phase counts apart from the render phase, and shows in
+// the progress as a phase of two rounds.
 TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
+  const ProgressCapture shown;
   CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
   FakeRenderNode own(run, 1);
   own.BeOwn();
@@ -189,6 +205,13 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   EXPECT_GT(guiding.learning, contract::metric::PhaseTime::zero());
   EXPECT_LE(figures->frames.front().render + guiding.learning,
             figures->frames.front().time);
+  const std::vector<ProgressEvent> events = LearningEvents(shown);
+  ASSERT_EQ(events.size(), 2U);
+  EXPECT_EQ(events.front().kind, ProgressEvent::Kind::kBegan);
+  EXPECT_EQ(events.back().kind, ProgressEvent::Kind::kFinished);
+  EXPECT_EQ(events.back().done, 2U);
+  EXPECT_EQ(events.back().sizes,
+            std::vector<std::string>{"8192 light samples"});
 }
 
 // A render node that joins once the field has gone out gets it after the
@@ -265,6 +288,7 @@ TEST_F(FrameLearningTest, LosingTheOwnRenderNodeWhileItLearnsFailsTheRun) {
 // A suspend while the own render node learns stops the phase, and is no
 // failure: the render nodes are asked to stop, and the run suspends.
 TEST_F(FrameLearningTest, ASuspendWhileLearningIsNoFailure) {
+  const ProgressCapture shown;
   checkpoint::RunControl control;
   CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning(&control));
   FakeRenderNode own(run, 1);
@@ -280,6 +304,10 @@ TEST_F(FrameLearningTest, ASuspendWhileLearningIsNoFailure) {
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
+  const std::vector<ProgressEvent> events = LearningEvents(shown);
+  ASSERT_FALSE(events.empty());
+  EXPECT_EQ(events.back().kind, ProgressEvent::Kind::kStopped);
+  EXPECT_EQ(events.back().stop, base::diagnostic::PhaseStop::kSuspended);
 }
 
 // A cancel while the own render node learns ends the run at once, and is no

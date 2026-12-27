@@ -36,6 +36,7 @@
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
@@ -238,6 +239,41 @@ TEST(FrameReportTest, TheSummaryNamesTheSlowestSyncAndTheRenderNodesLost) {
       << line;
   EXPECT_NE(line.find("\n  lost: render node 3 (render-03)"), std::string::npos)
       << line;
+}
+
+// A guided frame's summary says how long its learning phase took, and on how
+// many light samples it trained; its line holds a "guiding" object. A frame
+// with no learning phase has neither.
+TEST(FrameReportTest, AGuidedFrameReportsItsLearningPhase) {
+  FrameReport report =
+      ReportOf(36, {NodeOf(1, "render-01", 2, 8, PhaseTime(2.0))});
+  const std::string unguided = SummaryLine(report);
+  EXPECT_EQ(unguided.find("learning"), std::string::npos) << unguided;
+  const auto plain = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(plain.has_value());
+  EXPECT_EQ(plain->find("guiding"), std::string::npos) << *plain;
+
+  report.guiding = {
+      .outcome = GuidingOutcome::kGuided,
+      .learning = PhaseTime(0.5),
+      .samples = contract::pass::LightSampleCount(12345),
+  };
+  const std::string guided = SummaryLine(report);
+  EXPECT_NE(guided.find("\n  learning: 500 ms, 12,345 light samples, guided"),
+            std::string::npos)
+      << guided;
+  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("guiding":{"outcome":"guided",)"
+                       R"("learning_seconds":0.5,"light_samples":12345})"),
+            std::string::npos)
+      << *line;
+
+  report.guiding.outcome = GuidingOutcome::kNoLight;
+  const std::string dark = SummaryLine(report);
+  EXPECT_NE(dark.find("\n  learning: 500 ms, no light found, unguided"),
+            std::string::npos)
+      << dark;
 }
 
 // The frame's line holds the frame's figures, then one entry per render

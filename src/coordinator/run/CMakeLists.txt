@@ -18,6 +18,7 @@ umbra_add_module(
   frame_report.cc
   frame_run.cc
   frame_write.cc
+  guiding_report.cc
   member_outbox.cc
   members.cc
   product_frame_state.cc

@@ -641,8 +641,8 @@ std::expected<Run::FrameRan, Error> Run::RunFrame(
   network::protocol::FrameAnnouncement announced =
       AnnouncementOf(frame, next, product_frames);
   announced.guiding = GuidingOf(*request_, read_->guiding.at(frame.Position()));
-  FrameLearning learning(frame, announced.guiding, CamerasOf(product_frames),
-                         request_->awaited);
+  FrameLearning learning(frame, announced.time_code, announced.guiding,
+                         CamerasOf(product_frames), request_->awaited);
   members_->SetCurrentFrame(frame);
   Announce(announced);
   FrameRun run(announced, *members_, product_frames,

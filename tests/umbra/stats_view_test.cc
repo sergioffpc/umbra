@@ -217,6 +217,36 @@ TEST(StatsViewTest, ADeviceWithoutRaysShowsNoRaysLine) {
   EXPECT_TRUE(HasLine(*text, "    waiting: 933 ms (10%)")) << *text;
 }
 
+// The "guiding" object of a frame whose learning phase took 0.5 s and trained
+// on 8,192 light samples.
+constexpr std::string_view kGuided =
+    R"(,"guiding":{"outcome":"guided","learning_seconds":0.5,)"
+    R"("light_samples":8192})";
+
+// A guided frame shows its learning phase under its render, and a run of
+// guided frames adds up their learning phases. A frame with none shows no
+// learning line.
+TEST(StatsViewTest, AGuidedFrameShowsItsLearningPhase) {
+  const auto plain =
+      FrameText(Parsed(Report("1", 9.34)), std::nullopt, MarkStyle::kNone);
+  ASSERT_TRUE(plain.has_value()) << plain.error().message();
+  EXPECT_FALSE(plain->contains("learning")) << *plain;
+
+  const auto text = FrameText(Parsed(Report("1", 10.0, {}, kGuided)),
+                              std::nullopt, MarkStyle::kNone);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(
+      HasLine(*text, "  learning: 500 ms (5%), 8,192 light samples, guided"))
+      << *text;
+
+  const std::string run = RunText(Frames({
+                                      Report("1", 10.0, {}, kGuided),
+                                      Report("2", 10.0, {}, kGuided),
+                                  }),
+                                  {}, MarkStyle::kNone);
+  EXPECT_TRUE(HasLine(run, "  learning: 1.00 s (5%), 500 ms per frame")) << run;
+}
+
 // The load's IO of Report(), and the write's.
 constexpr std::string_view kLoadIo = R"("read_bytes":0,"written_bytes":0})";
 constexpr std::string_view kWriteIo =

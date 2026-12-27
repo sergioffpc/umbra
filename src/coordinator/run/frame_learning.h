@@ -39,6 +39,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -48,7 +49,9 @@
 #include "umbra/base/bridge/openpgl/field.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -85,13 +88,15 @@ enum class Released : std::uint8_t { kNo, kYes };
 // description). The coordinator node's thread calls it.
 class FrameLearning {
  public:
-  // The phase of `frame`, which `guiding` says is guided or not, through the
-  // cameras of `cameras`. `awaited` says whether the own render node may
-  // still join; it outlives the phase.
-  FrameLearning(
-      base::quantity::FrameIndex frame, network::protocol::FrameGuiding guiding,
-      std::vector<base::quantity::ProductIndex> cameras,
-      const RenderNodeAwaited& awaited UMBRA_LIFETIME_CAPTURE_BY_THIS);
+  // The phase of `frame`, at `time_code`, which `guiding` says is guided or
+  // not, through the cameras of `cameras`. `awaited` says whether the own
+  // render node may still join; it outlives the phase.
+  FrameLearning(base::quantity::FrameIndex frame,
+                std::optional<base::quantity::TimeCode> time_code,
+                network::protocol::FrameGuiding guiding,
+                std::vector<base::quantity::ProductIndex> cameras,
+                const RenderNodeAwaited& awaited
+                    UMBRA_LIFETIME_CAPTURE_BY_THIS);
   FrameLearning(const FrameLearning&) = delete;
   FrameLearning& operator=(const FrameLearning&) = delete;
   FrameLearning(FrameLearning&&) = delete;
@@ -128,8 +133,9 @@ class FrameLearning {
   // fails the phase while it learns.
   void Gone(const Member& member, std::string_view why);
 
-  // Stops the phase, as the run suspends or cancels. It is no failure.
-  void Stop();
+  // Stops the phase, as the run suspends or cancels, which `why` says. It is
+  // no failure.
+  void Stop(base::diagnostic::PhaseStop why);
 
   // What the frame report says of the phase.
   [[nodiscard]] GuidingReport report() const;
@@ -172,6 +178,8 @@ class FrameLearning {
   void End(GuidingOutcome outcome);
 
   base::quantity::FrameIndex frame_;
+  // What the progress calls the phase: "Learning light for frame 1001".
+  std::string name_;
   std::vector<base::quantity::ProductIndex> cameras_;
   const RenderNodeAwaited* awaited_;
   Stage stage_ = Stage::kOff;
@@ -192,6 +200,9 @@ class FrameLearning {
   // The field of the render, once it has gone out, for the render nodes that
   // join later. Empty for a frame that renders unguided.
   std::vector<std::byte> rendering_;
+  // The phase's progress, in rounds trained, from the own render node's
+  // commit on.
+  std::unique_ptr<base::diagnostic::ProgressPhase> progress_;
   // When the phase started, and when it ended.
   std::optional<std::chrono::steady_clock::time_point> started_;
   std::optional<std::chrono::steady_clock::time_point> ended_;

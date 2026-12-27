@@ -44,6 +44,7 @@
 #include "product_frame_state.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/product/render_product.h"
@@ -164,7 +165,7 @@ std::optional<FrameEnd> FrameRun::Stop() {
   const checkpoint::RunStop asked =
       control_ != nullptr ? control_->requested() : checkpoint::RunStop::kNone;
   if (asked == checkpoint::RunStop::kCancel) {
-    learning_->Stop();
+    learning_->Stop(base::diagnostic::PhaseStop::kCancelled);
     return FrameEnd::kCancelled;
   }
   if (asked != checkpoint::RunStop::kSuspend) {
@@ -181,7 +182,7 @@ std::optional<FrameEnd> FrameRun::Stop() {
 
 void FrameRun::StartSuspending() {
   suspending_ = Suspending::kYes;
-  learning_->Stop();
+  learning_->Stop(base::diagnostic::PhaseStop::kSuspended);
   passes_.DropWaitingRequests();
   UMBRA_LOG_INFO(kCluster,
                  "Suspending: each render node sends its films and leaves");

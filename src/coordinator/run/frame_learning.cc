@@ -29,11 +29,13 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/direction.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/learning.h"
@@ -141,10 +143,16 @@ std::vector<base::quantity::ProductIndex> CamerasOf(
 }
 
 FrameLearning::FrameLearning(base::quantity::FrameIndex frame,
+                             std::optional<base::quantity::TimeCode> time_code,
                              network::protocol::FrameGuiding guiding,
                              std::vector<base::quantity::ProductIndex> cameras,
                              const RenderNodeAwaited& awaited)
-    : frame_(frame), cameras_(std::move(cameras)), awaited_(&awaited) {
+    : frame_(frame),
+      name_(time_code.has_value()
+                ? std::format("Learning light for frame {}", *time_code)
+                : std::string("Learning light")),
+      cameras_(std::move(cameras)),
+      awaited_(&awaited) {
   if (guiding == network::protocol::FrameGuiding::kGuided &&
       !cameras_.empty()) {
     stage_ = Stage::kAwaiting;
@@ -164,6 +172,8 @@ void FrameLearning::Committed(Member& member, Members& members) {
   }
   own_ = member.figures.number;
   started_ = std::chrono::steady_clock::now();
+  progress_ = std::make_unique<base::diagnostic::ProgressPhase>(
+      name_, "rounds", contract::pass::kLearningRounds.Value());
   if (member.fit.value_or(0) == 0) {
     Fail(Error(ErrorCode::kResourceExhausted,
                std::format("no device of {}, which learns the field, has room "
@@ -216,6 +226,7 @@ std::expected<Released, Error> FrameLearning::Advance(Members& members) {
     return Released::kNo;
   }
   training_.join();
+  progress_->Add(1);
   const Released released = Trained(*std::move(result), members);
   if (failed_.has_value()) {
     return std::unexpected(*failed_);
@@ -246,10 +257,14 @@ void FrameLearning::Gone(const Member& member, std::string_view why) {
                          member.Name(), why)));
 }
 
-void FrameLearning::Stop() {
-  if (IsHolding()) {
-    End(GuidingOutcome::kStopped);
+void FrameLearning::Stop(base::diagnostic::PhaseStop why) {
+  if (!IsHolding()) {
+    return;
   }
+  if (progress_ != nullptr) {
+    progress_->Stop(why);
+  }
+  End(GuidingOutcome::kStopped);
 }
 
 GuidingReport FrameLearning::report() const {
@@ -269,6 +284,9 @@ void FrameLearning::Fail(const Error& error) {
   failed_ = Error(error.code(),
                   std::format("the learning phase of frame {} failed: {}",
                               frame_, error.message()));
+  if (progress_ != nullptr) {
+    progress_->Fail();
+  }
   End(GuidingOutcome::kOff);
 }
 
@@ -367,6 +385,8 @@ void FrameLearning::Release(Members& members, std::vector<std::byte> field) {
   rendering_ = std::move(field);
   const GuidingOutcome outcome = outcome_;
   End(outcome);
+  static_cast<void>(progress_->Finish(
+      {{.value = trained_samples_.Value(), .noun = "light samples"}}));
   UMBRA_LOG_DEBUG(kCluster, "field: frame {}, {} bytes, to every render node",
                   frame_, rendering_.size());
   for (Member* const member : members.accepted()) {
