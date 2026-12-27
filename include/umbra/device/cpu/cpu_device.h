@@ -142,6 +142,9 @@ struct Hit {
   // The material of a prototype's triangle. A light has none, and so does
   // a prototype that has no material.
   std::optional<contract::prim::MaterialId> material;
+  // Prototype: where in the triangle.
+  float u = 0.0F;
+  float v = 0.0F;
 };
 
 // The size of an image tile, in pixels across and down. An image tile is the

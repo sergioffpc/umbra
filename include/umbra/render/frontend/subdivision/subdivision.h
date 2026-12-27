@@ -433,6 +433,8 @@ struct Refinement {
   // The unit normal of the limit surface at each corner, three numbers each,
   // in object space, at the frame. The normals do not move with the points.
   std::vector<float> normals;
+  // Prototype: (u, v) of each corner in its face.
+  std::vector<float> face_uv;
   // The values of each PointValues, at each point.
   std::vector<std::vector<float>> point_values;
   // The values of each FaceVaryingValues, at each corner.

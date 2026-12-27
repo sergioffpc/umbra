@@ -120,9 +120,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
+#include <vector>
 
+#include "proto.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/integrator/direct_light.h"
@@ -137,18 +141,28 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device::cpu::internal {
 
 // The paths a buffer holds.
-inline constexpr std::uint32_t kPathsPerWave = 1024;
+inline std::uint32_t kPathsPerWave = 1024;
+
+// Prototype: an array of a wave, of the size that the run chooses.
+template <typename T>
+struct Column {
+  std::vector<T> items;
+  // NOLINTNEXTLINE
+  operator std::span<T>() { return items; }
+  // NOLINTNEXTLINE
+  operator std::span<const T>() const { return items; }
+};
 
 // The most pixels a thread renders at once: those of an image tile of
 // kImageTileSize. A thread renders a larger image tile one block after another.
-inline constexpr std::uint32_t kPixelsPerBlock = 256;
+inline std::uint32_t kPixelsPerBlock = 256;
 
 // The most bytes a buffer takes: a little over half of the smallest L2.
 inline constexpr std::size_t kMostPathBytes =
     (288U * base::quantity::kKiB).Value();
 
 // The number of a path in its wave, below kPathsPerWave.
-using PathNumber = std::uint16_t;
+using PathNumber = std::uint32_t;
 
 // A list, without gaps, of what some paths of a wave hold for the next
 // wavefront stage.
@@ -157,9 +171,9 @@ struct PathQueue {
   // The entries in use, from the first.
   std::uint32_t size = 0;
   // The path of each entry.
-  std::array<PathNumber, kPathsPerWave> paths{};
+  Column<PathNumber> paths;
   // What each entry holds.
-  std::array<Entry, kPathsPerWave> entries{};
+  Column<Entry> entries;
 };
 
 // The light that reaches the camera through a surface, if its shadow ray
@@ -174,28 +188,25 @@ struct PendingLight {
 // The paths of one thread (see the file's description).
 struct PathBuffer {
   // The sampler of each path.
-  std::array<render::backend::sampler::Sampler, kPathsPerWave> samplers{};
+  Column<render::backend::sampler::Sampler> samplers;
   // The ray each path follows: from the camera, or from the path's last
   // vertex.
-  std::array<Ray, kPathsPerWave> rays{};
+  Column<Ray> rays;
   // The wavelengths each path carries.
-  std::array<render::backend::spectrum::PathWavelengths, kPathsPerWave>
-      wavelengths{};
+  Column<render::backend::spectrum::PathWavelengths> wavelengths;
   // The light each path has gathered.
-  std::array<render::backend::spectrum::SampledSpectrum, kPathsPerWave> light{};
+  Column<render::backend::spectrum::SampledSpectrum> light;
   // What each path's camera ray met first, which stage 5 sums with the
   // path's light. A path's sample is judged whole there, so stage 2 keeps it
   // until then.
-  std::array<render::backend::integrator::FirstSurface, kPathsPerWave> first{};
+  Column<render::backend::integrator::FirstSurface> first;
   // The path throughput β of each path: the share of a light found next that
   // reaches the camera
   // (include/umbra/render/backend/integrator/path_throughput.h).
-  std::array<render::backend::spectrum::SampledSpectrum, kPathsPerWave>
-      throughputs{};
+  Column<render::backend::spectrum::SampledSpectrum> throughputs;
   // How each path's ray was drawn, for the light the ray may meet. The
   // path's ratios follow from it (render::backend::integrator::RatiosAfter).
-  std::array<render::backend::integrator::Scattering, kPathsPerWave>
-      scatterings{};
+  Column<render::backend::integrator::Scattering> scatterings;
   // What the rays met. From stage 3 to the next bounce's stage 2, the
   // queue's paths are those that go on. Stage 2 puts what each meets in
   // their place.
@@ -203,33 +214,74 @@ struct PathBuffer {
   // The light that waits for a shadow ray.
   PathQueue<PendingLight> pending;
   // The sums of each pixel of the block, over the batch.
-  std::array<render::backend::integrator::PixelSums, kPixelsPerBlock> sums{};
+  Column<render::backend::integrator::PixelSums> sums;
   // The samples the thread dropped as not finite since the device last
   // read the count. Each thread counts its own, so no count is shared.
   std::uint64_t dropped = 0;
   // The rays the thread traced since the device last read the counts, by
   // kind. Each stage adds the rays of its queue at once.
   contract::pass::RayCounts traced;
-};
 
-static_assert(sizeof(PathBuffer) <= kMostPathBytes,
-              "a thread's paths stay in its core's L2");
+  // Prototype.
+  std::uint32_t capacity = 0;
+  std::uint32_t pixels = 0;
+  std::uint32_t wave = 0;
+  std::uint32_t image_tile = 0;
+  std::uint32_t bounce = 0;
+  contract::film::PassBatch passes{};
+  // The paths that go on, while the hits are read in another order.
+  Column<PathNumber> going;
+  // The width of each path's cone at its last vertex, and its angle.
+  Column<float> width;
+  Column<float> spread;
+  std::vector<proto::Keyed> keys;
+  std::vector<proto::Keyed> spare;
+  proto::Ticks ticks;
+  proto::Log log;
+
+  // Makes room for the waves of the run's Config.
+  void Fit() {
+    if (capacity == kPathsPerWave && pixels == kPixelsPerBlock) {
+      return;
+    }
+    capacity = kPathsPerWave;
+    pixels = kPixelsPerBlock;
+    const auto fit = [](auto& column, std::uint32_t size) {
+      std::remove_reference_t<decltype(column.items)>().swap(column.items);
+      column.items.resize(size);
+    };
+    fit(samplers, capacity);
+    fit(rays, capacity);
+    fit(wavelengths, capacity);
+    fit(light, capacity);
+    fit(first, capacity);
+    fit(throughputs, capacity);
+    fit(scatterings, capacity);
+    fit(hits.paths, capacity);
+    fit(hits.entries, capacity);
+    fit(pending.paths, capacity);
+    fit(pending.entries, capacity);
+    fit(going, capacity);
+    fit(width, capacity);
+    fit(spread, capacity);
+    fit(sums, pixels);
+  }
+};
 
 // The item of `items` at `position`. The position is below the number of
 // items.
-template <typename T, std::size_t kSize>
-[[nodiscard]] inline T& At(std::array<T, kSize>& items UMBRA_LIFETIMEBOUND,
+template <typename T>
+[[nodiscard]] inline T& At(Column<T>& items UMBRA_LIFETIMEBOUND,
                            std::size_t position) [[clang::nonblocking]] {
-  return std::span<T>(items).subspan(position, 1).front();
+  return std::span<T>(items.items).subspan(position, 1).front();
 }
 
 // The item of `items` at `position`, to read. The position is below the
 // number of items.
-template <typename T, std::size_t kSize>
-[[nodiscard]] inline const T& At(
-    const std::array<T, kSize>& items UMBRA_LIFETIMEBOUND, std::size_t position)
-    [[clang::nonblocking]] {
-  return std::span<const T>(items).subspan(position, 1).front();
+template <typename T>
+[[nodiscard]] inline const T& At(const Column<T>& items UMBRA_LIFETIMEBOUND,
+                                 std::size_t position) [[clang::nonblocking]] {
+  return std::span<const T>(items.items).subspan(position, 1).front();
 }
 
 // Adds `entry`, of the path `path`, to the end of `queue`. A path queue has

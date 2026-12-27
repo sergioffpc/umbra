@@ -43,6 +43,7 @@
 #include <variant>
 #include <vector>
 
+#include "umbra/base/core/proto.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
@@ -450,6 +451,15 @@ std::vector<scene::Primvar> RefinedPrimvars(
         .values = std::move(values),
         .indices =
             per_corner ? refinement.corners : HostBuffer<std::uint32_t>(),
+    });
+  }
+  if (umbra::proto::Enabled()) {
+    primvars.push_back({
+        .name = umbra::proto::kFaceUv,
+        .rate = scene::PrimvarRate::kPerCorner,
+        .components = contract::prim::ComponentCount(2),
+        .values = std::move(refinement.face_uv),
+        .indices = refinement.corners,
     });
   }
   return primvars;

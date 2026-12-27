@@ -78,6 +78,7 @@
 
 #include "subdivision_refiner.h"
 #include "subdivision_stencil.h"
+#include "umbra/base/core/proto.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
@@ -251,6 +252,9 @@ std::vector<std::function<void()>> Refiner::Sizings(std::size_t points,
   sizings.emplace_back(
       [this, triangles] { Zeros(triangles * 3, out_.corners); });
   sizings.emplace_back([this, corners] { Zeros(corners * 3, out_.normals); });
+  if (umbra::proto::Enabled()) {
+    sizings.emplace_back([this, corners] { Zeros(corners * 2, out_.face_uv); });
+  }
   if (!surface.cage.point_motion.empty()) {
     sizings.emplace_back([this, points] { Zeros(points, frame_); });
   }
@@ -365,6 +369,11 @@ void Refiner::EvaluateCorner(FaceWorkspace& workspace, std::uint32_t corner,
   // Across a crease it differs, since each face evaluates its own.
   const base::math::Vectorf<base::math::Object> normal =
       workspace.vertex_stencil.Normal(surface_->cage.points);
+  if (!out_.face_uv.empty()) {
+    out_.face_uv.at(static_cast<std::size_t>(corner) * 2) = parameter.at(0);
+    out_.face_uv.at((static_cast<std::size_t>(corner) * 2) + 1) =
+        parameter.at(1);
+  }
   std::ranges::copy(std::array{normal.x(), normal.y(), normal.z()},
                     std::span(out_.normals)
                         .subspan(static_cast<std::size_t>(corner) * 3, 3)

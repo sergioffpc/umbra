@@ -46,6 +46,7 @@
 #include <variant>
 #include <vector>
 
+#include "umbra/base/core/proto.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
@@ -449,6 +450,23 @@ std::expected<ConvertedMesh, std::string> ConvertMesh(
   auto normals = ConvertPrimvars(source, *triangulation, mesh);
   if (!normals.has_value()) {
     return std::unexpected(normals.error());
+  }
+  if (umbra::proto::Enabled()) {
+    std::vector<float> uv;
+    for (const std::uint32_t count : triangulation->face_vertex_counts) {
+      for (std::uint32_t corner = 0; corner < count; ++corner) {
+        uv.push_back(corner == 1 || corner == 2 ? 1.0F : 0.0F);
+        uv.push_back(corner >= 2 ? 1.0F : 0.0F);
+      }
+    }
+    mesh.primvars.push_back({
+        .name = umbra::proto::kFaceUv,
+        .rate = scene::PrimvarRate::kPerCorner,
+        .components = contract::prim::ComponentCount(2),
+        .values = std::move(uv),
+        .indices = {triangulation->corners.begin(),
+                    triangulation->corners.end()},
+    });
   }
   mesh.triangles = std::move(triangulation->triangles);
   mesh.source_faces = std::move(triangulation->source_faces);

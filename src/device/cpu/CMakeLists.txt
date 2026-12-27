@@ -11,6 +11,7 @@ umbra_add_module(
   copies.cc
   cpu_device.cc
   embree_memory.cc
+  proto.cc
   render.cc
   stages.cc
   trace.cc
@@ -39,3 +40,8 @@ umbra_add_module(
   render::backend::pixel
   render::backend::sampler
   render::backend::spectrum)
+
+# Prototype of issue 1406.
+target_link_libraries(umbra_device_cpu PRIVATE /opt/umbra/lib/libPtex.so /opt/umbra/lib/libOpenImageIO.so /opt/umbra/lib/libOpenImageIO_Util.so)
+target_compile_options(
+  umbra_device_cpu PRIVATE -Wno-everything)

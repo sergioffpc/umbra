@@ -14,12 +14,14 @@
 #include <pxr/imaging/hd/renderDelegate.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/hd/types.h>
+#include <pxr/usd/sdf/assetPath.h>
 #include <pxr/usd/sdf/path.h>
 
 #include <cstddef>
 #include <expected>
 
 #include "scene_index.h"
+#include "umbra/base/core/proto.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -66,6 +68,28 @@ void MaterialPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
   }
   const pxr::HdContainerDataSourceHandle prim =
       PrimDataSource(*scene_delegate, GetId());
+  if (umbra::proto::Enabled()) {
+    const pxr::HdMaterialNetworkSchema ri =
+        pxr::HdMaterialSchema::GetFromParent(prim).GetMaterialNetwork(
+            pxr::TfTokenVector{pxr::TfToken("ri")});
+    if (ri.IsDefined()) {
+      const pxr::HdDataSourceMaterialNetworkInterface shaders(
+          GetId(), ri.GetContainer(), prim);
+      for (const pxr::TfToken& node : shaders.GetNodeNames()) {
+        if (!node.GetString().ends_with("PxrPtexture_surface")) {
+          continue;
+        }
+        const pxr::VtValue file =
+            shaders.GetNodeParameterValue(node, pxr::TfToken("filename"));
+        if (file.IsHolding<pxr::SdfAssetPath>()) {
+          umbra::proto::Textures& textures = umbra::proto::TheTextures();
+          const std::scoped_lock lock(textures.mutex);
+          textures.file_of_material[GetId().GetString()] =
+              file.UncheckedGet<pxr::SdfAssetPath>().GetResolvedPath();
+        }
+      }
+    }
+  }
   // Takes the network of the first render context of MaterialRenderContexts
   // that the material authors.
   const pxr::HdMaterialNetworkSchema schema =

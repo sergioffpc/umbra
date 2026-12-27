@@ -52,6 +52,8 @@
 
 #include "held.h"
 #include "paths.h"
+#include "proto.h"
+#include "proto_textures.h"
 #include "render.h"
 #include "trace.h"
 #include "umbra/base/bridge/embree/conversions.h"
@@ -213,6 +215,8 @@ void StartPaths(const RenderState& state, const Wave& wave, PathBuffer& paths)
         render::backend::spectrum::SampledSpectrum(1.0F);
     At(paths.scatterings, path) = {};
     At(paths.hits.paths, path) = static_cast<PathNumber>(path);
+    At(paths.width, path) = 0.0F;
+    At(paths.spread, path) = proto::pixel_angle;
   }
   paths.hits.size = wave.paths();
 }
@@ -287,6 +291,7 @@ void RecordMet(const RenderState& state, PathBuffer& paths, std::uint32_t path,
 void IntersectCameraRays(const RenderState& state, PathBuffer& paths)
     [[clang::nonblocking]] {
   const std::uint32_t started = paths.hits.size;
+  const std::uint64_t start = proto::Now();
   UMBRA_DEBUG_ASSERT(
       started == 0 || At(paths.hits.paths, started - 1) == started - 1,
       "StartPaths queues path i as entry i");
@@ -294,7 +299,7 @@ void IntersectCameraRays(const RenderState& state, PathBuffer& paths)
   for (std::uint32_t first = 0; first < started;
        first += base::bridge::embree::kPacketRays) {
     const std::span<const Ray> rays =
-        std::span<const Ray>(paths.rays)
+        std::span<const Ray>(paths.rays.items)
             .subspan(first, std::min(base::bridge::embree::kPacketRays,
                                      started - first));
     const PacketHits hits =
@@ -305,6 +310,7 @@ void IntersectCameraRays(const RenderState& state, PathBuffer& paths)
       ++path;
     }
   }
+  paths.ticks.camera += proto::Now() - start;
   paths.traced.camera += contract::pass::RayCount(started);
 }
 
@@ -314,6 +320,22 @@ void IntersectCameraRays(const RenderState& state, PathBuffer& paths)
 void IntersectBounceRays(const RenderState& state, PathBuffer& paths,
                          std::uint32_t bounces) [[clang::nonblocking]] {
   const std::uint32_t going = paths.hits.size;
+  if (proto::config.sort_rays) {
+    const std::uint64_t start = proto::Now();
+    paths.keys.resize(going);
+    for (std::uint32_t entry = 0; entry < going; ++entry) {
+      const std::uint32_t path = At(paths.hits.paths, entry);
+      const Ray& ray = At(paths.rays, path);
+      paths.keys[entry] = {proto::RayKey(ray.origin, ray.direction), path};
+    }
+    proto::Sort(paths.keys, paths.spare);
+    for (std::uint32_t entry = 0; entry < going; ++entry) {
+      At(paths.hits.paths, entry) = paths.keys[entry].value;
+    }
+    paths.ticks.sort_bounce += proto::Now() - start;
+  }
+  const std::uint64_t start = proto::Now();
+  proto::embree_ticks = 0;
   paths.hits.size = 0;
   for (std::uint32_t entry = 0; entry < going; ++entry) {
     const std::uint32_t path = At(paths.hits.paths, entry);
@@ -321,6 +343,8 @@ void IntersectBounceRays(const RenderState& state, PathBuffer& paths,
               Intersect(state.held.top.get(), state.held.placements,
                         At(paths.rays, path)));
   }
+  paths.ticks.bounce += proto::Now() - start;
+  paths.ticks.embree_bounce += proto::embree_ticks;
   paths.traced.bounce += contract::pass::RayCount(going);
 }
 
@@ -423,17 +447,49 @@ void ShadeHits(const RenderState& state, PathBuffer& paths,
                std::uint32_t bounces) [[clang::nonblocking]] {
   paths.pending.size = 0;
   std::uint32_t going = 0;
-  for (std::uint32_t entry = 0; entry < paths.hits.size; ++entry) {
+  const bool sorted = proto::config.sort_hits;
+  const std::uint64_t start = proto::Now();
+  if (sorted) {
+    paths.keys.resize(paths.hits.size);
+    for (std::uint32_t entry = 0; entry < paths.hits.size; ++entry) {
+      paths.keys[entry] = {proto::HitKey(At(paths.hits.entries, entry)), entry};
+    }
+    proto::Sort(paths.keys, paths.spare);
+  }
+  const std::uint64_t shading = proto::Now();
+  paths.ticks.sort_hits += shading - start;
+  const std::uint64_t first_request = paths.log.requests.size();
+  for (std::uint32_t position = 0; position < paths.hits.size; ++position) {
+    const std::uint32_t entry = sorted ? paths.keys[position].value : position;
     const std::uint32_t path = At(paths.hits.paths, entry);
     const Hit& hit = At(paths.hits.entries, entry);
     if (std::holds_alternative<contract::prim::LightId>(hit.prim)) {
       render::backend::spectrum::SampledSpectrum& light = At(paths.light, path);
       light = light + LightOfEmitter(state, paths, path, hit, bounces);
-    } else if (ShadeSurface(state, paths, path, hit, bounces) ==
-               PathFate::kGoesOn) {
-      At(paths.hits.paths, going) = static_cast<PathNumber>(path);
+      continue;
+    }
+    if (proto::config.record) {
+      proto::Request(state, paths, path, hit, bounces);
+    }
+    if (ShadeSurface(state, paths, path, hit, bounces) == PathFate::kGoesOn) {
+      At(paths.going, going) = static_cast<PathNumber>(path);
       ++going;
     }
+  }
+  std::swap(paths.hits.paths.items, paths.going.items);
+  const std::uint64_t end = proto::Now();
+  paths.ticks.shade += end - shading;
+  if (proto::config.record && paths.log.requests.size() > first_request) {
+    paths.log.steps.push_back({
+        .begin = shading,
+        .end = end,
+        .first = first_request,
+        .count = static_cast<std::uint32_t>(paths.log.requests.size() -
+                                            first_request),
+        .wave = paths.wave,
+        .bounce = bounces,
+        .image_tile = paths.image_tile,
+    });
   }
   paths.hits.size = going;
 }
@@ -443,7 +499,22 @@ void ShadeHits(const RenderState& state, PathBuffer& paths,
 // path.
 void TraceShadowRays(const RenderState& state, PathBuffer& paths)
     [[clang::nonblocking]] {
-  for (std::uint32_t entry = 0; entry < paths.pending.size; ++entry) {
+  const bool sorted = proto::config.sort_rays;
+  if (sorted) {
+    const std::uint64_t sorting = proto::Now();
+    paths.keys.resize(paths.pending.size);
+    for (std::uint32_t entry = 0; entry < paths.pending.size; ++entry) {
+      const PendingLight& pending = At(paths.pending.entries, entry);
+      paths.keys[entry] = {
+          proto::RayKey(pending.ray.origin, pending.ray.direction), entry};
+    }
+    proto::Sort(paths.keys, paths.spare);
+    paths.ticks.sort_shadow += proto::Now() - sorting;
+  }
+  const std::uint64_t start = proto::Now();
+  proto::embree_ticks = 0;
+  for (std::uint32_t position = 0; position < paths.pending.size; ++position) {
+    const std::uint32_t entry = sorted ? paths.keys[position].value : position;
     const std::uint32_t path = At(paths.pending.paths, entry);
     const PendingLight& pending = At(paths.pending.entries, entry);
     if (!IsOccluded(state.held.top.get(), pending.ray,
@@ -452,6 +523,8 @@ void TraceShadowRays(const RenderState& state, PathBuffer& paths)
       light = light + pending.light;
     }
   }
+  paths.ticks.shadow += proto::Now() - start;
+  paths.ticks.embree_shadow += proto::embree_ticks;
   paths.traced.shadow += contract::pass::RayCount(paths.pending.size);
 }
 
@@ -495,15 +568,17 @@ void RenderBlock(const RenderState& state, PathBuffer& paths,
                  const Block& block, std::span<float> film)
     [[clang::nonblocking]] {
   const BatchInputs& inputs = state.inputs;
-  std::ranges::fill(std::span(paths.sums).first(block.pixels),
+  std::ranges::fill(std::span(paths.sums.items).first(block.pixels),
                     render::backend::integrator::PixelSums());
-  const base::quantity::PassCount passes(kPathsPerWave / block.pixels);
-  for (base::quantity::PassIndex pass = inputs.passes.first;
-       pass < inputs.passes.end; pass += passes) {
+  const base::quantity::PassCount passes(kPathsPerWave / kPixelsPerBlock);
+  const contract::film::PassBatch batch =
+      proto::running ? paths.passes : inputs.passes;
+  for (base::quantity::PassIndex pass = batch.first; pass < batch.end;
+       pass += passes) {
     const Wave wave{
         .block = block,
         .first_pass = pass,
-        .passes = std::min(passes, inputs.passes.end - pass),
+        .passes = std::min(passes, batch.end - pass),
     };
     StartPaths(state, wave, paths);
     for (std::uint32_t bounces = 0; paths.hits.size > 0; ++bounces) {
@@ -512,8 +587,11 @@ void RenderBlock(const RenderState& state, PathBuffer& paths,
       TraceShadowRays(state, paths);
     }
     GatherSamples(state, wave, paths);
+    ++paths.wave;
   }
-  AccumulateBlock(state, paths, block, film);
+  if (!proto::running) {
+    AccumulateBlock(state, paths, block, film);
+  }
 }
 
 }  // namespace
@@ -521,6 +599,7 @@ void RenderBlock(const RenderState& state, PathBuffer& paths,
 void RenderImageTile(const RenderState& state, PathBuffer& paths,
                      const contract::product::PixelWindow& image_tile,
                      std::span<float> film) [[clang::nonblocking]] {
+  paths.Fit();
   const std::uint32_t pixels = static_cast<std::uint32_t>(image_tile.width()) *
                                static_cast<std::uint32_t>(image_tile.height());
   for (std::uint32_t first = 0; first < pixels; first += kPixelsPerBlock) {

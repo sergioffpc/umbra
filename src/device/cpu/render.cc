@@ -45,17 +45,21 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <expected>
 #include <format>
 #include <memory>
 #include <span>
+#include <sstream>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "paths.h"
+#include "proto.h"
 #include "stages.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/core/proto.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/memory_policy.h"
@@ -244,6 +248,21 @@ std::unique_ptr<RenderState> MakeRenderState(
       "which CpuDevice requires to be at least 1");
   auto state = std::make_unique<RenderState>();
   state->image_tile_size = image_tile_size;
+  // Prototype: UMBRA_PROTO_IMAGE renders an image as a Config does.
+  if (const char* const text = std::getenv("UMBRA_PROTO_IMAGE");
+      text != nullptr) {
+    proto::Config& config = proto::config;
+    int rays = 0;
+    int hits = 0;
+    std::istringstream(text) >> config.tile >> config.wave_passes >> rays >>
+        hits;
+    config.sort_rays = rays != 0;
+    config.sort_hits = hits != 0;
+    kPixelsPerBlock = config.tile * config.tile;
+    kPathsPerWave = kPixelsPerBlock * config.wave_passes;
+    state->image_tile_size = {static_cast<int>(config.tile),
+                              static_cast<int>(config.tile)};
+  }
   LogNode(name, "render state", state.get());
   return state;
 }
@@ -264,6 +283,9 @@ void StartProduct(RenderState& state,
 std::expected<void, base::core::Error> RenderBatches(
     RenderState& state, const contract::product::FrameParameters& frame,
     const BatchSource& passes, contract::film::HostFilm& host) {
+  if (umbra::proto::Enabled()) {
+    proto::Run(state);
+  }
   contract::film::FilmHandOff hand_off(frame, state.inputs.layout, host);
   const auto copy = CopyOf(state);
   const std::span<float> film(state.film.planes);

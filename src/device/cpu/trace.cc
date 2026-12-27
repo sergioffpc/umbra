@@ -54,6 +54,7 @@
 
 #include "bvh.h"
 #include "held.h"
+#include "proto.h"
 #include "umbra/base/bridge/embree/conversions.h"
 #include "umbra/base/bridge/embree/nonblocking.h"
 #include "umbra/base/colorimetry/color.h"
@@ -197,6 +198,8 @@ Hit HitAt(RTCScene top, std::span<const Placement> placements,
       .normal = facing.normal,
       .material =
           prototype ? MaterialOf(placement, ray_hit.hit.primID) : std::nullopt,
+      .u = ray_hit.hit.u,
+      .v = ray_hit.hit.v,
   };
 }
 
@@ -210,7 +213,9 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
   }
   RTCRayHit ray_hit = RayHitOf(ray);
   // Default intersect arguments: the closest hit, with no filter function.
+  const std::uint64_t start = proto::Now();
   rtcIntersect1(top, &ray_hit, nullptr);
+  proto::embree_ticks += proto::Now() - start;
   if (ray_hit.hit.geomID == RTC_INVALID_GEOMETRY_ID) {
     return std::nullopt;
   }
@@ -265,7 +270,9 @@ bool IsOccluded(RTCScene UMBRA_NULLABLE top,
       .t_max = base::math::RayParameter<float>(1.0F),
   });
   // Default occlusion arguments: any hit, with no filter function.
+  const std::uint64_t start = proto::Now();
   rtcOccluded1(top, &traced, nullptr);
+  proto::embree_ticks += proto::Now() - start;
   return base::bridge::embree::IsOccluded(traced);
 }
 
