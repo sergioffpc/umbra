@@ -28,8 +28,8 @@ only more slowly. That no longer holds. A run on GPUs cannot start on such a hos
 
 - **The kind belongs to the job.** `penumbra render --devices=all,gpu` submits a
   job for GPUs. `--devices=all,cpu` submits one for CPUs, and is the default. Every
-  task of the job renders on that kind, from its first invocation to its last. A job's kind
-  never changes once it is queued.
+  task of the job renders on that kind, from its first invocation to its last. A
+  job's kind never changes once it is queued.
 - **penumbra passes the kind to umbra**, in the same words, `all,cpu` or `all,gpu`. A
   task then uses every device of that kind on its host. `penumbra render` refuses
   the name of one device, such as `gpu0`, since the hosts of a farm differ. It
