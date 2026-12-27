@@ -167,11 +167,21 @@ hid such a difference. Here it would show as a seam. So:
   when it is asked to, so its look does not depend on which machines are free.
 - **The kind holds for the whole run**, and not for one frame. Frames that took
   turns between the kinds could flicker. A resumed run keeps the kind it had.
-- **`--devices` chooses the kind**: `--devices=cpu` and `--devices=gpu` take every
-  device of a kind, and `--devices=gpu0` names one. A list that names both kinds is
-  an error.
-- **The coordinator tells the kind to each render node that joins.** A render node
-  without a device of that kind takes no part in the run, and says so.
+- **`--devices` chooses the kind**, and always says it:
+
+  | Value | The machine's own devices that render |
+  | --- | --- |
+  | `all,cpu`, the default, or `all,gpu` | every one of that kind |
+  | `cpu0,cpu1` or `gpu0,gpu3` | those named, all of one kind |
+  | `none,cpu` or `none,gpu` | none: only render nodes that join the cluster render, on that kind |
+
+- **A render node has one kind too.** `umbra join` reads `--devices` in the same way,
+  and takes `all,cpu` by default. A machine that offers both its CPUs and its GPUs
+  to a cluster runs two render nodes, one with `--devices=all,cpu` and one with
+  `--devices=all,gpu`.
+- **The coordinator tells the kind to each render node that joins.** A render node of
+  the other kind takes no part in the run, and says so. It does not open the scene,
+  so it holds little memory while it waits for the next run.
 
 ```text
  run 1, on GPUs   each frame:  zones ──▶ gpu0 and gpu1 of node A, gpu0 of node B
