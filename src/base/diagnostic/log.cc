@@ -28,7 +28,7 @@ namespace {
 // The name of each component, indexed by LogComponent.
 constexpr std::array<std::string_view, kLogComponentCount> kComponentNames = {
     "core", "gpu",    "usd",    "osl",  "oiio",    "ocio",   "vdb",
-    "osd",  "embree", "device", "oidn", "cluster", "ffmpeg",
+    "osd",  "embree", "device", "oidn", "cluster", "ffmpeg", "pgl",
 };
 
 // The index of `component` in the arrays indexed by component.

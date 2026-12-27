@@ -37,6 +37,7 @@ This page lists the bridges, by what umbra uses them for:
 | OpenColorIO | converts colors | `ocio` |
 | OpenImageIO | reads and writes image files | `oiio` |
 | Open Image Denoise | removes noise from images | `oidn` |
+| Open PGL | learns from which directions light reaches each part of a scene | `openpgl` |
 | FFmpeg | encodes movies | `ffmpeg` |
 | nlohmann/json | reads and writes JSON | `json` |
 | mjansson/mdns | finds other machines on the local network | `mdns` |
@@ -232,6 +233,33 @@ writes. The metadata's luminances are `quantity::Nits`, and the bridge hands
 FFmpeg their cd/m². umbra links FFmpeg as its shared LGPL libraries:
 libavcodec, libavformat and libavutil. It links libaom through libavcodec
 (`docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md`).
+
+## Path guiding
+
+The Open PGL bridge, `umbra::base::bridge::openpgl`, logs Open PGL's version
+(`openpgl.h`). It trains a guiding field: from the samples of bounces, it
+learns from which directions light reaches each part of a scene (`field.h`).
+
+- A sample is umbra's own type: a position and a direction of `math`, the
+  light that came back, the density of the direction, and a distance of
+  `quantity`.
+- A field is created on the bounds of the scene. Each set of samples trains
+  it, and a second set refines what the first taught.
+- Open PGL trains in its deterministic mode, eight lanes wide, on the
+  process's oneTBB threads. The same samples then give a field that answers
+  the same, whatever their order and the number of threads.
+- The field leaves the bridge as plain bytes, in the layout of Open PGL's
+  `openpgl/surfacefieldexport.h`. No type of Open PGL leaves it.
+
+Open PGL prints its errors to the standard output, where umbra writes its
+results. So the bridge checks the samples, the bounds and the state of the
+field before it calls Open PGL, and returns what it finds as a `core::Error`.
+
+The field is bytes, and not types of the bridge, since the render backend, a
+device's memory and the parts of `contract` that a device reads stand on no
+bridge (`forge/modules.py`). Bytes cross the network, and are copied into a
+device's memory, as they are. A reader checks the layout from the bytes
+themselves.
 
 ## Formats and network
 

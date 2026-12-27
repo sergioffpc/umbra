@@ -63,8 +63,9 @@ umbra_add_executable(umbra
                      DEPENDS base::bridge::embree base::bridge::ffmpeg
                              base::bridge::json base::bridge::mdns
                              base::bridge::ocio base::bridge::oidn
-                             base::bridge::oiio base::bridge::opensubdiv
-                             base::bridge::openvdb base::bridge::osl
+                             base::bridge::oiio base::bridge::openpgl
+                             base::bridge::opensubdiv base::bridge::openvdb
+                             base::bridge::osl
                              base::bridge::sodium base::bridge::usd base::core
                              base::diagnostic base::identity base::machine
                              base::quantity base::thread contract::metric

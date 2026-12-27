@@ -114,11 +114,13 @@ enum class LogComponent : std::uint8_t {
   kCluster,
   // FFmpeg, and libaom through it: the encoding of movies.
   kFfmpeg,
+  // Open PGL: the training of guiding fields.
+  kPgl,
 };
 
 // The number of LogComponent enumerators, which index LogFilter's array.
 // It changes when they change.
-inline constexpr std::size_t kLogComponentCount = 13;
+inline constexpr std::size_t kLogComponentCount = 14;
 
 // The name of a level, as the user reads it ("warning").
 [[nodiscard]] std::string_view LogLevelName(LogLevel level);

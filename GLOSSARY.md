@@ -1161,6 +1161,17 @@ Light sampling draws a point on a light, and joins the surface to it by a
 shadow ray.
 _Owner:_ `include/umbra/render/backend/light/light_sampling.h`
 
+**Path guiding**:
+Path guiding learns, from the paths already traced, from which directions
+light reaches each part of the scene. Later bounces go those ways more often.
+_Owner:_ `include/umbra/base/bridge/openpgl/field.h`
+
+**Guiding field**:
+A guiding field is what path guiding learns: the scene split into regions,
+each with a few lobes of the directions that light comes from. It gives a
+density per steradian for a point and a direction.
+_Owner:_ `include/umbra/base/bridge/openpgl/field.h`
+
 **Infinite emitter**:
 An infinite emitter is a distant light or a dome, so far away that every point
 of the scene sees it alike.
@@ -2198,6 +2209,10 @@ Probability density function: in a Monte Carlo estimator, the density with
 which a sample is drawn. The sample's contribution is divided by it
 (include/umbra/render/backend/sampler/sampler.h). umbra says density.
 See **Density**.
+
+**PGL**:
+Intel Open Path Guiding Library, or Open PGL: the library that trains guiding
+fields.
 
 **PMJ02**:
 Progressive multi-jittered (0, 2) sequence: the sequence that a pixel's

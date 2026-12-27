@@ -48,6 +48,7 @@
 #include "umbra/base/bridge/ocio/ocio.h"
 #include "umbra/base/bridge/oidn/oidn.h"
 #include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/bridge/openpgl/openpgl.h"
 #include "umbra/base/bridge/opensubdiv/opensubdiv.h"
 #include "umbra/base/bridge/openvdb/openvdb.h"
 #include "umbra/base/bridge/osl/osl.h"
@@ -88,6 +89,7 @@ std::expected<void, Error> InitializeLibraries() {
       .and_then(base::bridge::ocio::Initialize)
       .and_then(base::bridge::oiio::Initialize)
       .and_then(base::bridge::oidn::Initialize)
+      .and_then(base::bridge::openpgl::Initialize)
       .and_then(base::bridge::openvdb::Initialize)
       .and_then(base::bridge::opensubdiv::Initialize)
       .and_then(base::bridge::embree::Initialize)

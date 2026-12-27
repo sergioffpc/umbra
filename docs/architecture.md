@@ -216,7 +216,7 @@ How the devices render:
 | CPU and GPU devices run their own execution strategy, and share the math ([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)) | Each device backend lays out, queues and schedules its paths in the way that suits its hardware (**Two execution strategies**, below). |
 | Densities are typed by their measure ([ADR 0068](adr/0068-densities-are-typed-by-their-measure.md)) | A density says how likely a random sample is to fall around a place, per steradian, per square meter or per nanometer. The type of a density says which. So comparing two densities of different measures does not compile (`include/umbra/render/backend/density/density.h`). |
 | Films count samples per pixel, and each var folds by its kind ([ADR 0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)) | A film holds the mean of each pixel's samples. Every film starts with a plane of counts: how many samples each pixel's mean holds. The counts weigh the pixels when two films join (**Films**, below). |
-| oneTBB is the one thread pool ([ADR 0001](adr/0001-onetbb-thread-pool.md)) | The CPU devices, the sync, OpenImageIO and Open Image Denoise share it. |
+| oneTBB is the one thread pool ([ADR 0001](adr/0001-onetbb-thread-pool.md)) | The CPU devices, the sync, OpenImageIO, Open Image Denoise and the training of Open PGL share it. |
 
 How a run is directed:
 
@@ -492,8 +492,9 @@ the graph against these rules:
 - A module of `base` other than a bridge reaches no bridge. `math` depends on
   Imath, `core` and `quantity` alone
   ([ADR 0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)).
-- A bridge depends on modules of `base` alone. `bridge::embree` and
-  `bridge::optix` depend on `math`, whose typed values they convert.
+- A bridge depends on modules of `base` alone. `bridge::embree`,
+  `bridge::openpgl` and `bridge::optix` depend on `math`, whose typed values
+  they convert.
 - The render frontend and `network` do not depend on each other.
   `apps/umbra` joins them (`apps/umbra/node_stage.h`).
 - Only tests and benchmarks reach code that exists for the tests.
