@@ -220,8 +220,9 @@ bool IsNear(float stored, double exact) {
          (kLobeTolerance * exact) + 1e-7;
 }
 
-// Why `raw` breaks a rule of a lobe, or empty when it keeps them.
-std::string_view BrokenRuleOf(const RawLobe& raw) {
+// Why `raw` breaks a rule of a lobe, of a field trained with lobes of κ up to
+// `max_kappa`, or empty when it keeps them.
+std::string BrokenRuleOf(const RawLobe& raw, float max_kappa) {
   const base::math::Vectorf<World> mean = VectorOf(raw.direction);
   if (!base::math::IsUnitLength(mean)) {
     return "its mean does not have length 1";
@@ -233,6 +234,10 @@ std::string_view BrokenRuleOf(const RawLobe& raw) {
     return "its kappa is not finite and at least 0";
   }
   const auto kappa = static_cast<double>(raw.kappa);
+  if (kappa > static_cast<double>(max_kappa) * (1 + kKappaTolerance)) {
+    return std::format("its kappa {} is above the maximum {}", raw.kappa,
+                       max_kappa);
+  }
   if (!IsNear(raw.normalization, PeakOf(kappa))) {
     return "its normalization is not the one its kappa gives";
   }
@@ -241,6 +246,9 @@ std::string_view BrokenRuleOf(const RawLobe& raw) {
   }
   if (std::isnan(raw.distance)) {
     return "its distance is not a number";
+  }
+  if (raw.distance < 0) {
+    return std::format("its distance {} is below 0", raw.distance);
   }
   return {};
 }
@@ -259,14 +267,17 @@ Lobe LobeOf(const RawLobe& raw) {
   };
 }
 
-// The lobes of `bytes`, once each keeps the rules of a lobe.
+// The lobes of `bytes`, once each keeps the rules of a lobe, of a field
+// trained with lobes of κ up to `max_kappa`.
 std::expected<std::vector<Lobe>, Error> LobesOf(
-    std::span<const std::byte> bytes, const RawHeader& header) {
+    std::span<const std::byte> bytes, const RawHeader& header,
+    float max_kappa) {
   std::vector<Lobe> lobes;
   lobes.reserve(header.lobe_count);
   for (std::uint32_t k = 0; k < header.lobe_count; ++k) {
     const auto raw = ElementAt<RawLobe>(bytes, header.lobes_offset, k);
-    if (const std::string_view broken = BrokenRuleOf(raw); !broken.empty()) {
+    if (const std::string broken = BrokenRuleOf(raw, max_kappa);
+        !broken.empty()) {
       return Broken(std::format("lobe {}: {}", k, broken));
     }
     lobes.push_back(LobeOf(raw));
@@ -393,13 +404,13 @@ std::expected<std::vector<Node>, Error> NodesOf(
 }  // namespace
 
 std::expected<FieldArrays, Error> FieldArrays::Read(
-    std::span<const std::byte> bytes) {
+    std::span<const std::byte> bytes, float max_kappa) {
   const auto header = HeaderOf(bytes);
   if (!header.has_value()) {
     return std::unexpected(header.error());
   }
   FieldArrays arrays;
-  auto lobes = LobesOf(bytes, *header);
+  auto lobes = LobesOf(bytes, *header, max_kappa);
   auto neighbours = NeighboursOf(bytes, *header);
   if (!lobes.has_value() || !neighbours.has_value()) {
     return std::unexpected(!lobes.has_value() ? lobes.error()

@@ -49,7 +49,8 @@ A newcomer starts with `guiding_field.h`. Public headers
 - `field_arrays.h` lists the rules that the bytes of a field keep.
   - `FieldArrays::Read`: checks the bytes and copies them into the arrays. It
     refuses the whole field at the first number that breaks a rule, and names
-    it.
+    it. The caller gives the largest κ that the field was trained with, the
+    Open PGL bridge's `kMaxKappa`, since the module stands on no bridge.
   - `FieldArrays::View`: the `GuidingField` of the arrays.
 
 The tests are in `tests/render/backend/guiding/`. They compare the reader with

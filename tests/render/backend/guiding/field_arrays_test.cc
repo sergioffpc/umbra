@@ -3,7 +3,9 @@
 //
 // Checks how FieldArrays reads the bytes of a guiding field
 // (include/umbra/render/backend/guiding/field_arrays.h). The tests check that:
-// - the bytes of a field that Open PGL trained are read;
+// - the bytes of a field that Open PGL trained are read, even where its lobes
+//   are as narrow as Open PGL makes them;
+// - distances of 0 and of infinity are read;
 // - bytes that break each rule of the file's description are refused with
 //   kInvalidArgument, which names what is broken;
 // - the view holds what the bytes say.
@@ -16,10 +18,12 @@
 #include <gtest/gtest.h>
 #include <openpgl/surfacefieldexport.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -28,14 +32,17 @@
 #include "umbra/base/bridge/openpgl/field.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/math/box.h"
+#include "umbra/base/math/direction.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/render/backend/guiding/field_layout.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 
 namespace umbra::render::backend::guiding {
 namespace {
 
+namespace openpgl = ::umbra::base::bridge::openpgl;
 using ::umbra::base::core::ErrorCode;
 using ::umbra::base::math::Pointf;
 using ::umbra::base::math::World;
@@ -56,6 +63,32 @@ std::vector<std::byte> TwoRegions() {
        {.pivot = {0.5F, 0, 0},
         .lobes = {{.direction = {0, 0, 1}, .weight = 1, .kappa = 1'000}}}},
       PGL_SURFACE_FIELD_LOOKUP_NEAREST, 1);
+}
+
+// `count` samples at points of a box of 10 m × 3 m × 10 m, each of which
+// sees a point light at (5, 100, 5), and nothing else. The lobes that Open PGL
+// trains on them are as narrow as it makes any.
+std::vector<openpgl::Sample> TowardAPointLight(std::size_t count,
+                                               unsigned seed) {
+  std::mt19937 generator(seed);
+  std::uniform_real_distribution<float> uniform(0, 1);
+  std::vector<openpgl::Sample> samples;
+  samples.reserve(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    const Pointf<World> position(10 * uniform(generator),
+                                 3 * uniform(generator),
+                                 10 * uniform(generator));
+    const base::math::Normalization<World, float> toward(
+        Pointf<World>(5, 100, 5) - position);
+    samples.push_back({
+        .position = position,
+        .direction = toward.direction,
+        .light = 1'000,
+        .density = 0.2F,
+        .distance = base::quantity::Meters<float>(toward.length),
+    });
+  }
+  return samples;
 }
 
 // The header of `bytes`.
@@ -270,20 +303,38 @@ std::vector<Breakage> LobeBreakages() {
          ChangeLobe(bytes, 1, [](auto& lobe) { lobe.distance = kNan; });
        },
        "lobe 1: its distance"},
+      {"a kappa of twice the bridge's maximum",
+       [](auto& bytes) {
+         ChangeLobe(bytes, 2,
+                    [](auto& lobe) { lobe.kappa = 2 * openpgl::kMaxKappa; });
+       },
+       "lobe 2: its kappa 640000 is above"},
+      {"a distance below 0",
+       [](auto& bytes) {
+         ChangeLobe(bytes, 1, [](auto& lobe) { lobe.distance = -2; });
+       },
+       "lobe 1: its distance -2 is below 0"},
+      {"a distance of minus infinity",
+       [](auto& bytes) {
+         ChangeLobe(bytes, 1, [](auto& lobe) {
+           lobe.distance = -std::numeric_limits<float>::infinity();
+         });
+       },
+       "lobe 1: its distance -inf is below 0"},
   };
 }
 
 // The bytes of a field that Open PGL trained are read, and the view holds as
 // many elements as their header says.
 TEST(FieldArraysTest, ReadsAFieldThatOpenPglTrained) {
-  auto field = base::bridge::openpgl::Field::Create(
+  auto field = openpgl::Field::Create(
       {Pointf<World>(0, 0, 0), Pointf<World>(10, 3, 10)});
   ASSERT_TRUE(field.has_value()) << field.error().message();
   ASSERT_TRUE(field->Train(testing::RoomWithAWindow(100'000, 1)).has_value());
   const auto bytes = field->Export();
   ASSERT_TRUE(bytes.has_value()) << bytes.error().message();
 
-  const auto arrays = FieldArrays::Read(*bytes);
+  const auto arrays = FieldArrays::Read(*bytes, openpgl::kMaxKappa);
   ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
   const GuidingField view = arrays->View();
   const auto header = testing::Get<PGLSurfaceFieldHeader>(*bytes, 0);
@@ -300,7 +351,7 @@ TEST(FieldArraysTest, ReadsAFieldThatOpenPglTrained) {
 // with their pivots and counts, the neighbours, and the lobes, whose peak and
 // spread come from κ.
 TEST(FieldArraysTest, ViewsWhatTheBytesSay) {
-  const auto arrays = FieldArrays::Read(TwoRegions());
+  const auto arrays = FieldArrays::Read(TwoRegions(), openpgl::kMaxKappa);
   ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
   const GuidingField view = arrays->View();
   EXPECT_EQ(view.bounds.Min(), Pointf<World>(-1, -1, -1));
@@ -333,7 +384,7 @@ TEST(FieldArraysTest, ViewsWhatTheBytesSay) {
 // Fewer bytes than a header hold are refused.
 TEST(FieldArraysTest, RefusesBytesWithoutAHeader) {
   const std::vector<std::byte> bytes(40);
-  const auto arrays = FieldArrays::Read(bytes);
+  const auto arrays = FieldArrays::Read(bytes, openpgl::kMaxKappa);
   ASSERT_FALSE(arrays.has_value());
   EXPECT_EQ(arrays.error().code(), ErrorCode::kInvalidArgument);
   EXPECT_NE(arrays.error().message().find("40 bytes hold no header"),
@@ -343,7 +394,7 @@ TEST(FieldArraysTest, RefusesBytesWithoutAHeader) {
 // Bytes that break a rule are refused with kInvalidArgument, which names the
 // first number that breaks one. Each case breaks TwoRegions in one way.
 TEST(FieldArraysTest, RefusesBytesThatBreakARule) {
-  ASSERT_TRUE(FieldArrays::Read(TwoRegions()).has_value());
+  ASSERT_TRUE(FieldArrays::Read(TwoRegions(), openpgl::kMaxKappa).has_value());
   std::vector<Breakage> breakages = HeaderAndTreeBreakages();
   for (std::vector<Breakage> more : {RegionBreakages(), LobeBreakages()}) {
     breakages.insert(breakages.end(), more.begin(), more.end());
@@ -351,7 +402,7 @@ TEST(FieldArraysTest, RefusesBytesThatBreakARule) {
   for (const Breakage& breakage : breakages) {
     std::vector<std::byte> bytes = TwoRegions();
     breakage.breaks(bytes);
-    const auto arrays = FieldArrays::Read(bytes);
+    const auto arrays = FieldArrays::Read(bytes, openpgl::kMaxKappa);
     ASSERT_FALSE(arrays.has_value()) << breakage.what;
     EXPECT_EQ(arrays.error().code(), ErrorCode::kInvalidArgument)
         << breakage.what;
@@ -364,11 +415,74 @@ TEST(FieldArraysTest, RefusesBytesThatBreakARule) {
 TEST(FieldArraysTest, RefusesARegionOfMoreThan32Lobes) {
   testing::RegionSpec region;
   region.lobes.assign(33, {.weight = 1.0F / 33});
-  const auto arrays = FieldArrays::Read(testing::OneRegionField(region));
+  const auto arrays =
+      FieldArrays::Read(testing::OneRegionField(region), openpgl::kMaxKappa);
   ASSERT_FALSE(arrays.has_value());
   EXPECT_NE(arrays.error().message().find("region 0: its 33 lobes"),
             std::string::npos)
       << arrays.error().message();
+}
+
+// Open PGL holds a lobe's width as a float mean cosine, and clamps it at the
+// mean cosine of its maximum κ. Near 1 the floats lie far apart, so the
+// narrowest lobes that Open PGL trains toward a point light have a κ a little
+// above the bridge's maximum. Read keeps them.
+TEST(FieldArraysTest, ReadsTheNarrowestLobesThatOpenPglTrains) {
+  auto field = openpgl::Field::Create(
+      {Pointf<World>(0, 0, 0), Pointf<World>(10, 3, 10)});
+  ASSERT_TRUE(field.has_value()) << field.error().message();
+  for (unsigned seed = 1; seed <= 3; ++seed) {
+    ASSERT_TRUE(field->Train(TowardAPointLight(200'000, seed)).has_value());
+  }
+  const auto bytes = field->Export();
+  ASSERT_TRUE(bytes.has_value()) << bytes.error().message();
+
+  const auto arrays = FieldArrays::Read(*bytes, openpgl::kMaxKappa);
+  ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
+  float narrowest = 0;
+  for (const Lobe& lobe : arrays->View().lobes) {
+    narrowest = std::max(narrowest, lobe.kappa);
+  }
+  EXPECT_GT(narrowest, openpgl::kMaxKappa);
+}
+
+// A lobe wider than the maximum that Read is given is refused, and the error
+// names both numbers.
+TEST(FieldArraysTest, RefusesAKappaAboveTheMaximumItIsGiven) {
+  const auto arrays = FieldArrays::Read(TwoRegions(), 500);
+  ASSERT_FALSE(arrays.has_value());
+  EXPECT_EQ(arrays.error().code(), ErrorCode::kInvalidArgument);
+  EXPECT_NE(arrays.error().message().find(
+                "lobe 2: its kappa 1000 is above the maximum 500"),
+            std::string::npos)
+      << arrays.error().message();
+}
+
+// A lobe of κ 322,638.78, the one that Open PGL writes at the mean cosine
+// where it clamps a κ of 320,000 (see ReadsTheNarrowestLobesThatOpenPglTrains),
+// is read.
+TEST(FieldArraysTest, ReadsALobeAsNarrowAsOpenPglMakesIt) {
+  testing::RegionSpec region;
+  region.lobes = {{.weight = 1, .kappa = 322'638.78F}};
+  const auto arrays =
+      FieldArrays::Read(testing::OneRegionField(region), openpgl::kMaxKappa);
+  ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
+  EXPECT_EQ(arrays->View().lobes.front().kappa, 322'638.78F);
+}
+
+// A distance of 0 and an infinite one are read: Open PGL writes 0 for a lobe
+// whose distance it has not learned, and turns neither.
+TEST(FieldArraysTest, ReadsDistancesOf0AndInfinity) {
+  std::vector<std::byte> bytes = TwoRegions();
+  ChangeLobe(bytes, 1, [](auto& lobe) { lobe.distance = 0; });
+  ChangeLobe(bytes, 2, [](auto& lobe) {
+    lobe.distance = std::numeric_limits<float>::infinity();
+  });
+  const auto arrays = FieldArrays::Read(bytes, openpgl::kMaxKappa);
+  ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
+  EXPECT_EQ(arrays->View().lobes[1].distance.Value(), 0.0F);
+  EXPECT_EQ(arrays->View().lobes[2].distance.Value(),
+            std::numeric_limits<float>::infinity());
 }
 
 }  // namespace

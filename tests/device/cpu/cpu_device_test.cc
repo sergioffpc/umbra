@@ -255,7 +255,8 @@ TEST(CpuDeviceMemoryTest, CountsTheGuidingFieldWithTheFilmsUntilTheNextCommit) {
           .has_value());
   const auto bytes = field->Export();
   ASSERT_TRUE(bytes.has_value()) << bytes.error().message();
-  const auto arrays = render::backend::guiding::FieldArrays::Read(*bytes);
+  const auto arrays = render::backend::guiding::FieldArrays::Read(
+      *bytes, base::bridge::openpgl::kMaxKappa);
   ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
   const LeaningTriangle scene;
   CpuDevice device(base::identity::NumaNode{0});

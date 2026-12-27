@@ -245,6 +245,9 @@ learns from which directions light reaches each part of a scene (`field.h`).
   `quantity`.
 - A field is created on the bounds of the scene. Each set of samples trains
   it, and a second set refines what the first taught.
+- The narrowest lobes that a field trains have a κ of about `kMaxKappa`,
+  which the bridge sets on each field: Open PGL's default,
+  `PGL_VMM_MAX_KAPPA`.
 - Open PGL trains in its deterministic mode, eight lanes wide, on the
   process's oneTBB threads. The same samples then give a field that answers
   the same, whatever their order and the number of threads.
@@ -264,7 +267,8 @@ The field is bytes, and not types of the bridge, since the render backend, a
 device's memory and the parts of `contract` that a device reads stand on no
 bridge (`forge/modules.py`). Bytes cross the network, and are copied into a
 device's memory, as they are. The render backend checks the layout from the
-bytes themselves (`include/umbra/render/backend/guiding/field_arrays.h`).
+bytes themselves (`include/umbra/render/backend/guiding/field_arrays.h`). Its
+caller hands it `kMaxKappa`, and it refuses a lobe narrower than that allows.
 
 ## Formats and network
 

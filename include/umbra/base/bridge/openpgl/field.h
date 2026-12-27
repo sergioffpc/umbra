@@ -87,6 +87,16 @@ struct Sample {
   quantity::Meters<float> distance{0};
 };
 
+// The largest κ, the width of a lobe, that Create sets a field to train: Open
+// PGL's default, PGL_VMM_MAX_KAPPA. A lobe of this κ holds most of its light
+// within about a tenth of a degree of its mean. Open PGL keeps a lobe's width
+// as a float, the mean cosine of the lobe's directions, and stops that mean
+// cosine at the one of this κ. κ grows as 1 / (1 − mean cosine), and near 1
+// the floats lie 6 parts in 100 million apart. So the κ that Open PGL writes
+// for its narrowest lobes may lie a few percent above this one: 322,638.78
+// where it stops.
+inline constexpr float kMaxKappa = 320'000;
+
 // A guiding field that Open PGL trains, released when it is destroyed. One call
 // at a time may use it.
 class UMBRA_OWNER Field {

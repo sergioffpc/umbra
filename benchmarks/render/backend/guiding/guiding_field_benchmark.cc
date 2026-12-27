@@ -172,7 +172,8 @@ void BM_GuidingFieldRead(benchmark::State& state) {
     state.SkipWithError("Open PGL cannot train the field");
     return;
   }
-  const auto arrays = FieldArrays::Read(fixture->bytes);
+  const auto arrays =
+      FieldArrays::Read(fixture->bytes, base::bridge::openpgl::kMaxKappa);
   if (!arrays.has_value()) {
     state.SkipWithError(std::string(arrays.error().message()));
     return;
