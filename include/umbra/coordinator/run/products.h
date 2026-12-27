@@ -67,6 +67,11 @@ struct ProductPlace {
 ProductsOf(const base::bridge::usd::SettingsPrim& settings,
            const ProductPlace& place);
 
+// Whether the frame of `settings` is guided, as their umbra:pathGuiding says.
+// Fails as contract::product::PathGuidingOf does.
+[[nodiscard]] std::expected<contract::product::PathGuiding, base::core::Error>
+PathGuidingOf(const base::bridge::usd::SettingsPrim& settings);
+
 }  // namespace umbra::coordinator::run
 
 UMBRA_ASSUME_NONNULL_END

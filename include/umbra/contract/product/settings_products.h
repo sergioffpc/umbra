@@ -90,6 +90,25 @@ struct AuthoredSamples {
   std::int32_t value = 0;
 };
 
+// How a RenderSettings prim authors umbra:pathGuiding.
+enum class GuidingAuthored : std::uint8_t {
+  // No value: the attribute is absent, or declared without one.
+  kNo,
+  // A bool.
+  kBool,
+  // A value of another type, which PathGuidingOf refuses.
+  kOtherType,
+};
+
+// umbra:pathGuiding as a RenderSettings prim authors it at the time code
+// read. Nothing checks it here.
+struct AuthoredGuiding {
+  // Whether the value is authored, and whether as a bool.
+  GuidingAuthored authored = GuidingAuthored::kNo;
+  // The bool when authored is kBool: kOn for true.
+  PathGuiding value = PathGuiding::kOn;
+};
+
 // How the image of one prim is framed: the attributes that a RenderProduct and
 // a RenderSettings prim both have, those of UsdRenderSettingsBase. Each value
 // is the prim's own where it authors one, else that of its settings, else
@@ -225,6 +244,12 @@ struct SettingsProducts {
 // - a data window holds no pixel.
 [[nodiscard]] std::expected<SettingsProducts, base::core::Error> ProductsOf(
     const SettingsDescription& settings, const ProductNaming& naming);
+
+// Whether a frame is guided, as the RenderSettings prim at `path` authors
+// umbra:pathGuiding, `authored`: on unless it authors false. Fails with
+// kInvalidArgument, naming the prim, when the value is not a bool.
+[[nodiscard]] std::expected<PathGuiding, base::core::Error> PathGuidingOf(
+    const AuthoredGuiding& authored, std::string_view path);
 
 }  // namespace umbra::contract::product
 

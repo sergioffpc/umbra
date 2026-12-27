@@ -70,7 +70,7 @@ class Scene {
   // See ReadRenderSettings.
   [[nodiscard]] std::expected<SettingsPrim, core::Error> ReadSettings(
       std::string_view path, std::optional<quantity::TimeCode> time_code,
-      std::string_view samples_name) const;
+      std::string_view samples_name, std::string_view guiding_name = {}) const;
 
   // The stage's timeCodesPerSecond: how many time codes make one second.
   [[nodiscard]] quantity::TimeCodesPerSecond time_codes_per_second() const;

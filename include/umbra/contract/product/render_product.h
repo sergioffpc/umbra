@@ -116,6 +116,22 @@ struct RenderVar {
 inline constexpr std::string_view kSamplesPerPixelName =
     "umbra:samplesPerPixel";
 
+// The attribute that turns path guiding off: a bool in umbra's namespace, on
+// a RenderSettings prim. Guiding is on when the attribute is not authored
+// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md). Only
+// the coordinator node reads it, and tells the render nodes.
+inline constexpr std::string_view kPathGuidingName = "umbra:pathGuiding";
+
+// Whether the bounces of a frame's paths follow a guiding field, which a
+// learning phase trains at the start of the frame
+// (include/umbra/contract/pass/learning.h).
+enum class PathGuiding : std::uint8_t {
+  // The frame learns a field, and renders guided by it. The fallback.
+  kOn,
+  // The bounces draw from the materials alone.
+  kOff,
+};
+
 // The message a render gives when nothing names its RenderSettings prim.
 // Neither the command line nor the stage's renderSettingsPrimPath named
 // one.
@@ -136,6 +152,10 @@ struct RenderProduct {
   std::string file;
   // The camera the product sees through.
   prim::CameraId camera{};
+  // The path of that camera's prim ("/cameras/main"). Products of one camera
+  // prim see the scene alike, whatever their framing, so a learning phase
+  // traces each camera prim once.
+  std::string camera_prim;
   // The image's size in pixels, width then height.
   std::array<std::int32_t, 2> resolution{};
   // A pixel's width over its height, above 0. It is 1 for square pixels.

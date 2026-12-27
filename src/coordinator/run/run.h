@@ -52,6 +52,9 @@ struct StageRead {
   std::string settings;
   // The products of each frame of the request, by the frame's index.
   ProductsByFrame products;
+  // Whether each frame is guided, by the frame's index, from its
+  // umbra:pathGuiding.
+  std::vector<contract::product::PathGuiding> guiding;
   // The stage's timeCodesPerSecond, which each frame's files record.
   base::quantity::TimeCodesPerSecond time_codes_per_second{0.0};
   // The stage identity, which a render node's stage identity must match.

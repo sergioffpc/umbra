@@ -131,6 +131,41 @@ TEST(SettingsProductsTest, RefusesSamplesThatAreNotAnIntAboveZero) {
             "/Render/settings: umbra:samplesPerPixel must be an int above 0");
 }
 
+// Path guiding is on unless the settings author umbra:pathGuiding false. A
+// value of another type is an error that names the prim.
+TEST(PathGuidingOfTest, IsOnUnlessAuthoredFalse) {
+  EXPECT_EQ(PathGuidingOf({}, "/Render/settings"), PathGuiding::kOn);
+  EXPECT_EQ(PathGuidingOf({.authored = GuidingAuthored::kBool,
+                           .value = PathGuiding::kOff},
+                          "/Render/settings"),
+            PathGuiding::kOff);
+  EXPECT_EQ(PathGuidingOf(
+                {.authored = GuidingAuthored::kBool, .value = PathGuiding::kOn},
+                "/Render/settings"),
+            PathGuiding::kOn);
+  const auto refused = PathGuidingOf(
+      {.authored = GuidingAuthored::kOtherType, .value = PathGuiding::kOn},
+      "/Render/settings");
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code(), base::core::ErrorCode::kInvalidArgument);
+  EXPECT_EQ(refused.error().message(),
+            "/Render/settings: umbra:pathGuiding must be a bool");
+}
+
+// Each product keeps the path of the camera prim it sees through: its own,
+// or, for the implicit product, the settings'.
+TEST(SettingsProductsTest, KeepsTheCameraPrim) {
+  SettingsDescription settings = OneProduct();
+  settings.products.at(0).camera = "/side";
+  const auto converted = ProductsOf(settings, kFrame12);
+  ASSERT_TRUE(converted.has_value()) << converted.error().message();
+  EXPECT_EQ(converted->products.at(0).camera_prim, "/side");
+  settings.products.clear();
+  const auto implicit = ProductsOf(settings, kFrame12);
+  ASSERT_TRUE(implicit.has_value()) << implicit.error().message();
+  EXPECT_EQ(implicit->products.at(0).camera_prim, "/camera");
+}
+
 // Settings that name no product imply one product of a half color var. It
 // is named after the scene and takes the settings' framing and samples.
 TEST(SettingsProductsTest, SettingsWithNoProductsImplyOneColorProduct) {

@@ -49,6 +49,14 @@ struct AuthoredValue {
   T value{};
 };
 
+// A switch that a prim authors as a bool.
+enum class Toggle : std::uint8_t {
+  // false.
+  kOff,
+  // true.
+  kOn,
+};
+
 // Whether what moves during the exposure is blurred
 // (include/umbra/render/frontend/delegate/motion.h). It is the prim's
 // disableMotionBlur, inverted.
@@ -142,6 +150,9 @@ struct SettingsPrim {
   // The settings' samples per pixel, from the attribute their reader names.
   // A product's own samples per pixel take precedence.
   AuthoredValue<std::int32_t> samples_per_pixel;
+  // The settings' switch of path guiding, from the attribute their reader
+  // names. kNo when the reader names none.
+  AuthoredValue<Toggle> path_guiding;
   // The settings' products, in their order; empty when they name none.
   std::vector<SettingsProduct> products;
 };
