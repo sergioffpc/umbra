@@ -806,8 +806,8 @@ TEST_F(CpuPathTracerTest, IsTheSameImageWhateverTheImageTileSize) {
 
 // The image is the same in every image tile order: a pixel draws its samples by
 // its own position and pass, whichever thread renders it, and whenever. The
-// case renders one scene in rows, in a spiral and along a Hilbert path, with
-// image tiles of 7 pixels, which do not divide the image.
+// case renders one scene row after row, in a spiral and along a Hilbert path,
+// with image tiles of 7 pixels, which do not divide the image.
 TEST_F(CpuPathTracerTest, IsTheSameImageInEveryImageTileOrder) {
   Stage stage;
   stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
@@ -815,15 +815,15 @@ TEST_F(CpuPathTracerTest, IsTheSameImageInEveryImageTileOrder) {
   const View view{
       .placed = InWorld::Translation(0.0, 0.0, 4.0) * Turn(0.0, kPi / 3.0),
   };
-  const std::vector<float> rows =
-      stage.Render(view, 40, 10, 7, contract::product::ImageTileOrder::kRows);
-  EXPECT_THAT(rows, testing::Contains(testing::Gt(0.0F)));
+  const std::vector<float> scanline = stage.Render(
+      view, 40, 10, 7, contract::product::ImageTileOrder::kScanline);
+  EXPECT_THAT(scanline, testing::Contains(testing::Gt(0.0F)));
   for (const contract::product::ImageTileOrder order :
        {contract::product::ImageTileOrder::kHilbert,
         contract::product::ImageTileOrder::kSpiral}) {
     SCOPED_TRACE(contract::product::ImageTileOrderLabel(order));
     EXPECT_THAT(stage.Render(view, 40, 10, 7, order),
-                testing::Pointwise(testing::FloatNear(1e-5F), rows));
+                testing::Pointwise(testing::FloatNear(1e-5F), scanline));
   }
 }
 

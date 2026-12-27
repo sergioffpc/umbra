@@ -291,7 +291,7 @@ std::expected<ImageTileOrder, base::core::Error> ImageTileOrderOf(
   }
   constexpr std::array kOrders{
       ImageTileOrder::kHilbert,
-      ImageTileOrder::kRows,
+      ImageTileOrder::kScanline,
       ImageTileOrder::kSpiral,
   };
   const auto* const named =
@@ -303,7 +303,7 @@ std::expected<ImageTileOrder, base::core::Error> ImageTileOrderOf(
   }
   return std::unexpected(base::core::Error(
       base::core::ErrorCode::kInvalidArgument,
-      std::format("render settings {}: {} must be hilbert, rows or spiral",
+      std::format("render settings {}: {} must be hilbert, scanline or spiral",
                   settings_path, kImageTileOrderName)));
 }
 

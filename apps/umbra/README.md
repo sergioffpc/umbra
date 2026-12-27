@@ -322,7 +322,7 @@ The scene says what to render in prims of the types that OpenUSD's
   | Value | The path | For |
   | --- | --- | --- |
   | `hilbert`, the default | a Hilbert curve, which goes from each image tile to one beside it | the fewest texture reads in most scenes |
-  | `rows` | row after row, from the top | a landscape, whose textures lie in bands |
+  | `scanline` | row after row, from the top | a landscape, whose textures lie in bands |
   | `spiral` | from the middle outwards | seeing the middle of the image first |
 
   The image is the same with each order. Only the time changes. umbra refuses

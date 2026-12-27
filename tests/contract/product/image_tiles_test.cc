@@ -85,7 +85,7 @@ const std::vector<std::pair<ImageTileOrder, std::string>>& Orders() {
   static const auto* const kOrders =
       new std::vector<std::pair<ImageTileOrder, std::string>>{
           {ImageTileOrder::kHilbert, "hilbert"},
-          {ImageTileOrder::kRows, "rows"},
+          {ImageTileOrder::kScanline, "scanline"},
           {ImageTileOrder::kSpiral, "spiral"},
   };
   return *kOrders;
@@ -94,7 +94,7 @@ const std::vector<std::pair<ImageTileOrder, std::string>>& Orders() {
 // Rows go from the top, left to right, as ADR 0088 draws them.
 TEST(NumberImageTilesTest, NumbersRowsFromTheTopLeftToRight) {
   EXPECT_EQ(
-      DrawnNumbers(4, 4, ImageTileOrder::kRows),
+      DrawnNumbers(4, 4, ImageTileOrder::kScanline),
       (std::vector<std::vector<std::int32_t>>{
           {1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}, {13, 14, 15, 16}}));
 }
@@ -149,7 +149,7 @@ TEST(NumberImageTilesTest, CutsTheLastImageTilesAtTheEdges) {
   const PixelWindow window{.first = {0, 0}, .end = {20, 10}};
   std::multiset<std::pair<std::int32_t, std::int32_t>> sizes;
   for (const PixelWindow& image_tile :
-       NumberImageTiles(window, {8, 8}, ImageTileOrder::kRows)) {
+       NumberImageTiles(window, {8, 8}, ImageTileOrder::kScanline)) {
     sizes.emplace(image_tile.width(), image_tile.height());
   }
   EXPECT_EQ(sizes, (std::multiset<std::pair<std::int32_t, std::int32_t>>{

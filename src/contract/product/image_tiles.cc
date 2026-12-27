@@ -396,7 +396,7 @@ std::vector<Cell> CellsInOrder(const Grid& grid, ImageTileOrder order) {
   switch (order) {
     case ImageTileOrder::kHilbert:
       return HilbertPath(grid).Walk();
-    case ImageTileOrder::kRows:
+    case ImageTileOrder::kScanline:
       return RowCells(grid);
     case ImageTileOrder::kSpiral:
       return Spiral(grid).Walk();
@@ -410,8 +410,8 @@ std::string_view ImageTileOrderLabel(ImageTileOrder order) {
   switch (order) {
     case ImageTileOrder::kHilbert:
       return "hilbert";
-    case ImageTileOrder::kRows:
-      return "rows";
+    case ImageTileOrder::kScanline:
+      return "scanline";
     case ImageTileOrder::kSpiral:
       return "spiral";
   }

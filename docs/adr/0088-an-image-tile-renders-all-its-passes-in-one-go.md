@@ -220,11 +220,11 @@ The numbers follow one of three paths. Code names them by an enum,
 | Value | Enumerator | The path | For |
 | --- | --- | --- | --- |
 | `hilbert`, the default | `kHilbert` | a Hilbert curve, which stays close to where it was | the fewest reads in most scenes |
-| `rows` | `kRows` | row after row, from the top | a landscape, whose textures lie in bands |
+| `scanline` | `kScanline` | row after row, from the top | a landscape, whose textures lie in bands |
 | `spiral` | `kSpiral` | from the center outwards | seeing the middle of the image first |
 
 ```text
- hilbert             rows                spiral
+ hilbert             scanline            spiral
   1  2 15 16          1  2  3  4          7  8  9 10
   4  3 14 13          5  6  7  8          6  1  2 11
   5  8  9 12          9 10 11 12          5  4  3 12

@@ -2781,7 +2781,7 @@ TEST_F(CoordinatorNodeTest, RefusesAnImageTileOrderOtherThanTheThree) {
   EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kInvalidArgument);
   EXPECT_EQ(figures.error().message(),
             "render settings /Render/final: umbra:imageTileOrder must be "
-            "hilbert, rows or spiral");
+            "hilbert, scanline or spiral");
 }
 
 // A render node that cannot open the scene at the run's path leaves instead of

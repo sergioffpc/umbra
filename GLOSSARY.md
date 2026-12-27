@@ -164,7 +164,7 @@ tile for a batch
 
 **Image tile order**:
 The image tile order is the path along which the image tiles of a data window
-are numbered: a Hilbert curve (`hilbert`, the default), row after row (`rows`),
+are numbered: a Hilbert curve (`hilbert`, the default), row after row (`scanline`),
 or from the middle outwards (`spiral`). A CPU device hands its threads runs of
 consecutive numbers, and each thread renders its run in order. The stage chooses it with `umbra:imageTileOrder` on its render
 settings. The coordinator node reads it, and each render node gets it with the

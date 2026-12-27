@@ -308,7 +308,7 @@ could flicker. The kind belongs to the run, as its scene does
 along a path, and its threads take runs of consecutive numbers. The path decides
 which image tiles render one after another, and so which textures a device
 needs at once. The stage chooses it with `umbra:imageTileOrder` on its render
-settings: `hilbert`, the default, `rows` or `spiral`
+settings: `hilbert`, the default, `scanline` or `spiral`
 ([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)). The
 coordinator node reads it, refuses any other value before the run begins, and
 sends it to each render node with the run (`kRun`). The render node gives it to

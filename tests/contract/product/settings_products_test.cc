@@ -290,7 +290,7 @@ TEST(ConformPolicyOfTest, ReadsEachTokenAndFallsBackToExpand) {
 // The three image tile orders, and their names in umbra:imageTileOrder.
 constexpr std::array<std::pair<ImageTileOrder, std::string_view>, 3> kOrders{{
     {ImageTileOrder::kHilbert, "hilbert"},
-    {ImageTileOrder::kRows, "rows"},
+    {ImageTileOrder::kScanline, "scanline"},
     {ImageTileOrder::kSpiral, "spiral"},
 }};
 

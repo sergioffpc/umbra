@@ -31,7 +31,7 @@
 // chooses the path with umbra:imageTileOrder on its RenderSettings prim. These
 // are the three paths, on a window of 4 × 4 image tiles, numbered from 1:
 //
-//    hilbert             rows                spiral
+//    hilbert             scanline            spiral
 //     1  2 15 16          1  2  3  4          7  8  9 10
 //     4  3 14 13          5  6  7  8          6  1  2 11
 //     5  8  9 12          9 10 11 12          5  4  3 12
@@ -45,7 +45,7 @@
 //   https://github.com/jakubcerveny/gilbert, 2018). It halves the window's
 //   longer side, and gives each half an even number of image tiles where it
 //   can, so that the path can go on from one half into the next.
-// - rows go row after row, from the top, each from left to right.
+// - scanline goes row after row, from the top, each from left to right.
 // - spiral starts at the image tile in the middle, and goes around it
 //   clockwise, ever further out. On a window that is not square, the spiral
 //   skips the places beyond the window.
@@ -87,7 +87,7 @@ enum class ImageTileOrder : std::uint8_t {
   // A generalized Hilbert curve, from the top left image tile. The default.
   kHilbert,
   // Row after row, from the top, each from left to right.
-  kRows,
+  kScanline,
   // From the image tile in the middle outwards, clockwise.
   kSpiral,
 };
@@ -95,8 +95,8 @@ enum class ImageTileOrder : std::uint8_t {
 // The attribute of a RenderSettings prim that chooses the image tile order.
 inline constexpr std::string_view kImageTileOrderName = "umbra:imageTileOrder";
 
-// The value of umbra:imageTileOrder that names `order`: "hilbert", "rows" or
-// "spiral".
+// The value of umbra:imageTileOrder that names `order`: "hilbert", "scanline"
+// or "spiral".
 [[nodiscard]] std::string_view ImageTileOrderLabel(ImageTileOrder order);
 
 // The image tiles of `window`, numbered in `order`: the image tile numbered n

@@ -375,12 +375,12 @@ TEST(RenderSettingsTest, ImageTileOrderIsAWordByTheNameGiven) {
   const auto token = read(R"usda(#usda 1.0
 def RenderSettings "settings"
 {
-    uniform token umbra:imageTileOrder = "rows"
+    uniform token umbra:imageTileOrder = "scanline"
 }
 )usda",
                           kOrder);
   EXPECT_EQ(token.authored, Authored::kValue);
-  EXPECT_EQ(token.value, "rows");
+  EXPECT_EQ(token.value, "scanline");
   const auto text = read(R"usda(#usda 1.0
 def RenderSettings "settings"
 {
@@ -402,7 +402,7 @@ def RenderSettings "settings"
   EXPECT_EQ(read(R"usda(#usda 1.0
 def RenderSettings "settings"
 {
-    uniform token umbra:imageTileOrder = "rows"
+    uniform token umbra:imageTileOrder = "scanline"
 }
 )usda",
                  {})
