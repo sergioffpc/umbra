@@ -5,10 +5,12 @@
 // on (docs/adr/0004-render-devices.md). A device is a group of CPU cores with
 // their own memory, or a GPU (include/umbra/device/pipeline/device.h).
 //
-// There are two texts:
+// There are three texts:
 //
 // - the output of `umbra devices`, which lists every device with the hardware
 //   behind it;
+// - the same list for a program, from `umbra devices --json`: the names and
+//   kinds of the devices, and why umbra cannot use the other GPUs;
 // - the devices in the start block, the first lines of a render
 //   (docs/adr/0002-cli-diagnostics-on-stderr.md).
 //
@@ -33,6 +35,7 @@
 #include <string>
 
 #include "devices.h"
+#include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -51,6 +54,20 @@ namespace umbra::devices {
 // A GPU that umbra cannot use is named "-", with the reason. The line
 // "gpu   none" stands for no GPU at all. Each line ends with a newline.
 [[nodiscard]] std::string FormatHardware(const Hardware& hardware);
+
+// The object of `umbra devices --json`:
+//
+//   {"devices":[{"name":"cpu0","kind":"cpu"},{"name":"gpu0","kind":"gpu"}],
+//    "unusable_gpus":[{"name":"NVIDIA GeForce RTX 4090",
+//                      "reason":"older than sm_120"}],
+//    "gpu_error":null}
+//
+// `devices` holds those that --devices can name, in the order of RenderDevices.
+// `unusable_gpus` holds the GPUs that umbra cannot use. The name of one that
+// the CUDA runtime cannot describe is "". `gpu_error` says why umbra could not
+// look for GPUs, such as a missing driver, and is null when it could.
+[[nodiscard]] base::bridge::json::Object HardwareObject(
+    const Hardware& hardware);
 
 // The lines of the start block, one per device in `chosen`. `umbra render` and
 // `umbra join` show them under umbra's version:

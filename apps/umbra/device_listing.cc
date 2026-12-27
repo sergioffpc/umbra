@@ -19,7 +19,9 @@
 //    c. a line with the driver, CUDA and OptiX versions.
 //
 //    An unusable GPU gets one line, named "-", with the reason.
-// 3. The start block gets one line per chosen device. The line holds a CPU
+// 3. The object for programs has the devices of RenderDevices by name, and the
+//    unusable GPUs with the reason of step 2.
+// 4. The start block gets one line per chosen device. The line holds a CPU
 //    node's model and threads, or a GPU's name and memory.
 //
 // Every detail line is indented to the width of the name column.
@@ -38,10 +40,12 @@
 #include <vector>
 
 #include "devices.h"
+#include "umbra/base/bridge/json/json.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/gpu/module_abi.h"
 
@@ -277,6 +281,22 @@ std::string DeviceSummary(const Hardware& hardware,
              : std::format("{}, {}", gpu->name, gpu->memory_bytes);
 }
 
+// The GPUs that umbra cannot use, each with its name and why, for
+// HardwareObject.
+base::bridge::json::Array UnusableGpus(const GpuDevices& gpus) {
+  base::bridge::json::Array unusable;
+  for (const GpuDevice& gpu : gpus.gpus) {
+    if (gpu.usability == GpuUsability::kUsable) {
+      continue;
+    }
+    unusable.emplace_back(base::bridge::json::Object{
+        {.name = "name", .value = gpu.name},
+        {.name = "reason", .value = UnusableReason(gpu, gpus)},
+    });
+  }
+  return unusable;
+}
+
 }  // namespace
 
 std::string FormatHardware(const Hardware& hardware) {
@@ -286,6 +306,32 @@ std::string FormatHardware(const Hardware& hardware) {
   }
   AppendGpus(hardware, text);
   return text;
+}
+
+base::bridge::json::Object HardwareObject(const Hardware& hardware) {
+  base::bridge::json::Array devices;
+  for (const RenderDevice& device : RenderDevices(hardware)) {
+    devices.emplace_back(base::bridge::json::Object{
+        {.name = "name", .value = device.name},
+        {
+            .name = "kind",
+            .value =
+                std::string(contract::metric::DeviceKindName(device.kind())),
+        },
+    });
+  }
+  base::bridge::json::Array unusable;
+  base::bridge::json::Value error(nullptr);
+  if (hardware.gpus.has_value()) {
+    unusable = UnusableGpus(*hardware.gpus);
+  } else {
+    error = std::string(hardware.gpus.error().message());
+  }
+  return {
+      {.name = "devices", .value = std::move(devices)},
+      {.name = "unusable_gpus", .value = std::move(unusable)},
+      {.name = "gpu_error", .value = std::move(error)},
+  };
 }
 
 std::string FormatRenderDevices(const Hardware& hardware,

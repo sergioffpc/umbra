@@ -431,6 +431,22 @@ A device is one of two things:
 `umbra devices` lists every NUMA node and every GPU. It says which GPUs
 umbra can use.
 
+`umbra devices --json` prints the list as one line of JSON, for a script. Here
+is the line of a machine with one GPU that umbra can use and one that it cannot:
+
+```json
+{"devices":[{"name":"cpu0","kind":"cpu"},{"name":"gpu0","kind":"gpu"}],"unusable_gpus":[{"name":"NVIDIA GeForce RTX 4090","reason":"older than sm_120"}],"gpu_error":null}
+```
+
+- `devices` holds the devices that `--devices` can name. `kind` is `cpu` or
+  `gpu`.
+- `unusable_gpus` holds the GPUs that umbra cannot use, each with the reason.
+  The name is empty when it cannot be read.
+- `gpu_error` says why umbra could not look for GPUs, as on a machine without
+  the NVIDIA driver. It is `null` when umbra could.
+
+The exit status is 0 in all these cases.
+
 **A run renders on CPUs or on GPUs, never on both.** The two do not render
 quite alike, for example at the edge of a hair. A frame that both rendered
 could show a seam, and a movie could flicker. `--devices` says which kind, and

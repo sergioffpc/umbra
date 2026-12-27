@@ -297,7 +297,7 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
   if (command.name() == "encode") {
     return umbra::commands::Encode(command);
   }
-  return umbra::commands::ListDevices();
+  return umbra::commands::ListDevices(command);
 }
 
 }  // namespace
