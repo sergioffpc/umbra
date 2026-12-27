@@ -2,8 +2,9 @@
 // Copyright The Umbra Authors
 //
 // A guiding field, trained by Open PGL from the samples of bounces, and given
-// back as plain bytes. This file owns what a guiding field is and how it
-// learns.
+// back as plain bytes. This file owns what path guiding is and how a field
+// learns. What a field is, its regions and its lobes, and how a bounce reads
+// it, belong to include/umbra/render/backend/guiding/guiding_field.h.
 //
 // The problem. A path tracer follows a path of light backward, from the camera
 // into the scene. At each bounce it picks the next direction from the material
@@ -15,25 +16,10 @@
 // ways more often. The image converges to the same result, with less noise.
 //
 // The field. What path guiding learns is the guiding field. It splits the box
-// of the scene into regions, by a tree that halves a box on one axis at a time.
-// Each region holds a few lobes. A lobe is a bump of directions around one
-// direction: wide when light comes from much of the sky around the region,
-// narrow when it comes from one small bright spot. A floor lit through a
-// window, seen from the side:
-//
-//            window
-//            ▒▒▒▒
-//              ╲      ╱ ╲  a narrow lobe toward the window,
-//               ╲    ╱   ╲ and a wide one toward the bright wall
-//                ╲  ╱     ╲
-//   ───────────── ● ────────── floor
-//              a region's point
-//
-// For a point and a direction, the field gives a density per steradian: how
-// often a bounce from the point goes that way. A field that sends bounces
-// evenly in every direction has the density 1/(4π) everywhere.
-// include/umbra/render/backend/density/density.h says what a density and a
-// steradian are.
+// of the scene into regions, and each region holds a few lobes, bumps of the
+// directions that light comes from. For a point and a direction, the field
+// gives a density per steradian: how often a bounce from the point goes that
+// way.
 //
 // Samples. The field learns from samples. Each says, of one bounce, where it
 // was, which way it went, how much light came back from there, how likely that
@@ -54,7 +40,9 @@
 // order may differ from one training to the next, so two fields are compared by
 // their answers, and not by their bytes. Open PGL's training also depends on
 // the width of the processor's vector instructions. So the bridge always trains
-// eight lanes wide, which every CPU that umbra runs on has.
+// eight lanes wide, which every CPU that umbra runs on has. The render backend
+// reads and checks the bytes
+// (include/umbra/render/backend/guiding/field_arrays.h).
 
 #pragma once
 
@@ -76,6 +64,9 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::bridge::openpgl {
+
+// Open PGL's own reading of a trained field (distribution.h).
+class Distribution;
 
 // What one bounce of a path saw: the light that reached a point of a surface
 // from one direction. Every number is finite.
@@ -128,6 +119,9 @@ class UMBRA_OWNER Field {
       const;
 
  private:
+  // A distribution reads Open PGL's field, once it has learned.
+  friend class Distribution;
+
   // How far the field has learned.
   enum class State : std::uint8_t {
     // No training has succeeded: there is nothing to read.

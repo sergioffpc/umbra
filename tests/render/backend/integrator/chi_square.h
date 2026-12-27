@@ -79,7 +79,7 @@
 //
 //   α' = 1 − ᵐ√(1 − α)
 //
-// For α = 1% and m = 16, α' is 0.063%. This file states α and m once, for every
+// For α = 1% and m = 18, α' is 0.056%. This file states α and m once, for every
 // chi-square test of the suite.
 //
 // Sources:
@@ -126,7 +126,7 @@ inline constexpr double kSignificance = 0.01;
 // only those give false alarms. Šidák's correction shares α among them. A
 // number larger than the count only makes each test a little less strict. A
 // number smaller than the count would give more false alarms than α.
-inline constexpr int kChiSquareTests = 16;
+inline constexpr int kChiSquareTests = 18;
 
 // The fewest samples that a cell must expect to stay a cell of its own. The
 // test joins the cells that expect fewer into one.

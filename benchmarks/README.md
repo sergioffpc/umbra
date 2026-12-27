@@ -139,6 +139,7 @@ executable, in `bin/` of the build tree, named by its path:
 |---|---|
 | `umbra_network_transport_benchmarks` | messages between two machines of a cluster |
 | `umbra_network_service_benchmarks` | a render node's heartbeats while its films cross a slow link |
+| `umbra_render_backend_guiding_benchmarks` | reading a guiding field, against Open PGL's own code |
 | `umbra_render_frontend_session_benchmarks` | opening a scene and its first sync |
 | `umbra_device_pipeline_benchmarks` | the merge of the devices' films, and how devices share the work |
 | `umbra_device_cpu_benchmarks` | the commits and renders of a CPU device |

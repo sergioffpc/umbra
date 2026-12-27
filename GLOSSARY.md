@@ -1169,8 +1169,16 @@ _Owner:_ `include/umbra/base/bridge/openpgl/field.h`
 **Guiding field**:
 A guiding field is what path guiding learns: the scene split into regions,
 each with a few lobes of the directions that light comes from. It gives a
-density per steradian for a point and a direction.
-_Owner:_ `include/umbra/base/bridge/openpgl/field.h`
+density per steradian for a point and a direction, and draws directions with
+that density.
+_Owner:_ `include/umbra/render/backend/guiding/guiding_field.h`
+
+**Lobe**:
+A lobe is a bump of directions around one direction, its mean: dense toward
+the mean, and thinner the farther a direction turns away. A guiding field's
+lobes are von Mises-Fisher lobes, whose width a number κ sets. A BSDF's lobes
+are the directions into which a surface sends much of its light.
+_Owner:_ `include/umbra/render/backend/guiding/guiding_field.h`
 
 **Infinite emitter**:
 An infinite emitter is a distant light or a dome, so far away that every point

@@ -62,6 +62,11 @@ let wire allOf(isExpansionInFileMatching("/umbra/network/protocol/protocol[.]h$"
 let capability allOf(isExpansionInFileMatching("/umbra/device/gpu/module_abi[.]h$"), hasAnyName("major", "minor"))
 # A prim's id of any kind, erased to its number to name it in a message.
 let erased allOf(isExpansionInFileMatching("/umbra/device/memory/(id_table|held_prims)[.]h$"), hasAnyName("id", "key"))
-let excepted anyOf(wrapped, uniform, cosine, spectral, ratio, film, any, bits, hydra, system, wire, capability, erased)
+# A guiding field's numbers, as Open PGL lays them out: a lobe's κ and the
+# spread that κ gives, which have no unit, and a node's split, a coordinate on
+# the axis it cuts as a point's x is, beside its packed bits. Also the uniform
+# numbers that choose a region and a lobe, each a fraction of an interval.
+let guiding allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/(guiding_field|field_layout)[.]h$"), hasAnyName("kappa", "spread", "split", "split_", "bits", "bits_", "uniform", "rest"))
+let excepted anyOf(wrapped, uniform, cosine, spectral, ratio, film, any, bits, hydra, system, wire, capability, erased, guiding)
 match fieldDecl(hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr()))).bind("umbra-raw-arithmetic")
 match parmVarDecl(hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr())), unless(hasAncestor(functionDecl(anyOf(cxxMethodDecl(isOverride()), isExternC(), hasAnyOverloadedOperatorName("++", "--")))))).bind("umbra-raw-arithmetic")

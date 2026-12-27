@@ -6,6 +6,7 @@ find_package(openpgl 0.7.1 CONFIG REQUIRED)
 umbra_add_bridge(
   openpgl
   SOURCES
+  distribution.cc
   field.cc
   openpgl.cc
   DEPENDS

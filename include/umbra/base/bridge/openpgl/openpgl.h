@@ -4,7 +4,10 @@
 // The bridge to Open PGL, Intel's Open Path Guiding Library. It learns from
 // which directions light reaches each part of a scene, and so tells a path
 // tracer where to send its bounces. What it learns is a guiding field, which
-// include/umbra/base/bridge/openpgl/field.h explains and trains.
+// include/umbra/render/backend/guiding/guiding_field.h explains.
+// include/umbra/base/bridge/openpgl/field.h trains it, and
+// include/umbra/base/bridge/openpgl/distribution.h reads it with Open PGL's
+// own code.
 //
 // What the bridge adds. Open PGL is a C library. It hands out objects that
 // someone has to release, and prints its errors to the standard output, where

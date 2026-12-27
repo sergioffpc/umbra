@@ -601,6 +601,7 @@ its headers. In the order of the drawing:
 | `render/backend/pixel` | Where in a pixel each sample lands, and how a batch of samples goes into the device film. | [src/render/backend/pixel/README.md](../src/render/backend/pixel/README.md) |
 | `render/backend/light` | The lights: where a ray meets one, how a point on one is drawn, how much light it sends, and how often it is chosen. The table of the lights is made by host code, at each commit. | [src/render/backend/light/README.md](../src/render/backend/light/README.md) |
 | `render/backend/material` | How a surface scatters light. It finds the one base color of a material network, at each commit, and holds the BSDF of a matte surface, which shades every surface. | [src/render/backend/material/README.md](../src/render/backend/material/README.md) |
+| `render/backend/guiding` | The reader of a guiding field, which Open PGL trains: the region of a point, the density of a direction there, and a direction drawn from it. Host code checks the field's bytes once, before any device reads them. It stands on no bridge. | [src/render/backend/guiding/README.md](../src/render/backend/guiding/README.md) |
 | `render/backend/integrator` | How a path becomes light: the light at each of its vertices, how it goes on, and what it carries. It uses every other module of the render backend. | [src/render/backend/integrator/README.md](../src/render/backend/integrator/README.md) |
 | `device/validation` | The change set check. It finds a change set that does not fit what the devices hold, and names the prim. The committer runs it when the `device` component logs at debug level. | [src/device/validation/README.md](../src/device/validation/README.md) |
 | `device/memory` | What a device keeps from one commit to the next ([ADR 0013](adr/0013-devices-render-from-their-own-memory.md)): its prims by id, how a change set applies to them, and whether a mesh's acceleration structure is kept, refitted or rebuilt. | [src/device/memory/README.md](../src/device/memory/README.md) |
@@ -3254,6 +3255,7 @@ render backend, on which the devices stand ([ADR
 | Where a sample lands in its pixel, and how it joins the film | `pixel` |
 | The lights, and the points drawn on them | `light` |
 | How a matte surface scatters light | `material` |
+| Which ways light comes from, as a guiding field says | `guiding` |
 | The light that a path finds, and how the path goes on | `integrator` |
 
 `math`, `colorimetry`, the typed numbers of `quantity` and the layout of a

@@ -250,6 +250,11 @@ learns from which directions light reaches each part of a scene (`field.h`).
   the same, whatever their order and the number of threads.
 - The field leaves the bridge as plain bytes, in the layout of Open PGL's
   `openpgl/surfacefieldexport.h`. No type of Open PGL leaves it.
+- A distribution reads a trained field with Open PGL's own CPU code
+  (`distribution.h`): the density of a direction at a point, and a direction
+  drawn there. umbra renders with its own reader
+  (`include/umbra/render/backend/guiding/guiding_field.h`). Its tests and its
+  benchmark compare it with the distribution.
 
 Open PGL prints its errors to the standard output, where umbra writes its
 results. So the bridge checks the samples, the bounds and the state of the
@@ -258,8 +263,8 @@ field before it calls Open PGL, and returns what it finds as a `core::Error`.
 The field is bytes, and not types of the bridge, since the render backend, a
 device's memory and the parts of `contract` that a device reads stand on no
 bridge (`forge/modules.py`). Bytes cross the network, and are copied into a
-device's memory, as they are. A reader checks the layout from the bytes
-themselves.
+device's memory, as they are. The render backend checks the layout from the
+bytes themselves (`include/umbra/render/backend/guiding/field_arrays.h`).
 
 ## Formats and network
 

@@ -10,6 +10,7 @@ find_package(openpgl 0.7.1 CONFIG REQUIRED)
 umbra_add_test(
   umbra_base_bridge_openpgl_tests
   SOURCES
+  distribution_test.cc
   field_test.cc
   DEPENDS
   base::bridge::openpgl
