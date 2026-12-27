@@ -137,12 +137,16 @@ void FrameFeeds::Committed(std::uint32_t fit) {
     commit_ = Commit::kDone;
     fit_ = fit;
     // The devices render the frame from now, so T runs from here.
-    const auto now = Now();
-    for (PartialFilmFeed& feed : film_feeds_) {
-      feed.last = now;
-    }
+    StartFilmClocks();
   }
   AskIfDue();
+}
+
+void FrameFeeds::StartFilmClocks() {
+  const auto now = Now();
+  for (PartialFilmFeed& feed : film_feeds_) {
+    feed.last = now;
+  }
 }
 
 void FrameFeeds::Give(const protocol::PassBlock& block) {
@@ -163,6 +167,13 @@ void FrameFeeds::Give(const protocol::PassBlock& block) {
     if (block.passes.IsEmpty()) {
       feeds_.at(block.product.product.Position())->blocks().Give(block.passes);
       return;
+    }
+    // A guided frame's first block comes once its learning phase is over,
+    // after the commit. The devices render from then, so T runs from here.
+    if (std::ranges::all_of(given_, [](base::quantity::PassCount given) {
+          return given == base::quantity::PassCount();
+        })) {
+      StartFilmClocks();
     }
     given_.at(block.product.product.Position()) += block.passes.size();
     asking_ = Asking::kNo;

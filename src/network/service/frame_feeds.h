@@ -296,6 +296,8 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // request waits, and the passes at hand are fewer than the devices that
   // fit the frame.
   void AskIfDue() UMBRA_EXCLUDES(mutex_);
+  // Starts the film interval of every product of the frame now.
+  void StartFilmClocks() UMBRA_REQUIRES(mutex_);
 
   [[nodiscard]] contract::pass::PassFeed* UMBRA_NULLABLE
   FeedOf(base::quantity::ProductIndex index) override UMBRA_EXCLUDES(mutex_);
