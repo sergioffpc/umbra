@@ -105,6 +105,7 @@ confirmed from ACM's pages as indexed by search. The DOIs below are confirmed th
 | Bitterli rendering resources | https://benedikt-bitterli.me/resources/ | 30+ test scenes in Tungsten, Mitsuba 3 and pbrt-v4 formats (CC0 / CC BY mostly) |
 | NVIDIA ORCA | https://developer.nvidia.com/orca | Open Research Content Archive: Bistro, Emerald Square, Sun Temple, Zero-Day, SpeedTree (marked "legacy", unsupported) |
 | Disney Moana Island scene | https://disneyanimation.com/resources/moana-island-scene/ | Production-scale scene: base, animation, USD, pbrt and pbrt-v4 packages |
+| Netflix Animation Studios ALab | https://github.com/DigitalProductionExampleLibrary/ALab | Production interior in USD, with 4K textures (ASWF Digital Assets License v1.1) |
 
 ## 6. Open-source renderers and defining papers
 

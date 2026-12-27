@@ -1,5 +1,9 @@
 # Render devices are CPU NUMA nodes and GPUs, chosen per render
 
+Revised by
+docs/adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md: a render uses
+CPU devices or GPU devices, never both, and CPU devices by default.
+
 Revised by docs/adr/0012-umbra-is-a-hydra-renderer.md and
 docs/adr/0013-devices-render-from-their-own-memory.md: each device keeps its
 own copy of the geometry, a CPU device on its node. Each device renders from
