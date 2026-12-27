@@ -155,9 +155,8 @@ constexpr std::array kDecoders = {
     Decoder{MessageKind::kFilmChunk, CheckChunk},
     Decoder{MessageKind::kLearn,
             Check<network::protocol::LearnRound, network::protocol::ReadLearn>},
-    Decoder{
-        MessageKind::kField,
-        Check<network::protocol::FieldMessage, network::protocol::ReadField>},
+    Decoder{MessageKind::kField,
+            Check<network::protocol::FieldChunk, network::protocol::ReadField>},
     Decoder{
         MessageKind::kSamples,
         Check<network::protocol::SampleChunk, network::protocol::ReadSamples>},

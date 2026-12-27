@@ -14,6 +14,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -24,6 +26,7 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/pass/learning.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -93,12 +96,62 @@ std::expected<void, Error> Send(transport::Connection& connection,
   return SendWritten(connection, MessageKind::kLearn, out);
 }
 
+std::vector<FieldChunk> ChunksOf(const FieldMessage& field) {
+  // An empty field still goes, as one last chunk with no bytes.
+  std::vector<FieldChunk> chunks;
+  const std::span<const std::byte> bytes(field.bytes);
+  for (std::size_t first = 0; first == 0 || first < bytes.size();
+       first += kFieldChunkBytes) {
+    const std::span<const std::byte> part = bytes.subspan(
+        first, std::min<std::size_t>(kFieldChunkBytes, bytes.size() - first));
+    chunks.push_back({
+        .frame = field.frame,
+        .use = field.use,
+        .part = first + part.size() == bytes.size() ? ChunkPart::kLast
+                                                    : ChunkPart::kMore,
+        .bytes = {part.begin(), part.end()},
+    });
+  }
+  return chunks;
+}
+
+std::expected<std::optional<FieldMessage>, Error> FieldAssembly::Add(
+    FieldChunk chunk) {
+  FieldMessage field = std::exchange(field_, std::nullopt)
+                           .value_or(FieldMessage{
+                               .frame = chunk.frame,
+                               .use = chunk.use,
+                               .bytes = {},
+                           });
+  if (field.frame != chunk.frame || field.use != chunk.use ||
+      chunk.bytes.size() > kMostFieldBytes - field.bytes.size()) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("a field chunk of frame {} does not continue its field, "
+                    "or makes it larger than {} bytes",
+                    chunk.frame, kMostFieldBytes)));
+  }
+  field.bytes.insert(field.bytes.end(), chunk.bytes.begin(), chunk.bytes.end());
+  if (chunk.part == ChunkPart::kMore) {
+    field_ = std::move(field);
+    return std::nullopt;
+  }
+  if (field.use == FieldUse::kLearning && field.bytes.empty()) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("the field for a round of frame {} is empty",
+                          field.frame)));
+  }
+  return field;
+}
+
 std::expected<void, Error> Send(transport::Connection& connection,
-                                const FieldMessage& field) {
+                                const FieldChunk& chunk) {
   WireWriter out;
-  out.Put(field.frame);
-  out.Put(field.use);
-  out.PutBytes(field.bytes);
+  out.Put(chunk.frame);
+  out.Put(chunk.use);
+  out.Put(chunk.part);
+  out.PutBytes(chunk.bytes);
   return SendWritten(connection, MessageKind::kField, out);
 }
 
@@ -137,19 +190,19 @@ std::expected<LearnRound, Error> ReadLearn(std::span<const std::byte> payload) {
   return Whole(wire, std::move(round), MessageKind::kLearn);
 }
 
-std::expected<FieldMessage, Error> ReadField(
-    std::span<const std::byte> payload) {
+std::expected<FieldChunk, Error> ReadField(std::span<const std::byte> payload) {
   WireReader wire(payload);
-  FieldMessage field;
-  field.frame = wire.Get<base::quantity::FrameIndex>();
-  field.use = wire.GetEnum(FieldUse::kRendering);
+  FieldChunk chunk;
+  chunk.frame = wire.Get<base::quantity::FrameIndex>();
+  chunk.use = wire.GetEnum(FieldUse::kRendering);
+  chunk.part = wire.GetEnum(ChunkPart::kLast);
   const std::span<const std::byte> bytes = wire.rest();
-  if (wire.HasFailed() || (field.use == FieldUse::kLearning && bytes.empty())) {
+  if (wire.HasFailed() || bytes.size() > kFieldChunkBytes) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument, "a malformed field message"));
   }
-  field.bytes.assign(bytes.begin(), bytes.end());
-  return field;
+  chunk.bytes.assign(bytes.begin(), bytes.end());
+  return chunk;
 }
 
 std::expected<SampleChunk, Error> ReadSamples(
@@ -159,7 +212,7 @@ std::expected<SampleChunk, Error> ReadSamples(
   chunk.frame = wire.Get<base::quantity::FrameIndex>();
   chunk.round = wire.Get<contract::pass::RoundIndex>();
   chunk.traced = wire.GetPasses();
-  chunk.part = wire.GetEnum(RoundPart::kLast);
+  chunk.part = wire.GetEnum(ChunkPart::kLast);
   const std::uint64_t samples = wire.GetCount(kLightSampleBytes);
   chunk.samples.reserve(samples);
   for (std::uint64_t index = 0; index < samples && !wire.HasFailed(); ++index) {

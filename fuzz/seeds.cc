@@ -365,14 +365,16 @@ void WriteLearningSeeds(const std::filesystem::path& dir) {
                       .round = contract::pass::RoundIndex(1),
                       .products = {ProductIndex(0), ProductIndex(2)}});
   WriteRemoteSeed(dir, "field", MessageKind::kField,
-                  network::protocol::FieldMessage{
+                  network::protocol::FieldChunk{
                       .frame = FrameIndex(2),
                       .use = network::protocol::FieldUse::kLearning,
+                      .part = network::protocol::ChunkPart::kMore,
                       .bytes = std::vector<std::byte>(64, std::byte{0x5a})});
   WriteRemoteSeed(dir, "field-unguided", MessageKind::kField,
-                  network::protocol::FieldMessage{
+                  network::protocol::FieldChunk{
                       .frame = FrameIndex(2),
                       .use = network::protocol::FieldUse::kRendering,
+                      .part = network::protocol::ChunkPart::kLast,
                       .bytes = {}});
   const contract::pass::LightSample near{
       .position = base::math::Pointf<base::math::World>(1.0F, 2.0F, 3.0F),
@@ -389,7 +391,7 @@ void WriteLearningSeeds(const std::filesystem::path& dir) {
                       .frame = FrameIndex(2),
                       .round = contract::pass::RoundIndex(0),
                       .traced = PassCount(8),
-                      .part = network::protocol::RoundPart::kLast,
+                      .part = network::protocol::ChunkPart::kLast,
                       .samples = {near, far}});
 }
 

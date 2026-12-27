@@ -47,9 +47,8 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
     case MessageKind::kPassesLost:
     case MessageKind::kLearn:
     case MessageKind::kSamples:
-      return kSmallPayloadBytes;
     case MessageKind::kField:
-      return kFieldPayloadBytes;
+      return kSmallPayloadBytes;
   }
   return std::nullopt;
 }

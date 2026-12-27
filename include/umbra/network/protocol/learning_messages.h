@@ -10,26 +10,31 @@
 //   own render node                       coordinator node
 //          ◀── kLearn, round 0 ───────────
 //          ─── kSamples, kSamples, ... ──▶  trains
-//          ◀── kField, for round 1 ───────
+//          ◀── kField, kField, ... ───────  the field for round 1
 //          ◀── kLearn, round 1 ───────────
 //          ─── kSamples, kSamples, ... ──▶  trains
-//   every render node ◀── kField, for the render
+//   every render node ◀── kField, kField, ... the field for the render
 //
-// The samples of a round come in chunks, so that a heartbeat waits little
-// behind them. A field goes whole, in one message of its own kind, whose limit
-// is far above that of the other messages (transport::kFieldPayloadBytes).
+// Both the samples of a round and a field cross in chunks of at most 256 KiB,
+// as a film does. A render node hears its coordinator node only once a
+// message has come whole, and a field of a large scene holds a few MiB: one
+// message of it, on a slow or shared link, could outlast kSilence. Each chunk
+// is a sign of life, and a heartbeat waits little behind it. A FieldAssembly
+// puts a field's chunks back together.
 
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <vector>
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
@@ -73,6 +78,16 @@ struct FieldMessage {
   std::vector<std::byte> bytes;
 };
 
+// The most bytes of a field that one kField carries, as a film chunk carries
+// planes.
+inline constexpr std::uint64_t kFieldChunkBytes = kFilmChunkBytes;
+
+// The most bytes of a whole field: 64 MiB. A field of a large scene holds
+// thousands of regions of up to 32 lobes, a few MiB, so the limit leaves room
+// for more. A FieldAssembly refuses a field that grows past it.
+inline constexpr std::uint64_t kMostFieldBytes =
+    64U * base::quantity::kMiB.Value();
+
 // The most bytes of light samples that one kSamples carries, as a film chunk
 // carries planes.
 inline constexpr std::uint64_t kSampleChunkBytes = kFilmChunkBytes;
@@ -80,12 +95,46 @@ inline constexpr std::uint64_t kSampleChunkBytes = kFilmChunkBytes;
 // The bytes of one light sample on the wire: nine float32 numbers.
 inline constexpr std::uint64_t kLightSampleBytes = 9 * sizeof(float);
 
-// Whether a kSamples is the last of its round.
-enum class RoundPart : std::uint8_t {
-  // More samples of the round follow.
+// Whether a chunk is the last of what it is part of: of a field's bytes in
+// kField, of a round's samples in kSamples.
+enum class ChunkPart : std::uint8_t {
+  // More chunks follow.
   kMore,
-  // Every sample of the round has come: the round is traced.
+  // Every chunk has come: the field is whole, or the round is traced.
   kLast,
+};
+
+// kField: a part of a field (FieldMessage), in the order of its bytes. A field
+// goes as one chunk or more, each of at most kFieldChunkBytes, the last one
+// kLast. An empty field is one kLast chunk with no bytes.
+struct FieldChunk {
+  // The frame of the field.
+  base::quantity::FrameIndex frame;
+  // What the field is for.
+  FieldUse use = FieldUse::kRendering;
+  // Whether this is the field's last chunk.
+  ChunkPart part = ChunkPart::kLast;
+  // The chunk's bytes.
+  std::vector<std::byte> bytes;
+};
+
+// The chunks that `field` crosses in, in order (see FieldChunk).
+[[nodiscard]] std::vector<FieldChunk> ChunksOf(const FieldMessage& field);
+
+// Puts the chunks of a field back together, in the order they come on one
+// connection. One field comes at a time.
+class FieldAssembly {
+ public:
+  // Takes `chunk`. Returns the field once its last chunk has come, and none
+  // before. Fails with kInvalidArgument, and forgets the field, when the
+  // chunk is of another frame or use than the chunks before it, when the
+  // field grows past kMostFieldBytes, or when a field for a round is empty.
+  [[nodiscard]] std::expected<std::optional<FieldMessage>, base::core::Error>
+  Add(FieldChunk chunk);
+
+ private:
+  // The field so far, from its first chunk, or none between two fields.
+  std::optional<FieldMessage> field_;
 };
 
 // kSamples: light samples of a round of the learning phase, from the own
@@ -101,7 +150,7 @@ struct SampleChunk {
   // is every pass of the round.
   base::quantity::PassCount traced;
   // Whether this is the round's last chunk.
-  RoundPart part = RoundPart::kMore;
+  ChunkPart part = ChunkPart::kMore;
   // The samples.
   std::vector<contract::pass::LightSample> samples;
 };
@@ -110,7 +159,7 @@ struct SampleChunk {
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const LearnRound& round);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
-    transport::Connection& connection, const FieldMessage& field);
+    transport::Connection& connection, const FieldChunk& chunk);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const SampleChunk& chunk);
 
@@ -119,7 +168,7 @@ struct SampleChunk {
 // kInvalidArgument.
 [[nodiscard]] std::expected<LearnRound, base::core::Error> ReadLearn(
     std::span<const std::byte> payload);
-[[nodiscard]] std::expected<FieldMessage, base::core::Error> ReadField(
+[[nodiscard]] std::expected<FieldChunk, base::core::Error> ReadField(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<SampleChunk, base::core::Error> ReadSamples(
     std::span<const std::byte> payload);

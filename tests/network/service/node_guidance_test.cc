@@ -86,7 +86,7 @@ std::vector<protocol::SampleChunk> ChunksOn(transport::Connection& connection) {
       return chunks;
     }
     chunks.push_back(*std::move(chunk));
-    if (chunks.back().part == protocol::RoundPart::kLast) {
+    if (chunks.back().part == protocol::ChunkPart::kLast) {
       return chunks;
     }
   }
@@ -221,10 +221,10 @@ TEST(NodeGuidanceTest, SendsTheSamplesInSmallChunksThenTheRoundsEnd) {
     received.insert(received.end(), chunk.samples.begin(), chunk.samples.end());
   }
   EXPECT_EQ(received, samples);
-  EXPECT_EQ(chunks.back().part, protocol::RoundPart::kLast);
+  EXPECT_EQ(chunks.back().part, protocol::ChunkPart::kLast);
   EXPECT_TRUE(chunks.back().samples.empty());
   EXPECT_EQ(chunks.back().traced, base::quantity::PassCount(4));
-  EXPECT_EQ(chunks.front().part, protocol::RoundPart::kMore);
+  EXPECT_EQ(chunks.front().part, protocol::ChunkPart::kMore);
   EXPECT_EQ(chunks.front().traced, base::quantity::PassCount(2));
 }
 

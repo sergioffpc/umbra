@@ -55,6 +55,7 @@
 #include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
@@ -191,6 +192,12 @@ class FrameService {
   // malformed frame, or one past the run's frames, closes the connection
   // and gives kFailed.
   [[nodiscard]] std::optional<RunEnd> Announced(
+      std::span<const std::byte> payload);
+
+  // Takes the field chunk in `payload`, and hands the field to the frame's
+  // guidance once it is whole. A malformed chunk, or one that does not
+  // continue its field, closes the connection and gives kFailed.
+  [[nodiscard]] std::optional<RunEnd> FieldChunk(
       std::span<const std::byte> payload);
 
   // The next frame announced, waiting for it. Gives none once the render
@@ -349,6 +356,8 @@ class FrameService {
   // The products of the frame synced ahead, or why its sync failed. The
   // frame's thread alone uses it.
   std::expected<std::vector<std::string>, base::core::Error> next_;
+  // The field whose chunks are coming. The calling thread alone uses it.
+  protocol::FieldAssembly field_;
   // Guards everything below.
   mutable std::mutex mutex_;
   // Signalled when a frame is announced, the render node starts leaving or

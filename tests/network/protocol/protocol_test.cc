@@ -333,13 +333,11 @@ TEST(ProtocolTest, ARoundToLearnReadsBackAsSent) {
   EXPECT_FALSE(ReadLearn(Next(*pair.render_node, MessageKind::kLearn)));
 }
 
-// A field crosses whole in one message, larger than any small message may
-// be. A field of 3 MiB reads back byte for byte. An empty field for the
-// render says that the frame renders unguided, and an empty field for a
-// round to learn is malformed.
-TEST(ProtocolTest, AFieldLargerThanASmallMessageCrossesWhole) {
-  EXPECT_GT(transport::MaxPayload(MessageKind::kField),
-            transport::MaxPayload(MessageKind::kBlock));
+// A field crosses in chunks that each fit a small message, and its assembly
+// gives it back whole after the last one. A field of 3 MiB reads back byte for
+// byte. An empty field for the render is one chunk, and says that the frame
+// renders unguided.
+TEST(ProtocolTest, AFieldCrossesInSmallChunksAndIsPutBackTogether) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   FieldMessage sent{
       .frame = FrameIndex(7), .use = FieldUse::kLearning, .bytes = {}};
@@ -347,28 +345,60 @@ TEST(ProtocolTest, AFieldLargerThanASmallMessageCrossesWhole) {
   for (std::size_t index = 0; index < sent.bytes.size(); ++index) {
     sent.bytes.at(index) = static_cast<std::byte>(index * 7U);
   }
-  ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
-  ASSERT_TRUE(
-      Send(*pair.coordinator_node, FieldMessage{.frame = FrameIndex(7),
-                                                .use = FieldUse::kRendering,
-                                                .bytes = {}})
-          .has_value());
-  ASSERT_TRUE(
-      Send(*pair.coordinator_node,
-           FieldMessage{
-               .frame = FrameIndex(7), .use = FieldUse::kLearning, .bytes = {}})
-          .has_value());
+  const std::vector<FieldChunk> chunks = ChunksOf(sent);
+  ASSERT_EQ(chunks.size(), (3U << 20U) / kFieldChunkBytes);
+  for (const FieldChunk& chunk : chunks) {
+    ASSERT_TRUE(Send(*pair.coordinator_node, chunk).has_value());
+  }
+  const std::vector<FieldChunk> unguided = ChunksOf(FieldMessage{
+      .frame = FrameIndex(7), .use = FieldUse::kRendering, .bytes = {}});
+  ASSERT_EQ(unguided.size(), 1U);
+  ASSERT_TRUE(Send(*pair.coordinator_node, unguided.front()).has_value());
 
-  const auto field = ReadField(Next(*pair.render_node, MessageKind::kField));
-  ASSERT_TRUE(field.has_value()) << field.error().message();
+  FieldAssembly assembly;
+  std::optional<FieldMessage> field;
+  for (std::size_t index = 0; index < chunks.size(); ++index) {
+    EXPECT_FALSE(field.has_value());
+    auto chunk = ReadField(Next(*pair.render_node, MessageKind::kField));
+    ASSERT_TRUE(chunk.has_value()) << chunk.error().message();
+    auto added = assembly.Add(*std::move(chunk));
+    ASSERT_TRUE(added.has_value()) << added.error().message();
+    field = *std::move(added);
+  }
+  ASSERT_TRUE(field.has_value());
   EXPECT_EQ(field->frame, FrameIndex(7));
   EXPECT_EQ(field->use, FieldUse::kLearning);
   EXPECT_EQ(field->bytes, sent.bytes);
-  const auto unguided = ReadField(Next(*pair.render_node, MessageKind::kField));
-  ASSERT_TRUE(unguided.has_value()) << unguided.error().message();
-  EXPECT_EQ(unguided->use, FieldUse::kRendering);
-  EXPECT_TRUE(unguided->bytes.empty());
-  EXPECT_FALSE(ReadField(Next(*pair.render_node, MessageKind::kField)));
+  auto empty = ReadField(Next(*pair.render_node, MessageKind::kField));
+  ASSERT_TRUE(empty.has_value()) << empty.error().message();
+  const auto none = assembly.Add(*std::move(empty));
+  ASSERT_TRUE(none.has_value() && none->has_value());
+  EXPECT_EQ((*none)->use, FieldUse::kRendering);
+  EXPECT_TRUE((*none)->bytes.empty());
+}
+
+// A field's assembly refuses an empty field for a round, and a chunk of
+// another frame than the chunks before it.
+TEST(ProtocolTest, AFieldsAssemblyRefusesWhatDoesNotMakeAField) {
+  FieldAssembly assembly;
+  EXPECT_FALSE(assembly
+                   .Add({.frame = FrameIndex(1),
+                         .use = FieldUse::kLearning,
+                         .part = ChunkPart::kLast,
+                         .bytes = {}})
+                   .has_value());
+  const auto first = assembly.Add({.frame = FrameIndex(1),
+                                   .use = FieldUse::kRendering,
+                                   .part = ChunkPart::kMore,
+                                   .bytes = {std::byte{1}}});
+  ASSERT_TRUE(first.has_value());
+  EXPECT_FALSE(first->has_value());
+  EXPECT_FALSE(assembly
+                   .Add({.frame = FrameIndex(2),
+                         .use = FieldUse::kRendering,
+                         .part = ChunkPart::kLast,
+                         .bytes = {std::byte{2}}})
+                   .has_value());
 }
 
 // Light samples read back as sent, light from infinitely far among them.
@@ -390,7 +420,7 @@ TEST(ProtocolTest, LightSamplesReadBackAsSent) {
       .frame = FrameIndex(1),
       .round = contract::pass::RoundIndex(1),
       .traced = PassCount(12),
-      .part = RoundPart::kLast,
+      .part = ChunkPart::kLast,
       .samples = {near, far},
   };
   ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
@@ -400,7 +430,7 @@ TEST(ProtocolTest, LightSamplesReadBackAsSent) {
                    SampleChunk{.frame = FrameIndex(1),
                                .round = contract::pass::RoundIndex(0),
                                .traced = PassCount(1),
-                               .part = RoundPart::kMore,
+                               .part = ChunkPart::kMore,
                                .samples = {negative}})
                   .has_value());
 
@@ -410,7 +440,7 @@ TEST(ProtocolTest, LightSamplesReadBackAsSent) {
   EXPECT_EQ(chunk->frame, FrameIndex(1));
   EXPECT_EQ(chunk->round, contract::pass::RoundIndex(1));
   EXPECT_EQ(chunk->traced, PassCount(12));
-  EXPECT_EQ(chunk->part, RoundPart::kLast);
+  EXPECT_EQ(chunk->part, ChunkPart::kLast);
   EXPECT_EQ(chunk->samples, sent.samples);
   EXPECT_FALSE(
       ReadSamples(Next(*pair.coordinator_node, MessageKind::kSamples)));

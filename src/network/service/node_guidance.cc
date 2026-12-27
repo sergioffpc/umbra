@@ -90,7 +90,7 @@ void NodeGuidance::Send(contract::pass::RoundIndex round,
                        .frame = frame_,
                        .round = round,
                        .traced = traced,
-                       .part = protocol::RoundPart::kMore,
+                       .part = protocol::ChunkPart::kMore,
                        .samples = {part.begin(), part.end()},
                    }](transport::Connection& connection) {
       return protocol::Send(connection, chunk);
@@ -106,7 +106,7 @@ void NodeGuidance::Traced(contract::pass::RoundIndex round,
                      .frame = frame_,
                      .round = round,
                      .traced = passes,
-                     .part = protocol::RoundPart::kLast,
+                     .part = protocol::ChunkPart::kLast,
                      .samples = {},
                  }](transport::Connection& connection) {
     return protocol::Send(connection, chunk);

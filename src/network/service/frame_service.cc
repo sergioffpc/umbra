@@ -303,10 +303,7 @@ std::optional<RunEnd> FrameService::Handle(MessageKind kind,
       }
       return std::nullopt;
     case MessageKind::kField:
-      if (auto field = protocol::ReadField(payload); field.has_value()) {
-        feeds_->Field(*std::move(field));
-      }
-      return std::nullopt;
+      return FieldChunk(payload);
     case MessageKind::kStop:
       StartLeaving("the coordinator node asked it to stop");
       return std::nullopt;
@@ -338,6 +335,24 @@ std::optional<RunEnd> FrameService::Announced(
     announced_.push_back(*std::move(frame));
   }
   changed_.notify_all();
+  return std::nullopt;
+}
+
+std::optional<RunEnd> FrameService::FieldChunk(
+    std::span<const std::byte> payload) {
+  auto chunk = protocol::ReadField(payload);
+  auto whole = chunk.has_value() ? field_.Add(*std::move(chunk))
+                                 : std::unexpected(std::move(chunk.error()));
+  if (!whole.has_value()) {
+    UMBRA_LOG_WARNING(kCluster,
+                      "A malformed field from the coordinator node: {}",
+                      whole.error().message());
+    connection_->Close();
+    return RunEnd::kFailed;
+  }
+  if (whole->has_value()) {
+    feeds_->Field(**std::move(whole));
+  }
   return std::nullopt;
 }
 
