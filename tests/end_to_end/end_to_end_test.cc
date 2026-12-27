@@ -1135,6 +1135,50 @@ TEST_F(EndToEndTest, FarmTasksSharingARootRenderAndEncodeAsOne) {
   EXPECT_TRUE(std::filesystem::exists(SettingsOf("farm") / "beauty.mp4"));
 }
 
+// Every image of a run lies in its run directory. A productName that leads out
+// of it, as an absolute path or through "..", is a usage error for a render, a
+// dry run and an encode. The error names the product. Nothing is created, in
+// the root or where the name leads. A name with a directory that it leaves
+// again stays inside, and renders and encodes.
+TEST_F(EndToEndTest, AProductThatLeadsOutOfTheRunDirectoryIsRefused) {
+  const std::string stage = StageOf(2, 24, 16, 8);
+  constexpr std::string_view kName = "beauty.$F4.exr";
+  const auto named = [&](const std::string& name) {
+    std::string renamed = stage;
+    renamed.replace(renamed.find(kName), kName.size(), name);
+    return WriteScene(renamed);
+  };
+  const std::filesystem::path outside = directory_ / "outside";
+
+  for (const std::string& name :
+       {(outside / kName).string(),
+        std::string("../../../../outside/") + std::string(kName)}) {
+    const auto scene = named(name);
+    const auto [planned, line] = DryRun(scene);
+    for (const Ended& ended : {Render("run", scene, {"--devices=cpu0"})->Wait(),
+                               planned, Encode("run", scene)->Wait()}) {
+      EXPECT_EQ(ended.status, 2) << ended.errors;
+      EXPECT_TRUE(ended.errors.contains("leads out of the run directory"))
+          << ended.errors;
+      EXPECT_TRUE(ended.errors.contains(name)) << ended.errors;
+    }
+    EXPECT_EQ(line, "");
+    EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
+    EXPECT_FALSE(std::filesystem::exists(outside));
+  }
+
+  const auto scene = named("a/../color/beauty.$F4.exr");
+  const Ended rendered = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(rendered.status, 0) << rendered.errors;
+  EXPECT_TRUE(std::filesystem::exists(RunOf("run", "1-2") / "color" /
+                                      "beauty.0002.exr"));
+  EXPECT_FALSE(std::filesystem::exists(RunOf("run", "1-2") / "a"));
+  const Ended encoded = Encode("run", scene)->Wait();
+  ASSERT_EQ(encoded.status, 0) << encoded.errors;
+  EXPECT_TRUE(
+      std::filesystem::exists(SettingsOf("run") / "color" / "beauty.mp4"));
+}
+
 // The run directory is named after the frames and the step. A run without
 // --frames renders the stage's time codes into "1-3". A run with --step=2
 // renders frames 1 and 3 into "1-3x2".

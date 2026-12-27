@@ -10,9 +10,11 @@
 //    to 4 characters. It keeps the fraction as the text of the time code gives
 //    it (include/umbra/base/quantity/time_code.h). That text has no exponent,
 //    so the fraction is what follows its point.
-// 3. PrepareOutput checks the extension and creates the missing
+// 3. CheckInRunDirectory normalizes the path as text, so "a/../b" becomes "b".
+//    What then still starts with ".." leads out of the directory.
+// 4. PrepareOutput checks the extension and creates the missing
 //    directories. It refuses a file that is a directory.
-// 4. PrepareOutput asks access(2) whether the process may write the file, if
+// 5. PrepareOutput asks access(2) whether the process may write the file, if
 //    the file exists. Otherwise it asks whether the process may create a
 //    file in its directory. Nothing is written, so a failed render leaves no
 //    empty file.
@@ -124,12 +126,26 @@ std::string ImplicitProductFile(
   return std::format("{}.{}.exr", stem, FrameNumber(*time_code));
 }
 
-std::string InDirectory(std::string_view directory, std::string_view file) {
-  if (directory.empty()) {
-    return std::string(file);
+std::expected<void, Error> CheckInRunDirectory(std::string_view product,
+                                               std::string_view name) {
+  const std::filesystem::path path =
+      std::filesystem::path(name).lexically_normal();
+  if (path.is_relative() && (path.empty() || *path.begin() != "..")) {
+    return {};
   }
-  // Appending an absolute path to a directory gives the absolute path.
-  return (std::filesystem::path(directory) / file).string();
+  return std::unexpected(Error(
+      ErrorCode::kInvalidArgument,
+      std::format("the productName of {}, '{}', leads out of the run "
+                  "directory, which holds every image of a run; make it a "
+                  "relative path that stays inside, and choose where the run "
+                  "directories go with --root",
+                  product, name)));
+}
+
+std::string InDirectory(std::string_view directory, std::string_view file) {
+  return (std::filesystem::path(directory) /
+          std::filesystem::path(file).lexically_normal())
+      .string();
 }
 
 std::expected<void, Error> PrepareOutput(std::string_view file) {

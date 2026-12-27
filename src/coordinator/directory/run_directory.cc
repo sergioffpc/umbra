@@ -299,6 +299,18 @@ std::filesystem::path RunDirectory(std::string_view root,
   return SettingsDirectory(root, scene, settings) / FramesName(frames);
 }
 
+std::expected<void, Error> CheckProductFiles(
+    std::span<const contract::product::PlannedProduct> products) {
+  for (const contract::product::PlannedProduct& product : products) {
+    if (auto checked =
+            contract::product::CheckInRunDirectory(product.path, product.name);
+        !checked.has_value()) {
+      return checked;
+    }
+  }
+  return {};
+}
+
 std::expected<void, Error> CheckFrameTokens(
     std::span<const contract::product::PlannedProduct> products,
     std::string_view scene,

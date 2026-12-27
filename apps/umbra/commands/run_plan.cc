@@ -61,6 +61,7 @@ struct ResolvedRun {
 // returns the exit status:
 // - a usage error when the name or the stage chooses no single
 //   RenderSettings prim;
+// - a usage error when the file of a product leads out of the run directory;
 // - a usage error when two frames of the run give a product the same file
 //   name, as when the name has no frame token;
 // - a failure when the scene cannot be read, or the frames are invalid.
@@ -73,8 +74,12 @@ std::expected<ResolvedRun, int> ResolveRun(const RenderRequest& request) {
   if (!frames.has_value()) {
     return std::unexpected(Failure(frames.error()));
   }
-  if (auto checked = coordinator::directory::CheckFrameTokens(
-          read->products, request.scene, TimeCodesOf(*frames));
+  if (auto checked = coordinator::directory::CheckProductFiles(read->products)
+                         .and_then([&] {
+                           return coordinator::directory::CheckFrameTokens(
+                               read->products, request.scene,
+                               TimeCodesOf(*frames));
+                         });
       !checked.has_value()) {
     return std::unexpected(UsageError(checked.error()));
   }

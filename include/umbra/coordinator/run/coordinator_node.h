@@ -325,8 +325,8 @@ struct RunRequest {
   // leaves idle, for the idle-gpu hint. Empty for a run on GPUs, and for one
   // without devices of its own, which does not look at its machine.
   std::vector<std::string> idle_gpus;
-  // The directory that the products' relative files resolve against.
-  // Empty means the current directory.
+  // The run directory, which the products' files start from. Empty means the
+  // current directory.
   std::string directory;
   // The time code of each frame, in the order the frames render. An empty
   // optional means the default time. The vector holds at least one frame.
