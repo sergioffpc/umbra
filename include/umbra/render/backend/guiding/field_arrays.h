@@ -29,12 +29,12 @@
 //   1, within kWeightTolerance.
 // - A neighbour's position is finite, and its region lies in the array.
 // - A lobe's mean has length 1. Its weight lies in [0, 1]. Its κ is at least
-//   0, and at most the largest κ that the field was trained with, which the
-//   caller gives, within kKappaTolerance. Its peak and its e^(−2κ) are those
-//   that its κ gives, within kLobeTolerance, so that its densities add up to 1
-//   and its draws follow them. Its distance is 0 or more, and may be infinite:
-//   0 is a distance that Open PGL has not learned, and an infinite one a light
-//   far away. Neither turns the lobe.
+//   0, and at most the largest κ that Open PGL writes, which the caller gives.
+//   Its peak and its e^(−2κ) are those that its κ gives, within
+//   kLobeTolerance, so that its densities add up to 1 and its draws follow
+//   them. Its distance is 0 or more, and may be infinite: 0 is a distance that
+//   Open PGL has not learned, and an infinite one a light far away. Neither
+//   turns the lobe.
 //
 // Open PGL's third way to choose a region, among all the neighbours by their
 // distances, is refused: Open PGL v0.7.1 itself reads it wrongly in fields of
@@ -68,21 +68,15 @@ inline constexpr double kWeightTolerance = 1e-4;
 // from the exact values.
 inline constexpr double kLobeTolerance = 1e-4;
 
-// How far, as a share, a lobe's κ may lie above the largest κ that the field
-// was trained with. Open PGL keeps a lobe's width as a float mean cosine, and
-// near its largest κ one float more moves κ by about 2%
-// (include/umbra/base/bridge/openpgl/field.h). The κ it writes where it stops
-// is 0.8% above the largest; 10% leaves room for a few floats of rounding more.
-inline constexpr double kKappaTolerance = 0.1;
-
 // The checked arrays of a guiding field, which a GuidingField views. Only Read
 // makes them.
 class FieldArrays {
  public:
   // The arrays of the field in `bytes`, in the layout of Open PGL's
-  // openpgl/surfacefieldexport.h, trained with lobes of κ up to `max_kappa`:
-  // the Open PGL bridge's kMaxKappa. Fails with kInvalidArgument, naming the
-  // first number that breaks a rule of the file's description.
+  // openpgl/surfacefieldexport.h, whose lobes hold a κ of at most
+  // `max_kappa`: the Open PGL bridge's kLargestKappa, the largest κ that Open
+  // PGL writes. Fails with kInvalidArgument, naming the first number that
+  // breaks a rule of the file's description.
   [[nodiscard]] static std::expected<FieldArrays, base::core::Error> Read(
       std::span<const std::byte> bytes, float max_kappa);
 

@@ -173,7 +173,7 @@ void BM_GuidingFieldRead(benchmark::State& state) {
     return;
   }
   const auto arrays =
-      FieldArrays::Read(fixture->bytes, base::bridge::openpgl::kMaxKappa);
+      FieldArrays::Read(fixture->bytes, base::bridge::openpgl::kLargestKappa);
   if (!arrays.has_value()) {
     state.SkipWithError(std::string(arrays.error().message()));
     return;

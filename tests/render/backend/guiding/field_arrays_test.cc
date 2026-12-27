@@ -19,6 +19,7 @@
 #include <openpgl/surfacefieldexport.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -303,10 +304,10 @@ std::vector<Breakage> LobeBreakages() {
          ChangeLobe(bytes, 1, [](auto& lobe) { lobe.distance = kNan; });
        },
        "lobe 1: its distance"},
-      {"a kappa of twice the bridge's maximum",
+      {"a kappa of twice the bridge's limit",
        [](auto& bytes) {
          ChangeLobe(bytes, 2,
-                    [](auto& lobe) { lobe.kappa = 2 * openpgl::kMaxKappa; });
+                    [](auto& lobe) { lobe.kappa = 2 * openpgl::kKappaLimit; });
        },
        "lobe 2: its kappa 640000 is above"},
       {"a distance below 0",
@@ -334,7 +335,7 @@ TEST(FieldArraysTest, ReadsAFieldThatOpenPglTrained) {
   const auto bytes = field->Export();
   ASSERT_TRUE(bytes.has_value()) << bytes.error().message();
 
-  const auto arrays = FieldArrays::Read(*bytes, openpgl::kMaxKappa);
+  const auto arrays = FieldArrays::Read(*bytes, openpgl::kLargestKappa);
   ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
   const GuidingField view = arrays->View();
   const auto header = testing::Get<PGLSurfaceFieldHeader>(*bytes, 0);
@@ -351,7 +352,7 @@ TEST(FieldArraysTest, ReadsAFieldThatOpenPglTrained) {
 // with their pivots and counts, the neighbours, and the lobes, whose peak and
 // spread come from κ.
 TEST(FieldArraysTest, ViewsWhatTheBytesSay) {
-  const auto arrays = FieldArrays::Read(TwoRegions(), openpgl::kMaxKappa);
+  const auto arrays = FieldArrays::Read(TwoRegions(), openpgl::kLargestKappa);
   ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
   const GuidingField view = arrays->View();
   EXPECT_EQ(view.bounds.Min(), Pointf<World>(-1, -1, -1));
@@ -384,7 +385,7 @@ TEST(FieldArraysTest, ViewsWhatTheBytesSay) {
 // Fewer bytes than a header hold are refused.
 TEST(FieldArraysTest, RefusesBytesWithoutAHeader) {
   const std::vector<std::byte> bytes(40);
-  const auto arrays = FieldArrays::Read(bytes, openpgl::kMaxKappa);
+  const auto arrays = FieldArrays::Read(bytes, openpgl::kLargestKappa);
   ASSERT_FALSE(arrays.has_value());
   EXPECT_EQ(arrays.error().code(), ErrorCode::kInvalidArgument);
   EXPECT_NE(arrays.error().message().find("40 bytes hold no header"),
@@ -394,7 +395,8 @@ TEST(FieldArraysTest, RefusesBytesWithoutAHeader) {
 // Bytes that break a rule are refused with kInvalidArgument, which names the
 // first number that breaks one. Each case breaks TwoRegions in one way.
 TEST(FieldArraysTest, RefusesBytesThatBreakARule) {
-  ASSERT_TRUE(FieldArrays::Read(TwoRegions(), openpgl::kMaxKappa).has_value());
+  ASSERT_TRUE(
+      FieldArrays::Read(TwoRegions(), openpgl::kLargestKappa).has_value());
   std::vector<Breakage> breakages = HeaderAndTreeBreakages();
   for (std::vector<Breakage> more : {RegionBreakages(), LobeBreakages()}) {
     breakages.insert(breakages.end(), more.begin(), more.end());
@@ -402,7 +404,7 @@ TEST(FieldArraysTest, RefusesBytesThatBreakARule) {
   for (const Breakage& breakage : breakages) {
     std::vector<std::byte> bytes = TwoRegions();
     breakage.breaks(bytes);
-    const auto arrays = FieldArrays::Read(bytes, openpgl::kMaxKappa);
+    const auto arrays = FieldArrays::Read(bytes, openpgl::kLargestKappa);
     ASSERT_FALSE(arrays.has_value()) << breakage.what;
     EXPECT_EQ(arrays.error().code(), ErrorCode::kInvalidArgument)
         << breakage.what;
@@ -415,18 +417,18 @@ TEST(FieldArraysTest, RefusesBytesThatBreakARule) {
 TEST(FieldArraysTest, RefusesARegionOfMoreThan32Lobes) {
   testing::RegionSpec region;
   region.lobes.assign(33, {.weight = 1.0F / 33});
-  const auto arrays =
-      FieldArrays::Read(testing::OneRegionField(region), openpgl::kMaxKappa);
+  const auto arrays = FieldArrays::Read(testing::OneRegionField(region),
+                                        openpgl::kLargestKappa);
   ASSERT_FALSE(arrays.has_value());
   EXPECT_NE(arrays.error().message().find("region 0: its 33 lobes"),
             std::string::npos)
       << arrays.error().message();
 }
 
-// Open PGL holds a lobe's width as a float mean cosine, and clamps it at the
-// mean cosine of its maximum κ. Near 1 the floats lie far apart, so the
-// narrowest lobes that Open PGL trains toward a point light have a κ a little
-// above the bridge's maximum. Read keeps them.
+// Open PGL holds a lobe's width as a float mean cosine, and stops it at the
+// mean cosine of the limit that the bridge sets. The narrowest lobes that it
+// trains toward a point light hold exactly the bridge's kLargestKappa, and none
+// holds more. Read keeps them.
 TEST(FieldArraysTest, ReadsTheNarrowestLobesThatOpenPglTrains) {
   auto field = openpgl::Field::Create(
       {Pointf<World>(0, 0, 0), Pointf<World>(10, 3, 10)});
@@ -437,13 +439,16 @@ TEST(FieldArraysTest, ReadsTheNarrowestLobesThatOpenPglTrains) {
   const auto bytes = field->Export();
   ASSERT_TRUE(bytes.has_value()) << bytes.error().message();
 
-  const auto arrays = FieldArrays::Read(*bytes, openpgl::kMaxKappa);
-  ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
+  const PGLSurfaceFieldHeader header = HeaderOf(*bytes);
   float narrowest = 0;
-  for (const Lobe& lobe : arrays->View().lobes) {
+  for (std::uint64_t k = 0; k < header.numLobes; ++k) {
+    const auto lobe = testing::Get<PGLSurfaceFieldLobe>(
+        *bytes, header.lobesOffset + (k * sizeof(PGLSurfaceFieldLobe)));
     narrowest = std::max(narrowest, lobe.kappa);
   }
-  EXPECT_GT(narrowest, openpgl::kMaxKappa);
+  EXPECT_EQ(narrowest, openpgl::kLargestKappa);
+  const auto arrays = FieldArrays::Read(*bytes, openpgl::kLargestKappa);
+  EXPECT_TRUE(arrays.has_value()) << arrays.error().message();
 }
 
 // A lobe wider than the maximum that Read is given is refused, and the error
@@ -458,16 +463,25 @@ TEST(FieldArraysTest, RefusesAKappaAboveTheMaximumItIsGiven) {
       << arrays.error().message();
 }
 
-// A lobe of κ 322,638.78, the one that Open PGL writes at the mean cosine
-// where it clamps a κ of 320,000 (see ReadsTheNarrowestLobesThatOpenPglTrains),
-// is read.
-TEST(FieldArraysTest, ReadsALobeAsNarrowAsOpenPglMakesIt) {
+// A lobe of the bridge's kLargestKappa, the κ that Open PGL writes for its
+// narrowest lobes (see ReadsTheNarrowestLobesThatOpenPglTrains), is read, and
+// one of the next float above it is refused.
+TEST(FieldArraysTest, ReadsAKappaUpToTheLargestThatOpenPglWrites) {
   testing::RegionSpec region;
-  region.lobes = {{.weight = 1, .kappa = 322'638.78F}};
-  const auto arrays =
-      FieldArrays::Read(testing::OneRegionField(region), openpgl::kMaxKappa);
+  region.lobes = {{.weight = 1, .kappa = openpgl::kLargestKappa}};
+  const auto arrays = FieldArrays::Read(testing::OneRegionField(region),
+                                        openpgl::kLargestKappa);
   ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
-  EXPECT_EQ(arrays->View().lobes.front().kappa, 322'638.78F);
+  EXPECT_EQ(arrays->View().lobes.front().kappa, openpgl::kLargestKappa);
+
+  region.lobes.front().kappa = std::nextafter(
+      openpgl::kLargestKappa, std::numeric_limits<float>::infinity());
+  const auto above = FieldArrays::Read(testing::OneRegionField(region),
+                                       openpgl::kLargestKappa);
+  ASSERT_FALSE(above.has_value());
+  EXPECT_NE(above.error().message().find("lobe 0: its kappa"),
+            std::string::npos)
+      << above.error().message();
 }
 
 // A distance of 0 and an infinite one are read: Open PGL writes 0 for a lobe
@@ -478,7 +492,7 @@ TEST(FieldArraysTest, ReadsDistancesOf0AndInfinity) {
   ChangeLobe(bytes, 2, [](auto& lobe) {
     lobe.distance = std::numeric_limits<float>::infinity();
   });
-  const auto arrays = FieldArrays::Read(bytes, openpgl::kMaxKappa);
+  const auto arrays = FieldArrays::Read(bytes, openpgl::kLargestKappa);
   ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
   EXPECT_EQ(arrays->View().lobes[1].distance.Value(), 0.0F);
   EXPECT_EQ(arrays->View().lobes[2].distance.Value(),

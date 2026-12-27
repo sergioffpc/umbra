@@ -87,15 +87,38 @@ struct Sample {
   quantity::Meters<float> distance{0};
 };
 
-// The largest κ, the width of a lobe, that Create sets a field to train: Open
-// PGL's default, PGL_VMM_MAX_KAPPA. A lobe of this κ holds most of its light
-// within about a tenth of a degree of its mean. Open PGL keeps a lobe's width
-// as a float, the mean cosine of the lobe's directions, and stops that mean
-// cosine at the one of this κ. κ grows as 1 / (1 − mean cosine), and near 1
-// the floats lie 6 parts in 100 million apart. So the κ that Open PGL writes
-// for its narrowest lobes may lie a few percent above this one: 322,638.78
-// where it stops.
-inline constexpr float kMaxKappa = 320'000;
+// The limit on κ, the width of a lobe, that Create hands each field's
+// configuration: Open PGL's default, PGL_VMM_MAX_KAPPA. A lobe of this κ holds
+// most of its light within about a tenth of a degree of its mean. Open PGL does
+// not write this κ itself: kLargestKappa is the one it writes.
+inline constexpr float kKappaLimit = 320'000;
+
+// The largest κ that Open PGL writes in a field trained under kKappaLimit:
+// 322,638.78, the κ of its narrowest lobes.
+//
+// Open PGL keeps a lobe's width as a float, the mean cosine of the lobe's
+// directions, and turns it into κ when it writes the lobe. It stops the mean
+// cosine at the one of kKappaLimit, so the narrowest lobes have the κ of that
+// float mean cosine, which is not kKappaLimit itself. Both steps use Open PGL's
+// formulas, in floats:
+//
+// 1. The mean cosine of κ is 1 / tanh(κ) − 1 / κ. tanh(κ) is 1 as a float for
+//    any κ above 10, so the mean cosine of kKappaLimit is the float nearest
+//    1 − 1 / 320,000.
+// 2. The κ of a mean cosine m is (3m − m³) / (1 − m²). The floats near 1 lie
+//    6 parts in 100 million apart, and 1 − m² is about 6 parts in a million,
+//    so the step of one float moves κ by about 2%. Rounded to its float, the
+//    mean cosine of step 1 lies a little nearer 1 than the exact one, and its κ
+//    is 0.8% above kKappaLimit.
+//
+// A test of the render backend trains a field toward a point light through
+// this bridge, and checks that its narrowest lobes hold exactly this κ.
+inline constexpr float kLargestKappa = [] {
+  static_assert(kKappaLimit > 10, "tanh of the limit is 1 as a float");
+  const float mean_cosine = 1.0F - (1.0F / kKappaLimit);
+  const float squared = mean_cosine * mean_cosine;
+  return ((3.0F * mean_cosine) - (mean_cosine * squared)) / (1.0F - squared);
+}();
 
 // A guiding field that Open PGL trains, released when it is destroyed. One call
 // at a time may use it.

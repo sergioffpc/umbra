@@ -245,7 +245,7 @@ TrainedField() {
     return std::unexpected(bytes.error());
   }
   return render::backend::guiding::FieldArrays::Read(
-      *bytes, base::bridge::openpgl::kMaxKappa);
+      *bytes, base::bridge::openpgl::kLargestKappa);
 }
 
 // A device of node 0 that holds `scene`, guided by TrainedField, made as

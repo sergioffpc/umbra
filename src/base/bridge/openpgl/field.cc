@@ -3,13 +3,13 @@
 //
 // How a guiding field calls Open PGL's C API.
 //
-// 1. Create sets the field's largest κ to kMaxKappa, makes an Open PGL device
-//    eight lanes wide, makes the field on it, and releases the device at once.
-//    The field needs no device once it exists. A device limits the threads of
-//    the whole process while it lives: it installs a tbb::global_control, by a
-//    pointer that Open PGL keeps in one global. So only one Create at a time
-//    makes a device, and the training then runs on the process's threads, in
-//    the caller's arena.
+// 1. Create sets the field's limit on κ to kKappaLimit, makes an Open PGL
+//    device eight lanes wide, makes the field on it, and releases the device at
+//    once. The field needs no device once it exists. A device limits the
+//    threads of the whole process while it lives: it installs a
+//    tbb::global_control, by a pointer that Open PGL keeps in one global. So
+//    only one Create at a time makes a device, and the training then runs on
+//    the process's threads, in the caller's arena.
 // 2. Train checks the samples, converts them into Open PGL's, puts them in a
 //    sample storage, and updates the field from it.
 // 3. Export asks Open PGL for the size of the field, then copies it.
@@ -57,8 +57,8 @@ using ::umbra::base::core::ErrorCode;
 // depends on it, and every CPU that umbra runs on has eight lanes.
 constexpr PGL_DEVICE_TYPE kDeviceType = PGL_DEVICE_TYPE_CPU_8;
 
-static_assert(kMaxKappa == PGL_VMM_MAX_KAPPA,
-              "the bridge's largest kappa is Open PGL's default");
+static_assert(kKappaLimit == PGL_VMM_MAX_KAPPA,
+              "the bridge's limit on kappa is Open PGL's default");
 
 // The lock that serializes the devices that Create makes, whose
 // tbb::global_control Open PGL keeps in one global.
@@ -188,7 +188,7 @@ std::expected<Field, Error> Field::Create(
                                PGL_TREE_MAX_SAMPLE_PER_LEAF);
   static_cast<PGLVMMFactoryArguments*>(
       arguments.directionalDistributionArguments)
-      ->maxKappa = kMaxKappa;
+      ->maxKappa = kKappaLimit;
   PGLField field = nullptr;
   {
     const std::scoped_lock lock(DeviceMutex());

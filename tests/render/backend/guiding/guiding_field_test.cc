@@ -142,7 +142,7 @@ struct Agreement {
 template <typename PointOf, typename DirectionOf>
 Agreement MatchesOpenPgl(const Trained& trained, PointOf point,
                          DirectionOf toward) {
-  const auto arrays = FieldArrays::Read(trained.bytes, openpgl::kMaxKappa);
+  const auto arrays = FieldArrays::Read(trained.bytes, openpgl::kLargestKappa);
   EXPECT_TRUE(arrays.has_value()) << arrays.error().message();
   const GuidingField field = arrays->View();
   auto distribution = openpgl::Distribution::Of(trained.field);
@@ -246,7 +246,7 @@ TEST(GuidingFieldTest, KeepsItsPrecisionInNarrowLobes) {
   const auto arrays = FieldArrays::Read(
       testing::OneRegionField(
           {.lobes = {{.direction = {0, 0, 1}, .weight = 1, .kappa = kKappa}}}),
-      openpgl::kMaxKappa);
+      openpgl::kLargestKappa);
   ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
   const std::optional<ChosenRegion> region =
       arrays->View().Choose(Pointf<World>(0, 0, 0), 0.5F);
@@ -356,7 +356,7 @@ ChosenRegion ChosenAtReadAt(const FieldArrays& arrays) {
 FieldArrays ArraysOf(const testing::RegionSpec& spec) {
   auto arrays = FieldArrays::Read(
       testing::OneRegionField(spec, PGL_SURFACE_FIELD_LOOKUP_REGION, 1),
-      openpgl::kMaxKappa);
+      openpgl::kLargestKappa);
   EXPECT_TRUE(arrays.has_value()) << arrays.error().message();
   return std::move(*arrays);
 }
@@ -416,7 +416,7 @@ TEST(GuidingFieldTest, HasNoAnswerInARegionWithoutLobes) {
   for (const PGLSurfaceFieldLookup lookup :
        {PGL_SURFACE_FIELD_LOOKUP_REGION, PGL_SURFACE_FIELD_LOOKUP_NEAREST}) {
     const auto arrays = FieldArrays::Read(testing::OneRegionField({}, lookup),
-                                          openpgl::kMaxKappa);
+                                          openpgl::kLargestKappa);
     ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
     EXPECT_FALSE(
         arrays->View().Choose(Pointf<World>(0, 0, 0), 0.5F).has_value());
@@ -437,7 +437,7 @@ TEST(GuidingFieldTest, FindsTheRegionOfAPoint) {
           {testing::CutAt(0, 0, 1), testing::Leaf(0),
            testing::CutAt(1, 0.5F, 3), testing::Leaf(1), testing::Leaf(2)},
           {region({1, 0, 0}), region({0, 1, 0}), region({0, 0, 1})}),
-      openpgl::kMaxKappa);
+      openpgl::kLargestKappa);
   ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
   const GuidingField field = arrays->View();
   const auto axis_of = [&](const Pointf<World>& point) {
@@ -455,7 +455,7 @@ TEST(GuidingFieldTest, FindsTheRegionOfAPoint) {
 // gives for it, above 0, from the same region.
 TEST(GuidingFieldTest, DrawsWhatItsDensitySays) {
   const Trained room = TrainRoom();
-  const auto arrays = FieldArrays::Read(room.bytes, openpgl::kMaxKappa);
+  const auto arrays = FieldArrays::Read(room.bytes, openpgl::kLargestKappa);
   ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
   const GuidingField field = arrays->View();
   std::mt19937 generator(5);

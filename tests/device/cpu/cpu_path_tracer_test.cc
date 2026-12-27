@@ -846,8 +846,8 @@ render::backend::guiding::FieldArrays TrainedField(
   }
   const auto bytes = field->Export();
   EXPECT_TRUE(bytes.has_value()) << bytes.error().message();
-  auto arrays =
-      render::backend::guiding::FieldArrays::Read(*bytes, openpgl::kMaxKappa);
+  auto arrays = render::backend::guiding::FieldArrays::Read(
+      *bytes, openpgl::kLargestKappa);
   EXPECT_TRUE(arrays.has_value()) << arrays.error().message();
   return std::move(*arrays);
 }

@@ -220,8 +220,8 @@ bool IsNear(float stored, double exact) {
          (kLobeTolerance * exact) + 1e-7;
 }
 
-// Why `raw` breaks a rule of a lobe, of a field trained with lobes of κ up to
-// `max_kappa`, or empty when it keeps them.
+// Why `raw` breaks a rule of a lobe whose κ may be at most `max_kappa`, or
+// empty when it keeps them.
 std::string BrokenRuleOf(const RawLobe& raw, float max_kappa) {
   const base::math::Vectorf<World> mean = VectorOf(raw.direction);
   if (!base::math::IsUnitLength(mean)) {
@@ -233,11 +233,11 @@ std::string BrokenRuleOf(const RawLobe& raw, float max_kappa) {
   if (!base::math::IsFinite(raw.kappa) || raw.kappa < 0) {
     return "its kappa is not finite and at least 0";
   }
-  const auto kappa = static_cast<double>(raw.kappa);
-  if (kappa > static_cast<double>(max_kappa) * (1 + kKappaTolerance)) {
+  if (raw.kappa > max_kappa) {
     return std::format("its kappa {} is above the maximum {}", raw.kappa,
                        max_kappa);
   }
+  const auto kappa = static_cast<double>(raw.kappa);
   if (!IsNear(raw.normalization, PeakOf(kappa))) {
     return "its normalization is not the one its kappa gives";
   }
@@ -267,8 +267,8 @@ Lobe LobeOf(const RawLobe& raw) {
   };
 }
 
-// The lobes of `bytes`, once each keeps the rules of a lobe, of a field
-// trained with lobes of κ up to `max_kappa`.
+// The lobes of `bytes`, once each keeps the rules of a lobe whose κ may be at
+// most `max_kappa`.
 std::expected<std::vector<Lobe>, Error> LobesOf(
     std::span<const std::byte> bytes, const RawHeader& header,
     float max_kappa) {
