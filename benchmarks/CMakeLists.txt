@@ -6,6 +6,7 @@
 # each (umbra_add_benchmark, in cmake/UmbraModules.cmake):
 #
 #   network/transport/        the connections between machines;
+#   network/service/          a render node's heartbeats while films cross;
 #   render/frontend/session/  a session opened on a scene;
 #   device/pipeline/          the films' merge and the pass counter;
 #   device/cpu/               the CPU device;
@@ -44,6 +45,7 @@ target_link_libraries(umbra_benchmark_main PRIVATE umbra_benchmark_support)
 umbra_apply_settings(umbra_benchmark_main)
 
 add_subdirectory(network/transport)
+add_subdirectory(network/service)
 add_subdirectory(render/frontend/session)
 add_subdirectory(device/pipeline)
 add_subdirectory(device/cpu)
