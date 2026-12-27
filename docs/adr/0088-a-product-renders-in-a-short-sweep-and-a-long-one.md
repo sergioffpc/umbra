@@ -34,29 +34,49 @@ A thread that renders every pass of an image tile before it moves on needs the
 texture tiles of that image tile once. The next image tile lies beside it, and
 shares many of them.
 
-A prototype counted the reads (#1406). It rendered the Moana Island Scene at
-3840 × 1608 and 256 passes, on 64 threads, and replayed its texture requests
-through simulated caches. These are the texture tiles read, in thousands, by
-the size of the cache:
+A prototype counted the reads (#1406). It rendered two scenes at 3840 × 1608 and
+64 passes, on 64 threads, and replayed their texture requests through simulated
+caches:
 
-| Order | 8 MB | 32 MB | 64 MB | 128 MB | 256 MB |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| ADR 0021, batches of 1 pass | 53,632 | 39,652 | 29,983 | 5,426 | 329 |
-| ADR 0021, batches of 4 passes | 27,800 | 19,193 | 14,296 | 6,689 | 329 |
-| **A sweep of 16 passes, then one of 240** | 2,235 | 832 | **632** | 572 | 329 |
-| One sweep of 256 passes | 1,676 | 489 | 360 | 329 | 329 |
+- **a landscape**, the Moana Island Scene. Most rays that bounce leave for the
+  sky. The frame touches 181 MB of texture tiles;
+- **an interior**, Netflix Animation Studios ALab, with its 4K textures. Rays
+  bounce from wall to wall. The frame touches 2.4 GB.
 
-The last two take image tiles of 16 × 16 pixels, row by row.
+These are the texture tiles read, in thousands, by the size of the cache. The
+sweeps are one of 16 passes and one of 48, of image tiles of 16 × 16 pixels:
 
-- **The two sweeps read 47 times less** than batches of one pass, with 64 MB.
-  They read 24 times less with 8 MB.
-- **The passes hardly matter to one sweep.** With 64 MB, one sweep of
-  image tiles of 32 × 32, in Hilbert order, reads 318 thousand at 16 passes and
-  449 thousand at 1024. The order of
-  ADR 0021 reads 1,898 thousand at 16, and 29,983 thousand at 256.
-- **A cache that holds the whole frame makes the order irrelevant.** This frame
-  touches 192 MB of texture tiles. The gain is for frames that touch more than
-  the cache holds.
+| Landscape | 8 MB | 64 MB | 128 MB | 256 MB |
+| --- | ---: | ---: | ---: | ---: |
+| ADR 0021, batches of 1 pass | 13,759 | 7,607 | 1,481 | 304 |
+| ADR 0021, batches of 4 passes | 7,117 | 3,592 | 1,798 | 304 |
+| Two sweeps, row by row | 1,517 | 594 | 541 | 304 |
+| **Two sweeps, Hilbert order** | 1,479 | **668** | 528 | 304 |
+| Two sweeps, spiral | 1,909 | 710 | 533 | 304 |
+
+| Interior | 8 MB | 64 MB | 256 MB | 1 GB |
+| --- | ---: | ---: | ---: | ---: |
+| ADR 0021, batches of 1 pass | 1,707,852 | 520,335 | 89,378 | 6,972 |
+| ADR 0021, batches of 4 passes | 1,685,634 | 421,873 | 62,999 | 1,990 |
+| Two sweeps, row by row | 1,414,727 | 229,122 | 7,997 | 260 |
+| **Two sweeps, Hilbert order** | 1,274,403 | 172,791 | **2,652** | 273 |
+| Two sweeps, spiral | 1,474,617 | 250,540 | 10,184 | 262 |
+
+- **Two sweeps read less in both scenes**, wherever the cache does not hold the
+  whole frame. Against batches of one pass, Hilbert order reads 11 times less in
+  the landscape with 64 MB. In the interior it reads 3 times less with 64 MB, and
+  34 times less with 256 MB.
+- **An interior needs a larger cache.** With 64 MB, 98% of its reads come from
+  hits after a bounce, which land anywhere in the room. The order of the image
+  tiles gathers the rays of the camera, and helps those little.
+- **The gain grows with the passes.** The landscape at 256 passes and 64 MB reads
+  29,983 thousand in batches of one pass, and 632 thousand in two sweeps row by
+  row: 47 times less.
+- **A cache that holds the whole frame makes the order irrelevant.**
+
+The prototype gives every surface a gray that sends back half of the light, since
+umbra does not read textures yet. It leaves out the fur and the cloth of the
+interior, which are curves.
 
 ## The decision
 
@@ -83,8 +103,9 @@ free: 16, 256 and 1024 render in the same two sweeps.
 
 ### The devices take image tiles from one counter
 
-- The image tiles of a product are numbered row by row. The counter holds the
-  next image tile that no device has taken, and starts again at each sweep.
+- The image tiles of a product are numbered along a path through the image, the
+  image tile order below. The counter holds the next number that no device has
+  taken, and starts again at each sweep.
 - A device takes a **zone**: consecutive image tiles, which are neighbors in the
   image. So the textures of a device's cache are those of its part of the image.
 - The coordinator hands out zones to the render nodes as it handed out blocks of
@@ -101,6 +122,47 @@ A zone has one holder at a time. So the passes a pixel holds are always the
 first ones, `[0, n)`, and its count of samples says which
 (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md). A film needs
 no list of the passes it holds.
+
+### The image tile order is a setting
+
+The numbers follow one of three paths. Code names them by an enum,
+`ImageTileOrder`, and a stage chooses one by the render setting
+`umbra:imageTileOrder`:
+
+| Value | Enumerator | The path | For |
+| --- | --- | --- | --- |
+| `hilbert`, the default | `kHilbert` | a Hilbert curve, which stays close to where it was | the fewest reads in most scenes |
+| `rows` | `kRows` | row after row, from the top | a landscape, whose textures lie in bands |
+| `spiral` | `kSpiral` | from the center outwards | seeing the middle of the image first |
+
+```text
+ hilbert             rows                spiral
+  1  2 15 16          1  2  3  4          7  8  9 10
+  4  3 14 13          5  6  7  8          6  1  2 11
+  5  8  9 12          9 10 11 12          5  4  3 12
+  6  7 10 11         13 14 15 16         16 15 14 13
+```
+
+- One function numbers the image tiles for each value. Nothing else depends on
+  the order, so another one is a value and a function.
+- The coordinator reads the setting, and numbers the image tiles for every render
+  node.
+- **The order does not change the image**, up to rounding. It changes the reads,
+  and which part of the image clears first.
+
+### A CPU and a GPU give the same image
+
+In the long sweep, each pixel comes from one device. Neighboring zones may come
+from a CPU and from a GPU. Under ADR 0021 every pixel mixed the passes of both,
+which hid a small difference between them. Now it would show as a seam. So:
+
+- both kinds of device give the same mean and the same noise, up to rounding;
+- a feature that changes either one, such as path guiding (#1417), is on for
+  every device of a render, or for none;
+- both read a texture alike (#1420), and stop a block by the same rule;
+- a test renders a frame whose zones alternate between a CPU and a GPU, and
+  compares it with the frame of one device. No difference may follow the edges of
+  the zones.
 
 ### A step of 16 passes
 
@@ -162,29 +224,50 @@ step. It decides where blocks stop after each step, as a CPU does.
 
 ## Considered options
 
-- **Batches of 4 passes over the whole image.** They read 2.1 times less than
-  batches of one, and the sweeps gain far more.
+- **Batches of 4 passes over the whole image.** With 64 MB, they read 2.1 times less
+  than batches of one in the landscape, and 1.2 times less in the interior.
 - **One sweep alone.** It reads the least. But the whole image is not seen until
-  the end, and path guiding would have nothing to learn from. The short sweep
-  costs 1.8 times the reads at 64 MB.
+  the end, and path guiding would have nothing to learn from. In the landscape, the
+  short sweep costs 1.8 times the reads with 64 MB. In the interior it costs
+  nothing there.
 - **More sweeps**, with stops at 16, 64 and 256 passes or at 16, 32, 64 and 128.
-  They read 2.5 and 4 times as much as one sweep, with image tiles of 32 × 32
-  in Hilbert order at 64 MB.
-  Once each zone decides for itself, adaptive sampling needs no more of them.
-- **Hilbert order**, a path through the image that keeps close to where it was.
-  With the two sweeps and the texture tiles of the scene's files, rows read 27%
-  less at 8 MB and 11% less at 64 MB, and 2% more at 128 MB. With texture tiles
-  of 64 KiB, Hilbert order reads less: 50 thousand against 108 thousand at 64 MB.
-  Rows are also simpler, and a zone of rows is a band of the image.
-- **Larger image tiles.** At 8 MB, the two sweeps read 3.8 times more with 32 × 32
-  pixels than with 16 × 16. From 32 MB on, they read about the same. Small image tiles also end a sweep sooner.
+  In the landscape, they read 2.5 and 4 times as much as one sweep, with image
+  tiles of 32 × 32 in Hilbert order at 64 MB. Once each zone decides for itself,
+  adaptive sampling needs no more of them.
+- **Rows as the default.** In the landscape, rows read 11% less than Hilbert order
+  with 64 MB. In the interior they read 33% more with 64 MB, and 3 times more with
+  256 MB. With texture tiles of 64 KiB and a cache of 64 MB, Hilbert order reads
+  less in both scenes.
+- **Morton order**, a path of nested squares with jumps between them. It reads up
+  to 10% more than Hilbert order in the interior, and at most 2% less in the
+  landscape.
+- **Rows in alternate directions.** They read as many texture tiles as rows in the
+  landscape, or a little fewer, and 7 to 25% fewer in the interior from 64 MB to
+  256 MB. Hilbert order gains more there.
+- **An order by texture.** The short sweep tells which texture tiles each image
+  tile asks for, and the long sweep follows image tiles that share them. It reads
+  8% more than Hilbert order in the interior with 64 MB, and 40% more with 256 MB.
+- **Several devices for each image tile**, which mix their samples in every pixel.
+  It would hide a difference between a CPU and a GPU, without removing it. Every
+  decision to stop would wait for all of them, and each CPU node would read the
+  same textures. If a seam still shows, a second long sweep may swap the zones of
+  the devices.
+- **Larger waves, with their hits sorted.** Waves of 262 thousand paths, in image
+  tiles of 128 × 128, read 3.3 times less than Hilbert order with 16 × 16 in the
+  interior with 64 MB, and 2.8 times more with 256 MB. In the landscape they read
+  1.5 times more with 64 MB. They pay only where the cache is a small part of what
+  the frame touches. The wave of ADR 0071 stays, and #1204 takes up the sort once
+  devices read textures.
+- **Larger image tiles.** With 32 × 32 pixels, the two sweeps in Hilbert order read
+  2.4 times more in the landscape with 8 MB, and 2.7 times more in the interior
+  with 256 MB. Small image tiles also end a sweep sooner.
 - **Deciding for each pixel alone.** It stops more pixels, and leaves the ones
   whose few samples all missed the light.
 
 ## Consequences
 
-- A display shows the whole image after the short sweep. It then clears from the
-  top down, and no longer everywhere at once.
+- A display shows the whole image after the short sweep. It then clears
+  along the image tile order, and no longer everywhere at once.
 - **Image tiles do not cost the same**, as passes did. Sky is fast, and foliage
   is slow. The time of an image tile is a rougher guess than the time of a pass,
   so zones get smaller towards the end of a sweep.
@@ -193,7 +276,6 @@ step. It decides where blocks stop after each step, as a CPU does.
 - The ledger, the counter, the feed of a render node, the batch and the protocol
   count image tiles. The pass ranges of a film and of the protocol go.
 - An image is the same up to rounding from run to run, as before.
-- The figures are of one outdoor scene, where about 85% of the texture requests
-  come from camera rays. An interior, where light bounces more, is to be measured
-  before the sizes are final: the 16 passes, the image tile and the row order are
-  constants, tuned by measurement.
+- The figures are of two scenes, and count reads, not time. The 16 passes of the
+  short sweep, the size of the image tile and the default order are tuned again
+  once devices read textures.
