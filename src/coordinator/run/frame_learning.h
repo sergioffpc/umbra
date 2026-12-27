@@ -52,6 +52,7 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -69,10 +70,12 @@ namespace umbra::coordinator::run {
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
 
 // Whether a frame whose umbra:pathGuiding is `guiding` is guided in the run
-// of `request`: it renders on CPUs, and has the coordinator node's own render
-// node to learn on. A run on GPUs renders unguided.
-[[nodiscard]] network::protocol::FrameGuiding GuidingOf(
-    const RunRequest& request, contract::product::PathGuiding guiding);
+// of `request`, or why not: it is guided when it renders on CPUs, and has the
+// coordinator node's own render node to learn on. A run on GPUs renders
+// unguided. kGuided says that it learns; whether it is guided in the end
+// depends on its learning phase.
+[[nodiscard]] GuidingOutcome GuidingOf(const RunRequest& request,
+                                       contract::product::PathGuiding guiding);
 
 // Warns once when some frame of `guiding` asks for path guiding, and the run
 // of `request` renders on CPUs with no render node of its own to learn on:
@@ -88,15 +91,14 @@ enum class Released : std::uint8_t { kNo, kYes };
 // description). The coordinator node's thread calls it.
 class FrameLearning {
  public:
-  // The phase of `frame`, at `time_code`, which `guiding` says is guided or
-  // not, through the cameras of `cameras`. `awaited` says whether the own
-  // render node may still join; it outlives the phase.
-  FrameLearning(base::quantity::FrameIndex frame,
-                std::optional<base::quantity::TimeCode> time_code,
-                network::protocol::FrameGuiding guiding,
-                std::vector<base::quantity::ProductIndex> cameras,
-                const RenderNodeAwaited& awaited
-                    UMBRA_LIFETIME_CAPTURE_BY_THIS);
+  // The phase of `frame`, at `time_code`, which `guiding` (GuidingOf) says
+  // learns or not, through the cameras of `cameras`. `awaited` says whether
+  // the own render node may still join; it outlives the phase.
+  FrameLearning(
+      base::quantity::FrameIndex frame,
+      std::optional<base::quantity::TimeCode> time_code, GuidingOutcome guiding,
+      std::vector<base::quantity::ProductIndex> cameras,
+      const RenderNodeAwaited& awaited UMBRA_LIFETIME_CAPTURE_BY_THIS);
   FrameLearning(const FrameLearning&) = delete;
   FrameLearning& operator=(const FrameLearning&) = delete;
   FrameLearning(FrameLearning&&) = delete;
@@ -157,6 +159,12 @@ class FrameLearning {
     kDone,
   };
 
+  // What a training gave: the field's bytes, and its time.
+  struct Training {
+    std::expected<std::vector<std::byte>, base::core::Error> field;
+    contract::metric::PhaseTime time{};
+  };
+
   // Fails the phase while it learns, with `error`.
   void Fail(const base::core::Error& error);
   // Fails the phase when the own render node is gone before it committed.
@@ -166,14 +174,14 @@ class FrameLearning {
   // Trains on the round's samples, on the training thread.
   void StartTraining();
   // Acts on what the training gave. Returns whether the field went out.
-  [[nodiscard]] Released Trained(
-      std::expected<std::vector<std::byte>, base::core::Error> trained,
-      Members& members);
+  [[nodiscard]] Released Trained(Training training, Members& members);
   // Sends `field` to the own render node, for the next round.
   void SendForRound(Members& members, std::vector<std::byte> field) const;
   // Sends the field of the render to every render node in the run, and ends
   // the phase.
   void Release(Members& members, std::vector<std::byte> field);
+  // The passes of a small image that a round traces, over every camera.
+  [[nodiscard]] base::quantity::PassCount PassesOfRound() const;
   // Ends the phase now, as `outcome`.
   void End(GuidingOutcome outcome);
 
@@ -183,7 +191,6 @@ class FrameLearning {
   std::vector<base::quantity::ProductIndex> cameras_;
   const RenderNodeAwaited* awaited_;
   Stage stage_ = Stage::kOff;
-  GuidingOutcome outcome_ = GuidingOutcome::kOff;
   // The round traced or trained.
   contract::pass::RoundIndex round_;
   // The own render node, once it has committed the frame.
@@ -192,8 +199,11 @@ class FrameLearning {
   std::optional<base::core::Error> failed_;
   // The samples of the round traced, as the bridge takes them.
   std::vector<base::bridge::openpgl::Sample> samples_;
-  // The samples trained on, over every round.
-  contract::pass::LightSampleCount trained_samples_;
+  // What the frame report says of the phase, as far as it has gone. Its
+  // `learning` is set as the report is taken.
+  GuidingReport report_;
+  // When the round traced started.
+  std::chrono::steady_clock::time_point tracing_;
   // The field, made from round 0's samples, refined by round 1's. The
   // training thread alone uses it while it runs.
   std::optional<base::bridge::openpgl::Field> field_;
@@ -206,10 +216,10 @@ class FrameLearning {
   // When the phase started, and when it ended.
   std::optional<std::chrono::steady_clock::time_point> started_;
   std::optional<std::chrono::steady_clock::time_point> ended_;
-  // Guards `result_`, which the training thread sets.
+  // Guards `result_`, which the training thread sets: the field's bytes,
+  // and the time the training took.
   mutable std::mutex mutex_;
-  std::optional<std::expected<std::vector<std::byte>, base::core::Error>>
-      result_ UMBRA_GUARDED_BY(mutex_);
+  std::optional<Training> result_ UMBRA_GUARDED_BY(mutex_);
   // The training thread of the round trained, joined as its result is taken.
   std::jthread training_;
 };

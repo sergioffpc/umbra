@@ -29,6 +29,7 @@
 
 #include "stats_fields.h"
 #include "stats_files.h"
+#include "stats_guiding.h"
 #include "stats_hints.h"
 #include "stats_io.h"
 #include "stats_marks.h"
@@ -67,10 +68,10 @@ void AddFrameFigures(Lines& lines, const Value& report) {
   const Seconds render = TimeOf(report, "render_seconds").value_or(Seconds());
   const ProductTimes times = ProductTimesOf(report);
   lines.Add(0, std::format("Frame {}: {}", FrameName(report), Duration(whole)));
+  lines.Add(1, "learning", LearningLine(report, whole));
   lines.Add(
       1, "render",
       std::format("{} ({})", Duration(render), Percentage(render, whole)));
-  lines.Add(1, "learning", LearningLine(report, whole));
   if (times.denoised > 0) {
     lines.Add(1, "denoise",
               std::format("{} ({})", Duration(times.denoise),
@@ -509,9 +510,6 @@ struct Totals {
   Seconds whole{};
   // See whole.
   Seconds render{};
-  // The learning phases' times, summed, and the frames that had one.
-  Seconds learning{};
-  std::uint64_t learned = 0;
   // See whole.
   ProductTimes products;
   // The frame that took longest, and the one at which the coordinator node's
@@ -528,14 +526,6 @@ struct Totals {
   std::optional<Rays> rays;
 };
 
-// Adds the learning phase of `report`, if it has one, to `totals`.
-void AddLearning(Totals& totals, const Value& report) {
-  if (const Value* const UMBRA_NULLABLE guiding = Child(report, "guiding")) {
-    totals.learning += TimeOf(*guiding, "learning_seconds").value_or(Seconds());
-    ++totals.learned;
-  }
-}
-
 // Sums the times of `frames`, and finds their slowest and largest.
 Totals TotalsOf(std::span<const FrameFile> frames) {
   Totals totals;
@@ -546,7 +536,6 @@ Totals TotalsOf(std::span<const FrameFile> frames) {
     ++totals.frames;
     totals.whole += whole;
     totals.render += TimeOf(report, "render_seconds").value_or(Seconds());
-    AddLearning(totals, report);
     totals.products.denoise += times.denoise;
     totals.products.denoised += times.denoised;
     totals.products.write += times.write;
@@ -676,10 +665,12 @@ void AddTotals(Lines& lines, std::span<const FrameFile> frames,
                            Counted(totals.frames, "frame", "frames"),
                            Duration(totals.whole)));
   lines.Add(1, "runs not completed", NotCompletedText(not_completed));
-  lines.Add(1, "render", PhaseTotal(totals.render, totals));
-  if (totals.learned > 0) {
-    lines.Add(1, "learning", PhaseTotal(totals.learning, totals));
+  const std::string guided = GuidedFramesText(frames);
+  if (!guided.empty()) {
+    lines.Add(1, "learning", PhaseTotal(LearningOf(frames), totals));
   }
+  lines.Add(1, "render", PhaseTotal(totals.render, totals));
+  lines.Add(1, "guided", guided);
   if (totals.products.denoised > 0) {
     lines.Add(1, "denoise", PhaseTotal(totals.products.denoise, totals));
   }
@@ -720,6 +711,7 @@ std::expected<std::string, Error> FrameText(const Value& report,
     return lines.Take();
   }
   AddFrameFigures(lines, report);
+  AddGuiding(lines, report);
   for (const Value& product : Elements(report, "products")) {
     AddProduct(lines, report, product);
   }

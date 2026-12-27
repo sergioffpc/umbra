@@ -241,39 +241,51 @@ TEST(FrameReportTest, TheSummaryNamesTheSlowestSyncAndTheRenderNodesLost) {
       << line;
 }
 
-// A guided frame's summary says how long its learning phase took, and on how
-// many light samples it trained; its line holds a "guiding" object. A frame
-// with no learning phase has neither.
+// A guided frame's summary says how long its learning phase took, and its
+// line holds the phase's figures in a "guiding" object. An unguided frame's
+// summary says nothing of guiding, and its object says why.
 TEST(FrameReportTest, AGuidedFrameReportsItsLearningPhase) {
   FrameReport report =
       ReportOf(36, {NodeOf(1, "render-01", 2, 8, PhaseTime(2.0))});
+  report.guiding.outcome = GuidingOutcome::kNoOwnRenderNode;
   const std::string unguided = SummaryLine(report);
   EXPECT_EQ(unguided.find("learning"), std::string::npos) << unguided;
   const auto plain = base::bridge::json::Serialize(FrameLineOf(report));
   ASSERT_TRUE(plain.has_value());
-  EXPECT_EQ(plain->find("guiding"), std::string::npos) << *plain;
+  EXPECT_NE(plain->find(R"("guiding":{"guided":false,)"
+                        R"("off_reason":"the coordinator node has no render )"
+                        R"(node of its own","seconds":null,)"),
+            std::string::npos)
+      << *plain;
 
   report.guiding = {
       .outcome = GuidingOutcome::kGuided,
-      .learning = PhaseTime(0.5),
-      .samples = contract::pass::LightSampleCount(12345),
+      .learning = PhaseTime(2.5),
+      .trace = PhaseTime(2.0),
+      .train = PhaseTime(0.25),
+      .send = PhaseTime(0.125),
+      .render_node = base::identity::RenderNodeId{1},
+      .cameras = base::quantity::ProductCount(1),
+      .rounds = contract::pass::RoundCount(2),
+      .passes = base::quantity::PassCount(8),
+      .samples = contract::pass::LightSampleCount(4'100'000),
+      .regions = base::bridge::openpgl::RegionCount(214),
+      .field_bytes = base::quantity::Bytes(629'145),
+      .sent_to = base::quantity::RenderNodeCount(3),
   };
   const std::string guided = SummaryLine(report);
-  EXPECT_NE(guided.find("\n  learning: 500 ms, 12,345 light samples, guided"),
-            std::string::npos)
+  EXPECT_NE(guided.find("\n  learning: 2.50 s, guided\n"), std::string::npos)
       << guided;
   const auto line = base::bridge::json::Serialize(FrameLineOf(report));
   ASSERT_TRUE(line.has_value());
-  EXPECT_NE(line->find(R"("guiding":{"outcome":"guided",)"
-                       R"("learning_seconds":0.5,"light_samples":12345})"),
+  EXPECT_NE(line->find(R"("guiding":{"guided":true,"off_reason":null,)"
+                       R"("seconds":2.5,"trace_seconds":2.0,)"
+                       R"("train_seconds":0.25,"send_seconds":0.125,)"
+                       R"("render_node":1,"cameras":1,"rounds":2,"passes":8,)"
+                       R"("samples":4100000,"regions":214,)"
+                       R"("field_bytes":629145,"sent_to":3})"),
             std::string::npos)
       << *line;
-
-  report.guiding.outcome = GuidingOutcome::kNoLight;
-  const std::string dark = SummaryLine(report);
-  EXPECT_NE(dark.find("\n  learning: 500 ms, no light found, unguided"),
-            std::string::npos)
-      << dark;
 }
 
 // The frame's line holds the frame's figures, then one entry per render

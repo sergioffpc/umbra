@@ -640,8 +640,12 @@ std::expected<Run::FrameRan, Error> Run::RunFrame(
   BeginProgress(product_frames);
   network::protocol::FrameAnnouncement announced =
       AnnouncementOf(frame, next, product_frames);
-  announced.guiding = GuidingOf(*request_, read_->guiding.at(frame.Position()));
-  FrameLearning learning(frame, announced.time_code, announced.guiding,
+  const GuidingOutcome guiding =
+      GuidingOf(*request_, read_->guiding.at(frame.Position()));
+  announced.guiding = guiding == GuidingOutcome::kGuided
+                          ? network::protocol::FrameGuiding::kGuided
+                          : network::protocol::FrameGuiding::kUnguided;
+  FrameLearning learning(frame, announced.time_code, guiding,
                          CamerasOf(product_frames), request_->awaited);
   members_->SetCurrentFrame(frame);
   Announce(announced);

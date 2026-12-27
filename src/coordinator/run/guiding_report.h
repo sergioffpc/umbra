@@ -8,6 +8,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/safety.h"
@@ -17,14 +18,17 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::run {
 
+// Why a frame with `outcome` rendered unguided, as the stats report says it:
+// "umbra:pathGuiding is false". Empty for a guided frame.
+[[nodiscard]] std::string_view OffReasonOf(GuidingOutcome outcome);
+
 // The summary's line of the learning phase `guiding`, as
-// "\n  learning: 0.52 s, 1,234 light samples, guided". Empty for a frame with
-// no learning phase, or one that stopped.
+// "\n  learning: 2.41 s, guided". Empty for a frame with no learning phase.
 [[nodiscard]] std::string LearningLineOf(const GuidingReport& guiding);
 
-// The "guiding" object of the frame's line: the outcome ("guided",
-// "no_light" or "stopped"), the learning phase's seconds, and the light
-// samples trained on.
+// The "guiding" object of the frame's line: whether the frame was guided,
+// why not, and the figures of its learning phase. A frame with no learning
+// phase has null figures.
 [[nodiscard]] base::bridge::json::Object GuidingLineOf(
     const GuidingReport& guiding);
 

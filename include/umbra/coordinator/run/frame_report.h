@@ -78,6 +78,7 @@
 #include <vector>
 
 #include "umbra/base/bridge/json/json.h"
+#include "umbra/base/bridge/openpgl/field.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/identity/network.h"
@@ -213,31 +214,54 @@ struct ProductReport {
 };
 
 // How the bounces of a frame's paths were guided
-// (include/umbra/contract/pass/learning.h).
+// (include/umbra/contract/pass/learning.h), or why they were not.
 enum class GuidingOutcome : std::uint8_t {
-  // The frame rendered unguided, with no learning phase: umbra:pathGuiding
-  // is false, the run renders on GPUs, or it has no render node of its own.
-  kOff,
   // The learning phase trained a field, and the frame rendered with it.
   kGuided,
+  // umbra:pathGuiding is false.
+  kOffInScene,
+  // The run renders on CPUs, and the coordinator node has no render node of
+  // its own to learn on (--devices=none,cpu).
+  kNoOwnRenderNode,
+  // The run renders on GPUs, whose devices do not read a field.
+  kGpu,
   // The learning phase found no light: no sample of its paths carried any.
-  // The frame rendered unguided.
   kNoLight,
   // The run suspended or cancelled during the learning phase.
   kStopped,
 };
 
-// The learning phase of a frame.
+// The learning phase of a frame. The figures other than `outcome` are those
+// of the phase, and stay 0 for a frame that had none.
 struct GuidingReport {
-  // How the frame's paths were guided.
-  GuidingOutcome outcome = GuidingOutcome::kOff;
+  // How the frame's paths were guided, or why they were not.
+  GuidingOutcome outcome = GuidingOutcome::kOffInScene;
   // The learning phase's time: from the own render node's commit of the
   // frame until the field went to every render node. The frame's render
-  // phase starts after it. 0 with no learning phase.
+  // phase starts after it.
   contract::metric::PhaseTime learning{};
+  // Of `learning`, the time the own render node traced, the time the
+  // coordinator node trained, and the time it took to send the field to
+  // every render node, each over every round.
+  contract::metric::PhaseTime trace{};
+  contract::metric::PhaseTime train{};
+  contract::metric::PhaseTime send{};
+  // The render node that traced: the coordinator node's own.
+  base::identity::RenderNodeId render_node = base::identity::kNoRenderNode;
+  // The cameras traced through, the rounds, and the passes of a small image
+  // traced over every round and camera.
+  base::quantity::ProductCount cameras;
+  contract::pass::RoundCount rounds;
+  base::quantity::PassCount passes;
   // The light samples that the coordinator node trained the field on, over
   // every round.
   contract::pass::LightSampleCount samples;
+  // The regions of the field, and its size.
+  base::bridge::openpgl::RegionCount regions;
+  base::quantity::Bytes field_bytes;
+  // The render nodes the field went to as the phase ended. One that joined
+  // later got it too, and is not counted.
+  base::quantity::RenderNodeCount sent_to;
 };
 
 // A frame of a distributed render, once it is over.

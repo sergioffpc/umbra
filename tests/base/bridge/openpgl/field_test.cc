@@ -306,6 +306,21 @@ TEST(FieldTest, LearnsTheDirectionLightComesFrom) {
   EXPECT_LT(*away, kUniformDensity);
 }
 
+// The regions of a field's export are those its header counts, and bytes too
+// few for a header hold none.
+TEST(FieldTest, CountsTheRegionsOfAnExport) {
+  auto field = Field::Create(Cube());
+  ASSERT_TRUE(field.has_value()) << field.error().message();
+  ASSERT_TRUE(field->Train(LightFromAbove(100'000, 1)).has_value());
+  const auto bytes = field->Export();
+  ASSERT_TRUE(bytes.has_value()) << bytes.error().message();
+  const Reader reader(*bytes);
+  ASSERT_GT(reader.regions(), 0U);
+
+  EXPECT_EQ(RegionsOf(*bytes).Value(), reader.regions());
+  EXPECT_EQ(RegionsOf(std::span(*bytes).first(8)).Value(), 0U);
+}
+
 // Light from infinitely far, such as a dome's, trains lobes as light from
 // near does. The case is the light from straight up of
 // LearnsTheDirectionLightComesFrom, at a distance of infinity: the field

@@ -202,6 +202,14 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   const GuidingReport& guiding = figures->frames.front().guiding;
   EXPECT_EQ(guiding.outcome, GuidingOutcome::kGuided);
   EXPECT_EQ(guiding.samples.Value(), 2 * kSamples);
+  EXPECT_EQ(guiding.render_node, base::identity::RenderNodeId{1});
+  EXPECT_EQ(guiding.cameras.Value(), 1U);
+  EXPECT_EQ(guiding.rounds.Value(), 2U);
+  EXPECT_EQ(guiding.passes.Value(), 8U);
+  EXPECT_GT(guiding.regions.Value(), 0U);
+  EXPECT_EQ(guiding.field_bytes.Value(), field->bytes.size());
+  EXPECT_EQ(guiding.sent_to.Value(), 2U);
+  EXPECT_LE(guiding.trace + guiding.train + guiding.send, guiding.learning);
   EXPECT_GT(guiding.learning, contract::metric::PhaseTime::zero());
   EXPECT_LE(figures->frames.front().render + guiding.learning,
             figures->frames.front().time);
@@ -209,9 +217,9 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   ASSERT_EQ(events.size(), 2U);
   EXPECT_EQ(events.front().kind, ProgressEvent::Kind::kBegan);
   EXPECT_EQ(events.back().kind, ProgressEvent::Kind::kFinished);
-  EXPECT_EQ(events.back().done, 2U);
-  EXPECT_EQ(events.back().sizes,
-            std::vector<std::string>{"8192 light samples"});
+  EXPECT_EQ(events.back().done, 8U);
+  ASSERT_EQ(events.back().sizes.size(), 3U);
+  EXPECT_EQ(events.back().sizes.front(), "8192 samples");
 }
 
 // A render node that joins once the field has gone out gets it after the
@@ -340,11 +348,12 @@ TEST_F(FrameLearningTest, ARunWithNoRenderNodeOfItsOwnIsUnguided) {
   EXPECT_TRUE(EndsOn(node));
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
-  EXPECT_EQ(figures->frames.front().guiding.outcome, GuidingOutcome::kOff);
+  EXPECT_EQ(figures->frames.front().guiding.outcome,
+            GuidingOutcome::kNoOwnRenderNode);
 }
 
 // Only a frame of a CPU run that asks for guiding, with a render node of its
-// own, is guided. A GPU run is not, with no warning.
+// own, learns. Each other frame says why it is unguided.
 TEST(FrameGuidingTest, OnlyACpuRunWithItsOwnRenderNodeIsGuided) {
   RunRequest cpu;
   cpu.own = OwnRenderNode::kForked;
@@ -354,13 +363,13 @@ TEST(FrameGuidingTest, OnlyACpuRunWithItsOwnRenderNodeIsGuided) {
   none.own = OwnRenderNode::kNone;
 
   EXPECT_EQ(GuidingOf(cpu, contract::product::PathGuiding::kOn),
-            FrameGuiding::kGuided);
+            GuidingOutcome::kGuided);
   EXPECT_EQ(GuidingOf(cpu, contract::product::PathGuiding::kOff),
-            FrameGuiding::kUnguided);
+            GuidingOutcome::kOffInScene);
   EXPECT_EQ(GuidingOf(gpu, contract::product::PathGuiding::kOn),
-            FrameGuiding::kUnguided);
+            GuidingOutcome::kGpu);
   EXPECT_EQ(GuidingOf(none, contract::product::PathGuiding::kOn),
-            FrameGuiding::kUnguided);
+            GuidingOutcome::kNoOwnRenderNode);
 }
 
 }  // namespace

@@ -95,13 +95,17 @@ std::expected<std::vector<std::byte>, Error> TrainField(
 
 }  // namespace
 
-network::protocol::FrameGuiding GuidingOf(
-    const RunRequest& request, contract::product::PathGuiding guiding) {
-  return guiding == contract::product::PathGuiding::kOn &&
-                 request.kind == contract::metric::DeviceKind::kCpu &&
-                 request.own == OwnRenderNode::kForked
-             ? network::protocol::FrameGuiding::kGuided
-             : network::protocol::FrameGuiding::kUnguided;
+GuidingOutcome GuidingOf(const RunRequest& request,
+                         contract::product::PathGuiding guiding) {
+  if (guiding != contract::product::PathGuiding::kOn) {
+    return GuidingOutcome::kOffInScene;
+  }
+  if (request.kind != contract::metric::DeviceKind::kCpu) {
+    return GuidingOutcome::kGpu;
+  }
+  return request.own == OwnRenderNode::kForked
+             ? GuidingOutcome::kGuided
+             : GuidingOutcome::kNoOwnRenderNode;
 }
 
 void WarnIfNoneLearns(const RunRequest& request,
@@ -144,7 +148,7 @@ std::vector<base::quantity::ProductIndex> CamerasOf(
 
 FrameLearning::FrameLearning(base::quantity::FrameIndex frame,
                              std::optional<base::quantity::TimeCode> time_code,
-                             network::protocol::FrameGuiding guiding,
+                             GuidingOutcome guiding,
                              std::vector<base::quantity::ProductIndex> cameras,
                              const RenderNodeAwaited& awaited)
     : frame_(frame),
@@ -153,8 +157,8 @@ FrameLearning::FrameLearning(base::quantity::FrameIndex frame,
                 : std::string("Learning light")),
       cameras_(std::move(cameras)),
       awaited_(&awaited) {
-  if (guiding == network::protocol::FrameGuiding::kGuided &&
-      !cameras_.empty()) {
+  report_.outcome = guiding;
+  if (guiding == GuidingOutcome::kGuided && !cameras_.empty()) {
     stage_ = Stage::kAwaiting;
   }
 }
@@ -171,9 +175,14 @@ void FrameLearning::Committed(Member& member, Members& members) {
     return;
   }
   own_ = member.figures.number;
+  report_.render_node = own_;
+  report_.cameras =
+      base::quantity::ProductCount(static_cast<std::uint32_t>(cameras_.size()));
   started_ = std::chrono::steady_clock::now();
   progress_ = std::make_unique<base::diagnostic::ProgressPhase>(
-      name_, "rounds", contract::pass::kLearningRounds.Value());
+      name_, "passes",
+      std::uint64_t{contract::pass::kLearningRounds.Value()} *
+          PassesOfRound().Value());
   if (member.fit.value_or(0) == 0) {
     Fail(Error(ErrorCode::kResourceExhausted,
                std::format("no device of {}, which learns the field, has room "
@@ -217,7 +226,7 @@ std::expected<Released, Error> FrameLearning::Advance(Members& members) {
   if (stage_ != Stage::kTraining) {
     return Released::kNo;
   }
-  std::optional<std::expected<std::vector<std::byte>, Error>> result;
+  std::optional<Training> result;
   {
     const std::scoped_lock lock(mutex_);
     result = std::exchange(result_, std::nullopt);
@@ -226,7 +235,6 @@ std::expected<Released, Error> FrameLearning::Advance(Members& members) {
     return Released::kNo;
   }
   training_.join();
-  progress_->Add(1);
   const Released released = Trained(*std::move(result), members);
   if (failed_.has_value()) {
     return std::unexpected(*failed_);
@@ -235,7 +243,7 @@ std::expected<Released, Error> FrameLearning::Advance(Members& members) {
 }
 
 void FrameLearning::Announce(Member& member, Members& members) const {
-  if (stage_ != Stage::kDone || outcome_ == GuidingOutcome::kStopped) {
+  if (stage_ != Stage::kDone || report_.outcome == GuidingOutcome::kStopped) {
     return;
   }
   for (const network::protocol::FieldChunk& chunk :
@@ -268,13 +276,11 @@ void FrameLearning::Stop(base::diagnostic::PhaseStop why) {
 }
 
 GuidingReport FrameLearning::report() const {
-  return {
-      .outcome = outcome_,
-      .learning = started_.has_value() && ended_.has_value()
-                      ? contract::metric::PhaseTime(*ended_ - *started_)
-                      : contract::metric::PhaseTime::zero(),
-      .samples = trained_samples_,
-  };
+  GuidingReport report = report_;
+  if (started_.has_value() && ended_.has_value()) {
+    report.learning = *ended_ - *started_;
+  }
+  return report;
 }
 
 void FrameLearning::Fail(const Error& error) {
@@ -287,7 +293,7 @@ void FrameLearning::Fail(const Error& error) {
   if (progress_ != nullptr) {
     progress_->Fail();
   }
-  End(GuidingOutcome::kOff);
+  End(GuidingOutcome::kStopped);
 }
 
 void FrameLearning::CheckOwnComing(const Members& members) {
@@ -316,6 +322,7 @@ void FrameLearning::Learn(contract::pass::RoundIndex round, Members& members) {
   }
   round_ = round;
   stage_ = Stage::kTracing;
+  tracing_ = std::chrono::steady_clock::now();
   members.Send(*own, network::protocol::LearnRound{
                          .frame = frame_,
                          .round = round,
@@ -325,19 +332,25 @@ void FrameLearning::Learn(contract::pass::RoundIndex round, Members& members) {
 
 void FrameLearning::StartTraining() {
   stage_ = Stage::kTraining;
-  trained_samples_ += contract::pass::LightSampleCount(
-      static_cast<std::uint32_t>(samples_.size()));
+  report_.trace += std::chrono::steady_clock::now() - tracing_;
+  report_.rounds += contract::pass::RoundCount(1);
+  report_.passes += PassesOfRound();
+  report_.samples += contract::pass::LightSampleCount(samples_.size());
+  progress_->Add(PassesOfRound().Value());
   UMBRA_LOG_DEBUG(kCluster, "train: frame {}, round {}, {} samples", frame_,
                   round_, samples_.size());
   training_ = std::jthread([this, samples = std::exchange(samples_, {})] {
-    auto trained = TrainField(field_, samples);
+    const auto start = std::chrono::steady_clock::now();
+    Training trained{.field = TrainField(field_, samples)};
+    trained.time = std::chrono::steady_clock::now() - start;
     const std::scoped_lock lock(mutex_);
     result_ = std::move(trained);
   });
 }
 
-Released FrameLearning::Trained(
-    std::expected<std::vector<std::byte>, Error> trained, Members& members) {
+Released FrameLearning::Trained(Training training, Members& members) {
+  report_.train += training.time;
+  auto& trained = training.field;
   if (!trained.has_value()) {
     // The samples were checked as they came, so the bridge refuses them only
     // when there are none, or none carries light: nothing to guide toward.
@@ -351,7 +364,7 @@ Released FrameLearning::Trained(
                       "Frame {} renders unguided: its learning phase found no "
                       "light ({})",
                       frame_, trained.error().message());
-    outcome_ = GuidingOutcome::kNoLight;
+    report_.outcome = GuidingOutcome::kNoLight;
     Release(members, {});
     return Released::kYes;
   }
@@ -360,7 +373,6 @@ Released FrameLearning::Trained(
     Learn(contract::pass::RoundIndex(round_.Value() + 1), members);
     return Released::kNo;
   }
-  outcome_ = GuidingOutcome::kGuided;
   Release(members, *std::move(trained));
   return Released::kYes;
 }
@@ -383,22 +395,34 @@ void FrameLearning::SendForRound(Members& members,
 
 void FrameLearning::Release(Members& members, std::vector<std::byte> field) {
   rendering_ = std::move(field);
-  const GuidingOutcome outcome = outcome_;
-  End(outcome);
-  static_cast<void>(progress_->Finish(
-      {{.value = trained_samples_.Value(), .noun = "light samples"}}));
-  UMBRA_LOG_DEBUG(kCluster, "field: frame {}, {} bytes, to every render node",
-                  frame_, rendering_.size());
+  report_.regions = openpgl::RegionsOf(rendering_);
+  report_.field_bytes = base::quantity::Bytes(rendering_.size());
+  End(report_.outcome);
+  const auto start = std::chrono::steady_clock::now();
   for (Member* const member : members.accepted()) {
     if (member->IsLive()) {
       Announce(*member, members);
+      report_.sent_to += base::quantity::RenderNodeCount(1);
     }
   }
+  report_.send = std::chrono::steady_clock::now() - start;
+  UMBRA_LOG_DEBUG(kCluster, "field: frame {}, {}, to {} render nodes", frame_,
+                  report_.field_bytes, report_.sent_to);
+  static_cast<void>(progress_->Finish({
+      {.value = report_.samples.Value(), .noun = "samples"},
+      {.value = std::uint64_t{report_.regions.Value()}, .noun = "regions"},
+      {.value = report_.field_bytes, .noun = ""},
+  }));
+}
+
+base::quantity::PassCount FrameLearning::PassesOfRound() const {
+  return base::quantity::PassCount(contract::pass::kLearningPasses.Value() *
+                                   static_cast<std::uint32_t>(cameras_.size()));
 }
 
 void FrameLearning::End(GuidingOutcome outcome) {
   stage_ = Stage::kDone;
-  outcome_ = outcome;
+  report_.outcome = outcome;
   ended_ = std::chrono::steady_clock::now();
 }
 

@@ -211,22 +211,6 @@ ProductTimes ProductTimesOf(const Value& report) {
   return times;
 }
 
-std::string LearningLine(const Value& report, Seconds whole) {
-  const Value* const UMBRA_NULLABLE guiding = Child(report, "guiding");
-  if (guiding == nullptr) {
-    return {};
-  }
-  const Seconds time = TimeOf(*guiding, "learning_seconds").value_or(Seconds());
-  const std::string_view outcome = Text(*guiding, "outcome");
-  return Joined({
-      std::format("{} ({})", Duration(time), Percentage(time, whole)),
-      CountPart(Count(*guiding, "light_samples"), "light sample",
-                "light samples"),
-      outcome == "no_light" ? std::string("no light found, unguided")
-                            : std::string(outcome),
-  });
-}
-
 std::string SceneOf(const Value& report) {
   const Value* const run = Child(report, "run");
   return run == nullptr ? std::string("unknown")

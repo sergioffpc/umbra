@@ -238,12 +238,6 @@ struct ProductTimes {
 [[nodiscard]] ProductTimes ProductTimesOf(
     const base::bridge::json::Value& report);
 
-// The learning phase of a guided frame, from its "guiding" object: its time,
-// its share of `whole`, its light samples and its outcome. Empty for a frame
-// with no learning phase.
-[[nodiscard]] std::string LearningLine(const base::bridge::json::Value& report,
-                                       Seconds whole);
-
 // The rays that one device or several traced, with the samples they were for
 // and the time they took. The rays per sample tell how long the paths of light
 // are, and the rays per second how fast the devices trace

@@ -28,8 +28,12 @@
 #include <openpgl/device.h>
 #include <openpgl/field.h>
 #include <openpgl/samplestorage.h>
+#include <openpgl/surfacefieldexport.h>
 #include <openpgl/types.h>
 
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <expected>
@@ -247,6 +251,15 @@ std::expected<void, Error> Field::Train(std::span<const Sample> samples) {
   }
   state_ = State::kTrained;
   return {};
+}
+
+RegionCount RegionsOf(std::span<const std::byte> exported) {
+  if (exported.size() < sizeof(PGLSurfaceFieldHeader)) {
+    return {};
+  }
+  std::array<std::byte, sizeof(PGLSurfaceFieldHeader)> raw{};
+  std::ranges::copy(exported.first(raw.size()), raw.begin());
+  return RegionCount(std::bit_cast<PGLSurfaceFieldHeader>(raw).numRegions);
 }
 
 std::expected<std::vector<std::byte>, Error> Field::Export() const {

@@ -59,6 +59,7 @@
 #include "umbra/base/math/direction.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -121,6 +122,18 @@ inline constexpr float kLargestKappa = [] {
   const float squared = mean_cosine * mean_cosine;
   return ((3.0F * mean_cosine) - (mean_cosine * squared)) / (1.0F - squared);
 }();
+
+// Is the tag of the regions of a field.
+struct FieldRegion {
+  using Rep = std::uint32_t;
+};
+
+// How many regions a field holds.
+using RegionCount = quantity::Count<FieldRegion>;
+
+// The regions of the field whose export is `exported` (Field::Export), as its
+// header says. 0 when the bytes are too few to hold a header.
+[[nodiscard]] RegionCount RegionsOf(std::span<const std::byte> exported);
 
 // A guiding field that Open PGL trains, released when it is destroyed. One call
 // at a time may use it.

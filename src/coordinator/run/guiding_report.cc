@@ -9,6 +9,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/diagnostic/number_format.h"
@@ -18,48 +19,85 @@
 namespace umbra::coordinator::run {
 namespace {
 
-// The name of `outcome` in the report.
-std::string_view OutcomeName(GuidingOutcome outcome) {
-  switch (outcome) {
-    case GuidingOutcome::kOff:
-      return "off";
-    case GuidingOutcome::kGuided:
-      return "guided";
-    case GuidingOutcome::kNoLight:
-      return "no_light";
-    case GuidingOutcome::kStopped:
-      return "stopped";
-  }
-  return "off";
+using ::umbra::base::bridge::json::Object;
+using ::umbra::base::bridge::json::Value;
+using ::umbra::contract::metric::SecondsOf;
+
+// Whether the frame of `guiding` had a learning phase that ran to its end.
+bool HasLearned(const GuidingReport& guiding) {
+  return guiding.outcome == GuidingOutcome::kGuided ||
+         guiding.outcome == GuidingOutcome::kNoLight;
+}
+
+// `value` when the frame of `guiding` had a learning phase, and null
+// otherwise.
+Value IfLearned(const GuidingReport& guiding, Value value) {
+  return HasLearned(guiding) ? std::move(value) : Value();
 }
 
 }  // namespace
 
-std::string LearningLineOf(const GuidingReport& guiding) {
-  switch (guiding.outcome) {
+std::string_view OffReasonOf(GuidingOutcome outcome) {
+  switch (outcome) {
     case GuidingOutcome::kGuided:
-      return std::format(
-          "\n  learning: {}, {} light samples, guided",
-          base::diagnostic::FormatDuration(guiding.learning),
-          base::diagnostic::FormatCount(guiding.samples.Value()));
-    case GuidingOutcome::kNoLight:
-      return std::format("\n  learning: {}, no light found, unguided",
-                         base::diagnostic::FormatDuration(guiding.learning));
-    case GuidingOutcome::kOff:
-    case GuidingOutcome::kStopped:
       return {};
+    case GuidingOutcome::kOffInScene:
+      return "umbra:pathGuiding is false";
+    case GuidingOutcome::kNoOwnRenderNode:
+      return "the coordinator node has no render node of its own";
+    case GuidingOutcome::kGpu:
+      return "GPU devices do not read the field";
+    case GuidingOutcome::kNoLight:
+      return "the learning phase found no light";
+    case GuidingOutcome::kStopped:
+      return "the run stopped during the learning phase";
   }
   return {};
 }
 
-base::bridge::json::Object GuidingLineOf(const GuidingReport& guiding) {
+std::string LearningLineOf(const GuidingReport& guiding) {
+  if (!HasLearned(guiding)) {
+    return {};
+  }
+  return std::format("\n  learning: {}, {}",
+                     base::diagnostic::FormatDuration(guiding.learning),
+                     guiding.outcome == GuidingOutcome::kGuided
+                         ? "guided"
+                         : "unguided, no light found");
+}
+
+Object GuidingLineOf(const GuidingReport& guiding) {
+  const std::string_view reason = OffReasonOf(guiding.outcome);
   return {
-      {.name = "outcome", .value = OutcomeName(guiding.outcome)},
+      {.name = "guided", .value = guiding.outcome == GuidingOutcome::kGuided},
+      {.name = "off_reason", .value = reason.empty() ? Value() : Value(reason)},
       {
-          .name = "learning_seconds",
-          .value = contract::metric::SecondsOf(guiding.learning),
+          .name = "seconds",
+          .value = IfLearned(guiding, SecondsOf(guiding.learning)),
       },
-      {.name = "light_samples", .value = guiding.samples},
+      {
+          .name = "trace_seconds",
+          .value = IfLearned(guiding, SecondsOf(guiding.trace)),
+      },
+      {
+          .name = "train_seconds",
+          .value = IfLearned(guiding, SecondsOf(guiding.train)),
+      },
+      {
+          .name = "send_seconds",
+          .value = IfLearned(guiding, SecondsOf(guiding.send)),
+      },
+      {
+          .name = "render_node",
+          .value = IfLearned(guiding, std::to_underlying(guiding.render_node)),
+      },
+      {.name = "cameras", .value = IfLearned(guiding, guiding.cameras)},
+      {.name = "rounds", .value = IfLearned(guiding, guiding.rounds)},
+      {.name = "passes", .value = IfLearned(guiding, guiding.passes)},
+      {.name = "samples", .value = IfLearned(guiding, guiding.samples)},
+      {.name = "regions", .value = IfLearned(guiding, guiding.regions)},
+      {.name = "field_bytes", .value = IfLearned(guiding, guiding.field_bytes)},
+      {.name = "sent_to", .value = IfLearned(guiding, guiding.sent_to)},
   };
 }
 

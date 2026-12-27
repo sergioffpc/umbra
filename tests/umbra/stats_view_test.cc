@@ -217,34 +217,61 @@ TEST(StatsViewTest, ADeviceWithoutRaysShowsNoRaysLine) {
   EXPECT_TRUE(HasLine(*text, "    waiting: 933 ms (10%)")) << *text;
 }
 
-// The "guiding" object of a frame whose learning phase took 0.5 s and trained
-// on 8,192 light samples.
+// The "guiding" object of a frame whose learning phase took 0.5 s on render
+// node 1.
 constexpr std::string_view kGuided =
-    R"(,"guiding":{"outcome":"guided","learning_seconds":0.5,)"
-    R"("light_samples":8192})";
+    R"(,"guiding":{"guided":true,"off_reason":null,"seconds":0.5,)"
+    R"("trace_seconds":0.375,"train_seconds":0.0625,"send_seconds":0.007,)"
+    R"("render_node":1,"cameras":1,"rounds":2,"passes":8,)"
+    R"("samples":4100000,"regions":214,"field_bytes":629145,"sent_to":3})";
 
-// A guided frame shows its learning phase under its render, and a run of
-// guided frames adds up their learning phases. A frame with none shows no
-// learning line.
+// The "guiding" object of a frame whose run had no render node of its own.
+constexpr std::string_view kUnguided =
+    R"(,"guiding":{"guided":false,)"
+    R"("off_reason":"the coordinator node has no render node of its own",)"
+    R"("seconds":null,"trace_seconds":null,"train_seconds":null,)"
+    R"("send_seconds":null,"render_node":null,"cameras":null,"rounds":null,)"
+    R"("passes":null,"samples":null,"regions":null,"field_bytes":null,)"
+    R"("sent_to":null})";
+
+// A guided frame shows its learning phase before its render, and a block of
+// guiding: who traced, the training, and the field.
 TEST(StatsViewTest, AGuidedFrameShowsItsLearningPhase) {
-  const auto plain =
-      FrameText(Parsed(Report("1", 9.34)), std::nullopt, MarkStyle::kNone);
-  ASSERT_TRUE(plain.has_value()) << plain.error().message();
-  EXPECT_FALSE(plain->contains("learning")) << *plain;
-
   const auto text = FrameText(Parsed(Report("1", 10.0, {}, kGuided)),
                               std::nullopt, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(
-      HasLine(*text, "  learning: 500 ms (5%), 8,192 light samples, guided"))
+      text->contains("Frame 1: 10.00 s\n"
+                     "  learning: 500 ms (5%)\n"
+                     "  render: 8.50 s (85%)\n"))
+      << *text;
+  EXPECT_TRUE(text->contains(
+      "Guiding: on\n"
+      "  trace: 375 ms, 8 passes, 1 camera, render node 1 (render-01)\n"
+      "  train: 63 ms, 2 rounds, 4,100,000 samples\n"
+      "  field: 214 regions, 614 KiB, sent to 3 render nodes in 7 ms\n"))
+      << *text;
+}
+
+// An unguided frame shows why in one line, and no learning phase. A run's
+// totals count the frames guided.
+TEST(StatsViewTest, AnUnguidedFrameSaysWhy) {
+  const auto text = FrameText(Parsed(Report("1", 10.0, {}, kUnguided)),
+                              std::nullopt, MarkStyle::kNone);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_FALSE(text->contains("learning")) << *text;
+  EXPECT_TRUE(HasLine(*text,
+                      "Guiding: off, the coordinator node has no render node "
+                      "of its own"))
       << *text;
 
   const std::string run = RunText(Frames({
                                       Report("1", 10.0, {}, kGuided),
-                                      Report("2", 10.0, {}, kGuided),
+                                      Report("2", 10.0, {}, kUnguided),
                                   }),
                                   {}, MarkStyle::kNone);
-  EXPECT_TRUE(HasLine(run, "  learning: 1.00 s (5%), 500 ms per frame")) << run;
+  EXPECT_TRUE(HasLine(run, "  learning: 500 ms (3%), 250 ms per frame")) << run;
+  EXPECT_TRUE(HasLine(run, "  guided: 1 of 2 frames")) << run;
 }
 
 // The load's IO of Report(), and the write's.

@@ -753,12 +753,10 @@ Object FrameLineOf(const FrameReport& report) {
           .value = contract::metric::ArrayOf(report.render_nodes, RenderNodeOf),
       },
   };
-  if (report.guiding.outcome != GuidingOutcome::kOff) {
-    members.push_back({
-        .name = "guiding",
-        .value = GuidingLineOf(report.guiding),
-    });
-  }
+  members.push_back({
+      .name = "guiding",
+      .value = GuidingLineOf(report.guiding),
+  });
   if (!report.hints.empty()) {
     members.push_back({
         .name = "hints",
