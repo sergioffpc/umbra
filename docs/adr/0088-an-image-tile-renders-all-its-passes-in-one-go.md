@@ -135,6 +135,12 @@ scene through the same camera, and keeps the samples of its bounces:
 - **The display shows the small image, enlarged, until the image tiles arrive.** So
   the whole frame is seen early. The small image goes nowhere else: not into the film,
   the checkpoint or a file.
+- **It looks through every different camera of the frame's products**, with a small
+  image for each. One field learns from all of them, since it describes the scene.
+  Otherwise a second camera that looks elsewhere would have more noise.
+- **A stage can turn guiding off**, with `umbra:pathGuiding` on its render settings.
+  Guiding is on when that is not authored. A scene of direct light gains little
+  from it, and pays for it at each bounce.
 - **Guiding is on for every render node of a frame, or for none.** Otherwise the
   noise would change from zone to zone.
 - **With `none,cpu` or `none,gpu`, a run has no guiding.** The coordinator has no
@@ -383,13 +389,14 @@ tiles on demand.
   so zones get smaller towards the end of a product.
 - **The other render nodes wait for the learning phase** at the start of each frame.
 - **A run with `none` has more noise than one without**, when guiding is on. The mean
-  is the same. Two runs match up to rounding when both are guided, or neither is.
+  is the same.
+- **Two runs on one machine match up to rounding**, when both are guided or neither
+  is. Open PGL trains the same field from the same samples, whatever their order
+  and the number of threads: #1417 tested it. But training amplifies a difference
+  in rounding. So two processors of different models may learn different fields,
+  and the noise of their images then differs, while the mean is the same.
 - A guided run may resume with `none`. The rest of its frame is then not guided.
-- It is not known yet whether Open PGL trains the same field from the same samples,
-  whatever the number of threads. #1417 tests it first, and measures the pixels, the
-  passes and the rounds of the learning phase.
-- A frame may hold products of different cameras. #1417 settles through which of them
-  the learning phase looks.
+- #1448 measures the pixels, the passes and the rounds of the learning phase.
 - The ledger, the counter, the feed of a render node, the batch and the protocol
   count image tiles. The pass ranges of a film and of the protocol go.
 - **The CPU of a machine with a GPU no longer helps a render on GPUs.** ADR 0078
