@@ -17,7 +17,7 @@
 // one, and sends that: a partial film. The film holds, for each pixel, the mean
 // of the samples and how many there are. It also says which passes they are:
 //
-//   cpu0's film   passes 0–2  ─┐
+//   gpu1's film   passes 0–2  ─┐
 //                              ├─ merge ─▶ partial film ──▶ coordinator node
 //   gpu0's film   passes 3–11 ─┘           passes 0–11
 //
@@ -28,7 +28,7 @@
 //    zero (include/umbra/contract/film/host_film.h).
 // 2. The render node merges the films that were handed over. Each pixel's mean
 //    is weighted by its number of samples, so 9 samples of gpu0 count three
-//    times as much as 3 of cpu0. The merge then empties those films. So each
+//    times as much as 3 of gpu1. The merge then empties those films. So each
 //    pass is in exactly one partial film.
 // 3. The render node sends the partial film. The coordinator node folds it into
 //    the product film (include/umbra/contract/film/product_film.h). When every

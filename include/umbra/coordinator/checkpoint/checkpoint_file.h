@@ -68,6 +68,8 @@
 //                           (empty when unknown)
 //   umbra:scene             the scene's canonical path (CanonicalScenePath)
 //   umbra:settings          the render settings prim's path
+//   umbra:deviceKind        the kind of device that the run renders on: "cpu"
+//                           or "gpu"
 //   umbra:layers            one line per layer of the stage: its SHA-1, two
 //                           spaces and its identifier
 //   umbra:colorConfig       the OpenColorIO config that the scene's colors
@@ -79,11 +81,12 @@
 //                           checkpoints of a coordinator node, which holds
 //                           no texture
 //
-// A reader takes three absences as follows. A part without umbra:value holds
+// A reader takes four absences as follows. A part without umbra:value holds
 // its var's own channels. A part without umbra:resolution has its display
 // window as the product's resolution. A file without umbra:colorConfig is of
-// another build, and its color configuration is empty. The file still reads, so
-// the refusal to resume from it names that build.
+// another build, and its color configuration is empty. A file without
+// umbra:deviceKind is of another build too, and its kind is unknown. The file
+// still reads, so the refusal to resume from it names that build.
 //
 // The name. The file has no `.exr` suffix, so `*.exr` finds the images of a run
 // and not its checkpoint. The tools above know the format by the file's
@@ -110,6 +113,7 @@
 #pragma once
 
 #include <expected>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -118,6 +122,7 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 
@@ -140,6 +145,10 @@ struct CheckpointIdentity {
   // The path, inside the scene, of the render settings prim: the object that
   // says which images to render, and how.
   std::string settings;
+  // The kind of device that the run renders on. The two kinds do not render
+  // quite alike (include/umbra/contract/metric/device_kind.h). A run always has
+  // one. It is none in an identity read from a checkpoint that does not say.
+  std::optional<contract::metric::DeviceKind> kind;
   // A digest of every layer of the stage. A layer is one of the files that make
   // up the scene, and a digest is a short text that changes with the file's
   // contents (include/umbra/contract/provenance/stage_identity.h).

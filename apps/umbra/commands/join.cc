@@ -200,8 +200,7 @@ std::expected<void, Error> WriteThroughCoordinatorNode(int pipe) {
 }
 
 // The devices of a render node, on the hardware it read. They are the
-// devices that --devices names, or by default every CPU node and every
-// usable GPU.
+// devices that --devices asks for, all of one kind.
 struct NodeDevices {
   // The machine's hardware.
   devices::Hardware hardware;
@@ -209,25 +208,18 @@ struct NodeDevices {
   std::vector<devices::RenderDevice> chosen;
 };
 
-// Reads the hardware, and resolves `spec`, the value of --devices, on it.
-// Fails with kInvalidArgument, a usage error, for a name that is not a
-// device. It fails the same way for none, since a render node renders on
-// devices of its own. Fails as ReadHardware does when the hardware cannot
-// be read.
-std::expected<NodeDevices, Error> ResolveNodeDevices(std::string_view spec) {
-  auto hardware = devices::ReadHardware();
+// Reads the hardware, and resolves `choice` on it. It looks for GPUs only when
+// `choice` is of GPUs. Fails as ResolveDevices does, with kInvalidArgument, a
+// usage error. Fails as ReadHardwareFor does when the hardware cannot be read.
+std::expected<NodeDevices, Error> ResolveNodeDevices(
+    const devices::DeviceChoice& choice) {
+  auto hardware = devices::ReadHardwareFor(choice.kind);
   if (!hardware.has_value()) {
     return std::unexpected(hardware.error());
   }
-  auto chosen =
-      devices::ResolveDevices(spec, devices::RenderDevices(*hardware));
+  auto chosen = devices::ResolveDevices(choice, *hardware);
   if (!chosen.has_value()) {
     return std::unexpected(chosen.error());
-  }
-  if (chosen->empty()) {
-    return std::unexpected(Error(ErrorCode::kInvalidArgument,
-                                 "join: --devices=none leaves the "
-                                 "render node nothing to render on"));
   }
   return NodeDevices{
       .hardware = *std::move(hardware),
@@ -276,9 +268,7 @@ network::service::RenderNode RenderNodeOf(const NodeDevices& node) {
   for (const devices::RenderDevice& chosen : node.chosen) {
     joined.devices.push_back({
         .name = chosen.name,
-        .kind = chosen.kind() == devices::DeviceKind::kCpu
-                    ? contract::metric::DeviceKind::kCpu
-                    : contract::metric::DeviceKind::kGpu,
+        .kind = chosen.kind(),
         .memory_bytes = MemoryOf(node.hardware, chosen),
     });
   }
@@ -391,7 +381,8 @@ std::optional<network::transport::Link> ConnectToCoordinatorNode(
 // Joins `coordinator_node`, which `finder` found, with `token`. Then serves its
 // run from `host`, on the devices of `node`. Tells `finder` how it went,
 // and `finder` does not offer again a coordinator node that refused the render
-// node. Fails only when the devices cannot be created.
+// node, or whose run is for the other kind of device. Fails only when the
+// devices cannot be created.
 std::expected<void, Error> ServeCoordinatorNode(
     const network::discovery::CoordinatorNode& coordinator_node,
     const NodeDevices& node, const base::identity::HostName& host,
@@ -412,6 +403,9 @@ std::expected<void, Error> ServeCoordinatorNode(
       UMBRA_LOG_INFO(kCluster, "The run of {} ended", described);
       break;
     case network::service::RunEnd::kRefused:
+    // The render node has said why it takes no part. The next run of the
+    // cluster is another coordinator node to `finder`, even on the same host.
+    case network::service::RunEnd::kOtherKind:
       finder.Refused();
       return {};
     case network::service::RunEnd::kCoordinatorNodeLost:
@@ -518,18 +512,38 @@ std::expected<void, Error> StartForkedRenderNode(
   return InitializeLibraries();
 }
 
-// The options of `umbra join`: its cluster options, and the cluster's
-// name, which they must give.
+// The options of `umbra join`: its cluster options, the cluster's name, which
+// they must give, and its devices.
 struct JoinOptions {
   // --cluster, --interface and the cluster token.
   ClusterOptions options;
   // The cluster's name, from --cluster.
   network::discovery::ClusterName cluster;
+  // The devices to render on, from --devices. Never DevicePick::kNone.
+  devices::DeviceChoice devices;
 };
 
+// Reads the --devices of `command`. Fails as ParseDevices does. Fails for none
+// too, with or without a kind, since a render node renders on devices of its
+// own.
+std::expected<devices::DeviceChoice, Error> ParseNodeDevices(
+    const cli::ParsedCommand& command) {
+  const std::string_view spec = command.Value("devices");
+  auto choice = devices::ParseDevices(spec);
+  if (spec == "none" ||
+      (choice.has_value() && choice->pick == devices::DevicePick::kNone)) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("join: --devices={} leaves the render node nothing to "
+                    "render on: write --devices=all,cpu or --devices=all,gpu",
+                    spec)));
+  }
+  return choice;
+}
+
 // Reads the options of `command`, the command line of `umbra join`, which
-// must name a cluster. Fails as ParseClusterOptions does, and when
-// --cluster is missing.
+// must name a cluster. Fails as ParseClusterOptions and ParseNodeDevices do,
+// and when --cluster is missing.
 std::expected<JoinOptions, Error> ParseJoinOptions(
     const cli::ParsedCommand& command) {
   auto options = ParseClusterOptions(command);
@@ -541,10 +555,15 @@ std::expected<JoinOptions, Error> ParseJoinOptions(
                                  "join: missing --cluster=<name>; see "
                                  "'umbra join -h'"));
   }
+  auto devices = ParseNodeDevices(command);
+  if (!devices.has_value()) {
+    return std::unexpected(devices.error());
+  }
   network::discovery::ClusterName cluster = *options->cluster;
   return JoinOptions{
       .options = std::move(*options),
       .cluster = std::move(cluster),
+      .devices = *std::move(devices),
   };
 }
 
@@ -560,7 +579,7 @@ int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command) {
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return Failure(initialized.error());
   }
-  const auto node = ResolveNodeDevices(command.Value("devices"));
+  const auto node = ResolveNodeDevices(parsed->devices);
   if (!node.has_value()) {
     return Refused(node.error());
   }
@@ -583,7 +602,7 @@ int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command) {
 }
 
 int ServeForkedRenderNode(
-    std::string_view devices,
+    const devices::DeviceChoice& devices,
     const network::transport::Endpoint& coordinator_node,
     const std::optional<network::transport::ClusterToken>& token,
     std::optional<int> relayed_stderr) {

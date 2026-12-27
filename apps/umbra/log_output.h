@@ -14,7 +14,7 @@
 // start of the line says how severe the message is:
 //
 //   fatal: cannot open 'scene.usda': No such file or directory
-//   Rendering 1920x1080 on cpu0, gpu0
+//   Rendering 1920x1080 on cpu0, cpu1
 //   debug: gpu: device 0: RTX 5090 (sm_120)
 //   12:34:56.789012 src/device/gpu/module.cc:161 trace: gpu: frame 12: 38.2 ms
 //

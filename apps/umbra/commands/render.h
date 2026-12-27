@@ -3,7 +3,8 @@
 //
 // `umbra render` renders each frame of a scene into image files:
 //
-//   umbra render [--devices=cpu0,gpu0 | --devices=none]
+//   umbra render [--devices=all,<cpu|gpu> | --devices=none,<cpu|gpu>
+//                 | --devices=<name>[,<name>...]]
 //                [--render-settings=<name>] [--frames=<start>..<end>]
 //                [--step=<step>] [--display=tev[://host[:port]]]
 //                [--root=<dir>]
@@ -44,10 +45,17 @@
 //   (apps/umbra/tev.h);
 // - the render node: apps/umbra/commands/join.h, which says how the child
 //   differs from `umbra join`. It renders on the devices that --devices names
-//   (apps/umbra/devices.h), all by default.
+//   (apps/umbra/devices.h), every CPU node by default.
 //
-// --devices=none forks no render node. The coordinator node then renders only
-// with the render nodes that join it, which needs --cluster.
+// One kind of device. --devices also says whether the run renders on CPU
+// devices or on GPU devices. It never renders on both
+// (include/umbra/contract/metric/device_kind.h). The coordinator node tells the
+// kind to each render node that joins, and one of the other kind takes no part.
+// A render on CPUs that leaves a usable GPU of the machine idle ends with a
+// hint that says so.
+//
+// --devices=none,cpu or none,gpu forks no render node. The coordinator node
+// then renders only with the render nodes that join it, which needs --cluster.
 //
 // A cluster. With --cluster=<name>, umbra render is the coordinator node of
 // that cluster, and render nodes of other machines (`umbra join`) may join at
@@ -138,27 +146,28 @@
 // A dry run writes nothing, creates no directory, forks no render node and
 // claims no cluster. It does not look at the run directory, since a render farm
 // reads those of its tasks itself
-// (docs/adr/0056-a-tasks-run-directory-decides-its-state.md). It does not check
-// --devices, which the machine that renders does. It exits with 0 when the run
-// resolves. It exits with 2 when the run does not, with the error reported,
-// also for a scene that cannot be read, where a render exits with 1. It exits
-// with 1 when the libraries fail to initialize, or the line fails to serialize.
+// (docs/adr/0056-a-tasks-run-directory-decides-its-state.md). It refuses a
+// malformed --devices, and leaves it to the machine that renders to have the
+// devices. It exits with 0 when the run resolves. It exits with 2 when the run
+// does not, with the error reported, also for a scene that cannot be read,
+// where a render exits with 1. It exits with 1 when the libraries fail to
+// initialize, or the line fails to serialize.
 //
 // The steps of a render:
 //
 // 1. Check the options before anything slow, so that a usage error costs
-//    nothing. --devices=none without --cluster is one such error
+//    nothing. --devices=none,cpu without --cluster is one such error
 //    (apps/umbra/commands/render_request.cc).
 // 2. Open the listening sockets. Without --cluster, the coordinator node
 //    listens on the loopback alone. With --cluster, it listens on the loopback
 //    and on --interface's address, or on every address. It also opens the mDNS
 //    sockets of its announcement.
-// 3. Fork, unless --devices=none, before anything starts a thread.
-//    apps/umbra/commands/render.cc explains why. The child closes the sockets,
-//    ignores the signals above and runs the render node. It connects over the
-//    loopback, and ends once its connection closes. When the coordinator node
-//    draws its progress on a terminal, it writes the lines of the child too,
-//    above its progress line (apps/umbra/stderr_relay.h).
+// 3. Fork, unless --devices asks for no device. The fork comes before anything
+//    starts a thread, as apps/umbra/commands/render.cc explains. The child
+//    closes the sockets, ignores the signals above and runs the render node. It
+//    connects over the loopback, and ends once its connection closes. When the
+//    coordinator node draws its progress on a terminal, it writes the lines of
+//    the child too, above its progress line (apps/umbra/stderr_relay.h).
 // 4. Start oneTBB and initialize the libraries. Show the devices of the child.
 //    Read the render's plan from the scene's layers, without their payloads
 //    (apps/umbra/commands/run_plan.h):
@@ -209,12 +218,13 @@ inline constexpr cli::OptionSpec kPortOption = cli::ValueOption(
     "to 65535 (default: one the system chooses)");
 
 // The options of `umbra render`. The functions that read the values also
-// check them (ResolveDevices, ParseFrames, ParseStep, ParseDisplay,
+// check them (ParseDevices, ParseFrames, ParseStep, ParseDisplay,
 // ClassifyRunDirectory, ParseClusterOptions).
 inline constexpr std::array<cli::OptionSpec, 12> kRenderOptions = {
     cli::ValueOption('\0', "devices", "list", {},
-                     "the devices of its own render node, all, or none for "
-                     "the render nodes of --cluster alone (default: all)"),
+                     "the devices of its own render node, of one kind: "
+                     "all,cpu, all,gpu, names, or none,cpu or none,gpu for "
+                     "the render nodes of --cluster alone (default: all,cpu)"),
     cli::ValueOption('\0', "render-settings", "name", {},
                      "the name of the RenderSettings prim to render with, "
                      "final for /Render/final (default: the stage's)"),

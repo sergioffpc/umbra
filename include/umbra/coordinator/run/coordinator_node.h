@@ -57,7 +57,9 @@
 //    another build of umbra is refused here
 //    (include/umbra/network/transport/transport.h).
 // 2. The coordinator node sends it the run (kRun): the scene's path, the
-//    settings and the frames.
+//    settings, the kind of device that the run renders on, and the frames. A
+//    render node of the other kind says so and leaves (kBye). It is neither
+//    refused nor lost, and it waits for the next run.
 // 3. The render node opens the stage, which may take minutes. It sends
 //    heartbeats meanwhile, so it is not taken for lost. So does the coordinator
 //    node, from the run on. The coordinator node warns of a render node that is
@@ -154,8 +156,8 @@
 // fails and the render node goes on without it, the passes that the GPU lost
 // come back (kPassesLost).
 //
-// With no render node left, a run of a cluster (--cluster) waits for another to
-// join. A run without one fails.
+// With no render node left, a run of a cluster (--cluster) waits for another of
+// its kind of device to join. A run without one fails.
 //
 // Checkpoints. A checkpoint is a file from which the run can go on after its
 // process has ended (include/umbra/coordinator/checkpoint/checkpoint.h). The
@@ -179,11 +181,12 @@
 // So a suspend loses nothing, unless a render node is lost on the way. The same
 // command resumes the run. It starts at the checkpoint's frame with the
 // checkpoint's films, and hands out only the passes that they lack, to any
-// render nodes. It refuses to go on if a layer of the scene or the color
-// configuration has changed (include/umbra/coordinator/checkpoint/resume.h). It
-// does not notice a changed texture, nor a changed file that the configuration
-// names, since the coordinator node's checkpoint records neither. Three other
-// things end a run early:
+// render nodes of the run's kind of device. It refuses to go on if the kind, a
+// layer of the scene or the color configuration has changed
+// (include/umbra/coordinator/checkpoint/resume.h). It does not notice a changed
+// texture, nor a changed file that the configuration names, since the
+// coordinator node's checkpoint records neither. Three other things end a run
+// early:
 //
 // - A cancel, two Ctrl-C (include/umbra/coordinator/run/cancel_confirmation.h).
 //   The coordinator node gives the frame in progress up, ends the run (kEnd)
@@ -224,6 +227,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -312,6 +316,15 @@ struct RunRequest {
   // The path of the RenderSettings prim to render with. Empty means the
   // stage's renderSettingsPrimPath.
   std::string settings;
+  // The kind of device that every render node of the run renders on
+  // (include/umbra/contract/metric/device_kind.h). A render node of the other
+  // kind takes no part. A run never changes its kind, and a checkpoint resumes
+  // only on the kind it was rendered on.
+  contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
+  // The names of the usable GPUs of this machine that a run on CPU devices
+  // leaves idle, for the idle-gpu hint. Empty for a run on GPUs, and for one
+  // without devices of its own, which does not look at its machine.
+  std::vector<std::string> idle_gpus;
   // The directory that the products' relative files resolve against.
   // Empty means the current directory.
   std::string directory;

@@ -21,7 +21,7 @@
 //   coordinator node                         render node
 //
 //   joining
-//     kRun: the scene, the frames     ────►  opens the scene
+//     kRun: scene, kind, frames       ────►  opens the scene
 //                                     ◄────  kReady: its devices, the scene
 //                                            files it read
 //     kAccepted, or kRefused: why     ────►
@@ -49,12 +49,8 @@
 // - kPassesLost, from a render node. One of its GPUs failed and lost passes,
 //   which the coordinator node hands out again.
 // - kStop, from the coordinator node. It asks the render node to leave.
-// - kBye, from a render node. It leaves, and says why. Either it was asked to,
-//   or it has a problem and cannot go on: it cannot open the scene, its
-//   products differ from those announced, or it failed to sync or render a
-//   frame. The coordinator node warns of every leave for a problem. It logs a
-//   leave that was asked for at info. A render node that was asked to leave
-//   first sends the films of what it rendered.
+// - kBye, from a render node. It leaves, and says why (LeaveCause). A render
+//   node that was asked to leave first sends the films of what it rendered.
 //
 // Blocks. A product frame is one image file, or render product, of one frame.
 // Its work is cut into sample passes, and a block is a range of them
@@ -153,6 +149,9 @@ struct RunMessage {
   std::string scene;
   // The path of the RenderSettings prim the render uses.
   std::string settings;
+  // The kind of device that the run renders on. A render node of the other kind
+  // leaves (LeaveCause::kOtherKind).
+  contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
   // The time code of each frame of the run, in order: the moment of the scene
   // that the frame shows. None stands for the default time.
   std::vector<std::optional<base::quantity::TimeCode>> time_codes;
@@ -356,7 +355,7 @@ struct PassesLost {
   base::quantity::PassCount finished;
 };
 
-// Whether a render node was asked to leave its run, or had to.
+// Why a render node leaves its run.
 enum class LeaveCause : std::uint8_t {
   // It was asked to: by the coordinator node (kStop), or by a request to its
   // own process to stop.
@@ -365,12 +364,15 @@ enum class LeaveCause : std::uint8_t {
   // differ from those announced, or it failed to sync, commit or render a
   // frame.
   kProblem,
+  // The run is for the other kind of device.
+  kOtherKind,
 };
 
 // kBye: the render node leaves the run.
 struct NodeBye {
   // What makes the render node leave. The coordinator node warns of every
-  // kProblem, and logs a kAsked at info.
+  // kProblem, and logs the others at info. A kOtherKind after the render node
+  // was accepted is a problem too.
   LeaveCause cause = LeaveCause::kProblem;
   // Why the render node leaves, in words, for the coordinator node's log.
   std::string reason;

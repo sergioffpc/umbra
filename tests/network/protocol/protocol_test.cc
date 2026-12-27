@@ -189,13 +189,14 @@ TEST(ProtocolTest, RangesOutOfOrderOverlappingOrTouchingAreMalformed) {
       ReadPassesLost(LostPayloadOf({Passes(0, 4), Passes(1, 2)})).has_value());
 }
 
-// A run message reads back as sent. Its scene, settings, time codes and
-// current frame all arrive, an absent time code included.
+// A run message reads back as sent. Its scene, settings, kind of device, time
+// codes and current frame all arrive, an absent time code included.
 TEST(ProtocolTest, ARunReadsBackAsSent) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   const RunMessage sent{
       .scene = "/shots/010/scene.usda",
       .settings = "/Render/final",
+      .kind = contract::metric::DeviceKind::kGpu,
       .time_codes = {std::nullopt, base::quantity::TimeCode(1001.0),
                      base::quantity::TimeCode(1001.5)},
       .current_frame = FrameIndex(2),
@@ -206,22 +207,23 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
   ASSERT_TRUE(run.has_value()) << run.error().message();
   EXPECT_EQ(run->scene, sent.scene);
   EXPECT_EQ(run->settings, sent.settings);
+  EXPECT_EQ(run->kind, contract::metric::DeviceKind::kGpu);
   EXPECT_EQ(run->time_codes, sent.time_codes);
   EXPECT_EQ(run->current_frame, FrameIndex(2));
 }
 
 // A join reads back with its devices and its stage identity. A render
-// node of a CPU and a GPU joins with two layers and an OpenColorIO config.
+// node of two GPUs joins with two layers and an OpenColorIO config.
 // The devices, the layers' digests and the load time arrive.
 TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(
       Send(*pair.render_node,
            NodeReady{
-               .devices = {{.name = "cpu0",
-                            .kind = contract::metric::DeviceKind::kCpu,
+               .devices = {{.name = "gpu0",
+                            .kind = contract::metric::DeviceKind::kGpu,
                             .memory_bytes = base::quantity::Bytes(64)},
-                           {.name = "gpu0",
+                           {.name = "gpu1",
                             .kind = contract::metric::DeviceKind::kGpu,
                             .memory_bytes = base::quantity::Bytes(24)}},
                .identity =
@@ -237,7 +239,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
       ReadReady(Next(*pair.coordinator_node, MessageKind::kReady));
   ASSERT_TRUE(join.has_value()) << join.error().message();
   ASSERT_EQ(join->devices.size(), 2U);
-  EXPECT_EQ(join->devices.at(1).name, "gpu0");
+  EXPECT_EQ(join->devices.at(1).name, "gpu1");
   EXPECT_EQ(join->devices.at(1).kind, contract::metric::DeviceKind::kGpu);
   EXPECT_EQ(join->devices.at(1).memory_bytes, base::quantity::Bytes(24));
   ASSERT_EQ(join->identity.layers.size(), 2U);
@@ -1099,13 +1101,15 @@ std::vector<std::byte> LeaveOfCause(std::uint8_t cause) {
 }
 
 // A leave's payload starts with its cause, in one byte: 0 for a render node
-// that was asked to leave, 1 for one with a problem. The reason and the error
+// that was asked to leave, 1 for one with a problem, and 2 for one of the other
+// kind of device. The reason and the error
 // follow, each its length in 64 bits and its characters. The last byte says
 // whether figures follow.
 TEST(ProtocolTest, ALeaveCrossesWithItsCauseFirst) {
   for (const auto& [cause, byte] :
        {std::pair{LeaveCause::kAsked, std::uint8_t{0}},
-        std::pair{LeaveCause::kProblem, std::uint8_t{1}}}) {
+        std::pair{LeaveCause::kProblem, std::uint8_t{1}},
+        std::pair{LeaveCause::kOtherKind, std::uint8_t{2}}}) {
     const std::vector<std::byte> bytes = LeaveOfCause(byte);
     const transport::ConnectionPair pair = transport::MakeConnectionPair();
     ASSERT_TRUE(Send(*pair.render_node, NodeBye{.cause = cause,
@@ -1121,10 +1125,10 @@ TEST(ProtocolTest, ALeaveCrossesWithItsCauseFirst) {
   }
 }
 
-// A leave has two causes, 0 and 1. A leave whose cause is any larger byte is
-// refused.
+// A leave has three causes, 0, 1 and 2. A leave whose cause is any larger byte
+// is refused.
 TEST(ProtocolTest, ALeaveOfACauseOutOfRangeIsRefused) {
-  for (const std::uint8_t cause : {std::uint8_t{2}, std::uint8_t{255}}) {
+  for (const std::uint8_t cause : {std::uint8_t{3}, std::uint8_t{255}}) {
     const auto left = ReadBye(LeaveOfCause(cause));
     ASSERT_FALSE(left.has_value()) << int{cause};
     EXPECT_EQ(left.error().code(), base::core::ErrorCode::kInvalidArgument);

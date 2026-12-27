@@ -26,10 +26,12 @@
 //    a. Wait for the run (kRun), and start the heartbeat of step 7. The
 //       coordinator node's own heartbeats start with the run too. So from here
 //       on, the render node judges its silence.
-//    b. Open the stage and time it. Its products take their passes from
+//    b. Compare the run's kind of device with the render node's. If they
+//       differ, say so (kBye) and end. Nothing is open yet.
+//    c. Open the stage and time it. Its products take their passes from
 //       FrameFeeds. If the stage does not open, or a layer cannot be read, say
 //       so straight on the connection (kBye) and end.
-//    c. Say that the render node is ready, with the stage identity (kReady),
+//    d. Say that the render node is ready, with the stage identity (kReady),
 //       and wait to be accepted.
 //    A request to stop is looked at in each wait, and as soon as the stage is
 //    open. The render node then leaves at once (kBye).
@@ -127,6 +129,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/network.h"  // IWYU pragma: keep, for the formatter.
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
@@ -144,7 +147,7 @@ using ::umbra::network::transport::ReceiveStatus;
 
 // Why a render node leaves the run before it has joined it.
 struct EarlyLeave {
-  // Whether it was asked to leave, or has a problem.
+  // Whether it was asked to leave, has a problem, or is of the other kind.
   protocol::LeaveCause cause = protocol::LeaveCause::kProblem;
   // Why, in words. Both the log and the kBye give it.
   std::string reason;
@@ -158,21 +161,50 @@ EarlyLeave AskedToStop() {
   };
 }
 
+// Whether the devices of `node` are of the kind that `run` renders on. If not,
+// gives the leave of the render node, whose reason names both kinds.
+std::expected<void, EarlyLeave> CheckKind(const protocol::RunMessage& run,
+                                          const RenderNode& node) {
+  const contract::metric::DeviceKind kind = node.kind();
+  if (run.kind == kind) {
+    return {};
+  }
+  return std::unexpected(EarlyLeave{
+      .cause = protocol::LeaveCause::kOtherKind,
+      .reason = std::format("the run renders on {} devices, and this render "
+                            "node has {} devices",
+                            contract::metric::DeviceKindLabel(run.kind),
+                            contract::metric::DeviceKindLabel(kind)),
+  });
+}
+
+// Logs that the render node leaves the run before joining it, as `leave` says.
+// Warns when it has a problem, and logs at info otherwise. Gives how the run
+// ends.
+RunEnd LogEarlyLeave(const EarlyLeave& leave) {
+  switch (leave.cause) {
+    case protocol::LeaveCause::kAsked:
+      UMBRA_LOG_INFO(kCluster, "Leaving the run: {}", leave.reason);
+      return RunEnd::kLeft;
+    case protocol::LeaveCause::kOtherKind:
+      UMBRA_LOG_INFO(kCluster, "Taking no part in the run: {}", leave.reason);
+      return RunEnd::kOtherKind;
+    case protocol::LeaveCause::kProblem:
+      break;
+  }
+  UMBRA_LOG_WARNING(kCluster, "Cannot take part in the run: {}", leave.reason);
+  return RunEnd::kFailed;
+}
+
 // Leaves the run of the coordinator node on `connection` before joining it, as
 // `leave` says:
-// 1. Logs why, as a warning when it is a problem, and at info otherwise.
+// 1. Logs why (LogEarlyLeave).
 // 2. Says why (kBye).
 // 3. Waits for the coordinator node to close the connection.
 // Gives how the run ends.
 RunEnd LeaveBeforeJoining(transport::Connection& connection,
                           const EarlyLeave& leave) {
-  const bool asked = leave.cause == protocol::LeaveCause::kAsked;
-  if (asked) {
-    UMBRA_LOG_INFO(kCluster, "Leaving the run: {}", leave.reason);
-  } else {
-    UMBRA_LOG_WARNING(kCluster, "Cannot take part in the run: {}",
-                      leave.reason);
-  }
+  const RunEnd ended = LogEarlyLeave(leave);
   if (auto sent = protocol::Send(connection,
                                  protocol::NodeBye{
                                      .cause = leave.cause,
@@ -184,7 +216,7 @@ RunEnd LeaveBeforeJoining(transport::Connection& connection,
     UMBRA_LOG_DEBUG(kCluster, "the leave not sent: {}", sent.error().message());
   }
   AwaitCoordinatorNodeClose(connection);
-  return asked ? RunEnd::kLeft : RunEnd::kFailed;
+  return ended;
 }
 
 // The next message on `connection` that is no heartbeat. Its payload is valid
@@ -350,6 +382,9 @@ RunEnd ServeRun(transport::Link& link, const RenderNode& node,
   const auto run = AwaitRun(connection, leave);
   if (!run.has_value()) {
     return run.error();
+  }
+  if (const auto same = CheckKind(*run, node); !same.has_value()) {
+    return LeaveBeforeJoining(connection, same.error());
   }
   // Nothing reads the connection while the stage opens. The heartbeats that
   // come meanwhile wait to be read, and are heard before the silence is judged.

@@ -426,25 +426,18 @@ TEST(FrameReportTest, ADeviceSlowedDownFiresAboutItAndIsReported) {
   EXPECT_NE(line->find(R"("device":"cpu1")"), std::string::npos) << *line;
 }
 
-// A device that renders very few passes beside the fastest one fires
-// device-share. The hint names the render node and the device. Here cpu0
-// renders 2 passes, and cpu1 renders 62. The remedy is to render on cpu1 alone.
-// cpu2 sits the frame out, so the hint leaves it out.
-TEST(FrameReportTest, ADeviceOfASmallShareFiresAboutIt) {
-  RenderNodeFrame node = NodeOf(1, "render-01", 3, 62, PhaseTime(2.0));
-  node.figures->devices.at(0).products.front().passes =
-      base::quantity::PassCount(2);
-  node.figures->devices.at(2).fit = contract::metric::CommitFit::kSatOut;
-  node.figures->devices.at(2).products.front().passes =
-      base::quantity::PassCount(0);
-  const std::vector<contract::metric::Hint> hints =
-      ReportHints(ReportOf(64, {node}));
+// A run on CPUs that left a GPU of the coordinator node's machine idle fires
+// idle-gpu, however fast the frame. The hint is about the choice of devices, so
+// it names no render node. Without an idle GPU, the same frame fires none.
+TEST(FrameReportTest, ARunThatLeftAGpuIdleFires) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
+  EXPECT_TRUE(ReportHints(report).empty());
+  report.idle_gpus = {"gpu0"};
+  const std::vector<contract::metric::Hint> hints = ReportHints(report);
   ASSERT_EQ(hints.size(), 1U);
-  EXPECT_EQ(hints.front().rule, "device-share");
-  EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-01"));
-  EXPECT_EQ(hints.front().device, "cpu0");
-  EXPECT_TRUE(hints.front().remedy.ends_with("--devices=cpu1"))
-      << hints.front().remedy;
+  EXPECT_EQ(hints.front().rule, "idle-gpu");
+  EXPECT_TRUE(hints.front().render_node.IsEmpty());
 }
 
 // A checkpoint whose write waits on the disk for half of its time or more fires

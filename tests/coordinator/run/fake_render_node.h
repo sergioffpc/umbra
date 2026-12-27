@@ -577,6 +577,19 @@ class FakeRenderNode {
                     .has_value());
   }
 
+  // Leaves the run, since its devices are of the other kind than the run's, as
+  // `reason` says.
+  void LeaveForTheOtherKind(const std::string& reason) {
+    EXPECT_TRUE(network::protocol::Send(
+                    *control(),
+                    network::protocol::NodeBye{
+                        .cause = network::protocol::LeaveCause::kOtherKind,
+                        .reason = reason,
+                        .message = {},
+                        .figures = {}})
+                    .has_value());
+  }
+
   // Says that a device failed, and lost the passes `ranges` of frame `frame`'s
   // first product (kPassesLost). The device had finished `finished` of them.
   void Lose(std::uint32_t frame, const contract::film::PassRanges& ranges,
@@ -782,6 +795,7 @@ class CoordinatorNodeRun {
     request_ = {
         .scene = stage_->scene().string(),
         .settings = {},
+        .idle_gpus = {},
         .directory = out.string(),
         .time_codes =
             std::vector<std::optional<base::quantity::TimeCode>>(frames),

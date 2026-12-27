@@ -6,8 +6,8 @@
 // a device is.
 //
 // What renders. A machine has several parts that can compute an image: its
-// processors, and its GPUs. umbra uses them all at once. Each part that umbra
-// hands work to is a device. There are two kinds
+// processors, and its GPUs. Each part that umbra hands work to is a device.
+// There are two kinds, and a run uses one of them
 // (docs/adr/0004-render-devices.md):
 //
 // - A CPU device is the cores of one NUMA node: a group of cores with memory
@@ -27,8 +27,8 @@
 // The solution. Every device renders as if it were a machine of its own. It
 // holds its own copy of the render data, which is what it renders from: the
 // shapes, the materials, the lights, and the structures that find what a ray
-// meets. A machine with two NUMA nodes and one GPU holds the render data three
-// times:
+// meets. A render on two NUMA nodes holds the render data twice, and a render
+// on a GPU holds it once:
 //
 //          cpu0                  cpu1                  gpu0
 //   ┌────────────────┐    ┌────────────────┐    ┌────────────────┐
@@ -71,7 +71,7 @@
 //
 // Each device film holds the mean of the samples that its device rendered. The
 // host then merges the device films into one image, and weighs each pixel by
-// its number of samples. Say cpu0 rendered 1 pass, and its value of a pixel is
+// its number of samples. Say gpu1 rendered 1 pass, and its value of a pixel is
 // 4. gpu0 rendered 3 passes, and the mean of their values is 0. The merged
 // value is the mean of all 4 samples (include/umbra/contract/film/host_film.h):
 //

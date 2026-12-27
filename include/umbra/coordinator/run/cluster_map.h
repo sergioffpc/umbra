@@ -20,8 +20,8 @@
 //       per frame: sync 2.31 s, commit 312 ms
 //       peak RSS: 9.77 GiB, 3.21 GiB at most on a device
 //       waiting: 1.20 s (2%)
-//       cpu0 (cpu): 1,024 passes (25%), 34.1 passes/s, waiting 1.20 s (4%)
 //       gpu0 (gpu): 2,048 passes (50%), 68.3 passes/s, waiting 0 ms (0%)
+//       gpu1 (gpu): 1,024 passes (25%), 34.1 passes/s, waiting 1.20 s (4%)
 //     render node 2 (render-02), 1 device, lost
 //       passes: 1,024 (25%), 34.1 passes/s
 //       ...
@@ -29,7 +29,7 @@
 // Passes and percentages. A pass is one sample of every pixel
 // (include/umbra/contract/pass/pass_counter.h). Each percentage is of all the
 // passes of the render. Here the render nodes have 75% and 25%, which add up to
-// 100%. The devices of render node 1 have 25% and 50%, which add up to its 75%.
+// 100%. The devices of render node 1 have 50% and 25%, which add up to its 75%.
 // Rounding each percentage by itself would not always keep these sums. So they
 // are rounded together (include/umbra/base/quantity/apportion.h).
 //

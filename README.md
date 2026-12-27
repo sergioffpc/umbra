@@ -40,8 +40,8 @@ How umbra works, in short:
   - the albedo, which is the surface's own color, without the lighting;
   - the normal, which is the direction the surface faces;
   - the depth, which is the distance to the surface.
-- **It uses the whole machine**, all its processors and NVIDIA GPUs at once,
-  or those you choose. Several machines can render one image together.
+- **It renders on all the processors of the machine**, or on all its NVIDIA
+  GPUs, or on those you choose. Several machines can render one image together.
 - **It shows the image as it renders**, in
   [tev](https://github.com/Tom94/tev), an image viewer. The image starts with
   grain and clears up.
@@ -93,8 +93,8 @@ material. This is what it does:
   surface. A base color that comes from a texture, or from a value stored on
   the mesh such as `displayColor`, renders as a gray that sends back 18% of
   the light.
-- **CPUs and NVIDIA GPUs render**, alone or together. Both compute the same
-  light.
+- **CPUs and NVIDIA GPUs render.** A run uses one of the two kinds, CPUs unless
+  you ask for GPUs.
 
 [Preparing a scene](apps/umbra/README.md#preparing-a-scene) in the manual has
 the whole list.
@@ -159,14 +159,15 @@ for Podman:
 **With an NVIDIA GPU.** Install NVIDIA's driver and the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
 on the machine, amd64 or arm64. `--device nvidia.com/gpu=all` then gives the
-container the GPUs and their driver. Umbra renders on them and on the CPUs:
+container the GPUs and their driver. `--devices=all,gpu` has umbra render on
+them, and not on the CPUs:
 
 ```sh
 podman run --rm --device nvidia.com/gpu=all \
   ghcr.io/sergioffpc/umbra:latest devices
 podman run --rm -t --device nvidia.com/gpu=all \
   --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work:z" \
-  ghcr.io/sergioffpc/umbra:latest render scene.usda
+  ghcr.io/sergioffpc/umbra:latest render scene.usda --devices=all,gpu
 ```
 
 **With several NUMA nodes.** A NUMA node is a group of CPU cores with memory of

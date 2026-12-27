@@ -76,9 +76,11 @@ class Finder {
   // announced meanwhile comes first.
   void Failed();
 
-  // Records that the coordinator node that Next returned refused the render
-  // node. The refusal comes at the handshake, for another build or cluster
-  // token, or at the join. Next does not return that coordinator node again
+  // Records that the coordinator node that Next returned and the render node do
+  // not go together. Either the coordinator node refused the render node, at
+  // the handshake, for another build or cluster token, or at the join. Or the
+  // render node took no part, since the run is for the other kind of device.
+  // Next does not return that coordinator node again
   // until one of three things happens:
   //
   // - The coordinator node withdraws its announcement.

@@ -174,7 +174,7 @@ memory in use, and why it is slowed down, if it is. `umbra render` shows the
 devices of every render node, those of other machines included:
 
 ```text
-  render-01 cpu1   3% waiting, ram 62%, throttled: thermal
+  render-01 gpu1   3% waiting, vram 62%, throttled: thermal
   render-02 gpu0  48% waiting, vram 29%
 ```
 
@@ -416,7 +416,9 @@ there.
 
 ```sh
 umbra devices                                  # the devices umbra can render on
-umbra render scene.usda --devices=cpu0,gpu0    # render on these only
+umbra render scene.usda                        # render on every CPU
+umbra render scene.usda --devices=all,gpu      # render on every GPU
+umbra render scene.usda --devices=gpu0,gpu3    # render on these GPUs alone
 ```
 
 A device is one of two things:
@@ -427,10 +429,28 @@ A device is one of two things:
 - `gpu0`, `gpu1`, …: an NVIDIA GPU.
 
 `umbra devices` lists every NUMA node and every GPU. It says which GPUs
-umbra can use. By default, a run uses every NUMA node and every GPU umbra
-can use, and they share the work of each frame. CPU and GPU devices compute
-the same light, so a frame they share is one image. `--devices=gpu0` renders
-on the first GPU alone.
+umbra can use.
+
+**A run renders on CPUs or on GPUs, never on both.** The two do not render
+quite alike, for example at the edge of a hair. A frame that both rendered
+could show a seam, and a movie could flicker. `--devices` says which kind, and
+which devices of that kind:
+
+| `--devices=` | Renders on |
+| --- | --- |
+| not given, or `all,cpu` | every NUMA node |
+| `all,gpu` | every GPU that umbra can use |
+| `cpu0` or `cpu0,cpu1` | the NUMA nodes named |
+| `gpu0` or `gpu0,gpu3` | the GPUs named, in any order |
+| `none,cpu` or `none,gpu` | no device of this machine: only the render nodes of a cluster render, on that kind (see [Clusters](#clusters)) |
+
+Any other value is a usage error, which says what to write instead. `all` and
+`none` need a kind, and names of both kinds do not go together.
+
+umbra never changes the kind on its own. `--devices=all,gpu` on a machine
+without a usable GPU is an error, and does not render on the CPUs. A run on
+CPUs that leaves a usable GPU idle ends with a hint that says so (see
+[Hints](diagnostics.md#hints-at-the-end-of-a-run)).
 
 `umbra render` runs as two processes:
 
@@ -520,7 +540,8 @@ is quick. It writes nothing and creates no directory. It checks:
 
 It does not check what belongs to the machine and the moment of the render:
 
-- the devices of `--devices`;
+- that the machine has the devices of `--devices`. The value itself is
+  checked, so `--devices=all` is an error here too;
 - the run directory. A run directory that holds the files of an earlier run
   still makes the real run stop (see
   [Where a render writes](#where-a-render-writes));
@@ -1261,8 +1282,9 @@ at that frame.
 The images are those of a run that never stopped, but for rounding in the
 last digits. The resumed run writes the stats file of each frame it renders,
 and replaces that of the frame it resumes. The render nodes, their devices,
-their number and the cluster may differ from the first run's. Each task of a
-render farm resumes on its own, in its own run directory.
+their number and the cluster may differ from the first run's. Only the kind of
+device stays the same. Each task of a render farm resumes on its own, in its own
+run directory.
 
 The samples in the checkpoint show the scene as it was. If the scene has
 changed since, the rest of the samples would show another scene, and the
@@ -1275,6 +1297,8 @@ checkpoint:
   directory, by its absolute path, or through a symlinked directory. A file
   of the same name elsewhere is another scene;
 - the RenderSettings prim;
+- the kind of device, CPU or GPU. The error names both kinds, and the
+  `--devices` that resumes the run;
 - a layer of the stage: changed, added or removed;
 - the color configuration that `$OCIO` names, or the built-in one without
   `$OCIO`: its content, or the value of `$OCIO`. The same configuration at
@@ -1398,13 +1422,30 @@ The run of render-01 (192.168.1.7:41234) ended
 The coordinator node of cluster 'studio' on render-01 (192.168.1.7:41234) withdrew its announcement
 ```
 
-A render node renders on every NUMA node of its machine and every GPU that
-umbra can use there, or on the devices that `--devices` names, as `umbra
-render` does. `umbra join` refuses `--devices=none`, which would leave it
-nothing to render on:
+A render node renders on every NUMA node of its machine, or on the devices
+that `--devices` asks for, as `umbra render` does (see [Choosing the
+devices](#choosing-the-devices)). `umbra join` refuses `none`, which would
+leave it nothing to render on:
 
 ```sh
 umbra join --cluster=studio --devices=cpu0,cpu1
+```
+
+So a render node has CPUs or GPUs, and it takes part only in the runs of its
+kind. When it finds a run of the other kind, it says so, and opens no scene. It
+then waits for the next run. The coordinator node says so too, and does not
+count the render node as lost:
+
+```text
+Taking no part in the run: the run renders on CPU devices, and this render node has GPU devices
+```
+
+To offer both kinds of device of one machine, start two render nodes with the
+same cluster name:
+
+```sh
+umbra join --cluster=studio --devices=all,cpu &
+umbra join --cluster=studio --devices=all,gpu &
 ```
 
 A render node may join at any time. It opens the scene, which may take
@@ -1472,12 +1513,12 @@ then denoises and writes it. The images are those one machine renders, but
 for rounding in the last digits. You may also start `umbra join` on the
 coordinator node's own machine. It then connects without the network.
 
-With `--devices=none`, the coordinator node starts no render node of its own.
-It renders with the render nodes that join it alone. Without `--cluster`,
-none can join, so `--devices=none` without `--cluster` is an error:
+With `--devices=none,cpu` or `--devices=none,gpu`, the coordinator node starts
+no render node of its own. It renders with the render nodes of that kind that
+join it alone. Without `--cluster`, none can join, so it is an error:
 
 ```sh
-umbra render scene.usda --cluster=studio --devices=none
+umbra render scene.usda --cluster=studio --devices=none,gpu
 ```
 
 The coordinator node gives up on a render node in these cases:

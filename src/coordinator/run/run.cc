@@ -444,6 +444,7 @@ PendingReport Run::PendingOf(
   pending.report.time_code = request_->time_codes.at(frame.Position());
   pending.report.run_frames = base::quantity::FrameCount(
       static_cast<std::uint32_t>(request_->time_codes.size()));
+  pending.report.idle_gpus = request_->idle_gpus;
   for (const std::unique_ptr<ProductFrameState>& product_frame :
        product_frames) {
     pending.report.product_file_systems.push_back(

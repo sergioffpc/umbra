@@ -44,7 +44,6 @@
 //      memory-limit        how often the memory limit was reached
 //      memory-stall        the time that the render node's memory stalled
 //      cpu-limit           the time that the render node was throttled
-//      device-share        the device's passes
 //      network-buffer      the render node's film wait
 //      film-interval       the cost of each of the render node's films
 //      too-few-passes      the samples per pixel, in a frame of one product
@@ -102,12 +101,6 @@ namespace umbra::stats {
 [[nodiscard]] Attention HintOnNode(const base::bridge::json::Value& report,
                                    const base::bridge::json::Value& node,
                                    std::string_view rule);
-
-// kMarked when a device-share hint is about the device `device` of the render
-// node `node`, one of those of `report`.
-[[nodiscard]] Attention HintOnDevice(const base::bridge::json::Value& report,
-                                     const base::bridge::json::Value& node,
-                                     const base::bridge::json::Value& device);
 
 // kMarked when a write-io hint is about `product`, one of those of `report`.
 [[nodiscard]] Attention HintOnWrite(const base::bridge::json::Value& report,

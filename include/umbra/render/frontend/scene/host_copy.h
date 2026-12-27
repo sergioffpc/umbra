@@ -24,7 +24,7 @@
 //   ┌──────────┐ sync ┌──────────┐  commit  ┌─────────────────────┐
 //   │ OpenUSD's│─────▶│ umbra's  │────┬────▶│ cpu0's own copy     │
 //   │ types    │      │ types    │    │     ├─────────────────────┤
-//   └──────────┘      └──────────┘    └────▶│ gpu0's own copy     │
+//   └──────────┘      └──────────┘    └────▶│ cpu1's own copy     │
 //                      freed after          └─────────────────────┘
 //
 // In the sync, each prim reads its data and fills its host copy. In the commit,
@@ -71,8 +71,8 @@
 //    frees them before the next sync
 //    (src/render/frontend/session/frames_in_progress.h).
 //
-// From then on only the devices' copies exist. A machine with one NUMA node and
-// no GPU has one device, so it holds its geometry once while it renders. The
+// From then on only the devices' copies exist. A render node with one
+// device holds its geometry once while it renders. The
 // materials that umbra makes itself have no prim: the commit makes their
 // networks, and keeps them for as long as its change set.
 

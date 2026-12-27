@@ -155,18 +155,11 @@ Some cases need a word here. Their files explain the rest:
   the plane and the cloud, each committed once, over several image sizes,
   passes and render vars. They report the samples and the rays per second, in
   all and by kind: camera, bounce and shadow rays
-  (`include/umbra/contract/pass/ray_counts.h`). They also report the devices'
-  occupancy, the share of the time that they spent rendering, and their time
-  waiting for work. A warm-up of 1 s keeps the compilation of the GPU's
+  (`include/umbra/contract/pass/ray_counts.h`). They also report the device's
+  occupancy, the share of the time that it spent on batches, and its time
+  outside them. A warm-up of 1 s keeps the compilation of the GPU's
   programs by OptiX out of the times. Without a usable GPU, the GPU's cases
   are skipped.
-- **`BM_Render/combined`** (`benchmarks/device/gpu/module_benchmark.cc`)
-  renders the same cases on the first GPU and on the CPU device of NUMA node
-  0 at once. The two take the passes from one `PassCounter`, each on a host
-  thread of its own. The case reports each device's share of the passes and
-  its time waiting. Set against `BM_Render` of each device alone, it shows
-  whether the CPU pays for itself beside the GPU. The threshold of the
-  `device-share` hint comes from it (`src/contract/metric/device_hints.cc`).
 - **`BM_RenderImageTiles`** (`benchmarks/device/cpu/cpu_device_benchmark.cc`)
   runs in the full suite only. It is `BM_Render` of a CPU device with image
   tiles of 8, 16, 32 and 64 pixels a side, at 1080p and 4K. An image tile is the
@@ -284,7 +277,7 @@ rendered, over the devices times that wall time.
 **The cluster.** Without a label, `animated` also renders on a cluster on this
 machine, as `macro/animated/cluster/...` (`forge/bench_cluster.py`):
 
-- a coordinator node with no render node of its own (`--devices=none`);
+- a coordinator node with no render node of its own (`--devices=none,cpu`);
 - four render nodes (`umbra join`), each on a CPU device pinned to CPUs of its
   own. On a machine of fewer than four CPUs, there are as many as CPUs.
 
@@ -328,7 +321,7 @@ Linux's TCP code, not a network. To measure a real link, render on two
 machines with umbra itself:
 
 1. On the coordinator node, run `umbra render scene.usda --cluster=bench
-   --devices=none`. Every pass is then the render node's, and every byte
+   --devices=none,cpu`. Every pass is then the render node's, and every byte
    crosses the link.
 2. On the render node, run `umbra join --cluster=bench`, on the same network.
 3. Read the `stats.<frame>.json` files in the run directory. Each render node
@@ -359,7 +352,7 @@ the machine of the GPU.
 UMBRA_BENCH_SUITE=full \
   nsys profile --trace=cuda,osrt --gpu-metrics-devices=all \
   --output=render build/release/bin/umbra_device_gpu_benchmarks \
-  --benchmark_filter='BM_Render/combined/cloud/window:1080' \
+  --benchmark_filter='BM_Render/cloud/window:1080' \
   --benchmark_repetitions=1
 nsys stats --report cuda_gpu_kern_sum,cuda_api_sum render.nsys-rep
 ```

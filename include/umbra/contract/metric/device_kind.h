@@ -14,6 +14,13 @@
 // on its machine only: two machines may each have a gpu0. So a report that
 // covers several machines names the render node too.
 //
+// One kind per run. A run renders on CPU devices or on GPU devices, and never
+// on both (docs/adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md).
+// The two do not render quite alike, for example at the edge of a curve. A
+// frame that both rendered could show a seam, and an animation could flicker.
+// So the kind belongs to the run, as its scene does. A render node has one kind
+// too, and takes no part in a run of the other kind.
+//
 // Why a header of its own. A render node tells its coordinator node the name
 // and the kind of each of its devices, and the coordinator node reports them. A
 // coordinator node has no devices
@@ -25,6 +32,7 @@
 
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -47,6 +55,23 @@ enum class DeviceKind : std::uint8_t {
 // The name of `kind`, as the reports write it: "cpu" or "gpu".
 [[nodiscard]] constexpr std::string_view DeviceKindName(DeviceKind kind) {
   return kind == DeviceKind::kCpu ? "cpu" : "gpu";
+}
+
+// The kind that `name` names, as DeviceKindName writes it. None for any other
+// text.
+[[nodiscard]] constexpr std::optional<DeviceKind> DeviceKindOfName(
+    std::string_view name) {
+  for (const DeviceKind kind : {DeviceKind::kCpu, DeviceKind::kGpu}) {
+    if (name == DeviceKindName(kind)) {
+      return kind;
+    }
+  }
+  return std::nullopt;
+}
+
+// The name of `kind` in a sentence, as in "GPU devices": "CPU" or "GPU".
+[[nodiscard]] constexpr std::string_view DeviceKindLabel(DeviceKind kind) {
+  return kind == DeviceKind::kCpu ? "CPU" : "GPU";
 }
 
 // The name of the CPU device of NUMA node `node`: "cpu" and the node's number,

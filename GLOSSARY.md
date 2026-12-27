@@ -36,6 +36,12 @@ memory (docs/adr/0004-render-devices.md,
 docs/adr/0013-devices-render-from-their-own-memory.md).
 _Owner:_ `include/umbra/device/pipeline/device.h`
 
+**Kind of device**:
+A device is of one of two kinds, CPU or GPU. A run renders on one kind, and so
+does a render node
+(docs/adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md).
+_Owner:_ `include/umbra/contract/metric/device_kind.h`
+
 **Render data**:
 Render data is what a device builds and renders from, in its own memory. It
 holds the device's acceleration structures and the buffers it shades from
@@ -1001,8 +1007,8 @@ _Avoid:_ stage or step for a phase
 **Hint**:
 A hint is advice that umbra gives at the end of a run, on what held the render
 back. Most hints find a cause in the system, such as a slow disk or a CPU limit.
-The others find a choice of the run itself, such as a device that renders too
-little to pay for itself, or fewer passes than devices. A hint says what was
+The others find a choice of the run itself, such as a GPU left idle, or fewer
+passes than devices. A hint says what was
 measured, what explains it, and the remedy: what to change, with the value to
 give it or the commands that measure one
 (docs/adr/0025-a-run-ends-with-measured-hints.md).

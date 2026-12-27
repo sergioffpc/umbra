@@ -307,9 +307,7 @@ std::string SystemLine(const Lines& lines, const Value& report,
 
 // The passes of a device, and the batches it took them in: "256 passes in 126
 // batches, each 67 ms". The time is the mean over the batches of every product.
-// `attention` is that of the passes.
-std::string BatchesLine(const Lines& lines, const Value& device,
-                        Attention attention) {
+std::string BatchesLine(const Value& device) {
   std::uint64_t batches = 0;
   Seconds batching{};
   for (const Value& product : Elements(device, "products")) {
@@ -319,11 +317,9 @@ std::string BatchesLine(const Lines& lines, const Value& device,
                 TimeOf(product, "batch_seconds").value_or(Seconds());
   }
   return Joined({
-      std::format(
-          "{} in {}",
-          lines.Mark(CountPart(Count(device, "passes"), "pass", "passes"),
-                     attention),
-          Counted(batches, "batch", "batches")),
+      std::format("{} in {}",
+                  CountPart(Count(device, "passes"), "pass", "passes"),
+                  Counted(batches, "batch", "batches")),
       batches > 0
           ? DurationPart(batching / static_cast<double>(batches), "each")
           : std::string(),
@@ -391,8 +387,7 @@ void AddDevice(Lines& lines, const Value& report, const Value& node,
   if (const Value* const commit = Child(device, "commit")) {
     AddDeviceCommit(lines, *commit);
   }
-  lines.Add(2, "passes",
-            BatchesLine(lines, device, HintOnDevice(report, node, device)));
+  lines.Add(2, "passes", BatchesLine(device));
   if (const auto rays = DeviceRaysOf(device, Elements(report, "products"))) {
     lines.Add(2, "rays",
               std::format("{} ({})", RaysText(*rays), RaySharesText(*rays)));

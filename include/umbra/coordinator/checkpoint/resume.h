@@ -23,15 +23,17 @@
 // 1. umbra's build: its version, then its commit, abbreviated as the checkpoint
 //    records it (include/umbra/base/core/build.h);
 // 2. the scene's path, then the path of its render settings prim;
-// 3. the digest of every layer, the files that make up the scene
+// 3. the kind of device, CPU or GPU. The two do not render quite alike
+//    (include/umbra/contract/metric/device_kind.h);
+// 4. the digest of every layer, the files that make up the scene
 //    (include/umbra/contract/provenance/stage_identity.h). A layer added or
 //    gone counts as a change too;
-// 4. the color configuration, the OpenColorIO config that says how to convert
+// 5. the color configuration, the OpenColorIO config that says how to convert
 //    the scene's colors: its digest, and where it was read from
 //    (include/umbra/contract/provenance/stage_identity.h). The same config at
 //    another path counts as a change, since a run resumes only as it was
 //    started;
-// 5. the size and modification time of every texture that the checkpoint lists,
+// 6. the size and modification time of every texture that the checkpoint lists,
 //    read again from the disk.
 //
 // At the first difference, umbra refuses to resume, and says what changed. No
@@ -44,14 +46,14 @@
 //
 // - A file that the scene names and that is not a layer, such as a texture. The
 //   coordinator node, the process that directs the render, holds no texture, so
-//   the checkpoints that it writes list none. Step 5 has nothing to compare.
+//   the checkpoints that it writes list none. Step 6 has nothing to compare.
 // - A file that the color configuration names, such as a table of colors. The
 //   digest covers the text of the configuration alone.
 //
 // Whoever changes one of them has to remove the run directory by hand.
 //
-// The devices and the machines that render are not part of the identity, and
-// may change. A sample is the same on any of them, up to rounding.
+// Which devices and machines render is not part of the identity, and may
+// change. A sample is the same on any device of one kind, up to rounding.
 //
 // Where the run goes on. The checkpoint holds one frame, the frame in progress.
 // umbra looks for its time code among the frames to render. For example, a run

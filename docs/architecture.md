@@ -100,7 +100,7 @@ first goal of the table weighs the most:
 | Priority | Goal | What it means |
 | --- | --- | --- |
 | 1 | Physical realism by default | Light behaves as real light does, unless the stage asks for something else. [ADR 0087](adr/0087-lights-take-artistic-controls.md) decides that umbra honors the artistic controls of UsdLux. umbra does not build this: it ignores them, with a warning. Every light lights everything. A stage may link a light to some prims only, and [ADR 0041](adr/0041-lights-link-and-prims-choose-their-rays.md) decides that umbra honors it. umbra does not build this: it ignores the link, with a warning. |
-| 2 | Throughput on all the hardware | Every CPU NUMA node and GPU renders the same frame at once. Each renders from its own memory, so no device waits on another's memory ([ADR 0004](adr/0004-render-devices.md), [ADR 0013](adr/0013-devices-render-from-their-own-memory.md)). |
+| 2 | Throughput on all the hardware | Every CPU NUMA node, or every GPU, renders the same frame at once. A run uses one of the two kinds ([ADR 0088](adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md)). Each device renders from its own memory, so no device waits on another's memory ([ADR 0004](adr/0004-render-devices.md), [ADR 0013](adr/0013-devices-render-from-their-own-memory.md)). |
 | 3 | A predictable hot path | The hot path is the code that a device repeats for every sample. It never waits: it allocates no memory, takes no lock and does no IO ([ADR 0003](adr/0003-no-allocations-on-the-hot-path.md), [ADR 0086](adr/0086-nothing-on-the-hot-path-waits.md)). |
 | 4 | Safety | C++ gets as many safety guarantees as it allows: memory, lifetime, thread, nullability and conversion safety. The compiler, the analyzers and CI enforce them. |
 | 5 | Teachability | The code teaches the rendering theory that it implements. Its prose is plain, and explains each concept before its formula ([ADR 0020](adr/0020-code-teaches-rendering-theory.md), [ADR 0072](adr/0072-comments-and-documents-are-plain-and-say-what-is.md)). Its reader knows C++ and school mathematics, and nothing of graphics. |
@@ -158,7 +158,7 @@ with:
 | MP4 movies | One HDR10 AV1 movie for each product, made by `umbra encode`. It joins the frames of the runs of one scene and settings. Its rate comes from `framesPerSecond` and the distance between the frames ([ADR 0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). |
 | tev | The whole image of the product that renders, over tev's TCP protocol. umbra sends it again each time that new samples join it. |
 | Other machines of a cluster | How they find each other, and the work of a render (see below). |
-| CPUs and GPUs | The devices: one per NUMA node, and one per usable GPU. |
+| CPUs and GPUs | The devices: one per NUMA node, and one per usable GPU. A run renders on one of the two kinds. |
 
 **The other machines of a cluster.** Several machines may share the passes of
 each frame. Together they are a cluster, and a name, given with `--cluster`,
@@ -200,6 +200,7 @@ How a scene reaches the devices:
 | --- | --- |
 | umbra is a Hydra renderer ([ADR 0012](adr/0012-umbra-is-a-hydra-renderer.md)) | Hydra calls a part of umbra, the render delegate, for each prim of the stage. The render delegate converts the prim into umbra's own types: a host copy. |
 | Devices are CPU NUMA nodes and GPUs, each rendering from its own memory ([ADR 0004](adr/0004-render-devices.md), [ADR 0013](adr/0013-devices-render-from-their-own-memory.md)) | For each frame, a commit hands every device the same change set: the prims added, updated and removed. Each device copies what it needs, and builds its own render data from it. |
+| A run renders on one kind of device ([ADR 0088](adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md)) | `--devices` gives the run CPU devices or GPU devices, and CPU devices unless told otherwise. Every render node has one kind, and takes no part in a run of the other. A checkpoint resumes on its own kind (**One kind of device**, below). |
 | The hot path never waits ([ADR 0003](adr/0003-no-allocations-on-the-hot-path.md), [ADR 0086](adr/0086-nothing-on-the-hot-path-waits.md)) | A device allocates at the commit and at its first render. The functions that render are `[[clang::nonblocking]]`, which clang and RealtimeSanitizer check. |
 | Subdivision surfaces are diced in the sync ([ADR 0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | A smooth surface is cut into triangles by its size on screen, before any device sees it. So devices only ever receive triangles. |
 | Materials cross as neutral networks ([ADR 0008](adr/0008-materials-cross-as-neutral-networks.md)) | A material reaches the devices as nodes, parameters and connections, with no type of OpenUSD, MaterialX or OSL. |
@@ -284,9 +285,25 @@ Both share out the passes by the same rules (`include/umbra/contract/pass/`):
 - A GPU that fails as it renders sits out the rest of the run, while another
   device is left. The passes that it lost go back to be rendered.
 
-The `device-share` hint says when a device renders too little to be worth its
-place. `BM_Render` measures the CPU alone, the GPU alone, and the two together
+`BM_Render` measures a CPU device and a GPU device, each alone
 ([benchmarks/README.md](../benchmarks/README.md)).
+
+**One kind of device.** A run renders on CPU devices or on GPU devices, never on
+both. Embree and OptiX do not find quite the same hits, for example at the edge
+of a curve. So a frame that both rendered could show a seam, and an animation
+could flicker. The kind belongs to the run, as its scene does
+(`include/umbra/contract/metric/device_kind.h`):
+
+- `--devices` gives it, also when it names no device (`none,gpu`). It is CPU
+  without the option. `apps/umbra/devices.h` owns the values.
+- The coordinator node sends it to each render node that joins (`kRun`). A render
+  node of the other kind leaves before it opens the stage.
+- The checkpoint holds it, and a resume on the other kind is refused.
+- umbra never changes it on its own. A run on GPUs without a usable GPU is an
+  error, and a cluster that loses its last render node of the kind waits for
+  another. A run on CPUs beside an idle GPU ends with the `idle-gpu` hint.
+
+A machine offers both kinds to a cluster with two render nodes.
 
 **Films.** A product's samples are rendered in many places, and have to become
 one image. So means travel, and join by weight. Say that one film holds the
@@ -566,7 +583,7 @@ its headers. In the order of the drawing:
 | Block | Responsibility | Detail |
 | --- | --- | --- |
 | `network/protocol` | What a coordinator node and its render nodes say to each other: the messages, their order and their bytes. It also holds how each end notices that the other is gone, by heartbeats. The coordinator node links it, so it includes nothing of `render` or `device`. | [src/network/protocol/README.md](../src/network/protocol/README.md) |
-| `network/service` | How a render node serves a run. It joins with the identity of its stage. It asks for blocks of passes, feeds them to its devices, and sends back partial films and figures. It leaves when the run ends, when it is asked to stop, or when it has a problem and cannot go on, such as a device that fails and halts its render. When a GPU fails and the others go on, it sends back the passes that the GPU lost ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/network/service/README.md](../src/network/service/README.md) |
+| `network/service` | How a render node serves a run. It joins with the identity of its stage. It asks for blocks of passes, feeds them to its devices, and sends back partial films and figures. It leaves when the run is for the other kind of device, when the run ends, when it is asked to stop, or when it has a problem and cannot go on, such as a device that fails and halts its render. When a GPU fails and the others go on, it sends back the passes that the GPU lost ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/network/service/README.md](../src/network/service/README.md) |
 | `network/transport` | The connection between the two, over TCP. It puts each message in a frame with its length and kind. Its handshake refuses another build, and has each end prove the cluster token, through `bridge::sodium` ([ADR 0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)). A coordinator node always listens on the loopback too. The tests run the transport in memory, with a double that no production target links. | [src/network/transport/README.md](../src/network/transport/README.md) |
 | `network/discovery` | How a render node finds its coordinator node by the cluster's name, over mDNS. Each side is a state machine with no network and no clock, and a driver that runs it over the sockets of `bridge::mdns`. | [src/network/discovery/README.md](../src/network/discovery/README.md) |
 | `render/frontend/delegate` | umbra's render delegate. Hydra calls its prims, which convert the stage into host copies. Its render pass prepares each product for the devices. It merges, denoises and writes nothing. | [src/render/frontend/delegate/README.md](../src/render/frontend/delegate/README.md) |
@@ -595,7 +612,7 @@ its headers. In the order of the drawing:
 | `contract/product` | What a render product and its render vars are, and how a described RenderSettings prim becomes products, with its defaults and checks. It has no OpenUSD, so a render node and a coordinator node share it. | [src/contract/product/README.md](../src/contract/product/README.md) |
 | `contract/film` | The film: its layout, the running mean, the ranges of passes that it holds, and how films join. | [src/contract/film/README.md](../src/contract/film/README.md) |
 | `contract/pass` | The sample passes of a product ([ADR 0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)): the counter that devices take batches from, the size of a batch, the blocks that a render node is handed, and the ledger of who holds which pass. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
-| `contract/metric` | What a run measures of itself: the figures of each frame and their JSON, and the hints drawn from them ([ADR 0025](adr/0025-a-run-ends-with-measured-hints.md)). It also names the kinds of device. | [src/contract/metric/README.md](../src/contract/metric/README.md) |
+| `contract/metric` | What a run measures of itself: the figures of each frame and their JSON, and the hints drawn from them ([ADR 0025](adr/0025-a-run-ends-with-measured-hints.md)). It also names the kinds of device, one of which each run renders on. | [src/contract/metric/README.md](../src/contract/metric/README.md) |
 | `contract/provenance` | A stage's identity: a digest of each of its layers, and one of the OpenColorIO config. A coordinator node compares it with each render node's. A checkpoint records it too, and a resumed run compares it with its own. | [src/contract/provenance/README.md](../src/contract/provenance/README.md) |
 | `contract/prim` | The render data and the change sets that a device is handed, as views: geometry, instances, cameras, lights, material networks and textures, each prim under its id. | [src/contract/prim/README.md](../src/contract/prim/README.md) |
 | `base/core` | What every file is written with: errors, the safety macros, the marks of single-source code, the owner of a library's handle, and the build. | [src/base/core/README.md](../src/base/core/README.md) |
@@ -849,7 +866,8 @@ The messages of a run, in their order
 ```text
  coordinator node                              render node
  joining
-   kRun: scene, settings, frames ────────────► opens the stage
+   kRun: scene, settings, kind   ────────────► compares the kind of device
+     of device, frames                         opens the stage
                                  ◄──────────── kReady: devices, identity
    kAccepted, or kRefused: why   ────────────►
  each frame N
@@ -909,7 +927,8 @@ any time:
 1. The two ends greet each other
    (`include/umbra/network/transport/transport.h`). A render node of another
    build of umbra is refused here.
-2. The coordinator node sends the run (`kRun`), with the frame in progress.
+2. The coordinator node sends the run (`kRun`), with its kind of device and the
+   frame in progress. A render node of the other kind leaves here.
 3. The render node opens the stage, which may take minutes. The other render
    nodes render on. It sends heartbeats meanwhile, so it is not taken for lost.
    One whose process stops falls silent, and is lost after 5 s as any other.
@@ -1165,7 +1184,7 @@ render node, shows where it hangs. A limit on the time of the whole run belongs
 to the scheduler or to penumbra ([ADR
 0053](adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md)).
 
-**Leaving.** A render node leaves before the end of the run for one of two
+**Leaving.** A render node leaves before the end of the run for one of three
 causes (`protocol::LeaveCause`):
 
 - **It was asked to.** The coordinator node asks it (`kStop`), or its own
@@ -1173,6 +1192,10 @@ causes (`protocol::LeaveCause`):
 - **It has a problem.** It cannot open the stage, its products differ from those
   announced, a frame fails to sync or commit, or a device fails in a way that
   halts its render.
+- **The run is for the other kind of device.** The render node says so before it
+  opens the stage. Both ends log it at info. The coordinator node forgets it, and
+  counts it neither as refused nor as lost. The render node ignores that
+  coordinator node from then on, and waits for the next.
 
 A render node that was asked to leave, or whose device failed, leaves in these
 steps:
@@ -1332,7 +1355,7 @@ start in this order:
    listen on the loopback; with --cluster, also on the network,
      and open the mDNS sockets
    open the pipe of the child's stderr, on a terminal
-   fork, before any thread, unless --devices=none
+   fork, before any thread, unless --devices asks for none
      │
      ├──────────────────────────────────────┐
      ▼                                      ▼
@@ -1472,11 +1495,13 @@ its heartbeats, and goes on while the stage opens. For the same reason, a child
 that hangs as it opens the stage is not lost: the run waits for it, and the
 coordinator node warns that it is still opening the stage.
 
-**`--devices=none`** forks no render node. The coordinator node then renders
-only with the render nodes that join its cluster, so `--devices=none` without
-`--cluster` is a usage error. With a child, the parent reads the hardware too,
-after the fork. It shows the devices, and refuses a `--devices` that names no
-device of the machine.
+**`--devices=none,cpu`** and `none,gpu` fork no render node. The coordinator node
+then renders only with the render nodes of that kind that join its cluster, so
+the value without `--cluster` is a usage error. With a child, the parent reads
+the hardware too, after the fork. It shows the devices, and refuses a
+`--devices` that names no device of the machine. It loads the GPU module for a
+moment to describe the GPUs, also for a run on CPUs, whose hint names those left
+idle. The child of a run on CPUs never loads it.
 
 **`--dry-run`** checks a render without rendering it. It initializes the
 libraries, then reads the plan and checks the names of the frames' files, as a
@@ -1606,7 +1631,7 @@ render node names it. The rules on memory and CPU limits read the figures of a
 | `film-interval` | What the films cost the coordinator node, against its budget. |
 | `too-few-passes` | The passes of the frame, against the devices that its render data fit. |
 | `device-throttled` | The time that heartbeats said a device was slowed down, against its render time. |
-| `device-share` | The passes of a device, against those of the fastest device of its render node, among the devices the frame fit. Its threshold comes from the combined case of the benchmark `BM_Render`, which renders on a CPU and a GPU at once ([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)). |
+| `idle-gpu` | The kind of device of the run, and the usable GPUs of the coordinator node's machine. |
 
 The time blocked on IO is the larger of two: the kernel's IO pressure of the
 cgroup, and a sampled time. The kernel's misses most waits on a FUSE or
@@ -1779,7 +1804,8 @@ task of a render farm resumes its own run in this way. What the user sees is in
 **The checks.** The samples of a checkpoint are of the scene as it was. Mixed
 with samples of another scene, they would give an image of neither. So the
 coordinator node compares the identity in the checkpoint with the current
-run's, and refuses at the first difference. It also refuses a checkpoint that
+run's, and refuses at the first difference. The identity holds the kind of device
+too. It also refuses a checkpoint that
 it cannot read. No option overrides that. A refusal is a usage error, which
 says to remove the run directory. umbra leaves the directory as it is.
 `include/umbra/coordinator/checkpoint/resume.h` owns these checks, and what
@@ -1902,7 +1928,7 @@ passes from one counter, and a faster device comes back more often
  render node: the product's counter, fed by the blocks (BlockFeed)
  cpu0 ── take a batch ─► render it into its device film ─► take a batch ─► …
  cpu1 ── take a batch ─► render it into its device film ─► …
- gpu0 ── take a batch ─► render it into its device film ─► …
+ cpu2 ── take a batch ─► render it into its device film ─► …
               │ a partial film is due, or a device waits for passes:
               │ each device hands its device film over after its batch,
               ▼ and starts again from zero passes
@@ -1967,7 +1993,7 @@ itself. Each product has its own counter, and each device its own film of it:
 
 ```text
  cpu0 ── product 0 ─────────┐── product 1 ──────────────────┐── product 2 ── …
- gpu0 ── product 0 ───────────────┐── product 1 ─────────────────┐── …
+ cpu1 ── product 0 ───────────────┐── product 1 ─────────────────┐── …
                                   └─► host: product 0's last partial film
                                       goes, while the devices render
                                       product 1
@@ -2007,7 +2033,7 @@ the render as any other device does in these cases:
 ```text
  host ── sync N+1 ───────────────┐            ┌─ sync N+2 ─ …
  cpu0 ── N: product 0 ── product 1 ─┐ commit N+1 ── N+1: product 0 ── …
- gpu0 ── N: product 0 ── product 1 ─┘ commit N+1 ── N+1: …
+ cpu1 ── N: product 0 ── product 1 ─┘ commit N+1 ── N+1: …
 ```
 
 Passes of frame N may come back to be rendered again. A device that had gone on
@@ -2033,7 +2059,7 @@ nothing itself. The others, the **render nodes**, render. Together they are a
 **cluster**. It works the same on one machine and on several:
 
 - `umbra render` is the coordinator node. It also forks a render node of its
-  own, unless `--devices=none`.
+  own, unless `--devices` asks for none.
 - With `--cluster=<name>`, every `umbra join --cluster=<name>` that finds it
   joins the run too, at any time.
 
@@ -2065,7 +2091,8 @@ The two exchange few things:
    verdict: accepted, proof       ────►  check the proof
                                          create the devices
  joining
-   kRun: scene, settings, frames  ────►  open the stage
+   kRun: scene, settings, kind    ────►  compare the kind of device
+     of device, frames                   open the stage
                                   ◄────  kReady: devices, stage identity
    compare the identities
    kAccepted, or kRefused: why    ────►
@@ -2143,7 +2170,8 @@ it takes these steps:
    renders the frames that the coordinator node announces.
 4. It frees the stage and the devices, and with them the run's render data.
 5. It searches again. It does so whether the run ended, the render node left
-   it, was refused or was unable to go on, or the coordinator node was lost.
+   it, was refused, had the other kind of device or was unable to go on, or the
+   coordinator node was lost.
 
 SIGINT or SIGTERM during a run asks the render node to leave cleanly. Its
 devices finish the batch that each renders, its partial films go out, and it
@@ -2720,7 +2748,7 @@ what a machine gives it.
   - **The devices.** Each render node renders on its own machine's devices. It
     creates them for each run, and destroys them at the run's end. The
     coordinator node's machine also runs the render node of its fork, a second
-    process, unless `--devices=none`.
+    process, unless `--devices` asks for none.
   - **Containers.** Multicast does not cross a container's own network. So
     umbra in a container joins a cluster with `--network host`. It runs with
     `--uts host` too, so that its render node takes the machine's name.

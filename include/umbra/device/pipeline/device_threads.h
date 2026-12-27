@@ -14,7 +14,7 @@
 //
 //                      ┌─ device-0 ── work(cpu0) ─────────────┐
 //   calling thread ────┤                                      ├──── result
-//                      └─ device-1 ── work(gpu0) ── it waits ─┘
+//                      └─ device-1 ── work(cpu1) ── it waits ─┘
 //
 // The calling thread waits for the slowest device. A device that fails does not
 // stop the others.

@@ -201,9 +201,11 @@ class Browser {
   // wait. The wait then doubles, up to 30 s.
   void Failed(Clock::time_point now);
 
-  // Records that the ready coordinator node refused the render node. The
-  // refusal comes at the handshake, for another build or cluster token, or at
-  // the join. The coordinator node is not ready again until the browser forgets
+  // Records that the ready coordinator node and the render node do not go
+  // together. Either the coordinator node refused the render node, at the
+  // handshake, for another build or cluster token, or at the join. Or the
+  // render node took no part, since the run is for the other kind of device.
+  // The coordinator node is not ready again until the browser forgets
   // it. A goodbye, the expiry of its records, or a new coordinator node in its
   // place makes the browser forget it.
   void Refused();

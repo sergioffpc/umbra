@@ -483,6 +483,8 @@ coordinator::run::RunRequest RunRequestOf(
   return {
       .scene = plan.scene,
       .settings = plan.settings_path,
+      .kind = request.devices.kind,
+      .idle_gpus = {},
       .directory = plan.directory,
       .time_codes = TimeCodesOf(plan.frames),
       .display = display,
@@ -509,41 +511,71 @@ void LogStatsCommand(const RenderRequest& request,
   }
 }
 
-// Shows umbra's version and build on stderr, and the devices of the render
-// node of the fork, unless `global` has -q. ShowDevices reads the hardware
-// for them, though the render node reads it too. So a --devices that names
-// no device is a usage error here. Otherwise the coordinator node would wait
-// forever for a render node that never joins. ShowDevices warns of the
-// devices the render leaves out, and the render node does not repeat the
-// warning. Fails with kInvalidArgument for such a --devices, or as reading
-// the hardware does.
-std::expected<void, Error> ShowDevices(const cli::ParsedCommand& global,
-                                       const RenderRequest& request) {
-  std::vector<devices::RenderDevice> chosen;
+// The devices of the render node of the fork, and the GPUs that it leaves idle.
+struct OwnDevices {
+  // The machine's hardware. None without a render node of the fork, for which
+  // nothing looks at the machine.
   std::optional<devices::Hardware> hardware;
-  if (HasOwnRenderNode(request)) {
-    auto read = devices::ReadHardware();
-    if (!read.has_value()) {
-      return std::unexpected(read.error());
-    }
-    hardware = *std::move(read);
-    const auto every = devices::RenderDevices(*hardware);
-    auto resolved = devices::ResolveDevices(request.devices, every);
-    if (!resolved.has_value()) {
-      return std::unexpected(resolved.error());
-    }
-    chosen = *std::move(resolved);
+  // The devices of the render node of the fork.
+  std::vector<devices::RenderDevice> chosen;
+  // The names of the machine's usable GPUs, when those devices are CPUs.
+  std::vector<std::string> idle_gpus;
+};
+
+// The names of the usable GPUs of `hardware` that a render on devices of `kind`
+// leaves idle. A render on GPUs leaves none that this names.
+std::vector<std::string> IdleGpusOf(devices::DeviceKind kind,
+                                    const devices::Hardware& hardware) {
+  std::vector<std::string> idle;
+  if (kind == devices::DeviceKind::kGpu) {
+    return idle;
   }
+  for (devices::RenderDevice& device : devices::RenderDevices(hardware)) {
+    if (device.kind() == devices::DeviceKind::kGpu) {
+      idle.push_back(std::move(device.name));
+    }
+  }
+  return idle;
+}
+
+// Finds the devices of the render node of the fork, if `request` has one, on
+// the machine's hardware. The render node reads the hardware too. So a
+// --devices that names no device of the machine is a usage error here.
+// Otherwise the coordinator node would wait for a render node that never
+// joins. A render on CPUs looks for GPUs here all the same, to say at its end
+// that they were idle. Its render node does not. Fails with kInvalidArgument
+// for such a --devices, or as reading the hardware does.
+std::expected<OwnDevices, Error> FindOwnDevices(const RenderRequest& request) {
+  OwnDevices own;
+  if (!HasOwnRenderNode(request)) {
+    return own;
+  }
+  auto hardware = devices::ReadHardware();
+  if (!hardware.has_value()) {
+    return std::unexpected(hardware.error());
+  }
+  auto chosen = devices::ResolveDevices(request.devices, *hardware);
+  if (!chosen.has_value()) {
+    return std::unexpected(chosen.error());
+  }
+  own.idle_gpus = IdleGpusOf(request.devices.kind, *hardware);
+  own.chosen = *std::move(chosen);
+  own.hardware = *std::move(hardware);
+  return own;
+}
+
+// Shows umbra's version and build on stderr, and the devices `own` of the
+// render node of the fork, unless `global` has -q.
+void ShowDevices(const cli::ParsedCommand& global, const OwnDevices& own) {
   if (global.Count("quiet") > 0) {
-    return {};
+    return;
   }
   const base::core::BuildInfo build = base::core::GetBuildInfo();
   std::print(stderr, "umbra version {} ({}, {})\n{}", base::core::Version(),
              build.build_type, build.arch,
-             hardware.has_value()
-                 ? devices::FormatRenderDevices(*hardware, chosen)
+             own.hardware.has_value()
+                 ? devices::FormatRenderDevices(*own.hardware, own.chosen)
                  : std::string());
-  return {};
 }
 
 // Coordinates the render of `request` with the render nodes that connect
@@ -552,9 +584,11 @@ std::expected<void, Error> ShowDevices(const cli::ParsedCommand& global,
 // renders the run, and writes each frame's file of the report. Then the
 // command that shows the report is named. The run fails when `child`, the
 // render node of the fork, ends before it joins. Returns umbra's exit
-// status.
+// status. `idle_gpus` names the GPUs of the machine that the render leaves
+// idle.
 int CoordinateRender(const RenderRequest& request, Listening& listening,
-                     ForkedRenderNode& child) {
+                     ForkedRenderNode& child,
+                     std::vector<std::string> idle_gpus) {
   const auto plan = PlanRun(request);
   if (!plan.has_value()) {
     return plan.error();
@@ -585,6 +619,7 @@ int CoordinateRender(const RenderRequest& request, Listening& listening,
   coordinator::run::RunRequest run =
       RunRequestOf(request, *plan, display.has_value() ? &*display : nullptr,
                    *report, identity);
+  run.idle_gpus = std::move(idle_gpus);
   if (HasOwnRenderNode(request)) {
     // The render node of the fork outlives the run. It counts as gone once
     // it ends.
@@ -620,7 +655,7 @@ int ServeAsForkedChild(const RenderRequest& request, Listening& listening,
                                request.cluster.token, relayed_stderr);
 }
 
-// Forks the render node of `request`, unless --devices=none, for the
+// Forks the render node of `request`, unless it has none of its own, for the
 // coordinator node that listens on `listening`. The pipe of the child's
 // stderr, if any, opens before the fork (OpenStderrPipe). In the parent,
 // `child` holds the render node, and the result is none. In the child, the
@@ -678,10 +713,13 @@ int RenderOn(const cli::ParsedCommand& global, const RenderRequest& request) {
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return Failure(initialized.error());
   }
-  if (auto shown = ShowDevices(global, request); !shown.has_value()) {
-    return UsageError(shown.error());
+  auto own = FindOwnDevices(request);
+  if (!own.has_value()) {
+    return UsageError(own.error());
   }
-  const int status = CoordinateRender(request, *listening, child);
+  ShowDevices(global, *own);
+  const int status =
+      CoordinateRender(request, *listening, child, std::move(own->idle_gpus));
   // The run is over and its connections are closed. The render node of
   // the fork ends once it sees that. The sockets close first, so a child
   // that is still starting finds no coordinator node.

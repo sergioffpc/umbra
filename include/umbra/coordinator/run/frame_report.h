@@ -59,10 +59,11 @@
 //   machine                     cpu-pressure, write-io, checkpoint-io
 //   each render node's machine  memory-limit, memory-stall, cpu-limit,
 //                               cpu-pressure, load-io
-//   each device                 device-throttled, device-share
+//   each device                 device-throttled
 //   each connection             network-buffer, retransmissions,
 //                               film-interval
 //   the frame                   too-few-passes
+//   the choice of devices       idle-gpu
 //
 // All that are about a render node need its figures, except film-interval. That
 // one needs only what the coordinator node measured of its films
@@ -243,6 +244,9 @@ struct FrameReport {
   base::machine::FileSystem checkpoint_file_system;
   // The number of frames in the run, for the remedy of the film-interval hint.
   base::quantity::FrameCount run_frames{1};
+  // The usable GPUs that the run left idle, for the idle-gpu hint. See
+  // RunRequest::idle_gpus in include/umbra/coordinator/run/coordinator_node.h.
+  std::vector<std::string> idle_gpus;
   // The hints of the frame, as ReportHints gives them.
   std::vector<contract::metric::Hint> hints;
 };

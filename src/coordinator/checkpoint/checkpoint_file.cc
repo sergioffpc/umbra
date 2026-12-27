@@ -39,6 +39,7 @@
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -168,6 +169,30 @@ struct PartVar {
   std::string resolution;
 };
 
+// The attributes that say which run the header is of: `identity`, and the texts
+// of `run`. They view both, which outlive them.
+std::vector<base::bridge::oiio::ExrAttribute> IdentityAttributes(
+    const CheckpointIdentity& identity UMBRA_LIFETIMEBOUND,
+    const RunTexts& run UMBRA_LIFETIMEBOUND) {
+  std::vector<base::bridge::oiio::ExrAttribute> attributes = {
+      {.name = "software", .value = run.software},
+      {.name = "umbra:version", .value = identity.build.version},
+      {.name = "umbra:commit", .value = run.commit},
+      {.name = "umbra:scene", .value = identity.scene},
+      {.name = "umbra:settings", .value = identity.settings},
+      {.name = "umbra:layers", .value = run.layers},
+      {.name = "umbra:colorConfig", .value = run.color_config},
+      {.name = "umbra:files", .value = run.files},
+  };
+  if (identity.kind.has_value()) {
+    attributes.push_back({
+        .name = "umbra:deviceKind",
+        .value = contract::metric::DeviceKindName(*identity.kind),
+    });
+  }
+  return attributes;
+}
+
 // The attributes of the header of `part`. `identity` is the run, and `run`
 // holds the texts every part shares. The attributes view the texts, which
 // outlive them.
@@ -199,16 +224,7 @@ std::vector<base::bridge::oiio::ExrAttribute> AttributesOf(
       .value = IntOf(product.ranges.passes().Value()),
   });
   attributes.push_back({.name = "umbra:passRanges", .value = part.ranges});
-  attributes.push_back({.name = "software", .value = run.software});
-  attributes.push_back(
-      {.name = "umbra:version", .value = identity.build.version});
-  attributes.push_back({.name = "umbra:commit", .value = run.commit});
-  attributes.push_back({.name = "umbra:scene", .value = identity.scene});
-  attributes.push_back({.name = "umbra:settings", .value = identity.settings});
-  attributes.push_back({.name = "umbra:layers", .value = run.layers});
-  attributes.push_back(
-      {.name = "umbra:colorConfig", .value = run.color_config});
-  attributes.push_back({.name = "umbra:files", .value = run.files});
+  attributes.append_range(IdentityAttributes(identity, run));
   return attributes;
 }
 

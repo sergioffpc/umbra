@@ -17,7 +17,8 @@ This decision revises five others:
   Its limits hold between devices of one kind that differ in speed, and count
   image tiles where they counted passes.
 
-It is decided and not built.
+The choice of one kind of device for each run is built. The rest is decided and
+not built.
 
 Two words are kept apart here. An **image tile** is a square of pixels that a
 CPU thread renders. A **texture tile** is a block of texels that a texture
@@ -336,7 +337,10 @@ tiles on demand.
 - **A machine without a GPU cannot speed up a render on GPUs.** It takes other runs,
   which the farm manager hands out
   (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md).
-- A render without `--devices` uses the GPUs today, and will no longer.
+- A render without `--devices` used the GPUs, and no longer does. A run on CPUs
+  that leaves a GPU idle ends with the `idle-gpu` hint.
+- The `device-share` hint of ADR 0071 goes. Its threshold came from a CPU that
+  rendered beside a GPU, and nothing measures one for devices of one kind.
 - An image is the same up to rounding from run to run on one kind of device.
 - The figures are of two scenes, and count reads, not time. The 16 passes of the
   short sweep, the size of the image tile and the default order are tuned again

@@ -15,7 +15,8 @@
 //       node's stage identity, and accepted or refused.
 //    c. A heartbeat of a joining render node says that it is alive. One that
 //       does not decode turns it away, and so does any other message. A leave
-//       that it was asked for is no refusal: the render node is forgotten.
+//       that it was asked for is no refusal: the render node is forgotten. So
+//       is one whose devices are not of the run's kind.
 //    d. A joining render node that is lost is forgotten.
 //    Every heartbeat carries the time that the render node waited on files. It
 //    goes on the process's board, for the IO line of the progress, until the
@@ -198,6 +199,9 @@ std::string LogLeave(const Member& member,
     case network::protocol::LeaveCause::kAsked:
       UMBRA_LOG_INFO(kCluster, "{} left the run: {}", member.Name(), why);
       break;
+    // An accepted render node is of the run's kind. One that says otherwise has
+    // a problem.
+    case network::protocol::LeaveCause::kOtherKind:
     case network::protocol::LeaveCause::kProblem:
       UMBRA_LOG_WARNING(kCluster, "{} left the run: {}", member.Name(), why);
       break;
@@ -430,6 +434,13 @@ void Members::LeaveJoining(std::size_t position,
   if (left.has_value() &&
       left->cause == network::protocol::LeaveCause::kAsked) {
     UMBRA_LOG_INFO(kCluster, "{} left before it joined: {}", member.Name(),
+                   reason);
+    Forget(position);
+    return;
+  }
+  if (left.has_value() &&
+      left->cause == network::protocol::LeaveCause::kOtherKind) {
+    UMBRA_LOG_INFO(kCluster, "{} takes no part in the run: {}", member.Name(),
                    reason);
     Forget(position);
     return;

@@ -26,6 +26,12 @@
 //    c. destroy the devices, which frees the run's render data and the stage.
 //       This also happens when the coordinator node is gone.
 //
+// One kind of device. A render node has CPU devices or GPU devices, and a run
+// is for one of the two (include/umbra/contract/metric/device_kind.h). When
+// they differ, the render node takes no part: it says so, opens no scene, and
+// waits for the next run. A machine offers both kinds with two `umbra join` at
+// once, one with --devices=all,cpu and one with --devices=all,gpu.
+//
 // Signals. SIGINT or SIGTERM stops the render node. During a run, it first
 // leaves the run cleanly, with its partial films sent, so that what it rendered
 // is not lost. A second signal ends it at once.
@@ -80,10 +86,10 @@
 
 #include <array>
 #include <optional>
-#include <string_view>
 
 #include "command_line.h"
 #include "commands/command.h"
+#include "devices.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/network/transport/token.h"
 #include "umbra/network/transport/transport.h"
@@ -92,12 +98,14 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::commands {
 
-// The options of `umbra join`. ResolveDevices checks --devices.
+// The options of `umbra join`. ParseDevices in apps/umbra/devices.h reads
+// --devices.
 inline constexpr std::array<cli::OptionSpec, 5> kJoinOptions = {
     cli::ValueOption('\0', "cluster", "name", {},
                      "the cluster to join (required)"),
     cli::ValueOption('\0', "devices", "list", {},
-                     "the devices to render on, or all (default: all)"),
+                     "the devices to render on, of one kind: all,cpu, all,gpu "
+                     "or names (default: all,cpu)"),
     kInterfaceOption,
     kClusterTokenFileOption,
     kHelpOption,
@@ -119,7 +127,7 @@ int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command);
 
 // Runs the render node of `umbra render` in the child of its fork. The
 // arguments are:
-// - `devices`, the devices to render on, written as --devices writes them;
+// - `devices`, the devices to render on, at least one;
 // - `coordinator_node`, the coordinator node's endpoint on the loopback;
 // - `token`, the parent's cluster token, if any
 //   (include/umbra/network/transport/token.h);
@@ -134,7 +142,7 @@ int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command);
 // shows the child's devices. Returns the child's exit status, which is
 // success only when the run ends.
 int ServeForkedRenderNode(
-    std::string_view devices,
+    const devices::DeviceChoice& devices,
     const network::transport::Endpoint& coordinator_node,
     const std::optional<network::transport::ClusterToken>& token,
     std::optional<int> relayed_stderr);

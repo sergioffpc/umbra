@@ -240,8 +240,8 @@ class LoggedRenderNode {
               .devices = {{.name = "cpu0",
                            .kind = contract::metric::DeviceKind::kCpu,
                            .memory_bytes = base::quantity::Bytes()},
-                          {.name = "gpu0",
-                           .kind = contract::metric::DeviceKind::kGpu,
+                          {.name = "cpu1",
+                           .kind = contract::metric::DeviceKind::kCpu,
                            .memory_bytes = base::quantity::Bytes()}},
           };
           end_ = ServeRun(*link, node,

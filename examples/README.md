@@ -51,8 +51,8 @@ albedo, the normal, the depth and the denoised color.
 
 Two options to try with it:
 
-- `--devices=cpu0` renders on one processor of the machine alone. `umbra
-  devices` lists the names;
+- `--devices=all,gpu` renders on the machine's GPUs, and not on its processors.
+  `umbra devices` lists the devices, and `--devices=cpu0` renders on one alone;
 - `--display=tev` shows the image in the viewer tev as it renders, and
   `--display=tev://<host>` in a tev on another machine (see
   [Watching a render](../apps/umbra/README.md#watching-a-render)).

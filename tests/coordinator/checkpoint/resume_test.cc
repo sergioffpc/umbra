@@ -41,6 +41,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 
@@ -55,6 +56,7 @@ CheckpointIdentity RunIdentity() {
       .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
+      .kind = contract::metric::DeviceKind::kGpu,
       .layers =
           {
               {.identifier = "/shots/shot010.usda",
@@ -187,6 +189,30 @@ TEST(CheckSameRunTest, RefusesOtherRenderSettings) {
   ExpectRefused(
       CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
       "the render settings changed");
+}
+
+// The check refuses the other kind of device. The error names both kinds, and
+// the option that asks for the checkpoint's.
+TEST(CheckSameRunTest, RefusesTheOtherKindOfDevice) {
+  CheckpointIdentity now = RunIdentity();
+  now.kind = contract::metric::DeviceKind::kCpu;
+
+  ExpectRefused(
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
+      "the kind of device changed: the checkpoint's run had GPU devices, this "
+      "one has CPU devices; resume it with --devices=all,gpu");
+  ExpectRefused(CheckpointOf(now, {base::quantity::TimeCode(1001.0)}, {}),
+                RunIdentity(), "resume it with --devices=all,cpu");
+}
+
+// The check refuses a checkpoint that does not say its kind of device.
+TEST(CheckSameRunTest, RefusesACheckpointWithoutAKindOfDevice) {
+  CheckpointIdentity then = RunIdentity();
+  then.kind = std::nullopt;
+
+  ExpectRefused(CheckpointOf(then, {base::quantity::TimeCode(1001.0)}, {}),
+                RunIdentity(),
+                "the kind of device changed: the checkpoint's run had none");
 }
 
 // The check refuses a layer whose digest changed, and names the layer.

@@ -18,7 +18,8 @@
 //    - a part whose header lacks one of the figures of its product.
 // 4. Compare the identity with the run's identity now. The order is the one in
 //    which a user would look for the change: umbra, the scene, the settings,
-//    the layers, the color configuration, then each texture the file lists.
+//    the kind of device, the layers, the color configuration, then each texture
+//    the file lists.
 // 5. Look for the frame in progress among the frames to render, from the first
 //    on.
 //
@@ -57,6 +58,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -314,6 +316,23 @@ std::expected<void, std::string> AddPart(base::bridge::oiio::ExrReadPart part,
   return AddValues(*std::move(var), std::move(part), product);
 }
 
+// The kind of device of the run, from the umbra:deviceKind of `part`. It is
+// none when the attribute is absent. Returns why it cannot be read, when it
+// names no kind.
+std::expected<std::optional<contract::metric::DeviceKind>, std::string> KindOf(
+    const base::bridge::oiio::ExrReadPart& part) {
+  const auto name = AttributeOf<std::string>(part, "umbra:deviceKind");
+  if (!name.has_value()) {
+    return std::nullopt;
+  }
+  const auto kind = contract::metric::DeviceKindOfName(*name);
+  if (!kind.has_value()) {
+    return std::unexpected(
+        std::format("its header names an unknown kind of device, '{}'", *name));
+  }
+  return kind;
+}
+
 // The identity of the run and the frame's textures, from the header of
 // `part`, the first part. Returns why it cannot, when the header lacks one
 // of them. A header without a color configuration gives an empty one
@@ -333,6 +352,10 @@ std::expected<StoredCheckpoint, std::string> RunOf(
       !version.has_value() || !scene.has_value() || !settings.has_value()) {
     return std::unexpected("its header lacks the identity of its run");
   }
+  const auto kind = KindOf(part);
+  if (!kind.has_value()) {
+    return std::unexpected(kind.error());
+  }
   StoredCheckpoint stored;
   stored.identity = {
       .build =
@@ -343,6 +366,7 @@ std::expected<StoredCheckpoint, std::string> RunOf(
           },
       .scene = *std::move(scene),
       .settings = *std::move(settings),
+      .kind = *kind,
       .layers = *std::move(layers),
       .color_config = *std::move(color_config),
   };
@@ -433,6 +457,36 @@ std::expected<void, Error> CheckColorConfig(const CheckpointIdentity& stored,
   return {};
 }
 
+// `kind` as a refusal names it: "GPU devices". Empty for none, so that Changed
+// says "none".
+std::string NamedKind(std::optional<contract::metric::DeviceKind> kind) {
+  return kind.has_value()
+             ? std::format("{} devices",
+                           contract::metric::DeviceKindLabel(*kind))
+             : std::string();
+}
+
+// Checks that `now` renders on the kind of device of `stored`. Fails as
+// CheckSameRun does, naming both kinds, and the option that asks for the kind
+// of `stored`.
+std::expected<void, Error> CheckKind(const CheckpointIdentity& stored,
+                                     const CheckpointIdentity& now) {
+  if (stored.kind == now.kind) {
+    return {};
+  }
+  Error changed = Changed("the kind of device", NamedKind(stored.kind),
+                          NamedKind(now.kind));
+  if (!stored.kind.has_value()) {
+    return std::unexpected(std::move(changed));
+  }
+  return std::unexpected(
+      Error(changed.code(),
+            std::format("{}; resume it with --devices=all,{}, or on other "
+                        "devices of that kind",
+                        changed.message(),
+                        contract::metric::DeviceKindName(*stored.kind))));
+}
+
 // Checks that each of `files` has the size and modification time it had.
 // Fails as CheckSameRun does, naming the file.
 std::expected<void, Error> CheckFiles(std::span<const FileStamp> files) {
@@ -502,7 +556,8 @@ std::expected<void, Error> CheckSameRun(const StoredCheckpoint& stored,
     return std::unexpected(
         Changed("the render settings", run.settings, now.settings));
   }
-  return CheckLayers(run, now)
+  return CheckKind(run, now)
+      .and_then([&run, &now] { return CheckLayers(run, now); })
       .and_then([&run, &now] { return CheckColorConfig(run, now); })
       .and_then([&stored] { return CheckFiles(stored.frame.files); });
 }

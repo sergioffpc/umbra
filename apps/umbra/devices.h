@@ -13,13 +13,30 @@
 // A command goes from the machine to its devices in steps:
 //
 //   ReadHardware ──▶ RenderDevices ──▶ ResolveDevices ──▶ CreateDevices
-//   what the         the names that    the names that     the devices,
+//   what the         the names that    the devices that   the devices,
 //   machine has      it can offer      --devices picks    ready to render
 //
 // `umbra render` and `umbra join` choose with --devices. `umbra devices` stops
 // after the first step, and shows the hardware (device_listing.h). Names and
 // devices are apart, so that a wrong name in --devices shows before any device
 // is made.
+//
+// One kind. A run renders on CPU devices or on GPU devices, never on both
+// (include/umbra/contract/metric/device_kind.h). So every value of --devices
+// says one kind, also when it names no device:
+//
+//   value                  devices                   kind
+//   not given, all,cpu     every CPU node            CPU
+//   all,gpu                every usable GPU          GPU
+//   cpu0,cpu1              those named               CPU
+//   gpu0,gpu3              those named               GPU
+//   none,cpu               none                      CPU
+//   none,gpu               none                      GPU
+//
+// ParseDevices reads the value, and needs no machine to refuse a wrong one. So
+// the options are checked before anything starts, and a dry run checks them for
+// a render on another machine. ResolveDevices then finds the devices on this
+// machine.
 
 #pragma once
 
@@ -37,6 +54,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/cpu_topology.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/frontend/session/session.h"
@@ -45,12 +63,17 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::devices {
 
+// What a render device is: the CPUs of one NUMA node with the memory local to
+// it, or one CUDA GPU with its own memory.
+using contract::metric::DeviceKind;
+
 // The hardware of the machine as umbra sees it. `umbra devices` shows it,
 // and a render chooses its devices from it. A command reads it once.
 struct Hardware {
   // The NUMA nodes with CPUs, by node number. Never empty once read.
   std::vector<base::machine::CpuNode> cpus;
-  // The GPUs, or why there are none, such as no module or no driver.
+  // The GPUs, or why there are none, such as no module or no driver, or no
+  // look for them (ReadHardwareFor).
   std::expected<device::gpu::GpuDevices, base::core::Error> gpus;
   // The CPU's widest vector ISA ("AVX2", "NEON").
   std::string_view cpu_isa;
@@ -65,13 +88,11 @@ struct Hardware {
 // first. Fails when sysfs describes no CPU.
 [[nodiscard]] std::expected<Hardware, base::core::Error> ReadHardware();
 
-// What a render device is.
-enum class DeviceKind : std::uint8_t {
-  // The CPUs of one NUMA node, with the memory local to it.
-  kCpu,
-  // One CUDA GPU, with its own memory.
-  kGpu,
-};
+// Reads the hardware as ReadHardware does, for a process that renders on
+// devices of `kind` alone. For CPU devices, it does not look for GPUs, and
+// `gpus` says so. Such a process never loads the GPU module.
+[[nodiscard]] std::expected<Hardware, base::core::Error> ReadHardwareFor(
+    DeviceKind kind);
 
 // The name of a render device: "cpu0" for NUMA node 0, "gpu0" for CUDA
 // ordinal 0.
@@ -98,14 +119,46 @@ struct RenderDevice {
 // the usable GPUs.
 [[nodiscard]] std::vector<RenderDevice> RenderDevices(const Hardware& hardware);
 
-// The devices among `devices` that the --devices value `spec` names
-// ("cpu0,gpu0"), in its order. "all" and an empty `spec` give every device:
-// every CPU node and every usable GPU. "none" gives no device. Only
-// `umbra render` takes "none": it then forks no render node of its own, and
-// renders with its cluster's render nodes alone. Fails with
-// kInvalidArgument on an empty, unknown or repeated name.
+// Which devices of its kind a DeviceChoice picks.
+enum class DevicePick : std::uint8_t {
+  // Every CPU node, or every usable GPU.
+  kAll,
+  // None. `umbra render` then forks no render node of its own, and renders with
+  // its cluster's render nodes alone.
+  kNone,
+  // Those that it names.
+  kNamed,
+};
+
+// What a value of --devices asks for. It says nothing of the machine, which may
+// lack the devices.
+struct DeviceChoice {
+  // The kind of every device.
+  DeviceKind kind = DeviceKind::kCpu;
+  // Which devices of the kind.
+  DevicePick pick = DevicePick::kAll;
+  // The names of the devices in the order given, for kNamed. Each is there
+  // once.
+  std::vector<std::string> names;
+};
+
+// Reads `spec`, a value of --devices. An empty `spec` stands for the option not
+// given, and reads as "all,cpu". Fails with kInvalidArgument, with a message
+// that says what to write instead, on:
+// - none or all without a kind, or a kind without either;
+// - a name beside none, all or a kind;
+// - names of both kinds;
+// - an empty or repeated name, or one that is of no device, such as "tpu0".
+[[nodiscard]] std::expected<DeviceChoice, base::core::Error> ParseDevices(
+    std::string_view spec);
+
+// The devices of `hardware` that `choice` asks for: every one of its kind in
+// the order of RenderDevices, those that it names in its order, or none. Fails
+// with kInvalidArgument when the machine has no device of a name. Fails so too
+// when every GPU is asked for and none is usable: a render on GPUs never falls
+// back to the CPUs.
 [[nodiscard]] std::expected<std::vector<RenderDevice>, base::core::Error>
-ResolveDevices(std::string_view spec, std::span<const RenderDevice> devices);
+ResolveDevices(const DeviceChoice& choice, const Hardware& hardware);
 
 // The devices of a render, made from the RenderDevices it chose. It also holds
 // the GPU module, the library with umbra's code for GPUs, which makes the GPU

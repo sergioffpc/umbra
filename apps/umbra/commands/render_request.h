@@ -12,6 +12,7 @@
 
 #include "command_line.h"
 #include "commands/command.h"
+#include "devices.h"
 #include "frames.h"
 #include "tev.h"
 #include "umbra/base/core/error.h"
@@ -35,9 +36,9 @@ struct RenderRequest {
   std::optional<umbra::FrameRange> frames;
   // The time codes between two frames, from --step, above 0.
   base::quantity::TimeCodeInterval step{1.0};
-  // The devices of the own render node, from --devices. "all" or empty
-  // means every device. "none" means no render node of its own.
-  std::string_view devices;
+  // The devices of the own render node, from --devices, and the kind of device
+  // of the whole run. DevicePick::kNone means no render node of its own.
+  devices::DeviceChoice devices;
   // The tev of --display, if any.
   std::optional<umbra::TevAddress> display;
   // The root of the run directories, from --root, or kDefaultRoot. It views
@@ -48,7 +49,7 @@ struct RenderRequest {
 };
 
 // Whether `request` forks a render node of its own. It does, unless
-// --devices=none.
+// --devices=none,cpu or none,gpu.
 [[nodiscard]] bool HasOwnRenderNode(const RenderRequest& request);
 
 // Reads the scene and options of `umbra render`. Fails with

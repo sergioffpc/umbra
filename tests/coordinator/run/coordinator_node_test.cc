@@ -91,6 +91,7 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/pass_counter.h"
@@ -587,6 +588,7 @@ TEST_F(CoordinatorNodeTest, OneRenderNodeRendersTheImagesOfALocalRender) {
                                   {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
+                                      .idle_gpus = {},
                                       .directory = out.string(),
                                       .time_codes = {std::nullopt},
                                       .display = nullptr,
@@ -641,6 +643,7 @@ TEST_F(CoordinatorNodeTest, FoldsEveryPassOfEveryProductFrameOnce) {
       {
           .scene = (*local)->scene().string(),
           .settings = {},
+          .idle_gpus = {},
           .directory = out.string(),
           .time_codes = {std::nullopt, base::quantity::TimeCode(1.0)},
           .display = nullptr,
@@ -689,6 +692,7 @@ TEST_F(CoordinatorNodeTest, ARenderNodePreparesNoProductFile) {
                                   {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
+                                      .idle_gpus = {},
                                       .directory = out.string(),
                                       .time_codes = {std::nullopt},
                                       .display = nullptr,
@@ -768,6 +772,7 @@ TEST_F(CoordinatorNodeTest, RendersEachOfSeveralFramesAsALocalRenderDoes) {
                  {
                      .scene = (*local)->scene().string(),
                      .settings = {},
+                     .idle_gpus = {},
                      .directory = out.string(),
                      .time_codes = {base::quantity::TimeCode(1.0),
                                     base::quantity::TimeCode(2.0),
@@ -815,6 +820,7 @@ TEST_F(CoordinatorNodeTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
                  {
                      .scene = (*local)->scene().string(),
                      .settings = {},
+                     .idle_gpus = {},
                      .directory = out.string(),
                      .time_codes = {base::quantity::TimeCode(1.0),
                                     base::quantity::TimeCode(2.0)},
@@ -935,6 +941,7 @@ TEST_F(CoordinatorNodeTest, ADeviceThatRunsOutOfMemorySitsOutTheRestOfTheRun) {
                  {
                      .scene = (*local)->scene().string(),
                      .settings = {},
+                     .idle_gpus = {},
                      .directory = out.string(),
                      .time_codes = {base::quantity::TimeCode(1.0),
                                     base::quantity::TimeCode(2.0),
@@ -1002,6 +1009,7 @@ TEST_F(CoordinatorNodeTest, AFrameThatFitsNoDeviceOfAnyRenderNodeFailsTheRun) {
                  {
                      .scene = (*local)->scene().string(),
                      .settings = {},
+                     .idle_gpus = {},
                      .directory = out.string(),
                      .time_codes = {base::quantity::TimeCode(1.0),
                                     base::quantity::TimeCode(2.0),
@@ -1042,6 +1050,7 @@ TEST_F(CoordinatorNodeTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
                                   {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
+                                      .idle_gpus = {},
                                       .directory = out.string(),
                                       .time_codes = {std::nullopt},
                                       .display = nullptr,
@@ -1088,6 +1097,7 @@ TEST_F(CoordinatorNodeTest, ReservesTwoFilmsOfEachProductsLargestFrame) {
                  {
                      .scene = (*local)->scene().string(),
                      .settings = {},
+                     .idle_gpus = {},
                      .directory = out.string(),
                      .time_codes = {base::quantity::TimeCode(1.0),
                                     base::quantity::TimeCode(2.0)},
@@ -1259,6 +1269,7 @@ TEST_F(CoordinatorNodeTest,
                          {
                              .scene = (*local)->scene().string(),
                              .settings = {},
+                             .idle_gpus = {},
                              .directory = out.string(),
                              .time_codes = {std::nullopt},
                              .display = nullptr,
@@ -1392,6 +1403,7 @@ TEST_F(CoordinatorNodeTest,
                          {
                              .scene = (*local)->scene().string(),
                              .settings = {},
+                             .idle_gpus = {},
                              .directory = out.string(),
                              .time_codes = {base::quantity::TimeCode(1.0),
                                             base::quantity::TimeCode(2.0)},
@@ -1505,6 +1517,7 @@ TEST_F(CoordinatorNodeTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
                  {
                      .scene = (*local)->scene().string(),
                      .settings = {},
+                     .idle_gpus = {},
                      .directory = out.string(),
                      .time_codes = {base::quantity::TimeCode(1.0),
                                     base::quantity::TimeCode(2.0)},
@@ -1622,6 +1635,7 @@ TEST_F(CoordinatorNodeTest,
                    {
                        .scene = (*local)->scene().string(),
                        .settings = {},
+                       .idle_gpus = {},
                        .directory = out.string(),
                        .time_codes = {base::quantity::TimeCode(1.0),
                                       base::quantity::TimeCode(2.0)},
@@ -1677,6 +1691,7 @@ TEST_F(CoordinatorNodeTest,
                  {
                      .scene = (*local)->scene().string(),
                      .settings = {},
+                     .idle_gpus = {},
                      .directory = out.string(),
                      .time_codes = {base::quantity::TimeCode(1.0),
                                     base::quantity::TimeCode(2.0)},
@@ -1741,6 +1756,7 @@ TEST_F(CoordinatorNodeTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
                    {
                        .scene = (*local)->scene().string(),
                        .settings = {},
+                       .idle_gpus = {},
                        .directory = out.string(),
                        .time_codes = {base::quantity::TimeCode(1.0),
                                       base::quantity::TimeCode(2.0),
@@ -1791,6 +1807,7 @@ TEST_F(CoordinatorNodeTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
                  {
                      .scene = (*local)->scene().string(),
                      .settings = {},
+                     .idle_gpus = {},
                      .directory = out.string(),
                      .time_codes = {base::quantity::TimeCode(1.0),
                                     base::quantity::TimeCode(2.0),
@@ -1830,6 +1847,7 @@ TEST_F(CoordinatorNodeTest,
                                   {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
+                                      .idle_gpus = {},
                                       .directory = out.string(),
                                       .time_codes = {std::nullopt},
                                       .display = nullptr,
@@ -1905,6 +1923,7 @@ def Sphere "ball"
       {
           .scene = scene.string(),
           .settings = {},
+          .idle_gpus = {},
           .directory = directory.string(),
           .time_codes = {std::nullopt},
           .display = nullptr,
@@ -1952,6 +1971,7 @@ TEST_F(CoordinatorNodeTest, AJoiningRenderNodeHoldsARunWhoseAwaitedIsGone) {
                          {
                              .scene = (*local)->scene().string(),
                              .settings = {},
+                             .idle_gpus = {},
                              .directory = out.string(),
                              .time_codes = {std::nullopt},
                              .display = nullptr,
@@ -2053,6 +2073,7 @@ TEST_F(CoordinatorNodeTest,
                                   {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
+                                      .idle_gpus = {},
                                       .directory = out.string(),
                                       .time_codes = {std::nullopt},
                                       .display = nullptr,
@@ -2099,6 +2120,7 @@ class CoordinatorNodeThread {
                                 {
                                     .scene = scene,
                                     .settings = {},
+                                    .idle_gpus = {},
                                     .directory = directory,
                                     .time_codes = {std::nullopt},
                                     .display = nullptr,
@@ -2432,7 +2454,10 @@ TEST_F(CoordinatorNodeTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
                               base::identity::HostName("render-09"));
   ASSERT_TRUE(link.has_value()) << link.error().message();
   const network::service::RunEnd end = network::service::ServeRun(
-      *link, {.devices = {}},
+      *link,
+      {.devices = {{.name = "cpu0",
+                    .kind = contract::metric::DeviceKind::kCpu,
+                    .memory_bytes = base::quantity::Bytes()}}},
       [](std::string_view, std::string_view, contract::pass::ProductPasses&)
           -> std::expected<std::unique_ptr<network::service::NodeStage>,
                            base::core::Error> {
@@ -2490,6 +2515,7 @@ TEST_F(CoordinatorNodeTest, ARenderNodeOutlastsALastWriteLongerThanTheSilence) {
                          {
                              .scene = (*local)->scene().string(),
                              .settings = {},
+                             .idle_gpus = {},
                              .directory = out.string(),
                              .time_codes = {std::nullopt},
                              .display = nullptr,
