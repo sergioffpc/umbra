@@ -44,10 +44,10 @@ Later decisions revise this one:
   rather than a constant per kind of device. A CPU device renders a batch one
   image tile at a time. An image rendered by one device is the same up to
   rounding from run to run, no longer bit for bit.
-- docs/adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md. The devices
+- docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md. The devices
   share the image of a product, and not its passes. Their counter counts image
-  tiles. A short sweep of 16 passes covers the image, then a long one renders
-  each image tile through the rest.
+  tiles. A thread renders an image tile through all of its passes before it takes
+  the next.
 
 umbra's render pass renders a frame one render product at a time. Each product
 has its camera, its image, its render vars and its samples per pixel. Until this

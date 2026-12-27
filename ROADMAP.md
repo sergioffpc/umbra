@@ -167,16 +167,15 @@ umbra renders on every device of a machine at once: its CPUs and its GPUs.
    Open PGL path guiding ([#28](https://github.com/sergioffpc/umbra/issues/28)), bidirectional transport by BDPT or VCM
    ([#587](https://github.com/sergioffpc/umbra/issues/587)), and manifold next event estimation for caustics through
    glass ([#583](https://github.com/sergioffpc/umbra/issues/583)). They are compared together on the same scenes. A
-   guiding field would be trained between the short sweep of a product and
-   the long one
-   ([ADR 0088](docs/adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md)).
+   guiding field would be trained before a frame renders, in a learning phase
+   ([ADR 0088](docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)).
 
 ### [0.9.0: camera, film and compositing](https://github.com/sergioffpc/umbra/milestone/5)
 
 1. The camera: the lens attributes Hydra already carries ([#597](https://github.com/sergioffpc/umbra/issues/597)).
 2. Sampling: adaptive sampling decided at pass boundaries ([#233](https://github.com/sergioffpc/umbra/issues/233),
    [ADR 0044](docs/adr/0044-adaptive-sampling-decides-at-pass-boundaries.md),
-   [ADR 0088](docs/adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md)), and the variance render vars that say how converged each
+   [ADR 0088](docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)), and the variance render vars that say how converged each
    pixel is ([#616](https://github.com/sergioffpc/umbra/issues/616)), which films hold as means ([ADR 0043](docs/adr/0043-films-hold-means-of-squares-and-ranked-coverage.md)).
 3. Render vars: LPE run as umbra's own tables ([#97](https://github.com/sergioffpc/umbra/issues/97), [ADR 0046](docs/adr/0046-light-path-expressions-run-as-umbras-own-tables.md)).
 4. Compositing, on top of visibility per ray type ([#584](https://github.com/sergioffpc/umbra/issues/584)) and light and

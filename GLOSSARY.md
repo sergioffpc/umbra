@@ -39,7 +39,7 @@ _Owner:_ `include/umbra/device/pipeline/device.h`
 **Kind of device**:
 A device is of one of two kinds, CPU or GPU. A run renders on one kind, and so
 does a render node
-(docs/adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md).
+(docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
 _Owner:_ `include/umbra/contract/metric/device_kind.h`
 
 **Render data**:
