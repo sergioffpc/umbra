@@ -29,6 +29,13 @@
 //    run to run.
 // 3. With one pass, there is no mean to take. The pixel is its sample, and the
 //    same machine gives the same bits every time.
+//
+// Why no path guiding. Every reference scene turns it off
+// (`umbra:pathGuiding = 0`). A guided frame learns its guiding field from the
+// frame's own paths, and the training amplifies the rounding of the processor
+// that runs it. So the noise of a guided render may differ between processors
+// of other models, and a reference image would hold on one machine alone
+// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
 
 #pragma once
 
