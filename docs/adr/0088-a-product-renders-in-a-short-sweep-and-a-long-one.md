@@ -276,6 +276,25 @@ tiles on demand.
   the same share of its passes from each kind, so no seam would show. But each kind
   reads the textures of the whole image, and adaptive sampling waits for both at
   every decision. That is much work for the little a CPU adds to a GPU.
+- **CPU and GPU devices in one frame, as RenderMan XPU does** (Christensen et al.,
+  "RenderMan XPU: A Hybrid CPU+GPU Renderer for Interactive and Final-frame
+  Rendering", HPG 2025). Its images are a mix of pixels from both kinds, and a CPU
+  image differs from a GPU one by 0.27% (root mean square) in the scene they
+  compare. That rests on a ray tracer of its own, in C++ and CUDA. Its authors
+  tried OptiX, and saw curves look different from their own code's. umbra traces
+  with Embree and OptiX, and would have to write and keep such a ray tracer, without
+  the GPU's ray tracing hardware. The gain depends on the scene:
+
+  | Scene of the paper | GPU alone | CPU and GPU | Longer without the CPU |
+  | --- | ---: | ---: | ---: |
+  | A toy character, the alien | 17 s | 17 s | 0% |
+  | Hair | 31 s | 26 s | 19% |
+  | A furnished room, 1024 samples per pixel | 768 s | 615 s | 25% |
+  | A cloud | 146 s | 81 s | 80% |
+
+  The paper does not say how it shares out the passes of a pixel, nor whether
+  several machines render one frame. If both kinds came to give the same image in
+  umbra, this choice could be looked at again.
 - **Several devices of one kind for each image tile.** Every decision to stop would
   wait for all of them, and each CPU node would read the same textures.
 - **Larger waves, with their hits sorted.** Waves of 262 thousand paths, in image
