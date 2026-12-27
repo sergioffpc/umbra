@@ -8,6 +8,7 @@ the words used here.
 | [`cornell_box.usda`](#the-cornell-box) | one image of a small room with a lamp |
 | [`cornell_box_movie.usda`](#the-cornell-box-as-a-movie) | the same room in 48 images, which make a movie |
 | [`showcase.usda`](#the-showcase) | the image of the repository's README |
+| [ALab](#alab), to download | a frame of a film scene, with over 300 objects |
 
 Each scene says in its render settings which images to make. umbra writes them
 under `output/`, in the directory you run it from (see
@@ -95,11 +96,143 @@ what it adds. Here, it is the Cornell box, written as `showcase.exr`. For
 umbra's developers, `python3 -m forge release --showcase` renders it into
 `docs/images/showcase.png`.
 
+## ALab
+
+Netflix Animation Studios ALab is a scene made as for a film: a laboratory of
+over 300 objects, with textures, lights and two animated characters. The
+Academy Software Foundation publishes it on
+[its page](https://dpel.aswf.io/alab/). Downloading it accepts
+[its license](https://dpel.aswf.io/alab/alab-license), which allows research,
+development and benchmarks, among other uses. An image of the scene that you
+publish must come with the copyright notice of the license.
+
+### Downloading ALab
+
+The scene comes in packages, which go on top of one another in one directory.
+umbra needs two of them:
+
+| Package | Download | What it holds |
+| --- | --- | --- |
+| Asset structure | 2 GB | how the objects make up the scene, and `entry.usda`, the file to open |
+| Techvar assets | 9.6 GB | the shapes, the materials, the lights and the textures |
+
+Keep 25 GB free. Two other packages would change nothing in umbra's images. The
+texture pack (77 GB) holds the textures in 4K, and umbra does not read the color
+of a surface from a texture. The baked procedurals (18 GB) hold the fur and the
+cloth of the characters, mostly as curves, which umbra does not render.
+
+1. Make a directory for the scene, and download the asset structure into it
+   with git:
+
+   ```sh
+   mkdir alab
+   cd alab
+   git clone --branch v2.3.0 --depth 1 https://github.com/DigitalProductionExampleLibrary/ALab repo
+   ```
+
+2. Download the techvar assets. `wget -c` goes on with a download that was cut
+   short, when you run it again:
+
+   ```sh
+   wget -c https://dpel-assets.aswf.io/usd-alab/alab-techvars.v2.2.0.zip
+   ```
+
+3. Put them in place, with the script that ALab brings. You can then delete the
+   zip file:
+
+   ```sh
+   python3 repo/install_optional_packages.py --output repo --techvar alab-techvars.v2.2.0.zip
+   ```
+
+### Rendering ALab
+
+ALab does not say which images to make. So write a small scene that adds this
+to it. Save it as `alab.usda`, in the directory `alab`, next to `repo`:
+
+```usda
+#usda 1.0
+(
+    metersPerUnit = 0.01
+    upAxis = "Y"
+    startTimeCode = 1004
+    endTimeCode = 1057
+    timeCodesPerSecond = 24
+    framesPerSecond = 24
+    renderSettingsPrimPath = "/Render/final"
+    subLayers = [
+        @./repo/ALab/entry.usda@
+    ]
+)
+
+def Scope "Render"
+{
+    def RenderSettings "final"
+    {
+        rel camera = </root/camera01/GEO/renderCam_hrc/renderCam_buffer/renderCam_srt/renderCam>
+        int2 resolution = (3840, 1608)
+        int umbra:samplesPerPixel = 256
+        float umbra:dicingRate = 4
+        rel products = </Render/beauty>
+    }
+
+    def RenderSettings "check"
+    {
+        rel camera = </root/camera01/GEO/renderCam_hrc/renderCam_buffer/renderCam_srt/renderCam>
+        int2 resolution = (960, 402)
+        int umbra:samplesPerPixel = 16
+        float umbra:dicingRate = 4
+        rel products = </Render/beauty>
+    }
+
+    def RenderProduct "beauty"
+    {
+        token productName = "alab.exr"
+        rel orderedVars = </Render/color>
+    }
+
+    def RenderVar "color"
+    {
+        uniform string sourceName = "color"
+    }
+}
+```
+
+It holds two render settings. `check` makes a small, noisy image, which shows
+whether the scene is in place. `final` makes a 4K image. Render one frame with
+each, from the directory `alab`:
+
+```sh
+umbra render alab.usda --render-settings=check --frames=1004
+umbra render alab.usda --render-settings=final --frames=1004
+```
+
+They write `output/alab/check/1004-1004/alab.exr` and
+`output/alab/final/1004-1004/alab.exr`. On a processor of 32 cores, they took:
+
+| Render settings | Time | Memory |
+| --- | --- | --- |
+| `check` | 25 seconds | 8.3 GiB |
+| `final` | 3 minutes | 77 GiB |
+
+On a machine with less memory, raise `umbra:dicingRate`, which cuts the smooth
+surfaces into fewer triangles, or lower `resolution`.
+
+ALab has 54 frames, 1004 to 1057, and `umbra render` without `--frames`
+renders them all. To make a movie of them, name the product `alab.$F4.exr`, so
+that each frame has a file of its own. Then `umbra encode` works as for
+[the Cornell box](#the-cornell-box-as-a-movie).
+
+The image differs from the pictures on ALab's page. The surfaces whose color
+comes from a texture, which are most of them, are gray. The image is also dark,
+so raise the exposure in the viewer. umbra warns about the rest that it leaves
+out, such as the displacement of the materials, which would raise fine relief on
+the surfaces.
+
 ## More scenes
 
-The scenes above are small. Studios and companies publish larger ones in USD,
-made for real films or for research. Each is under a license of its own, which
-its page gives. This repository holds no copy of them.
+Studios and companies publish other large scenes in USD, made for real films or
+for research. Each is under a license of its own, which its page gives. This
+repository holds no copy of them.
 
 Such a scene may hold things that umbra does not render, such as curves and
 volumes. umbra leaves them out. The stats file of each frame counts them, in
@@ -110,10 +243,6 @@ volumes. umbra leaves them out. The stats file of each frame counts them, in
   data from the studio's films. Among them is the Moana Island Scene, an island
   whose plants, copied many times, make billions of pieces. It shows how a
   renderer copes with a scene as large as a film's.
-- [ALab](https://dpel.aswf.io/alab/), from Netflix Animation Studios: a whole
-  film scene of over 300 objects, with textures, cameras and lights. It
-  is part of the Academy Software Foundation's Digital Production Example
-  Library.
 - [Intel's graphics research samples](https://www.intel.com/content/www/us/en/developer/topic-technology/graphics-research/samples.html):
   scenes that Intel publishes for rendering research.
 
