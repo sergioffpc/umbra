@@ -16,7 +16,7 @@ This decision revises four others:
 ## Why
 
 A run uses CPU devices or GPU devices, and never both
-(docs/adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md). The two do
+(docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md). The two do
 not render quite alike, for example at the edge of a curve.
 
 A job is many runs, one for each task. If some of them ran on CPUs and others on

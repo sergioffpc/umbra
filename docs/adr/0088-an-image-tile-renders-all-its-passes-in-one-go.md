@@ -1,4 +1,4 @@
-# A product renders in a short sweep and a long one
+# An image tile renders all its passes in one go
 
 This decision revises five others:
 
@@ -11,7 +11,7 @@ This decision revises five others:
   that renders a part of the image decides where it has converged. The
   coordinator computes no mask.
 - docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md. A
-  thread of a CPU device keeps its image tile for all the passes of a sweep,
+  thread of a CPU device keeps its image tile for all of its passes,
   and not for those of a batch of 100 ms.
 - docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md.
   Its limits hold between devices of one kind that differ in speed, and count
@@ -47,8 +47,10 @@ caches:
 - **an interior**, Netflix Animation Studios ALab, with its 4K textures. Rays
   bounce from wall to wall. The frame touches 2.4 GB.
 
-These are the texture tiles read, in thousands, by the size of the cache. The
-sweeps are one of 16 passes and one of 48, of image tiles of 16 × 16 pixels:
+These are the texture tiles read, in thousands, by the size of the cache. A
+**sweep** goes once over the image, and gives each image tile several passes before
+the next one. The two sweeps here are one of 16 passes and one of 48, of image tiles
+of 16 × 16 pixels:
 
 | Landscape | 8 MB | 64 MB | 128 MB | 256 MB |
 | --- | ---: | ---: | ---: | ---: |
@@ -70,6 +72,8 @@ sweeps are one of 16 passes and one of 48, of image tiles of 16 × 16 pixels:
   whole frame. Against batches of one pass, Hilbert order reads 11 times less in
   the landscape with 64 MB. In the interior it reads 3 times less with 64 MB, and
   34 times less with 256 MB.
+- **One sweep reads less still in the landscape**, 1.8 times less than two with
+  64 MB, and as much in the interior. That is what this decision takes.
 - **An interior needs a larger cache.** With 64 MB, 98% of its reads come from
   hits after a bounce, which land anywhere in the room. The order of the image
   tiles gathers the rays of the camera, and helps those little.
@@ -84,27 +88,21 @@ interior, which are curves.
 
 ## The decision
 
-### Two sweeps over the image
+### An image tile goes from pass 0 to its last
 
-A **sweep** goes once over the image of a product. Each image tile takes all the
-passes of the sweep before its thread moves on. A product renders in two:
+A thread takes an image tile, and renders its passes from 0 until it has converged
+or holds all of them. Then it takes the next one. So a product goes over its image
+once:
 
 ```text
- passes   0        16                                          N
-          ├────────┼───────────────────────────────────────────┤
-           short    long sweep: each image tile goes on to N,
-           sweep    or stops where it has converged
+ thread 1   image tile 1: passes 0 ──▶ N       image tile 4: 0 ──▶ 32, converged   ...
+ thread 2   image tile 2: 0 ──▶ 48, converged   image tile 3: 0 ──▶ N              ...
 ```
 
-1. **The short sweep** renders the first 16 passes. It shows the whole image
-   early.
-2. **The long sweep** renders the rest. It starts once the short sweep has
-   folded into the coordinator's film.
+Nothing waits for the whole image before the end of the product. The number of
+passes is free.
 
-A product of 32 passes or fewer renders in one sweep. The number of passes is
-free: 16, 256 and 1024 render in the same two sweeps.
-
-### Path guiding learns before the sweeps
+### Path guiding learns before the image renders
 
 A bounce picks its direction from the material alone, and rarely finds light
 that comes through a small window. **Path guiding** learns from where light
@@ -112,12 +110,11 @@ reaches each part of the scene, and sends more bounces that way (#1417). What it
 learns is the **field**: the scene split into regions, each with the directions
 that light comes from. Open PGL computes it.
 
-Each frame has a **learning phase** before its first sweep. It renders a small
-image of the same scene through the same camera, keeps the samples of its
-bounces, and throws the image away:
+Each frame starts with a **learning phase**. It renders a small image of the same
+scene through the same camera, and keeps the samples of its bounces:
 
 ```text
- learning phase (960 × 540)                      sweeps (3840 × 2160)
+ learning phase (960 × 540)                      image (3840 × 2160)
  trace ─▶ train ─▶ trace ─▶ train ─▶ field ─▶    passes 0 to N, guided
  └─ round 1 ────┘  └─ round 2 ────┘
 ```
@@ -135,6 +132,9 @@ bounces, and throws the image away:
 - **A small image is enough**, since the field describes regions of the scene, and
   not pixels. It starts at 1 pixel in 16 and 4 passes a round. At 4K, both rounds
   cost about half a pass of the full image.
+- **The display shows the small image, enlarged, until the image tiles arrive.** So
+  the whole frame is seen early. The small image goes nowhere else: not into the film,
+  the checkpoint or a file.
 - **Guiding is on for every render node of a frame, or for none.** Otherwise the
   noise would change from zone to zone.
 - **With `none,cpu` or `none,gpu`, a run has no guiding.** The coordinator has no
@@ -148,7 +148,7 @@ is divided by the density it was drawn with.
 
 - The image tiles of a product are numbered along a path through the image, the
   image tile order below. The counter holds the next number that no device has
-  taken, and starts again at each sweep.
+  taken.
 - A device takes a **zone**: consecutive image tiles, which are neighbors in the
   image. So the textures of a device's cache are those of its part of the image.
 - The coordinator hands out zones to the render nodes as it handed out blocks of
@@ -157,7 +157,7 @@ is divided by the density it was drawn with.
   a render node take smaller zones from them.
 - The limits of ADR 0078 size a zone, with the time of an image tile in place of
   the time of a pass.
-- **At the end of a sweep, idle threads split the image tiles that are left**
+- **At the end of a product, idle threads split the image tiles that are left**
   into blocks of 8 × 8 pixels. The split is by pixels, and never by passes, so
   the passes of a pixel are always rendered in order.
 
@@ -195,7 +195,7 @@ The numbers follow one of three paths. Code names them by an enum,
 
 ### A render uses one kind of device
 
-In the long sweep, each pixel comes from one device. If a CPU and a GPU shared a
+Each pixel comes from one device. If a CPU and a GPU shared a
 frame, their zones would meet in it. The two do not trace alike: Embree and OptiX
 may find the edge of a curve in slightly different places, and each kind may read a
 texture in its own way. Under ADR 0021 every pixel mixed the passes of both, which
@@ -251,7 +251,7 @@ the others waits for one step at most.
 
 ADR 0044 gave the decision to the coordinator because a device held a part of
 the samples of each pixel, and which part changed from run to run. The holder of
-a zone renders all of them from pass 16 on, in order. So it decides alone, and
+a zone renders all of them, in order. So it decides alone, and
 two runs still stop the same pixels at the same passes, up to rounding:
 
 - **The error is measured in each pixel, and decided for each block of 8 × 8.**
@@ -263,13 +263,12 @@ two runs still stop the same pixels at the same passes, up to rounding:
   give up early on a pixel that would not converge by then.
 - A wave takes the pixels of the blocks still going, and fills itself with the
   next passes of the same step.
-- **A zone of the long sweep comes with the estimates of the passes before it**,
-  the numbers that the criterion reads. The device keeps them apart from its
+- **A zone whose pixels hold passes already comes with their estimates**, as after a
+  resume or the loss of a render node. The estimates are the numbers that the criterion reads. The device keeps them apart from its
   film, which starts again from zero after each hand-over.
 
 Nothing waits for the whole image. Under ADR 0044 each decision point was a
-barrier for every device, at 16, 32, 64… passes. Here the end of the short sweep
-is the only one.
+barrier for every device, at 16, 32, 64… passes. Here there is none.
 
 Issue #233 settles the criterion, its threshold and its minimum of passes.
 
@@ -282,7 +281,7 @@ Issue #233 settles the criterion, its threshold and its minimum of passes.
   run hands out the image tiles that are not finished. It decides again whether a
   block has converged, from the same estimates.
 - A run may stop every pixel at a given pass, and another may go on from it
-  (#1416). Each such stop adds a sweep.
+  (#1416). Each such stop goes over the image once more.
 
 ### A GPU
 
@@ -298,12 +297,15 @@ tiles on demand.
 
 - **Batches of 4 passes over the whole image.** With 64 MB, they read 2.1 times less
   than batches of one in the landscape, and 1.2 times less in the interior.
-- **One sweep alone.** It reads the least. But the whole image is not seen until
-  the end. In the landscape, the short sweep costs 1.8 times the reads with 64 MB.
-  In the interior it costs nothing there.
+- **Two sweeps: a short one of 16 passes over the whole image, then a long one for
+  the rest.** This record first chose it. The whole image is seen early, at full
+  size, on every kind of run. But the long sweep waits until the short one has folded,
+  and its zones carry the estimates of the first passes. In the landscape, the short
+  sweep costs 1.8 times the reads of a single sweep with 64 MB. In the interior it
+  costs nothing there. Path guiding was to learn from it, and no longer needs it.
 - **Path guiding that learns from the image itself**, at pass 16, or at 16 and 64.
   The passes before the first training would not be guided, and each training after
-  it would add a sweep, and a wait for the whole image.
+  it would go over the image once more, and wait for the whole of it.
 - **A field for each render node, trained on its own samples.** The field would
   depend on which image tiles each one got, so two runs would not match.
 - **A learning phase that all the render nodes share.** The others would wait less.
@@ -315,7 +317,7 @@ tiles on demand.
 - **More sweeps**, with stops at 16, 64 and 256 passes or at 16, 32, 64 and 128.
   In the landscape, they read 2.5 and 4 times as much as one sweep, with image
   tiles of 32 × 32 in Hilbert order at 64 MB. Once each zone decides for itself,
-  adaptive sampling needs no more of them.
+  adaptive sampling needs none of them.
 - **Rows as the default.** In the landscape, rows read 11% less than Hilbert order
   with 64 MB. In the interior they read 33% more with 64 MB, and 3 times more with
   256 MB. With texture tiles of 64 KiB and a cache of 64 MB, Hilbert order reads
@@ -326,8 +328,8 @@ tiles on demand.
 - **Rows in alternate directions.** They read as many texture tiles as rows in the
   landscape, or a little fewer, and 7 to 25% fewer in the interior from 64 MB to
   256 MB. Hilbert order gains more there.
-- **An order by texture.** The short sweep tells which texture tiles each image
-  tile asks for, and the long sweep follows image tiles that share them. It reads
+- **An order by texture.** A short sweep tells which texture tiles each image
+  tile asks for, and a long one follows image tiles that share them. It reads
   8% more than Hilbert order in the interior with 64 MB, and 40% more with 256 MB.
 - **CPU and GPU devices in one frame, each with its zones.** Both kinds would have
   to give the same mean and the same noise, in every feature, forever. Any
@@ -365,19 +367,20 @@ tiles on demand.
   devices read textures.
 - **Larger image tiles.** With 32 × 32 pixels, the two sweeps in Hilbert order read
   2.4 times more in the landscape with 8 MB, and 2.7 times more in the interior
-  with 256 MB. Small image tiles also end a sweep sooner.
+  with 256 MB. Small image tiles also end a product sooner.
 - **Deciding for each pixel alone.** It stops more pixels, and leaves the ones
   whose few samples all missed the light.
 
 ## Consequences
 
-- A display shows the whole image after the short sweep. It then clears
-  along the image tile order, and no longer everywhere at once.
+- **A display fills along the image tile order**, with image tiles that are nearly
+  final, and no longer clears everywhere at once. A mistake in a corner may show
+  late. The small image of the learning phase shows the frame before that. A run
+  without guiding has none, such as one with `none`, or one on GPUs until they read
+  the field. The order `spiral` starts at the middle.
 - **Image tiles do not cost the same**, as passes did. Sky is fast, and foliage
   is slow. The time of an image tile is a rougher guess than the time of a pass,
-  so zones get smaller towards the end of a sweep.
-- The short sweep ends with one more wait for the last film, like the end of a
-  frame. A short render feels it most.
+  so zones get smaller towards the end of a product.
 - **The other render nodes wait for the learning phase** at the start of each frame.
 - **A run with `none` has more noise than one without**, when guiding is on. The mean
   is the same. Two runs match up to rounding when both are guided, or neither is.
@@ -400,6 +403,5 @@ tiles on demand.
 - The `device-share` hint of ADR 0071 goes. Its threshold came from a CPU that
   rendered beside a GPU, and nothing measures one for devices of one kind.
 - An image is the same up to rounding from run to run on one kind of device.
-- The figures are of two scenes, and count reads, not time. The 16 passes of the
-  short sweep, the size of the image tile and the default order are tuned again
-  once devices read textures.
+- The figures are of two scenes, and count reads, not time. The size of the image
+  tile and the default order are tuned again once devices read textures.

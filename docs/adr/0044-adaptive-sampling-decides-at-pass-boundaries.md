@@ -1,7 +1,7 @@
 # Adaptive sampling decides at pass boundaries
 
 Revised by
-docs/adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md: the device that
+docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md: the device that
 holds a part of the image decides where it has converged, every 16 passes. The
 coordinator computes no mask, and the decision points are no barriers.
 

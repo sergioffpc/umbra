@@ -1,7 +1,7 @@
 # A slower device leaves a product's tail to the faster ones
 
 Revised by
-docs/adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md: the limits count
+docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md: the limits count
 image tiles in place of passes.
 
 This decision revises
