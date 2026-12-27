@@ -176,13 +176,10 @@ class FramePasses {
   void DropWaitingRequests() { waiting_requests_.clear(); }
 
  private:
-  // Loads the film of the checkpoint into `product_frame`, whose product film
-  // has just started, when it goes on from a checkpoint. Shows it, when it is
-  // that product frame's turn on the display. Ends the product when the
-  // checkpoint holds every pass of it. Fails with kInternal when the film does
-  // not fit.
-  [[nodiscard]] std::expected<void, base::core::Error> Resumed(
-      ProductFrameState& product_frame);
+  // Takes up `product_frame`, whose product film has just started, when it goes
+  // on from a checkpoint. Shows the film, when it is that product frame's turn
+  // on the display. Ends the product when no pass of it is left to render.
+  void Resumed(ProductFrameState& product_frame);
 
   // Answers the films that waited for the write of the frame before. One whose
   // product film is still not free waits on.

@@ -1,5 +1,9 @@
 # The scheduler limits a run's time, through SIGTERM
 
+Revised by docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md. A run
+that `--to-pass` stops exits with 3. A suspend writes the images of the frame in
+progress too, and a cancelled run can be resumed.
+
 This decision supersedes docs/adr/0042-a-time-limit-suspends-the-run.md.
 
 ADR 0042 gave `umbra render` a budget of time. The budget stood for a

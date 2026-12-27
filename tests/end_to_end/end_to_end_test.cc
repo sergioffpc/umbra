@@ -77,6 +77,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <span>
 #include <sstream>
 #include <string>
@@ -496,6 +497,19 @@ class FakeTev {
   std::uint16_t port_ = 0;
 };
 
+// The checkpoints in the run directory `directory`: the files named
+// `checkpoint`, or `checkpoint.<frame>`.
+std::vector<std::filesystem::path> CheckpointsIn(
+    const std::filesystem::path& directory) {
+  std::vector<std::filesystem::path> found;
+  for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+    if (entry.path().filename().string().starts_with("checkpoint")) {
+      found.push_back(entry.path());
+    }
+  }
+  return found;
+}
+
 // The fixture of every test: a fresh directory, and helpers that run umbra
 // in it.
 class EndToEndTest : public testing::Test {
@@ -882,7 +896,7 @@ TEST_F(EndToEndTest, ASuspendedRenderResumesToTheSameImages) {
   run->Signal(SIGTERM);
   const Ended suspended = run->Wait();
   ASSERT_EQ(suspended.status, 75) << suspended.errors;
-  EXPECT_TRUE(std::filesystem::exists(RunOf("run", "1-12") / "checkpoint"));
+  EXPECT_EQ(CheckpointsIn(RunOf("run", "1-12")).size(), 1U);
   EXPECT_TRUE(suspended.errors.contains(
       "; running the same command again resumes the run"))
       << suspended.errors;
@@ -902,7 +916,7 @@ TEST_F(EndToEndTest, ASuspendedRenderResumesToTheSameImages) {
                 line),
             std::string::npos)
       << resumed.errors;
-  EXPECT_FALSE(std::filesystem::exists(RunOf("run", "1-12") / "checkpoint"));
+  EXPECT_TRUE(CheckpointsIn(RunOf("run", "1-12")).empty());
   for (int frame = 1; frame <= kFrames; ++frame) {
     ExpectSameImage(FrameOf("run", "1-12", frame),
                     FrameOf("reference", "1-12", frame), "color");
@@ -910,6 +924,86 @@ TEST_F(EndToEndTest, ASuspendedRenderResumesToTheSameImages) {
                                         std::format("stats.{:04}.json", frame)))
         << frame;
   }
+}
+
+// A sequence is reviewed with noise before the rest of it renders. The case has
+// 3 frames of 8 passes:
+//
+// 1. A render to pass 4 exits with 3. Each frame has its checkpoint and its
+//    image. The same render again has nothing to do, and ends the same way.
+// 2. An encode makes a movie of those images, whose name ends with the time.
+// 3. The render without the option goes on and exits with 0. Its images are
+//    those of a run that never stopped, and no checkpoint is left.
+// 4. An encode makes the final movie, whose name has no time.
+TEST_F(EndToEndTest, ASequenceIsReviewedAtAPassAndThenFinished) {
+  const auto scene = WriteScene(StageOf(3, 24, 16, 8));
+  const Ended reference =
+      Render("reference", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(reference.status, 0) << reference.errors;
+
+  for (int time = 0; time < 2; ++time) {
+    const Ended review =
+        Render("run", scene, {"--devices=cpu0", "--to-pass=4"})->Wait();
+    ASSERT_EQ(review.status, 3) << review.errors;
+    EXPECT_TRUE(review.errors.contains("Every frame reached pass 4"))
+        << review.errors;
+    // The second time, every checkpoint is there already.
+    EXPECT_EQ(review.errors.contains(
+                  "The checkpoints of the 3 frames left unfinished may take up "
+                  "to"),
+              time == 0)
+        << review.errors;
+    EXPECT_TRUE(review.errors.contains(
+        "running the same command without --to-pass renders the rest"))
+        << review.errors;
+    // The second time, the run ends before the render node joins. That is no
+    // loss.
+    EXPECT_FALSE(review.errors.contains("Lost ")) << review.errors;
+  }
+  EXPECT_EQ(CheckpointsIn(RunOf("run", "1-3")).size(), 3U);
+  for (int frame = 1; frame <= 3; ++frame) {
+    EXPECT_TRUE(std::filesystem::exists(FrameOf("run", "1-3", frame)));
+  }
+
+  const Ended noisy = Encode("run", scene)->Wait();
+  ASSERT_EQ(noisy.status, 0) << noisy.errors;
+  EXPECT_TRUE(noisy.errors.contains("3 frames are not finished"))
+      << noisy.errors;
+  const std::filesystem::path movie = SettingsOf("run") / "scene-beauty.mp4";
+  EXPECT_FALSE(std::filesystem::exists(movie));
+  const std::regex dated(R"(scene-beauty-\d{14}\.mp4)");
+  int movies = 0;
+  for (const auto& entry :
+       std::filesystem::directory_iterator(SettingsOf("run"))) {
+    movies += std::regex_match(entry.path().filename().string(), dated) ? 1 : 0;
+  }
+  EXPECT_EQ(movies, 1);
+
+  const Ended finished = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(finished.status, 0) << finished.errors;
+  EXPECT_TRUE(CheckpointsIn(RunOf("run", "1-3")).empty());
+  for (int frame = 1; frame <= 3; ++frame) {
+    ExpectSameImage(FrameOf("run", "1-3", frame),
+                    FrameOf("reference", "1-3", frame), "color");
+  }
+  const Ended final_movie = Encode("run", scene)->Wait();
+  ASSERT_EQ(final_movie.status, 0) << final_movie.errors;
+  EXPECT_FALSE(final_movie.errors.contains("not finished"))
+      << final_movie.errors;
+  EXPECT_TRUE(std::filesystem::exists(movie));
+}
+
+// --to-pass takes a whole number from 1 on. Anything else is a usage error, and
+// nothing is written.
+TEST_F(EndToEndTest, AToPassThatIsNoPassIsAUsageError) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  for (const std::string_view pass : {"0", "-1", "1.5", "all", ""}) {
+    const Ended ended =
+        Render("run", scene, {std::format("--to-pass={}", pass)})->Wait();
+    EXPECT_EQ(ended.status, 2) << pass << ": " << ended.errors;
+    EXPECT_TRUE(ended.errors.contains("--to-pass")) << ended.errors;
+  }
+  EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
 }
 
 // umbra refuses to resume a run whose scene has changed, since the frame in
@@ -931,7 +1025,7 @@ TEST_F(EndToEndTest, ACheckpointOfARunThatChangedIsRefusedAndKept) {
   EXPECT_TRUE(refused.errors.contains(std::format(
       "remove '{}' to render again", RunOf("run", "1-12").string())))
       << refused.errors;
-  EXPECT_TRUE(std::filesystem::exists(RunOf("run", "1-12") / "checkpoint"));
+  EXPECT_EQ(CheckpointsIn(RunOf("run", "1-12")).size(), 1U);
 }
 
 // umbra refuses a checkpoint that it cannot read, and keeps it. The case is a
@@ -940,7 +1034,7 @@ TEST_F(EndToEndTest, ACorruptCheckpointIsRefusedAndKept) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   const std::filesystem::path directory = RunOf("run", "1-1");
   std::filesystem::create_directories(directory);
-  std::ofstream(directory / "checkpoint") << "not an OpenEXR file";
+  std::ofstream(directory / "checkpoint.0001") << "not an OpenEXR file";
 
   const Ended refused = Render("run", scene, {"--devices=cpu0"})->Wait();
   EXPECT_EQ(refused.status, 2) << refused.errors;
@@ -949,7 +1043,7 @@ TEST_F(EndToEndTest, ACorruptCheckpointIsRefusedAndKept) {
   EXPECT_TRUE(refused.errors.contains(
       std::format("remove '{}' to render again", directory.string())))
       << refused.errors;
-  EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint"));
+  EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint.0001"));
 }
 
 // The number after `key` in `text`, from `from` on, or none.
@@ -1045,11 +1139,11 @@ TEST_F(EndToEndTest, TheRunDirectoryOptionsAreUnknown) {
   EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
 }
 
-// A cancelled render exits with 130 and leaves no checkpoint. Ctrl-C is the
+// A cancelled render exits with 130, and writes nothing more. Ctrl-C is the
 // signal SIGINT. The first one only asks the user to confirm, with a line in
 // the log when there is no terminal. The second one within 5 s cancels. The
 // render node that umbra started ignores both.
-TEST_F(EndToEndTest, ACancelledRenderLeavesNoCheckpoint) {
+TEST_F(EndToEndTest, ACancelledRenderWritesNothingMore) {
   const auto scene = WriteScene(StageOf(12, 24, 16, 512));
   auto run = Render("run", scene, {"--devices=cpu0"});
   ASSERT_TRUE(AwaitFile(FrameOf("run", "1-12", 1)));
@@ -1060,7 +1154,7 @@ TEST_F(EndToEndTest, ACancelledRenderLeavesNoCheckpoint) {
   ASSERT_EQ(cancelled.status, 130) << cancelled.errors;
   EXPECT_TRUE(cancelled.errors.contains("Ctrl-C again within 5 s to cancel"))
       << cancelled.errors;
-  EXPECT_FALSE(std::filesystem::exists(RunOf("run", "1-12") / "checkpoint"));
+  EXPECT_TRUE(CheckpointsIn(RunOf("run", "1-12")).empty());
   EXPECT_FALSE(cancelled.errors.contains("Lost render node"))
       << cancelled.errors;
 }
@@ -1094,7 +1188,7 @@ TEST_F(EndToEndTest, OneCtrlCCancelsNothingAndASuspendIgnoresLaterSignals) {
   EXPECT_TRUE(suspended.errors.contains(
       "; running the same command again resumes the run"))
       << suspended.errors;
-  EXPECT_TRUE(std::filesystem::exists(RunOf("run", "1-24") / "checkpoint"));
+  EXPECT_EQ(CheckpointsIn(RunOf("run", "1-24")).size(), 1U);
 }
 
 // Two tasks of a render farm can share one shot. A farm cuts a render into
@@ -1123,7 +1217,7 @@ TEST_F(EndToEndTest, FarmTasksSharingARootRenderAndEncodeAsOne) {
     EXPECT_TRUE(stats.ends_with("}\n")) << stats;
   }
   for (const std::string_view frames : {"1-2", "3-4"}) {
-    EXPECT_FALSE(std::filesystem::exists(RunOf("farm", frames) / "checkpoint"));
+    EXPECT_TRUE(CheckpointsIn(RunOf("farm", frames)).empty());
     EXPECT_FALSE(
         std::filesystem::exists(RunOf("farm", frames) / "stats.jsonl"));
   }
@@ -1132,7 +1226,7 @@ TEST_F(EndToEndTest, FarmTasksSharingARootRenderAndEncodeAsOne) {
       Encode("farm", scene, {"--render-settings=final"})->Wait();
   ASSERT_EQ(encoded.status, 0) << encoded.errors;
   EXPECT_TRUE(encoded.errors.contains("4 frames")) << encoded.errors;
-  EXPECT_TRUE(std::filesystem::exists(SettingsOf("farm") / "beauty.mp4"));
+  EXPECT_TRUE(std::filesystem::exists(SettingsOf("farm") / "scene-beauty.mp4"));
 }
 
 // Every image of a run lies in its run directory. A productName that leads out
@@ -1175,8 +1269,8 @@ TEST_F(EndToEndTest, AProductThatLeadsOutOfTheRunDirectoryIsRefused) {
   EXPECT_FALSE(std::filesystem::exists(RunOf("run", "1-2") / "a"));
   const Ended encoded = Encode("run", scene)->Wait();
   ASSERT_EQ(encoded.status, 0) << encoded.errors;
-  EXPECT_TRUE(
-      std::filesystem::exists(SettingsOf("run") / "color" / "beauty.mp4"));
+  EXPECT_TRUE(std::filesystem::exists(SettingsOf("run") / "color" /
+                                      "scene-beauty.mp4"));
 }
 
 // The run directory is named after the frames and the step. A run without
@@ -1315,7 +1409,7 @@ TEST_F(EndToEndTest, StatsCountsARunNotCompleted) {
     ASSERT_EQ(render.status, 0) << render.errors;
   }
   // The run of 3 to 4 stands for one that was suspended after frame 3.
-  std::ofstream(RunOf("run", "3-4") / "checkpoint") << "bytes";
+  std::ofstream(RunOf("run", "3-4") / "checkpoint.0004") << "bytes";
   std::filesystem::remove(RunOf("run", "3-4") / "stats.0004.json");
 
   const auto [ended, totals] = StatsOf("run", scene);
@@ -1438,8 +1532,10 @@ TEST_F(EndToEndTest, EncodeRefusesAFrameOfTwoRunsAndAFrameMissing) {
       << hole.errors;
   EXPECT_TRUE(hole.errors.contains(RunOf("hole", "3-4").string()))
       << hole.errors;
-  EXPECT_FALSE(std::filesystem::exists(SettingsOf("twice") / "beauty.mp4"));
-  EXPECT_FALSE(std::filesystem::exists(SettingsOf("hole") / "beauty.mp4"));
+  EXPECT_FALSE(
+      std::filesystem::exists(SettingsOf("twice") / "scene-beauty.mp4"));
+  EXPECT_FALSE(
+      std::filesystem::exists(SettingsOf("hole") / "scene-beauty.mp4"));
 }
 
 // A run that was killed early leaves the frames it finished, and no checkpoint.
@@ -1463,13 +1559,27 @@ TEST_F(EndToEndTest, ARunWithoutItsLastFramesHasNotCompleted) {
                   "'beauty.0021.exr'. The run may have been killed",
                   RunOf("run", "1-24").string())))
       << refused.errors;
-  EXPECT_FALSE(std::filesystem::exists(SettingsOf("run") / "beauty.mp4"));
+  EXPECT_FALSE(std::filesystem::exists(SettingsOf("run") / "scene-beauty.mp4"));
 
   const auto [ended, totals] = StatsOf("run", scene);
   ASSERT_EQ(ended.status, 0) << ended.errors;
   EXPECT_TRUE(
       totals.contains("\n  runs not completed: 1-24 (20 of 24 frames)\n"))
       << totals;
+
+  // With a checkpoint, the run goes on from it. So the error says to render
+  // again, and not to remove the directory.
+  const std::filesystem::path checkpoint =
+      RunOf("run", "1-24") / "checkpoint.0021";
+  std::ofstream(checkpoint) << "a checkpoint";
+  const Ended unfinished = Encode("run", scene)->Wait();
+  EXPECT_EQ(unfinished.status, 2) << unfinished.errors;
+  EXPECT_TRUE(unfinished.errors.contains(
+      "lacks frame 21 of /Render/beauty, 'beauty.0021.exr'. The run has a "
+      "checkpoint: running its render command again goes on with it"))
+      << unfinished.errors;
+  EXPECT_FALSE(unfinished.errors.contains("remove")) << unfinished.errors;
+  std::filesystem::remove(checkpoint);
 
   // Without any frame left, the error still names the first and its directory.
   for (int frame = 1; frame <= 20; ++frame) {
@@ -1538,8 +1648,8 @@ TEST_F(EndToEndTest, EncodeRefusesAMovieThatExistsUntilItIsDeleted) {
   const auto scene = WriteScene(stage);
   const Ended rendered = Render("movie", scene, {"--devices=cpu0"})->Wait();
   ASSERT_EQ(rendered.status, 0) << rendered.errors;
-  const std::filesystem::path beauty = SettingsOf("movie") / "beauty.mp4";
-  const std::filesystem::path plate = SettingsOf("movie") / "plate.mp4";
+  const std::filesystem::path beauty = SettingsOf("movie") / "scene-beauty.mp4";
+  const std::filesystem::path plate = SettingsOf("movie") / "scene-plate.mp4";
   std::ofstream(beauty) << "an earlier movie\n";
 
   const Ended refused = Encode("movie", scene)->Wait();
@@ -1680,7 +1790,8 @@ TEST_F(EndToEndTest, ADryRunGivesTheKindOfEachCheckpoint) {
   const Ended suspended = run->Wait();
   ASSERT_EQ(suspended.status, 75) << suspended.errors;
   std::filesystem::create_directories(RunOf("run", "13-13"));
-  std::ofstream(RunOf("run", "13-13") / "checkpoint") << "not a checkpoint";
+  std::ofstream(RunOf("run", "13-13") / "checkpoint.0013")
+      << "not a checkpoint";
   std::filesystem::create_directories(RunOf("run", "14-14"));
 
   const auto [ended, output] = DryRun(scene, {"--devices=all,gpu"});
@@ -1747,7 +1858,7 @@ TEST_F(EndToEndTest, ARunOnCpusDoesNotResumeOnGpus) {
       "the kind of device changed: the checkpoint's run had CPU devices, this "
       "one has GPU devices; resume it with --devices=all,cpu"))
       << refused.errors;
-  EXPECT_TRUE(std::filesystem::exists(RunOf("run", "1-12") / "checkpoint"));
+  EXPECT_EQ(CheckpointsIn(RunOf("run", "1-12")).size(), 1U);
 
   const Ended resumed = Render("run", scene, {"--devices=all,cpu"})->Wait();
   EXPECT_EQ(resumed.status, 0) << resumed.errors;

@@ -1600,11 +1600,9 @@ class SuspendingDevice final : public device::pipeline::Device {
   std::atomic<int> commits_{0};
 };
 
-// The checkpoints of a run that writes its products in `out`, and starts as
-// `start` says.
-RunCheckpoints CheckpointsIn(const std::filesystem::path& out, RunStart start) {
+// The checkpoints of a run that starts as `start` says.
+RunCheckpoints CheckpointsAt(RunStart start) {
   return {
-      .path = (out / "checkpoint").string(),
       .interval = std::chrono::hours(1),
       .build = {.version = "test", .commit = "test"},
       .start = start,
@@ -1642,7 +1640,7 @@ TEST_F(CoordinatorNodeTest,
                        .display = nullptr,
                        .writing = {},
                        .frame_ended = {},
-                       .checkpoints = CheckpointsIn(out, RunStart::kNew),
+                       .checkpoints = CheckpointsAt(RunStart::kNew),
                        .control = &control,
                    },
                    StillClock());
@@ -1653,7 +1651,7 @@ TEST_F(CoordinatorNodeTest,
     // with part of it rendered.
     ASSERT_EQ(figures->products.size(), 2U);
     const auto stored =
-        checkpoint::ReadCheckpoint((out / "checkpoint").string());
+        checkpoint::ReadCheckpoint((out / "checkpoint.0002").string());
     ASSERT_TRUE(stored.has_value()) << stored.error().message();
     EXPECT_EQ(stored->frame.time_code, base::quantity::TimeCode(2.0));
     std::uint64_t held = 0;
@@ -1667,7 +1665,8 @@ TEST_F(CoordinatorNodeTest,
 
   // Before it renders, the resume says what the checkpoint holds of each
   // of the frame's two products.
-  const auto stored = checkpoint::ReadCheckpoint((out / "checkpoint").string());
+  const auto stored =
+      checkpoint::ReadCheckpoint((out / "checkpoint.0002").string());
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
   ASSERT_EQ(stored->frame.products.size(), 2U);
   const checkpoint::CheckpointProduct& beauty = stored->frame.products.front();
@@ -1698,7 +1697,7 @@ TEST_F(CoordinatorNodeTest,
                      .display = nullptr,
                      .writing = {},
                      .frame_ended = {},
-                     .checkpoints = CheckpointsIn(out, RunStart::kResume),
+                     .checkpoints = CheckpointsAt(RunStart::kResume),
                      .control = nullptr,
                  },
                  StillClock());
@@ -1718,7 +1717,7 @@ TEST_F(CoordinatorNodeTest,
     EXPECT_EQ(product.folded, contract::film::PassRanges({BatchOf(0, samples)}))
         << product.file;
   }
-  EXPECT_FALSE(std::filesystem::exists(out / "checkpoint"));
+  EXPECT_FALSE(std::filesystem::exists(out / "checkpoint.0002"));
   for (const int frame : {1, 2}) {
     ASSERT_TRUE(RenderAsInRun(**local, frame).has_value());
     ExpectFrameOf(out, frame, **local);
@@ -1773,7 +1772,7 @@ TEST_F(CoordinatorNodeTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
                            [&ended](const FrameReport& report) {
                              ended.push_back(report.frame.Value());
                            },
-                       .checkpoints = CheckpointsIn(out, RunStart::kNew),
+                       .checkpoints = CheckpointsAt(RunStart::kNew),
                        .control = nullptr,
                    },
                    StillClock());
@@ -1789,7 +1788,7 @@ TEST_F(CoordinatorNodeTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
     EXPECT_FALSE(std::filesystem::exists(out / "beauty.0003.exr"));
 
     const auto stored =
-        checkpoint::ReadCheckpoint((out / "checkpoint").string());
+        checkpoint::ReadCheckpoint((out / "checkpoint.0001").string());
     ASSERT_TRUE(stored.has_value()) << stored.error().message();
     EXPECT_EQ(stored->frame.time_code, base::quantity::TimeCode(1.0));
     ASSERT_EQ(stored->frame.products.size(), 2U);
@@ -1815,13 +1814,13 @@ TEST_F(CoordinatorNodeTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
                      .display = nullptr,
                      .writing = {},
                      .frame_ended = {},
-                     .checkpoints = CheckpointsIn(out, RunStart::kResume),
+                     .checkpoints = CheckpointsAt(RunStart::kResume),
                      .control = nullptr,
                  },
                  StillClock());
   EXPECT_EQ(node.Join(), network::service::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
-  EXPECT_FALSE(std::filesystem::exists(out / "checkpoint"));
+  EXPECT_FALSE(std::filesystem::exists(out / "checkpoint.0001"));
   for (const int frame : {1, 2, 3}) {
     ASSERT_TRUE(RenderAsInRun(**local, frame).has_value());
     ExpectFrameOf(out, frame, **local);

@@ -7,10 +7,15 @@
 
 #include "commands/render_request.h"
 
+#include <charconv>
+#include <cstdint>
 #include <expected>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 
 #include "command_line.h"
@@ -19,6 +24,7 @@
 #include "frames.h"
 #include "tev.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/directory/run_directory.h"
@@ -64,6 +70,28 @@ std::expected<void, Error> ParseFrameOptions(const cli::ParsedCommand& render,
   }
   return umbra::Frames::Of(*request.frames, request.step)
       .transform([](const umbra::Frames&) {});
+}
+
+// Reads the --to-pass of `render` into `request`, if it has one. Fails unless
+// it is a whole number from 1 on.
+std::expected<void, Error> ParseToPass(const cli::ParsedCommand& render,
+                                       RenderRequest& request) {
+  if (render.Count("to-pass") == 0) {
+    return {};
+  }
+  const std::string_view text = render.Value("to-pass");
+  std::uint32_t passes = 0;
+  const char* const end = std::to_address(text.end());
+  const auto read = std::from_chars(std::to_address(text.begin()), end, passes);
+  if (read.ec != std::errc() || read.ptr != end || passes == 0) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("invalid pass '{}': --to-pass needs a whole number, "
+                          "1 or more",
+                          text)));
+  }
+  request.to_pass = base::quantity::PassCount(passes);
+  return {};
 }
 
 // Checks the root of the run directories of `request`. Fails when the
@@ -122,6 +150,7 @@ std::expected<RenderRequest, Error> ParseRender(
       .settings = std::string(render.Value("render-settings")),
       .frames = std::nullopt,
       .step = base::quantity::TimeCodeInterval(1.0),
+      .to_pass = std::nullopt,
       .devices = *std::move(devices),
       .display = std::move(*display),
       .root = render.Count("root") > 0 ? render.Value("root") : kDefaultRoot,
@@ -130,6 +159,7 @@ std::expected<RenderRequest, Error> ParseRender(
   const auto parsed =
       CheckRoot(request)
           .and_then([&] { return ParseFrameOptions(render, request); })
+          .and_then([&] { return ParseToPass(render, request); })
           .and_then([&] { return ParseRenderNodeOptions(request); });
   if (!parsed.has_value()) {
     return std::unexpected(parsed.error());

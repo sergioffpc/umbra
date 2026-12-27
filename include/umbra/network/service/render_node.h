@@ -95,7 +95,9 @@
 //
 // The devices commit frame 1 only once it is announced. The coordinator node
 // announces it once it holds every pass of frame 0. So no device ever holds two
-// frames, and no render node goes back to a frame.
+// frames, and no render node goes back to a frame. Each announcement names the
+// frame to sync ahead, since a resumed run leaves out the frames that are
+// finished already.
 //
 // A render node may still wait for passes of a frame that has none left when
 // the next frame is announced. The announcement ends the feeds of the old
@@ -367,7 +369,8 @@ struct RenderNode {
 
 // How a render node's run ended.
 enum class RunEnd : std::uint8_t {
-  // The coordinator node ended it (kEnd) after its last frame.
+  // The coordinator node ended it (kEnd): after its last frame, or before the
+  // render node had joined, when no frame needed it.
   kRunEnded,
   // The coordinator node refused the render node, whose stage is not the same
   // as its own.

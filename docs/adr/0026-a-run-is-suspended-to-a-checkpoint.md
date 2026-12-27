@@ -2,6 +2,10 @@
 
 Later decisions revise this one:
 
+- docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md. Each unfinished
+  frame has a checkpoint of its own, `checkpoint.<frame>`. A suspend also writes
+  the images of the frame in progress. A cancel deletes nothing, so a cancelled
+  run can be resumed.
 - docs/adr/0089-a-penumbra-job-uses-one-kind-of-device.md. The kind of device, CPU
   or GPU, is part of the run's identity.
 - docs/adr/0030-a-run-writes-into-its-own-directory.md. The checkpoint is

@@ -193,12 +193,12 @@ void FrameRun::AbandonIfTheAwaitedIsGone() {
         "without joining it");
     return;
   }
-  // Without a cluster, the render node lost before it joined is the one the
+  // Without a cluster, the render node lost before this frame is the one the
   // run counts on. Its process may still run, hung, but it joins no more.
-  if (members_->HasLostJoining()) {
+  if (members_->HasLostIdle()) {
     abandoned_ = Lost(
         "no render node is left to join the run: the one it started was "
-        "lost before it joined");
+        "lost");
   }
 }
 

@@ -24,6 +24,7 @@ first.
 - [Where a render writes](#where-a-render-writes)
 - [Choosing the devices](#choosing-the-devices)
 - [Rendering a range of frames](#rendering-a-range-of-frames)
+- [Reviewing a sequence before it is finished](#reviewing-a-sequence-before-it-is-finished)
 - [Checking a render without rendering it](#checking-a-render-without-rendering-it)
 - [Making a movie](#making-a-movie)
 - [Reading a run's figures](#reading-a-runs-figures)
@@ -363,7 +364,7 @@ Every run writes into a run directory of its own,
   is not 1, `x<step>` follows them: `1-24x2`. A stage with no time codes and
   no `--frames` renders its default time alone, into `default`.
 
-So each run has its own images, checkpoint and stats files, and no run
+So each run has its own images, checkpoints and stats files, and no run
 refuses or deletes another's. A preview and a final render of one scene sit
 side by side. So do the tasks of a render farm, many machines that share out
 a job. Each renders frames of its own, with one `--root` on a shared disk.
@@ -374,10 +375,20 @@ A run directory holds these files:
   directory;
 - one `stats.<frame>.json` per frame (see
   [Reporting a render's figures](diagnostics.md#reporting-a-renders-figures));
-- the `checkpoint`, a file from which umbra resumes a run that stopped. umbra
-  writes it every 15 minutes while it renders. It deletes it when the run
-  completes or is cancelled (see
+- one `checkpoint.<frame>` for each unfinished frame, or `checkpoint` for the
+  default time: a file from which umbra goes on with that frame. umbra writes it
+  every 15 minutes while the frame renders, when the run suspends, and when
+  `--to-pass` stops the frame. It deletes it once the frame is finished (see
   [Suspending and cancelling a render](#suspending-and-cancelling-a-render)).
+
+So the files of a frame say how far it is:
+
+| The files of the frame | The frame |
+| --- | --- |
+| none | has not started. |
+| a checkpoint, and no image | is in progress, with nothing to see yet. |
+| a checkpoint and its images | is in progress, and can be seen. The images have fewer samples than they will have. |
+| the images of all its products, and no checkpoint | is finished. |
 
 Every image of a run lies in its run directory. umbra refuses a `productName`
 that leads out of it, with a usage error (exit status 2): an absolute path, or
@@ -400,14 +411,14 @@ that:
 | The run directory | The run |
 | --- | --- |
 | is missing or empty | starts from its first frame. |
-| holds a `checkpoint` | resumes from it (see [Resuming a render](#resuming-a-render)). |
+| holds a checkpoint | resumes, and skips the frames that are finished (see [Resuming a render](#resuming-a-render)). |
 | holds anything else | is refused with a usage error, before it renders anything. |
 
 "Anything else" may be one of these:
 
-- the images and stats of a run that completed or was cancelled;
-- the images and stats of a run that was killed before its first checkpoint,
-  or that renders at this moment and has not written one;
+- the images and stats of a run that completed;
+- the images and stats of a run that was killed or cancelled before its first
+  checkpoint, or that renders at this moment and has not written one;
 - files you put there.
 
 The usage error names the run directory, and says to remove it to render
@@ -539,6 +550,56 @@ and blue the numbers of the file stand for: those of ACEScg, a color space
 made for rendering, with the white of ACES. A viewer that reads them shows
 the right colors without being told.
 
+## Reviewing a sequence before it is finished
+
+```sh
+umbra render shot010.usda --frames=1..240 --to-pass=64    # every frame, up to pass 64
+umbra encode shot010.usda                                 # shot010-beauty-20261227154210.mp4
+umbra render shot010.usda --frames=1..240                 # the rest of every frame
+umbra encode shot010.usda                                 # shot010-beauty.mp4
+```
+
+umbra renders a frame in passes. A pass takes one sample of every pixel, and a
+product has as many passes as its `umbra:samplesPerPixel`. Frames render to
+their last pass one after another, so a mistake in the animation of frame 200
+shows only once 199 frames have rendered in full.
+
+`--to-pass=<pass>` stops every frame at that pass. The images are noisy, but the
+whole sequence is there to see. When it is right, the same command without
+`--to-pass` finishes it. No pass renders twice, and the final images are those
+of a run without `--to-pass`, but for rounding in the last digits.
+
+For each frame that has more passes than that, the run writes two things:
+
+1. its checkpoint, from which the frame goes on (see
+   [Suspending and cancelling a render](#suspending-and-cancelling-a-render));
+2. its images, with the names of the final ones, denoised as those are. The
+   header of each image says how many passes it holds, in `umbra:passes`.
+
+The pass is counted from the first pass of the frame. So `--to-pass=256` after
+`--to-pass=64` renders 192 more. A frame that is far enough already renders
+nothing, and gets an image from its checkpoint if it lacks one. A product that
+has no more passes than `--to-pass` is rendered to its end, and a frame whose
+products all are is finished. The value is a whole number, 1 or more.
+
+The run ends with exit status 3 when it leaves a frame unfinished, and says so:
+
+```text
+Every frame reached pass 64, and 240 of them have passes left; running the same command without --to-pass renders the rest
+```
+
+It ends with 0 when every frame is finished.
+
+**The disk.** Each unfinished frame keeps its checkpoint, which holds every
+render var as 32-bit floats, with little compression. They take much more room
+than the images, so the run says how much before it starts:
+
+```text
+The checkpoints of the 240 frames left unfinished may take up to 118 GiB in 'output/shot010/final/1-240'
+```
+
+The run that finishes the frames deletes each checkpoint as it goes.
+
 ## Checking a render without rendering it
 
 ```sh
@@ -590,18 +651,19 @@ stdout, `--dry-run` prints one line of JSON with what it resolved:
   that renders its default time alone.
 - `checkpoints` holds each run directory of `directory` that has a checkpoint,
   whatever its frames, with the kind of device of its run: `"cpu"` or `"gpu"`.
-  The kind is `null` when the checkpoint is damaged or does not say it. A run
-  resumes only on that kind. It is `{}` when there is no checkpoint.
+  The kind is `null` when no checkpoint there says it, as when they are
+  damaged. A run resumes only on that kind. `checkpoints` is `{}` when there is
+  no checkpoint.
 
 ## Making a movie
 
 ```sh
 umbra render shot010.usda --frames=1..120      # output/shot010/<settings>/1-120/beauty.0001.exr, ...
 umbra render shot010.usda --frames=121..240    # output/shot010/<settings>/121-240/beauty.0121.exr, ...
-umbra encode shot010.usda                      # output/shot010/<settings>/beauty.mp4, of frames 1 to 240
+umbra encode shot010.usda                      # output/shot010/<settings>/shot010-beauty.mp4, of frames 1 to 240
 ```
 
-`umbra encode` turns the frames of completed runs into one movie per render
+`umbra encode` turns the frames of a scene's runs into one movie per render
 product. A movie is an MP4 file. Its pictures are compressed in the format
 AV1, and their colors are HDR10: they can be much brighter than an ordinary
 picture. Current browsers and players that read AV1 play it.
@@ -618,11 +680,26 @@ payloads. So the scene must still be there.
 
 For each product whose `productName` has a frame token, `umbra encode`
 gathers the product's frames from every run directory. It writes the movie
-beside the run directories. The movie takes the product's file name without
-its frame token and extension: `beauty.$F4.exr` makes `beauty.mp4`. A
-product without a frame token holds one image, which makes no movie. umbra
-leaves it out with a warning. Settings without products render
-`<scene>.<frame>.exr`, whose movie is `<scene>.mp4`.
+beside the run directories. A product without a frame token holds one image,
+which makes no movie. umbra leaves it out with a warning.
+
+The movie has the name of the scene, and then the product's file name without
+its frame token and extension. When a frame is not finished, the date and time
+of the encode follow, as year, month, day, hour, minute and second:
+
+| | Every frame is finished | A frame is not finished |
+| --- | --- | --- |
+| `beauty.$F4.exr` of `shot010.usda` | `shot010-beauty.mp4` | `shot010-beauty-20261227154210.mp4` |
+| settings of `shot010.usda` without products | `shot010.mp4` | `shot010-20261227154210.mp4` |
+
+A frame is not finished when its run directory holds its checkpoint. Its image
+may be there all the same, with more noise than the final one: `--to-pass` and
+a suspend write it (see
+[Reviewing a sequence before it is
+finished](#reviewing-a-sequence-before-it-is-finished)). `umbra encode` then
+makes the movie, and warns of how many frames are not finished. The time in the
+name keeps the movies of several reviews side by side, and none takes the name
+of the final one.
 
 `umbra encode` fails with a usage error (exit status 2) before it encodes
 anything, when:
@@ -630,11 +707,9 @@ anything, when:
 - no RenderSettings prim has the name of `--render-settings`, or several
   have it;
 - there is no run directory of frames;
-- a run directory holds a `checkpoint`: its run is suspended, failed or
-  still rendering, so it has not completed;
-- a run directory lacks a frame that its name gives, for a product that
-  `umbra encode` encodes. The error names the directory and the first frame
-  missing (see below);
+- a run directory lacks the image of a frame that its name gives, for a
+  product that `umbra encode` encodes. The error names the directory and the
+  first frame missing (see below);
 - no product has a frame token, or two products would make the same movie;
 - a product with a frame token has no frames, as after a rename in the
   scene;
@@ -655,13 +730,12 @@ anything, when:
 - a movie it would write exists. umbra never replaces one. The error names
   each movie there and says to remove it to encode it again.
 
-A run has completed when its directory holds no `checkpoint`, and holds every
-frame that its name gives. The directory `1-24/` has the frames 1 to 24, and
-`1-24x2/` has 1, 3, 5 and so on, up to 23. A run that was killed or cancelled
-may leave no `checkpoint`, and one that has just started has none yet. Each
-lacks its last frames, so `umbra encode` refuses it. It also refuses a run
-when somebody deleted one of its images. Once the run is over, remove its
-directory and render it again.
+The name of a run directory gives its frames. The directory `1-24/` has the
+frames 1 to 24, and `1-24x2/` has 1, 3, 5 and so on, up to 23. A run that
+stopped early lacks its last frames, so `umbra encode` refuses it. When it
+holds a checkpoint, render it to the end, or up to a pass with `--to-pass`. When
+it holds none, as after a kill in its first minutes or once somebody has deleted
+an image, remove its directory and render it again.
 
 The movie plays at `framesPerSecond` over the time codes between two frames.
 Take frames rendered with `--step=2` from a stage of 24 time codes per
@@ -718,7 +792,7 @@ ffprobe reads the movie as well.
 ```sh
 ffprobe -v error -of default=noprint_wrappers=1 \
   -show_entries stream=codec_name,width,height,pix_fmt,color_range,color_space,color_primaries,color_transfer,r_frame_rate,nb_frames:format=duration \
-  output/shot010/final/beauty.mp4
+  output/shot010/final/shot010-beauty.mp4
 ```
 
 For a movie of 240 frames of 1920 by 1080 at 24 frames per second, it
@@ -748,7 +822,7 @@ Its side data holds the screen that the movie is made for, MaxCLL and
 MaxFALL.
 
 [mpv](https://mpv.io) plays the movie, on an ordinary screen too:
-`mpv output/shot010/final/beauty.mp4`. Neither umbra's release image nor
+`mpv output/shot010/final/shot010-beauty.mp4`. Neither umbra's release image nor
 its development image has it: install it where you watch.
 
 ## Reading a run's figures
@@ -781,11 +855,11 @@ that two run directories hold is a usage error. The error lists the frames
 and the directories of each, as `umbra encode`'s does: delete the run
 directory whose frames do not belong.
 
-A run that holds a checkpoint is suspended, failed or still rendering. A run
-without one has not completed either when it lacks the stats file of a frame
-that its directory's name gives. The run of the default time has one frame.
-Such runs join with the frames whose stats files exist. The totals name each,
-with how many frames it has written:
+A run that holds a checkpoint has not completed. A frame that is not finished
+has no stats file. A run without a checkpoint has not completed either when it
+lacks the stats file of a frame that its directory's name gives. The run of the
+default time has one frame. Such runs join with the frames whose stats files
+exist. The totals name each, with how many frames it has written:
 
 ```text
   runs not completed: 25-48 (12 of 24 frames)
@@ -1169,7 +1243,8 @@ ends, or see that the image is wrong. umbra stops in two ways:
 
 - **Suspend** keeps the work. umbra saves the frame it is on to a file, the
   checkpoint. The same command, typed again, goes on from there.
-- **Cancel** gives the frame up. umbra asks before it cancels.
+- **Cancel** stops at once, and gives up what rendered since the last
+  checkpoint. umbra asks before it cancels.
 
 Signals ask for both. A signal is a message that Linux sends to a process.
 Some keys send one: Ctrl-C sends SIGINT, and Ctrl-Z sends SIGTSTP.
@@ -1177,9 +1252,9 @@ Some keys send one: Ctrl-C sends SIGINT, and Ctrl-Z sends SIGTSTP.
 
 | Signal | The run is | What happens | Exit status |
 | --- | --- | --- | --- |
-| SIGTERM, SIGTSTP (Ctrl-Z) | suspended | umbra finishes the work its devices hold, and writes the frame in progress to the checkpoint. A line then says the run is suspended, and that running the same command again resumes it. umbra has exited, so there is no `fg`. | 75 |
+| SIGTERM, SIGTSTP (Ctrl-Z) | suspended | umbra finishes the work its devices hold, and writes the frame in progress to its checkpoint. It then writes the images of that frame, from the samples rendered so far. A line then says the run is suspended, and that running the same command again resumes it. umbra has exited, so there is no `fg`. | 75 |
 | A first SIGINT (Ctrl-C) | still running | Nothing is cancelled. For 5 seconds, the progress line ends with a countdown, `\| Ctrl-C again within 3 s to cancel`. When stderr is not a terminal, one log line says the same. After the 5 seconds, the progress line is as before. A later Ctrl-C asks again. | |
-| A second SIGINT (Ctrl-C) within 5 seconds | cancelled | Nothing of the frame in progress is written. umbra deletes the checkpoint. | 130 |
+| A second SIGINT (Ctrl-C) within 5 seconds | cancelled | Nothing more of the frame in progress is written, and nothing is deleted. The same command goes on from the last checkpoint, if there is one. | 130 |
 | SIGINT, SIGTERM or SIGTSTP while it suspends or cancels | unchanged | Nothing happens. Each signal says `already suspending; Ctrl-\ ends at once`, or `already cancelling; Ctrl-\ ends at once`. A Ctrl-C does not turn a suspend into a cancel. | |
 | SIGQUIT (Ctrl-\\) | ended at once | umbra writes what its threads are doing and dies, without waiting for the render nodes (see [Where umbra is working](diagnostics.md#where-umbra-is-working)). The last periodic checkpoint stays. | 131 |
 
@@ -1199,30 +1274,33 @@ starts ignores Ctrl-C and Ctrl-Z, and Ctrl-\ ends both processes. The
 coordinator node writes the report of its threads first, and its render node
 writes its own after it.
 
-**The checkpoint.** Frames render one after another, so one frame is in
-progress at a time. While it renders, umbra writes that frame to the file
-`checkpoint` in the run directory every 15 minutes. So a run that crashes, or
-a machine that stops, does not lose hours of work. It loses this:
+**The images of a suspended frame.** They have the names of the final images,
+and more noise. They show how far the frame is, and the run replaces them when
+it goes on. A product that has no samples yet gets no image. If an image cannot
+be written, umbra warns, and the run is suspended all the same.
 
-- the samples since the last checkpoint. That is 15 minutes of work, or a
-  little more, since umbra may have to wait for the disk before it writes;
-- the frames that finished since then. The run renders them again.
+**The checkpoint.** While a frame renders, umbra writes it to the file
+`checkpoint.<frame>` in the run directory every 15 minutes. The frame is
+numbered as in `stats.<frame>.json`. So a run that crashes, or a machine that
+stops, does not lose hours of work. It loses the samples since the last
+checkpoint. That is 15 minutes of work, or a little more, since umbra may have
+to wait for the disk before it writes. The frames that finished are safe.
 
 A run that crashes before its first checkpoint has nothing to resume from. If
-its run directory holds files, remove it and render again. A run that
-completes deletes its checkpoint. A run that fails keeps the last one it
-wrote.
+its run directory holds files, remove it and render again. umbra deletes the
+checkpoint of a frame once the frame is finished and another unfinished frame
+has one, or once the run completes. A run that fails keeps its checkpoints.
 
 A power cut spoils no image. umbra waits until the disk has an image before it
-gives the image its name. A checkpoint is written only once the disk has the
-images of every frame before its own, so the frames that a resumed run skips
-are all there.
+gives the image its name. A checkpoint is written only once the disk has what
+the run made of the frame before, so the frames that a resumed run skips are
+all there.
 
 The checkpoint is one OpenEXR file of several parts, each an image. Its name
 has no `.exr`, so that `*.exr` lists only the run's images. It holds these
 parts:
 
-- one part per render var of each product of the frame in progress. The part
+- one part per render var of each product of the frame. The part
   is named `<product>/<var>`, such as `0/color`. The product is its place in
   the render settings, from 0. The part holds the means of the samples
   rendered so far, as 32-bit floats;
@@ -1230,7 +1308,7 @@ parts:
   (`0/umbra:samples`).
 
 ```sh
-oiiotool --info -v output/scene/final/1-24/checkpoint    # its parts and their headers
+oiiotool --info -v output/scene/final/1-24/checkpoint.0007    # its parts and their headers
 ```
 
 Each part has a header, a list of named values. These say what the part
@@ -1271,9 +1349,9 @@ any run.
 
 ## Resuming a render
 
-A run that was suspended, failed or crashed left a checkpoint in its run
-directory. To go on, run the command that started it again. The path of the
-run directory comes from the scene, the settings and the frames, so the
+A run that stopped early left a checkpoint in its run directory, unless it had
+not written one yet. To go on, run the command that started it again. The path
+of the run directory comes from the scene, the settings and the frames, so the
 command finds the same directory, and the checkpoint in it:
 
 ```sh
@@ -1282,8 +1360,8 @@ umbra render scene.usda --render-settings=final   # renders the rest
 ```
 
 Before it renders, the run says that it resumes. The line names the run
-directory and the frame it goes on with. It says how many passes of each of
-that frame's products the checkpoint holds:
+directory and the first frame it goes on with. It says how many passes of each
+of that frame's products the checkpoint holds:
 
 ```text
 Resuming the run in 'output/scene/final/1-24' from its checkpoint, at frame 7, which holds 412 of the 1024 passes of output/scene/final/1-24/beauty.0007.exr
@@ -1291,30 +1369,33 @@ Resuming the run in 'output/scene/final/1-24' from its checkpoint, at frame 7, w
 
 The resumed run does this:
 
-1. It skips the frames written before the checkpoint.
-2. It goes on with the frame in progress, from the samples the checkpoint
-   holds. It renders only those that are missing.
-   The progress line starts at the checkpoint's percentage. Its rate and its
-   ETA come only from the samples that this run renders.
-3. It renders the frames after it.
+1. It skips the frames that are finished: those with the images of all their
+   products, and no checkpoint.
+2. It goes on with each frame that has a checkpoint, from the samples that the
+   checkpoint holds. It renders only those that are missing, and replaces the
+   images. The progress line starts at the checkpoint's percentage. Its rate and
+   its ETA come only from the samples that this run renders.
+3. It renders the other frames from their first sample.
+
+It takes the frames in order, whichever of the three each one needs.
 
 A run may fail to write an image, on a disk that is full or a network mount
 that is gone. It then stops at once with the error of the write, and keeps
-the frame in its checkpoint. Once the disk has room, the same command resumes
-at that frame.
+the frame in its checkpoint. Once the disk has room, the same command goes on
+with that frame.
 
 The images are those of a run that never stopped, but for rounding in the
 last digits. The resumed run writes the stats file of each frame it renders,
-and replaces that of the frame it resumes. The render nodes, their devices,
+and replaces that of a frame it goes on with. The render nodes, their devices,
 their number and the cluster may differ from the first run's. Only the kind of
 device stays the same. Each task of a render farm resumes on its own, in its own
 run directory.
 
-The samples in the checkpoint show the scene as it was. If the scene has
+The samples in a checkpoint show the scene as it was. If the scene has
 changed since, the rest of the samples would show another scene, and the
 image would mix the two. So umbra resumes only the same run. It refuses with
-a usage error, and names what changed, when one of these is not as in the
-checkpoint:
+a usage error, and names what changed, when one of these is not as in every
+checkpoint of the run directory:
 
 - umbra's version or commit;
 - the scene's file. Another path may name the same file: from another
@@ -1330,7 +1411,7 @@ checkpoint:
 - the frames. They are part of the run directory's name, so this happens
   only when someone renamed or copied the directory.
 
-No option overrides the refusal, and umbra keeps the checkpoint. The error
+No option overrides the refusal, and umbra keeps the checkpoints. The error
 says to remove the run directory to render again.
 
 umbra does not notice every change. It does not look at the textures, nor at
@@ -1345,8 +1426,8 @@ render` as it runs any other job, and talks to umbra through signals and the
 exit status. umbra has no time limit of its own. The scheduler decides how
 long a job may run, and ends it with SIGTERM.
 
-- **SIGTERM suspends.** umbra writes the frame in progress to the
-  checkpoint and exits with 75 (see
+- **SIGTERM suspends.** umbra writes the frame in progress to its
+  checkpoint, and its images so far, and exits with 75 (see
   [Suspending and cancelling a render](#suspending-and-cancelling-a-render)).
   Running the same command again resumes the run. It may resume on this
   machine or on another that sees the same `--root` (see
@@ -1355,14 +1436,15 @@ long a job may run, and ends it with SIGTERM.
   the job with SIGKILL, which no program can answer. Leave the run time to
   finish between the two. Its devices finish the work they hold. The
   coordinator node gathers what the render nodes rendered, and writes the
-  checkpoint. The line that starts with `Suspended:` says this is done. A
-  run killed before then resumes from its last periodic checkpoint.
+  checkpoint and the images. The line that starts with `Suspended:` says this is
+  done. A run killed before then resumes from its last periodic checkpoint.
 - **The exit status says what to do next** (see
   [Exit status](#exit-status) for every status):
 
   | Status | The job |
   | --- | --- |
   | 0 | completed |
+  | 3 | stopped at the pass of `--to-pass`, with frames left to finish. A job without that option never ends so |
   | 75 | suspended: requeue it, with the same command |
   | 1 | failed: it may be retried |
   | 2 | a usage error: a retry fails the same way |
@@ -1566,9 +1648,9 @@ its devices and searches again. When it finds a coordinator node and cannot
 connect, it tries again after a second, and then waits twice as long each
 time, 30 seconds at most.
 
-A run may lose its last render node. Without `--cluster`, the run writes its
-checkpoint and fails. Run it again to resume it. With `--cluster`, the
-coordinator node waits for another render node to join:
+A run may lose its last render node. Without `--cluster`, the run writes the
+checkpoint of its frame and fails. Run it again to resume it. With `--cluster`,
+the coordinator node waits for another render node to join:
 
 ```text
 Waiting for a render node to join
@@ -1762,6 +1844,7 @@ of the earlier frames say.
 | 0 | Success. |
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
 | 2 | Usage error: umbra cannot do what the command asks, and trying again fails the same way. The list below gives the cases. |
+| 3 | A run with `--to-pass` whose frames all reached the pass, and some have passes left. The same command without `--to-pass` renders the rest (see [Reviewing a sequence before it is finished](#reviewing-a-sequence-before-it-is-finished)). |
 | 75 | A run suspended by SIGTERM or SIGTSTP. Its frame in progress is in its checkpoint. |
 | 130 | A run cancelled by SIGINT, confirmed by a second SIGINT within 5 seconds. |
 | 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](diagnostics.md#when-umbra-crashes)). As 131, umbra was ended by SIGQUIT (Ctrl-\\), after it wrote what its threads were doing (see [Where umbra is working](diagnostics.md#where-umbra-is-working)). |

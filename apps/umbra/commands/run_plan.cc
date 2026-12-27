@@ -116,11 +116,26 @@ std::expected<std::string, Error> AbsoluteScene(std::string_view scene) {
   return absolute.lexically_normal().string();
 }
 
-// The kind of device of each checkpoint in the run directories of `settings`, a
-// settings' directory: "cpu" or "gpu" by the run directory's name, such as
-// "1-24". The kind is null when the checkpoint cannot be read or does not say
-// it. Then the run that resumes from it says why. Empty when `settings` does
-// not exist. Fails when `settings` cannot be read.
+// The kind of device of the first of `checkpoints`, those of one run, that can
+// be read and says it. Every checkpoint of a run has the same kind. None when
+// no checkpoint gives it.
+std::optional<contract::metric::DeviceKind> KindOf(
+    const std::vector<std::filesystem::path>& checkpoints) {
+  for (const std::filesystem::path& file : checkpoints) {
+    const auto kind = coordinator::checkpoint::ReadCheckpointKind(file.string())
+                          .value_or(std::nullopt);
+    if (kind.has_value()) {
+      return kind;
+    }
+  }
+  return std::nullopt;
+}
+
+// The kind of device of each run directory in `settings`, a settings'
+// directory, that holds a checkpoint: "cpu" or "gpu" by the run directory's
+// name, such as "1-24". The kind is null when no checkpoint there can be read
+// or says it. Then the run that resumes there says why. Empty when `settings`
+// does not exist. Fails when `settings` cannot be read.
 std::expected<base::bridge::json::Object, Error> CheckpointKinds(
     const std::filesystem::path& settings) {
   const auto runs = coordinator::directory::RunsIn(settings);
@@ -129,13 +144,10 @@ std::expected<base::bridge::json::Object, Error> CheckpointKinds(
   }
   base::bridge::json::Object kinds;
   for (const coordinator::directory::FoundRun& run : *runs) {
-    if (run.progress == coordinator::directory::RunProgress::kCompleted) {
+    if (run.checkpoints.empty()) {
       continue;
     }
-    const std::filesystem::path file =
-        run.directory / coordinator::directory::kCheckpointFile;
-    const auto kind = coordinator::checkpoint::ReadCheckpointKind(file.string())
-                          .value_or(std::nullopt);
+    const auto kind = KindOf(run.checkpoints);
     kinds.push_back({
         .name = run.directory.filename().string(),
         .value = kind.has_value()

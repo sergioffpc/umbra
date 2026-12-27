@@ -62,6 +62,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -232,6 +233,14 @@ Members::~Members() {
   if (accepting_.joinable()) {
     accepting_.join();
   }
+  // A render node that connected and was never taken up learns that the run is
+  // over. It has nothing else to read, and would take the closed connection for
+  // a coordinator node that crashed. Whether the message arrives matters to
+  // nobody here.
+  for (const network::transport::Link& link : connected_) {
+    std::ignore = link.control->Send(MessageKind::kEnd, {});
+    link.control->Close();
+  }
   for (const std::unique_ptr<Member>& member : members_) {
     member->link.control->Close();
     base::machine::ForgetLiveWaits(member->figures.number);
@@ -347,7 +356,7 @@ void Members::ForgetJoining(std::size_t position, std::string_view why) {
   UMBRA_LOG_WARNING(kCluster, "Lost {} before it joined: {}", member.Name(),
                     why);
   Forget(position);
-  lost_joining_ = LostJoining::kYes;
+  lost_idle_ = LostIdle::kYes;
 }
 
 void Members::Forget(std::size_t position) {
@@ -575,6 +584,13 @@ bool Members::HasJoining() {
                              });
 }
 
+void Members::Lose(Member& member, std::string_view why) {
+  UMBRA_LOG_WARNING(kCluster, "Lost {}: {}", member.Name(), why);
+  member.figures.gone = std::string(why);
+  Remove(member);
+  lost_idle_ = LostIdle::kYes;
+}
+
 void Members::Remove(Member& member) {
   UMBRA_ASSERT(member.state == Member::State::kAccepted,
                "only a render node in the run leaves it: Next gives events "
@@ -631,18 +647,26 @@ void Members::Watch(const std::stop_token& stop) {
 }
 
 void Members::End() {
-  for (Member* const member : accepted_) {
-    if (member->IsLive()) {
-      SendEmpty(*member, MessageKind::kEnd);
-    }
+  const std::vector<Member*> told = Listeners();
+  for (Member* const member : told) {
+    SendEmpty(*member, MessageKind::kEnd);
   }
   // Close must not cut a kEnd off. The outboxes send in parallel, so the
   // wait lasts as long as the slowest, at most kSilence of no progress.
-  for (Member* const member : accepted_) {
-    if (member->IsLive()) {
-      member->Outbox().AwaitSent();
+  for (Member* const member : told) {
+    member->Outbox().AwaitSent();
+  }
+}
+
+std::vector<Member*> Members::Listeners() {
+  std::vector<Member*> listeners;
+  for (const std::unique_ptr<Member>& member : members_) {
+    if (member->IsLive() || (member->state == Member::State::kJoining &&
+                             member->Outbox().HasSent())) {
+      listeners.push_back(member.get());
     }
   }
+  return listeners;
 }
 
 void Members::Close() {

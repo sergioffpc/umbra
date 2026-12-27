@@ -24,6 +24,7 @@
 #include "frame_write.h"
 #include "members.h"
 #include "product_frame_state.h"
+#include "run_start.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/system_figures.h"
@@ -31,7 +32,6 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/metric/hints.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/cancel_confirmation.h"
@@ -51,18 +51,11 @@ struct StageRead {
   // The path of the RenderSettings prim the run renders with.
   std::string settings;
   // The products of each frame of the request, by the frame's index.
-  std::vector<std::vector<contract::product::RenderProduct>> products;
+  ProductsByFrame products;
   // The stage's timeCodesPerSecond, which each frame's files record.
   base::quantity::TimeCodesPerSecond time_codes_per_second{0.0};
   // The stage identity, which a render node's stage identity must match.
   contract::provenance::StageIdentity identity;
-};
-
-// Where a run starts: `frame` is the index of the first frame to render. For a
-// run that resumes, `resumed` holds what the checkpoint has of that frame.
-struct RunStartAt {
-  base::quantity::FrameIndex frame;
-  std::optional<checkpoint::CheckpointFrame> resumed;
 };
 
 // The report of a frame that is not made yet, with what it needs: what is known
@@ -77,7 +70,18 @@ struct PendingReport {
 // Whether a frame is reported although figures of render nodes may be missing.
 enum class Force : std::uint8_t { kNo, kYes };
 
-// A run of `request`. Each frame goes through four steps:
+// Whether a frame has passes left for another run once this one is done with
+// it.
+enum class Unfinished : std::uint8_t {
+  // The frame is finished.
+  kNo,
+  // It has some, since --to-pass stopped it before its last pass.
+  kYes,
+};
+
+// A run of `request`. It first writes the images of the frames that need no
+// pass, from their checkpoints. Then each frame that it renders goes through
+// four steps:
 //
 // 1. The run announces the frame, once every pass of the frame before is
 //    folded.
@@ -92,7 +96,7 @@ class Run {
   // - the render nodes of `members` render it;
   // - `product_films` holds the product film of each product;
   // - `clock` times it;
-  // - it starts at `from`;
+  // - `from` says what is left to do of each frame;
   // - `checkpoints` writes its checkpoints, or is null for none;
   // - `confirmation` confirms its cancel. One may be pending already.
   // `request`, `read`, `members`, `clock` and `confirmation` outlive the run.
@@ -120,40 +124,87 @@ class Run {
   // Renders every frame. Then ends the run for the render nodes, waits for
   // their figures of the last frame, reports it, and closes the connections.
   // When the run is asked to stop, it suspends or cancels instead. The
-  // checkpoint of a run that completes or is cancelled is deleted.
+  // checkpoints of finished frames are deleted, unless the run stopped early.
   [[nodiscard]] std::expected<RunFigures, base::core::Error> Render();
 
  private:
-  // Deletes the checkpoint, unless the run was suspended or failed, as
-  // `rendered` says. Puts the figures of the checkpoints in `figures`. Fails
-  // when the checkpoint cannot be deleted.
+  // Deletes the checkpoints of the finished frames when the run went through
+  // every frame, as `rendered` says. Puts the figures of the checkpoints in
+  // `figures`. Fails when a checkpoint cannot be deleted.
   [[nodiscard]] std::expected<void, base::core::Error> EndCheckpoints(
       const std::expected<checkpoint::RunStop, base::core::Error>& rendered,
       RunFigures& figures);
 
-  // Renders and writes every frame, from the first one to render. Adds the
-  // figures of the products to `figures`, and reports every frame but the last.
-  // Returns how the run stopped: kNone when every frame is written.
+  // Writes the frames that need no pass, then renders and writes the others, in
+  // order. Adds the figures of the products to `figures`, and reports every
+  // frame but the last. Returns how the run stopped: kNone when the run is done
+  // with every frame.
   [[nodiscard]] std::expected<checkpoint::RunStop, base::core::Error> RenderAll(
       RunFigures& figures);
 
-  // The state of each product of frame `frame`. In the frame that the run
-  // resumes at, they go on from the checkpoint. Fails as ProductFramesOf and
+  // Renders the frames as RenderAll does, takes leave of the render nodes with
+  // the figures of the last frame, and closes the connections. Returns and
+  // fails as RenderAll does, or as a report that cannot be made.
+  [[nodiscard]] std::expected<checkpoint::RunStop, base::core::Error>
+  RenderAndPart(RunFigures& figures);
+
+  // Renders frame `frame`, which `next` follows, if any. Waits for the write of
+  // the frame before, and starts to write this one. Returns and fails as
+  // RenderAll does.
+  [[nodiscard]] std::expected<checkpoint::RunStop, base::core::Error> RenderOne(
+      base::quantity::FrameIndex frame,
+      std::optional<base::quantity::FrameIndex> next, RunFigures& figures);
+
+  // The indices of the frames whose work is `work`, in order.
+  [[nodiscard]] std::vector<base::quantity::FrameIndex> FramesTo(
+      FrameWork work) const;
+
+  // Writes the images of every frame that needs no pass, from its checkpoint.
+  // Nothing is announced yet, so render nodes go on loading the stage
+  // meanwhile. Looks between two frames whether the run is asked to stop.
+  // Returns and fails as RenderAll does.
+  [[nodiscard]] std::expected<checkpoint::RunStop, base::core::Error>
+  WriteFromCheckpoints(RunFigures& figures);
+
+  // Writes the images of frame `frame` from its checkpoint, and waits until
+  // they are written. Hears the render nodes meanwhile.
+  [[nodiscard]] std::expected<void, base::core::Error> WriteFromCheckpoint(
+      base::quantity::FrameIndex frame, RunFigures& figures);
+
+  // What the run was asked, between two frames. Logs it.
+  [[nodiscard]] checkpoint::RunStop AskedBetweenFrames();
+
+  // Takes the next event of the render nodes while no frame is in progress.
+  // Keeps the figures that come, and takes a lost render node out of the run.
+  // Fails as Members::Next does.
+  [[nodiscard]] std::expected<void, base::core::Error> HearBetweenFrames();
+
+  // The state of each product of frame `frame`, with the passes to render of
+  // it. A frame with a checkpoint goes on from it. Fails as ProductFramesOf and
   // Resume do.
   [[nodiscard]] std::expected<std::vector<std::unique_ptr<ProductFrameState>>,
                               base::core::Error>
   ProductFramesOfFrame(base::quantity::FrameIndex frame);
 
-  // Makes `product_frames`, those of frame `frame`, go on from the checkpoint,
-  // if that is the frame that the run resumes at. Fails as Resume does.
+  // Makes `product_frames`, those of frame `frame`, go on from the checkpoint
+  // of the frame, if it has one. Fails as NotResumable when the checkpoint
+  // cannot be read, and as Resume does.
   [[nodiscard]] std::expected<void, base::core::Error> ResumeFrame(
       base::quantity::FrameIndex frame,
       std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
 
   // Suspends the run at frame `frame`, of `product_frames`: writes the
-  // checkpoint, if the run has any. Every render node is gone by then, and the
-  // frame before is written. Returns kSuspend, or the error of the write.
+  // checkpoint, if the run has any, and then the images so far. Every render
+  // node is gone by then, and the frame before is written. Returns kSuspend, or
+  // the error of the checkpoint's write.
   [[nodiscard]] std::expected<checkpoint::RunStop, base::core::Error> Suspend(
+      base::quantity::FrameIndex frame,
+      const std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
+
+  // Writes the images of the products of `product_frames`, those of frame
+  // `frame`, that hold any pass. The checkpoint of the frame is on the disk. An
+  // image that cannot be written gets a warning, since no pass is lost with it.
+  void WriteSoFar(
       base::quantity::FrameIndex frame,
       const std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
 
@@ -218,6 +269,10 @@ class Run {
   [[nodiscard]] std::expected<void, base::core::Error> SettleReport(
       Force force);
 
+  // Hands `report`, of a finished frame, to the run's caller, which may write
+  // it to a file. Then tells the checkpoints that the frame is finished.
+  void ReportFinished(const FrameReport& report);
+
   // Whether the figures of the frame of `report` are in, of every render node
   // of it that is still in the run. One that is gone sends no more.
   [[nodiscard]] bool HasAllFigures(const FrameReport& report) const;
@@ -248,15 +303,17 @@ class Run {
       const;
 
   // Announces frame `frame`, of `product_frames`, and runs it until it ends.
-  // `previous` says which product films the write of the frame before still
-  // holds. Returns how the frame ended, with its report so far.
+  // `next` is the frame that the run renders after it, if any. `previous` says
+  // which product films the write of the frame before still holds. Returns how
+  // the frame ended, with its report so far.
   [[nodiscard]] std::expected<FrameRan, base::core::Error> RunFrame(
       base::quantity::FrameIndex frame,
+      std::optional<base::quantity::FrameIndex> next,
       std::vector<std::unique_ptr<ProductFrameState>>& product_frames,
       const FilmRelease& previous);
 
   // Starts to write `product_frames`, those of frame `frame`, with every pass
-  // folded.
+  // folded that the run renders. Counts the frame when it stays unfinished.
   [[nodiscard]] std::unique_ptr<FrameWrite> WriteOf(
       base::quantity::FrameIndex frame,
       std::vector<std::unique_ptr<ProductFrameState>> product_frames);
@@ -274,10 +331,11 @@ class Run {
   static void BeginProgress(
       std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
 
-  // The announcement of frame `frame`. It names the products of
-  // `product_frames` by the paths of their prims.
+  // The announcement of frame `frame`, which `next` follows. It names the
+  // products of `product_frames` by the paths of their prims.
   [[nodiscard]] network::protocol::FrameAnnouncement AnnouncementOf(
       base::quantity::FrameIndex frame,
+      std::optional<base::quantity::FrameIndex> next,
       const std::vector<std::unique_ptr<ProductFrameState>>& product_frames)
       const;
 
@@ -294,7 +352,7 @@ class Run {
   std::vector<contract::film::ProductFilm> product_films_;
   // What sizes the blocks, from frame to frame.
   Pace pace_;
-  // Where the run starts, and what it resumes from.
+  // What is left to do of each frame, and the checkpoints to go on from.
   RunStartAt from_;
   // The run's checkpoints, or null for none.
   std::unique_ptr<Checkpoints> checkpoints_;
@@ -305,6 +363,9 @@ class Run {
   std::unique_ptr<FrameWrite> writing_;
   base::quantity::FrameIndex written_;
   const FrameWrite* UMBRA_NULLABLE joined_ = nullptr;
+  // Whether that frame is left unfinished, and how many frames are so far.
+  Unfinished left_ = Unfinished::kNo;
+  base::quantity::FrameCount unfinished_;
   // What the reports need: the figures that the render nodes sent, the frame
   // rendered last until it is reported, and the reports made so far.
   FrameBook book_;

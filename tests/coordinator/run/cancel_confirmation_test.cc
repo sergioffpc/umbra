@@ -254,10 +254,10 @@ class CancelConfirmationRunTest : public testing::Test {
 // there.
 scripted::Configure CheckpointedBy(RunControl& control,
                                    const std::filesystem::path& directory) {
-  std::ofstream(directory / "checkpoint") << "an earlier checkpoint";
+  std::ofstream(directory / "checkpoint.0001") << "an earlier checkpoint";
   return [&control, directory](RunRequest& request) {
+    request.directory = directory.string();
     request.checkpoints = RunCheckpoints{
-        .path = (directory / "checkpoint").string(),
         .interval = std::chrono::hours(1),
         .build = {.version = "test", .commit = "test"},
         .start = RunStart::kNew,
@@ -268,7 +268,7 @@ scripted::Configure CheckpointedBy(RunControl& control,
 
 // A first interrupt leaves the render going, and the prompt is noticed. A
 // second interrupt cancels the render. The coordinator node tells the render
-// node that the run ended, and deletes the checkpoint. The frame's line ends
+// node that the run ended, and leaves the checkpoint. The frame's line ends
 // as cancelled, not failed.
 TEST_F(CancelConfirmationRunTest,
        TheCoordinatorNodeCancelsOnTheSecondInterrupt) {
@@ -295,7 +295,7 @@ TEST_F(CancelConfirmationRunTest,
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->stopped, RunStop::kCancel);
-  EXPECT_FALSE(std::filesystem::exists(directory / "checkpoint"));
+  EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint.0001"));
   ExpectRenderingStopped(shown, base::diagnostic::PhaseStop::kCancelled);
 }
 
@@ -327,7 +327,7 @@ TEST_F(CancelConfirmationRunTest, AnInterruptDuringASuspendLeavesASuspend) {
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->stopped, RunStop::kSuspend);
-  EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint"));
+  EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint.0001"));
   EXPECT_TRUE(logged.Text().contains(
       "; running the same command again resumes the run"))
       << logged.Text();

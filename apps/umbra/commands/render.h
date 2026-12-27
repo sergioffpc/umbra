@@ -6,7 +6,8 @@
 //   umbra render [--devices=all,<cpu|gpu> | --devices=none,<cpu|gpu>
 //                 | --devices=<name>[,<name>...]]
 //                [--render-settings=<name>] [--frames=<start>..<end>]
-//                [--step=<step>] [--display=tev[://host[:port]]]
+//                [--step=<step>] [--to-pass=<pass>]
+//                [--display=tev[://host[:port]]]
 //                [--root=<dir>]
 //                [--cluster=<name> [--interface=<name>] [--port=<port>]
 //                 [--cluster-token-file=<path>]]
@@ -83,20 +84,33 @@
 // Checkpoints. A render may take hours, so a crash must not lose all of it.
 // Every 15 minutes, the coordinator node writes the frame in progress to a
 // checkpoint in the run directory
-// (include/umbra/coordinator/checkpoint/checkpoint.h). It deletes the
-// checkpoint once every frame is written. The contents of the run directory
-// decide what the next run does:
+// (include/umbra/coordinator/checkpoint/checkpoint.h). Each frame has a file of
+// its own, `checkpoint.<frame>`, which is deleted once the frame is finished.
+// The contents of the run directory decide what the next run does:
 //
 // - a missing or empty run directory renders from the first frame;
-// - a run directory that holds a checkpoint resumes from it;
+// - a run directory that holds a checkpoint resumes the run;
 // - any other run directory is refused, with an error that says to remove it.
 //
-// To resume, the coordinator node first checks that the checkpoint is of this
-// same run (include/umbra/coordinator/checkpoint/resume.h). If it is not, or
-// cannot be read, umbra refuses to render and keeps the checkpoint. If it is,
-// the render skips the frames written before the checkpoint. It renders only
-// the samples that the checkpoint's frame lacks, and replaces the stats file of
-// that frame.
+// To resume, the coordinator node first checks that every checkpoint is of this
+// same run (include/umbra/coordinator/checkpoint/resume.h). If one is not, or
+// cannot be read, umbra refuses to render and keeps them all. If they are, the
+// render skips the frames that have their images and no checkpoint. It renders
+// only the samples that the checkpoint of a frame lacks.
+//
+// To a pass. A sequence may take days, and someone wants to see all of it
+// before that, even with noise. With --to-pass=64, the run stops each frame
+// after its pass 64, and goes on with the next. Each frame then has a
+// checkpoint and its images so far, under their final names:
+//
+//   umbra render --to-pass=64 shot010.usda     every frame, with noise
+//   umbra encode shot010.usda                  a movie to review
+//   umbra render shot010.usda                  the rest of every frame
+//
+// The number counts from the first pass of the frame, whatever the run finds
+// done. The option is no part of what the run is, so a run may go on with
+// another number, or without it. When a frame has passes left at the end, umbra
+// says so and exits with 3.
 //
 // Signals. A signal is a message that the operating system sends to a process,
 // for a key such as Ctrl-C or for the command kill. A user has to be able to
@@ -105,13 +119,14 @@
 //
 // - SIGTERM and SIGTSTP (Ctrl-Z) suspend the render. The coordinator node hands
 //   out no more passes, and asks every render node to leave with its partial
-//   films sent. Then it writes the checkpoint, and says that the same command
-//   resumes the run. umbra exits with 75.
+//   films sent. Then it writes the checkpoint of the frame in progress and its
+//   images so far, and says that the same command resumes the run. umbra exits
+//   with 75.
 // - A first SIGINT (Ctrl-C) cancels nothing. The progress line asks for a
 //   second SIGINT within 5 s, and counts down. Off a terminal, one log line
 //   asks instead.
-// - A second SIGINT in time cancels the render. Nothing of the frame in
-//   progress is written, the checkpoint is deleted, and umbra exits with 130.
+// - A second SIGINT in time cancels the render. Nothing more is written of the
+//   frame in progress, nothing is deleted, and umbra exits with 130.
 //   include/umbra/coordinator/run/cancel_confirmation.h owns this rule, and its
 //   exceptions.
 // - Once the render suspends or cancels, SIGINT, SIGTERM and SIGTSTP change
@@ -144,9 +159,8 @@
 //   --frames, they span the stage's range. [null] stands for the default time
 //   alone.
 // - `checkpoints` holds the run directories of the settings' directory that
-// have
-//   a checkpoint, each with the kind of device of its run: "cpu" or "gpu". The
-//   kind is null when the checkpoint cannot be read or does not say it.
+//   have a checkpoint, each with the kind of device of its run: "cpu" or "gpu".
+//   The kind is null when no checkpoint there can be read or says it.
 //
 // A dry run writes nothing, creates no directory, forks no render node and
 // claims no cluster. It refuses no run directory, since a render farm reads
@@ -192,8 +206,7 @@
 // 6. Coordinate the run, frame after frame. The coordinator node writes each
 //    frame's stats file as it makes the frame's report. It logs each frame's
 //    summary, and the cluster map at the end
-//    (docs/adr/0023-phases-are-timed-and-reported.md). A run that completes or
-//    is cancelled deletes its checkpoint, and one that suspends writes it. As
+//    (docs/adr/0023-phases-are-timed-and-reported.md). As
 //    the render returns, with success or not, the coordinator node withdraws
 //    the cluster's announcement and waits for the child to end. Then it writes
 //    what the child wrote last.
@@ -228,7 +241,7 @@ inline constexpr cli::OptionSpec kPortOption = cli::ValueOption(
 // The options of `umbra render`. The functions that read the values also
 // check them (ParseDevices, ParseFrames, ParseStep, ParseDisplay,
 // ClassifyRunDirectory, ParseClusterOptions).
-inline constexpr std::array<cli::OptionSpec, 12> kRenderOptions = {
+inline constexpr std::array<cli::OptionSpec, 13> kRenderOptions = {
     cli::ValueOption('\0', "devices", "list", {},
                      "the devices of its own render node, of one kind: "
                      "all,cpu, all,gpu, names, or none,cpu or none,gpu for "
@@ -239,6 +252,10 @@ inline constexpr std::array<cli::OptionSpec, 12> kRenderOptions = {
     cli::ValueOption('\0', "frames", "start..end", {},
                      "the time codes to render, both included, or one "
                      "(default: the stage's start to end)"),
+    cli::ValueOption('\0', "to-pass", "pass", {},
+                     "stop each frame after this many passes, with its images "
+                     "so far, for the same command to finish later (default: "
+                     "render every pass)"),
     cli::ValueOption('\0', "step", "step", {},
                      "the time codes between two frames (default: 1)"),
     cli::ValueOption('\0', "display", "tev[://host[:port]]", {},
@@ -272,7 +289,8 @@ inline constexpr cli::CommandSpec kRenderCommand = {
 // umbra's global options. Its -q hides the devices that the command shows.
 // Render forks before it starts any thread. So the caller calls it before
 // oneTBB starts, and Render starts oneTBB in both processes itself.
-// Returns umbra's exit status: 0, 1 or 2, 75 when the run is suspended,
+// Returns umbra's exit status: 0, 1 or 2, 3 when --to-pass leaves a frame
+// unfinished, 75 when the run is suspended,
 // and 130 when it is cancelled. In the child of the fork, it returns the
 // child's own exit status.
 int Render(const cli::ParsedCommand& global, const cli::ParsedCommand& render);

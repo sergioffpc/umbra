@@ -14,7 +14,8 @@ first frame to its last:
 5. It reports what the frame cost.
 
 When a render node fails, it gives that render node's work to the others. When
-the run stops early, it can go on later from a checkpoint.
+the run stops early, it can go on later from its checkpoints. A run may also
+stop every frame at an earlier pass, for a first look at the whole sequence.
 
 `include/umbra/coordinator/run/coordinator_node.h` explains all of this. Start
 there.
@@ -74,6 +75,8 @@ They are in `src/coordinator/run/`.
 
 - The run and its frames:
   - `run.h`: `Run` takes a prepared run through its frames, one after another.
+  - `run_start.h`: `StartOf` finds what is left to do of each frame, from the
+    files in the run directory.
   - `frame_run.h`: `FrameRun` runs one frame, in rounds. Each round acts on at
     most one event from the render nodes.
   - `frame_passes.h`: `FramePasses` hands out the passes of a frame, and adds up
@@ -95,7 +98,8 @@ They are in `src/coordinator/run/`.
     a thread of its own. So a render node that stops reading holds up no other.
 - What goes out:
   - `checkpoints.h`: `Checkpoints` decides when a checkpoint is due, and writes
-    it, on a thread of its own while the run renders.
+    it, on a thread of its own while the run renders. It deletes those of the
+    finished frames.
   - `film_display.h`: `FilmDisplay` shows an image on the display while it
     renders.
   - `device_report.h`: what a device did in a frame, as the report holds it.

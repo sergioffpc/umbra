@@ -37,7 +37,7 @@ struct RunPlan {
   // The run directory. The render products' relative files resolve
   // against it.
   std::string directory;
-  // Whether the run resumes from the checkpoint in its run directory. The
+  // Whether the run resumes from the checkpoints in its run directory. The
   // run starts anew when the run directory is missing or empty.
   coordinator::run::RunStart start = coordinator::run::RunStart::kNew;
   // The frames the run renders.
@@ -67,8 +67,8 @@ struct RunPlan {
 // Runs `umbra render --dry-run` for `request`. DryRun resolves the run as
 // a render does before it renders, and prints DryRunLine on stdout. It
 // writes nothing and creates no directory. It does not judge the run
-// directory, which belongs to whatever runs the render. It only lists the
-// checkpoints in the run directories of the scene's settings, each with its
+// directory, which belongs to whatever runs the render. It only lists the run
+// directories of the scene's settings that hold a checkpoint, each with its
 // kind of device, for a render farm to compare with the kind of its job. It
 // starts no render node and claims no cluster. It leaves --devices to the
 // machine that renders. Returns 0 when the render would start. Returns 2, with

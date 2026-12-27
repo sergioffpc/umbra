@@ -9,6 +9,10 @@ a GPU device that fails as it renders sits out the rest of the run. It
 does as a device that runs out of memory at its commit does. The passes
 lost with its film go back to the coordinator.
 
+Revised by docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md:
+with `--to-pass`, a frame stops before its last pass, and the next one starts.
+Several frames of a run may then have a checkpoint.
+
 This decision revises docs/adr/0013-devices-render-from-their-own-memory.md.
 Under ADR 0013, a commit that fails on any device stops the render. Under
 this decision, a device the frame does not fit sits the frame out instead.

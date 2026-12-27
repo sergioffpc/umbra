@@ -52,6 +52,9 @@
 #include "scratch_directory.h"
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/math/projection.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -144,8 +147,22 @@ CheckpointFrame AFrame() {
       .data_size = {4, 2},
       .samples_per_pixel = base::quantity::SampleCount(16),
       .ranges = {Passes(0, 4), Passes(8, 12)},
+      .view = {},
       .samples = std::vector<float>(8, 8.0F),
       .vars = {},
+  };
+  // Numbers that no short decimal text holds, so the test sees a digit lost.
+  std::array<double, 16> rows{};
+  for (std::size_t index = 0; index < rows.size(); ++index) {
+    rows.at(index) = static_cast<double>(index + 1) / 3.0;
+  }
+  beauty.view = {
+      .world_to_camera =
+          base::math::Transformd<base::math::World,
+                                 base::math::Camera>::FromRows(rows),
+      .world_to_ndc =
+          base::math::Projectiond<base::math::World>::FromRows(rows),
+      .pixel_aspect_ratio = 4.0 / 3.0,
   };
   // A pixel that took fewer samples than the others keeps its own count.
   beauty.samples.at(5) = 3.0F;
@@ -159,6 +176,7 @@ CheckpointFrame AFrame() {
       .data_size = {1, 2},
       .samples_per_pixel = base::quantity::SampleCount(8),
       .ranges = {Passes(0, 8)},
+      .view = {},
       .samples = std::vector<float>(2, 8.0F),
       .vars = {},
   };
@@ -197,6 +215,12 @@ void ExpectSameFrame(const CheckpointFrame& read,
     EXPECT_EQ(got.data_size, want.data_size) << index;
     EXPECT_EQ(got.samples_per_pixel, want.samples_per_pixel) << index;
     EXPECT_EQ(got.ranges, want.ranges) << index;
+    EXPECT_EQ(got.view.world_to_camera.Rows(), want.view.world_to_camera.Rows())
+        << index;
+    EXPECT_EQ(got.view.world_to_ndc.Rows(), want.view.world_to_ndc.Rows())
+        << index;
+    EXPECT_EQ(got.view.pixel_aspect_ratio, want.view.pixel_aspect_ratio)
+        << index;
     EXPECT_EQ(got.samples, want.samples) << index;
     ASSERT_EQ(got.vars.size(), want.vars.size()) << index;
     for (std::size_t var = 0; var < got.vars.size(); ++var) {
@@ -701,6 +725,25 @@ TEST(CheckpointFileTest, ReadsNoKindOfDeviceWhereNoneCanBeTold) {
   const auto text = ReadCheckpointKind(path);
   ASSERT_FALSE(text.has_value());
   EXPECT_EQ(text.error().code(), ErrorCode::kUnavailable);
+}
+
+// The header of a checkpoint says how far each product of its frame is, without
+// a pixel of it.
+TEST(CheckpointFileTest, ReadsTheFrameWithoutThePixels) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint.1001").string();
+  ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), AFrame()).has_value());
+
+  const auto header = ReadCheckpointHeader(path);
+
+  ASSERT_TRUE(header.has_value()) << header.error().message();
+  ExpectSameIdentity(header->identity, RunIdentity());
+  EXPECT_EQ(header->frame.time_code, base::quantity::TimeCode(1001.0));
+  ASSERT_EQ(header->frame.products.size(), 3U);
+  EXPECT_EQ(header->frame.products.at(0).ranges.passes().Value(), 8U);
+  EXPECT_EQ(header->frame.products.at(1).ranges.passes().Value(), 8U);
+  EXPECT_EQ(header->frame.products.at(2).ranges.passes().Value(), 0U);
+  EXPECT_TRUE(header->frame.products.at(0).samples.empty());
 }
 
 // RemoveCheckpoint removes the checkpoint and its temporary file, and keeps

@@ -413,7 +413,7 @@ It shows a movie's streams and container: the codec, the size, the rate,
 the frame count and the color metadata.
 
 ```sh
-ffprobe -v error -show_streams -show_format output/shot/final/shot.mp4
+ffprobe -v error -show_streams -show_format output/shot/final/shot-beauty.mp4
 ```
 
 ffprobe reads MP4 and AV1 alone, and decodes no frame. The dependency build
@@ -429,7 +429,7 @@ packages. It plays the AV1 movie that `umbra encode` writes, from `output/`
 on the host:
 
 ```sh
-mpv --loop-file=inf output/shot/final/shot.mp4
+mpv --loop-file=inf output/shot/final/shot-beauty.mp4
 ```
 
 These keys and options help judge a path-traced movie:

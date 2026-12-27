@@ -28,8 +28,8 @@
 // How the runs of a settings' directory are listed. RunsIn goes through the
 // directory, and keeps the subdirectories that have a run directory's name. It
 // sorts them by their time codes, and not by their names. As text, "100-148"
-// comes before "25-99", because 1 comes before 2. RunsWithoutCheckpoint then
-// takes the runs of frames, and refuses if one of them holds a checkpoint.
+// comes before "25-99", because 1 comes before 2. RunsOfFrames then leaves out
+// the run of the default time.
 //
 // How two frames with one file name are found. A run of one frame passes at
 // once. Otherwise CheckFrameTokens takes the products in turn:
@@ -111,14 +111,28 @@ std::optional<double> TakeDecimal(std::string_view& name) {
 // others.
 constexpr std::size_t kTwiceListed = 10;
 
-// Whether the run directory `directory` holds a checkpoint. Any entry of the
-// checkpoint's name counts as one. A directory that cannot be searched counts
-// as one without a checkpoint.
-RunProgress ProgressOf(const std::filesystem::path& directory) {
-  std::error_code error;
-  return std::filesystem::exists(directory / kCheckpointFile, error)
-             ? RunProgress::kNotCompleted
-             : RunProgress::kCompleted;
+// What starts the name of every checkpoint.
+constexpr std::string_view kCheckpoint = "checkpoint";
+
+// Whether `name` is one that CheckpointFileName gives for some frame. As for
+// the frames of a run directory's name, it reads the number, writes it again
+// and compares. So "checkpoint.4" and "checkpoint.0004.tmp" are none.
+bool IsCheckpointFileName(std::string_view name) {
+  if (name == kCheckpoint) {
+    return true;
+  }
+  std::string_view rest = name;
+  if (!rest.starts_with(kCheckpoint)) {
+    return false;
+  }
+  rest.remove_prefix(kCheckpoint.size());
+  if (!rest.starts_with('.')) {
+    return false;
+  }
+  rest.remove_prefix(1);
+  const auto number = TakeDecimal(rest);
+  return number.has_value() && rest.empty() &&
+         CheckpointFileName(base::quantity::TimeCode(*number)) == name;
 }
 
 // Whether `one` comes before `other` in the order of RunsIn: the default time
@@ -144,7 +158,8 @@ std::optional<FoundRun> RunOf(const std::filesystem::directory_entry& entry,
   return FoundRun{
       .frames = frames,
       .directory = entry.path(),
-      .progress = ProgressOf(entry.path()),
+      .checkpoints = CheckpointsIn(entry.path())
+                         .value_or(std::vector<std::filesystem::path>()),
   };
 }
 
@@ -240,6 +255,35 @@ std::expected<void, Error> CheckImplicitProduct(
 }
 
 }  // namespace
+
+std::string CheckpointFileName(
+    std::optional<base::quantity::TimeCode> time_code) {
+  return time_code.has_value()
+             ? std::format("{}.{}", kCheckpoint,
+                           contract::product::FrameNumber(*time_code))
+             : std::string(kCheckpoint);
+}
+
+std::expected<std::vector<std::filesystem::path>, Error> CheckpointsIn(
+    const std::filesystem::path& directory) {
+  std::vector<std::filesystem::path> found;
+  std::error_code error;
+  for (std::filesystem::directory_iterator entry(directory, error), end;
+       error == std::error_code() && entry != end; entry.increment(error)) {
+    // An entry that is gone since, or that cannot be looked at, is no
+    // checkpoint to go on from.
+    std::error_code unseen;
+    if (IsCheckpointFileName(entry->path().filename().string()) &&
+        entry->is_regular_file(unseen)) {
+      found.push_back(entry->path());
+    }
+  }
+  if (error != std::error_code()) {
+    return std::unexpected(CannotUse(directory, error.message()));
+  }
+  std::ranges::sort(found);
+  return found;
+}
 
 std::string FramesName(const std::optional<RunFrames>& frames) {
   if (!frames.has_value()) {
@@ -364,24 +408,19 @@ std::expected<RunDirectoryState, Error> ClassifyRunDirectory(
   if (empty) {
     return RunDirectoryState::kEmpty;
   }
-  const std::filesystem::file_status checkpoint =
-      std::filesystem::status(directory / kCheckpointFile, error);
-  if (checkpoint.type() == std::filesystem::file_type::regular) {
-    return RunDirectoryState::kResumable;
+  const auto checkpoints = CheckpointsIn(directory);
+  if (!checkpoints.has_value()) {
+    return std::unexpected(checkpoints.error());
   }
-  // A missing checkpoint sets `error` too, and is refused below. Any other
-  // failure leaves open whether there is a checkpoint. The error then says why
-  // the directory cannot be used, and not that it has no checkpoint.
-  if (error != std::error_code() &&
-      checkpoint.type() != std::filesystem::file_type::not_found) {
-    return std::unexpected(CannotUse(directory, error.message()));
+  if (!checkpoints->empty()) {
+    return RunDirectoryState::kResumable;
   }
   return std::unexpected(Error(
       ErrorCode::kInvalidArgument,
       std::format("render: the run directory '{}' holds files but no "
                   "checkpoint, so there is no run to resume: the run there "
-                  "completed, was cancelled or ended before its first "
-                  "checkpoint, or the files are not umbra's; {}",
+                  "completed or ended before its first checkpoint, or the "
+                  "files are not umbra's; {}",
                   directory.string(), RemoveToRenderAgain(directory))));
 }
 
@@ -438,7 +477,7 @@ std::string HeldTwiceList(std::span<const FrameHeldTwice> twice) {
   return list;
 }
 
-std::expected<std::vector<FoundRun>, Error> RunsWithoutCheckpoint(
+std::expected<std::vector<FoundRun>, Error> RunsOfFrames(
     const std::filesystem::path& settings, std::string_view root,
     std::string_view render) {
   auto runs = RunsIn(settings);
@@ -447,28 +486,15 @@ std::expected<std::vector<FoundRun>, Error> RunsWithoutCheckpoint(
         Error(runs.error().code(),
               std::format("encode: {}", runs.error().message())));
   }
-  std::vector<FoundRun> kept;
-  for (FoundRun& run : *runs) {
-    if (!run.frames.has_value()) {
-      continue;
-    }
-    if (run.progress == RunProgress::kNotCompleted) {
-      return std::unexpected(Error(
-          ErrorCode::kInvalidArgument,
-          std::format("encode: the run in '{}' has not completed: it holds a "
-                      "checkpoint, so it is suspended, failed or still "
-                      "rendering; continue it with 'umbra render'",
-                      run.directory.string())));
-    }
-    kept.push_back(std::move(run));
-  }
-  if (kept.empty()) {
+  std::erase_if(*runs,
+                [](const FoundRun& run) { return !run.frames.has_value(); });
+  if (runs->empty()) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
               std::format("encode: there is no run of frames in '{}'; {}",
                           settings.string(), RenderFirst(render, root))));
   }
-  return kept;
+  return runs;
 }
 
 }  // namespace umbra::coordinator::directory

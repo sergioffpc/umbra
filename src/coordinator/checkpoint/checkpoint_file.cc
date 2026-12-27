@@ -88,6 +88,16 @@ std::array<std::int32_t, 2> SharedResolution(const CheckpointFrame& frame) {
   return shared;
 }
 
+// The 16 numbers of a matrix, `rows`, with a space between two. Each has the
+// digits that give the same double back.
+std::string MatrixText(const std::array<double, 16>& rows) {
+  std::string text;
+  for (const double number : rows) {
+    text += std::format("{}{}", text.empty() ? "" : " ", number);
+  }
+  return text;
+}
+
 // The layers of `identity`, one line each: the layer's SHA-1, two spaces,
 // and its identifier.
 std::string LayersText(const CheckpointIdentity& identity) {
@@ -167,6 +177,9 @@ struct PartVar {
   std::string ranges;
   // The product's resolution, as ResolutionText gives it.
   std::string resolution;
+  // The matrices of the product's camera, as MatrixText gives them.
+  std::string world_to_camera;
+  std::string world_to_ndc;
 };
 
 // The attributes that say which run the header is of: `identity`, and the texts
@@ -224,6 +237,14 @@ std::vector<base::bridge::oiio::ExrAttribute> AttributesOf(
       .value = IntOf(product.ranges.passes().Value()),
   });
   attributes.push_back({.name = "umbra:passRanges", .value = part.ranges});
+  attributes.push_back(
+      {.name = "umbra:worldToCamera", .value = part.world_to_camera});
+  attributes.push_back(
+      {.name = "umbra:worldToNDC", .value = part.world_to_ndc});
+  attributes.push_back({
+      .name = "umbra:pixelAspectRatio",
+      .value = product.view.pixel_aspect_ratio,
+  });
   attributes.append_range(IdentityAttributes(identity, run));
   return attributes;
 }
@@ -236,22 +257,25 @@ std::vector<PartVar> PartVarsOf(
   std::vector<PartVar> vars;
   for (std::size_t index = 0; index < frame.products.size(); ++index) {
     const CheckpointProduct& product = frame.products.at(index);
-    const auto add =
-        [&](std::string_view var, base::quantity::ChannelCount channels,
-            contract::product::FilmValue value, std::span<const float> pixels) {
-          vars.push_back({
-              .frame = &frame,
-              .product = &product,
-              .index = index,
-              .var = var,
-              .channels = channels.Value(),
-              .value = value,
-              .pixels = pixels,
-              .name = std::format("{}/{}", index, var),
-              .ranges = RangesText(product.ranges),
-              .resolution = ResolutionText(product.resolution),
-          });
-        };
+    const auto add = [&](std::string_view var,
+                         base::quantity::ChannelCount channels,
+                         contract::product::FilmValue value,
+                         std::span<const float> pixels) {
+      vars.push_back({
+          .frame = &frame,
+          .product = &product,
+          .index = index,
+          .var = var,
+          .channels = channels.Value(),
+          .value = value,
+          .pixels = pixels,
+          .name = std::format("{}/{}", index, var),
+          .ranges = RangesText(product.ranges),
+          .resolution = ResolutionText(product.resolution),
+          .world_to_camera = MatrixText(product.view.world_to_camera.Rows()),
+          .world_to_ndc = MatrixText(product.view.world_to_ndc.Rows()),
+      });
+    };
     add(kSamplesVar, base::quantity::ChannelCount(1),
         contract::product::FilmValue::kAsShown, product.samples);
     for (const CheckpointVar& var : product.vars) {

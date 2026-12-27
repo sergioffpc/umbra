@@ -193,6 +193,9 @@ struct RenderedProduct {
   const RenderProduct* product;
   // One per var of the product, in the product's order.
   std::vector<RenderedVar> vars;
+  // How many passes the pixels hold. It is below the product's samples per
+  // pixel for an image that is not finished.
+  base::quantity::PassCount passes;
 };
 
 // A render var as the scene writes it, before the render converts it.

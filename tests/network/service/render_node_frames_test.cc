@@ -321,16 +321,22 @@ transport::Link Admit(transport::InMemoryNetwork& network,
   return *std::move(link);
 }
 
-// Announces frame `frame` of `products` on `connection`.
+// Announces frame `frame` of `products` on `connection`. The render node syncs
+// frame `next` ahead, or none.
 void Announce(transport::Connection& connection, std::uint32_t frame,
-              std::vector<std::string> products) {
-  ASSERT_TRUE(protocol::Send(connection,
-                             protocol::FrameAnnouncement{
-                                 .frame = base::quantity::FrameIndex(frame),
-                                 .time_code = base::quantity::TimeCode(frame),
-                                 .products = std::move(products),
-                             })
-                  .has_value());
+              std::vector<std::string> products,
+              std::optional<std::uint32_t> next = std::nullopt) {
+  ASSERT_TRUE(
+      protocol::Send(connection,
+                     protocol::FrameAnnouncement{
+                         .frame = base::quantity::FrameIndex(frame),
+                         .time_code = base::quantity::TimeCode(frame),
+                         .products = std::move(products),
+                         .next = next.transform([](std::uint32_t ahead) {
+                           return base::quantity::FrameIndex(ahead);
+                         }),
+                     })
+          .has_value());
 }
 
 // A render node syncs the next frame while one renders, and commits it on
@@ -346,7 +352,7 @@ TEST(RenderNodeFramesTest,
   transport::Link link = Admit(network, 2);
   transport::Connection& connection = *link.control;
 
-  Announce(connection, 0, {"/Render/beauty"});
+  Announce(connection, 0, {"/Render/beauty"}, 1);
   const auto committed =
       protocol::ReadCommitted(Expect(connection, MessageKind::kCommitted));
   ASSERT_TRUE(committed.has_value());
@@ -376,6 +382,34 @@ TEST(RenderNodeFramesTest,
                                       "finish 0", "commit 1", "finish 1"}));
 }
 
+// A run may need no work of some of its frames, such as those that an earlier
+// process finished. The coordinator node then names the frame that it announces
+// next, and the render node syncs that one ahead. The case goes from frame 0 to
+// frame 2 of 3.
+TEST(RenderNodeFramesTest, SyncsAheadTheFrameThatTheAnnouncementNames) {
+  transport::InMemoryNetwork network;
+  StageLog log;
+  LoggedRenderNode node(network, log, {"/Render/beauty"}, nullptr);
+  transport::Link link = Admit(network, 3);
+  transport::Connection& connection = *link.control;
+
+  Announce(connection, 0, {"/Render/beauty"}, 2);
+  Expect(connection, MessageKind::kCommitted);
+  ASSERT_TRUE(log.AwaitLine("finish 0"));
+  Announce(connection, 2, {"/Render/beauty"});
+  const auto committed =
+      protocol::ReadCommitted(Expect(connection, MessageKind::kCommitted));
+  ASSERT_TRUE(committed.has_value());
+  EXPECT_EQ(committed->frame.Value(), 2U);
+  ASSERT_TRUE(link.control->Send(MessageKind::kEnd, {}).has_value());
+  Expect(connection, MessageKind::kFigures);
+  connection.Close();
+  EXPECT_EQ(node.Join(), RunEnd::kRunEnded);
+  EXPECT_EQ(log.Lines(),
+            (std::vector<std::string>{"sync 0", "commit 0", "sync 2",
+                                      "finish 0", "commit 2", "finish 2"}));
+}
+
 // A render node sends each frame's figures once the frame is over. Frame
 // N's sync runs while N−1 renders, yet the sync's figures go with frame N.
 // The figures go this way:
@@ -391,7 +425,7 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   transport::Link link = Admit(network, 2);
   transport::Connection& connection = *link.control;
 
-  Announce(connection, 0, {"/Render/beauty"});
+  Announce(connection, 0, {"/Render/beauty"}, 1);
   Expect(connection, MessageKind::kCommitted);
   ASSERT_TRUE(log.AwaitLine("finish 0"));
   ASSERT_TRUE(log.AwaitLine("sync 1"));

@@ -185,6 +185,7 @@ class EncodeTest : public ::testing::Test {
         .software = "umbra tests",
         .time_code = spec.time_code,
         .frames_per_second = spec.rate,
+        .attributes = {},
     });
     EXPECT_TRUE(written.has_value()) << written.error().message();
     return file;

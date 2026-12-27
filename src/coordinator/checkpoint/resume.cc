@@ -23,6 +23,10 @@
 // 5. Look for the frame in progress among the frames to render, from the first
 //    on.
 //
+// ReadCheckpointHeader leaves the pixels of step 1 out. A resumed run reads the
+// header of every checkpoint before it renders, and the pixels of one only as
+// its frame starts.
+//
 // ReadCheckpointKind takes one figure of step 2 alone, the kind of device, and
 // reads no pixel.
 //
@@ -237,6 +241,43 @@ std::optional<std::array<std::int32_t, 2>> ResolutionOf(
   return std::array<std::int32_t, 2>{*width, *height};
 }
 
+// The 16 numbers of the matrix that the attribute `name` of `part` holds, as
+// MatrixText writes them. Returns none when it is absent, or does not read as
+// such.
+std::optional<std::array<double, 16>> MatrixOf(
+    const base::bridge::oiio::ExrReadPart& part, std::string_view name) {
+  const std::string text =
+      AttributeOf<std::string>(part, name).value_or(std::string());
+  std::array<double, 16> rows{};
+  std::size_t count = 0;
+  for (const auto token : std::views::split(std::string_view(text), ' ')) {
+    const auto number =
+        NumberOf<double>(std::string_view(token.begin(), token.end()));
+    if (!number.has_value() || count == rows.size()) {
+      return std::nullopt;
+    }
+    rows.at(count) = *number;
+    ++count;
+  }
+  return count == rows.size() ? std::optional(rows) : std::nullopt;
+}
+
+// How the camera of the product of `part` sees the frame, from its header. The
+// default camera where the header does not say.
+CheckpointView ViewOf(const base::bridge::oiio::ExrReadPart& part) {
+  CheckpointView view;
+  if (const auto rows = MatrixOf(part, "umbra:worldToCamera")) {
+    view.world_to_camera =
+        decltype(CheckpointView::world_to_camera)::FromRows(*rows);
+  }
+  if (const auto rows = MatrixOf(part, "umbra:worldToNDC")) {
+    view.world_to_ndc = decltype(CheckpointView::world_to_ndc)::FromRows(*rows);
+  }
+  view.pixel_aspect_ratio =
+      AttributeOf<double>(part, "umbra:pixelAspectRatio").value_or(1.0);
+  return view;
+}
+
 // The product of `frame` at `index`. The frame grows to hold it when the
 // frame has fewer products.
 CheckpointProduct& ProductAt(CheckpointFrame& frame,
@@ -316,6 +357,7 @@ std::expected<void, std::string> AddPart(base::bridge::oiio::ExrReadPart part,
   product.samples_per_pixel =
       base::quantity::SampleCount(static_cast<std::uint32_t>(*samples));
   product.ranges = *ranges;
+  product.view = ViewOf(part);
   return AddValues(*std::move(var), std::move(part), product);
 }
 
@@ -508,10 +550,11 @@ std::expected<void, Error> CheckFiles(std::span<const FileStamp> files) {
   return {};
 }
 
-}  // namespace
-
-std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
-  auto parts = base::bridge::oiio::ReadMultipartExr(path);
+// The checkpoint that the file at `path` holds, from its `parts` as the bridge
+// read them, or its failure to. Fails as ReadCheckpoint does.
+std::expected<StoredCheckpoint, Error> StoredIn(
+    std::string_view path,
+    std::expected<std::vector<base::bridge::oiio::ExrReadPart>, Error> parts) {
   if (!parts.has_value()) {
     return std::unexpected(parts.error());
   }
@@ -535,6 +578,17 @@ std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
     }
   }
   return *std::move(stored);
+}
+
+}  // namespace
+
+std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
+  return StoredIn(path, base::bridge::oiio::ReadMultipartExr(path));
+}
+
+std::expected<StoredCheckpoint, Error> ReadCheckpointHeader(
+    std::string_view path) {
+  return StoredIn(path, base::bridge::oiio::ReadMultipartHeaders(path));
 }
 
 std::expected<std::optional<contract::metric::DeviceKind>, Error>
@@ -576,7 +630,7 @@ std::expected<void, Error> CheckSameRun(const StoredCheckpoint& stored,
       .and_then([&stored] { return CheckFiles(stored.frame.files); });
 }
 
-std::expected<base::quantity::FrameIndex, Error> FirstFrameToRender(
+std::expected<base::quantity::FrameIndex, Error> FrameOfCheckpoint(
     const StoredCheckpoint& stored, base::quantity::FrameCount count,
     const TimeCodeAt& time_code_at) {
   for (base::quantity::FrameIndex index; index.Position() < count.Value();

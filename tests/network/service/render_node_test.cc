@@ -689,12 +689,16 @@ class RenderNodeRun {
     ASSERT_EQ(Next(kPatience).kind, MessageKind::kReady);
     ASSERT_TRUE(
         coordinator_node_->Send(MessageKind::kAccepted, {}).has_value());
-    ASSERT_TRUE(protocol::Send(*coordinator_node_,
-                               protocol::FrameAnnouncement{
-                                   .frame = base::quantity::FrameIndex(0),
-                                   .time_code = std::nullopt,
-                                   .products = {"/Render/product"},
-                               })
+    ASSERT_TRUE(protocol::Send(
+                    *coordinator_node_,
+                    protocol::FrameAnnouncement{
+                        .frame = base::quantity::FrameIndex(0),
+                        .time_code = std::nullopt,
+                        .products = {"/Render/product"},
+                        .next = frames_ > 1 ? std::optional(
+                                                  base::quantity::FrameIndex(1))
+                                            : std::nullopt,
+                    })
                     .has_value());
     ASSERT_EQ(Next(kPatience).kind, MessageKind::kCommitted);
   }
@@ -1354,6 +1358,35 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
                              protocol::Refusal{.reason = "another $OCIO"})
                   .has_value());
   EXPECT_EQ(node.End(), RunEnd::kRefused);
+}
+
+// A run may end before it needs a render node: every frame may be far enough
+// already. The coordinator node then sends kEnd, to a render node that it has
+// sent no run yet, or to one that waits to be accepted. Neither has lost it.
+TEST(RenderNodeTest, ARunThatEndsBeforeTheRenderNodeJoinsHasEnded) {
+  for (const bool run_sent : {false, true}) {
+    SCOPED_TRACE(run_sent);
+    transport::ConnectionPair pair = transport::MakeConnectionPair();
+    transport::Link link{
+        .render_node = base::identity::RenderNodeId{2},
+        .peer = {},
+        .host = base::identity::HostName("render-02"),
+        .control = std::move(pair.render_node),
+    };
+    OpenedBy node(
+        link,
+        [](std::string_view, std::string_view, contract::pass::ProductPasses&)
+            -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
+          return std::make_unique<IdentifiedStage>(
+              contract::provenance::StageIdentity{});
+        });
+    if (run_sent) {
+      ASSERT_TRUE(
+          protocol::Send(*pair.coordinator_node, OneFrameRun()).has_value());
+    }
+    ASSERT_TRUE(pair.coordinator_node->Send(MessageKind::kEnd, {}).has_value());
+    EXPECT_EQ(node.End(), RunEnd::kRunEnded);
+  }
 }
 
 // A render node that cannot open the stage leaves and says why. The

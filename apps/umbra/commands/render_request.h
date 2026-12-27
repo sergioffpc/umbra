@@ -17,6 +17,7 @@
 #include "tev.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/coordinator/directory/run_directory.h"
 
@@ -36,6 +37,9 @@ struct RenderRequest {
   std::optional<umbra::FrameRange> frames;
   // The time codes between two frames, from --step, above 0.
   base::quantity::TimeCodeInterval step{1.0};
+  // How many passes to render of each frame, from --to-pass, at least 1. None
+  // renders every pass.
+  std::optional<base::quantity::PassCount> to_pass;
   // The devices of the own render node, from --devices, and the kind of device
   // of the whole run. DevicePick::kNone means no render node of its own.
   devices::DeviceChoice devices;
