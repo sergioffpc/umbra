@@ -97,13 +97,52 @@ passes of the sweep before its thread moves on. A product renders in two:
 ```
 
 1. **The short sweep** renders the first 16 passes. It shows the whole image
-   early. It also samples the whole scene, from which path guiding can learn
-   before the long sweep (#1417).
+   early.
 2. **The long sweep** renders the rest. It starts once the short sweep has
    folded into the coordinator's film.
 
 A product of 32 passes or fewer renders in one sweep. The number of passes is
 free: 16, 256 and 1024 render in the same two sweeps.
+
+### Path guiding learns before the sweeps
+
+A bounce picks its direction from the material alone, and rarely finds light
+that comes through a small window. **Path guiding** learns from where light
+reaches each part of the scene, and sends more bounces that way (#1417). What it
+learns is the **field**: the scene split into regions, each with the directions
+that light comes from. Open PGL computes it.
+
+Each frame has a **learning phase** before its first sweep. It renders a small
+image of the same scene through the same camera, keeps the samples of its
+bounces, and throws the image away:
+
+```text
+ learning phase (960 × 540)                      sweeps (3840 × 2160)
+ trace ─▶ train ─▶ trace ─▶ train ─▶ field ─▶    passes 0 to N, guided
+ └─ round 1 ────┘  └─ round 2 ────┘
+```
+
+- **The coordinator's own render node traces**, the one that `umbra render` starts
+  on its machine. Each bounce gives a sample: its position, its direction, the light
+  that came from there, the density of the direction, and the distance.
+- **The coordinator trains the field** from those samples. It needs no scene for
+  that, so docs/adr/0035-only-the-render-node-renders.md stands.
+- **Round 1 is not guided. Round 2 is guided by the field of round 1**, so it finds
+  more of the light that is hard to find.
+- **The field does not change during the frame.** The coordinator sends it to
+  every render node, also to one that joins later. Every pass is guided, the first
+  ones too.
+- **A small image is enough**, since the field describes regions of the scene, and
+  not pixels. It starts at 1 pixel in 16 and 4 passes a round. At 4K, both rounds
+  cost about half a pass of the full image.
+- **Guiding is on for every render node of a frame, or for none.** Otherwise the
+  noise would change from zone to zone.
+- **With `none,cpu` or `none,gpu`, a run has no guiding.** The coordinator has no
+  render node of its own then. The run warns once, says how to turn guiding on, and
+  renders without it. It does the same for a frame whose learning phase fails.
+
+A field that learned badly gives more noise, and never a wrong image: each bounce
+is divided by the density it was drawn with.
 
 ### The devices take image tiles from one counter
 
@@ -260,9 +299,19 @@ tiles on demand.
 - **Batches of 4 passes over the whole image.** With 64 MB, they read 2.1 times less
   than batches of one in the landscape, and 1.2 times less in the interior.
 - **One sweep alone.** It reads the least. But the whole image is not seen until
-  the end, and path guiding would have nothing to learn from. In the landscape, the
-  short sweep costs 1.8 times the reads with 64 MB. In the interior it costs
-  nothing there.
+  the end. In the landscape, the short sweep costs 1.8 times the reads with 64 MB.
+  In the interior it costs nothing there.
+- **Path guiding that learns from the image itself**, at pass 16, or at 16 and 64.
+  The passes before the first training would not be guided, and each training after
+  it would add a sweep, and a wait for the whole image.
+- **A field for each render node, trained on its own samples.** The field would
+  depend on which image tiles each one got, so two runs would not match.
+- **A learning phase that all the render nodes share.** The others would wait less.
+  But the samples would cross the network, and have to be put in order. On 3 equal
+  render nodes, the wait is about 0.15% of a render of 1024 passes, by estimate and
+  without the training itself.
+- **A render node started for the learning phase alone, under `none`.** It would
+  open the scene once more, on a machine that was asked not to render.
 - **More sweeps**, with stops at 16, 64 and 256 passes or at 16, 32, 64 and 128.
   In the landscape, they read 2.5 and 4 times as much as one sweep, with image
   tiles of 32 × 32 in Hilbert order at 64 MB. Once each zone decides for itself,
@@ -329,6 +378,15 @@ tiles on demand.
   so zones get smaller towards the end of a sweep.
 - The short sweep ends with one more wait for the last film, like the end of a
   frame. A short render feels it most.
+- **The other render nodes wait for the learning phase** at the start of each frame.
+- **A run with `none` has more noise than one without**, when guiding is on. The mean
+  is the same. Two runs match up to rounding when both are guided, or neither is.
+- A guided run may resume with `none`. The rest of its frame is then not guided.
+- It is not known yet whether Open PGL trains the same field from the same samples,
+  whatever the number of threads. #1417 tests it first, and measures the pixels, the
+  passes and the rounds of the learning phase.
+- A frame may hold products of different cameras. #1417 settles through which of them
+  the learning phase looks.
 - The ledger, the counter, the feed of a render node, the batch and the protocol
   count image tiles. The pass ranges of a film and of the protocol go.
 - **The CPU of a machine with a GPU no longer helps a render on GPUs.** ADR 0078

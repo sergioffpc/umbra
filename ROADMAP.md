@@ -167,8 +167,8 @@ umbra renders on every device of a machine at once: its CPUs and its GPUs.
    Open PGL path guiding ([#28](https://github.com/sergioffpc/umbra/issues/28)), bidirectional transport by BDPT or VCM
    ([#587](https://github.com/sergioffpc/umbra/issues/587)), and manifold next event estimation for caustics through
    glass ([#583](https://github.com/sergioffpc/umbra/issues/583)). They are compared together on the same scenes. A
-   guiding field would be trained between the short sweep of a product and
-   the long one
+   guiding field would be trained before the sweeps of a frame, in a learning
+   phase
    ([ADR 0088](docs/adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md)).
 
 ### [0.9.0: camera, film and compositing](https://github.com/sergioffpc/umbra/milestone/5)
