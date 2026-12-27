@@ -186,14 +186,16 @@ Some cases need a word here. Their files explain the rest:
   plays the link (`benchmarks/network/service/link_emulator.h`): 100 Mbit/s,
   1 Gbit/s and 10 Gbit/s, each with a round trip of 0.2 ms and of 5 ms. So the
   case needs no right to change the network. Each repetition is one session of
-  10 s of films, 20 s in the full suite. It reports, in milliseconds, the
+  10 s of films, 20 s in the full suite, and takes about twice that with its
+  start and its end. It reports, in milliseconds, the
   median, the 99th percentile and the largest of two figures: the heartbeats'
   delay, from the moment one is made to the moment it is read, and the gap
   between two heartbeats read. It also reports the longest silence between
   any two messages, which is what `kSilence` is held against, the films' rate,
-  and the largest send buffer that the machine allows a connection. The relay
-  shares the machine's CPUs, so on a busy machine the films' rate at 10 Gbit/s
-  falls below the link's, and the counter shows it.
+  and the largest send buffer that the machine allows a connection. At
+  10 Gbit/s the render node merges each film more slowly than the link
+  carries it, so the films' rate falls below the link's, and the send buffer
+  is seldom full. The counter shows it.
 
 ### What the cases share
 

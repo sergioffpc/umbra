@@ -60,9 +60,10 @@
 //
 // A session lasts 10 s of films, 20 s in the full suite. At 100 Mbit/s that is
 // about 10 heartbeats, so each repetition's 99th percentile is near its
-// largest. The medians over the repetitions say more. The relay and the two
-// ends share the machine's CPUs, so the films' rate at 10 Gbit/s may fall
-// below the link's when the machine is busy. Its counter says so.
+// largest. The medians over the repetitions say more. At 10 Gbit/s the render
+// node merges and hands over each film more slowly than the link carries it,
+// and the relay and the two ends share the machine's CPUs. So the films' rate
+// falls below the link's there, and its counter says by how much.
 
 #include <benchmark/benchmark.h>
 
