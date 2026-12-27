@@ -24,6 +24,9 @@
 // numbers that mean nothing. The cases are a file cut short, another program's
 // OpenEXR file, a file that is not OpenEXR at all, and headers that contradict
 // themselves.
+//
+// The kind of device alone. The kind reads back without the pixels, since a
+// dry run asks it of many checkpoints.
 
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 
@@ -53,6 +56,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -655,6 +659,48 @@ TEST(CheckpointFileTest, RefusesAnUnknownKindOfDevice) {
   EXPECT_EQ(stored.error().code(), ErrorCode::kUnavailable);
   EXPECT_TRUE(stored.error().message().contains("'tpu'"))
       << stored.error().message();
+}
+
+// The kind of device reads back from the header alone. A checkpoint cut within
+// its pixels still says its kind.
+TEST(CheckpointFileTest, ReadsTheKindOfDeviceWithoutThePixels) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  for (const contract::metric::DeviceKind kind :
+       {contract::metric::DeviceKind::kCpu,
+        contract::metric::DeviceKind::kGpu}) {
+    CheckpointIdentity identity = RunIdentity();
+    identity.kind = kind;
+    ASSERT_TRUE(WriteCheckpoint(path, identity, AFrame()).has_value());
+    std::filesystem::resize_file(path, std::filesystem::file_size(path) - 16);
+
+    const auto read = ReadCheckpointKind(path);
+
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_EQ(*read, kind);
+  }
+}
+
+// A checkpoint of another build may not say its kind, and gives none. A file
+// that is no checkpoint, or names an unknown kind, is an error.
+TEST(CheckpointFileTest, ReadsNoKindOfDeviceWhereNoneCanBeTold) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  WriteOnePart(path, 0, "", kColorConfig, std::nullopt);
+  const auto silent = ReadCheckpointKind(path);
+  ASSERT_TRUE(silent.has_value()) << silent.error().message();
+  EXPECT_FALSE(silent->has_value());
+
+  WriteOnePart(path, 0, "", kColorConfig, "tpu");
+  const auto unknown = ReadCheckpointKind(path);
+  ASSERT_FALSE(unknown.has_value());
+  EXPECT_TRUE(unknown.error().message().contains("'tpu'"))
+      << unknown.error().message();
+
+  std::ofstream(path) << "frame 1001, 4 of 16 passes\n";
+  const auto text = ReadCheckpointKind(path);
+  ASSERT_FALSE(text.has_value());
+  EXPECT_EQ(text.error().code(), ErrorCode::kUnavailable);
 }
 
 // RemoveCheckpoint removes the checkpoint and its temporary file, and keeps

@@ -58,6 +58,8 @@ Public headers (`include/umbra/coordinator/checkpoint/`):
   - `CanonicalScenePath` gives every spelling of a scene's path the same path.
 - `resume.h` owns how a run goes on.
   - `ReadCheckpoint` reads the file.
+  - `ReadCheckpointKind` reads the kind of device alone, from the header.
+    `umbra render --dry-run` calls it.
   - `CheckSameRun` compares the run's identity in the file with the one now.
   - `FirstFrameToRender` finds the frame in progress among the frames to render.
 

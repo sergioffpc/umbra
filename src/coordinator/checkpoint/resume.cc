@@ -23,6 +23,9 @@
 // 5. Look for the frame in progress among the frames to render, from the first
 //    on.
 //
+// ReadCheckpointKind takes one figure of step 2 alone, the kind of device, and
+// reads no pixel.
+//
 // The file may be damaged, or not be umbra's at all. So the code refuses a
 // header whose texts do not read as the layout says.
 
@@ -532,6 +535,17 @@ std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
     }
   }
   return *std::move(stored);
+}
+
+std::expected<std::optional<contract::metric::DeviceKind>, Error>
+ReadCheckpointKind(std::string_view path) {
+  const auto part = base::bridge::oiio::ReadFirstPartHeader(path);
+  if (!part.has_value()) {
+    return std::unexpected(part.error());
+  }
+  return KindOf(*part).transform_error([path](const std::string& reason) {
+    return NotACheckpoint(path, reason);
+  });
 }
 
 std::expected<void, Error> CheckSameRun(const StoredCheckpoint& stored,

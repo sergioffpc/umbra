@@ -18,13 +18,16 @@ What the invocations print is in files instead (penumbra.engine.output).
 penumbra.models says what a job, a task and an invocation are. Times are
 seconds since the epoch, the start of 1970 in UTC.
 
-The order of the queue. The engine sorts the queued tasks by three columns,
-and the first one is the next to run (penumbra.engine.farm):
+The order of the queue. For each host that asks, the engine sorts the queued
+tasks by four columns, and the first one is the next to run
+(penumbra.engine.farm):
 
-1. the id of the job, so that the oldest job comes first;
-2. ``front``, 1 before 0, so that a task that ran and has to go on comes
+1. ``device_kind`` of the job. A host with a GPU gets the tasks of GPU jobs
+   first, and one without a GPU gets none of them;
+2. the id of the job, so that the oldest job comes first;
+3. ``front``, 1 before 0, so that a task that ran and has to go on comes
    first of its job;
-3. ``position``, the order of the job's frames.
+4. ``position``, the order of the job's frames.
 
 The types of the columns. The tables are the same in SQLite, PostgreSQL and
 MariaDB (penumbra.engine.database), so each type has to suit the three:
@@ -64,6 +67,14 @@ jobs = sa.Table(
     sa.Column("settings", sa.Text, nullable=True),
     sa.Column("root", sa.Text, nullable=False),
     sa.Column("image", sa.Text, nullable=False),
+    # A penumbra.models.DeviceKind. The default is the kind of the jobs that
+    # are there when the migration adds the column.
+    sa.Column(
+        "device_kind",
+        sa.String(INDEXED),
+        nullable=False,
+        server_default="cpu",
+    ),
     sa.Column("submitted", sa.Double, nullable=False),
     # When the job finished. Null while a task is queued or running.
     sa.Column("finished", sa.Double, nullable=True),

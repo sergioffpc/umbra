@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The file in memory of fuzz/memory_exr.h, and the bridge's two functions
+// The file in memory of fuzz/memory_exr.h, and the bridge's three functions
 // over it. The reader takes each field from the front of the bytes left. The
 // reader fails as a whole when one field is missing. It never makes room for
 // more pixels than the bytes left hold. So whatever the parser allocates
@@ -305,6 +305,21 @@ std::expected<std::vector<ExrReadPart>, core::Error> ReadMultipartExr(
     parts.push_back(*std::move(part));
   }
   return parts;
+}
+
+std::expected<ExrReadPart, core::Error> ReadFirstPartHeader(
+    std::string_view file) {
+  auto parts = ReadMultipartExr(file);
+  if (!parts.has_value()) {
+    return std::unexpected(parts.error());
+  }
+  if (parts->empty()) {
+    return std::unexpected(
+        core::Error(core::ErrorCode::kUnavailable,
+                    std::format("cannot read '{}': it has no part", file)));
+  }
+  parts->front().pixels.clear();
+  return std::move(parts->front());
 }
 
 std::expected<ExrWritten, core::Error> WriteMultipartExr(

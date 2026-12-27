@@ -16,6 +16,13 @@ write the same file. The task has the name of its run directory:
 - ``1-8`` renders frames 1 to 8;
 - ``1-15x2`` renders every second frame from 1 to 15.
 
+A kind of device. umbra renders on CPUs or on GPUs, and never on both in one
+run. The two do not render quite alike, for example at the edge of a curve, so
+an animation of both could flicker. So a job has one kind, which its user
+chooses and which never changes. Every invocation of the job renders on that
+kind, also one that goes on with the work of another
+(docs/adr/0089-a-penumbra-job-uses-one-kind-of-device.md).
+
 An invocation. An invocation is one process of umbra that renders a task on
 a host. Most tasks need one. But a task may be suspended and go on later, or
 fail and be tried again, or lose its host. Each time, another invocation
@@ -63,6 +70,13 @@ import pydantic
 
 # The docstrings and the descriptions of the public models are not only for
 # the reader of this file: the engine shows them in its OpenAPI document.
+
+
+class DeviceKind(enum.StrEnum):
+    """The kind of device that a job renders on, in umbra's own words."""
+
+    CPU = "cpu"
+    GPU = "gpu"
 
 
 class TaskState(enum.StrEnum):
@@ -217,6 +231,11 @@ class JobSubmission(Model):
         description="umbra's release image, pinned by digest:"
         " <repository>@sha256:<digest>.",
     )
+    device_kind: DeviceKind = pydantic.Field(
+        default=DeviceKind.CPU,
+        description="The kind of device that every task of the job renders"
+        " on. Only a host with a GPU takes a task of a GPU job.",
+    )
     tasks: list[TaskSubmission] = pydantic.Field(
         min_length=1, description="Its tasks, in the order of their frames."
     )
@@ -251,7 +270,13 @@ class JobView(Model):
     settings: str | None
     root: str
     image: str
+    device_kind: DeviceKind = pydantic.Field(
+        description="The kind of device that its tasks render on."
+    )
     state: JobState
+    waits: str | None = pydantic.Field(
+        description="Why no host can take its queued tasks, if none can."
+    )
     submitted: float = pydantic.Field(description="Seconds since the epoch.")
     finished: float | None = pydantic.Field(
         description="When its last active task ended, in seconds since the"
@@ -296,7 +321,10 @@ class HostView(Model):
         description="The task it runs, <job>/<task>, if any."
     )
     cpus: int
-    gpus: int
+    gpus: int = pydantic.Field(
+        description="The GPUs that umbra can use on it. 0 until its agent has"
+        " asked umbra."
+    )
     memory: int = pydantic.Field(description="In bytes.")
     version: str
     reason: str | None = pydantic.Field(
@@ -337,21 +365,26 @@ class Introduction(Model):
     host: str = pydantic.Field(min_length=1, max_length=255)
     version: str
     cpus: int
-    gpus: int
+    gpus: int = pydantic.Field(
+        description="The GPUs that umbra can use, as far as the agent knows."
+        " 0 before umbra has said."
+    )
     memory: int
 
 
 class Welcome(Model):
     """The engine's answer to an introduction: what the agent needs.
 
-    It holds the heartbeat period H, the fencing F, the grace period and
-    the farm's mounts.
+    It holds the heartbeat period H, the fencing F, the grace period, the
+    farm's mounts and the farm's umbra image, in which the agent asks umbra
+    for the host's GPUs.
     """
 
     heartbeat: float
     fence: float
     grace: float
     mounts: list[str]
+    image: str
 
 
 class Heartbeat(Model):
@@ -371,6 +404,11 @@ class Heartbeat(Model):
     output: list[str] = []
     missing: list[str] = pydantic.Field(
         default=[], description="The farm's mounts the host lacks."
+    )
+    gpus: int | None = pydantic.Field(
+        default=None,
+        description="The GPUs that umbra can use on the host. None leaves the"
+        " count that the engine has.",
     )
 
 
@@ -407,6 +445,10 @@ class Assignment(Model):
     job: int
     task: str
     image: str
+    device_kind: DeviceKind = pydantic.Field(
+        description="The kind of its job. The container of a GPU one gets the"
+        " host's GPUs."
+    )
     arguments: list[str] = pydantic.Field(
         description="The arguments of umbra in the container."
     )

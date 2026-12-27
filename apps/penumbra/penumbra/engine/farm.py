@@ -47,6 +47,15 @@ has tasks 1-8, 9-16 and 17-24, and job 13 has task 1-4:
     the host of 1-8 is lost:
                    1-8   17-24  │  1-4
 
+Two kinds of device. A job renders on CPUs or on GPUs, as its user chose
+(penumbra.models). A host tells how many GPUs umbra can use on it. A host
+without one takes the tasks of CPU jobs only. A host with one or more takes
+those of GPU jobs first, whatever the age of the jobs, since no other host can.
+It takes one of a CPU job when no task of a GPU job waits. Within a kind, the
+order is the one above. A task never changes its kind. So a GPU job waits for a
+host with a GPU, even while other hosts are free. When no enabled host has one,
+the job's view says so.
+
 A task whose render was cut short goes first of its job, so that what was
 begun is finished first. That is a task that was suspended, or that was lost,
 or whose host had a fault. A task that failed, and gets a retry, goes
@@ -277,6 +286,7 @@ class Farm:
                     settings=job.settings,
                     root=job.root,
                     image=job.image,
+                    device_kind=job.device_kind,
                     submitted=now,
                     finished=None,
                 )
@@ -553,7 +563,8 @@ class Farm:
         disabled or quarantined stays so.
 
         Returns:
-            The farm's times and mounts, which the agent follows.
+            The farm's times and mounts, which the agent follows, and its
+            image, in which the agent asks umbra for the host's GPUs.
 
         Raises:
             Conflict: The agent is of another version than the engine.
@@ -604,11 +615,14 @@ class Farm:
             fence=self._config.fence,
             grace=self._config.grace,
             mounts=list(self._config.mounts),
+            image=self._config.image,
         )
 
     def heartbeat(self, beat: models.Heartbeat) -> models.HeartbeatAnswer:
         """Records an agent's heartbeat and its invocation's new output.
 
+        The heartbeat also gives the count of the host's GPUs, once umbra has
+        said it.
         An invocation that the host says it does not have ends as lost. The
         answer carries what the engine wants of the agent. It says whether to
         stop the invocation, how many lines of its output the engine holds,
@@ -623,7 +637,11 @@ class Farm:
             c.execute(
                 schema.hosts.update()
                 .where(schema.hosts.c.id == host.id)
-                .values(last_seen=self._clock(), missing=",".join(beat.missing))
+                .values(
+                    last_seen=self._clock(),
+                    missing=",".join(beat.missing),
+                    gpus=host.gpus if beat.gpus is None else beat.gpus,
+                )
             )
             stop, lines = False, 0
             if beat.invocation is not None:
@@ -648,12 +666,12 @@ class Farm:
             )
 
     def take(self, name: str) -> models.Assignment | None:
-        """Hands a host the first task of the queue, if the host takes work.
+        """Hands a host the first task of the queue that it can render.
 
         Returns:
             The invocation to run. None when the host is disabled,
             quarantined, lacks a mount or runs a task already, or when the
-            queue is empty.
+            queue holds no task for a host of its devices.
 
         Raises:
             NotFound: The host has not introduced itself.
@@ -664,17 +682,7 @@ class Farm:
                 return None
             if self._running_on(c, host.id) is not None:
                 return None
-            task = c.execute(
-                sa.select(schema.tasks, schema.jobs.c.image)
-                .join(schema.jobs)
-                .where(schema.tasks.c.state == models.TaskState.QUEUED)
-                .order_by(
-                    schema.jobs.c.id,
-                    schema.tasks.c.front.desc(),
-                    schema.tasks.c.position,
-                )
-                .limit(1)
-            ).first()
+            task = self._next_task(c, host)
             if task is None:
                 return None
             job = self._job_row(c, task.job_id)
@@ -702,16 +710,41 @@ class Farm:
                 invocation=invocation,
                 job=task.job_id,
                 task=task.name,
-                image=task.image,
+                image=job.image,
+                device_kind=models.DeviceKind(job.device_kind),
                 arguments=frames.render_arguments(
                     job.scene,
                     job.root,
                     job.settings,
+                    job.device_kind,
                     task.first,
                     task.last,
                     task.step,
                 ),
             )
+
+    def _next_task(self, c: sa.Connection, host: sa.Row) -> sa.Row | None:
+        """Returns the queued task that a host takes next, if there is one.
+
+        A host with a GPU takes the tasks of GPU jobs first. One without takes
+        none of them.
+        """
+        on_gpus = schema.jobs.c.device_kind == models.DeviceKind.GPU
+        query = (
+            sa.select(schema.tasks)
+            .join(schema.jobs)
+            .where(schema.tasks.c.state == models.TaskState.QUEUED)
+            .order_by(
+                sa.case((on_gpus, 0), else_=1),
+                schema.jobs.c.id,
+                schema.tasks.c.front.desc(),
+                schema.tasks.c.position,
+            )
+            .limit(1)
+        )
+        if host.gpus == 0:
+            query = query.where(sa.not_(on_gpus))
+        return c.execute(query).first()
 
     def report(self, report: models.Report) -> models.Acknowledgement:
         """Records how an invocation ended, and decides its task's state.
@@ -1213,6 +1246,7 @@ class Farm:
             ).scalars()
         ]
         counts = collections.Counter(states)
+        state = job_state(states)
         return models.JobView(
             id=row.id,
             name=row.name,
@@ -1221,7 +1255,9 @@ class Farm:
             settings=row.settings,
             root=row.root,
             image=row.image,
-            state=job_state(states),
+            device_kind=models.DeviceKind(row.device_kind),
+            state=state,
+            waits=self._waits(c, row, state),
             submitted=row.submitted,
             finished=row.finished,
             tasks=len(states),
@@ -1229,6 +1265,31 @@ class Farm:
             failed=counts[models.TaskState.FAILED]
             + counts[models.TaskState.CANCELLED],
         )
+
+    def _waits(
+        self, c: sa.Connection, row: sa.Row, state: models.JobState
+    ) -> str | None:
+        """Returns why no host can take a job's queued tasks, if none can.
+
+        That is a queued GPU job while no enabled host has a GPU that umbra
+        can use.
+        """
+        if (
+            state != models.JobState.QUEUED
+            or row.device_kind != models.DeviceKind.GPU
+        ):
+            return None
+        host = c.execute(
+            sa.select(schema.hosts.c.id)
+            .where(
+                schema.hosts.c.state == models.HostState.ENABLED,
+                schema.hosts.c.gpus > 0,
+            )
+            .limit(1)
+        ).first()
+        if host is not None:
+            return None
+        return "no enabled host has a GPU that umbra can use"
 
     def _task_view(self, c: sa.Connection, row: sa.Row) -> models.TaskView:
         """Returns the view of a task's row."""

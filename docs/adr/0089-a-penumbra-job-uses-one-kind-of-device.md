@@ -1,6 +1,6 @@
 # A penumbra job uses one kind of device
 
-This decision revises three others:
+This decision revises four others:
 
 - docs/adr/0054-penumbra-is-umbras-render-farm-manager.md. A job has a kind of
   device, and a host takes only the tasks whose kind it has. Any host may no
@@ -9,8 +9,9 @@ This decision revises three others:
   rendered on the other kind of device is refused.
 - docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md. The kind of device is part
   of a run's identity. A run may still resume on other devices of its kind.
-
-It is decided and not built.
+- docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md. Only the
+  container of a GPU job's task gets the host's GPUs. The agent also runs a
+  container of its own, in which umbra counts the GPUs.
 
 ## Why
 
@@ -34,8 +35,8 @@ only more slowly. That no longer holds. A run on GPUs cannot start on such a hos
   task then uses every device of that kind on its host. `penumbra render` refuses
   the name of one device, such as `gpu0`, since the hosts of a farm differ. It
   refuses `none` too, since a task renders on its own host.
-- **A host takes only what it can render.** Each agent already tells the engine how
-  many GPUs its host has:
+- **A host takes only what it can render.** Each agent tells the engine how many
+  GPUs of its host umbra can use:
 
   | Host | Takes |
   | --- | --- |
@@ -43,16 +44,27 @@ only more slowly. That no longer holds. A run on GPUs cannot start on such a hos
   | with a GPU | tasks of GPU jobs first; tasks of CPU jobs when no task of a GPU job waits |
 
   Within a kind, the queue stays first in, first out.
+- **umbra counts the GPUs.** The agent runs `umbra devices --json` in a container of
+  the farm's image, with the host's GPUs, and counts the GPUs of the answer. The
+  engine tells the agent which image that is. A host that shows no NVIDIA device
+  file has 0 GPUs, and asks nothing. Until the answer comes, the host has 0 GPUs and
+  takes CPU tasks, so its heartbeats never wait for a download. When the question
+  fails, the agent logs why and asks again a minute later. The agent does not judge a
+  GPU itself, since only umbra knows what it needs.
 - **A CPU job uses only the CPUs of a host with GPUs.** Its container is not given
   the GPUs.
 - **A host still runs one task at a time**, whatever its kind.
 - **A job for GPUs waits for a host with a GPU**, and never moves to CPUs. When no
   enabled host has one, `penumbra status` says that the job waits for it.
 - **A run directory keeps its kind.** A frame's stats file names the devices that
-  rendered it, and a checkpoint holds the kind of its run. `penumbra render` reads
-  both. It refuses a job when one of its run directories holds work of the other
-  kind, and names the directory. So a job that was stopped on GPUs cannot go on
-  with CPUs. To change the kind, submit the scene with another `--root`.
+  rendered it, and `penumbra render` reads them there. A checkpoint holds the kind
+  of its run, in a format that is umbra's own. So `umbra render --dry-run` gives the
+  kind of each checkpoint in the settings' directory, which it reads from the
+  header. A damaged checkpoint has no kind there, and does not fail the dry run. The
+  run that resumes from it says what is wrong. `penumbra render` refuses a job when
+  one of its run directories holds work of the other kind, and names the directory.
+  So a job that was stopped on GPUs cannot go on with CPUs. To change the kind,
+  submit the scene with another `--root`.
 
 ```text
  job 12, for GPUs  ──▶  gpu01, gpu02
@@ -86,7 +98,10 @@ only more slowly. That no longer holds. A run on GPUs cannot start on such a hos
   The hosts without a GPU go on with it. On a farm where every host has a GPU, that
   CPU job waits until no GPU task is left in the queue.
 - A host may have a GPU that umbra cannot use, since it is too old or its driver is.
-  Such a host must not fail the tasks of GPU jobs one after another, so the agent
-  has to count only the GPUs that umbra can use.
-- The engine's database gains the kind of each job, and its HTTP API takes it with a
+  Such a host counts 0 GPUs, and takes CPU tasks.
+- A host with a GPU takes a CPU task first if the answer of umbra comes after the
+  first request for work. GPU tasks wait on that host until the CPU task ends.
+- An agent counts the GPUs once, as it starts. After a change of a GPU or its
+  driver, someone restarts the agent.
+- The engine's database holds the kind of each job, and its HTTP API takes it with a
   submission.

@@ -326,6 +326,13 @@ struct ExrReadPart {
 [[nodiscard]] std::expected<std::vector<ExrReadPart>, core::Error>
 ReadMultipartExr(std::string_view file);
 
+// Reads the first part of the OpenEXR file `file` as ReadMultipartExr does, but
+// for its pixels: `pixels` is empty. So it reads a few kilobytes of a file of
+// any size. Fails as ReadMultipartExr does. A file whose pixels are damaged
+// does not fail, since nothing looks at them.
+[[nodiscard]] std::expected<ExrReadPart, core::Error> ReadFirstPartHeader(
+    std::string_view file);
+
 // The SHA-1 digest of `bytes`, as 40 hex digits. Two contents that differ by
 // accident do not share a digest. A person who sets out to make two contents
 // with the same SHA-1 can do so. So a digest finds a wrong copy, and not a

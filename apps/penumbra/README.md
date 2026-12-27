@@ -19,8 +19,11 @@ These words name the parts of a farm:
   into tasks. Each task is one run of `umbra render --frames=a..b`, which
   writes into a directory of its own, its **run directory**.
 - A **host** is a machine that renders. It runs one task at a time.
+- The **kind of device** of a job is CPU or GPU. All its tasks render on that
+  kind.
 - The **engine** is the one program that holds the farm's queue. The oldest
-  job goes first, and its tasks go in the order of their frames.
+  job goes first, and its tasks go in the order of their frames. A host with
+  a GPU renders the GPU jobs before the CPU jobs.
 - An **agent** is the program on each host that asks the engine for tasks and
   runs them.
 - An **invocation** is one time that a host runs a task. A task that is
@@ -81,7 +84,8 @@ Release. In this manual, `X.Y.Z` stands for the version.
   rootless: it runs without the rights of an administrator. A host with GPUs
   also needs the NVIDIA driver, and a file that tells podman how to give the
   GPUs to a container:
-  `sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`.
+  `sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`. A host
+  without a GPU renders CPU jobs only.
 - **A database**, for the queue. The default is a file of SQLite, which the
   engine makes in its volume. The engine can also use a database on a server
   of PostgreSQL or MariaDB (see [Choosing the database](#choosing-the-database)).
@@ -299,16 +303,28 @@ podman run -d --name penumbra-agent --restart=always --network=host \
   agent's, in the podman of the farm's user.
 - The other `-v` options give the agent the farm's mounts. The agent takes no
   work if it does not see one, so name each mount of `engine.toml`.
-- `--device` shows the agent the host's GPUs. If the agent sees a GPU, the
-  tasks get them all. Leave the option out on a host without a GPU.
+- `--device` shows the agent the host's GPUs. The tasks of GPU jobs get them
+  all, and those of CPU jobs get none. Leave the option out on a host without a
+  GPU.
 - `--user=0:0` runs the agent as root. With rootless podman, root inside a
   container is the farm's user outside it. The tasks run so too, and the files
   that they write belong to the farm's user.
 
 The host joins the farm as its agent starts. `penumbra host` then shows it.
 
+**The GPUs.** umbra cannot use every GPU: one may be too old, or its driver may
+be. So an agent that sees a GPU asks umbra which ones it can use. It runs
+`umbra devices --json` in the farm's umbra image, in a container named
+`penumbra-question` that it removes afterwards. Until umbra has answered, the
+host counts as one without a GPU, and takes the tasks of CPU jobs. The first
+answer may take a while, since the host downloads the image for it. `GPUS` in
+`penumbra host` shows the count. If it is lower than you expect,
+`podman logs penumbra-agent` says why. If the question itself fails, the agent
+asks again a minute later. Once umbra has answered, the agent asks again only
+when it restarts. So restart the agent after you change a GPU or its driver.
+
 The agent also frees the host's disk: it removes the umbra images that no
-unfinished job uses.
+unfinished job uses. It keeps the farm's own.
 
 To stop an agent, give it the grace period:
 
@@ -364,6 +380,9 @@ The options are:
   and the directory that the run directories go into. Without `--root`, that
   is `output` in the current directory, which then has to be on a mount of the
   farm;
+- `--devices`, the kind of device that the job renders on: `all,cpu`, the
+  default, or `all,gpu`. A task uses every device of that kind on its host.
+  Any other value of umbra's is refused, since the hosts of a farm differ;
 - `--chunk`, the frames of a task, 1 by default. With small tasks, the last
   frames of a job spread over many hosts. But every task loads the scene
   again, so a scene that takes long to load wants larger ones;
@@ -402,6 +421,27 @@ mistake shows now and not hours later on a host:
    it holds, and remove it to render the task again.
 6. It queues the tasks that are left. The engine refuses a job if one of its
    run directories belongs to a job that is still in the queue.
+
+**The kind of device.** CPUs and GPUs do not render quite alike, for example
+at the edge of a hair, and an animation with both could flicker. So a job has
+one kind, which never changes. If a task is interrupted, it goes on with the
+same kind.
+
+| Host | Takes |
+| --- | --- |
+| without a GPU that umbra can use | tasks of CPU jobs |
+| with one | tasks of GPU jobs first; those of CPU jobs when no task of a GPU job waits |
+
+A GPU job waits for a host with a GPU, and never moves to CPUs.
+
+penumbra also refuses a job if one of its run directories holds work of the
+other kind: a checkpoint, or a frame, also of a completed task. The message
+names each such directory, and its kind. Either go on with the other
+`--devices`, or render into another `--root`:
+
+```text
+penumbra: the job is refused, since it renders on CPU devices: the run directory '/mnt/renders/shot010/final/9-16' holds work of GPU devices. Go on with --devices=all,gpu, or render into another --root
+```
 
 If every task is completed already, penumbra says so and queues nothing.
 
@@ -465,12 +505,19 @@ penumbra log -f 12         # job 12's output as it comes; every job without one
 ```
 
 `penumbra status` shows how many tasks of each job are done, out of all, and
-how many have failed or were cancelled. Here job 12 has 24 frames, 8 per
-task:
+how many have failed or were cancelled. `KIND` is the job's kind of device. Here
+job 12 has 24 frames, 8 per task:
 
 ```text
-JOB  NAME           USER  STATE    DONE  FAILED
-12   shot010/final  ana   running  1/3   0
+JOB  NAME           USER  KIND  STATE    DONE  FAILED
+12   shot010/final  ana   gpu   running  1/3   0
+```
+
+If a GPU job waits, and no enabled host has a GPU that umbra can use, a line
+below the table says so:
+
+```text
+job 13 waits: no enabled host has a GPU that umbra can use
 ```
 
 For one job, it shows each task with the host that ran it last. `ATTEMPTS`
@@ -509,11 +556,12 @@ period, podman ends it at once. The task then resumes from its last periodic
 checkpoint. If the host still downloads the image, umbra does not start.
 penumbra deletes nothing.
 
-To resume the job, render it again with the same options and the same
-`--chunk`. These give the same run directories, and what each holds says
-where its task goes on (see [Rendering a job](#rendering-a-job)). The tasks
-that completed are left out. This also works after a task failed and you
-corrected the cause, and after the engine has forgotten the job.
+To resume the job, render it again with the same options, `--devices` among
+them, and the same `--chunk`. These give the same run directories, and what
+each holds says where its task goes on (see [Rendering a
+job](#rendering-a-job)). The tasks that completed are left out. This also
+works after a task failed and you corrected the cause, and after the engine
+has forgotten the job.
 
 ## Taking a host out
 
@@ -524,7 +572,7 @@ penumbra host enable gpu07     # back in the farm, out of quarantine too
 ```
 
 `penumbra host` shows what each host runs, what it has, and why it takes no
-work:
+work. `GPUS` counts the GPUs that umbra can use:
 
 ```text
 HOST   STATE     TASK     CPUS  GPUS  MEMORY   WHY
@@ -564,7 +612,8 @@ another, with umbra's usage error, exit status 2.
    `podman image inspect --format '{{index .RepoDigests 0}}'`.
 3. `umbra render --dry-run`, in that image and with the farm's mounts at the
    same paths, accepts the scene, the settings and the frames. It prints the
-   parent of the run directories, and the time codes of the frames (see
+   parent of the run directories, the time codes of the frames, and the kind
+   of device of each checkpoint in the run directories (see
    [Checking a render without rendering it](../umbra/README.md#checking-a-render-without-rendering-it)).
 4. The frames are split into tasks of consecutive frames. Each task has the
    name that umbra gives its run directory: `<a>-<b>`, or `<a>-<b>x<step>` if
@@ -573,7 +622,10 @@ another, with umbra's usage error, exit status 2.
 5. The run directory of each task is read as `penumbra render` reads it (see
    [Rendering a job](#rendering-a-job)). Submit the tasks that start or
    resume. Leave out those that are completed. A task whose run directory
-   holds anything else cannot render until the directory is removed.
+   holds anything else cannot render until the directory is removed. No run
+   directory holds work of the other kind of device: `checkpoints` in the
+   line of step 3 gives the kind of a checkpoint, and `kind` in a frame's
+   `stats.<frame>.json`, under `render_nodes` and `devices`, that of the frame.
 
 **Submit the job.** The engine answers 201 with the job, which holds its
 `id`:
@@ -588,6 +640,7 @@ api -X POST -H 'Content-Type: application/json' \
   "settings": null,
   "root": "/mnt/renders",
   "image": "ghcr.io/sergioffpc/umbra@sha256:…",
+  "device_kind": "gpu",
   "tasks": [
     {"name": "1-8", "first": 1, "last": 8, "step": 1,
      "directory": "/mnt/renders/shot010/final/1-8"},
@@ -599,7 +652,8 @@ JSON
 ```
 
 `settings` is the name that `--render-settings` takes. `null` leaves the
-choice to the scene.
+choice to the scene. `device_kind` is `cpu` or `gpu`, and `cpu` if it is left
+out.
 
 **Follow its state and its output:**
 
@@ -612,7 +666,8 @@ api "${PENUMBRA_ENGINE}/api/v1/invocations/31/output" # one's output, as text
 api -N "${PENUMBRA_ENGINE}/api/v1/output?job=12"      # its output as it comes
 ```
 
-The `state` of a job is `queued`, `running`, `completed`, `failed` or
+`waits` in a job says why no host can take its queued tasks, and is `null` when
+one can. The `state` of a job is `queued`, `running`, `completed`, `failed` or
 `stopped`. That of a task may also be `cancelled`. A job with a cancelled
 task, and with none that waits or runs, is `failed`.
 

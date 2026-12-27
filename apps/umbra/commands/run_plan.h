@@ -10,7 +10,8 @@
 //
 // The solution. PlanRun decides all of this first, from the scene's layers and
 // the run directory, and changes nothing. DryRun does the part that does not
-// depend on the run directory, and prints it, for `umbra render --dry-run`.
+// depend on the run directory, and prints it with the kinds of the checkpoints,
+// for `umbra render --dry-run`.
 
 #pragma once
 
@@ -65,12 +66,15 @@ struct RunPlan {
 
 // Runs `umbra render --dry-run` for `request`. DryRun resolves the run as
 // a render does before it renders, and prints DryRunLine on stdout. It
-// writes nothing and creates no directory. It does not look at the run
-// directory, which belongs to whatever runs the render. It starts no
-// render node and claims no cluster. It leaves --devices to the machine
-// that renders. Returns 0 when the render would start. Returns 2, with the
-// error reported, when the run does not resolve. Returns 1 when the
-// libraries fail to initialize or the line fails to serialize.
+// writes nothing and creates no directory. It does not judge the run
+// directory, which belongs to whatever runs the render. It only lists the
+// checkpoints in the run directories of the scene's settings, each with its
+// kind of device, for a render farm to compare with the kind of its job. It
+// starts no render node and claims no cluster. It leaves --devices to the
+// machine that renders. Returns 0 when the render would start. Returns 2, with
+// the error reported, when the run does not resolve. Returns 1 when the
+// libraries fail to initialize, the settings' directory cannot be read or
+// the line fails to serialize.
 [[nodiscard]] int DryRun(const RenderRequest& request);
 
 }  // namespace umbra::commands

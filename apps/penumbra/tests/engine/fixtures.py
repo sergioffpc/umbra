@@ -96,6 +96,7 @@ def job(
     name: str = "shot010",
     frames: tuple[int, ...] = (1, 2, 3),
     root: str = "/mnt/renders",
+    device_kind: models.DeviceKind = models.DeviceKind.CPU,
 ) -> models.JobSubmission:
     """Returns a resolved job of one task per frame."""
     return models.JobSubmission(
@@ -105,6 +106,7 @@ def job(
         settings=None,
         root=root,
         image=IMAGE,
+        device_kind=device_kind,
         tasks=[
             models.TaskSubmission(
                 name=f"{frame}-{frame}",
@@ -153,14 +155,14 @@ class FarmTestCase(unittest.TestCase):
         """Returns the farm's configuration, once self.directory exists."""
         return self.configuration
 
-    def introduce(self, host: str = "h1") -> models.Welcome:
-        """Introduces a host of the engine's version."""
+    def introduce(self, host: str = "h1", gpus: int = 1) -> models.Welcome:
+        """Introduces a host of the engine's version, with so many GPUs."""
         return self.farm.introduce(
             models.Introduction(
                 host=host,
                 version=penumbra.__version__,
                 cpus=32,
-                gpus=1,
+                gpus=gpus,
                 memory=64 << 30,
             )
         )

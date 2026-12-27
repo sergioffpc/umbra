@@ -37,13 +37,26 @@ Why a refusal. The last line holds, for example, for a run that was killed
 before its first checkpoint, or for files that a user put there. To render
 over them could destroy someone's work. So penumbra names the directory, and
 the user decides whether to remove it.
+
+The kind of device. A job renders on CPUs or on GPUs. A run directory with
+work of the other kind refuses the job too, also when its task is completed.
+The two kinds do not render quite alike, so an animation of both could flicker
+(docs/adr/0089-a-penumbra-job-uses-one-kind-of-device.md). Two files tell the
+kind of what is there:
+
+- a stats file names the devices that rendered its frame, each with its kind
+  (apps/umbra/diagnostics.md), and frame_kinds reads it;
+- a checkpoint holds the kind of its run. Only umbra reads a checkpoint, so its
+  dry run gives the kind (penumbra.commands.render).
 """
 
 from collections.abc import Sequence
 import enum
+import json
 import pathlib
 
 from penumbra import frames as frames_module
+from penumbra import models
 
 # The file of a run's checkpoint, as umbra names it.
 CHECKPOINT = "checkpoint"
@@ -83,3 +96,25 @@ def classify(directory: pathlib.Path, time_codes: Sequence[float]) -> TaskStart:
     ):
         return TaskStart.COMPLETED
     return TaskStart.REFUSED
+
+
+def frame_kinds(directory: pathlib.Path) -> set[models.DeviceKind]:
+    """Returns the kinds of device that rendered the frames of a run directory.
+
+    A stats file that cannot be read, or that names no kind, gives none.
+
+    Args:
+        directory: The run directory, which may be missing.
+    """
+    kinds: set[models.DeviceKind] = set()
+    for path in directory.glob("stats*.json"):
+        try:
+            stats = json.loads(path.read_text(encoding="utf-8"))
+            kinds |= {
+                models.DeviceKind(device["kind"])
+                for node in stats["render_nodes"]
+                for device in node["devices"]
+            }
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return kinds

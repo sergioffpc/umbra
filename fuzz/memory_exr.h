@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// One file in memory, behind two functions of the OpenImageIO bridge. A
-// checkpoint is written and read through those two, WriteMultipartExr and
-// ReadMultipartExr (include/umbra/base/bridge/oiio/oiio.h). memory_exr.cc
-// defines them instead of the bridge. So the fuzz targets link neither
+// One file in memory, behind three functions of the OpenImageIO bridge. A
+// checkpoint is written and read through those three, WriteMultipartExr,
+// ReadMultipartExr and ReadFirstPartHeader
+// (include/umbra/base/bridge/oiio/oiio.h). memory_exr.cc defines them instead
+// of the bridge. So the fuzz targets link neither
 // OpenImageIO nor OpenEXR. OSS-Fuzz fuzzes OpenEXR's own decoding.
 //
 // What umbra parses of a checkpoint starts where the bridge ends, at the

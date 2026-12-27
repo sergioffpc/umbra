@@ -43,6 +43,7 @@
 // 2. Take each part's name, windows and channel names. Take the attributes of
 //    its header that are strings, integers, doubles or made of floats.
 // 3. Read every channel of the part as floats, interleaved as written.
+//    ReadFirstPartHeader leaves this step out, and stops at the first part.
 
 #include "umbra/base/bridge/oiio/oiio.h"
 
@@ -416,22 +417,28 @@ std::vector<ExrReadAttribute> ReadAttributesOf(const OIIO::ImageSpec& spec) {
   return attributes;
 }
 
-// Reads the part `part` of `input`, with its pixels as floats. `input` is
-// open on `file`, and already sought to the part.
-std::expected<ExrReadPart, Error> ReadPart(OIIO::ImageInput& input,
-                                           std::string_view file, int part) {
-  const OIIO::ImageSpec& spec = input.spec();
-  ExrReadPart read{
+// The part that `spec` describes, without its pixels.
+ExrReadPart HeaderPartOf(const OIIO::ImageSpec& spec) {
+  return {
       .name = spec.get_string_attribute("name"),
       .resolution = {spec.full_width, spec.full_height},
       .data_origin = {spec.x, spec.y},
       .data_size = {spec.width, spec.height},
       .channels = spec.channelnames,
-      .pixels = std::vector<float>(static_cast<std::size_t>(spec.width) *
-                                   static_cast<std::size_t>(spec.height) *
-                                   static_cast<std::size_t>(spec.nchannels)),
+      .pixels = {},
       .attributes = ReadAttributesOf(spec),
   };
+}
+
+// Reads the part `part` of `input`, with its pixels as floats. `input` is
+// open on `file`, and already sought to the part.
+std::expected<ExrReadPart, Error> ReadPart(OIIO::ImageInput& input,
+                                           std::string_view file, int part) {
+  const OIIO::ImageSpec& spec = input.spec();
+  ExrReadPart read = HeaderPartOf(spec);
+  read.pixels.resize(static_cast<std::size_t>(spec.width) *
+                     static_cast<std::size_t>(spec.height) *
+                     static_cast<std::size_t>(spec.nchannels));
   if (!input.read_image(part, 0, 0, spec.nchannels,
                         OIIO::span<float>(read.pixels))) {
     return std::unexpected(CannotRead(file, input.geterror()));
@@ -634,6 +641,18 @@ std::expected<std::vector<ExrReadPart>, Error> ReadMultipartExr(
       return std::unexpected(input.error());
     }
     return ReadParts(**input, file);
+  } catch (const std::exception& exception) {
+    return std::unexpected(CannotRead(file, exception.what()));
+  }
+}
+
+std::expected<ExrReadPart, Error> ReadFirstPartHeader(std::string_view file) {
+  try {
+    auto input = OpenExr(file);
+    if (!input.has_value()) {
+      return std::unexpected(input.error());
+    }
+    return HeaderPartOf((*input)->spec());
   } catch (const std::exception& exception) {
     return std::unexpected(CannotRead(file, exception.what()));
   }

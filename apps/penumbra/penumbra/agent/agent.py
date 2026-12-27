@@ -18,25 +18,27 @@ The step. The agent repeats one step. After each, it waits H seconds, the
 heartbeat period, 10 by default:
 
 1. **Introduce.** An agent that the engine does not know yet introduces its
-   host: its name, CPUs, GPUs and memory, and the agent's own version. The
-   engine refuses an agent of another version, and the agent then ends. The
-   answer holds what the agent needs: H, the times F and grace that are
-   explained below, and the mounts of the farm. A mount is a directory of a
-   shared disk, which every host sees at the same path.
+   host: its name, CPUs, usable GPUs and memory, and the agent's own version.
+   The engine refuses an agent of another version, and the agent then ends.
+   The answer holds what the agent needs: H, the times F and grace that are
+   explained below, the mounts of the farm, and the farm's image of umbra. A
+   mount is a directory of a shared disk, which every host sees at the same
+   path. Then the agent asks umbra for the GPUs (see "The GPUs" below).
 2. **Report.** The agent asks podman for its containers. For one that ended,
    it sends the last lines of output, then the exit status. If a container
    neither runs nor has an exit status, the agent reports a fault of the host
    instead. Once the engine has acknowledged the report, the agent removes the
    container.
 3. **Beat.** The agent sends its heartbeat, with what umbra printed since the
-   last one, and the mounts that the host lacks. The answer says how much of
-   the output the engine holds (see "A restart" below). It may say to stop
-   the invocation, the one run of umbra that the host has. If its image was
-   still being downloaded, this is also when the agent may start its container
-   (see "A pull" below). The answer also names the invocation that the engine
-   counts on the host (see "A stranded invocation" below). And it lists the
-   images of the jobs that have not finished. The agent removes the other
-   images of the same repositories, to free the disk.
+   last one, the mounts that the host lacks, and the count of its GPUs. The
+   answer says how much of the output the engine holds (see "A restart"
+   below). It may say to stop the invocation, the one run of umbra that the
+   host has. If its image was still being downloaded, this is also when the
+   agent may start its container (see "A pull" below). The answer also names
+   the invocation that the engine counts on the host (see "A stranded
+   invocation" below). And it lists the images of the jobs that have not
+   finished. The agent removes the other images of the same repositories, to
+   free the disk, but keeps the farm's.
 4. **Fence.** If the engine has not answered for more than F seconds, the
    agent stops its invocation.
 5. **Take.** The agent asks for a task, if the host runs none, is not fenced
@@ -44,6 +46,18 @@ heartbeat period, 10 by default:
    the host has it, and starts the container. If either fails, the fault is
    the host's own and not the task's. The agent reports it as such, and the
    engine counts it (penumbra.engine.farm, on quarantine).
+
+The GPUs. The engine gives the task of a GPU job only to a host with a GPU
+that umbra can use, and the agent asks umbra which ones those are
+(penumbra.agent.gpus). It runs ``umbra devices --json`` in a container of the
+farm's image, with the host's GPUs. The download of that image may take long,
+so the question goes on beside the steps. Until umbra answers, the host counts
+0 GPUs, and takes the tasks of CPU jobs. If the question fails, the agent logs
+why, and asks again after RECHECK seconds. Once umbra has answered, the agent
+does not ask again until it restarts. A host that shows no GPU has 0, and the
+agent asks nothing.
+
+Only the container of a GPU job's task gets the host's GPUs.
 
 A pull. The download of an image can take longer than L, the time after which
 the engine takes a silent host for lost. So the download goes on beside the
@@ -150,7 +164,9 @@ What fencing does not cover:
 
 The end. On SIGTERM, the agent shuts down (shutdown): it stops its
 invocation, reports it, and says goodbye. The engine then queues the task
-again without waiting for L. The agent does not wait for a pull to end.
+again without waiting for L. The agent does not wait for a pull to end. If
+umbra has not answered the question of the GPUs yet, the agent removes its
+container.
 """
 
 from collections.abc import Callable
@@ -162,6 +178,7 @@ import penumbra
 from penumbra import exit_status
 from penumbra import models
 from penumbra.agent import engine as engine_module
+from penumbra.agent import gpus as gpus_module
 from penumbra.agent import podman as podman_module
 
 log = logging.getLogger("penumbra.agent")
@@ -174,6 +191,9 @@ DEFAULT_GRACE = 300.0
 # to say that the host has the image already, so the container then starts in
 # the step that took the task.
 PULL_WAIT = 1.0
+# How long the agent waits after a question of the GPUs that failed, before it
+# asks again, in seconds.
+RECHECK = 60.0
 # The fault of an invocation whose container does not run, and has no exit
 # status.
 NO_EXIT_STATUS = (
@@ -188,10 +208,11 @@ class AgentError(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Host:
-    """The host the agent runs on, as the agent introduces it."""
+    """The host the agent runs on."""
 
     name: str
     cpus: int
+    # How many GPUs the host shows. umbra may not be able to use them all.
     gpus: int
     # In bytes.
     memory: int
@@ -219,7 +240,7 @@ class Pulling:
     """The invocation whose image the host downloads. It has no container."""
 
     assignment: models.Assignment
-    pull: podman_module.Pull
+    pull: podman_module.Background[None]
 
 
 class Agent:
@@ -264,6 +285,13 @@ class Agent:
         # The invocation that the engine counts on the host, by its last
         # answer, and that the host does not have.
         self._absent: int | None = None
+        # How many GPUs umbra can use, or None until umbra has said. A host
+        # that shows none needs no question.
+        self._gpus: int | None = None if host.gpus else 0
+        # The question of the GPUs, while umbra has not answered it.
+        self._question: podman_module.Background[str] | None = None
+        # When the agent may ask, by its clock.
+        self._ask_from = clock()
         # The repositories whose images the agent may remove.
         self._repositories: set[str] = set()
 
@@ -300,6 +328,7 @@ class Agent:
                 for mount in self._welcome.mounts
                 if not self._exists(mount)
             ]
+            self._ask_for_gpus()
         self._report_exited()
         if self._welcome is not None:
             self._beat()
@@ -314,6 +343,11 @@ class Agent:
         reached, the container stays. The host's next agent reports it. An
         invocation whose image is still being downloaded never starts.
         """
+        if self._question is not None:
+            try:
+                self._podman.remove(podman_module.QUESTION_CONTAINER)
+            except podman_module.PodmanError as error:
+                log.warning("cannot end the question of the GPUs: %s", error)
         if self._pulling is not None:
             self._cut_short()
         if self._current is not None and not self._current.stopped:
@@ -343,7 +377,7 @@ class Agent:
                     host=self._host.name,
                     version=penumbra.__version__,
                     cpus=self._host.cpus,
-                    gpus=self._host.gpus,
+                    gpus=self._gpus or 0,
                     memory=self._host.memory,
                 )
             )
@@ -354,6 +388,39 @@ class Agent:
             raise AgentError(error.message) from error
         self._reached()
         log.info("introduced %s to the engine", self._host.name)
+
+    def _ask_for_gpus(self) -> None:
+        """Asks umbra how many GPUs it can use, or looks for its answer.
+
+        It does nothing once umbra has answered. It never waits, since the
+        heartbeats go on meanwhile.
+        """
+        if self._gpus is not None:
+            return
+        if self._question is None:
+            if self._clock() < self._ask_from:
+                return
+            self._question = self._podman.ask(
+                self._welcome.image, gpus_module.ARGUMENTS
+            )
+        try:
+            if not self._question.wait(0):
+                return
+            answer = gpus_module.read(self._question.result)
+        except (podman_module.PodmanError, ValueError) as error:
+            self._question = None
+            self._ask_from = self._clock() + RECHECK
+            log.warning(
+                "cannot ask umbra for the host's GPUs, so the host takes CPU"
+                " jobs only: %s",
+                error,
+            )
+            return
+        self._question = None
+        self._gpus = answer.usable
+        log.info("umbra can use %d GPUs of the host", answer.usable)
+        for reason in answer.reasons:
+            log.warning("umbra cannot use a GPU: %s", reason)
 
     def _report_exited(self) -> None:
         """Reports each container that does not run, and adopts a running one.
@@ -521,6 +588,7 @@ class Agent:
                 absent=self._absent,
                 output=lacking,
                 missing=self._missing,
+                gpus=self._gpus or 0,
             )
         )
         if running is not None:
@@ -684,7 +752,7 @@ class Agent:
                 assignment.image,
                 assignment.arguments,
                 self._welcome.mounts,
-                self._host.gpus > 0,
+                assignment.device_kind == models.DeviceKind.GPU,
             )
         except podman_module.PodmanError as error:
             self._fault(assignment, f"cannot start its container: {error}")
@@ -769,7 +837,8 @@ class Agent:
 
         The agent touches only the repositories of images that it was given
         to run, or that an unfinished job uses. Other images of the host's
-        user stay. So does the image of the host's invocation.
+        user stay. So do the image of the host's invocation, and that of the
+        farm, in which the agent asks for the GPUs.
 
         Args:
             active: The images of the unfinished jobs, by digest.
@@ -784,12 +853,14 @@ class Agent:
         }
         try:
             images = self._podman.images()
+            farm = self._podman.digest(self._welcome.image)
         except podman_module.PodmanError:
             return
         for image in images:
             if (
                 podman_module.repository_of(image) in self._repositories
                 and image not in keep
+                and image.rpartition("@")[2] != farm
             ):
                 try:
                     self._podman.remove_image(image)
