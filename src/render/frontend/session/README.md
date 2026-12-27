@@ -17,7 +17,9 @@ after the first converts only what changed since the frame before.
 2. The render node commits the frame (`Session::CommitFrame`). Each device copies
    what changed into its own memory, and begins to render.
 3. The host syncs the next frame meanwhile, so that the devices do not wait for
-   it (`docs/adr/0036-frames-render-one-after-another.md`).
+   it (`docs/adr/0036-frames-render-one-after-another.md`). A guided frame's
+   devices first trace its learning phase, then take its guiding field
+   (`include/umbra/contract/pass/learning.h`).
 4. The render node finishes the frame (`Session::FinishFrame`), once every device
    is done with it.
 
@@ -34,7 +36,9 @@ built as the bridges are, with RTTI and exceptions
 (`docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md`). No exception and
 no OpenUSD type leaves it. It catches every exception at the render delegate's
 edge (`include/umbra/render/frontend/delegate/edge.h`). It opens the stage
-through the OpenUSD bridge, `bridge::usd`.
+through the OpenUSD bridge, `bridge::usd`. It reads a learning phase's guiding
+field through `guiding`, of the render backend, with the largest κ that the
+Open PGL bridge, `bridge::openpgl`, says Open PGL writes.
 
 The module is the top of the render frontend, and joins its other parts:
 
@@ -82,6 +86,10 @@ Sources (`src/render/frontend/session/`):
       (`kResourceExhausted`). The device sits out every later frame, and gets no
       change set and no pass. A GPU that fails as it renders sits out every later
       frame too. Its frames count it as sat out.
+  - `learning_render.h`: the learning phase of a guided frame on the render
+    node's devices. The devices take the units of a round from one counter,
+    trace them (`Device::Learn`), and send their light samples. Then each
+    device takes the frame's field, or none, before its first product.
 - Debug lines:
   - `device_lines.h`: the debug lines that break a phase down by device,
     such as each device's commit.

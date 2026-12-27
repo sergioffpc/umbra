@@ -770,8 +770,10 @@ image that it computes there too, in its **device film**:
   counts it with its film, and keeps it fixed until the next commit drops it. A
   GPU device ignores it. The frame pipeline asks for the field after the commit
   is counted, so a device may wait for it while the host syncs the next frame
-  (`ProductEvents::Guide`). The render frontend hands no field over, so every
-  frame renders unguided.
+  (`ProductEvents::Guide`). The render frontend's learning render
+  (`src/render/frontend/session/learning_render.h`) answers it: it traces the
+  frame's learning phase on the devices that the render node's guidance asks
+  for (`Device::Learn`), then hands each device the frame's field, or none.
 
 **The film** (`include/umbra/contract/film/film_layout.h`) holds the mean of
 each pixel's samples, and how many they are. Its first plane is the count
@@ -2172,6 +2174,14 @@ The two exchange few things:
    kFrame: the products of N      ────►  commit N on each device;
                                            sync N+1 meanwhile
                                   ◄────  kCommitted: the devices that fit
+   a guided frame, with the own
+   render node only:
+   kLearn: round 0, the cameras   ────►  trace the small images
+                                  ◄────  kSamples … : light samples
+   train; kField … ; kLearn: 1    ────►  trace again, guided
+                                  ◄────  kSamples …
+   train; kField … to every
+     render node                  ────►  hold the field
                                   ◄────  kBlockRequest: more passes
    kBlock: passes, and T          ────►  render them
                                   ◄────  kFilmReady: a partial film is due
@@ -2192,6 +2202,18 @@ The two exchange few things:
 
 A name such as `kRun` is a kind of message. The exchange from
 `kBlockRequest` to `kFilmChunk` repeats until the frame has every pass.
+
+**A guided frame** starts with a learning phase
+(`include/umbra/contract/pass/learning.h`). The render node that `umbra render`
+forks joins marked as the coordinator node's own (`NodeOrigin::kForked`), and
+it alone traces. The coordinator node holds every block request of the frame
+until the field has gone out, so every pass renders with the same field. It
+trains the field on a thread of its own (`src/coordinator/run/frame_learning.h`,
+through the Open PGL bridge), and needs no scene for it. Samples and fields
+cross in chunks of 256 KiB, so a slow link sees signs of life
+(`include/umbra/network/protocol/learning_messages.h`). A render node that
+joins later gets the field after the frame's announcement. A failed learning
+phase ends the run; a suspend or a cancel stops it as it stops a frame.
 `include/umbra/network/protocol/protocol.h` owns the messages. [Level 2: a
 coordinator node and its render
 nodes](#level-2-a-coordinator-node-and-its-render-nodes) tells what each side
@@ -3297,6 +3319,16 @@ The number is the run's own, and the first frame of every run is number 0. So
 the first frames of two runs draw the same samples. Two tasks of a penumbra
 job are such runs, of one frame each by default. One frame rendered by two
 runs over different frames may draw other samples.
+
+**The guiding field.** A guided frame's field depends on the stage and the
+frame alone. The units of a learning round, bands of rows of a camera's small
+image and a pass, are taken from one counter, and each unit's samples are
+drawn by its pixels and pass alone. So the samples are the same, whatever the
+number of devices that trace them, and Open PGL trains the same field from the
+same samples, whatever their order and its threads. Every render node renders
+every pass with that field. Training amplifies a difference in rounding, so
+two processors of other models may learn other fields: the mean of their
+images is the same, and the noise may differ.
 
 **The history.** What a session rendered before does not change a frame. A
 render node may join at frame 3, and renders it as one that has rendered

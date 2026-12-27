@@ -23,6 +23,7 @@ first.
 - [Preparing a scene](#preparing-a-scene)
 - [Where a render writes](#where-a-render-writes)
 - [Choosing the devices](#choosing-the-devices)
+- [Path guiding](#path-guiding)
 - [Rendering a range of frames](#rendering-a-range-of-frames)
 - [Reviewing a sequence before it is finished](#reviewing-a-sequence-before-it-is-finished)
 - [Checking a render without rendering it](#checking-a-render-without-rendering-it)
@@ -305,6 +306,12 @@ The scene says what to render in prims of the types that OpenUSD's
   triangles. It is the longest that a triangle's edge may look from the
   camera, in pixels. umbra reads it on the render settings. The default is
   1.
+- **`umbra:pathGuiding`**: a `bool` that turns path guiding off when it is
+  false. umbra reads it on the render settings. It is on when it is not
+  authored. Any other type is an error that names the prim. A scene lit
+  straight by its lights gains little from guiding, and a scene whose light
+  comes in through a gap gains much (see
+  [Path guiding](#path-guiding)).
 
 What umbra renders:
 
@@ -500,6 +507,50 @@ progress lines. So the coordinator node writes for both, and shows each line
 of the render node above the progress lines. When stderr is not a terminal,
 and with `-q`, there are no progress lines to spoil, and both processes write
 on the same stderr.
+
+## Path guiding
+
+A path picks the direction of each bounce from the material alone. In a room
+lit through a small window, few bounces find the window, and the image is
+grainy. **Path guiding** learns, at the start of each frame, from which
+directions light reaches each part of the scene, and sends more bounces that
+way. The image converges to the same result, with less noise.
+
+What a frame learns is its **guiding field**. Each frame learns it in a
+**learning phase**, before any pass of its image:
+
+1. The coordinator node's own render node, the one that `umbra render`
+   starts on its machine, renders a small image through each camera of the
+   frame's products: 1 pixel in 16, 4 passes. Each bounce of its paths gives
+   a light sample.
+2. The coordinator node trains the field from the samples.
+3. The two steps run again, the paths now guided by the first field.
+4. The coordinator node sends the field to every render node, also to one
+   that joins later. Every pass of the frame renders with it.
+
+At 4K, the phase takes about half a pass of the image. The small images go
+nowhere: not into the images, the checkpoint or a file. `--to-pass` counts
+the passes of the image alone.
+
+A frame renders unguided:
+
+- when `umbra:pathGuiding` is false;
+- in a run on GPUs, whose devices do not read the field yet. umbra does not
+  warn;
+- in a run with `--devices=none,cpu`, which has no render node of its own to
+  learn on. umbra warns once;
+- when the samples of the learning phase carry no light, as in a scene with no
+  light. umbra warns.
+
+A learning phase that fails ends the run with an error, as when the
+coordinator node's own render node is lost before the field is trained. The
+frames before keep their checkpoints and images, and `--resume` goes on from
+that frame. A suspend or a cancel during the phase works as it does during a
+frame, and the resumed frame learns again.
+
+Two runs of a stage on one machine give the same image, up to the rounding of
+floats, whatever their numbers of threads and of render nodes. On machines of
+other processors, the mean is the same, and the noise may differ.
 
 ## Rendering a range of frames
 
@@ -927,6 +978,16 @@ measured of it. The words of the lines are these:
   the start of a run make the target smaller than the time that later films
   took. Last comes the coordinator node's time for each film. The product's own
   `films` line counts the films of all the render nodes.
+- `learning`, and the `Guiding` block under the frame's phases: a guided
+  frame's learning phase (see [Path guiding](#path-guiding)). Its time is not
+  in the render's, so the passes per second of a guided frame compare with
+  those of an unguided one. The block says who traced the small images, how
+  long, and how many passes over every round and camera; how long the
+  training took, its rounds and its samples; and the field's regions, its
+  bytes, and the render nodes it went to. An unguided frame has one line,
+  with the reason: `Guiding: off, umbra:pathGuiding is false`. A run's
+  totals add a `learning` line, and say how many frames were guided:
+  `guided: 23 of 24 frames`.
 - `film wait` and `aside wait`: the time that the render node's devices
   waited for passes while a partial film of theirs was being sent. In a film
   wait, they had nothing to do. In an aside wait, a slow device had left the

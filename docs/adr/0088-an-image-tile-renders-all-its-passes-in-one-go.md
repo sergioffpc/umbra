@@ -17,8 +17,9 @@ This decision revises five others:
   Its limits hold between devices of one kind that differ in speed, and count
   image tiles where they counted passes.
 
-The choice of one kind of device for each run is built. The rest is decided and
-not built.
+The choice of one kind of device for each run is built, and so is the learning
+phase of path guiding on CPU devices, without the small image on the display.
+The rest is decided and not built.
 
 Two words are kept apart here. An **image tile** is a square of pixels that a
 CPU thread renders. A **texture tile** is a block of texels that a texture
@@ -143,9 +144,22 @@ scene through the same camera, and keeps the samples of its bounces:
   from it, and pays for it at each bounce.
 - **Guiding is on for every render node of a frame, or for none.** Otherwise the
   noise would change from zone to zone.
-- **With `none,cpu` or `none,gpu`, a run has no guiding.** The coordinator has no
-  render node of its own then. The run warns once, says how to turn guiding on, and
-  renders without it. It does the same for a frame whose learning phase fails.
+- **With `none,cpu`, a run has no guiding.** The coordinator has no render node of
+  its own then. The run warns once, says how to turn guiding on, and renders
+  without it.
+- **A run on GPU devices renders without guiding, and does not warn.** Its devices
+  do not read the field yet, so a learning phase would cost time for nothing.
+- **A failed learning phase ends a run on CPU devices with an error.** It fails
+  when the own render node is lost before the field is trained, when none of its
+  devices has room for the frame, or when Open PGL fails to train. The frame does
+  not fall back to rendering unguided: a frame of a shot that renders unguided
+  has other noise than its neighbors, which a viewer sees as flicker. The
+  checkpoints of the frames before stay, so the run resumes at that frame.
+- **A suspend or a cancel during a learning phase is no failure.** The phase
+  stops, and the run suspends or cancels as it does in the middle of a frame.
+  Nothing of the phase goes into a checkpoint: a resumed frame learns again.
+- **Samples that carry no light render the frame unguided**, with a warning. There
+  is nothing to guide toward, as in a scene with no light.
 
 A field that learned badly gives more noise, and never a wrong image: each bounce
 is divided by the density it was drawn with.
@@ -395,7 +409,8 @@ tiles on demand.
   and the number of threads: #1417 tested it. But training amplifies a difference
   in rounding. So two processors of different models may learn different fields,
   and the noise of their images then differs, while the mean is the same.
-- A guided run may resume with `none`. The rest of its frame is then not guided.
+- A guided run may resume with `none,cpu`. The rest of its frame is then not
+  guided.
 - #1448 measures the pixels, the passes and the rounds of the learning phase.
 - The ledger, the counter, the feed of a render node, the batch and the protocol
   count image tiles. The pass ranges of a film and of the protocol go.

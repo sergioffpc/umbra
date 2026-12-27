@@ -1173,6 +1173,25 @@ density per steradian for a point and a direction, and draws directions with
 that density.
 _Owner:_ `include/umbra/render/backend/guiding/guiding_field.h`
 
+**Learning phase**:
+A learning phase starts each guided frame. The coordinator node's own render
+node traces small images of the frame through each camera, in two rounds, and
+the coordinator node trains the frame's guiding field on their light samples.
+Every render node then renders the frame with that field.
+_Owner:_ `include/umbra/contract/pass/learning.h`
+
+**Light sample**:
+A light sample is what a bounce of a learning phase's path keeps: where the
+bounce was, the direction it went in, the light that came back from there, the
+density it was drawn with, and how far the light came from.
+_Owner:_ `include/umbra/contract/pass/learning.h`
+
+**Own render node**:
+The own render node is the render node that `umbra render` starts on the
+coordinator node's machine. It joins marked as such, and it alone traces a
+learning phase.
+_Owner:_ `include/umbra/network/protocol/protocol.h`
+
 **Guided bounce**:
 A guided bounce draws its direction from a guiding field or from the BSDF, one
 or the other at random, and divides by the density of the mix of the two. The

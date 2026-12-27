@@ -46,6 +46,9 @@ shows errors only. stdout holds nothing but results, such as the list of
 `umbra render` shows these lines:
 
 - the coordinator node's phases;
+- a guided frame's learning phase, which counts the passes of its small
+  images over every round and camera, and ends with its samples, the field's
+  regions and its size (see [Path guiding](README.md#path-guiding));
 - each product's render and denoise, each ending with its time and how
   much work it was;
 - a line for each file written;
@@ -59,10 +62,12 @@ the slowest of each, and the largest peak memory among the render nodes. Its
 last line gives the peak memory of the coordinator node itself:
 
 ```text
+Learning light: 100% (8/8 passes), 412 ms, 61,440 samples, 34 regions, 98.6 KiB, done.
 Rendering output/cornell_box/final/default/cornell_box.exr: 100% (256/256 spp), 1.70 s, done.
 Denoising output/cornell_box/final/default/cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
 Wrote output/cornell_box/final/default/cornell_box.exr
 Frame default: 256 passes on 1 render node, 2 devices in 1.70 s
+  learning: 412 ms, guided
   slowest sync: 15 ms, render node 1 (render-01)
   slowest commit: 4 ms, render node 1 (render-01)
   peak RSS: 669 MiB, render node 1 (render-01)
@@ -70,7 +75,21 @@ Frame default: 256 passes on 1 render node, 2 devices in 1.70 s
 ```
 
 A frame is named by its time code. A stage without time codes renders one
-frame, at USD's default time. That frame is named `Frame default`.
+frame, at USD's default time. That frame is named `Frame default`. The
+learning phase of frame 12 is `Learning light for frame 12`, and that of the
+default time is `Learning light`. The summary's `learning` line gives the
+phase's time, which the render's leaves out. A frame whose learning phase
+found no light says `learning: 412 ms, unguided, no light found`. An unguided
+frame has no `learning` line.
+
+Path guiding adds three messages:
+
+- a warning, once a run, that the frames render unguided, when the run renders
+  on CPUs with `--devices=none,cpu`;
+- a warning that a frame renders unguided because its learning phase found no
+  light;
+- the error that ends a run whose learning phase fails: `the learning phase of
+  frame N failed: <why>`.
 
 A phase that does not finish ends its line with what it had done, and why
 it ended: `failed.` on an error, `cancelled.` when the run is cancelled,
@@ -397,7 +416,8 @@ two render nodes share a host name, each takes its number after it:
 - `N% waiting`: the share of the last second that the device waited for
   passes to render. A device that waits lacks work: the coordinator node, the
   network or the other devices of the render node hold it back. The figure
-  shows from the device's second report on.
+  shows from the device's second report on. The wait of a guided frame's devices for the
+  field of its learning phase does not count: they wait on purpose.
 - `ram N%` or `vram N%`: the memory in use, by every process. For a CPU
   device, it is the RAM of its NUMA node, without the page cache. For a GPU
   device, it is the GPU's memory.
@@ -650,7 +670,17 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `frame` | The frame's time code. It is null for the default time of a stage without time codes. |
 | `seconds` | The frame's whole time on the coordinator node, from its announcement to the end of its last write. |
 | `end_seconds` | When the frame ended, at the end of its last write, in seconds from the start of the run. The difference between two frames' values is the wall time between their ends. |
-| `render_seconds` | The frame's render, from the first commit of the frame that the coordinator node receives, from any render node, to its last partial film folded. The wait for a render node to join, its start, the stage's load and the frame's sync come before the commit, and count in `seconds` alone. It is 0 when no render node commits the frame. |
+| `render_seconds` | The frame's render, from the first commit of the frame that the coordinator node receives, from any render node, to its last partial film folded. The wait for a render node to join, its start, the stage's load and the frame's sync come before the commit, and count in `seconds` alone. It leaves out the learning phase, so the passes per second of a guided frame compare with those of an unguided one. It is 0 when no render node commits the frame. |
+| `guiding` | How the frame was guided (see [Path guiding](README.md#path-guiding)). |
+| `guiding.guided` | Whether the frame rendered with a guiding field. |
+| `guiding.off_reason` | Why it did not, or null: `umbra:pathGuiding is false`, `the coordinator node has no render node of its own`, `GPU devices do not read the field`, `the learning phase found no light`, or `the run stopped during the learning phase`. |
+| `guiding.seconds` | The learning phase: from the own render node's commit of the frame until the field went to every render node. The render's time, `render_seconds`, starts after it. The figures below are null for a frame with no learning phase. |
+| `guiding.trace_seconds`, `guiding.train_seconds`, `guiding.send_seconds` | Of `guiding.seconds`, the time that the own render node traced the small images, the time that the coordinator node trained the field, and the time it took to send the field to every render node, each over every round. The rest is the time that messages took between them. |
+| `guiding.render_node` | The number of the render node that traced: the coordinator node's own. |
+| `guiding.cameras`, `guiding.rounds`, `guiding.passes` | The cameras traced through, the rounds, and the passes of the small images over every round and camera. |
+| `guiding.samples` | The light samples the field trained on, over every round. |
+| `guiding.regions`, `guiding.field_bytes` | The regions of the field, and its size. |
+| `guiding.sent_to` | The render nodes the field went to as the phase ended. One that joined later got it too, and is not counted. |
 | `peak_rss_bytes` | The peak memory the coordinator node held since it started, at the frame's end. |
 | `system` | The coordinator node's machine over the frame, from the frame's announcement to its report. It holds the figures of `render_nodes[].system`, below. |
 | `products` | The frame's render products, in the render settings' order. |
