@@ -37,6 +37,7 @@
 #include "fake_render_node.h"
 #include "product_frame_state.h"
 #include "stage_render.h"
+#include "umbra/base/bridge/openpgl/field.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
@@ -50,6 +51,8 @@
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -70,7 +73,7 @@ constexpr std::size_t kSamples = 4096;
 // The samples of points of a floor, 2 m across, each lit by a point light
 // 2 m above its middle with `light`. Each direction points at the light, drawn
 // over the half of the directions above the floor.
-std::vector<LightSample> FloorSamples(float light) {
+std::vector<LightSample> FloorSamples(float light, float height = 0.0F) {
   std::vector<LightSample> samples;
   constexpr std::size_t kSide = 64;
   for (std::size_t index = 0; index < kSamples; ++index) {
@@ -81,7 +84,7 @@ std::vector<LightSample> FloorSamples(float light) {
     const float length =
         std::sqrt((across * across) + (deep * deep) + (2.0F * 2.0F));
     samples.push_back({
-        .position = base::math::Pointf<base::math::World>(across, 0.0F, deep),
+        .position = base::math::Pointf<base::math::World>(across, height, deep),
         .direction = base::math::Vectorf<base::math::World>(
             -across / length, 2.0F / length, -deep / length),
         .light = light,
@@ -238,6 +241,38 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
            e.text.starts_with("Rendering");
   });
   EXPECT_LT(learned, rendering);
+}
+
+// A bounce starts its next ray a little off the surface, so the samples of a
+// floor lie a little above it, and those of a wall a little inside the room.
+// The surfaces that bound the samples, such as the walls of a room, are still
+// guided: the field answers on the floor under the samples, and at its edge,
+// a little beyond the last sample.
+TEST_F(FrameLearningTest, TheFieldAnswersOnTheSurfacesAtTheEdgeOfItsSamples) {
+  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  FakeRenderNode own(run, 1);
+  own.BeOwn();
+  ASSERT_TRUE(own.Join().has_value());
+  ASSERT_EQ(own.AwaitFrame(), 0U);
+  const auto field = LearnBothRounds(own, FloorSamples(1.0F, 1e-4F));
+  ASSERT_TRUE(field.has_value());
+  const auto arrays = render::backend::guiding::FieldArrays::Read(
+      field->bytes, base::bridge::openpgl::kLargestKappa);
+  ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
+  const render::backend::guiding::GuidingField view = arrays->View();
+
+  // The samples lie from -1 to 0.97 across and deep, 0.1 mm above the floor.
+  for (const auto& point : {
+           base::math::Pointf<base::math::World>(0.0F, 0.0F, 0.0F),
+           base::math::Pointf<base::math::World>(-1.0F, 0.0F, -1.0F),
+           base::math::Pointf<base::math::World>(0.98F, 0.0F, 0.98F),
+       }) {
+    EXPECT_TRUE(view.Choose(point, 0.5F).has_value())
+        << point.x() << ", " << point.y() << ", " << point.z();
+  }
+  RenderEveryPass(own, 2);
+  EXPECT_TRUE(EndsOn(own));
+  EXPECT_TRUE(run.Result().has_value());
 }
 
 // A render node that joins once the field has gone out gets it after the

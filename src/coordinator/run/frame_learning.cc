@@ -33,6 +33,7 @@
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/direction.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
@@ -70,18 +71,46 @@ openpgl::Sample BridgeSampleOf(const contract::pass::LightSample& sample) {
   };
 }
 
+// How far the box of a field reaches past the box of its first samples, on
+// every side, as a share of the diagonal of that box.
+//
+// A field answers inside its box alone. A bounce starts its next ray a little
+// off the surface, on the side the ray leaves, so a sample lies a little
+// inside the room, and the box of the samples a little inside the surfaces
+// that bound them:
+//
+//   ceiling ──────────────────────  surface: a bounce asks the field here
+//           · · · · · · · · · · ·   samples
+//
+// Without the margin, a room whose walls bound its samples asks its field on
+// the walls, the floor and the ceiling, outside the box, and gets no answer:
+// it renders unguided, and pays for guiding all the same. 1% reaches past the
+// rounding of those offsets at any scale, and past the edges of surfaces that
+// the first round's paths barely missed. The field learns where its samples
+// are, so the space past them costs nothing.
+constexpr float kBoundsMargin = 0.01F;
+
+// The box of `samples`, enlarged by kBoundsMargin on every side.
+base::math::Boxf<base::math::World> BoundsOf(
+    std::span<const openpgl::Sample> samples) {
+  base::math::Boxf<base::math::World> bounds;
+  for (const openpgl::Sample& sample : samples) {
+    bounds.ExtendBy(sample.position);
+  }
+  const float margin =
+      kBoundsMargin * base::math::Length(bounds.Max() - bounds.Min());
+  const base::math::Vectorf<base::math::World> reach(margin, margin, margin);
+  return {bounds.Min() - reach, bounds.Max() + reach};
+}
+
 // Trains `field` on `samples`, making it first, inside the box of the
-// samples, when it holds none. Returns the field's bytes. Fails as the
-// bridge's Field::Create, Train or Export fail.
+// samples (BoundsOf), when it holds none. Returns the field's bytes. Fails as
+// the bridge's Field::Create, Train or Export fail.
 std::expected<std::vector<std::byte>, Error> TrainField(
     std::optional<openpgl::Field>& field,
     std::span<const openpgl::Sample> samples) {
   if (!field.has_value()) {
-    base::math::Boxf<base::math::World> bounds;
-    for (const openpgl::Sample& sample : samples) {
-      bounds.ExtendBy(sample.position);
-    }
-    auto made = openpgl::Field::Create(bounds);
+    auto made = openpgl::Field::Create(BoundsOf(samples));
     if (!made.has_value()) {
       return std::unexpected(std::move(made.error()));
     }

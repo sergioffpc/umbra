@@ -31,6 +31,7 @@ umbra_add_test(
   DEPENDS
   base::bridge::embree
   base::bridge::json
+  base::bridge::openpgl
   base::bridge::ocio
   base::bridge::oiio
   base::bridge::usd
@@ -55,6 +56,7 @@ umbra_add_test(
   network::protocol
   network::service
   network::transport
+  render::backend::guiding
   render::frontend::delegate
   render::frontend::session)
 target_link_libraries(umbra_coordinator_run_tests PRIVATE
