@@ -1,7 +1,9 @@
 # A product renders in a short sweep and a long one
 
-This decision revises four others:
+This decision revises five others:
 
+- docs/adr/0004-render-devices.md. A render uses CPU devices or GPU devices, and
+  never both. It uses CPU devices unless told otherwise.
 - docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md. The
   devices share the image of a product, and no longer its passes. Their
   counter counts image tiles.
@@ -12,7 +14,8 @@ This decision revises four others:
   thread of a CPU device keeps its image tile for all the passes of a sweep,
   and not for those of a batch of 100 ms.
 - docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md.
-  Its limits hold, and count image tiles where they counted passes.
+  Its limits hold between devices of one kind that differ in speed, and count
+  image tiles where they counted passes.
 
 It is decided and not built.
 
@@ -150,19 +153,34 @@ The numbers follow one of three paths. Code names them by an enum,
 - **The order does not change the image**, up to rounding. It changes the reads,
   and which part of the image clears first.
 
-### A CPU and a GPU give the same image
+### A render uses one kind of device
 
-In the long sweep, each pixel comes from one device. Neighboring zones may come
-from a CPU and from a GPU. Under ADR 0021 every pixel mixed the passes of both,
-which hid a small difference between them. Now it would show as a seam. So:
+In the long sweep, each pixel comes from one device. If a CPU and a GPU shared a
+frame, their zones would meet in it. The two do not trace alike: Embree and OptiX
+may find the edge of a curve in slightly different places, and each kind may read a
+texture in its own way. Under ADR 0021 every pixel mixed the passes of both, which
+hid such a difference. Here it would show as a seam. So:
 
-- both kinds of device give the same mean and the same noise, up to rounding;
-- a feature that changes either one, such as path guiding (#1417), is on for
-  every device of a render, or for none;
-- both read a texture alike (#1420), and stop a block by the same rule;
-- a test renders a frame whose zones alternate between a CPU and a GPU, and
-  compares it with the frame of one device. No difference may follow the edges of
-  the zones.
+- **A render uses CPU devices or GPU devices, and never both.** All the devices of
+  that kind share each frame, on every render node.
+- **CPU devices are the default.** They render any scene. A render uses GPU devices
+  when it is asked to, so its look does not depend on which machines are free.
+- **The kind holds for the whole run**, and not for one frame. Frames that took
+  turns between the kinds could flicker. A resumed run keeps the kind it had.
+- **`--devices` chooses the kind**: `--devices=cpu` and `--devices=gpu` take every
+  device of a kind, and `--devices=gpu0` names one. A list that names both kinds is
+  an error.
+- **The coordinator tells the kind to each render node that joins.** A render node
+  without a device of that kind takes no part in the run, and says so.
+
+```text
+ run 1, on GPUs   each frame:  zones ──▶ gpu0 and gpu1 of node A, gpu0 of node B
+ run 2, on CPUs   each frame:  zones ──▶ cpu0 of node C, cpu0 and cpu1 of node D
+```
+
+A GPU speeds up a farm by rendering whole runs. A feature may come to one kind of
+device first, such as path guiding (#1417). Both kinds still aim at the same light,
+and their images match within noise, as ADR 0071 asks.
 
 ### A step of 16 passes
 
@@ -207,9 +225,9 @@ Issue #233 settles the criterion, its threshold and its minimum of passes.
 
 ### A lost zone, and a checkpoint
 
-- When a render node or a GPU is lost, its zones go to another. The coordinator's
-  film says how many passes each pixel holds, and the new holder goes on from
-  there.
+- When a render node or a GPU is lost, its zones go to another of the same kind.
+  The coordinator's film says how many passes each pixel holds, and the new holder
+  goes on from there.
 - A checkpoint holds the counts of samples per pixel, as it does now. A resumed
   run hands out the image tiles that are not finished. It decides again whether a
   block has converged, from the same estimates.
@@ -221,6 +239,10 @@ Issue #233 settles the criterion, its threshold and its minimum of passes.
 A GPU holds each texture whole in its memory, so the order costs it no reads. It
 takes larger zones, and fills its wave with the image tiles and the passes of a
 step. It decides where blocks stop after each step, as a CPU does.
+
+A scene whose textures do not fit in the GPU's memory renders on CPU devices. The
+4K textures of the interior above take 640 GB. #1202 is to load a GPU's texture
+tiles on demand.
 
 ## Considered options
 
@@ -247,11 +269,15 @@ step. It decides where blocks stop after each step, as a CPU does.
 - **An order by texture.** The short sweep tells which texture tiles each image
   tile asks for, and the long sweep follows image tiles that share them. It reads
   8% more than Hilbert order in the interior with 64 MB, and 40% more with 256 MB.
-- **Several devices for each image tile**, which mix their samples in every pixel.
-  It would hide a difference between a CPU and a GPU, without removing it. Every
-  decision to stop would wait for all of them, and each CPU node would read the
-  same textures. If a seam still shows, a second long sweep may swap the zones of
-  the devices.
+- **CPU and GPU devices in one frame, each with its zones.** Both kinds would have
+  to give the same mean and the same noise, in every feature, forever. Any
+  difference left would show as a seam.
+- **CPU and GPU devices in one frame, each with its passes.** Every pixel would take
+  the same share of its passes from each kind, so no seam would show. But each kind
+  reads the textures of the whole image, and adaptive sampling waits for both at
+  every decision. That is much work for the little a CPU adds to a GPU.
+- **Several devices of one kind for each image tile.** Every decision to stop would
+  wait for all of them, and each CPU node would read the same textures.
 - **Larger waves, with their hits sorted.** Waves of 262 thousand paths, in image
   tiles of 128 × 128, read 3.3 times less than Hilbert order with 16 × 16 in the
   interior with 64 MB, and 2.8 times more with 256 MB. In the landscape they read
@@ -275,7 +301,14 @@ step. It decides where blocks stop after each step, as a CPU does.
   frame. A short render feels it most.
 - The ledger, the counter, the feed of a render node, the batch and the protocol
   count image tiles. The pass ranges of a film and of the protocol go.
-- An image is the same up to rounding from run to run, as before.
+- **The CPU of a machine with a GPU no longer helps a render on GPUs.** ADR 0078
+  measured what it added at 1080p and 256 passes: the GPU alone takes 14% longer on
+  the plane, and 7% longer on the cloud.
+- **A machine without a GPU cannot speed up a render on GPUs.** It takes other runs,
+  which the farm manager hands out
+  (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md).
+- A render without `--devices` uses the GPUs today, and will no longer.
+- An image is the same up to rounding from run to run on one kind of device.
 - The figures are of two scenes, and count reads, not time. The 16 passes of the
   short sweep, the size of the image tile and the default order are tuned again
   once devices read textures.
