@@ -254,12 +254,49 @@ class Stage {
         .samples_per_pixel = base::quantity::SampleCount(passes),
         .vars = {},
     };
-    auto samples =
-        device.Learn(frame, {.first = contract::pass::kLearningFirstPass,
-                             .end = contract::pass::kLearningFirstPass +
-                                    base::quantity::PassCount(passes)});
+    auto samples = device.Learn(frame,
+                                {.first = contract::pass::kLearningFirstPass,
+                                 .end = contract::pass::kLearningFirstPass +
+                                        base::quantity::PassCount(passes)},
+                                {});
     EXPECT_TRUE(samples.has_value()) << samples.error().message();
     return samples.value_or(std::vector<contract::pass::LightSample>());
+  }
+
+  // The X, Y and Z of every pixel of a square image of `side` pixels, seen
+  // from `view`, as a learning trace of its pass 0 leaves them in its film.
+  [[nodiscard]] std::vector<float> LearnColor(const View& view,
+                                              std::int32_t side) const {
+    CpuDevice device(base::identity::NumaNode{0}, kImageTileSize);
+    const auto committed = device.Commit(ChangesOf(view));
+    EXPECT_TRUE(committed.has_value()) << committed.error().message();
+    const auto pixels =
+        static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
+    const std::array vars = {
+        contract::product::FilmVar{
+            .source = contract::product::VarSource::kColor,
+            .pixels = {},
+            .channels = base::quantity::ChannelCount(3),
+        },
+    };
+    const contract::product::FrameParameters frame{
+        .number = base::quantity::FrameIndex(0),
+        .shutter = {},
+        .camera = contract::prim::CameraId{0},
+        .image = {.resolution = {side, side},
+                  .window = {.first = {0, 0}, .end = {side, side}}},
+        .samples_per_pixel = base::quantity::SampleCount(1),
+        .vars = vars,
+    };
+    // The film: the count plane, then the color plane.
+    std::vector<float> film(pixels + (3 * pixels), -1.0F);
+    const auto samples = device.Learn(frame,
+                                      {.first = base::quantity::PassIndex(0),
+                                       .end = base::quantity::PassIndex(1)},
+                                      film);
+    EXPECT_TRUE(samples.has_value()) << samples.error().message();
+    EXPECT_THAT(std::span(film).first(pixels), testing::Each(1.0F));
+    return {film.begin() + static_cast<std::ptrdiff_t>(pixels), film.end()};
   }
 
  private:
@@ -1054,6 +1091,20 @@ TEST_F(CpuPathTracerTest, KeepsTheSameSamplesWhateverTheImageTileSize) {
       stage.Learn(UnderTheCeiling(), 24, 4, 16);
   ASSERT_FALSE(samples.empty());
   EXPECT_EQ(Sorted(stage.Learn(UnderTheCeiling(), 24, 4, 5)), Sorted(samples));
+}
+
+// A learning trace leaves its colors in the film it is given, as a render of
+// the same passes does: a display can show the small image. The case is the
+// box with the opening, at pass 0, which both trace with the same random
+// numbers.
+TEST_F(CpuPathTracerTest, LeavesTheColorsOfTheSmallImageInItsFilm) {
+  Stage stage;
+  AddBoxWithAnOpening(stage);
+  const std::vector<float> rendered = stage.Render(UnderTheCeiling(), 16, 1);
+  const std::vector<float> learned = stage.LearnColor(UnderTheCeiling(), 16);
+  ASSERT_EQ(learned.size(), rendered.size());
+  EXPECT_THAT(learned, testing::Pointwise(testing::FloatNear(1e-6F), rendered));
+  EXPECT_THAT(learned, testing::Contains(testing::Gt(0.0F)));
 }
 
 // The light of a dome comes from infinitely far, and trains a field with

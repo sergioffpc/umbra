@@ -126,7 +126,8 @@ std::expected<void, Error> LearningRender::TraceUnit(
   const base::quantity::PassIndex pass =
       contract::pass::LearningPass(step.round, unit.pass);
   auto samples = device.Learn(
-      unit.frame, {.first = pass, .end = pass + base::quantity::PassCount(1)});
+      unit.frame, {.first = pass, .end = pass + base::quantity::PassCount(1)},
+      {});
   if (!samples.has_value()) {
     return std::unexpected(std::move(samples.error()));
   }

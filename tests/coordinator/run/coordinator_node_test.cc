@@ -1692,8 +1692,9 @@ class SuspendingDevice final : public device::pipeline::Device {
 
   std::expected<std::vector<contract::pass::LightSample>, base::core::Error>
   Learn(const contract::product::FrameParameters& frame,
-        const contract::film::PassBatch& passes) override {
-    return inner_.Learn(frame, passes);
+        const contract::film::PassBatch& passes,
+        std::span<float> film) override {
+    return inner_.Learn(frame, passes, film);
   }
 
   std::expected<void, base::core::Error> Render(

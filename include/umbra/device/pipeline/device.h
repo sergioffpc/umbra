@@ -100,6 +100,7 @@
 #pragma once
 
 #include <expected>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -178,16 +179,20 @@ class Device {
   // `frame` describes, and returns a light sample of each of the first
   // contract::pass::kMostSampledBounces bounces of each path
   // (include/umbra/contract/pass/learning.h). The paths follow the field that
-  // the device holds (Guide), or the materials alone without one. Nothing
-  // goes into a host film, and `frame` has no vars. The frame pipeline's
-  // caller calls Learn on the device's thread, after Commit and before the
-  // frame's first Render. It is off the hot path, so it may allocate the
-  // samples' array, once, before it traces. Fails with kFailedPrecondition by
-  // default, for a device that keeps no light sample: a GPU device does so.
+  // the device holds (Guide), or the materials alone without one. When
+  // `frame` has vars, the device also writes its film of the passes into
+  // `film`: the counts, then each var's plane, as contract::film::PlanFilm
+  // lays them out for `frame`. `film` holds at least that many floats then,
+  // and is empty for a frame with no vars. Nothing goes into a host film. The
+  // frame pipeline's caller calls Learn on the device's thread, after Commit
+  // and before the frame's first Render. It is off the hot path, so it may
+  // allocate the samples' array, once, before it traces. Fails with
+  // kFailedPrecondition by default, for a device that keeps no light sample:
+  // a GPU device does so.
   [[nodiscard]] virtual std::expected<std::vector<contract::pass::LightSample>,
                                       base::core::Error>
   Learn(const contract::product::FrameParameters& frame,
-        const contract::film::PassBatch& passes);
+        const contract::film::PassBatch& passes, std::span<float> film);
 
   // What the device's last commit did, as the device counted it while it
   // committed (see include/umbra/contract/metric/commit_figures.h). The caller

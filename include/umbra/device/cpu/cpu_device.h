@@ -41,6 +41,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -260,12 +261,14 @@ class CpuDevice final : public pipeline::Device {
 
   // Traces `passes` of the small image of a learning phase that `frame`
   // describes, on the node's threads, and returns the light samples of the
-  // paths' bounces (src/device/cpu/learning.h). It fails with kInternal when
-  // the device holds no camera of `frame`'s id.
+  // paths' bounces (src/device/cpu/learning.h). It copies its device film
+  // into `film` when `frame` has vars. It fails with kInternal when the
+  // device holds no camera of `frame`'s id.
   [[nodiscard]] std::expected<std::vector<contract::pass::LightSample>,
                               base::core::Error>
   Learn(const contract::product::FrameParameters& frame,
-        const contract::film::PassBatch& passes) override;
+        const contract::film::PassBatch& passes,
+        std::span<float> film) override;
 
   // Returns the last commit's figures. The bytes held are counted after a
   // failed commit too.

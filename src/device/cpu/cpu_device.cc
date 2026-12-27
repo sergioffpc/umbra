@@ -36,11 +36,13 @@
 
 #include <embree4/rtcore_device.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <format>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -258,7 +260,7 @@ std::expected<render::backend::camera::CameraModel, Error> CpuDevice::CameraOf(
 
 std::expected<std::vector<contract::pass::LightSample>, Error> CpuDevice::Learn(
     const contract::product::FrameParameters& frame,
-    const contract::film::PassBatch& passes) {
+    const contract::film::PassBatch& passes, std::span<float> film) {
   State& state = *state_;
   internal::RenderState& render = *state.render;
   const auto camera = CameraOf(frame);
@@ -280,6 +282,12 @@ std::expected<std::vector<contract::pass::LightSample>, Error> CpuDevice::Learn(
     internal::StartProduct(render, *camera, *layout, frame, state.name);
     samples = internal::TraceToLearn(render, passes, state.name);
   });
+  if (!frame.vars.empty()) {
+    UMBRA_EXPECTS(film.size() >= layout->floats.Value(),
+                  "the caller's film holds the device film (Device::Learn)");
+    const std::span<const float> traced(render.film.planes);
+    std::ranges::copy(traced.first(layout->floats.Value()), film.begin());
+  }
   return samples;
 }
 

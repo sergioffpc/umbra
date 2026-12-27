@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <expected>
 #include <format>
+#include <span>
 #include <vector>
 
 #include "umbra/base/core/error.h"
@@ -30,7 +31,8 @@ void Device::Guide(
 
 std::expected<std::vector<contract::pass::LightSample>, base::core::Error>
 Device::Learn(const contract::product::FrameParameters& /*frame*/,
-              const contract::film::PassBatch& /*passes*/) {
+              const contract::film::PassBatch& /*passes*/,
+              std::span<float> /*film*/) {
   return std::unexpected(base::core::Error(
       base::core::ErrorCode::kFailedPrecondition,
       std::format("{} keeps no light samples for path guiding", name())));
