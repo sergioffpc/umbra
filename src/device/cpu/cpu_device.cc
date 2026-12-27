@@ -67,6 +67,7 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
@@ -238,15 +239,12 @@ base::machine::LiveFigures CpuDevice::HardwareFigures() const {
   return state_->meter.Read();
 }
 
-std::expected<void, Error> CpuDevice::Render(
-    const contract::product::FrameParameters& frame,
-    contract::pass::PassCounter& passes, contract::film::HostFilm& film,
-    contract::pass::BatchLog& batches) {
-  State& state = *state_;
-  internal::RenderState& render = *state.render;
+std::expected<render::backend::camera::CameraModel, Error> CpuDevice::CameraOf(
+    const contract::product::FrameParameters& frame) const {
+  const State& state = *state_;
   const std::optional<render::backend::camera::CameraModel> camera =
       memory::FrameCameraModel(
-          render.held.cameras, frame,
+          state.render->held.cameras, frame,
           [](const internal::Copy<contract::prim::Camera>& held) {
             return held.view;
           });
@@ -254,6 +252,46 @@ std::expected<void, Error> CpuDevice::Render(
     return std::unexpected(Error(
         ErrorCode::kInternal, std::format("{} holds no camera {}", state.name,
                                           std::to_underlying(frame.camera))));
+  }
+  return *camera;
+}
+
+std::expected<std::vector<contract::pass::LightSample>, Error> CpuDevice::Learn(
+    const contract::product::FrameParameters& frame,
+    const contract::film::PassBatch& passes) {
+  State& state = *state_;
+  internal::RenderState& render = *state.render;
+  const auto camera = CameraOf(frame);
+  if (!camera.has_value()) {
+    return std::unexpected(camera.error());
+  }
+  const std::optional<contract::film::FilmLayout> layout =
+      contract::film::PlanFilm(frame);
+  if (!layout.has_value()) {
+    return std::unexpected(Error(ErrorCode::kInvalidArgument,
+                                 std::format("{} cannot trace a small image of "
+                                             "{} vars",
+                                             state.name, frame.vars.size())));
+  }
+  std::vector<contract::pass::LightSample> samples;
+  // The arena traces, as it renders: on the node's threads, from the node's
+  // memory.
+  state.arena.Execute([&] {
+    internal::StartProduct(render, *camera, *layout, frame, state.name);
+    samples = internal::TraceToLearn(render, passes, state.name);
+  });
+  return samples;
+}
+
+std::expected<void, Error> CpuDevice::Render(
+    const contract::product::FrameParameters& frame,
+    contract::pass::PassCounter& passes, contract::film::HostFilm& film,
+    contract::pass::BatchLog& batches) {
+  State& state = *state_;
+  internal::RenderState& render = *state.render;
+  const auto camera = CameraOf(frame);
+  if (!camera.has_value()) {
+    return std::unexpected(camera.error());
   }
   const std::optional<contract::film::FilmLayout> layout =
       contract::film::PlanFilm(frame);

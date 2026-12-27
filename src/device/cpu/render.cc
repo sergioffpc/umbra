@@ -55,6 +55,7 @@
 #include <utility>
 #include <vector>
 
+#include "learning.h"
 #include "paths.h"
 #include "stages.h"
 #include "umbra/base/core/error.h"
@@ -67,6 +68,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
@@ -124,6 +126,7 @@ contract::product::PixelWindow ImageTileAt(
 // another. It renders into `film`, the planes of `state`'s device film. `paths`
 // is the calling thread's path buffer.
 void RenderImageTiles(const RenderState& state, PathBuffer& paths,
+                      BounceRecords* UMBRA_NULLABLE records,
                       std::span<float> film, const ImageTileRange& image_tiles)
     [[clang::nonblocking]] {
   for (std::int32_t row = image_tiles.rows().begin();
@@ -131,7 +134,7 @@ void RenderImageTiles(const RenderState& state, PathBuffer& paths,
     for (std::int32_t column = image_tiles.cols().begin();
          column < image_tiles.cols().end(); ++column) {
       RenderImageTile(
-          state, paths,
+          state, paths, records,
           ImageTileAt(state.inputs.window, state.image_tile_size, row, column),
           film);
     }
@@ -145,6 +148,17 @@ PathBuffer& PathsOfThisThread(const RenderState& state UMBRA_LIFETIMEBOUND) {
   const auto index =
       static_cast<std::size_t>(tbb::this_task_arena::current_thread_index());
   return *state.paths.at(index);
+}
+
+// The bounce records of the calling thread, among those of `state`, in a
+// learning render. Null in the render of an image.
+BounceRecords* UMBRA_NULLABLE RecordsOfThisThread(const RenderState& state) {
+  if (state.inputs.learning == nullptr) {
+    return nullptr;
+  }
+  const auto index =
+      static_cast<std::size_t>(tbb::this_task_arena::current_thread_index());
+  return state.records.at(index).get();
 }
 
 // Copies the device film of `state` into the span it is given. The span is
@@ -236,6 +250,21 @@ contract::pass::RayCounts TakeRays(const RenderState& state) {
   return rays;
 }
 
+// Makes one buffer of bounce records per thread of the calling thread's
+// arena, the first time, as PreparePaths makes the buffers of paths.
+void PrepareRecords(RenderState& state, std::string_view name) {
+  const auto threads =
+      static_cast<std::size_t>(tbb::this_task_arena::max_concurrency());
+  if (state.records.size() >= threads) {
+    return;
+  }
+  state.records.reserve(threads);
+  while (state.records.size() < threads) {
+    state.records.push_back(std::make_unique<BounceRecords>());
+  }
+  LogNode(name, "bounce records", state.records.front().get());
+}
+
 }  // namespace
 
 std::unique_ptr<RenderState> MakeRenderState(
@@ -294,10 +323,10 @@ std::expected<void, base::core::Error> RenderBatches(
         // The threads ask oneTBB for their index here, outside the code marked
         // nonblocking, since oneTBB's functions have no such mark.
         // RenderImageTiles is nonblocking, and all the rendering is in it.
-        tbb::parallel_for(
-            image_tiles, [&read, film](const ImageTileRange& range) {
-              RenderImageTiles(read, PathsOfThisThread(read), film, range);
-            });
+        tbb::parallel_for(image_tiles, [&read,
+                                        film](const ImageTileRange& range) {
+          RenderImageTiles(read, PathsOfThisThread(read), nullptr, film, range);
+        });
         passes.log->Dropped(base::quantity::SampleTotal(TakeDropped(state)));
         passes.log->Traced(TakeRays(state));
         return hand_off.AfterBatch(batch, copy);
@@ -310,6 +339,37 @@ std::expected<void, base::core::Error> RenderBatches(
     passes.counter->Lose(hand_off.Lost());
   }
   return result;
+}
+
+std::vector<contract::pass::LightSample> TraceToLearn(
+    RenderState& state, const contract::film::PassBatch& passes,
+    std::string_view name) {
+  PrepareRecords(state, name);
+  const contract::product::PixelWindow& window = state.inputs.window;
+  const std::size_t room =
+      static_cast<std::size_t>(std::max(window.width(), 0)) *
+      static_cast<std::size_t>(std::max(window.height(), 0)) *
+      passes.size().Value() * contract::pass::kMostSampledBounces;
+  std::vector<contract::pass::LightSample> samples(room);
+  LearningOutput output{.samples = samples};
+  state.inputs.learning = &output;
+  state.inputs.passes = passes;
+  state.inputs.counts = {
+      .before = base::quantity::SampleCount(0),
+      .batch = base::quantity::SamplesIn(passes.size()),
+  };
+  const RenderState& read = state;
+  const std::span<float> film(state.film.planes);
+  tbb::parallel_for(ImageTilesOf(window, state.image_tile_size),
+                    [&read, film](const ImageTileRange& range) {
+                      RenderImageTiles(read, PathsOfThisThread(read),
+                                       RecordsOfThisThread(read), film, range);
+                    });
+  state.inputs.learning = nullptr;
+  std::ignore = TakeDropped(state);
+  std::ignore = TakeRays(state);
+  samples.resize(output.taken.load());
+  return samples;
 }
 
 }  // namespace umbra::device::cpu::internal

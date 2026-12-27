@@ -43,6 +43,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -52,6 +53,7 @@
 #include <numbers>
 #include <random>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -72,6 +74,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/prim/change_set.h"
@@ -232,6 +235,33 @@ class Stage {
     return log.rays();
   }
 
+  // The light samples of `passes` passes of a learning phase, through a
+  // square image of `side` pixels seen from `view`. The device's image tiles
+  // are `image_tile_size` pixels a side.
+  [[nodiscard]] std::vector<contract::pass::LightSample> Learn(
+      const View& view, std::int32_t side, std::uint32_t passes,
+      std::int32_t image_tile_size = kImageTileSize.x()) const {
+    CpuDevice device(base::identity::NumaNode{0},
+                     {image_tile_size, image_tile_size});
+    const auto committed = device.Commit(ChangesOf(view));
+    EXPECT_TRUE(committed.has_value()) << committed.error().message();
+    const contract::product::FrameParameters frame{
+        .number = base::quantity::FrameIndex(0),
+        .shutter = {},
+        .camera = contract::prim::CameraId{0},
+        .image = {.resolution = {side, side},
+                  .window = {.first = {0, 0}, .end = {side, side}}},
+        .samples_per_pixel = base::quantity::SampleCount(passes),
+        .vars = {},
+    };
+    auto samples =
+        device.Learn(frame, {.first = contract::pass::kLearningFirstPass,
+                             .end = contract::pass::kLearningFirstPass +
+                                    base::quantity::PassCount(passes)});
+    EXPECT_TRUE(samples.has_value()) << samples.error().message();
+    return samples.value_or(std::vector<contract::pass::LightSample>());
+  }
+
  private:
   // A square image: its pixels a side, its samples per pixel, the number of
   // its frame, and the guiding field of the frame, or none.
@@ -243,19 +273,19 @@ class Stage {
   };
 
   // Render, with the device's batches counted into `log`.
-  [[nodiscard]] std::vector<float> Render(const View& view, const Image& image,
-                                          std::int32_t image_tile_size,
-                                          contract::pass::BatchLog& log) const {
-    const std::array camera_to_world = {
+  // The change set of the stage, with a camera placed by `view`. It views
+  // the camera that `cameras_` holds, which it overwrites.
+  [[nodiscard]] contract::prim::ChangeSet ChangesOf(const View& view) const {
+    camera_to_world_ = {
         base::math::Transformd<base::math::Camera, base::math::World>() *
             view.placed * world_,
     };
-    const std::array cameras = {
+    cameras_ = {
         contract::prim::Camera{
             .id = contract::prim::CameraId{0},
             .path = "/camera",
             .projection = contract::prim::Projection::kPerspective,
-            .camera_to_world = camera_to_world,
+            .camera_to_world = camera_to_world_,
             .focal_length = Meters(1.0),
             .aperture = {Meters(view.aperture), Meters(view.aperture)},
             .aperture_offset = {},
@@ -277,10 +307,16 @@ class Stage {
     changes.prototypes.added = prototypes_;
     changes.lights.added = lights_;
     changes.materials.added = kMaterials;
-    changes.cameras.added = cameras;
+    changes.cameras.added = cameras_;
+    return changes;
+  }
+
+  [[nodiscard]] std::vector<float> Render(const View& view, const Image& image,
+                                          std::int32_t image_tile_size,
+                                          contract::pass::BatchLog& log) const {
     CpuDevice device(base::identity::NumaNode{0},
                      {image_tile_size, image_tile_size});
-    const auto committed = device.Commit(changes);
+    const auto committed = device.Commit(ChangesOf(view));
     EXPECT_TRUE(committed.has_value()) << committed.error().message();
     if (image.field != nullptr) {
       device.Guide(image.field);
@@ -364,6 +400,11 @@ class Stage {
 
   // What places the whole stage in the world.
   InWorld world_;
+  // The camera of the last change set, and where it is.
+  mutable std::array<
+      base::math::Transformd<base::math::Camera, base::math::World>, 1>
+      camera_to_world_;
+  mutable std::array<contract::prim::Camera, 1> cameras_;
   // The arrays live in deques, whose items stay where they are as more are
   // added.
   std::deque<Square> squares_;
@@ -949,6 +990,106 @@ TEST_F(CpuPathTracerTest, IsTheUnguidedImageWhereTheFieldHasNothing) {
       stage.RenderGuided(UnderTheCeiling(), 16, 16, elsewhere),
       testing::Pointwise(testing::FloatNear(1e-8F),
                          stage.RenderFrame(UnderTheCeiling(), 16, 16, 0)));
+}
+
+// The light samples of `samples` in a fixed order, to compare two sets
+// whatever order the threads kept them in.
+std::vector<contract::pass::LightSample> Sorted(
+    std::vector<contract::pass::LightSample> samples) {
+  const auto key = [](const contract::pass::LightSample& sample) {
+    return std::tuple(sample.position.x(), sample.position.y(),
+                      sample.position.z(), sample.direction.x(),
+                      sample.direction.y(), sample.direction.z(), sample.light,
+                      sample.density, sample.distance.Value());
+  };
+  std::ranges::sort(samples, {}, key);
+  return samples;
+}
+
+// A learning phase keeps a sample of each bounce, with the light that came
+// back along its direction and how far that light came from. The case is the
+// wide ground under the disk light, 2 m above it, seen from above. A bounce
+// off the ground either meets the disk, 2 m up, or leaves by the sky, which
+// sends no light. So a sample with light lies 2 m below the disk along its
+// direction, and one that left by the sky has no light and an infinite
+// distance.
+TEST_F(CpuPathTracerTest, KeepsTheLightOfEachBounceAndWhereItCameFrom) {
+  Stage stage;
+  stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
+  AddDisk(stage);
+  constexpr std::int32_t kSide = 16;
+  constexpr std::uint32_t kPasses = 4;
+  const std::vector<contract::pass::LightSample> samples = stage.Learn(
+      {.placed = InWorld::Translation(0.0, 0.0, 1.5), .aperture = 1.0}, kSide,
+      kPasses);
+  ASSERT_FALSE(samples.empty());
+  EXPECT_LE(samples.size(),
+            kSide * kSide * kPasses * contract::pass::kMostSampledBounces);
+  std::size_t lit = 0;
+  std::size_t escaped = 0;
+  for (const contract::pass::LightSample& sample : samples) {
+    ASSERT_TRUE(contract::pass::IsLightSample(sample));
+    if (std::isinf(sample.distance.Value())) {
+      ++escaped;
+      EXPECT_EQ(sample.light, 0.0F);
+    } else if (sample.light > 0.0F) {
+      ++lit;
+      EXPECT_NEAR(sample.position.z() +
+                      (sample.distance.Value() * sample.direction.z()),
+                  2.0F, 1e-3F);
+    }
+  }
+  EXPECT_GT(lit, 0U);
+  EXPECT_GT(escaped, 0U);
+}
+
+// The samples of a learning phase are the same whatever the image tiles, so
+// whatever the threads that trace them: no sample depends on which thread
+// traced its path, or on the order in which the threads finished. The case is
+// the box with the opening, at image tiles of 16 and of 5 pixels.
+TEST_F(CpuPathTracerTest, KeepsTheSameSamplesWhateverTheImageTileSize) {
+  Stage stage;
+  AddBoxWithAnOpening(stage);
+  const std::vector<contract::pass::LightSample> samples =
+      stage.Learn(UnderTheCeiling(), 24, 4, 16);
+  ASSERT_FALSE(samples.empty());
+  EXPECT_EQ(Sorted(stage.Learn(UnderTheCeiling(), 24, 4, 5)), Sorted(samples));
+}
+
+// The light of a dome comes from infinitely far, and trains a field with
+// lobes. The case is the wide ground under a dome of one color, seen from
+// above. Every bounce off the ground leaves by the sky and meets the dome.
+TEST_F(CpuPathTracerTest, LightFromADomeComesFromInfinitelyFarAndTrainsLobes) {
+  Stage stage;
+  stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
+  stage.AddLight(contract::prim::Light::Dome{}, InWorld());
+  const std::vector<contract::pass::LightSample> samples = stage.Learn(
+      {.placed = InWorld::Translation(0.0, 0.0, 1.5), .aperture = 1.0}, 32, 4);
+  ASSERT_FALSE(samples.empty());
+  std::vector<openpgl::Sample> training;
+  for (const contract::pass::LightSample& sample : samples) {
+    EXPECT_TRUE(std::isinf(sample.distance.Value()));
+    EXPECT_GT(sample.light, 0.0F);
+    training.push_back({
+        .position = sample.position,
+        .direction = base::math::Normalized(sample.direction).direction,
+        .light = sample.light,
+        .density = sample.density,
+        .distance = sample.distance,
+    });
+  }
+  auto field = openpgl::Field::Create(
+      {base::math::Pointf<base::math::World>(-5.0F, -5.0F, -0.1F),
+       base::math::Pointf<base::math::World>(5.0F, 5.0F, 0.1F)});
+  ASSERT_TRUE(field.has_value()) << field.error().message();
+  const auto trained = field->Train(training);
+  ASSERT_TRUE(trained.has_value()) << trained.error().message();
+  const auto bytes = field->Export();
+  ASSERT_TRUE(bytes.has_value()) << bytes.error().message();
+  const auto arrays = render::backend::guiding::FieldArrays::Read(
+      *bytes, openpgl::kLargestKappa);
+  ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
+  EXPECT_FALSE(arrays->View().lobes.empty());
 }
 
 }  // namespace

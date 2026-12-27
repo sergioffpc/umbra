@@ -8,10 +8,17 @@
 
 #include <chrono>
 #include <cstddef>
+#include <expected>
+#include <format>
+#include <vector>
 
+#include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/pass/learning.h"
+#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 
 namespace umbra::device::pipeline {
@@ -20,6 +27,14 @@ Device::~Device() = default;
 
 void Device::Guide(
     const render::backend::guiding::FieldArrays* UMBRA_NULLABLE /*field*/) {}
+
+std::expected<std::vector<contract::pass::LightSample>, base::core::Error>
+Device::Learn(const contract::product::FrameParameters& /*frame*/,
+              const contract::film::PassBatch& /*passes*/) {
+  return std::unexpected(base::core::Error(
+      base::core::ErrorCode::kFailedPrecondition,
+      std::format("{} keeps no light samples for path guiding", name())));
+}
 
 contract::metric::CommitFigures Device::last_commit() const { return {}; }
 

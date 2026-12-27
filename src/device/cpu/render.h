@@ -73,6 +73,7 @@
 #include <vector>
 
 #include "held.h"
+#include "learning.h"
 #include "paths.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
@@ -83,6 +84,7 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
@@ -134,6 +136,9 @@ struct BatchInputs {
   // The view of the frame's guiding field, which RenderState::field holds, or
   // none when the device has no field. Fixed while the product renders.
   std::optional<render::backend::guiding::GuidingField> field;
+  // Where a learning render puts its light samples, or null for a render of
+  // an image (TraceToLearn).
+  LearningOutput* UMBRA_NULLABLE learning = nullptr;
 };
 
 // Everything that a CPU device's batches read. The state, and all that it
@@ -155,6 +160,10 @@ struct RenderState {
   // arena. They are made as the first product starts. No path in them is read
   // before it is written.
   std::vector<std::unique_ptr<PathBuffer>> paths;
+  // One buffer of bounce records per thread of the arena, by the thread's
+  // index, for a learning render. They are made as the first learning render
+  // starts.
+  std::vector<std::unique_ptr<BounceRecords>> records;
   // The size of the device's image tiles, in pixels across and down. At least 1
   // each way.
   base::math::Vector2i<base::math::Raster> image_tile_size = kImageTileSize;
@@ -211,6 +220,17 @@ struct BatchSource {
 [[nodiscard]] std::expected<void, base::core::Error> RenderBatches(
     RenderState& state, const contract::product::FrameParameters& frame,
     const BatchSource& passes, contract::film::HostFilm& host);
+
+// Renders the passes `passes` of the image that `frame` describes, as
+// RenderBatches would render them into the device film, and returns a light
+// sample of each of the first contract::pass::kMostSampledBounces bounces of
+// each path (src/device/cpu/learning.h). It runs on the device's arena, after
+// StartProduct has readied `state` for `frame`. Before the render, it
+// allocates the samples' array, with room for every sample that the render
+// may keep, and the bounce records of each thread at the first call.
+[[nodiscard]] std::vector<contract::pass::LightSample> TraceToLearn(
+    RenderState& state, const contract::film::PassBatch& passes,
+    std::string_view name);
 
 }  // namespace umbra::device::cpu::internal
 

@@ -69,7 +69,7 @@ namespace umbra::base::bridge::openpgl {
 class Distribution;
 
 // What one bounce of a path saw: the light that reached a point of a surface
-// from one direction. Every number is finite.
+// from one direction. Every number is finite, but the distance.
 struct Sample {
   // The point of the surface where the bounce was.
   math::Pointf<math::World> position;
@@ -82,8 +82,10 @@ struct Sample {
   // The density per steradian of `direction`, as the bounce drew it. Above
   // 0.
   float density = 0;
-  // How far the light was from `position`: to the next surface, or a large
-  // distance for the sky. Above 0.
+  // How far the light was from `position`: to the next surface, or infinity
+  // for light from no surface, such as a dome's. Train hands Open PGL 1e6 m
+  // for infinity, as Open PGL's own path storage does for the light of an
+  // environment. Above 0.
   quantity::Meters<float> distance{0};
 };
 

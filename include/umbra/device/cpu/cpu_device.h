@@ -43,6 +43,7 @@
 #include <optional>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
@@ -54,9 +55,11 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/shutter_time.h"
+#include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/prim_id.h"
@@ -64,6 +67,7 @@
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -254,6 +258,15 @@ class CpuDevice final : public pipeline::Device {
   void Guide(const render::backend::guiding::FieldArrays* UMBRA_NULLABLE
                  field) override;
 
+  // Traces `passes` of the small image of a learning phase that `frame`
+  // describes, on the node's threads, and returns the light samples of the
+  // paths' bounces (src/device/cpu/learning.h). It fails with kInternal when
+  // the device holds no camera of `frame`'s id.
+  [[nodiscard]] std::expected<std::vector<contract::pass::LightSample>,
+                              base::core::Error>
+  Learn(const contract::product::FrameParameters& frame,
+        const contract::film::PassBatch& passes) override;
+
   // Returns the last commit's figures. The bytes held are counted after a
   // failed commit too.
   [[nodiscard]] contract::metric::CommitFigures last_commit() const override;
@@ -277,6 +290,12 @@ class CpuDevice final : public pipeline::Device {
   [[nodiscard]] base::machine::LiveFigures HardwareFigures() const override;
 
  private:
+  // The camera model of `frame`'s camera, from the device's copy of the
+  // camera. Fails with kInternal when the device holds no such camera.
+  [[nodiscard]] std::expected<render::backend::camera::CameraModel,
+                              base::core::Error>
+  CameraOf(const contract::product::FrameParameters& frame) const;
+
   // The device's state. It is never null: the constructor makes it.
   std::unique_ptr<State> state_;
 };

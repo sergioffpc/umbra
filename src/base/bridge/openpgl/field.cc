@@ -57,6 +57,14 @@ using ::umbra::base::core::ErrorCode;
 // depends on it, and every CPU that umbra runs on has eight lanes.
 constexpr PGL_DEVICE_TYPE kDeviceType = PGL_DEVICE_TYPE_CPU_8;
 
+// The distance that Open PGL is given for light from infinitely far: 1e6 m,
+// the one that its own path storage gives the light of an environment
+// (PathSegmentStorage::SetMaxDistance). Open PGL refuses a distance that is
+// not finite, and one far larger, such as 1e20 m, rounds the weights of its
+// lobes' distances to 0 and trains no lobe. At 1e6 m, the light's direction
+// barely turns as the point moves within its region.
+constexpr float kFarDistance = 1e6F;
+
 static_assert(kKappaLimit == PGL_VMM_MAX_KAPPA,
               "the bridge's limit on kappa is Open PGL's default");
 
@@ -102,8 +110,10 @@ const char* UMBRA_NULLABLE BrokenRuleOf(const Sample& sample) {
   if (!std::isfinite(sample.density) || sample.density <= 0) {
     return "its density is not finite and above 0";
   }
-  if (!std::isfinite(sample.distance.Value()) || sample.distance.Value() <= 0) {
-    return "its distance is not finite and above 0";
+  // NaN fails the comparison, so it is refused too. Infinity is light from
+  // no surface, such as a dome's.
+  if (!(sample.distance.Value() > 0)) {
+    return "its distance is not above 0";
   }
   if (!std::isfinite(sample.light / sample.density)) {
     return "its light divided by its density is not finite";
@@ -123,7 +133,8 @@ PGLSampleData SampleDataOf(const Sample& sample) {
   };
   data.weight = sample.light / sample.density;
   data.pdf = sample.density;
-  data.distance = sample.distance.Value();
+  data.distance = std::isinf(sample.distance.Value()) ? kFarDistance
+                                                      : sample.distance.Value();
   data.flags = 0;
   return data;
 }

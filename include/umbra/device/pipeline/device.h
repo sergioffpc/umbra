@@ -106,10 +106,12 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/device_kind.h"  // IWYU pragma: export
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -171,6 +173,21 @@ class Device {
   // ignores the field, and renders as without one. A GPU device does so.
   virtual void Guide(
       const render::backend::guiding::FieldArrays* UMBRA_NULLABLE field);
+
+  // Traces the passes `passes` of the small image of a learning phase, which
+  // `frame` describes, and returns a light sample of each of the first
+  // contract::pass::kMostSampledBounces bounces of each path
+  // (include/umbra/contract/pass/learning.h). The paths follow the field that
+  // the device holds (Guide), or the materials alone without one. Nothing
+  // goes into a host film, and `frame` has no vars. The frame pipeline's
+  // caller calls Learn on the device's thread, after Commit and before the
+  // frame's first Render. It is off the hot path, so it may allocate the
+  // samples' array, once, before it traces. Fails with kFailedPrecondition by
+  // default, for a device that keeps no light sample: a GPU device does so.
+  [[nodiscard]] virtual std::expected<std::vector<contract::pass::LightSample>,
+                                      base::core::Error>
+  Learn(const contract::product::FrameParameters& frame,
+        const contract::film::PassBatch& passes);
 
   // What the device's last commit did, as the device counted it while it
   // committed (see include/umbra/contract/metric/commit_figures.h). The caller

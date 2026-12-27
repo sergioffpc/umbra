@@ -306,6 +306,33 @@ TEST(FieldTest, LearnsTheDirectionLightComesFrom) {
   EXPECT_LT(*away, kUniformDensity);
 }
 
+// Light from infinitely far, such as a dome's, trains lobes as light from
+// near does. The case is the light from straight up of
+// LearnsTheDirectionLightComesFrom, at a distance of infinity: the field
+// sends many bounces up and few down.
+TEST(FieldTest, LearnsTheDirectionOfLightFromInfinitelyFar) {
+  std::vector<Sample> samples = LightFromAbove(100'000, 1);
+  for (Sample& sample : samples) {
+    sample.distance = Meters<float>(std::numeric_limits<float>::infinity());
+  }
+  auto field = Field::Create(Cube());
+  ASSERT_TRUE(field.has_value()) << field.error().message();
+  const auto trained = field->Train(samples);
+  ASSERT_TRUE(trained.has_value()) << trained.error().message();
+  const auto bytes = field->Export();
+  ASSERT_TRUE(bytes.has_value()) << bytes.error().message();
+
+  const Reader reader(*bytes);
+  const Pointf<World> middle(5, 5, 5);
+  const Directionf<World> up = Directionf<World>::FromUnit({0, 0, 1});
+  const auto toward_light = reader.DensityOf(middle, up, 0.5F);
+  const auto away = reader.DensityOf(middle, -up, 0.5F);
+  ASSERT_TRUE(toward_light.has_value());
+  ASSERT_TRUE(away.has_value());
+  EXPECT_GT(*toward_light, 10 * kUniformDensity);
+  EXPECT_LT(*away, kUniformDensity);
+}
+
 // The field trained from `rounds`, one set of samples after another, in an
 // arena of `threads` threads.
 std::vector<std::byte> TrainedField(
@@ -449,7 +476,8 @@ TEST(FieldTest, SamplesWithoutLightAreAnError) {
 // kInvalidArgument, which names the sample. The field stays as an earlier
 // training left it, and nothing is printed. Each case breaks sample 3 of
 // 1,000 in one way: a number that is not finite, a light below 0, a density
-// or a distance that is not above 0, a direction that is not one, or a light
+// or a distance that is not above 0, a distance that is not a number, a
+// direction that is not one, or a light
 // so much larger than its density that their ratio is not finite.
 TEST(FieldTest, ASampleThatBreaksARuleIsAnError) {
   constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
@@ -469,7 +497,7 @@ TEST(FieldTest, ASampleThatBreaksARuleIsAnError) {
       [](Sample& sample) { sample.density = kNan; },
       [](Sample& sample) { sample.density = kInfinity; },
       [](Sample& sample) { sample.distance = Meters<float>(0); },
-      [](Sample& sample) { sample.distance = Meters<float>(kInfinity); },
+      [](Sample& sample) { sample.distance = Meters<float>(kNan); },
       [](Sample& sample) {
         sample.light = 1e30F;
         sample.density = 1e-30F;
