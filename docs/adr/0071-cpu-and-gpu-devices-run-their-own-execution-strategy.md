@@ -6,6 +6,10 @@ A batch gains a third limit: the device must finish it before the others
 finish the rest. Once every device shows a time, the share of the passes
 at hand follows each device's rate. A device's time lasts the run.
 
+Revised by
+docs/adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md: a thread of a CPU
+device keeps its image tile for all the passes of a sweep, in steps of 16.
+
 Built since this record: the lights of the sky. A ray that leaves the scene
 adds the light of the domes and distant lights it sees, weighed by MIS
 (`include/umbra/render/backend/integrator/light_met.h`).

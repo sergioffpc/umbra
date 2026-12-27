@@ -1,5 +1,10 @@
 # Adaptive sampling decides at pass boundaries
 
+Revised by
+docs/adr/0088-a-product-renders-in-a-short-sweep-and-a-long-one.md: the device that
+holds a part of the image decides where it has converged, every 16 passes. The
+coordinator computes no mask, and the decision points are no barriers.
+
 This decision revises
 docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md, under
 which a sample pass is one sample of every pixel. It settles what ADR 0021
