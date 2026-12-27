@@ -167,9 +167,14 @@ hid such a difference. Here it would show as a seam. So:
   when it is asked to, so its look does not depend on which machines are free.
 - **The kind holds for the whole run**, and not for one frame. Frames that took
   turns between the kinds could flicker. A resumed run keeps the kind it had.
-- **`--devices` chooses the kind**: `--devices=cpu` and `--devices=gpu` take every
-  device of a kind, and `--devices=gpu0` names one. A list that names both kinds is
-  an error.
+- **`--devices` chooses the kind**, and always says it:
+
+  | Value | The machine's own devices that render |
+  | --- | --- |
+  | `all,cpu`, the default, or `all,gpu` | every one of that kind |
+  | `cpu0,cpu1` or `gpu0,gpu3` | those named, all of one kind |
+  | `none,cpu` or `none,gpu` | none: only render nodes that join the cluster render, on that kind |
+
 - **The coordinator tells the kind to each render node that joins.** A render node
   without a device of that kind takes no part in the run, and says so.
 

@@ -26,14 +26,14 @@ only more slowly. That no longer holds. A run on GPUs cannot start on such a hos
 
 ## The decision
 
-- **The kind belongs to the job.** `penumbra render --devices=gpu` submits a job
-  for GPUs. `--devices=cpu` submits one for CPUs, and is the default. Every task of
-  the job renders on that kind, from its first invocation to its last. A job's kind
+- **The kind belongs to the job.** `penumbra render --devices=all,gpu` submits a
+  job for GPUs. `--devices=all,cpu` submits one for CPUs, and is the default. Every
+  task of the job renders on that kind, from its first invocation to its last. A job's kind
   never changes once it is queued.
-- **penumbra passes the kind to umbra**, as `umbra render --devices=cpu` or
-  `--devices=gpu`. A task then uses every device of that kind on its host.
-  `penumbra render` refuses the name of one device, such as `gpu0`, since the hosts
-  of a farm differ.
+- **penumbra passes the kind to umbra**, in the same words, `all,cpu` or `all,gpu`. A
+  task then uses every device of that kind on its host. `penumbra render` refuses
+  the name of one device, such as `gpu0`, since the hosts of a farm differ. It
+  refuses `none` too, since a task renders on its own host.
 - **A host takes only what it can render.** Each agent already tells the engine how
   many GPUs its host has:
 
