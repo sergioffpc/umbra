@@ -357,6 +357,10 @@ struct RenderNode {
   // The devices its stage renders on, in their order. There is at least
   // one, and all are of one kind.
   std::vector<protocol::NodeDevice> devices;
+  // How it came to the run. The coordinator node's own render node traces
+  // the learning phase of each guided frame
+  // (include/umbra/contract/pass/learning.h).
+  protocol::NodeOrigin origin = protocol::NodeOrigin::kJoined;
 
   // The kind of the devices.
   [[nodiscard]] contract::metric::DeviceKind kind() const {

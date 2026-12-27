@@ -73,6 +73,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/network/protocol/film_sender.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
 

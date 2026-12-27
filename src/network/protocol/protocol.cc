@@ -18,15 +18,6 @@
 //    the type does not, such as an enum past its last value. A field that does
 //    not read fails the reader, which then gives zeros. Whole looks at the end:
 //    it refuses the message if the reader failed, or if bytes are left over.
-// 3. Sending a film. FilmSender sends one message per call, so that its caller
-//    may send others in between:
-//    a. The first call sends the header, with the ranges and the number of
-//       floats.
-//    b. Each later call sends a chunk of at most kFilmChunkBytes, as views of
-//       the film's planes. The planes go in order, the count plane first.
-//    c. A chunk may hold the end of one plane and the start of the next. It
-//       ends where a pixel ends. So the receiver sees one row of floats, in the
-//       order in which the film lays them out.
 
 #include "umbra/network/protocol/protocol.h"
 
@@ -37,7 +28,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <format>
 #include <optional>
 #include <span>
 #include <string>
@@ -45,6 +35,7 @@
 #include <vector>
 
 #include "figures_wire.h"
+#include "message_wire.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/math/projection.h"
@@ -52,11 +43,11 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
@@ -73,6 +64,10 @@ static_assert(kFilmChunkBytes == transport::kUnsentLimit.Value(),
 
 using internal::GetFigures;
 using internal::PutFigures;
+using internal::PutProduct;
+using internal::PutRanges;
+using internal::SendWritten;
+using internal::Whole;
 using internal::WireReader;
 using internal::WireWriter;
 using ::umbra::base::core::Error;
@@ -99,12 +94,6 @@ constexpr std::uint64_t kCountBytes = 8;
 // The fewest bytes of a device's live figures: 7 absent optionals.
 constexpr std::uint64_t kLiveFiguresBytes = 7;
 
-// Sends `payload` as a message of `kind` on `connection`.
-std::expected<void, Error> SendWritten(transport::Connection& connection,
-                                       MessageKind kind, WireWriter& payload) {
-  return connection.SendParts(kind, payload.parts());
-}
-
 // An optional time code: a byte, then the time code's double when the byte
 // is 1.
 void PutTimeCode(WireWriter& out,
@@ -127,27 +116,12 @@ std::optional<base::quantity::TimeCode> GetTimeCode(WireReader& wire) {
                   : std::nullopt;
 }
 
-// A product frame: its frame's number, then its product's index.
-void PutProduct(WireWriter& out, ProductFrame product) {
-  out.Put(product.frame);
-  out.Put(product.product);
-}
-
 // The product frame PutProduct wrote.
 ProductFrame GetProduct(WireReader& wire) {
   ProductFrame product;
   product.frame = wire.Get<base::quantity::FrameIndex>();
   product.product = wire.Get<base::quantity::ProductIndex>();
   return product;
-}
-
-// Writes `ranges`: their count, then each range's first pass and end.
-void PutRanges(WireWriter& out, const contract::film::PassRanges& ranges) {
-  out.Put<std::uint64_t>(ranges.ranges().size());
-  for (const contract::film::PassBatch& range : ranges.ranges()) {
-    out.Put(range.first);
-    out.Put(range.end);
-  }
 }
 
 // Reads ranges as PutRanges wrote them: sorted, and apart, as a PassRanges
@@ -201,20 +175,6 @@ void PutTransform(WireWriter& out,
 template <typename From, typename To>
 base::math::Transformd<From, To> GetTransform(WireReader& wire) {
   return base::math::Transformd<From, To>::FromRows(GetMatrix(wire));
-}
-
-// `value`, read from `wire`. When `wire` failed or left bytes over, fails
-// with kInvalidArgument instead, and names the message's `kind`.
-template <typename T>
-std::expected<T, Error> Whole(const WireReader& wire, T value,
-                              MessageKind kind) {
-  if (wire.HasFailed() || !wire.rest().empty()) {
-    return std::unexpected(
-        Error(ErrorCode::kInvalidArgument,
-              std::format("a malformed {} message",
-                          transport::MessageKindName(kind))));
-  }
-  return value;
 }
 
 // A device's live figures: 7 optionals, of the time waited in
@@ -329,6 +289,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   out.PutString(ready.identity.color_config.source);
   out.PutString(ready.identity.color_config.sha1);
   PutDuration(out, ready.load_time);
+  out.Put(ready.origin);
   return SendWritten(connection, MessageKind::kReady, out);
 }
 
@@ -350,6 +311,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   }
   out.Put<std::uint8_t>(frame.next.has_value() ? 1 : 0);
   out.Put(frame.next.value_or(base::quantity::FrameIndex()));
+  out.Put(frame.guiding);
   return SendWritten(connection, MessageKind::kFrame, out);
 }
 
@@ -448,76 +410,6 @@ std::expected<void, Error> Send(transport::Connection& connection,
   return SendWritten(connection, MessageKind::kHeartbeat, out);
 }
 
-FilmSender::FilmSender(ProductFrame product, contract::film::PassRanges ranges,
-                       std::span<const float> counts,
-                       std::span<const contract::product::FilmVar> vars)
-    : product_(product), ranges_(std::move(ranges)) {
-  rest_.push_back({.rest = std::as_bytes(counts), .pixel = sizeof(float)});
-  for (const contract::product::FilmVar& plane : vars) {
-    rest_.push_back({
-        .rest = std::as_bytes(std::span<const float>(plane.pixels)),
-        .pixel =
-            std::max<std::size_t>(plane.channels.Value(), 1) * sizeof(float),
-    });
-  }
-  SkipSent();
-}
-
-std::expected<bool, Error> FilmSender::SendNext(
-    transport::Connection& connection) {
-  auto sent =
-      part_ == Part::kHeader ? SendHeader(connection) : SendChunk(connection);
-  part_ = Part::kChunk;
-  return sent.transform([&] { return next_ >= rest_.size(); });
-}
-
-std::expected<void, Error> FilmSender::SendHeader(
-    transport::Connection& connection) const {
-  std::uint64_t bytes = 0;
-  for (const PlaneBytes& plane : rest_) {
-    bytes += plane.rest.size();
-  }
-  WireWriter head;
-  PutProduct(head, product_);
-  PutRanges(head, ranges_);
-  head.Put(bytes / sizeof(float));
-  return SendWritten(connection, MessageKind::kFilmHeader, head);
-}
-
-std::expected<void, Error> FilmSender::SendChunk(
-    transport::Connection& connection) {
-  // A chunk's views may span the end of one plane and the start of the
-  // next, but the chunk ends on a pixel. Each view takes the whole pixels of
-  // its plane that the room left holds. The chunk ends once the next pixel
-  // does not fit. A pixel larger than a whole chunk goes alone. So each
-  // chunk carries at least one pixel.
-  WireWriter chunk;
-  PutProduct(chunk, product_);
-  std::uint64_t room = kFilmChunkBytes;
-  std::uint64_t put = 0;
-  while (next_ < rest_.size()) {
-    PlaneBytes& plane = rest_.at(next_);
-    const std::uint64_t whole = (room / plane.pixel) * plane.pixel;
-    if (whole == 0 && put > 0) {
-      break;
-    }
-    const auto taken = static_cast<std::size_t>(std::min<std::uint64_t>(
-        std::max<std::uint64_t>(whole, plane.pixel), plane.rest.size()));
-    chunk.PutBytes(plane.rest.first(taken));
-    plane.rest = plane.rest.subspan(taken);
-    put += taken;
-    room -= std::min<std::uint64_t>(room, taken);
-    SkipSent();
-  }
-  return SendWritten(connection, MessageKind::kFilmChunk, chunk);
-}
-
-void FilmSender::SkipSent() {
-  while (next_ < rest_.size() && rest_.at(next_).rest.empty()) {
-    ++next_;
-  }
-}
-
 std::expected<RunMessage, Error> ReadRun(std::span<const std::byte> payload) {
   WireReader wire(payload);
   RunMessage run;
@@ -552,6 +444,7 @@ std::expected<NodeReady, Error> ReadReady(std::span<const std::byte> payload) {
   ready.identity.color_config.source = wire.GetString();
   ready.identity.color_config.sha1 = wire.GetString();
   ready.load_time = GetDuration(wire);
+  ready.origin = wire.GetEnum(NodeOrigin::kForked);
   return Whole(wire, std::move(ready), MessageKind::kReady);
 }
 
@@ -581,6 +474,7 @@ std::expected<FrameAnnouncement, Error> ReadFrame(
   if (has_next == 1) {
     frame.next = next;
   }
+  frame.guiding = wire.GetEnum(FrameGuiding::kGuided);
   return Whole(wire, std::move(frame), MessageKind::kFrame);
 }
 

@@ -91,6 +91,7 @@
 #include "umbra/network/discovery/cluster.h"
 #include "umbra/network/discovery/finder.h"
 #include "umbra/network/protocol/liveness.h"
+#include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/render_node.h"
 #include "umbra/network/transport/tcp_transport.h"
 #include "umbra/network/transport/token.h"
@@ -261,10 +262,11 @@ base::quantity::Bytes MemoryOf(const devices::Hardware& hardware,
                                           : gpu->memory_bytes;
 }
 
-// The render node that `node` is, as it joins. It holds each device's name,
-// kind and memory.
-network::service::RenderNode RenderNodeOf(const NodeDevices& node) {
-  network::service::RenderNode joined{.devices = {}};
+// The render node that `node` is, as it joins from `origin`. It holds each
+// device's name, kind and memory.
+network::service::RenderNode RenderNodeOf(
+    const NodeDevices& node, network::protocol::NodeOrigin origin) {
+  network::service::RenderNode joined{.devices = {}, .origin = origin};
   for (const devices::RenderDevice& chosen : node.chosen) {
     joined.devices.push_back({
         .name = chosen.name,
@@ -276,20 +278,20 @@ network::service::RenderNode RenderNodeOf(const NodeDevices& node) {
 }
 
 // Serves the run of the coordinator node of `link`, on the devices of
-// `node`. ServeOneRun creates the devices for the run, and destroys them as
-// it ends, which frees the run's render data and stage. It leaves the run
-// cleanly once `leave` is requested. Returns how the run ended. Fails only
-// when the devices cannot be created.
+// `node`, as a render node that came from `origin`. ServeOneRun creates the
+// devices for the run, and destroys them as it ends, which frees the run's
+// render data and stage. It leaves the run cleanly once `leave` is requested.
+// Returns how the run ended. Fails only when the devices cannot be created.
 std::expected<network::service::RunEnd, Error> ServeOneRun(
     network::transport::Link& link, const NodeDevices& node,
-    std::stop_token leave) {
+    network::protocol::NodeOrigin origin, std::stop_token leave) {
   const auto created = devices::CreateDevices(node.chosen);
   if (!created.has_value()) {
     return std::unexpected(created.error());
   }
   const std::span<device::pipeline::Device* const> devices = created->devices;
   return network::service::ServeRun(
-      link, RenderNodeOf(node),
+      link, RenderNodeOf(node, origin),
       [devices](std::string_view scene, std::string_view settings,
                 contract::pass::ProductPasses& passes) {
         return OpenNodeStage(scene, settings, passes, devices);
@@ -393,7 +395,8 @@ std::expected<void, Error> ServeCoordinatorNode(
     return {};
   }
   const StopWatch watch;
-  const auto ended = ServeOneRun(*link, node, watch.leave());
+  const auto ended = ServeOneRun(
+      *link, node, network::protocol::NodeOrigin::kJoined, watch.leave());
   if (!ended.has_value()) {
     return std::unexpected(ended.error());
   }
@@ -630,7 +633,8 @@ int ServeForkedRenderNode(
   UMBRA_LOG_DEBUG(
       kCluster, "joined the coordinator node at {} as render node {}",
       network::transport::FormatEndpoint(coordinator_node), link->render_node);
-  const auto ended = ServeOneRun(*link, *node, {});
+  const auto ended =
+      ServeOneRun(*link, *node, network::protocol::NodeOrigin::kForked, {});
   if (!ended.has_value()) {
     return Failure(ended.error());
   }

@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <limits>
 #include <optional>
 #include <span>
 #include <type_traits>
@@ -45,6 +46,7 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/math/values.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -53,8 +55,10 @@
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -248,6 +252,176 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   EXPECT_EQ(join->identity.color_config.source, "/ocio/config.ocio");
   EXPECT_EQ(join->identity.color_config.sha1, "cccc");
   EXPECT_EQ(join->load_time, std::chrono::nanoseconds(1'500'000'001));
+}
+
+// A join says how the render node came to the run. The render node that
+// `umbra render` starts on its own machine reads back as forked, and one
+// that says nothing as joined.
+TEST(ProtocolTest, AJoinSaysWhetherTheCoordinatorNodeStartedIt) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  NodeReady forked_ready;
+  forked_ready.origin = NodeOrigin::kForked;
+  ASSERT_TRUE(Send(*pair.render_node, forked_ready).has_value());
+  ASSERT_TRUE(Send(*pair.render_node, NodeReady{}).has_value());
+
+  const auto forked =
+      ReadReady(Next(*pair.coordinator_node, MessageKind::kReady));
+  ASSERT_TRUE(forked.has_value()) << forked.error().message();
+  EXPECT_EQ(forked->origin, NodeOrigin::kForked);
+  const auto joined =
+      ReadReady(Next(*pair.coordinator_node, MessageKind::kReady));
+  ASSERT_TRUE(joined.has_value()) << joined.error().message();
+  EXPECT_EQ(joined->origin, NodeOrigin::kJoined);
+}
+
+// A frame says whether its products wait for a guiding field. A frame
+// announced as guided reads back guided, and one that says nothing reads
+// back unguided.
+TEST(ProtocolTest, AFrameSaysWhetherItIsGuided) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  FrameAnnouncement guided_frame;
+  guided_frame.frame = FrameIndex(3);
+  guided_frame.products = {"beauty.exr"};
+  guided_frame.guiding = FrameGuiding::kGuided;
+  ASSERT_TRUE(Send(*pair.coordinator_node, guided_frame).has_value());
+  FrameAnnouncement unguided_frame;
+  unguided_frame.frame = FrameIndex(4);
+  ASSERT_TRUE(Send(*pair.coordinator_node, unguided_frame).has_value());
+
+  const auto guided = ReadFrame(Next(*pair.render_node, MessageKind::kFrame));
+  ASSERT_TRUE(guided.has_value()) << guided.error().message();
+  EXPECT_EQ(guided->guiding, FrameGuiding::kGuided);
+  const auto unguided = ReadFrame(Next(*pair.render_node, MessageKind::kFrame));
+  ASSERT_TRUE(unguided.has_value()) << unguided.error().message();
+  EXPECT_EQ(unguided->guiding, FrameGuiding::kUnguided);
+}
+
+// A round to learn reads back with its frame, its round and its cameras'
+// products. A round through no camera, through one product twice, or past
+// the last round is malformed.
+TEST(ProtocolTest, ARoundToLearnReadsBackAsSent) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  const LearnRound sent{
+      .frame = FrameIndex(5),
+      .round = contract::pass::RoundIndex(1),
+      .products = {ProductIndex(0), ProductIndex(2)},
+  };
+  ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
+  ASSERT_TRUE(Send(*pair.coordinator_node,
+                   LearnRound{.frame = FrameIndex(5),
+                              .round = contract::pass::RoundIndex(0),
+                              .products = {}})
+                  .has_value());
+  ASSERT_TRUE(Send(*pair.coordinator_node,
+                   LearnRound{.frame = FrameIndex(5),
+                              .round = contract::pass::RoundIndex(0),
+                              .products = {ProductIndex(1), ProductIndex(1)}})
+                  .has_value());
+  ASSERT_TRUE(Send(*pair.coordinator_node,
+                   LearnRound{.frame = FrameIndex(5),
+                              .round = contract::pass::RoundIndex(2),
+                              .products = {ProductIndex(0)}})
+                  .has_value());
+
+  const auto round = ReadLearn(Next(*pair.render_node, MessageKind::kLearn));
+  ASSERT_TRUE(round.has_value()) << round.error().message();
+  EXPECT_EQ(round->frame, FrameIndex(5));
+  EXPECT_EQ(round->round, contract::pass::RoundIndex(1));
+  EXPECT_EQ(round->products, sent.products);
+  EXPECT_FALSE(ReadLearn(Next(*pair.render_node, MessageKind::kLearn)));
+  EXPECT_FALSE(ReadLearn(Next(*pair.render_node, MessageKind::kLearn)));
+  EXPECT_FALSE(ReadLearn(Next(*pair.render_node, MessageKind::kLearn)));
+}
+
+// A field crosses whole in one message, larger than any small message may
+// be. A field of 3 MiB reads back byte for byte. An empty field for the
+// render says that the frame renders unguided, and an empty field for a
+// round to learn is malformed.
+TEST(ProtocolTest, AFieldLargerThanASmallMessageCrossesWhole) {
+  EXPECT_GT(transport::MaxPayload(MessageKind::kField),
+            transport::MaxPayload(MessageKind::kBlock));
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  FieldMessage sent{
+      .frame = FrameIndex(7), .use = FieldUse::kLearning, .bytes = {}};
+  sent.bytes.resize(3U << 20U);
+  for (std::size_t index = 0; index < sent.bytes.size(); ++index) {
+    sent.bytes.at(index) = static_cast<std::byte>(index * 7U);
+  }
+  ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
+  ASSERT_TRUE(
+      Send(*pair.coordinator_node, FieldMessage{.frame = FrameIndex(7),
+                                                .use = FieldUse::kRendering,
+                                                .bytes = {}})
+          .has_value());
+  ASSERT_TRUE(
+      Send(*pair.coordinator_node,
+           FieldMessage{
+               .frame = FrameIndex(7), .use = FieldUse::kLearning, .bytes = {}})
+          .has_value());
+
+  const auto field = ReadField(Next(*pair.render_node, MessageKind::kField));
+  ASSERT_TRUE(field.has_value()) << field.error().message();
+  EXPECT_EQ(field->frame, FrameIndex(7));
+  EXPECT_EQ(field->use, FieldUse::kLearning);
+  EXPECT_EQ(field->bytes, sent.bytes);
+  const auto unguided = ReadField(Next(*pair.render_node, MessageKind::kField));
+  ASSERT_TRUE(unguided.has_value()) << unguided.error().message();
+  EXPECT_EQ(unguided->use, FieldUse::kRendering);
+  EXPECT_TRUE(unguided->bytes.empty());
+  EXPECT_FALSE(ReadField(Next(*pair.render_node, MessageKind::kField)));
+}
+
+// Light samples read back as sent, light from infinitely far among them.
+// A chunk with a sample that breaks the rules of a light sample is
+// malformed: here, one of negative light.
+TEST(ProtocolTest, LightSamplesReadBackAsSent) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  const contract::pass::LightSample near{
+      .position = base::math::Pointf<base::math::World>(1.0F, 2.0F, 3.0F),
+      .direction = base::math::Vectorf<base::math::World>(0.0F, 0.0F, 1.0F),
+      .light = 0.75F,
+      .density = 0.5F,
+      .distance = base::quantity::Meters<float>(2.5F),
+  };
+  contract::pass::LightSample far = near;
+  far.distance =
+      base::quantity::Meters<float>(std::numeric_limits<float>::infinity());
+  const SampleChunk sent{
+      .frame = FrameIndex(1),
+      .round = contract::pass::RoundIndex(1),
+      .traced = PassCount(12),
+      .part = RoundPart::kLast,
+      .samples = {near, far},
+  };
+  ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
+  contract::pass::LightSample negative = near;
+  negative.light = -1.0F;
+  ASSERT_TRUE(Send(*pair.render_node,
+                   SampleChunk{.frame = FrameIndex(1),
+                               .round = contract::pass::RoundIndex(0),
+                               .traced = PassCount(1),
+                               .part = RoundPart::kMore,
+                               .samples = {negative}})
+                  .has_value());
+
+  const auto chunk =
+      ReadSamples(Next(*pair.coordinator_node, MessageKind::kSamples));
+  ASSERT_TRUE(chunk.has_value()) << chunk.error().message();
+  EXPECT_EQ(chunk->frame, FrameIndex(1));
+  EXPECT_EQ(chunk->round, contract::pass::RoundIndex(1));
+  EXPECT_EQ(chunk->traced, PassCount(12));
+  EXPECT_EQ(chunk->part, RoundPart::kLast);
+  EXPECT_EQ(chunk->samples, sent.samples);
+  EXPECT_FALSE(
+      ReadSamples(Next(*pair.coordinator_node, MessageKind::kSamples)));
+}
+
+// A chunk of samples as large as a chunk may be stays within a small
+// message, with room for its head.
+TEST(ProtocolTest, AFullChunkOfSamplesIsASmallMessage) {
+  const std::uint64_t head = 4 + 4 + 8 + 1 + 8;
+  EXPECT_LE(kSampleChunkBytes + head,
+            transport::MaxPayload(MessageKind::kSamples).value_or(0));
 }
 
 // A film's request and its grant each carry their product frame. The render

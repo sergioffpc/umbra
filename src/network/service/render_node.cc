@@ -371,6 +371,7 @@ void PostReady(Outbox& outbox, OpenedStage& opened, BeatSources& sources)
                    .devices = sources.node->devices,
                    .identity = std::move(opened.identity),
                    .load_time = opened.load_time,
+                   .origin = sources.node->origin,
                }](transport::Connection& sending) {
     return protocol::Send(sending, ready);
   });

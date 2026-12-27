@@ -57,7 +57,7 @@ let hydra allOf(isExpansionInFileMatching("/umbra/(render/frontend/delegate/(mes
 let system allOf(isExpansionInFileMatching("/umbra/(network/transport/tcp_transport|base/diagnostic/log|base/machine/thread_wait|coordinator/run/cancel_confirmation)[.]h$"), hasAnyName("listening", "socket", "line", "first_argument", "seen_"))
 # The film's wire encoder: the bytes of a pixel, and a position in the
 # encoder's own vector.
-let wire allOf(isExpansionInFileMatching("/umbra/network/protocol/protocol[.]h$"), hasAnyName("pixel", "next_"))
+let wire allOf(isExpansionInFileMatching("/umbra/network/protocol/(protocol|film_sender)[.]h$"), hasAnyName("pixel", "next_"))
 # The two parts of a compute capability, which encode one version.
 let capability allOf(isExpansionInFileMatching("/umbra/device/gpu/module_abi[.]h$"), hasAnyName("major", "minor"))
 # A prim's id of any kind, erased to its number to name it in a message.
@@ -68,6 +68,11 @@ let erased allOf(isExpansionInFileMatching("/umbra/device/memory/(id_table|held_
 # numbers that choose a region and a lobe, each a fraction of an interval, and
 # the largest κ that a field's reader accepts.
 let guiding allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/(guiding_field|field_layout|field_arrays)[.]h$"), hasAnyName("kappa", "max_kappa", "spread", "split", "split_", "bits", "bits_", "uniform", "rest"))
-let excepted anyOf(wrapped, uniform, cosine, spectral, ratio, film, any, bits, hydra, system, wire, capability, erased, guiding)
+# A light sample of a learning phase, as Open PGL takes one: its light, a
+# radiance averaged over the path's wavelengths, and the density per
+# steradian of its direction. contract/ sees neither the radiance's nor the
+# density's type, which render/backend owns.
+let learning allOf(isExpansionInFileMatching("/umbra/contract/pass/learning[.]h$"), hasAnyName("light", "density"))
+let excepted anyOf(wrapped, uniform, cosine, spectral, ratio, film, any, bits, hydra, system, wire, capability, erased, guiding, learning)
 match fieldDecl(hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr()))).bind("umbra-raw-arithmetic")
 match parmVarDecl(hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr())), unless(hasAncestor(functionDecl(anyOf(cxxMethodDecl(isOverride()), isExternC(), hasAnyOverloadedOperatorName("++", "--")))))).bind("umbra-raw-arithmetic")

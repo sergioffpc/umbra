@@ -42,6 +42,12 @@
 // The exchange from kBlockRequest to kFilmChunk repeats until the frame is
 // whole. The two overlap: a render node asks for passes while a film goes out.
 //
+// A guided frame (FrameGuiding) starts with a learning phase, after the
+// commits: the coordinator node and its own render node exchange kLearn,
+// kSamples and kField (include/umbra/network/protocol/learning_messages.h).
+// The coordinator node answers no kBlockRequest of the frame before it has
+// sent every render node the frame's field.
+//
 // Four kinds may come at other moments:
 //
 // - kHeartbeat, from both ends, every second. It says that the sender is alive
@@ -82,6 +88,8 @@
 // coordinator node grants it (kFilmSend). Its devices render on meanwhile.
 //
 // src/network/protocol/wire.h says how a message becomes bytes.
+// include/umbra/network/protocol/film_sender.h sends a film's header and
+// chunks.
 
 #pragma once
 
@@ -180,6 +188,16 @@ struct NodeDevice {
     std::span<const NodeDevice> devices,
     std::span<const base::machine::LiveFigures> figures);
 
+// How a render node came to the run.
+enum class NodeOrigin : std::uint8_t {
+  // It joined from a cluster (`umbra join`), or from a test.
+  kJoined,
+  // The coordinator node's own command started it on its machine (`umbra
+  // render`). It traces the learning phase of each guided frame
+  // (include/umbra/contract/pass/learning.h).
+  kForked,
+};
+
 // kReady: the render node has opened the stage, and is ready to render. Its
 // hello has already named its host.
 struct NodeReady {
@@ -191,12 +209,25 @@ struct NodeReady {
   contract::provenance::StageIdentity identity;
   // How long the render node took to open the stage.
   std::chrono::nanoseconds load_time{};
+  // How the render node came to the run.
+  NodeOrigin origin = NodeOrigin::kJoined;
 };
 
 // kRefused: why the coordinator node refuses a render node.
 struct Refusal {
   // The reason, for the render node's warning.
   std::string reason;
+};
+
+// Whether a frame's products render guided by a field that a learning phase
+// trains (include/umbra/contract/pass/learning.h). The messages of the
+// learning phase are in include/umbra/network/protocol/learning_messages.h.
+enum class FrameGuiding : std::uint8_t {
+  // The devices render at once, with no field.
+  kUnguided,
+  // The devices wait for the frame's field (kField, FieldUse::kRendering)
+  // before they render any product.
+  kGuided,
 };
 
 // kFrame: the frame every render node renders next.
@@ -210,6 +241,8 @@ struct FrameAnnouncement {
   // The next frame to be announced, which the render node syncs ahead. A run
   // that resumes skips the finished frames. None after the last to render.
   std::optional<base::quantity::FrameIndex> next = std::nullopt;
+  // Whether the frame's products wait for a guiding field.
+  FrameGuiding guiding = FrameGuiding::kUnguided;
 };
 
 // Whether a frame's render data fit a device's memory.
@@ -413,53 +446,6 @@ struct NodeBye {
     transport::Connection& connection, const NodeHeartbeat& heartbeat);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const RenderNodeFigures& figures);
-
-// A partial film going out, one message at a time: its header, then its chunks.
-// Whoever calls it may send other messages between two of the film's. The
-// planes are not copied, so they must outlive the FilmSender.
-class FilmSender {
- public:
-  // The film of `product`, of the passes of `ranges`, whose count plane is
-  // `counts` and whose vars' planes are `vars` (contract::film::FilmBuffers).
-  FilmSender(ProductFrame product, contract::film::PassRanges ranges,
-             std::span<const float> counts UMBRA_LIFETIME_CAPTURE_BY_THIS,
-             std::span<const contract::product::FilmVar> vars
-                 UMBRA_LIFETIME_CAPTURE_BY_THIS);
-
-  // Sends the film's next message on `connection`. Returns true once that
-  // message was the last. Fails as Connection::Send does. The messages sent
-  // before the failure are lost with the connection.
-  [[nodiscard]] std::expected<bool, base::core::Error> SendNext(
-      transport::Connection& connection);
-
- private:
-  // Sends the header, or the next chunk, on `connection`.
-  [[nodiscard]] std::expected<void, base::core::Error> SendHeader(
-      transport::Connection& connection) const;
-  [[nodiscard]] std::expected<void, base::core::Error> SendChunk(
-      transport::Connection& connection);
-  // Moves next_ past the planes sent whole.
-  void SkipSent();
-
-  // One plane going out.
-  struct PlaneBytes {
-    // The plane's bytes not yet sent: whole pixels.
-    std::span<const std::byte> rest;
-    // The bytes of one pixel of the plane, 4 per channel. No chunk ends
-    // within a pixel.
-    std::size_t pixel = sizeof(float);
-  };
-
-  // What the header says of the film.
-  ProductFrame product_;
-  contract::film::PassRanges ranges_;
-  // Each plane, in order. next_ is the first plane with bytes not yet sent.
-  std::vector<PlaneBytes> rest_;
-  std::size_t next_ = 0;
-  // What goes out next.
-  enum class Part : std::uint8_t { kHeader, kChunk };
-  Part part_ = Part::kHeader;
-};
 
 // Each reads the payload of a message of its kind. Fails with kInvalidArgument
 // when the payload does not read as that kind, or has bytes left over.

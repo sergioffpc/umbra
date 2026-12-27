@@ -6,6 +6,7 @@ umbra_add_test(
   SOURCES
   batch_size_test.cc
   blocks_test.cc
+  learning_test.cc
   other_devices_test.cc
   pass_counter_test.cc
   pass_ledger_test.cc
@@ -14,6 +15,7 @@ umbra_add_test(
   DEPENDS
   base::core
   base::identity
+  base::math
   base::quantity
   contract::film
   contract::pass)

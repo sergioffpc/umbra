@@ -5,6 +5,8 @@ umbra_add_module(
   network/protocol
   SOURCES
   figures_wire.cc
+  film_sender.cc
+  learning_messages.cc
   protocol.cc
   DEPENDS
   base::core

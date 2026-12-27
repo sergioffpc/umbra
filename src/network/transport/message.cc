@@ -45,7 +45,11 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
     case MessageKind::kFilmSend:
     case MessageKind::kFigures:
     case MessageKind::kPassesLost:
+    case MessageKind::kLearn:
+    case MessageKind::kSamples:
       return kSmallPayloadBytes;
+    case MessageKind::kField:
+      return kFieldPayloadBytes;
   }
   return std::nullopt;
 }
@@ -101,6 +105,12 @@ std::string_view MessageKindName(MessageKind kind) {
       return "verdict";
     case MessageKind::kPassesLost:
       return "passes lost";
+    case MessageKind::kLearn:
+      return "learn";
+    case MessageKind::kField:
+      return "field";
+    case MessageKind::kSamples:
+      return "samples";
   }
   return "unknown";
 }

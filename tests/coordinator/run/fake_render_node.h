@@ -73,6 +73,7 @@
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/run/coordinator_node.h"
+#include "umbra/network/protocol/film_sender.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"

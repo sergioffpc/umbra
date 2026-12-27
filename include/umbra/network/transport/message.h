@@ -111,6 +111,13 @@ inline constexpr std::uint64_t kVerdictBytes = 4 + kProofBytes;
 inline constexpr std::uint64_t kSmallPayloadBytes =
     base::quantity::kMiB.Value();
 
+// The largest payload of a guiding field (kField): 64 MiB. A field of a
+// large scene holds thousands of regions of up to 32 lobes, a few MiB, so
+// the limit leaves room for more. A field is one message, sent once to each
+// render node per frame.
+inline constexpr std::uint64_t kFieldPayloadBytes =
+    64U * base::quantity::kMiB.Value();
+
 // What a message is. The kind is the second field of a frame's header, a
 // little-endian 32-bit number as wide as the enum.
 // include/umbra/network/protocol/protocol.h lays out the payloads of the kinds
@@ -206,6 +213,16 @@ enum class MessageKind : std::uint32_t {
   // product frame. The message holds their ranges. The coordinator node
   // hands them out again.
   kPassesLost = 29,
+  // The coordinator node asks its own render node to trace a round of a
+  // frame's learning phase, through the cameras it names.
+  kLearn = 30,
+  // A guiding field, for the next round of a learning phase or for the
+  // frame's render, of at most kFieldPayloadBytes. An empty field for the
+  // render says that the frame renders unguided.
+  kField = 31,
+  // Light samples of a round of a learning phase, from the own render
+  // node. The last of a round says that the round is traced.
+  kSamples = 32,
 };
 
 // The largest payload, in bytes, that a message of `kind` may carry. None
