@@ -217,7 +217,7 @@ class Pump {
   ~Pump() UMBRA_EXCLUDES(mutex_) {
     {
       const std::scoped_lock lock(mutex_);
-      stopping_ = Stopping::kYes;
+      flow_ = Flow::kStopping;
     }
     changed_.notify_all();
     shutdown(from_, SHUT_RDWR);
@@ -232,8 +232,18 @@ class Pump {
     std::vector<std::byte> bytes;
   };
 
-  // Whether the pump is being destroyed. Its threads then stop.
-  enum class Stopping : std::uint8_t { kNo, kYes };
+  // How the bytes flow.
+  enum class Flow : std::uint8_t {
+    // From `from_` to `to_`.
+    kFlowing,
+    // `to_` has failed: its end closed. The reader still takes what comes
+    // from `from_`, and drops it, as a link drops what it can no longer
+    // deliver. So the sender never waits for room that never comes, and
+    // finds the end closed from the other direction.
+    kBroken,
+    // The pump is being destroyed. Its threads stop.
+    kStopping,
+  };
 
   // The reader's thread: takes the bytes from `from_` as the budget allows,
   // and puts them in the delay line.
@@ -263,7 +273,7 @@ class Pump {
 
   // The writer's thread: writes each burst to `to_` once it is due. At the
   // sender's end of the stream, it ends the stream at `to_` as well. When
-  // `to_` fails, it fails `from_`, as a link that breaks does.
+  // `to_` fails, the flow is broken.
   void Write() UMBRA_EXCLUDES(mutex_) {
     for (;;) {
       std::optional<Burst> burst = Take();
@@ -276,7 +286,7 @@ class Pump {
         return;
       }
       if (!HasSentAll(to_, burst->bytes)) {
-        shutdown(from_, SHUT_RDWR);
+        Break();
         return;
       }
       Release(Bytes(burst->bytes.size()));
@@ -287,16 +297,32 @@ class Pump {
   // the pump stops first.
   bool HasRoom() UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
-    while (held_ > room_ && stopping_ == Stopping::kNo) {
+    while (held_ > room_ && flow_ == Flow::kFlowing) {
       changed_.wait(mutex_);
     }
-    return stopping_ == Stopping::kNo;
+    return flow_ != Flow::kStopping;
   }
 
-  // Puts `burst` at the end of the delay line.
+  // Breaks the flow: drops what the delay line holds, and what comes later.
+  void Break() UMBRA_EXCLUDES(mutex_) {
+    {
+      const std::scoped_lock lock(mutex_);
+      if (flow_ == Flow::kFlowing) {
+        flow_ = Flow::kBroken;
+      }
+      line_.clear();
+      held_ = Bytes();
+    }
+    changed_.notify_all();
+  }
+
+  // Puts `burst` at the end of the delay line, unless the flow is broken.
   void Put(Burst burst) UMBRA_EXCLUDES(mutex_) {
     {
       const std::scoped_lock lock(mutex_);
+      if (flow_ != Flow::kFlowing) {
+        return;
+      }
       held_ += Bytes(burst.bytes.size());
       line_.push_back(std::move(burst));
     }
@@ -304,13 +330,13 @@ class Pump {
   }
 
   // Takes the first burst of the delay line, once there is one. None when
-  // the pump stops first.
+  // the flow breaks or the pump stops first.
   std::optional<Burst> Take() UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
-    while (line_.empty() && stopping_ == Stopping::kNo) {
+    while (line_.empty() && flow_ == Flow::kFlowing) {
       changed_.wait(mutex_);
     }
-    if (stopping_ == Stopping::kYes) {
+    if (flow_ != Flow::kFlowing) {
       return std::nullopt;
     }
     Burst burst = std::move(line_.front());
@@ -343,8 +369,8 @@ class Pump {
   std::deque<Burst> line_ UMBRA_GUARDED_BY(mutex_);
   // The bytes in line_.
   Bytes held_ UMBRA_GUARDED_BY(mutex_);
-  // See Stopping.
-  Stopping stopping_ UMBRA_GUARDED_BY(mutex_) = Stopping::kNo;
+  // See Flow.
+  Flow flow_ UMBRA_GUARDED_BY(mutex_) = Flow::kFlowing;
   // The threads. They are the last members, so they start once the rest is
   // made.
   std::jthread reader_;
