@@ -66,8 +66,8 @@ PBRT, chapter 5.
 | 21 | Shirley and Chiu, [*A Low Distortion Map Between Disk and Square*](https://doi.org/10.1080/10867651.1997.10487479), JGT 2(3), 1997 | Samples taken from the square to the aperture, evenly | code: `backend/camera/camera_rays.h` |
 | 22 | Duff et al., [*Building an Orthonormal Basis, Revisited*](https://jcgt.org/published/0006/01/01/), JCGT 6(1), 2017 | Each point's local frame, with no singularity | code: `base/math/direction.h` |
 | 23 | Shoemake, [*Animating Rotation with Quaternion Curves*](https://doi.org/10.1145/325165.325242), SIGGRAPH 1985 | Slerp between the shutter's time steps | code: `base/math/rotation.h`, `frontend/delegate/motion.h` |
-| 24 | Kolb, Mitchell and Hanrahan, [*A Realistic Camera Model for Computer Graphics*](https://doi.org/10.1145/218380.218463), SIGGRAPH 1995 | Rays traced through a real lens, from its prescription | Roadmap 0.10.0, ADR 0049 |
-| 25 | Peleg, Ben-Ezra and Pritch, [*Omnistereo: Panoramic Stereo Imaging*](https://doi.org/10.1109/34.910880), IEEE PAMI 23(3), 2001 | The geometry of omni-directional stereo | Roadmap 0.10.0 |
+| 24 | Kolb, Mitchell and Hanrahan, [*A Realistic Camera Model for Computer Graphics*](https://doi.org/10.1145/218380.218463), SIGGRAPH 1995 | Rays traced through a real lens, from its prescription | Roadmap 0.11.0, ADR 0049 |
+| 25 | Peleg, Ben-Ezra and Pritch, [*Omnistereo: Panoramic Stereo Imaging*](https://doi.org/10.1109/34.910880), IEEE PAMI 23(3), 2001 | The geometry of omni-directional stereo | Roadmap 0.11.0 |
 
 ## Level 5: color and spectrum
 
@@ -116,28 +116,28 @@ in the sync, by their size on screen (ADR 0016).
 | 47 | Catmull and Clark, [*Recursively Generated B-spline Surfaces on Arbitrary Topological Meshes*](https://doi.org/10.1016/0010-4485(78)90110-0), CAD 10(6), 1978 | The face, edge and vertex rules for quads | code: `frontend/subdivision/subdivision.h` |
 | 48 | Loop, [*Smooth Subdivision Surfaces Based on Triangles*](https://www.microsoft.com/en-us/research/publication/smooth-subdivision-surfaces-based-on-triangles/), M.S. thesis, Utah, 1987 *(unverified)* | The same idea for triangles | code: `frontend/subdivision/subdivision.h` |
 | 49 | DeRose, Kass and Truong, [*Subdivision Surfaces in Character Animation*](https://doi.org/10.1145/280814.280826), SIGGRAPH 1998 | Semi-sharp creases, in Pixar's characters | code: `frontend/subdivision/subdivision.h` |
-| 50 | Cook, Carpenter and Catmull, [*The Reyes Image Rendering Architecture*](https://doi.org/10.1145/37402.37414), SIGGRAPH 1987 | Dicing into pixel-sized micropolygons, and displacing them | ADR 0016, roadmap 0.8.0 |
+| 50 | Cook, Carpenter and Catmull, [*The Reyes Image Rendering Architecture*](https://doi.org/10.1145/37402.37414), SIGGRAPH 1987 | Dicing into pixel-sized micropolygons, and displacing them | ADR 0016, roadmap 0.9.0 |
 | 51 | Nießner et al., [*Feature-Adaptive GPU Rendering of Catmull-Clark Subdivision Surfaces*](https://doi.org/10.1145/2077341.2077347), TOG 31(1), 2012 | The adaptive subdivision OpenSubdiv stands on | The OpenSubdiv umbra calls |
-| 52 | Burley and Lacewell, [*Ptex: Per-Face Texture Mapping for Production Rendering*](https://doi.org/10.1111/j.1467-8659.2008.01253.x), CGF 27(4), 2008 | Textures per face, with no UVs | Roadmap 0.7.0 |
-| 53 | Woop et al., [*Exploiting Local Orientation Similarity for Efficient Ray Traversal of Hair and Fur*](https://doi.org/10.2312/hpg.20141092), HPG 2014 | Thin curves traced fast, as Embree does | Roadmap 0.8.0 |
+| 52 | Burley and Lacewell, [*Ptex: Per-Face Texture Mapping for Production Rendering*](https://doi.org/10.1111/j.1467-8659.2008.01253.x), CGF 27(4), 2008 | Textures per face, with no UVs | Roadmap 0.8.0 |
+| 53 | Woop et al., [*Exploiting Local Orientation Similarity for Efficient Ray Traversal of Hair and Fur*](https://doi.org/10.2312/hpg.20141092), HPG 2014 | Thin curves traced fast, as Embree does | Roadmap 0.9.0 |
 
 ## Level 8: materials
 
-umbra shades every surface as matte. 0.7.0 brings material networks through OSL. Almost every
+umbra shades every surface as matte. 0.8.0 brings material networks through OSL. Almost every
 modern material is a sum of microfacet lobes. PBRT, chapters 9 and 10.
 
 | # | Paper | Why here | In umbra |
 |---|---|---|---|
 | 54 | Cook and Torrance, [*A Reflectance Model for Computer Graphics*](https://doi.org/10.1145/357290.357293), TOG 1(1), 1982 | The first microfacet model with Fresnel | |
 | 55 | Oren and Nayar, [*Generalization of Lambert's Reflectance Model*](https://doi.org/10.1145/192161.192213), SIGGRAPH 1994 | The rough diffuse of V-shaped facets | code: `frontend/delegate/material.h` |
-| 56 | Walter et al., [*Microfacet Models for Refraction through Rough Surfaces*](https://doi.org/10.2312/EGWR/EGSR07/195-206), EGSR 2007 | The GGX distribution, and rough refraction | Roadmap 0.7.0 |
-| 57 | Heitz, [*Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs*](https://jcgt.org/published/0003/02/03/), JCGT 3(2), 2014 | The G term, explained | Roadmap 0.7.0 |
-| 58 | Burley, [*Physically-Based Shading at Disney*](https://www.disneyanimation.com/publications/physically-based-shading-at-disney/), SIGGRAPH 2012 Course | Parameters artists understand, on top of physics | Roadmap 0.7.0 |
-| 59 | Gritz et al., [*Open Shading Language*](https://doi.org/10.1145/1837026.1837070), SIGGRAPH 2010 Talks | Shaders return closures, and the renderer samples them | Roadmap 0.7.0 |
+| 56 | Walter et al., [*Microfacet Models for Refraction through Rough Surfaces*](https://doi.org/10.2312/EGWR/EGSR07/195-206), EGSR 2007 | The GGX distribution, and rough refraction | Roadmap 0.8.0 |
+| 57 | Heitz, [*Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs*](https://jcgt.org/published/0003/02/03/), JCGT 3(2), 2014 | The G term, explained | Roadmap 0.8.0 |
+| 58 | Burley, [*Physically-Based Shading at Disney*](https://www.disneyanimation.com/publications/physically-based-shading-at-disney/), SIGGRAPH 2012 Course | Parameters artists understand, on top of physics | Roadmap 0.8.0 |
+| 59 | Gritz et al., [*Open Shading Language*](https://doi.org/10.1145/1837026.1837070), SIGGRAPH 2010 Talks | Shaders return closures, and the renderer samples them | Roadmap 0.8.0 |
 | 60 | Smythe and Stone, [*MaterialX: An Open Standard for Network-Based CG Object Looks*](https://materialx.org/Specification.html), v1.39 | The material networks that reach umbra through Hydra | code: `frontend/delegate/material.h`, ADR 0008 |
-| 61 | Schüssler et al., [*Microfacet-based Normal Mapping for Robust Monte Carlo Path Tracing*](https://doi.org/10.1145/3130800.3130806), TOG 36(6), 2017 | Normal maps with no lost energy and no black spots | Roadmap 0.7.0 |
-| 62 | Enderton et al., [*Stochastic Transparency*](https://doi.org/10.1145/1730804.1730830), I3D 2010 | Opacity decided per sample, not blended | ADR 0047, roadmap 0.7.0 |
-| 63 | Hanika, [*Hacking the Shadow Terminator*](https://doi.org/10.1007/978-1-4842-7185-8_4), Ray Tracing Gems II, 2021 | The jagged shadow of low-polygon meshes, smoothed | Roadmap 0.7.0 |
+| 61 | Schüssler et al., [*Microfacet-based Normal Mapping for Robust Monte Carlo Path Tracing*](https://doi.org/10.1145/3130800.3130806), TOG 36(6), 2017 | Normal maps with no lost energy and no black spots | Roadmap 0.8.0 |
+| 62 | Enderton et al., [*Stochastic Transparency*](https://doi.org/10.1145/1730804.1730830), I3D 2010 | Opacity decided per sample, not blended | ADR 0047, roadmap 0.8.0 |
+| 63 | Hanika, [*Hacking the Shadow Terminator*](https://doi.org/10.1007/978-1-4842-7185-8_4), Ray Tracing Gems II, 2021 | The jagged shadow of low-polygon meshes, smoothed | Roadmap 0.8.0 |
 
 ## Level 9: lights
 
@@ -147,12 +147,12 @@ the problem. PBRT, chapter 12.
 | # | Paper | Why here | In umbra |
 |---|---|---|---|
 | 64 | Walter et al., [*Lightcuts: A Scalable Approach to Illumination*](https://doi.org/10.1145/1073204.1073318), SIGGRAPH 2005 | Lights grouped in a tree, cut where the error is small | The idea of light trees |
-| 65 | Conty Estevez and Kulla, [*Importance Sampling of Many Lights with Adaptive Tree Splitting*](https://doi.org/10.1145/3233305), HPG 2018 | The stochastic light tree of production | Roadmap 0.8.0 |
+| 65 | Conty Estevez and Kulla, [*Importance Sampling of Many Lights with Adaptive Tree Splitting*](https://doi.org/10.1145/3233305), HPG 2018 | The stochastic light tree of production | Roadmap 0.9.0 |
 | 66 | Talbot, Cline and Egbert, [*Importance Resampling for Global Illumination*](https://doi.org/10.2312/EGWR/EGSR05/139-146), EGSR 2005 | Sample cheaply, then choose again well | The ground of ReSTIR |
 | 67 | Bitterli et al., [*Spatiotemporal Reservoir Resampling for Real-Time Ray Tracing with Dynamic Direct Lighting*](https://doi.org/10.1145/3386569.3392481), TOG 39(4), 2020 | Millions of lights through reservoirs shared across pixels | |
-| 68 | Bitterli et al., [*Portal-Masked Environment Map Sampling*](https://doi.org/10.1111/cgf.12674), CGF 34(4), 2015 | The dome light seen through the windows only | Roadmap 0.13.0 |
-| 69 | Hošek and Wilkie, [*An Analytic Model for Full Spectral Sky-Dome Radiance*](https://doi.org/10.1145/2185520.2185591), TOG 31(4), 2012 | A physical, spectral sky | Roadmap 0.13.0 |
-| 70 | ANSI/IES LM-63, *Standard File Format for the Electronic Transfer of Photometric Data*, a paid standard with no stable link | The format of IES profiles | Roadmap 0.13.0, `frontend/ies` |
+| 68 | Bitterli et al., [*Portal-Masked Environment Map Sampling*](https://doi.org/10.1111/cgf.12674), CGF 34(4), 2015 | The dome light seen through the windows only | Roadmap 0.14.0 |
+| 69 | Hošek and Wilkie, [*An Analytic Model for Full Spectral Sky-Dome Radiance*](https://doi.org/10.1145/2185520.2185591), TOG 31(4), 2012 | A physical, spectral sky | Roadmap 0.14.0 |
+| 70 | ANSI/IES LM-63, *Standard File Format for the Electronic Transfer of Photometric Data*, a paid standard with no stable link | The format of IES profiles | Roadmap 0.14.0, `frontend/ies` |
 
 ## Level 10: media, skin and hair
 
@@ -161,30 +161,30 @@ PBRT, chapters 11 and 14.
 
 | # | Paper | Why here | In umbra |
 |---|---|---|---|
-| 71 | Novák et al., [*Monte Carlo Methods for Volumetric Light Transport Simulation*](https://doi.org/10.1111/cgf.13383), CGF 37(2), 2018 | The state of the art in one report. Read it first | Roadmap 0.8.0 |
-| 72 | Kutz et al., [*Spectral and Decomposition Tracking for Rendering Heterogeneous Volumes*](https://doi.org/10.1145/3072959.3073665), TOG 36(4), 2017 | Volumes with coefficients per wavelength, as the hero wavelength needs | Roadmap 0.8.0 |
+| 71 | Novák et al., [*Monte Carlo Methods for Volumetric Light Transport Simulation*](https://doi.org/10.1111/cgf.13383), CGF 37(2), 2018 | The state of the art in one report. Read it first | Roadmap 0.9.0 |
+| 72 | Kutz et al., [*Spectral and Decomposition Tracking for Rendering Heterogeneous Volumes*](https://doi.org/10.1145/3072959.3073665), TOG 36(4), 2017 | Volumes with coefficients per wavelength, as the hero wavelength needs | Roadmap 0.9.0 |
 | 73 | Museth, [*VDB: High-Resolution Sparse Volumes with Dynamic Topology*](https://doi.org/10.1145/2487228.2487235), TOG 32(3), 2013 | The sparse tree that OpenVDB stores volumes in | code: `base/bridge/openvdb/openvdb.h` |
 | 74 | Jensen et al., [*A Practical Model for Subsurface Light Transport*](https://doi.org/10.1145/383259.383319), SIGGRAPH 2001 | The dipole, which the random walk replaces | |
-| 75 | Chiang, Kutz and Burley, [*Practical and Controllable Subsurface Scattering for Production Path Tracing*](https://doi.org/10.1145/2897839.2927433), SIGGRAPH 2016 Talks | The random walk of production | Roadmap 0.7.0 |
-| 76 | Marschner et al., [*Light Scattering from Human Hair Fibers*](https://doi.org/10.1145/1201775.882345), TOG 22(3), 2003 | The R, TT and TRT lobes of a fiber | Roadmap 0.8.0 |
-| 77 | Chiang et al., [*A Practical and Controllable Hair and Fur Model for Production Path Tracing*](https://doi.org/10.1111/cgf.12830), CGF 35(2), 2016 | The hair model of PBRT and of production renderers | Roadmap 0.8.0 |
+| 75 | Chiang, Kutz and Burley, [*Practical and Controllable Subsurface Scattering for Production Path Tracing*](https://doi.org/10.1145/2897839.2927433), SIGGRAPH 2016 Talks | The random walk of production | Roadmap 0.8.0 |
+| 76 | Marschner et al., [*Light Scattering from Human Hair Fibers*](https://doi.org/10.1145/1201775.882345), TOG 22(3), 2003 | The R, TT and TRT lobes of a fiber | Roadmap 0.9.0 |
+| 77 | Chiang et al., [*A Practical and Controllable Hair and Fur Model for Production Path Tracing*](https://doi.org/10.1111/cgf.12830), CGF 35(2), 2016 | The hair model of PBRT and of production renderers | Roadmap 0.9.0 |
 
 ## Level 11: hard transport
 
-Caustics through glass and light through a crack: a path tracer finds them only by chance. 0.8.0
+Caustics through glass and light through a crack: a path tracer finds them only by chance. 0.9.0
 compares three ways out: guiding the paths, joining them from both ends, or solving the refraction.
 
 | # | Paper | Why here | In umbra |
 |---|---|---|---|
 | 78 | Heckbert, [*Adaptive Radiosity Textures for Bidirectional Ray Tracing*](https://doi.org/10.1145/97880.97895), SIGGRAPH 1990 | The L(S\|D)*E notation of paths, which LPEs use | ADR 0046 |
-| 79 | Lafortune and Willems, *Bi-Directional Path Tracing*, Compugraphics 1993, with no DOI; Veach and Guibas, [*Bidirectional Estimators for Light Transport*](https://doi.org/10.1007/978-3-642-87825-1_11), EGWR 1994 | Paths from the camera and from the light, joined | Roadmap 0.8.0 |
+| 79 | Lafortune and Willems, *Bi-Directional Path Tracing*, Compugraphics 1993, with no DOI; Veach and Guibas, [*Bidirectional Estimators for Light Transport*](https://doi.org/10.1007/978-3-642-87825-1_11), EGWR 1994 | Paths from the camera and from the light, joined | Roadmap 0.9.0 |
 | 80 | Jensen, [*Global Illumination using Photon Maps*](https://doi.org/10.1007/978-3-7091-7484-5_3), EGWR 1996 | Photons stored and gathered: cheap caustics, with bias | The ground of VCM |
-| 81 | Georgiev et al., [*Light Transport Simulation with Vertex Connection and Merging*](https://doi.org/10.1145/2366145.2366211), TOG 31(6), 2012 | BDPT and photon mapping joined by MIS | Roadmap 0.8.0 |
-| 82 | Hanika, Droske and Fascione, [*Manifold Next Event Estimation*](https://doi.org/10.1111/cgf.12681), CGF 34(4), 2015 | The refracted path to the light, found by Newton's method | Roadmap 0.8.0 |
-| 83 | Müller, Gross and Novák, [*Practical Path Guiding for Efficient Light-Transport Simulation*](https://doi.org/10.1111/cgf.13227), CGF 36(4), 2017 | Learning, during the render, where to send rays | Roadmap 0.8.0 |
-| 84 | Ruppert, Herholz and Lensch, [*Robust Fitting of Parallax-Aware Mixtures for Path Guiding*](https://doi.org/10.1145/3386569.3392421), TOG 39(4), 2020 | The method Open PGL implements | Roadmap 0.8.0, ADR 0044 |
-| 85 | Schmidt and Budge, [*Simple Nested Dielectrics in Ray Traced Images*](https://doi.org/10.1080/10867651.2002.10487555), JGT 7(2), 2002 | Glass in water: the medium a ray is in | Roadmap 0.13.0 |
-| 86 | Dupuy and Jakob, [*An Adaptive Parameterization for Efficient Material Acquisition and Rendering*](https://doi.org/10.1145/3272127.3275059), TOG 37(6), 2018 | Measured spectral BSDFs, compact | Roadmap 0.12.0 |
+| 81 | Georgiev et al., [*Light Transport Simulation with Vertex Connection and Merging*](https://doi.org/10.1145/2366145.2366211), TOG 31(6), 2012 | BDPT and photon mapping joined by MIS | Roadmap 0.9.0 |
+| 82 | Hanika, Droske and Fascione, [*Manifold Next Event Estimation*](https://doi.org/10.1111/cgf.12681), CGF 34(4), 2015 | The refracted path to the light, found by Newton's method | Roadmap 0.9.0 |
+| 83 | Müller, Gross and Novák, [*Practical Path Guiding for Efficient Light-Transport Simulation*](https://doi.org/10.1111/cgf.13227), CGF 36(4), 2017 | Learning, during the render, where to send rays | Roadmap 0.7.0 |
+| 84 | Ruppert, Herholz and Lensch, [*Robust Fitting of Parallax-Aware Mixtures for Path Guiding*](https://doi.org/10.1145/3386569.3392421), TOG 39(4), 2020 | The method Open PGL implements | Roadmap 0.7.0, ADR 0044 |
+| 85 | Schmidt and Budge, [*Simple Nested Dielectrics in Ray Traced Images*](https://doi.org/10.1080/10867651.2002.10487555), JGT 7(2), 2002 | Glass in water: the medium a ray is in | Roadmap 0.14.0 |
+| 86 | Dupuy and Jakob, [*An Adaptive Parameterization for Efficient Material Acquisition and Rendering*](https://doi.org/10.1145/3272127.3275059), TOG 37(6), 2018 | Measured spectral BSDFs, compact | Roadmap 0.13.0 |
 
 ## Level 12: film, denoising and compositing
 
@@ -193,16 +193,16 @@ umbra decides when a pixel is done, cleans its noise, and splits light by path.
 
 | # | Paper | Why here | In umbra |
 |---|---|---|---|
-| 87 | Zwicker et al., [*Recent Advances in Adaptive Sampling and Reconstruction for Monte Carlo Rendering*](https://doi.org/10.1111/cgf.12592), CGF 34(2), 2015 | Where to sample more, and how to reconstruct | ADR 0043, 0044, roadmap 0.9.0 |
+| 87 | Zwicker et al., [*Recent Advances in Adaptive Sampling and Reconstruction for Monte Carlo Rendering*](https://doi.org/10.1111/cgf.12592), CGF 34(2), 2015 | Where to sample more, and how to reconstruct | ADR 0043, 0044, roadmap 0.10.0 |
 | 88 | Chaitanya et al., [*Interactive Reconstruction of Monte Carlo Image Sequences using a Recurrent Denoising Autoencoder*](https://doi.org/10.1145/3072959.3073601), TOG 36(4), 2017 | Albedo and normal as a learned denoiser's inputs | code: `coordinator/image/denoiser.h` |
 | 89 | Bako et al., [*Kernel-Predicting Convolutional Networks for Denoising Monte Carlo Renderings*](https://doi.org/10.1145/3072959.3073708), TOG 36(4), 2017 | The production denoiser of Pixar and Disney | OIDN follows this line |
-| 90 | Porter and Duff, [*Compositing Digital Images*](https://doi.org/10.1145/964965.808606), SIGGRAPH 1984 | Premultiplied alpha and *over*: the ground of holdouts | Roadmap 0.9.0, 0.11.0 |
+| 90 | Porter and Duff, [*Compositing Digital Images*](https://doi.org/10.1145/964965.808606), SIGGRAPH 1984 | Premultiplied alpha and *over*: the ground of holdouts | Roadmap 0.10.0, 0.12.0 |
 | 91 | Lokovic and Veach, [*Deep Shadow Maps*](https://doi.org/10.1145/344779.344958), SIGGRAPH 2000 | Several depths a pixel: where deep images begin | ADR 0051 |
-| 92 | Hillman, [*Theory of Deep Samples*](https://openexr.com/en/latest/TheoryDeepPixels.html), OpenEXR documentation | How OpenEXR stores and merges deep samples | Roadmap 0.11.0 |
-| 93 | Friedman and Jones, [*Fully Automatic ID Mattes with Support for Motion Blur and Transparency*](https://doi.org/10.1145/2787626.2787629), SIGGRAPH 2015 Posters | Cryptomatte: ID mattes with ranked coverage | ADR 0043, roadmap 0.11.0 |
-| 94 | OSL, [*Light Path Expressions*](https://github.com/AcademySoftwareFoundation/OpenShadingLanguage/wiki/OSL-Light-Path-Expressions) | Light path expressions in Heckbert's notation | ADR 0046, roadmap 0.9.0 |
-| 95 | Kerbl et al., [*3D Gaussian Splatting for Real-Time Radiance Field Rendering*](https://doi.org/10.1145/3592433), TOG 42(4), 2023 | Captured scenes as Gaussians that emit light | ADR 0048, roadmap 0.13.0 |
-| 96 | Moenne-Loccoz et al., [*3D Gaussian Ray Tracing: Fast Tracing of Particle Scenes*](https://doi.org/10.1145/3687934), TOG 43(6), 2024 | Rays traced against Gaussians, as a path tracer needs | Roadmap 0.13.0 |
+| 92 | Hillman, [*Theory of Deep Samples*](https://openexr.com/en/latest/TheoryDeepPixels.html), OpenEXR documentation | How OpenEXR stores and merges deep samples | Roadmap 0.12.0 |
+| 93 | Friedman and Jones, [*Fully Automatic ID Mattes with Support for Motion Blur and Transparency*](https://doi.org/10.1145/2787626.2787629), SIGGRAPH 2015 Posters | Cryptomatte: ID mattes with ranked coverage | ADR 0043, roadmap 0.12.0 |
+| 94 | OSL, [*Light Path Expressions*](https://github.com/AcademySoftwareFoundation/OpenShadingLanguage/wiki/OSL-Light-Path-Expressions) | Light path expressions in Heckbert's notation | ADR 0046, roadmap 0.10.0 |
+| 95 | Kerbl et al., [*3D Gaussian Splatting for Real-Time Radiance Field Rendering*](https://doi.org/10.1145/3592433), TOG 42(4), 2023 | Captured scenes as Gaussians that emit light | ADR 0048, roadmap 0.14.0 |
+| 96 | Moenne-Loccoz et al., [*3D Gaussian Ray Tracing: Fast Tracing of Particle Scenes*](https://doi.org/10.1145/3687934), TOG 43(6), 2024 | Rays traced against Gaussians, as a path tracer needs | Roadmap 0.14.0 |
 
 ## Level 13: production renderers and output
 
@@ -214,7 +214,7 @@ ends with the format of the movie that `umbra encode` writes.
 | 97 | Georgiev et al., [*Arnold: A Brute-Force Production Path Tracer*](https://doi.org/10.1145/3182160), TOG 37(3), 2018 | Unidirectional path tracing, simple and robust: umbra's bet | ADR 0011 |
 | 98 | Christensen et al., [*RenderMan: An Advanced Path-Tracing Architecture for Movie Rendering*](https://doi.org/10.1145/3182162), TOG 37(3), 2018 | From REYES to RIS: swappable integrators, BxDFs and LPEs | ADR 0046 |
 | 99 | Burley et al., [*The Design and Evolution of Disney's Hyperion Renderer*](https://doi.org/10.1145/3182159), TOG 37(3), 2018 | Rays sorted in huge batches for coherence | ADR 0011, 0071 |
-| 100 | Kulla et al., [*Sony Pictures Imageworks Arnold*](https://doi.org/10.1145/3180495), TOG 37(3), 2018 | OSL, many lights and volumes in production | Roadmap 0.7.0, 0.8.0 |
+| 100 | Kulla et al., [*Sony Pictures Imageworks Arnold*](https://doi.org/10.1145/3180495), TOG 37(3), 2018 | OSL, many lights and volumes in production | Roadmap 0.8.0, 0.9.0 |
 | 101 | Miller, Nezamabadi and Daly, [*Perceptual Signal Coding for More Efficient Usage of Bit Codes*](https://doi.org/10.5594/M001446), SMPTE Annual Technical Conference 2012 | The PQ curve of HDR10, SMPTE ST 2084 | ADR 0028, `movie` |
 | 102 | Han et al., [*A Technical Overview of AV1*](https://doi.org/10.1109/JPROC.2021.3058584), Proc. IEEE 109(9), 2021 | The movies' codec: blocks, transforms, film grain | ADR 0028, `movie` |
 

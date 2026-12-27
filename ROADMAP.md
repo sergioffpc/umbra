@@ -41,7 +41,7 @@ Each release so far laid one part:
 [#100](https://github.com/sergioffpc/umbra/issues/100) maps the integrator. It is a wavefront path tracer. Its math is
 written once and compiled for the CPU and for CUDA. Each kind of device
 schedules it its own way ([ADR 0071](docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
-Its issues open 0.5.0 and the next two releases. Each later release builds on what
+Its issues open 0.5.0 and run through 0.8.0. Each later release builds on what
 the one before it renders. Within a release, the order below is the order of
 the work.
 
@@ -138,7 +138,31 @@ umbra renders on every device of a machine at once: its CPUs and its GPUs.
 2. Render on every device at once, the work split by each device's speed
    ([#104](https://github.com/sergioffpc/umbra/issues/104)).
 
-### [0.7.0: materials](https://github.com/sergioffpc/umbra/milestone/3)
+### [0.7.0: scheduling and path guiding](https://github.com/sergioffpc/umbra/milestone/3)
+
+umbra orders its work so that a frame and a sequence show early, and finds the
+light that is hard to find with less noise.
+
+1. A run renders on CPU devices or GPU devices, and never both
+   ([#1424](https://github.com/sergioffpc/umbra/issues/1424), [ADR 0088](docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)). Done.
+2. Every frame of a sequence stops at a given pass, with its images written, so
+   the sequence is reviewed before the rest renders ([#1416](https://github.com/sergioffpc/umbra/issues/1416),
+   [ADR 0090](docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md)). Done.
+3. Each image tile renders through all its passes before the next one, in an
+   order that the stage chooses, so a device reads the texture tiles of an image
+   tile once ([#1435](https://github.com/sergioffpc/umbra/issues/1435), [ADR 0088](docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)).
+4. Path guiding with Open PGL. A field learned in a learning phase before each
+   frame guides the bounces of every render node
+   ([#1417](https://github.com/sergioffpc/umbra/issues/1417), [ADR 0088](docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)): on CPU devices, then on GPU
+   devices ([#1449](https://github.com/sergioffpc/umbra/issues/1449)). Its numbers come from measurements
+   ([#1448](https://github.com/sergioffpc/umbra/issues/1448)), and a render var shows the direction it learned
+   ([#1430](https://github.com/sergioffpc/umbra/issues/1430)).
+5. The comments and documents say what umbra is in plain words
+   ([#1217](https://github.com/sergioffpc/umbra/issues/1217)). Done. `umbra stats` shows a run's rays, memory and
+   checkpoints, and marks the figures that deserve attention. A run and penumbra
+   recover from more failures. Done.
+
+### [0.8.0: materials](https://github.com/sergioffpc/umbra/milestone/17)
 
 1. Shade material networks through OSL, on the CPU and on the GPU
    ([#105](https://github.com/sergioffpc/umbra/issues/105)).
@@ -153,7 +177,7 @@ umbra renders on every device of a machine at once: its CPUs and its GPUs.
 4. The shadow terminator of low-polygon meshes smoothed
    ([#1114](https://github.com/sergioffpc/umbra/issues/1114)).
 
-### [0.8.0: lights, geometry and volumes](https://github.com/sergioffpc/umbra/milestone/4)
+### [0.9.0: lights, geometry and volumes](https://github.com/sergioffpc/umbra/milestone/4)
 
 1. Lights: emissive meshes sampled as emitters ([#88](https://github.com/sergioffpc/umbra/issues/88)), and many
    emitters sampled through a hierarchy of them ([#1113](https://github.com/sergioffpc/umbra/issues/1113)).
@@ -166,11 +190,10 @@ umbra renders on every device of a machine at once: its CPUs and its GPUs.
    seldom find. Three methods reach the same hard light in different ways:
    Open PGL path guiding ([#28](https://github.com/sergioffpc/umbra/issues/28)), bidirectional transport by BDPT or VCM
    ([#587](https://github.com/sergioffpc/umbra/issues/587)), and manifold next event estimation for caustics through
-   glass ([#583](https://github.com/sergioffpc/umbra/issues/583)). They are compared together on the same scenes. A
-   guiding field would be trained before a frame renders, in a learning phase
-   ([ADR 0088](docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)).
+   glass ([#583](https://github.com/sergioffpc/umbra/issues/583)). They are compared together on the same scenes. Path
+   guiding is built in 0.7.0, so the comparison starts from it.
 
-### [0.9.0: camera, film and compositing](https://github.com/sergioffpc/umbra/milestone/5)
+### [0.10.0: camera, film and compositing](https://github.com/sergioffpc/umbra/milestone/5)
 
 1. The camera: the lens attributes Hydra already carries ([#597](https://github.com/sergioffpc/umbra/issues/597)).
 2. Sampling: adaptive sampling decided at pass boundaries ([#233](https://github.com/sergioffpc/umbra/issues/233),
@@ -182,7 +205,7 @@ umbra renders on every device of a machine at once: its CPUs and its GPUs.
    shadow linking ([#618](https://github.com/sergioffpc/umbra/issues/618)), as [ADR 0041](docs/adr/0041-lights-link-and-prims-choose-their-rays.md) decides: holdout mattes
    ([#577](https://github.com/sergioffpc/umbra/issues/577)).
 
-### [0.10.0: cameras](https://github.com/sergioffpc/umbra/milestone/11)
+### [0.11.0: cameras](https://github.com/sergioffpc/umbra/milestone/11)
 
 A camera is a thin lens, a lens prescription or a panoramic projection,
 each giving the dicing its magnification ([ADR 0049](docs/adr/0049-a-camera-is-a-thin-lens-or-a-lens-prescription.md)).
@@ -196,7 +219,7 @@ each giving the dicing its magnification ([ADR 0049](docs/adr/0049-a-camera-is-a
    measure huge pages on the CPU device ([#255](https://github.com/sergioffpc/umbra/issues/255)), and measure umbra against
    Cycles and pbrt-v4 in time to equal noise ([#1116](https://github.com/sergioffpc/umbra/issues/1116)).
 
-### [0.11.0: render vars and compositing](https://github.com/sergioffpc/umbra/milestone/12)
+### [0.12.0: render vars and compositing](https://github.com/sergioffpc/umbra/milestone/12)
 
 1. What needs only the first hit: Cryptomatte ([#574](https://github.com/sergioffpc/umbra/issues/574)), whose ranked
    coverage films hold ([ADR 0043](docs/adr/0043-films-hold-means-of-squares-and-ranked-coverage.md)), motion vectors ([#599](https://github.com/sergioffpc/umbra/issues/599)) and primvar
@@ -208,12 +231,12 @@ each giving the dicing its magnification ([ADR 0049](docs/adr/0049-a-camera-is-a
 4. Compositing: a shadow catcher ([#579](https://github.com/sergioffpc/umbra/issues/579)) and render layers ([#578](https://github.com/sergioffpc/umbra/issues/578)).
 5. The command line: the report of a render on stderr ([#71](https://github.com/sergioffpc/umbra/issues/71)).
 
-### [0.12.0: measured materials](https://github.com/sergioffpc/umbra/milestone/13)
+### [0.13.0: measured materials](https://github.com/sergioffpc/umbra/milestone/13)
 
 Dispersion ([#595](https://github.com/sergioffpc/umbra/issues/595)), measured spectra for conductors, glasses and lights
 given in place of RGB ([#614](https://github.com/sergioffpc/umbra/issues/614), [ADR 0045](docs/adr/0045-colors-may-be-spectra-and-vars-choose-a-response.md)), and measured BSDFs ([#613](https://github.com/sergioffpc/umbra/issues/613)).
 
-### [0.13.0: lights and geometry beyond the essentials](https://github.com/sergioffpc/umbra/milestone/14)
+### [0.14.0: lights and geometry beyond the essentials](https://github.com/sergioffpc/umbra/milestone/14)
 
 1. Lights: IES profiles ([#94](https://github.com/sergioffpc/umbra/issues/94)), portal lights for the dome light
    ([#95](https://github.com/sergioffpc/umbra/issues/95)), and a physical sky ([#581](https://github.com/sergioffpc/umbra/issues/581)).
